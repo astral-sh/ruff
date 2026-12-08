@@ -25,7 +25,7 @@ use crate::{
         },
         class::CodeGeneratorKind,
         context::InferContext,
-        dedicated::django,
+        dedicated::{django, pydantic},
         diagnostic::{
             INCOMPATIBLE_ATTRIBUTE_OVERRIDE, INCOMPATIBLE_MUTABLE_OVERRIDE,
             INCOMPATIBLE_PROPERTY_OVERRIDE,
@@ -79,6 +79,9 @@ struct AttributeContract<'db> {
     method_kind: AttributeMethodKind,
     is_frozen_field: bool,
     qualifiers: TypeQualifiers,
+    // Methods, properties, and defaults whose inherited declaration is unknown
+    // do not establish a class-vs-instance storage contract.
+    variable_kind: Option<super::VariableKind>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -185,13 +188,21 @@ fn unbound_attribute_contract<'db>(
     name: &str,
     kind: AttributeContractKind,
 ) -> Option<UnboundAttribute<'db>> {
-    // `object.__class__` is specialized by member lookup, so its synthetic `Self` is
-    // not an override contract. Likewise, not every object is hashable or has a
-    // writable instance dictionary, despite the broad declarations in typeshed.
-    if owner.is_object(db) && matches!(name, "__class__" | "__hash__" | "__dict__") {
+    // Object metadata depends on the receiver's class and instance layout. Not every
+    // object supports hashing, dictionary storage, or weak references.
+    if owner.is_object(db)
+        && matches!(
+            name,
+            "__class__" | "__hash__" | "__dict__" | "__weakref__" | "__doc__"
+        )
+    {
         return None;
     }
     let literal = owner.static_class_literal(db)?;
+    // Slots describe this class's contribution to instance layout.
+    if name == "__slots__" {
+        return None;
+    }
     // NamedTuple fields have a dedicated override rule, including synthesized properties.
     if CodeGeneratorKind::NamedTuple.matches(db, literal.into())
         && literal
@@ -279,7 +290,12 @@ fn unbound_attribute_contract<'db>(
         (Place::Defined(place), _) | (_, Place::Defined(place)) => place,
         (Place::Undefined, Place::Undefined) => return None,
     };
-    if matches!(own_place.ty, Type::TypeAlias(_)) {
+    // An alias used in an annotation is an attribute type, so it still participates
+    // in override checking. Only the alias object itself is exempt.
+    if matches!(
+        own_place.ty,
+        Type::KnownInstance(KnownInstanceType::TypeAliasType(_))
+    ) {
         return None;
     }
     // A bare mutable `ClassVar` promises the public type inferred from its initializer.
@@ -429,6 +445,7 @@ fn bind_attribute<'db>(
         },
         is_frozen_field: is_frozen && literal.is_own_dataclass_instance_field(db, name),
         qualifiers,
+        variable_kind: super::variable_kind(db, env, owner, name, class_member, instance_member),
     })
 }
 
@@ -490,12 +507,18 @@ enum AttributeViolation<'db> {
     },
     Unreadable(ReadAccess),
     ReadOnly,
+    Storage {
+        source: super::VariableKind,
+        target: super::VariableKind,
+    },
 }
 
 impl AttributeViolation<'_> {
-    /// Property violations have a dedicated rule, including incompatible writes.
+    /// Storage conflicts use the attribute rule; other property violations have a
+    /// dedicated rule, including incompatible writes.
     const fn rule(&self, involves_property: bool) -> &'static LintMetadata {
         match self {
+            Self::Storage { .. } => &INCOMPATIBLE_ATTRIBUTE_OVERRIDE,
             _ if involves_property => &INCOMPATIBLE_PROPERTY_OVERRIDE,
             Self::Write { .. } => &INCOMPATIBLE_MUTABLE_OVERRIDE,
             Self::Read { .. } | Self::Unreadable(_) | Self::ReadOnly => {
@@ -505,21 +528,60 @@ impl AttributeViolation<'_> {
     }
 }
 
+/// Find the first class in the MRO that supplies an attribute contract.
+fn attribute_owner<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    class: ClassType<'db>,
+    name: &str,
+) -> Option<ClassType<'db>> {
+    class
+        .iter_mro(db)
+        .filter_map(ClassBase::into_class)
+        .find(|base| {
+            !base.own_class_member(db, env, None, name).is_undefined()
+                || !base.own_instance_member(db, env, name).is_undefined()
+        })
+}
+
+/// Whether any base that supplies this declaration permits an instance write.
+/// Probe with an unspecified value because a descriptor can accept a different type
+/// than it returns on reads.
+fn permits_instance_write<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    class: ClassType<'db>,
+    owner: ClassType<'db>,
+    name: &str,
+) -> bool {
+    let writable = |base| {
+        Type::instance(db, env, base).is_attribute_writable_with(db, env, name, Type::unknown())
+    };
+    // An intermediate base can add an instance dictionary without redeclaring the attribute.
+    writable(owner)
+        || class
+            .iter_mro(db)
+            .skip(1)
+            .filter_map(ClassBase::into_class)
+            .take_while(|base| *base != owner)
+            .any(|base| attribute_owner(db, env, base, name) == Some(owner) && writable(base))
+}
+
 /// Find the first read or write that the overriding contract fails to preserve.
 ///
-/// Both contracts are bound to the subclass receiver. `target_receiver` is the base
-/// instance used to verify that a promised write is actually supported there; rejecting
-/// an override for a write already rejected by the base would be a false positive.
+/// Both contracts are bound to the subclass receiver. The base instance determines
+/// which writes the overriding attribute must support.
 /// Read types are covariant and write types are contravariant.
 fn attribute_violation<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    receiver: Type<'db>,
-    target_receiver: Type<'db>,
+    class: ClassType<'db>,
+    target_owner: ClassType<'db>,
     name: &str,
     source: &AttributeContract<'db>,
     target: &AttributeContract<'db>,
 ) -> Option<AttributeViolation<'db>> {
+    let receiver = Type::instance(db, env, class);
     // Django encourages a pattern where nested `Meta` classes are used for model configuration
     // that would lead to invalid override errors. We suppress errors for that exact pattern.
     if name == "Meta"
@@ -532,16 +594,20 @@ fn attribute_violation<'db>(
     }
     let source_is_method = source.method_kind == AttributeMethodKind::Method;
     let target_is_method = target.method_kind == AttributeMethodKind::Method;
-    if source_is_method && target_is_method
-        || target.qualifiers.contains(TypeQualifiers::FINAL)
-        || !source.is_property
-            && !target.is_property
-            && !source_is_method
-            && !target_is_method
-            && source.qualifiers.contains(TypeQualifiers::CLASS_VAR)
-                != target.qualifiers.contains(TypeQualifiers::CLASS_VAR)
-    {
+    if source_is_method && target_is_method || target.qualifiers.contains(TypeQualifiers::FINAL) {
         return None;
+    }
+    let target_receiver = Type::instance(db, env, target_owner);
+    if let (Some(source_kind), Some(target_kind)) = (source.variable_kind, target.variable_kind)
+        && !source_kind.can_override(target_kind)
+        && (target_kind == super::VariableKind::Class
+            || target.write.is_some_and(|write| !write.is_never())
+                && permits_instance_write(db, env, class, target_owner, name))
+    {
+        return Some(AttributeViolation::Storage {
+            source: source_kind,
+            target: target_kind,
+        });
     }
     if !target.has_type_contract || !source.has_type_contract && source.instance_read.is_none() {
         return None;
@@ -599,9 +665,8 @@ fn attribute_violation<'db>(
     // fields can become read-only there, even though writes to the base are allowed.
     // Preserve this permission when that frozen field is inherited by another subclass.
     if !target.is_property
-        && target_receiver
-            .nominal_class(db, env)
-            .and_then(|class| class.static_class_literal(db))
+        && target_owner
+            .static_class_literal(db)
             .is_some_and(|literal| literal.is_neutral_dataclass(db))
         && source.is_frozen_field
     {
@@ -748,6 +813,13 @@ impl<'db> AttributeOverrideViolation<'db> {
             AttributeViolation::ReadOnly => diagnostic.set_primary_annotation_message(
                 "Read-only attribute overrides a writable attribute",
             ),
+            AttributeViolation::Storage { source, target } => diagnostic
+                .set_primary_annotation_message(format_args!(
+                    "{} cannot override {} `{}.{name}`",
+                    source.description(),
+                    target.description(),
+                    superclass.name(db),
+                )),
         }
         if let Some(base_definition) = superclass_definition
             && base_definition.file(db) == context.file()
@@ -831,15 +903,8 @@ pub(super) fn check_override<'db>(
     {
         return OverrideCheck::Callable;
     }
-    let Some(violation) = attribute_violation(
-        db,
-        env,
-        receiver,
-        Type::instance(db, env, superclass),
-        name,
-        &source,
-        &target,
-    ) else {
+    let Some(violation) = attribute_violation(db, env, class, superclass, name, &source, &target)
+    else {
         return OverrideCheck::Attribute(None);
     };
     // Suppress only conflicts already present with the parent's own specialization of
@@ -863,8 +928,8 @@ pub(super) fn check_override<'db>(
                             attribute_violation(
                                 db,
                                 env,
-                                parent_receiver,
-                                Type::instance(db, env, ancestor),
+                                parent,
+                                ancestor,
                                 name,
                                 &parent_source,
                                 &parent_target,
@@ -1016,6 +1081,7 @@ fn already_inherited<'db>(
                 && inherited.class_read == source.class_read
                 && inherited.write == source.write
                 && inherited.has_type_contract == source.has_type_contract
+                && inherited.variable_kind == source.variable_kind
                 && inherited.is_frozen_field == source.is_frozen_field
                 && inherited.qualifiers == source.qualifiers
         })
@@ -1046,13 +1112,7 @@ fn conflicting_parent_member<'db>(
         .filter(|ancestor| ancestor.class_literal(db) == target)
         .peekable();
     ancestors.peek()?;
-    let owner = parent
-        .iter_mro(db)
-        .filter_map(ClassBase::into_class)
-        .find(|owner| {
-            !owner.own_class_member(db, &env, None, &name).is_undefined()
-                || !owner.own_instance_member(db, &env, &name).is_undefined()
-        })?;
+    let owner = attribute_owner(db, &env, parent, &name)?;
     let receiver = Type::instance(db, &env, parent);
     let Some(source) = attribute_contract(db, &env, owner, receiver, &name, kind) else {
         return None;
@@ -1062,16 +1122,7 @@ fn conflicting_parent_member<'db>(
             let Some(target) = attribute_contract(db, &env, ancestor, receiver, &name, kind) else {
                 return false;
             };
-            attribute_violation(
-                db,
-                &env,
-                receiver,
-                Type::instance(db, &env, ancestor),
-                &name,
-                &source,
-                &target,
-            )
-            .is_some()
+            attribute_violation(db, &env, parent, ancestor, &name, &source, &target).is_some()
         })
         .then_some(owner)
 }
@@ -1174,17 +1225,14 @@ pub(super) fn check_inherited_conflict<'db>(
         else {
             return;
         };
-        let Some(violation) = attribute_violation(
-            db,
-            env,
-            receiver,
-            Type::instance(db, env, target_owner),
-            name,
-            source,
-            &target,
-        ) else {
+        let Some(violation) =
+            attribute_violation(db, env, class_type, target_owner, name, source, &target)
+        else {
             continue;
         };
+        if pydantic::merges_inherited_attribute(db, env, class, name, [owner, target_owner]) {
+            continue;
+        }
         if already_inherited(db, env, class_type, target_owner, name, source, kind) {
             continue;
         }
@@ -1214,6 +1262,13 @@ pub(super) fn check_inherited_conflict<'db>(
             }
             AttributeViolation::ReadOnly => {
                 diagnostic.info("Inherited read-only attribute replaces a writable attribute");
+            }
+            AttributeViolation::Storage { source, target } => {
+                diagnostic.info(format_args!(
+                    "{} cannot replace {}",
+                    source.description(),
+                    target.description(),
+                ));
             }
         }
         for owner in [owner, target_owner] {
