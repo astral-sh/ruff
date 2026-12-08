@@ -600,3 +600,59 @@ help: Combine `with` statements
 14 | "this for some reason")
    |
 ```
+
+## Nested synchronous and asynchronous pairs
+
+The outer synchronous pair and the inner asynchronous pair can each be combined independently.
+
+```py
+async def f():
+    # snapshot: multiple-with-statements
+    with A():
+        with B():
+            # snapshot: multiple-with-statements
+            async with C():
+                async with D():
+                    pass
+```
+
+```snapshot
+error[SIM117]: Use a single `with` statement with multiple contexts instead of nested `with` statements
+ --> src/mdtest_snippet.py:3:5
+  |
+3 | /     with A():
+4 | |         with B():
+  | |_________________^
+help: Combine `with` statements
+  |
+2 |     # snapshot: multiple-with-statements
+  -     with A():
+  -         with B():
+  -             # snapshot: multiple-with-statements
+  -             async with C():
+  -                 async with D():
+  -                     pass
+3 +     with A(), B():
+4 +         # snapshot: multiple-with-statements
+5 +         async with C():
+6 +             async with D():
+7 +                 pass
+  |
+
+
+error[SIM117]: Use a single `with` statement with multiple contexts instead of nested `with` statements
+ --> src/mdtest_snippet.py:6:13
+  |
+6 | /             async with C():
+7 | |                 async with D():
+  | |_______________________________^
+help: Combine `with` statements
+  |
+5 |             # snapshot: multiple-with-statements
+  -             async with C():
+  -                 async with D():
+  -                     pass
+6 +             async with C(), D():
+7 +                 pass
+  |
+```

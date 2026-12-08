@@ -482,6 +482,7 @@ from typing import Generic, TypeVar
 
 T = TypeVar("T", default=int)
 
+
 class Example(Generic[T]): ...  # error(preview): [non-pep695-generic-class]
 ```
 
@@ -547,6 +548,33 @@ help: Use type parameters
 13 |     var: W
    |
 note: This is an unsafe fix and may change runtime behavior
+```
+
+## Backported type variable defaults on Python 3.12
+
+Python 3.12 can use a default through `typing_extensions.TypeVar`, but its type parameter syntax
+cannot express that default. Ruff leaves these generic classes unchanged, including a class with
+an explicit metaclass.
+
+```toml
+target-version = "py312"
+lint.select = ["UP046"]
+lint.preview = true
+```
+
+```py
+from typing import Generic
+from typing_extensions import TypeVar
+
+T = TypeVar("T", default=str)
+
+
+class DefaultTypeVar(Generic[T]):
+    var: T
+
+
+class KeywordArguments(Generic[T], metaclass=type):
+    var: T
 ```
 
 ## Shadowed builtin

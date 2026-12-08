@@ -105,7 +105,6 @@ mod tests {
         Rule::MissingBlankLineAfterLastDocstringSection,
         Path::new("sphinx_directive.py")
     )]
-    #[test_case(Rule::OverIndentedDocstringSectionUnderline, Path::new("D215.py"))]
     #[test_case(
         Rule::BlankLineBeforeDocstringSectionUnderline,
         Path::new("sections.py")
@@ -116,7 +115,6 @@ mod tests {
     )]
     #[test_case(Rule::OverIndentedDocstringSectionUnderline, Path::new("sections.py"))]
     #[test_case(Rule::OverloadWithDocstring, Path::new("D.py"))]
-    #[test_case(Rule::OverloadWithDocstring, Path::new("D418.pyi"))]
     #[test_case(Rule::EscapeSequenceInDocstring, Path::new("D.py"))]
     #[test_case(Rule::UnconventionalDocstringQuotes, Path::new("D.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {

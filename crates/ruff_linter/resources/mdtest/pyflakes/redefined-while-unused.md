@@ -920,3 +920,132 @@ if TYPE_CHECKING:
 from langchain_huggingface.llms.huggingface_endpoint import HuggingFaceEndpoint
 from langchain_huggingface.llms.huggingface_pipeline import HuggingFacePipeline
 ```
+
+## Duplicate aliases within a multiline import
+
+A repeated alias within the same import is reported and removed without changing the alias used
+by the annotation.
+
+<!-- fmt:off -->
+
+```py
+"""Regression test for: https://github.com/astral-sh/ruff/issues/15583"""
+
+from typing import (
+    List,
+    # snapshot: redefined-while-unused
+    List,
+)
+
+
+def foo() -> List[int]: ...
+
+```
+
+```snapshot
+error[F811]: Redefinition of unused `List` from line 4
+ --> src/mdtest_snippet.py:6:5
+  |
+4 |     List,
+  |     ---- previous definition of `List` here
+5 |     # snapshot: redefined-while-unused
+6 |     List,
+  |     ^^^^ `List` redefined here
+help: Remove definition: `List`
+  |
+4 |     List,
+  -     # snapshot: redefined-while-unused
+  -     List,
+5 | )
+  |
+```
+
+<!-- fmt:on -->
+
+## Suppression positions in repeated imports
+
+A directive can suppress a whole import or a single alias. A directive on `List` leaves the
+redefinition of `Sequence` visible; the fix removes that import block.
+
+<!-- fmt:off -->
+
+```py
+"""Test: noqa directives."""
+
+from typing_extensions import List, Sequence
+
+# This should ignore both errors.
+from typing import (  # noqa: F811
+    List,
+    Sequence,
+)
+
+# This should ignore both errors.
+from typing import (  # noqa
+    List,
+    Sequence,
+)
+
+# This should ignore both errors.
+from typing import (
+    List,  # noqa: F811
+    Sequence,  # noqa: F811
+)
+
+# This should ignore both errors.
+from typing import (
+    List,  # noqa
+    Sequence,  # noqa
+)
+
+# This should ignore the first error.
+from typing import (
+    List,  # noqa: F811
+    Sequence,  # snapshot: redefined-while-unused
+)
+
+# This should ignore both errors.
+from typing import (  # noqa
+    List,
+    Sequence,
+)
+
+# This should ignore both errors.
+from typing import List, Sequence  # noqa: F811
+
+# This should ignore both errors.
+from typing import List, Sequence  # noqa
+
+
+def f():
+    # This should ignore both errors.
+    from typing import (  # noqa: F811
+        List,
+        Sequence,
+    )
+
+```
+
+```snapshot
+error[F811]: Redefinition of unused `Sequence` from line 26
+  --> src/mdtest_snippet.py:32:5
+   |
+32 |     Sequence,  # snapshot: redefined-while-unused
+   |     ^^^^^^^^ `Sequence` redefined here
+   |
+  ::: src/mdtest_snippet.py:26:5
+   |
+26 |     Sequence,  # noqa
+   |     -------- previous definition of `Sequence` here
+help: Remove definition: `Sequence`
+   |
+29 | # This should ignore the first error.
+   - from typing import (
+   -     List,  # noqa: F811
+   -     Sequence,  # snapshot: redefined-while-unused
+   - )
+30 |
+   |
+```
+
+<!-- fmt:on -->

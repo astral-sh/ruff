@@ -170,20 +170,6 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::NonPEP695GenericClass, Path::new("UP046_2.py"))]
-    #[test_case(Rule::NonPEP695GenericFunction, Path::new("UP047_1.py"))]
-    fn rules_not_applied_default_typevar_backported(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = path.to_string_lossy().to_string();
-        let diagnostics = test_path(
-            Path::new("pyupgrade").join(path).as_path(),
-            &settings::LinterSettings::for_rule(rule_code)
-                .with_preview_mode()
-                .with_target_version(PythonVersion::PY312),
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
     #[test_case(Rule::OSErrorAlias, Path::new("UP024_0.py"))]
     fn rules_preview(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}__preview", path.to_string_lossy());
