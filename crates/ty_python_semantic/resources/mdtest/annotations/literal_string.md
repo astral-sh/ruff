@@ -426,6 +426,11 @@ def join(prefix: LiteralString, parts: list[LiteralString]):
         reveal_type(result)  # revealed: LiteralString & ~Literal[""]
     else:
         reveal_type(result)  # revealed: Literal[""]
+
+    # Both strings exclude "" and "a", even though we check them in opposite orders.
+    if result and result != "a" and prefix != "a" and prefix:
+        # revealed: LiteralString & ~Literal[""] & ~Literal["a"]
+        reveal_type(result if parts else prefix)
 ```
 
 ## `typing.LiteralString`

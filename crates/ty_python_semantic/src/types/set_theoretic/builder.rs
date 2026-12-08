@@ -163,7 +163,7 @@ fn merge_literal_strings<'db>(
         return Some(Type::from(merged));
     };
     let exclusions = left.negative(db);
-    if exclusions != right.negative(db) {
+    if !exclusions.set_eq(right.negative(db)) {
         return None;
     }
     if merged == left_literal {
