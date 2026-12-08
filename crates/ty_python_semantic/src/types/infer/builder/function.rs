@@ -2111,21 +2111,29 @@ impl KnownFunction {
                 }
             }
 
-            known @ (KnownFunction::DunderImport | KnownFunction::ImportModule) => {
-                let [Some(first), rest @ ..] = parameter_types else {
+            KnownFunction::DunderImport
+            | KnownFunction::ImportModule
+            | KnownFunction::PytestImportOrSkip => {
+                let name = if self == KnownFunction::PytestImportOrSkip {
+                    // The other arguments only affect whether pytest skips the test.
+                    overload
+                        .parameter_type_by_name(db, "modname", false)
+                        .ok()
+                        .flatten()
+                } else if let [name, rest @ ..] = parameter_types
+                    && rest.iter().all(Option::is_none)
+                {
+                    *name
+                } else {
                     return;
                 };
-                let Some(full_module_name) = first.as_string_literal() else {
+                let Some(full_module_name) = name.and_then(Type::as_string_literal) else {
                     return;
                 };
-
-                if rest.iter().any(Option::is_some) {
-                    return;
-                }
 
                 let module_name = full_module_name.value(db);
 
-                if known == KnownFunction::DunderImport && module_name.contains('.') {
+                if self == KnownFunction::DunderImport && module_name.contains('.') {
                     // `__import__("collections.abc")` returns the `collections` module.
                     // `importlib.import_module("collections.abc")` returns the `collections.abc` module.
                     // ty doesn't have a way to represent the return type of the former yet.
