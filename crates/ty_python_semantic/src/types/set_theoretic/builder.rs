@@ -2621,6 +2621,10 @@ fn exclusions_only_append<'db>(
 /// A removal can reorder a pair that was kept during cycle recovery, and
 /// structural substitution can change types without simplifying the result.
 /// Check whether we can keep the sets before inserting elements again.
+///
+/// The returned intersection represents the builder state before `build()`.
+/// Collapsing an enum complement or simplifying a constrained type variable
+/// here could change how we handle the next exclusion.
 #[salsa::tracked(returns(copy), cycle_result=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
 fn normalize_exclusions<'db>(
     db: &'db dyn Db,
@@ -3487,6 +3491,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
 
 #[cfg(test)]
 mod tests {
+    use std::fmt::Write as _;
     use std::sync::Arc;
 
     use super::NegativeIntersectionElements::{Multiple, Shared};
@@ -3511,6 +3516,7 @@ mod tests {
 
     use ruff_db::system::DbWithWritableSystem as _;
     use ruff_python_ast::name::Name;
+    use salsa::plumbing::AsId;
     use ty_module_resolver::KnownModule;
     use ty_python_core::ProgramFile;
 
@@ -4021,24 +4027,59 @@ mod tests {
     }
 
     #[test]
+    fn rebuilding_an_intersection_rewrites_an_exclusion_in_place() {
+        let db = setup_db();
+        let env = db.program_environment();
+        let count = NegativeIntersectionElements::MIN_SHARED_LEN;
+        let intersection = |middle| {
+            let exclusions = (0..=count)
+                .map(|i| {
+                    if i == count / 2 {
+                        middle
+                    } else {
+                        Type::string_literal(&db, i.to_string().as_str())
+                    }
+                })
+                .collect();
+            Type::Intersection(IntersectionType::new(
+                &db,
+                FxOrderSet::from_iter([Type::literal_string()]),
+                Multiple(Arc::new(exclusions)),
+            ))
+        };
+
+        // The only falsy literal string is the empty string. Keep the exclusions
+        // on both sides of `~AlwaysFalsy` in their original order.
+        let rebuilt = IntersectionBuilder::new(&db, &env)
+            .add_positive(intersection(Type::AlwaysFalsy))
+            .build();
+        assert_eq!(rebuilt, intersection(Type::string_literal(&db, "")));
+    }
+
+    #[test]
     fn changing_a_transitive_base_updates_redundant_exclusions() -> anyhow::Result<()> {
         let mut db = setup_db();
         db.write_file("/src/base.py", "class Base: ...")?;
-        db.write_dedented(
-            "/src/main.py",
-            "
+        let mut source = indoc::indoc! {"
             from base import Base
             from middle import Middle
 
             class Leaf[T](Middle): ...
             leaf = Leaf[int]()
             base = Base()
-            ",
-        )?;
+        "}
+        .to_owned();
+        // Use enough unrelated classes to check the ancestry of the whole group.
+        let count = NegativeIntersectionElements::MIN_SHARED_LEN;
+        for i in 0..count {
+            writeln!(source, "class C{i}: ...\nc{i} = C{i}()")?;
+        }
+        db.write_file("/src/main.py", source)?;
         let file = ruff_db::files::system_path_to_file(&db, "/src/main.py")?;
 
         // Only the intermediate class changes. Excluding Base also excludes Leaf[int]
         // exactly when Middle inherits from Base.
+        let mut input_id = None;
         for (parent, keep_leaf) in [("object", true), ("Base", false), ("object", true)] {
             db.write_file(
                 "/src/middle.py",
@@ -4048,15 +4089,16 @@ mod tests {
             let module = ProgramFile::new(&db, file, env.program(&db));
             let instance = |name: &str| global_symbol(&db, module, name).place.expect_type();
             let leaf = instance("leaf");
-            let mut builder = IntersectionBuilder::new(&db, &env);
-            // Pad the prefix so the builder batches the comparison of Leaf[int] with Base.
-            let count = NegativeIntersectionElements::MIN_SHARED_LEN;
-            for i in 0..count {
-                builder = builder.add_negative(Type::int_literal(i64::try_from(i)?));
-            }
-            let Type::Intersection(result) = builder
-                .add_negative(leaf)
-                .add_negative(instance("base"))
+            let exclusions = (0..count)
+                .map(|i| instance(&format!("c{i}")))
+                .chain([leaf, instance("base")])
+                .collect();
+            let input =
+                IntersectionType::new(&db, FxOrderSet::default(), Multiple(Arc::new(exclusions)));
+            assert_eq!(*input_id.get_or_insert(input.as_id()), input.as_id());
+
+            let Type::Intersection(result) = IntersectionBuilder::new(&db, &env)
+                .add_positive(Type::Intersection(input))
                 .build()
             else {
                 panic!("expected an intersection");
