@@ -31,7 +31,11 @@ use crate::{Db, FxIndexMap, FxIndexSet, ProgramEnvironment};
 #[newtype_index]
 struct AssignmentIndex;
 
-type LocalSequent = Sequent<AtomicConstraintId, usize, u16>;
+/// Index into `diagrams` and, during projection, `projected_diagrams`.
+#[newtype_index]
+struct DiagramId;
+
+type LocalSequent = Sequent<AtomicConstraintId, DiagramId, u16>;
 
 // TODO(#29027): Only projection needs to combine the conclusion with another diagram
 // in the same builder. Solution walking can use the original variable order throughout.
@@ -44,8 +48,7 @@ struct ProjectedDiagram {
 /// A diagram implication whose antecedents hold on the current path.
 #[derive(Debug)]
 struct ActiveDiagram {
-    /// Index into `diagrams` and, during projection, `projected_diagrams`.
-    id: usize,
+    id: DiagramId,
     /// Remaining per-path fuel for deductions from this conclusion.
     fuel: u16,
 }
@@ -81,9 +84,9 @@ pub(crate) struct PathAssignments<'db> {
     /// All of the rules that we know for inferring derived constraints on the current path.
     sequents: Vec<LocalSequent>,
     /// Indexed by the conclusion of a diagram implication.
-    diagrams: Vec<&'db CachedDiagram<'db>>,
+    diagrams: IndexVec<DiagramId, &'db CachedDiagram<'db>>,
     /// During projection, each entry in `diagrams` also has a builder-local copy at the same index.
-    projected_diagrams: Option<Vec<ProjectedDiagram>>,
+    projected_diagrams: Option<IndexVec<DiagramId, ProjectedDiagram>>,
     /// Diagram implications in the order they were triggered on this path.
     active_diagrams: Vec<ActiveDiagram>,
     /// The sequents to check when an assignment is added to the path, keyed by the assignment
@@ -232,7 +235,7 @@ impl Default for PathAssignments<'_> {
     fn default() -> Self {
         Self {
             sequents: Vec::default(),
-            diagrams: Vec::new(),
+            diagrams: IndexVec::default(),
             projected_diagrams: None,
             active_diagrams: Vec::new(),
             sequent_antecedents: FxHashMap::default(),
@@ -255,7 +258,7 @@ impl Default for PathAssignments<'_> {
 
 impl<'db> PathAssignments<'db> {
     pub(super) fn for_projection(mut self) -> Self {
-        self.projected_diagrams = Some(Vec::new());
+        self.projected_diagrams = Some(IndexVec::default());
         self
     }
 
@@ -829,8 +832,7 @@ impl<'db> PathAssignments<'db> {
                             let atoms = node.atoms_by_source_order(storage, &order).collect();
                             projected.push(ProjectedDiagram { node, atoms });
                         }
-                        path.diagrams.push(post);
-                        let post = path.diagrams.len() - 1;
+                        let post = path.diagrams.push(post);
                         Sequent::DiagramImplication { ante1, ante2, post }
                     }
                     Sequent::PairImplication {
