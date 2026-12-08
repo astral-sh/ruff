@@ -10067,14 +10067,18 @@ impl<'db> Type<'db> {
         }
     }
 
-    /// Whether changing a specialization's type arguments may affect the result of
-    /// [`Self::apply_specialization`], assuming ordinary substitution without materialization.
-    /// Applying a specialization can still normalize a type whose result is independent.
+    /// Returns whether the result of [`Self::apply_specialization`] can depend on the supplied
+    /// type arguments, assuming ordinary substitution without materialization.
+    /// Even when this returns `false`, applying the specialization can still normalize the type.
     ///
-    /// Dynamic types and class literals are leaves. In unions, nominal instances and generic
-    /// aliases, the visitor reaches every input to substitution, including tuple elements.
-    /// Conservatively treat other forms as dependent. For example, a function literal can
-    /// carry type variables in a lazily computed signature.
+    /// [`any_over_type`] recursively visits union members, tuple elements, and type arguments.
+    /// For `list[T]`, the visitor follows the instance's generic alias to its argument `T`.
+    /// Finding a type variable anywhere in the type suffices to return `true`, even if it
+    /// belongs to a different generic context. A false positive only prevents us from sharing
+    /// a specialization across expected return types.
+    ///
+    /// Dynamic types and class literals are leaves. We conservatively return `true` for other
+    /// forms, such as function literals whose lazily computed signatures can hide type variables.
     fn may_depend_on_specialization(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
         any_over_type(db, env, self, false, |ty| {
             !matches!(
