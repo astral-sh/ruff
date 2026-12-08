@@ -13,6 +13,7 @@ pub(super) use self::named_tuple::{
     DynamicNamedTupleAnchor, DynamicNamedTupleLiteral, NamedTupleField, NamedTupleSpec,
 };
 pub use self::slots::SlotDescriptorType;
+pub(super) use self::static_literal::ClassNamespace;
 pub(crate) use self::static_literal::{
     ExpandedClassBaseEntry, FrozenDataclassDispatch, StaticClassHeader, StaticClassLiteral,
     expanded_class_base_entries,
@@ -79,32 +80,8 @@ use ty_python_core::{place_table, use_def_map};
 mod dynamic_literal;
 mod enum_literal;
 mod implicit_attributes;
-mod member_names;
-pub(super) use self::static_literal::ClassNamespace;
-
-impl MemberLookupPolicy {
-    fn excludes_mro_base<'db>(
-        self,
-        db: &'db dyn Db,
-        class: StaticClassLiteral<'db>,
-        is_self_object: bool,
-    ) -> bool {
-        if !self.mro_no_object_fallback()
-            && !self.meta_class_no_type_fallback()
-            && !self.mro_no_int_or_str_fallback()
-        {
-            return false;
-        }
-        match class.known(db) {
-            Some(KnownClass::Object) => self.mro_no_object_fallback() && !is_self_object,
-            Some(KnownClass::Type) => self.meta_class_no_type_fallback(),
-            Some(KnownClass::Int | KnownClass::Str) => self.mro_no_int_or_str_fallback(),
-            _ => false,
-        }
-    }
-}
-
 mod known;
+mod member_names;
 mod named_tuple;
 mod slots;
 mod static_literal;
