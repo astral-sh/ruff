@@ -1690,6 +1690,37 @@ impl<'db> StaticClassLiteral<'db> {
         member
     }
 
+    /// Class-body symbols and receiver writes across the MRO, shared by all specializations.
+    /// This excludes synthesized members and slot descriptors, so it cannot rule out a
+    /// general class attribute lookup. Only compute it for lookups that need the ancestors.
+    #[salsa::tracked(
+        returns(ref),
+        cycle_initial=|_, _, _, _| NameFilter::ALL,
+        heap_size=ruff_memory_usage::heap_size
+    )]
+    pub(in crate::types) fn mro_member_names(self, db: &'db dyn Db) -> NameFilter {
+        let Ok(ancestors) = self.try_mro_ancestors(db, None) else {
+            return NameFilter::ALL;
+        };
+        let mut names = self.member_sources(db).names;
+        for base in ancestors {
+            match base {
+                ClassBase::Generic | ClassBase::Protocol => {}
+                ClassBase::Class(class) => {
+                    let Some(literal) = class.static_class_literal(db) else {
+                        return NameFilter::ALL;
+                    };
+                    names.union_with(&literal.member_sources(db).names);
+                }
+                ClassBase::Any
+                | ClassBase::Dynamic(_)
+                | ClassBase::Divergent(_)
+                | ClassBase::TypedDict(_) => return NameFilter::ALL,
+            }
+        }
+        names
+    }
+
     /// Collects the namespace and generated-member sources for a class lookup.
     #[salsa::tracked(
         returns(ref),

@@ -5013,6 +5013,16 @@ impl<'db> Type<'db> {
             Some(lookup(db, &env, key.metaclass(db), key.name(db)))
         }
 
+        // Most classes have metaclass `type`. Rule out missing instance attributes before
+        // interning a key for every name looked up on those classes. A custom typeshed can
+        // declare attributes on `type` or any of its bases.
+        if let Type::ClassLiteral(ClassLiteral::Static(metaclass)) = self
+            && metaclass.is_known(db, KnownClass::Type)
+            && !metaclass.mro_member_names(db).may_contain(name)
+        {
+            return PlaceAndQualifiers::unbound();
+        }
+
         // The raw storage lookup has no policy. Descriptor precedence is applied by the caller.
         let key = MetaclassMemberKey::new(db, env.program(db), self, name);
         // During a cycle, let the enclosing class-member query recover as it did without the cache.

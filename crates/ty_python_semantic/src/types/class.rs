@@ -7,6 +7,7 @@ pub(crate) use self::dynamic_literal::{
 pub(super) use self::enum_literal::{DynamicEnumAnchor, DynamicEnumLiteral, EnumSpec};
 use self::implicit_attributes::{AugmentedBindings, ImplicitAttribute};
 pub use self::known::KnownClass;
+pub(super) use self::member_names::NameFilter;
 use self::named_tuple::synthesize_namedtuple_class_member;
 pub(super) use self::named_tuple::{
     DynamicNamedTupleAnchor, DynamicNamedTupleLiteral, NamedTupleField, NamedTupleSpec,
@@ -1911,6 +1912,12 @@ impl<'db> ClassType<'db> {
                 policy,
             ),
         }
+    }
+
+    /// Returns whether this class could define the name in its body or through a receiver write.
+    pub(super) fn may_have_own_member(self, db: &'db dyn Db, name: &str) -> bool {
+        self.static_class_literal(db)
+            .is_none_or(|literal| literal.class_namespace(db).may_have_class_member(name))
     }
 
     /// Returns the inferred type of the class member named `name`. Only bound members
