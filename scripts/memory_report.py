@@ -37,11 +37,21 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Self
 
-KNOWN_PROJECTS: Final = ("flake8", "sphinx", "prefect", "trio")
+# Start NumPy first so the other worker can check the smaller projects alongside it.
+KNOWN_PROJECTS: Final = (
+    "numpy",
+    "flake8",
+    "sphinx",
+    "prefect",
+    "trio",
+    "pydantic",
+    "jinja",
+)
 
 
 @dataclass(slots=True, kw_only=True)
@@ -332,7 +342,7 @@ def run_memory_tests(
     old_reports_dir.mkdir(parents=True, exist_ok=True)
     new_reports_dir.mkdir(parents=True, exist_ok=True)
 
-    for project_name in KNOWN_PROJECTS:
+    def run_project(project_name: str) -> None:
         project_path, ty_command = setup_project(name=project_name, dest=projects_dir)
 
         # Run old ty
@@ -352,6 +362,11 @@ def run_memory_tests(
             project_path=project_path,
             output_path=new_report_path,
         )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        checks = [executor.submit(run_project, name) for name in KNOWN_PROJECTS]
+        for check in checks:
+            check.result()
 
 
 def cmd_compare(args: argparse.Namespace) -> None:
