@@ -53,8 +53,8 @@ use ruff_python_ast::{self as ast, name::Name};
 use ruff_text_size::TextRange;
 use rustc_hash::FxHashSet;
 use ty_module_resolver::{
-    KnownModule, ModuleName, file_to_module, resolve_module_for_import_from, resolve_real_module,
-    resolve_real_module_confident, stub_file_to_real_module,
+    KnownModule, ModuleName, SearchPath, file_to_module, resolve_module_for_import_from,
+    resolve_real_module, resolve_real_module_confident, stub_file_to_real_module,
 };
 use ty_python_core::ast_node_ref::AstNodeRef;
 use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinitionNodeKind};
@@ -1573,6 +1573,14 @@ fn fixture_exposures_from_import<'db>(
     else {
         return Vec::new();
     };
+
+    // The standard library doesn't provide pytest fixtures, so no need to look any further.
+    if imported_module
+        .search_path(db)
+        .is_some_and(SearchPath::is_standard_library)
+    {
+        return Vec::new();
+    }
 
     let Some(imported_file) = imported_module.file(db) else {
         return Vec::new();
