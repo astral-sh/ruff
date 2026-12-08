@@ -1828,6 +1828,42 @@ fn benchmark_list_of_generic_callable(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[list_of_generic_callable]", code);
 }
 
+/// NumPy's binary ufunc tests call the same generic signature with many pairs of operand
+/// types. Only the left operand of this signature contributes to the specialization.
+fn benchmark_generic_call_with_fixed_operand(criterion: &mut Criterion) {
+    const OPERANDS: usize = 24;
+    let mut setup = String::from("class Scalar: ...\ntype Operand = int | Scalar\n");
+    for i in 0..OPERANDS {
+        writeln!(setup, "class Scalar{i}(Scalar): ...").unwrap();
+    }
+    for (name, annotation, prefix) in [
+        ("fixed_operand", "Operand", "x"),
+        ("literal_operand", "int", ""),
+    ] {
+        let mut code = setup.clone();
+        writeln!(
+            code,
+            "def add[T: Scalar](left: T, right: {annotation}, /) -> T: return left"
+        )
+        .unwrap();
+        code.push_str("def check(");
+        for i in 0..OPERANDS {
+            write!(code, "x{i}: Scalar{i}, ").unwrap();
+        }
+        code.push_str(") -> None:\n");
+        for left in 0..OPERANDS {
+            for right in 0..OPERANDS {
+                writeln!(code, "    add(x{left}, {prefix}{right})").unwrap();
+            }
+        }
+        benchmark_micro_case(
+            criterion,
+            &format!("ty_micro[generic_call_with_{name}]"),
+            &code,
+        );
+    }
+}
+
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/4796>.
 ///
 /// Capturing independently bounded generic overloads must not enumerate every combination of
@@ -3853,6 +3889,7 @@ criterion_group!(
     benchmark_recursive_protocol_specialized_receiver,
     benchmark_async_context_manager_recursive_protocol,
     benchmark_list_of_generic_callable,
+    benchmark_generic_call_with_fixed_operand,
     benchmark_paramspec_bounded_overloads,
     benchmark_vararg_parameter_type_accumulation,
     benchmark_typed_dict_get_large_literal_union,

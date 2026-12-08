@@ -7338,6 +7338,180 @@ class BoundedSetter(Base):
     def value[I: int](self, value: I) -> None: ...  # error: [incompatible-property-override]
 ```
 
+## Fixed arguments to a generic function
+
+The left operand determines the return type. Each call still needs to check its right operand,
+including when a single unpacked tuple supplies both operands.
+
+```py
+class Scalar: ...
+class Integer(Scalar): ...
+
+type Operand = int | Scalar
+type Array[T] = list[T]
+
+def add[T: Scalar](left: Array[T], right: Operand, /) -> T:
+    return left[0]
+
+def check(values: Array[Integer], right: Integer, pair: tuple[Array[Integer], int]):
+    reveal_type(add(values, 1))  # revealed: Integer
+    add(values, "wrong")  # error: [invalid-argument-type]
+    reveal_type(add(values, right))  # revealed: Integer
+    reveal_type(add(*pair))  # revealed: Integer
+```
+
+If the fixed parameter rejects an argument, we still recover the same specialization for
+diagnostics. A later call with a valid argument uses the ordinary solution.
+
+```py
+def collect[T](item: T, mode: int | bytes) -> list[T]:
+    return [item]
+
+def check_recovery(bad: str):
+    invalid = collect(42, bad)  # error: [invalid-argument-type]
+    reveal_type(invalid)  # revealed: list[Literal[42]]
+    reveal_type(collect(42, 0))  # revealed: list[int]
+```
+
+A fixed parameter can also decide which overload matches.
+
+```py
+from typing import overload
+
+@overload
+def pick[T](values: list[T], other: Operand) -> list[T]: ...
+@overload
+def pick[T](values: list[T], other: bytes) -> T: ...
+def pick(values, other): ...
+def check_overloads(values: list[Integer], other: Integer):
+    reveal_type(pick(values, other))  # revealed: list[Integer]
+    reveal_type(pick(values, b""))  # revealed: Integer
+    pick(values, "wrong")  # error: [no-matching-overload]
+```
+
+## Type variables in instance attributes
+
+A class can expose a method's type parameter through an inferred attribute. Matching that attribute
+against a protocol member can contribute a bound when solving a call.
+
+```py
+from collections.abc import Callable
+from typing import Protocol
+
+class HasOffset(Protocol):
+    @property
+    def offset(self) -> int: ...
+
+class Adder:
+    def bind[T: int](self, offset: T | None = None, source: HasOffset | None = None) -> Callable[[T], int]:
+        if offset is not None:
+            self.offset = offset
+        delta = source.offset if source is not None else (offset or 0)
+        return lambda value: value + delta
+
+first = Adder()
+first.bind(42)
+add_offset = Adder().bind(source=first)
+reveal_type(add_offset)  # revealed: (int, /) -> int
+add_offset(1)  # ok
+add_offset("oops")  # error: [invalid-argument-type]
+```
+
+A recursive union can match the argument through `Base` alone. Matching the `HasOffset` arm also
+constrains the callback's parameter through the inferred `offset` attribute.
+
+```py
+class Base: ...
+
+type Source = Base | HasOffset | list[Source]
+
+class RecursiveAdder(Base):
+    def bind[T: int](self, source: Source, offset: T | None = None) -> Callable[[T], int]:
+        if offset is not None:
+            self.offset = offset
+        return lambda value: value + 1
+
+callback = RecursiveAdder().bind(RecursiveAdder())
+reveal_type(callback)  # revealed: (int, /) -> int
+callback("oops")  # error: [invalid-argument-type]
+```
+
+The same inference applies when an `Any` tag lets the tuple match either arm of a nonrecursive
+union.
+
+```py
+from typing import Any
+
+type Pair = tuple[HasOffset, str] | tuple[object, int | None]
+
+class TaggedAdder:
+    def bind[T: int](self, source: Pair, offset: T | None = None) -> Callable[[T], int]:
+        if offset is not None:
+            self.offset = offset
+        return lambda value: value + 1
+
+def check(tag: Any):
+    callback = TaggedAdder().bind((TaggedAdder(), tag))
+    reveal_type(callback)  # revealed: (int, /) -> int
+    callback("oops")  # error: [invalid-argument-type]
+```
+
+## Literal arguments to nominal parameters
+
+Different integer literals give the same return type. Each call still checks the literal against the
+parameter type.
+
+```py
+def repeat[T](item: T, count: int) -> list[T]:
+    return [item] * count
+
+reveal_type(repeat(42, 1))  # revealed: list[int]
+repeat(42, "two")  # error: [invalid-argument-type]
+reveal_type(repeat(42, 2))  # revealed: list[int]
+```
+
+For a generic parameter, the literal's fallback class can supply a type argument through a base
+class.
+
+```py
+from enum import Enum
+
+class Box[T]: ...
+
+class Code(Box[int], Enum):
+    RED = 1
+
+def unbox[T](value: Box[T]) -> T:
+    raise NotImplementedError
+
+reveal_type(unbox(Code.RED))  # revealed: int
+```
+
+## Enum literals as protocol arguments
+
+`Color.RED` satisfies `Red` because its name is always `"RED"`. During inference, the fallback type
+`Color` has a less precise name, so error recovery preserves the literal type of `item`.
+
+```py
+from enum import Enum
+from typing import Literal, Protocol
+
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+
+class Red(Protocol):
+    @property
+    def name(self) -> Literal["RED"]: ...
+
+def collect[T](item: T, color: Red) -> list[T]:
+    return [item]
+
+items = collect(42, Color.RED)
+reveal_type(items)  # revealed: list[Literal[42]]
+only_42: list[Literal[42]] = items  # ok
+```
+
 ## Recursive calls preserve captured type variables
 
 A recursive call can infer a new specialization of the function's type parameter. A nested function
