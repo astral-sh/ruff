@@ -1518,8 +1518,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 );
             }
             Some(CurrentAssignment::Named(named)) => {
-                self.mark_comprehension_named_target(place_id, named.target.range());
-                self.add_definition(place_id, named);
+                // See https://peps.python.org/pep-0572/#differences-between-assignment-expressions-and-assignment-statements
+                if named.target.is_name_expr() {
+                    self.mark_comprehension_named_target(place_id, named.target.range());
+                    self.add_definition(place_id, named);
+                }
             }
             Some(CurrentAssignment::Comprehension {
                 unpack,
@@ -3633,14 +3636,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             ast::Expr::Named(node) => {
                 self.visit_expr(&node.value);
 
-                // See https://peps.python.org/pep-0572/#differences-between-assignment-expressions-and-assignment-statements
-                if node.target.is_name_expr() {
-                    self.push_assignment(CurrentAssignment::Named(node));
-                    self.visit_expr(&node.target);
-                    self.pop_assignment();
-                } else {
-                    self.visit_expr(&node.target);
-                }
+                // In `items[[key] := 1] = 2`, the parser marks `key` as a store. Even this
+                // invalid target needs its own assignment context so we don't bind `key` to `2`.
+                self.push_assignment(CurrentAssignment::Named(node));
+                self.visit_expr(&node.target);
+                self.pop_assignment();
             }
             ast::Expr::Lambda(lambda) => {
                 self.current_statement_mut()

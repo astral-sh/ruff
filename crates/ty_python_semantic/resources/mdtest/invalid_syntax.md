@@ -106,6 +106,18 @@ out = (obj.attr := obj).attr
 out = (obj[0] := obj).attr
 ```
 
+Unpacking leaves `key` unchanged because it appears only inside the invalid walrus target.
+
+```py
+items = {}
+key = 0
+
+# error: [invalid-syntax] "Assignment expression target must be an identifier"
+items[[key] := 1], other = 2, 3
+reveal_type(key)  # revealed: Literal[0]
+reveal_type(other)  # revealed: Literal[3]
+```
+
 ## Multiple starred assignment targets
 
 Even when a recovered assignment has more than one starred target, unpacking records types for its
