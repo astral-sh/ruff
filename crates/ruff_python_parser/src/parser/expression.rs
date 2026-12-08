@@ -23,7 +23,7 @@ use crate::string::{
 };
 use crate::token_set::TokenSet;
 use crate::{
-    InterpolatedStringErrorType, Mode, ParseErrorType, UnsupportedSyntaxError,
+    InterpolatedStringErrorType, Mode, ParseError, ParseErrorType, UnsupportedSyntaxError,
     UnsupportedSyntaxErrorKind,
 };
 
@@ -182,10 +182,23 @@ impl<'src> Parser<'src> {
         // In `yield x, y`, the tuple is the value of the yield. In `yield, y`,
         // the yield is a tuple element and needs its own parentheses.
         let keyword = self.current_token_range();
+        let error_index = self.errors.len();
         let parsed = parse(self, context.with_yield_expression_allowed());
 
         if !matches!(parsed.expr, Expr::Yield(_) | Expr::YieldFrom(_)) {
-            self.add_error(ParseErrorType::UnparenthesizedYieldExpression, keyword);
+            let already_reported = self.errors[error_index.saturating_sub(1)..]
+                .iter()
+                .any(|error| error.location.start() == keyword.start());
+            if !already_reported {
+                // Keep the yield diagnostic ahead of errors from expression recovery.
+                self.errors.insert(
+                    error_index,
+                    ParseError {
+                        error: ParseErrorType::UnparenthesizedYieldExpression,
+                        location: keyword,
+                    },
+                );
+            }
         }
 
         parsed
