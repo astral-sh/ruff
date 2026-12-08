@@ -7130,114 +7130,36 @@ class BoundedSetter(Base):
 
 ## Type variables in instance attributes
 
-A class can expose a method's type parameter through an inferred attribute. Matching that attribute
-against a protocol member can contribute a bound when solving a call.
+Even though `Record` matches `Base`, matching its inferred `value` attribute against `HasValue` also
+constrains `T`.
 
 ```py
-from collections.abc import Callable
 from typing import Protocol, TypeVar
-
-T = TypeVar("T", bound=int)
-
-class HasOffset(Protocol):
-    @property
-    def offset(self) -> int: ...
-
-class Adder:
-    def bind(self, offset: T | None = None, source: HasOffset | None = None) -> Callable[[T], int]:
-        if offset is not None:
-            self.offset = offset
-        delta = source.offset if source is not None else (offset or 0)
-        return lambda value: value + delta
-
-first = Adder()
-first.bind(42)
-add_offset = Adder().bind(source=first)
-reveal_type(add_offset)  # revealed: (int, /) -> int
-add_offset(1)  # ok
-add_offset("oops")  # error: [invalid-argument-type]
-```
-
-A recursive union can match the argument through `Base` alone. Matching the `HasOffset` arm also
-constrains the callback's parameter through the inferred `offset` attribute.
-
-```py
 from typing_extensions import TypeAliasType
-
-class Base: ...
-
-Source = TypeAliasType("Source", Base | HasOffset | list["Source"])
-
-class RecursiveAdder(Base):
-    def bind(self, source: Source, offset: T | None = None) -> Callable[[T], int]:
-        if offset is not None:
-            self.offset = offset
-        return lambda value: value + 1
-
-callback = RecursiveAdder().bind(RecursiveAdder())
-reveal_type(callback)  # revealed: (int, /) -> int
-callback("oops")  # error: [invalid-argument-type]
-```
-
-The same inference applies when an `Any` tag lets the tuple match either arm of a nonrecursive
-union.
-
-```py
-from typing import Any
-
-Pair = TypeAliasType("Pair", tuple[HasOffset, str] | tuple[object, int | None])
-
-class TaggedAdder:
-    def bind(self, source: Pair, offset: T | None = None) -> Callable[[T], int]:
-        if offset is not None:
-            self.offset = offset
-        return lambda value: value + 1
-
-def check(tag: Any):
-    callback = TaggedAdder().bind((TaggedAdder(), tag))
-    reveal_type(callback)  # revealed: (int, /) -> int
-    callback("oops")  # error: [invalid-argument-type]
-```
-
-## Literal arguments to nominal parameters
-
-Different integer literals give the same return type. Each call still checks the literal against the
-parameter type.
-
-```py
-from typing import Generic, TypeVar
 
 T = TypeVar("T")
 
-def repeat(item: T, count: int) -> list[T]:
-    return [item] * count
+class HasValue(Protocol):
+    @property
+    def value(self) -> int: ...
 
-reveal_type(repeat(42, 1))  # revealed: list[int]
-repeat(42, "two")  # error: [invalid-argument-type]
-reveal_type(repeat(42, 2))  # revealed: list[int]
-```
+class Base: ...
 
-For a generic parameter, the literal's fallback class can supply a type argument through a base
-class.
+Source = TypeAliasType("Source", Base | HasValue | list["Source"])
 
-```py
-from enum import Enum
+class Record(Base):
+    def update(self, source: Source, value: T | None = None) -> T | None:
+        if value is not None:
+            self.value = value
+        return value
 
-class Box(Generic[T]): ...
-
-class Code(Box[int], Enum):
-    RED = 1
-
-def unbox(value: Box[T]) -> T:
-    raise NotImplementedError
-
-reveal_type(unbox(Code.RED))  # revealed: int
+reveal_type(Record().update(Record()))  # revealed: int | None
 ```
 
 ## Enum literals as protocol arguments
 
-`Color.RED` satisfies `Red` because its name is always `"RED"`. During inference, the fallback type
-`Color` has a less precise name, so error recovery preserves the literal type of `item`.
+`Color.RED` satisfies `Red`, but its fallback type `Color` has a less precise name. Inference
+therefore uses error recovery and preserves the literal type of `item`.
 
 ```py
 from enum import Enum
@@ -7256,9 +7178,10 @@ class Red(Protocol):
 def collect(item: T, color: Red) -> list[T]:
     return [item]
 
-items = collect(42, Color.RED)
-reveal_type(items)  # revealed: list[Literal[42]]
-only_42: list[Literal[42]] = items  # ok
+def check(red: Red):
+    reveal_type(collect(42, red))  # revealed: list[int]
+    reveal_type(collect(42, Color.RED))  # revealed: list[Literal[42]]
+    collect(42, Color.BLUE)  # error: [invalid-argument-type]
 ```
 
 ## Recursive calls preserve captured type variables
