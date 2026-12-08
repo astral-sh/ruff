@@ -56,7 +56,40 @@ def f(numbers: dict[str, int], values: dict[str, Any], unknown):
     sys.exit()  # ok
 ```
 
-## Intersections with `None`
+## Singleton results
+
+A singleton return type tells us exactly which object a call will return. We allow discarding that
+result. Both `bool` and `Literal[True] | None` leave two possibilities, so we warn for those.
+
+```py
+from typing import Literal
+
+def finish() -> Literal[True]:
+    return True
+
+def ready() -> bool:
+    return True
+
+def try_finish() -> Literal[True] | None: ...
+
+finish()  # ok
+ready()  # error: [unused-call-result]
+try_finish()  # error: [unused-call-result]
+```
+
+Type guards also return a boolean that can be either `True` or `False`.
+
+```py
+from typing import TypeGuard
+
+def is_int(value: object) -> TypeGuard[int]:
+    return isinstance(value, int)
+
+def check(value: object):
+    is_int(value)  # error: [unused-call-result]
+```
+
+## Intersections with singletons
 
 After narrowing `items` to a list, ty infers `Any & None` for the result of `clear`. The only
 possible result is still `None`, so we allow discarding it.
@@ -76,6 +109,20 @@ def make_child(base):
     class Child(base):
         def __init__(self):
             super().__init__()  # ok
+```
+
+The same applies to `Any & Literal[True]`.
+
+```py
+from typing import Literal
+
+class Task:
+    def finish(self) -> Literal[True]:
+        return True
+
+def finish_task(task: Any):
+    if isinstance(task, Task):
+        task.finish()  # ok
 ```
 
 ## Recursive inference
@@ -160,6 +207,15 @@ async def save() -> None: ...
 async def main():
     await fetch()  # error: [unused-call-result] "`int`"
     await save()  # ok
+```
+
+`asyncio.Event.wait` always returns `True` when it completes, so there's no need to use the result.
+
+```py
+import asyncio
+
+async def wait_for_start(start: asyncio.Event):
+    await start.wait()  # ok
 ```
 
 ## Discarded coroutines

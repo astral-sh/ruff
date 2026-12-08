@@ -8979,15 +8979,17 @@ Added in <a href="https://github.com/astral-sh/ty/releases/tag/1.2.1">1.2.1</a> 
 
 Checks for standalone calls that discard a return value.
 
-A call that returns only `None` or never returns (`Never`) leaves the caller with no useful result,
-so ty allows it as a statement. A call with return type `int | None` can produce an integer, so ty
-reports the call if you discard its result.
+ty allows you to discard a result of a singleton type, such as `None` or `Literal[True]`, because
+you already know which object the call will return. A call with return type `int | None` can produce
+an integer, so ty reports the call if you discard its result. Calls that never return (`Never`) are
+also exempt.
 
 If `fetch` is an async function, the statement `fetch()` discards a coroutine. Only
 [`unused-coroutine`](#unused-coroutine) checks for discarded coroutines.
 
-For `await fetch()`, this rule checks the result of `await`. If `fetch` is annotated with `-> None`,
-ty allows the statement. If it's annotated with `-> int`, ty reports the unused integer.
+For `await fetch()`, this rule checks the result of `await`. If `fetch` is annotated with `-> int`,
+ty reports the unused integer. For an `asyncio.Event` named `event`, ty allows `await event.wait()`
+because it always returns `True` when it completes.
 
 **Why is this bad?**
 

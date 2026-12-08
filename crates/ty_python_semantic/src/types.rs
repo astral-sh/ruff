@@ -4575,12 +4575,36 @@ impl<'db> Type<'db> {
                 .is_some_and(|complement| complement.is_singleton(db)),
             Type::EnumComplement(complement) => complement.is_singleton(db),
             Type::AlwaysTruthy | Type::AlwaysFalsy => false,
-            Type::TypeIs(type_is) => type_is.is_bound(db),
-            Type::TypeGuard(type_guard) => type_guard.is_bound(db),
+            // Binding a guard identifies the place it narrows. It doesn't determine
+            // whether the guard returns `True` or `False`.
+            Type::TypeIs(_) | Type::TypeGuard(_) => false,
             Type::TypeForm(_) => false,
             Type::TypedDict(_) => false,
             Type::TypeAlias(alias) => alias.value_type(db).is_singleton(db, env),
             Type::NewTypeInstance(newtype) => newtype.concrete_base_type(db).is_singleton(db, env),
+        }
+    }
+
+    /// Returns whether this type is known to have at most one inhabitant.
+    ///
+    /// Unlike a singleton, a subtype of a singleton can be empty. For example,
+    /// `Any & Literal[True]` can only contain `True`, but it may be empty.
+    fn has_at_most_one_inhabitant(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+        if self.is_singleton(db, env) {
+            return true;
+        }
+
+        match self.resolve_type_alias(db) {
+            Type::Never => true,
+            Type::Intersection(intersection) => intersection
+                .positive(db)
+                .iter()
+                .any(|ty| ty.is_singleton(db, env)),
+            Type::TypeVar(typevar) => typevar
+                .typevar(db)
+                .upper_bound(db, env)
+                .is_some_and(|bound| bound.is_never() || bound.is_singleton(db, env)),
+            _ => false,
         }
     }
 
@@ -13511,10 +13535,6 @@ impl<'db> TypeIsType<'db> {
             self.place_info(db),
         ))
     }
-
-    fn is_bound(self, db: &'db dyn Db) -> bool {
-        self.place_info(db).is_some()
-    }
 }
 
 impl<'db> VarianceInferable<'db> for TypeIsType<'db> {
@@ -13577,10 +13597,6 @@ impl<'db> TypeGuardType<'db> {
     #[must_use]
     fn with_type(self, db: &'db dyn Db, ty: Type<'db>) -> Type<'db> {
         Type::TypeGuard(Self::new(db, ty, self.place_info(db)))
-    }
-
-    fn is_bound(self, db: &'db dyn Db) -> bool {
-        self.place_info(db).is_some()
     }
 }
 
