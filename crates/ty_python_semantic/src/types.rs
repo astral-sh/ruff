@@ -11199,7 +11199,7 @@ impl<'db> Type<'db> {
                 LiteralValueTypeKind::String(literal) => {
                     let value = literal.value(db);
                     // How `repr` escapes non-ASCII characters depends on the Python version's
-                    // Unicode database, so we only infer a literal for ASCII strings.
+                    // Unicode database, so we only infer the exact value for ASCII strings.
                     if value.is_ascii() {
                         let escape = UnicodeEscape::new_repr(value);
                         Type::string_literal(
@@ -11207,7 +11207,7 @@ impl<'db> Type<'db> {
                             escape.str_repr(TripleQuotes::No).to_compact_string(),
                         )
                     } else {
-                        KnownClass::Str.to_instance(db, env)
+                        Type::literal_string()
                     }
                 }
                 LiteralValueTypeKind::LiteralString => Type::literal_string(),

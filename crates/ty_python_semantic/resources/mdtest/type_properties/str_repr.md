@@ -45,5 +45,5 @@ def _(
     reveal_type(repr(j))  # revealed: Literal["'a\\tb\\\\'"]
     reveal_type(repr(k))  # revealed: Literal["'\\n\\r\\x05\\x7f'"]
     # How `repr` escapes non-ASCII characters depends on the Python version's Unicode database.
-    reveal_type(repr(l))  # revealed: str
+    reveal_type(repr(l))  # revealed: LiteralString
 ```
