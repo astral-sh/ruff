@@ -58,8 +58,6 @@ x += "Hello"
 reveal_type(x)  # revealed: int
 ```
 
-
-
 ## Unsupported types
 
 ```py
