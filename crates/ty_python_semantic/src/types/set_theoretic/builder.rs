@@ -45,7 +45,7 @@ use std::convert::Infallible;
 use std::hint::cold_path;
 use std::ops::{ControlFlow, Range};
 
-use self::intersection_index::IntersectionIndex;
+use self::intersection_index::NominalIntersectionIndex;
 use super::generic_gradual_intersections::{GenericIntersection, generic_gradual_intersection};
 use super::{OrderedUnionInput, RecursivelyDefined, WIDE_UNION};
 use crate::types::enums::EnumComplement;
@@ -886,11 +886,12 @@ struct LiteralChecks<'db> {
 }
 
 /// A run of intersections can follow a prefix of e.g. nominal instances.
-/// Later insertions can use either index. Moving members invalidates both.
+/// Later insertions can use the prefix or a run. Moving members invalidates all indexes.
 #[derive(Clone, Default)]
 struct UnionChecks<'db> {
     prefix: Option<PrefixChecks<'db>>,
-    intersections: Option<Box<IntersectionIndex>>,
+    nominal_intersections: Option<Box<NominalIntersectionIndex>>,
+    attribute_intersections: Option<Box<IndexedRun<u64>>>,
 }
 
 #[derive(Clone)]

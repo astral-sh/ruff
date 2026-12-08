@@ -29,8 +29,8 @@ use crate::types::{ClassBase, ClassLiteral, ClassType, IntersectionType, KnownCl
 use crate::{Db, Program, ProgramEnvironment};
 
 #[derive(Clone, Default)]
-pub(super) struct IntersectionIndex {
-    keys: IndexedRun<u64>,
+pub(super) struct NominalIntersectionIndex {
+    masks: IndexedRun<u64>,
     independent: Option<bool>,
 }
 
@@ -59,33 +59,33 @@ impl<'db> UnionBuilder<'db> {
         if self.elements.len() + 1 < bound_count {
             return None;
         }
-        let attributes = matches!(
-            bounds.iter_negative(db).next(),
-            Some(Type::ProtocolInstance(_))
-        );
-        let key = |member| {
-            if attributes {
-                attribute_key(db, self.env.program(db), bounds, member)
-            } else {
-                exclusion_mask(db, bounds, member)
-            }
-        };
-        let incoming_key = key(incoming)?;
+
+        let attribute_key = |member| attribute_key(db, &self.env, bounds, member);
+        if let Some(key) = attribute_key(incoming) {
+            let attributes = self
+                .checks
+                .get_or_insert_default()
+                .attribute_intersections
+                .get_or_insert_default();
+            attributes.extend(&self.elements, ANCHOR, |_, member| {
+                attribute_key(member.as_intersection()?)
+            });
+            return Some(attributes.range.start..attributes.first_candidate(key));
+        }
+
+        let mask = exclusion_mask(db, bounds, incoming)?;
         let index = self
             .checks
             .get_or_insert_default()
-            .intersections
+            .nominal_intersections
             .get_or_insert_default();
         if index.independent == Some(false) {
             return None;
         }
-        index.keys.extend(&self.elements, ANCHOR, |_, member| {
-            key(member.as_intersection()?)
+        index.masks.extend(&self.elements, ANCHOR, |_, member| {
+            exclusion_mask(db, bounds, member.as_intersection()?)
         });
-        let skip = index.keys.range.start..index.keys.first_candidate(incoming_key);
-        if attributes {
-            return Some(skip);
-        }
+        let skip = index.masks.range.start..index.masks.first_candidate(mask);
 
         // Proving independence compares every pair of bounds. Wait until the
         // run plus the incoming member has at least that many member pairs.
@@ -189,7 +189,7 @@ fn has_independent_nominal_bounds<'db>(
 /// coexist, so the arms cannot restore or merge one another's exclusions.
 fn attribute_key<'db>(
     db: &'db dyn Db,
-    program: Program<'db>,
+    env: &ProgramEnvironment<'db>,
     bounds: IntersectionType<'db>,
     member: IntersectionType<'db>,
 ) -> Option<u64> {
@@ -213,7 +213,7 @@ fn attribute_key<'db>(
             return None;
         };
         let interface = protocol.interface();
-        if interface.program(db) != program
+        if interface.program(db) != env.program(db)
             || !names.insert(independent_attribute_hash(db, interface)?)
         {
             return None;
