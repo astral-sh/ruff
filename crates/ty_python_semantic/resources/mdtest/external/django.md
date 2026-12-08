@@ -583,6 +583,18 @@ def _(not_abstract: NotAbstract, abstract: Abstract):
     abstract.id  # error: [missing-attribute]
 ```
 
+A model can replace the inherited `Meta` with a new nested class, but an incompatible attribute
+still triggers an override error.
+
+```py
+class Book(AbstractBook):
+    class Meta:  # ok
+        ordering = ["id"]
+
+class InvalidBook(AbstractBook):
+    Meta: int = 0  # error: [incompatible-attribute-override]
+```
+
 Configuration inherited from an ordinary class retains its `abstract` setting.
 
 ```py

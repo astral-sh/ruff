@@ -473,6 +473,8 @@ fn attribute_violation<'db>(
     // configuration that would lead to invalid override errors. We suppress errors for that exact
     // pattern.
     if name == "Meta"
+        && source.qualifiers.contains(TypeQualifiers::NESTED_CLASS)
+        && target.qualifiers.contains(TypeQualifiers::NESTED_CLASS)
         && receiver
             .nominal_class(db, env)
             .and_then(|class| class.static_class_literal(db))
