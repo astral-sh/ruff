@@ -363,11 +363,6 @@ fn primary_key_property<'db>(
     instance: Type<'db>,
     field: Type<'db>,
 ) -> Option<Type<'db>> {
-    // A relation used as the primary key already has a writable property for its stored ID.
-    if matches!(field, Type::PropertyInstance(_)) {
-        return Some(field);
-    }
-
     let read_ty =
         field.class_variable_read_type(db, env, Some(instance), instance.to_meta_type(db, env))?;
     let write_ty = field_write_type(db, env, instance, field, read_ty);
