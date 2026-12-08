@@ -23,13 +23,13 @@ use crate::{
         DefinedPlace, Definedness, Place, PlaceAndQualifiers, Provenance, place_from_declarations,
     },
     types::{
-        ApplyTypeMappingVisitor, BindingContext, BoundTypeVarIdentity, BoundTypeVarInstance,
-        CallableType, ClassBase, ClassLiteral, ClassType, ErrorContext, FindLegacyTypeVarsVisitor,
-        GenericAlias, GenericContext, InstanceFallbackShadowsNonDataDescriptor, KnownFunction,
-        KnownInstanceType, MaterializationKind, MemberLookupErrorKind, MemberLookupKey,
-        MemberLookupPolicy, MemberLookupResult, Parameter, ProtocolInstanceType, SelfBinding,
-        Signature, StaticClassLiteral, Type, TypeMapping, TypeQualifiers, TypeVarVariance,
-        UnionType, VarianceInferable, VarianceTerm,
+        ApplyTypeMappingVisitor, BindingContext, BoundTypeVarInstance, CallableType, ClassBase,
+        ClassLiteral, ClassType, ErrorContext, FindLegacyTypeVarsVisitor, GenericAlias,
+        GenericContext, InstanceFallbackShadowsNonDataDescriptor, KnownFunction, KnownInstanceType,
+        MaterializationKind, MemberLookupErrorKind, MemberLookupKey, MemberLookupPolicy,
+        MemberLookupResult, Parameter, ProtocolInstanceType, SelfBinding, Signature,
+        StaticClassLiteral, Type, TypeMapping, TypeQualifiers, TypeVarVariance, UnionType,
+        VarianceContext, VarianceInferable, VarianceTerm,
         constraints::{ConstraintSet, IteratorConstraintsExtension, OptionConstraintsExtension},
         context::InferContext,
         diagnostic::{INVALID_PROTOCOL, report_undeclared_protocol_member},
@@ -1226,16 +1226,11 @@ impl<'db> ProtocolMemberWrite<'db> {
 }
 
 impl<'db> VarianceInferable<'db> for ProtocolInterface<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         VarianceTerm::join(
-            db,
-            self.variance_types(db, env)
-                .map(|(ty, variance)| ty.with_polarity(variance).variance_of(db, env, typevar)),
+            context.db,
+            self.variance_types(context.db, context.env)
+                .map(|(ty, variance)| ty.with_polarity(variance).build_variance_term(context)),
         )
     }
 }

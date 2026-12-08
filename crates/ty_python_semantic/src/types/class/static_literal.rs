@@ -52,8 +52,12 @@ use crate::{
         mro::{Mro, MroIterator},
         signatures::CallableSignature,
         tuple::{FixedLengthTuple, Tuple},
-        typed_dict::{TypedDictParams, TypedDictType, typed_dict_params_from_class_def},
-        variance::{MemberVariance, VarianceInferable, VarianceOrigin, VarianceTerm},
+        typed_dict::{
+            TypedDictField, TypedDictParams, TypedDictType, typed_dict_params_from_class_def,
+        },
+        variance::{
+            MemberVariance, VarianceContext, VarianceInferable, VarianceOrigin, VarianceTerm,
+        },
         visitor::{TypeCollector, TypeVisitor, walk_type_with_recursion_guard},
     },
 };
@@ -912,6 +916,32 @@ impl<'db> StaticClassLiteral<'db> {
         .map_err(Box::as_ref)
     }
 
+    /// Whether neither class can appear in the other's MRO. Specialization preserves
+    /// class identities. An invalid or incomplete MRO leaves this question open.
+    pub(in crate::types) fn is_unrelated_to(self, db: &'db dyn Db, other: Self) -> bool {
+        self != other && self.excludes_ancestor(db, other) && other.excludes_ancestor(db, self)
+    }
+
+    /// Whether a known MRO rules out `target` as an ancestor.
+    pub(in crate::types) fn excludes_ancestor(self, db: &'db dyn Db, target: Self) -> bool {
+        self.excludes_ancestors(db, |class| class == target)
+    }
+
+    /// Whether the unspecialized MRO rules out all matching classes as proper ancestors.
+    pub(in crate::types) fn excludes_ancestors(
+        self,
+        db: &'db dyn Db,
+        matches: impl Fn(Self) -> bool,
+    ) -> bool {
+        self.try_mro_ancestors(db, None).is_ok_and(|bases| {
+            bases.iter().all(|base| match base {
+                ClassBase::Class(class) => !class.static_class_literal(db).is_some_and(&matches),
+                ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => false,
+                ClassBase::Generic | ClassBase::Protocol | ClassBase::TypedDict(_) => true,
+            })
+        })
+    }
+
     /// Whether every generic ancestor takes a prefix of this class's type arguments
     /// or a single fixed `Any`.
     ///
@@ -950,7 +980,7 @@ impl<'db> StaticClassLiteral<'db> {
 
         #[salsa::tracked(
             returns(as_ref),
-            cycle_initial=|db, id, _, input| mro_ancestors_cycle_initial(db, id, input),
+            cycle_initial=|db, _, _, class| Err(Box::new(StaticMroError::cycle(db, class))),
             heap_size=ruff_memory_usage::heap_size
         )]
         fn named_tuple_ancestors<'db>(
@@ -997,7 +1027,7 @@ impl<'db> StaticClassLiteral<'db> {
 
     #[salsa::tracked(
         returns(as_ref),
-        cycle_initial=|db, id, _, input| mro_ancestors_cycle_initial(db, id, input),
+        cycle_initial=|db, _, _, class| Err(Box::new(StaticMroError::cycle(db, class))),
         heap_size=ruff_memory_usage::heap_size
     )]
     fn try_mro_ancestors_unspecialized(
@@ -2530,7 +2560,7 @@ impl<'db> StaticClassLiteral<'db> {
                     .as_typed_dict()
                     .expect("TypedDict code generation should use a TypedDict instance"),
                 name,
-                || TypedDictFields::Static(self.fields(db, specialization, field_policy)),
+                || TypedDictFields::Static(self.typed_dict_fields(db, specialization)),
             ),
             _ => None,
         }
@@ -2787,6 +2817,43 @@ impl<'db> StaticClassLiteral<'db> {
         specialization: Option<Specialization<'db>>,
         field_policy: CodeGeneratorKind<'db>,
     ) -> FxIndexMap<Name, Field<'db>> {
+        let mut fields = self.collect_fields(db, specialization, field_policy, Field::clone);
+        fields.shrink_to_fit();
+        fields
+    }
+
+    /// The fields of a class-based `TypedDict` in declaration order.
+    ///
+    /// Method synthesis and schema construction must share this query because both can
+    /// recursively request these fields. Both callers iterate, so we only need to
+    /// retain the names and `TypedDict` fields after merging the bases.
+    #[salsa::tracked(
+        returns(deref),
+        cycle_initial=|_, _, _, _, _| Box::default(),
+        heap_size=ruff_memory_usage::heap_size
+    )]
+    pub(crate) fn typed_dict_fields(
+        self,
+        db: &'db dyn Db,
+        specialization: Option<Specialization<'db>>,
+    ) -> Box<[(Name, TypedDictField<'db>)]> {
+        self.collect_fields(
+            db,
+            specialization,
+            CodeGeneratorKind::TypedDict,
+            TypedDictField::from_field,
+        )
+        .into_iter()
+        .collect()
+    }
+
+    fn collect_fields<F>(
+        self,
+        db: &'db dyn Db,
+        specialization: Option<Specialization<'db>>,
+        field_policy: CodeGeneratorKind<'db>,
+        convert: impl Fn(&Field<'db>) -> F,
+    ) -> FxIndexMap<Name, F> {
         enum FieldSource<'db> {
             Static(StaticClassLiteral<'db>, Option<Specialization<'db>>),
             DynamicTypedDict(DynamicTypedDictLiteral<'db>),
@@ -2797,6 +2864,11 @@ impl<'db> StaticClassLiteral<'db> {
             CodeGeneratorKind::NamedTuple,
             "Collecting `fields` for NamedTuples should short-circuit in `fields()`"
         );
+
+        let field_entry = |(name, field): (&Name, &Field<'db>)| {
+            // Exclude KW_ONLY sentinels so they cannot shadow inherited fields.
+            (!field.is_kw_only_sentinel(db)).then(|| (name.clone(), convert(field)))
+        };
 
         let mut class_variables = FxIndexSet::default();
         let mut map: FxIndexMap<_, _> = self
@@ -2836,32 +2908,22 @@ impl<'db> StaticClassLiteral<'db> {
                         }
                     }
 
-                    Either::Left(
-                        own_fields
-                            .fields
-                            .iter()
-                            .map(|(name, field)| (name.clone(), field.clone())),
-                    )
+                    Either::Left(own_fields.fields.iter().filter_map(field_entry))
                 }
                 FieldSource::DynamicTypedDict(typeddict) => {
-                    Either::Right(typeddict.items(db).iter().map(|(name, td_field)| {
-                        (
-                            name.clone(),
-                            Field {
-                                declared_ty: td_field.declared_ty,
-                                kind: FieldKind::TypedDict {
-                                    is_required: td_field.is_required(),
-                                    is_read_only: td_field.is_read_only(),
-                                },
-                                first_declaration: td_field.first_declaration(),
+                    Either::Right(typeddict.items(db).iter().filter_map(|(name, td_field)| {
+                        let field = Field {
+                            declared_ty: td_field.declared_ty,
+                            kind: FieldKind::TypedDict {
+                                is_required: td_field.is_required(),
+                                is_read_only: td_field.is_read_only(),
                             },
-                        )
+                            first_declaration: td_field.first_declaration(),
+                        };
+                        field_entry((name, &field))
                     }))
                 }
             })
-            // KW_ONLY sentinels are markers, not real fields. Exclude them so
-            // they cannot shadow an inherited field with the same name.
-            .filter(|(_, field)| !field.is_kw_only_sentinel(db))
             // We collect into a FxOrderMap here to deduplicate attributes
             .collect();
 
@@ -2871,7 +2933,6 @@ impl<'db> StaticClassLiteral<'db> {
             map.retain(|name, _| !class_variables.contains(name));
         }
 
-        map.shrink_to_fit();
         map
     }
 
@@ -3811,13 +3872,8 @@ fn expanded_fixed_length_starred_class_base_tuple<'db>(
 }
 
 impl<'db> VarianceInferable<'db> for StaticClassLiteral<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        _: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
-        VarianceTerm::variable(db, VarianceOrigin::Class(self), typevar)
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        VarianceTerm::variable(context.db, VarianceOrigin::Class(self), context.typevar)
     }
 }
 
@@ -3836,7 +3892,7 @@ impl<'db> StaticClassLiteral<'db> {
 
         if self.is_typed_dict(db) {
             return TypedDictType::new(self.identity_specialization(db))
-                .variance_of_items(db, &env, typevar);
+                .variance_of_items(&VarianceContext::new(db, &env, typevar));
         }
 
         let typevar_in_generic_context = self
@@ -4022,19 +4078,6 @@ impl InheritanceCycle {
     pub(crate) const fn is_participant(self) -> bool {
         matches!(self, InheritanceCycle::Participant)
     }
-}
-
-fn mro_ancestors_cycle_initial<'db>(
-    db: &'db dyn Db,
-    _: salsa::Id,
-    class: StaticClassLiteral<'db>,
-) -> Result<Box<[ClassBase<'db>]>, Box<StaticMroError<'db>>> {
-    let env = ProgramEnvironment::from_scope(class.body_scope(db));
-    Err(Box::new(StaticMroError::cycle(
-        db,
-        &env,
-        class.apply_optional_specialization(db, None),
-    )))
 }
 
 fn explicit_bases_cycle_initial<'db>(

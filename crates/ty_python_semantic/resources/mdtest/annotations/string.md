@@ -181,7 +181,7 @@ ty checks each `|` operation in a chained or nested union.
 ```py
 # error: [unsupported-operator] "Operator `|` is unsupported between objects of type `<class 'int'>` and `Literal["memoryview"]`"
 def f(x: int | "memoryview" | bytes):
-    reveal_type(x)  # revealed: int | memoryview[int] | bytes
+    reveal_type(x)  # revealed: int | memoryview[Any] | bytes
 
 # error: [unsupported-operator] "Operator `|` is unsupported between objects of type `Literal["int"]` and `None`"
 # error: [unsupported-operator] "Operator `|` is unsupported between objects of type `<class 'list[int | None]'>` and `Literal["bytes"]`"

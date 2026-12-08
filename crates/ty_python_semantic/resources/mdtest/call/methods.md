@@ -340,6 +340,10 @@ class A:
     def wrap(self) -> list[Self]:
         return [self]
 
+    @classmethod
+    def make(cls) -> Self:
+        return cls()
+
 class B(A): ...
 class C(A): ...
 
@@ -347,10 +351,13 @@ def select(a: A, b: B, flag: bool):
     method = a.f if flag else a.g
     reveal_type(method.__func__)  # revealed: (def f(self) -> int) | (def g(self) -> int)
     reveal_type(a.f if flag else b.f)  # revealed: bound method A.f() -> int
+    reveal_type(a.make if flag else b.make)  # revealed: bound method type[A].make() -> A
 
 def inherited(item: B | C):
     reveal_type(item.f.__self__)  # revealed: B | C
     reveal_type(item.wrap())  # revealed: list[B] | list[C]
+    reveal_type(item.make.__self__)  # revealed: type[B | C]
+    reveal_type(item.make())  # revealed: B | C
 ```
 
 ### Method defined on a single element

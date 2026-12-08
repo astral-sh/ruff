@@ -23,8 +23,8 @@ use smallvec::{SmallVec, smallvec_inline};
 
 use super::{DynamicType, Type, TypeVarVariance, UnionType, any_over_type, semantic_index};
 use crate::types::constraints::{
-    CandidateSolutions, ConstraintProvenance, ConstraintSet, ConstraintSetBuilder, Construction,
-    ConstructionBudget, IteratorConstraintsExtension,
+    CandidateSolutions, CollectConstraints, ConstraintGoal, ConstraintProvenance, ConstraintSet,
+    ConstraintSetBuilder, Construction, ConstructionBudget, IteratorConstraintsExtension,
 };
 use crate::types::cyclic::ActiveRecursionDetector;
 use crate::types::generics::{
@@ -45,7 +45,8 @@ use crate::types::{
     CallableType, ClassLiteral, ErrorContext, ErrorContextTree, FindLegacyTypeVarsVisitor,
     MaterializationKind, ParamSpecAttrKind, ParamSpecValue, ParameterDescription, SelfBinding,
     SelfTypeVarOrigin, TypeContext, TypeMapping, TypeVarBoundOrConstraints, TypedDictType,
-    UnionBuilder, VarianceInferable, VarianceTerm, infer_complete_scope_types, todo_type,
+    UnionBuilder, VarianceContext, VarianceInferable, VarianceTerm, infer_complete_scope_types,
+    todo_type,
 };
 use crate::{Db, FxOrderSet};
 use ruff_db::parsed::parsed_module;
@@ -654,17 +655,12 @@ impl<'a, 'db> IntoIterator for &'a CallableSignature<'db> {
 
 impl<'db> VarianceInferable<'db> for &CallableSignature<'db> {
     // TODO: possibly need to replace self
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         VarianceTerm::join(
-            db,
+            context.db,
             self.overloads
                 .iter()
-                .map(|signature| signature.variance_of(db, env, typevar)),
+                .map(|signature| signature.build_variance_term(context)),
         )
     }
 }
@@ -2550,22 +2546,17 @@ impl<'db> Signature<'db> {
 }
 
 impl<'db> VarianceInferable<'db> for &Signature<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         tracing::trace!(
             "Checking variance of `{tvar}` in `{self:?}`",
-            tvar = typevar.identity.name(db)
+            tvar = context.typevar.identity.name(context.db)
         );
 
         let parameter_variance = |parameter: &Parameter<'db>| {
             parameter
                 .annotated_type()
                 .with_polarity(TypeVarVariance::Contravariant)
-                .variance_of(db, env, typevar)
+                .build_variance_term(context)
         };
 
         let parameter_variances = if let Some((prefix_parameters, paramspec)) =
@@ -2578,7 +2569,7 @@ impl<'db> VarianceInferable<'db> for &Signature<'db> {
                     .chain(std::iter::once(
                         Type::TypeVar(paramspec)
                             .with_polarity(TypeVarVariance::Contravariant)
-                            .variance_of(db, env, typevar),
+                            .build_variance_term(context),
                     )),
             )
         } else {
@@ -2586,10 +2577,10 @@ impl<'db> VarianceInferable<'db> for &Signature<'db> {
         };
 
         VarianceTerm::join(
-            db,
+            context.db,
             itertools::chain(
                 parameter_variances,
-                Some(self.return_ty.variance_of(db, env, typevar)),
+                Some(self.return_ty.build_variance_term(context)),
             ),
         )
     }
@@ -2774,9 +2765,20 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     fn check_callable_signature_pair_inner(
         &self,
         db: &'db dyn Db,
+        source: &[Signature<'db>],
+        target: &[Signature<'db>],
+    ) -> ConstraintSet<'db, 'c> {
+        let Ok(result) = self.query_callable_signatures(db, source, target, CollectConstraints);
+        result
+    }
+
+    pub(super) fn query_callable_signatures<G: ConstraintGoal<'db, 'c>>(
+        &self,
+        db: &'db dyn Db,
         source_overloads: &[Signature<'db>],
         target_overloads: &[Signature<'db>],
-    ) -> ConstraintSet<'db, 'c> {
+        goal: G,
+    ) -> Result<ConstraintSet<'db, 'c>, G::Break> {
         let has_bare_paramspec = || {
             [source_overloads, target_overloads]
                 .into_iter()
@@ -2811,23 +2813,24 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 source_overloads,
                 &mut inferable,
             );
-            let when = self
+            let Ok(when) = self
                 .with_inferable_typevars(inferable)
                 .check_callable_overloads(
                     db,
                     source.as_deref().unwrap_or(source_overloads),
                     target.as_deref().unwrap_or(target_overloads),
                     match_paramspecs,
+                    CollectConstraints,
                 );
             if has_bare_paramspec() {
                 // A bare P can capture the whole generic signature, including its binders.
-                return when.reduce_uncaptured_typevars(
+                return Ok(when.reduce_uncaptured_typevars(
                     db,
                     self.env,
                     self.inferable,
                     inferable,
                     self.constraints.budget,
-                );
+                ));
             }
             // Matching `[T](x: T, y: T) -> T` against `Callable[Concatenate[int, P], R]`
             // gives `int <= T <= R`. Project out the local T to preserve `int <= R` for the
@@ -2835,21 +2838,28 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             // TODO(#30566): If the enclosing call forwards arguments through `P`, defer
             // projection until those arguments have also constrained `T`.
             let locals = inferable.difference(db, self.inferable);
-            return when.reduce_inferable(db, self.env, self.constraints, locals, inferable);
+            return Ok(when.reduce_inferable(db, self.env, self.constraints, locals, inferable));
         }
-        self.check_callable_overloads(db, source_overloads, target_overloads, match_paramspecs)
+        self.check_callable_overloads(
+            db,
+            source_overloads,
+            target_overloads,
+            match_paramspecs,
+            goal,
+        )
     }
 
-    fn check_callable_overloads(
+    fn check_callable_overloads<G: ConstraintGoal<'db, 'c>>(
         &self,
         db: &'db dyn Db,
         source_overloads: &[Signature<'db>],
         target_overloads: &[Signature<'db>],
         match_paramspecs: bool,
-    ) -> ConstraintSet<'db, 'c> {
+        goal: G,
+    ) -> Result<ConstraintSet<'db, 'c>, G::Break> {
         if match_paramspecs {
             if let ([source], [target]) = (source_overloads, target_overloads) {
-                return self.check_signature_pair_inner(db, source, target);
+                return Ok(self.check_signature_pair_inner(db, source, target));
             }
 
             // TODO: Oof, maybe ParamSpec needs to live at CallableSignature, not Signature?
@@ -2898,7 +2908,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                             )
                         })
                     };
-                    return param_spec_matches.and(db, self.constraints, return_types_match);
+                    return Ok(param_spec_matches.and(db, self.constraints, return_types_match));
                 }
 
                 (None, Some((target_tvar, target_signature))) if source_overloads.len() > 1 => {
@@ -2910,7 +2920,10 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                         let returns = self.without_context_collection(|| {
                             self.check_signature_return_pair(db, signature, target_signature)
                         });
-                        if !try_constraint!(self.try_is_never_satisfied(db, returns)) {
+                        let Ok(never) = self.try_is_never_satisfied(db, returns) else {
+                            return Ok(ConstraintSet::BudgetExceeded);
+                        };
+                        if !never {
                             matching.push(capture_parameters(signature));
                         }
                     }
@@ -2937,14 +2950,14 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                             )
                         })
                     };
-                    return param_spec_matches.and(db, self.constraints, return_types_match);
+                    return Ok(param_spec_matches.and(db, self.constraints, return_types_match));
                 }
 
                 _ => {}
             }
         }
 
-        match (source_overloads, target_overloads) {
+        Ok(match (source_overloads, target_overloads) {
             ([source_signature], [target_signature]) => {
                 // Base case: both callable types contain a single signature.
                 self.check_signature_pair(db, source_signature, target_signature)
@@ -2957,7 +2970,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     source_overloads,
                     target_signature,
                 ) {
-                    return aggregate_relation;
+                    return Ok(aggregate_relation);
                 }
 
                 // TODO: Similar to how we do this for unions, we should collect error
@@ -2975,30 +2988,22 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 })
             }
 
-            // source is definitely not overloaded while target is possibly overloaded.
-            ([_], _) => {
-                target_overloads
-                    .iter()
-                    .when_all(db, self.constraints, |target_signature| {
+            // Each target overload must match at least one source signature.
+            (_, _) => {
+                return goal.when_all(
+                    db,
+                    self.constraints,
+                    target_overloads.iter(),
+                    |target_signature| {
                         self.check_callable_signature_pair_inner(
                             db,
                             source_overloads,
                             std::slice::from_ref(target_signature),
                         )
-                    })
+                    },
+                );
             }
-
-            // source is definitely overloaded while target is possibly overloaded.
-            (_, _) => target_overloads
-                .iter()
-                .when_all(db, self.constraints, |target_signature| {
-                    self.check_callable_signature_pair_inner(
-                        db,
-                        source_overloads,
-                        std::slice::from_ref(target_signature),
-                    )
-                }),
-        }
+        })
     }
 
     /// Implementation of subtyping and assignability for signature.

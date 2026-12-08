@@ -283,6 +283,7 @@ impl RuleSelector {
     pub fn rules<'a>(&'a self, preview: &PreviewOptions) -> impl Iterator<Item = Rule> + use<'a> {
         let preview_enabled = preview.mode.is_enabled();
         let preview_require_explicit = preview.require_explicit;
+        let allow_preview_rules = preview.allow_preview_rules;
 
         self.all_rules().filter(move |rule| {
             match rule.status() {
@@ -290,7 +291,8 @@ impl RuleSelector {
                 RuleStatus::Stable { .. } => true,
                 // Enabling preview includes all preview rules unless explicit selection is turned on
                 RuleStatus::Preview { .. } => {
-                    preview_enabled && (self.is_exact() || !preview_require_explicit)
+                    (preview_enabled || allow_preview_rules)
+                        && (self.is_exact() || !preview_require_explicit)
                 }
                 // Deprecated rules are excluded by default unless explicitly selected
                 RuleStatus::Deprecated { .. } => !preview_enabled && self.is_exact(),
@@ -334,6 +336,8 @@ pub struct PreviewOptions {
     /// If true, preview rule selection requires explicit codes e.g. not prefixes.
     /// Generally this should be derived from the user-facing `explicit-preview-rules` option.
     pub require_explicit: bool,
+    /// Permit preview rules without enabling preview behavior. Used by mdtests.
+    pub allow_preview_rules: bool,
 }
 
 #[cfg(feature = "schemars")]

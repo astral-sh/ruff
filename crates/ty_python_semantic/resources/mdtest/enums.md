@@ -2873,6 +2873,40 @@ class Annotated(Enum):
 reveal_type(Annotated.A.value)  # revealed: Literal[1]
 ```
 
+### Recursive member values
+
+Looking up `Group.ALL` at module scope forces ty to infer the enum's members before checking the
+class body. The type of `group.value` depends on `ALL` itself. We should preserve the outer list and
+mark the recursive part as `Divergent`.
+
+```py
+from enum import Enum
+
+class Group(Enum):
+    ALL = [group.value for group in list["Group"]()]
+
+reveal_type(Group.ALL.value)  # revealed: list[Divergent]
+```
+
+### Member values that depend on earlier members
+
+Each member can take another iteration to resolve. Once the chain reaches `A`, no `Divergent` should
+remain.
+
+```py
+from enum import Enum
+
+groups: list["Group"] = []
+
+class Group(Enum):
+    A = 1
+    B = [g.A.value for g in groups]
+    C = [g.B.value for g in groups]
+    D = [g.C.value for g in groups]
+
+reveal_type(Group.D.value)  # revealed: list[list[list[int]]]
+```
+
 ### Special attributes on method receivers
 
 Implicit receivers and receivers annotated with `Self` retain the special attributes of their enum

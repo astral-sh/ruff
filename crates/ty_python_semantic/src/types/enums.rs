@@ -1354,7 +1354,7 @@ fn enum_assignment<'db>(
 
     let scope = definition.scope(db);
     let local_name = |expr: &Expr| {
-        let name = expr.as_name_expr()?;
+        let name = expr.as_name_expr().filter(|name| name.ctx.is_load())?;
         let bindings = use_def_map(db, scope)
             .bindings_at_use(name.scoped_use_id(db, definition.program_file(db)));
         place_from_bindings(db, &ProgramEnvironment::from_scope(scope), bindings)
@@ -1409,8 +1409,42 @@ fn enum_assignment<'db>(
     Some(result)
 }
 
+#[expect(clippy::ref_option)]
+fn enum_metadata_cycle_recover<'db>(
+    db: &'db dyn Db,
+    cycle: &salsa::Cycle,
+    previous: &Option<EnumMetadata<'db>>,
+    result: Option<EnumMetadata<'db>>,
+    class: ClassLiteral<'db>,
+) -> Option<EnumMetadata<'db>> {
+    let mut result = result?;
+    let env = ProgramEnvironment::from_file(class.program_file(db));
+    for (name, ty) in &mut result.members {
+        let Some(&previous_ty) = previous.as_ref().and_then(|m| m.members.get(name)) else {
+            // We don't know the member names in `cycle_initial`. Give each new member a
+            // cycle marker here so recursive reads of `.value` can be normalized. Otherwise
+            // the initial fallback to `Enum.value` can grow from `list[Any]` to `list[list[Any]]`
+            // and so on.
+            *ty = Type::divergent(cycle.id());
+            continue;
+        };
+
+        // A chain of references to other members can take one iteration per member to
+        // resolve. Unioning with previous iterations would retain their provisional types.
+        *ty = ty
+            .recursive_type_normalized(db, &env, cycle)
+            .widen_growing_inference(db, &env, previous_ty);
+    }
+    Some(result)
+}
+
 /// List all members of an enum.
-#[salsa::tracked(returns(as_ref), cycle_initial=|_, _, _, _| Some(EnumMetadata::empty()), heap_size=ruff_memory_usage::heap_size)]
+#[salsa::tracked(
+    returns(as_ref),
+    cycle_initial=|_, _, _, _| Some(EnumMetadata::empty()),
+    cycle_fn=enum_metadata_cycle_recover,
+    heap_size=ruff_memory_usage::heap_size
+)]
 pub(crate) fn enum_metadata<'db>(
     db: &'db dyn Db,
     class: ClassLiteral<'db>,

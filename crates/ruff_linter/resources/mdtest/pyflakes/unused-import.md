@@ -32,3 +32,56 @@ from somewhere import foo
 
 NotAnAlias = foo["Decimal"]
 ```
+
+## Imports before a continued statement
+
+When an unused import precedes another statement on the same logical line, the fix removes the import and moves the remaining statement into the surrounding suite. The semicolon can appear before or after the explicit line continuation.
+
+<!-- fmt:off -->
+
+```py
+if True:
+    # snapshot: unused-import
+    import foo3; \
+x = 1
+```
+
+```snapshot
+error[F401]: `foo3` imported but unused
+ --> src/mdtest_snippet.py:3:12
+  |
+3 |     import foo3; \
+  |            ^^^^
+help: Remove unused import: `foo3`
+  |
+2 |     # snapshot: unused-import
+  -     import foo3; \
+  - x = 1
+3 +     x = 1
+4 | if True:
+  |
+```
+
+```py
+if True:
+    # snapshot: unused-import
+    import foo4 \
+        ; x = 1
+```
+
+```snapshot
+error[F401]: `foo4` imported but unused
+ --> src/mdtest_snippet.py:7:12
+  |
+7 |     import foo4 \
+  |            ^^^^
+help: Remove unused import: `foo4`
+  |
+6 |     # snapshot: unused-import
+  -     import foo4 \
+  -         ; x = 1
+7 +     x = 1
+  |
+```
+
+<!-- fmt:on -->

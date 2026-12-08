@@ -241,3 +241,31 @@ PassPhrases = ""
 tokens = ""
 secrets = ""
 ```
+
+## Escaped password strings
+
+Escaped newline, tab, and carriage-return characters do not hide a hardcoded password comparison.
+
+```py
+# snapshot: hardcoded-password-string
+if token == "1\n2":
+    pass
+```
+
+```snapshot
+error[S105]: Possible hardcoded password assigned to: "token"
+ --> src/mdtest_snippet.py:2:13
+  |
+2 | if token == "1\n2":
+  |             ^^^^^^
+```
+
+```py
+# error: 13 [hardcoded-password-string]
+if token == "3\t4":
+    pass
+
+# error: 13 [hardcoded-password-string]
+if token == "5\r6":
+    pass
+```

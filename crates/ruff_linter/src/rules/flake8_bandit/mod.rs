@@ -16,7 +16,6 @@ mod tests {
     use crate::{assert_diagnostics, assert_diagnostics_diff};
 
     #[test_case(Rule::BadFilePermissions, Path::new("S103.py"))]
-    #[test_case(Rule::HardcodedPasswordString, Path::new("S105.py"))]
     #[test_case(Rule::HardcodedTempFile, Path::new("S108.py"))]
     #[test_case(Rule::SuspiciousPickleUsage, Path::new("S301.py"))]
     #[test_case(Rule::Eval, Path::new("S307.py"))]

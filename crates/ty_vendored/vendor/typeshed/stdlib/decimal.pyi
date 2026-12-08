@@ -124,6 +124,7 @@ from _decimal import (
     localcontext as localcontext,
     setcontext as setcontext,
 )
+from _typeshed import FloatInt
 from collections.abc import Container, Sequence
 from types import TracebackType
 from typing import Any, ClassVar, Literal, NamedTuple, TypeAlias, final, overload, type_check_only
@@ -135,8 +136,8 @@ if sys.version_info >= (3, 15):
     from _decimal import SPEC_VERSION as SPEC_VERSION
 
 _Decimal: TypeAlias = Decimal | int
-_DecimalNew: TypeAlias = Decimal | float | str | tuple[int, Sequence[int], int]
-_ComparableNum: TypeAlias = Decimal | float | numbers.Rational
+_DecimalNew: TypeAlias = Decimal | FloatInt | str | tuple[int, Sequence[int], int]
+_ComparableNum: TypeAlias = Decimal | FloatInt | numbers.Rational
 _TrapType: TypeAlias = type[DecimalException]
 
 # At runtime, these classes are implemented in C as part of "_decimal".
@@ -185,7 +186,7 @@ class Decimal:
     def __new__(cls, value: _DecimalNew = "0", context: Context | None = None) -> Self: ...
     if sys.version_info >= (3, 14):
         @classmethod
-        def from_number(cls, number: Decimal | float, /) -> Self:
+        def from_number(cls, number: Decimal | FloatInt, /) -> Self:
             """Class method that converts a real number to a decimal number, exactly.
 
             >>> Decimal.from_number(314)              # int
@@ -197,7 +198,7 @@ class Decimal:
             """
 
     @classmethod
-    def from_float(cls, f: float, /) -> Self:
+    def from_float(cls, f: FloatInt, /) -> Self:
         """Class method that converts a float to a decimal number, exactly.
 
         Since 0.1 is not exactly representable in binary floating point,
@@ -790,7 +791,7 @@ class Context:
         limits.
         """
 
-    def create_decimal_from_float(self, f: float, /) -> Decimal:
+    def create_decimal_from_float(self, f: FloatInt, /) -> Decimal:
         """Create a new Decimal instance from float f.
 
         Unlike the Decimal.from_float() class method, this function observes

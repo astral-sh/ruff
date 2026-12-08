@@ -248,6 +248,78 @@ impl<T> OptionConstraintsExtension<T> for Option<T> {
     }
 }
 
+/// What a caller needs from a conjunction. Inference needs the full set of
+/// constraints. When checking whether subtyping always holds, we can stop
+/// at the first counterexample.
+///
+/// TODO: We are considering constructing constraint set BDDs on demand
+/// during sat-checking and solving, rather than eagerly as part of
+/// operators like `ConstraintSet::and`. Each operator could retain thunks
+/// for its operands, allowing the solver to decide which ones it needs to
+/// evaluate. If we do this, we should be able to remove this trait.
+pub(super) trait ConstraintGoal<'db, 'c> {
+    /// Why this query can stop before it has a complete constraint set.
+    type Break;
+
+    fn when_all<T>(
+        self,
+        db: &'db dyn Db,
+        build: Construction<'_, 'c, 'db>,
+        items: impl Iterator<Item = T>,
+        check: impl FnMut(T) -> ConstraintSet<'db, 'c>,
+    ) -> Result<ConstraintSet<'db, 'c>, Self::Break>;
+}
+
+pub(super) struct CollectConstraints;
+
+impl<'db, 'c> ConstraintGoal<'db, 'c> for CollectConstraints {
+    type Break = Infallible;
+
+    fn when_all<T>(
+        self,
+        db: &'db dyn Db,
+        build: Construction<'_, 'c, 'db>,
+        items: impl Iterator<Item = T>,
+        check: impl FnMut(T) -> ConstraintSet<'db, 'c>,
+    ) -> Result<ConstraintSet<'db, 'c>, Infallible> {
+        Ok(items.when_all(db, build, check))
+    }
+}
+
+/// Only the outermost conjunction in [`ConstraintSetBuilder::is_always`] can
+/// use this goal. A nested comparison may contribute to an alternative or
+/// supply bounds for inference.
+pub(super) struct CheckAlwaysSatisfied<'c, 'db>(&'c ConstraintSetBuilder<'db>);
+
+/// One required term fails for some specialization. Other specializations
+/// may still satisfy it, so we must never cache this as a constraint set.
+pub(super) struct Counterexample;
+
+impl<'db, 'c> ConstraintGoal<'db, 'c> for CheckAlwaysSatisfied<'c, 'db> {
+    type Break = Counterexample;
+
+    fn when_all<T>(
+        self,
+        db: &'db dyn Db,
+        build: Construction<'_, 'c, 'db>,
+        items: impl Iterator<Item = T>,
+        mut check: impl FnMut(T) -> ConstraintSet<'db, 'c>,
+    ) -> Result<ConstraintSet<'db, 'c>, Counterexample> {
+        debug_assert!(std::ptr::eq(self.0, build.builder));
+        let terms = items.map(|item| {
+            let term = check(item);
+            if term.has_all_negative_counterexample(db) {
+                Err(Counterexample)
+            } else {
+                Ok(term)
+            }
+        });
+        itertools::process_results(terms, |terms| {
+            terms.when_all(db, build, std::convert::identity)
+        })
+    }
+}
+
 /// An extension trait for building constraint sets from an [`Iterator`].
 pub(crate) trait IteratorConstraintsExtension<T> {
     /// Returns the constraints under which any element of the iterator holds.
@@ -789,28 +861,34 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
     }
 
     /// Checks a relation collected with all variables inferable in a disposable builder.
-    ///
-    /// On an all-negative path, the only rule that can cause a conflict is a tautology.
-    /// Every other sequent needs a positive premise, and only positive bounds contribute
-    /// to candidate solutions. In a shared builder, discovering those sequents can still
-    /// intern constraints whose order matters to later bounded searches.
     pub(super) fn is_always_satisfied_in_isolation(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> bool {
+        !self.has_all_negative_counterexample(db)
+            && self.is_always_satisfied(db, env, TypeVarSet::All)
+    }
+
+    /// Look for a counterexample when all variables are inferable.
+    /// On an all-negative path, the only rule that can cause a conflict is a tautology.
+    /// Every other sequent needs a positive premise, and only positive bounds contribute
+    /// to candidate solutions. In a shared builder, discovering those sequents can still
+    /// intern constraints whose order matters to later bounded searches.
+    fn has_all_negative_counterexample(self, db: &'db dyn Db) -> bool {
         let diagram = self.diagram().expect("exact relation");
-        if !diagram.node.is_terminal() {
-            let storage = diagram.builder.storage.borrow();
-            if let Some(atoms) = diagram.node.all_negative_path_to_false(&storage)
-                && atoms
+        if diagram.node.is_terminal() {
+            return false;
+        }
+        let storage = diagram.builder.storage.borrow();
+        diagram
+            .node
+            .all_negative_path_to_false(&storage)
+            .is_some_and(|atoms| {
+                atoms
                     .iter()
                     .all(|&atom| !storage.atomic_constraint_data(atom).is_tautology(db))
-            {
-                return false;
-            }
-        }
-        self.is_always_satisfied(db, env, TypeVarSet::All)
+            })
     }
 
     /// Like [`Self::is_always_satisfied`], but returns `None` if the default solution budget is
@@ -1526,6 +1604,21 @@ impl<'db> ConstraintSetStorage<'db> {
 }
 
 impl<'db> ConstraintSetBuilder<'db> {
+    /// Ask whether a relation holds for every specialization. If no required
+    /// term disproves it during construction, solve the complete diagram.
+    pub(super) fn is_always(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        check: impl for<'c> FnOnce(
+            &'c Self,
+            CheckAlwaysSatisfied<'c, 'db>,
+        ) -> Result<ConstraintSet<'db, 'c>, Counterexample>,
+    ) -> bool {
+        let builder = Self::new();
+        check(&builder, CheckAlwaysSatisfied(&builder))
+            .is_ok_and(|constraints| constraints.is_always_satisfied_in_isolation(db, env))
+    }
+
     pub(crate) fn new() -> Self {
         Self::default()
     }
@@ -7176,6 +7269,26 @@ class E: ...
 
         assert!(tautology.is_always_satisfied(db, &env, TypeVarSet::All));
         assert!(!tautology.is_trivially_always_satisfied());
+    }
+
+    #[test]
+    fn checking_always_satisfied_stops_building_after_a_counterexample() {
+        let db = &setup_db();
+        let env = db.program_environment();
+        let t = create_typevar(db, "T");
+        let mut visited = 0;
+
+        // T = str already falsifies the first required term, T = int.
+        let always = ConstraintSetBuilder::is_always(db, &env, |builder, goal| {
+            let build = builder.unlimited();
+            let bounds = [KnownClass::Int, KnownClass::Str];
+            goal.when_all(db, build, bounds.into_iter(), |bound| {
+                visited += 1;
+                create_constraint(db, build, t, bound)
+            })
+        });
+        assert!(!always);
+        assert_eq!(visited, 1);
     }
 
     #[test]

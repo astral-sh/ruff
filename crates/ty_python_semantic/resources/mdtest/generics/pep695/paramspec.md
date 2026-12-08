@@ -3709,3 +3709,52 @@ class Box[C]:
 
         raise NotImplementedError
 ```
+
+## Inferring a shared `ParamSpec` from overloaded methods
+
+The methods in each pair accept some of the same calls, but we currently fail to infer a shared `P`
+for `choose`.
+
+`overloaded.pyi`:
+
+```pyi
+from typing import Callable, overload
+
+class A: ...
+class B(A): ...
+
+def choose[**P](a: Callable[P, int], b: Callable[P, int]) -> Callable[P, int]: ...
+
+class Scope[T]:
+    @overload
+    def left(self, x: int, /) -> int: ...
+    @overload
+    def left(self, x: T, /) -> int: ...
+    @overload
+    def left(self, x: A, /) -> int: ...
+    @overload
+    def right(self, x: int, /) -> int: ...
+    @overload
+    def right(self, x: B, /) -> int: ...
+    @overload
+    def right(self, x: str, /) -> int: ...
+    @overload
+    def other(self, x: str, /) -> int: ...
+    @overload
+    def other(self, x: A, /) -> int: ...
+    @overload
+    def other(self, x: bytes, /) -> int: ...
+```
+
+```py
+from overloaded import Scope, choose
+
+def f[T](s: Scope[T]):
+    # Both first overloads accept `int`. Only `left` accepts every `A`, and only
+    # `right` is guaranteed to accept `str`.
+    choose(s.left, s.right)  # error: [invalid-argument-type]
+
+    # The first overloads differ, but both methods accept `A` in a later overload.
+    # `other` rejects `int`, and `left` need not accept `bytes`.
+    choose(s.left, s.other)  # error: [invalid-argument-type]
+```

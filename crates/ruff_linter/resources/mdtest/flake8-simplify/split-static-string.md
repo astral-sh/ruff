@@ -1430,3 +1430,190 @@ for n in range(3):
 <!-- fmt:on -->
 
 <!-- markdownlint-enable MD010 -->
+
+## Escaped content and quote preservation
+
+Splitting a static multiline string preserves the value and spelling of embedded quotes, including raw-string backslashes ([#19581](https://github.com/astral-sh/ruff/issues/19581)).
+
+```py
+# snapshot: split-static-string
+"""
+"itemA"
+'itemB'
+'''itemC'''
+"'itemD'"
+""".split()
+```
+
+```snapshot
+error[SIM905]: Consider using a list literal instead of `str.split`
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | / """
+3 | | "itemA"
+4 | | 'itemB'
+5 | | '''itemC'''
+6 | | "'itemD'"
+7 | | """.split()
+  | |___________^
+help: Replace with list literal
+  |
+1 | # snapshot: split-static-string
+  - """
+  - "itemA"
+  - 'itemB'
+  - '''itemC'''
+  - "'itemD'"
+  - """.split()
+2 + ['"itemA"', "'itemB'", "'''itemC'''", "\"'itemD'\""]
+3 | # snapshot: split-static-string
+  |
+```
+
+```py
+# snapshot: split-static-string
+r"""simple@example.com
+very.common@example.com
+FirstName.LastName@EasierReading.org
+x@example.com
+long.email-address-with-hyphens@and.subdomains.example.com
+user.name+tag+sorting@example.com
+name/surname@example.com
+xample@s.example
+" "@example.org
+"john..doe"@example.org
+mailhost!username@example.org
+"very.(),:;<>[]\".VERY.\"very@\\ \"very\".unusual"@strange.example.com
+user%example.com@example.org
+user-@example.org
+I❤️CHOCOLATE@example.com
+this\ still\"not\\allowed@example.com
+stellyamburrr985@example.com
+Abc.123@example.com
+user+mailbox/department=shipping@example.com
+!#$%&'*+-/=?^_`.{|}~@example.com
+"Abc@def"@example.com
+"Fred\ Bloggs"@example.com
+"Joe.\\Blow"@example.com""".split("\n")
+```
+
+```snapshot
+error[SIM905]: Consider using a list literal instead of `str.split`
+  --> src/mdtest_snippet.py:9:1
+   |
+ 9 | / r"""simple@example.com
+10 | | very.common@example.com
+11 | | FirstName.LastName@EasierReading.org
+12 | | x@example.com
+13 | | long.email-address-with-hyphens@and.subdomains.example.com
+14 | | user.name+tag+sorting@example.com
+15 | | name/surname@example.com
+16 | | xample@s.example
+17 | | " "@example.org
+18 | | "john..doe"@example.org
+19 | | mailhost!username@example.org
+20 | | "very.(),:;<>[]\".VERY.\"very@\\ \"very\".unusual"@strange.example.com
+21 | | user%example.com@example.org
+22 | | user-@example.org
+23 | | I❤️CHOCOLATE@example.com
+24 | | this\ still\"not\\allowed@example.com
+25 | | stellyamburrr985@example.com
+26 | | Abc.123@example.com
+27 | | user+mailbox/department=shipping@example.com
+28 | | !#$%&'*+-/=?^_`.{|}~@example.com
+29 | | "Abc@def"@example.com
+30 | | "Fred\ Bloggs"@example.com
+31 | | "Joe.\\Blow"@example.com""".split("\n")
+   | |_______________________________________^
+help: Replace with list literal
+  |
+8 | # snapshot: split-static-string
+  - r"""simple@example.com
+  - very.common@example.com
+  - FirstName.LastName@EasierReading.org
+  - x@example.com
+  - long.email-address-with-hyphens@and.subdomains.example.com
+  - user.name+tag+sorting@example.com
+  - name/surname@example.com
+  - xample@s.example
+  - " "@example.org
+  - "john..doe"@example.org
+  - mailhost!username@example.org
+  - "very.(),:;<>[]\".VERY.\"very@\\ \"very\".unusual"@strange.example.com
+  - user%example.com@example.org
+  - user-@example.org
+  - I❤️CHOCOLATE@example.com
+  - this\ still\"not\\allowed@example.com
+  - stellyamburrr985@example.com
+  - Abc.123@example.com
+  - user+mailbox/department=shipping@example.com
+  - !#$%&'*+-/=?^_`.{|}~@example.com
+  - "Abc@def"@example.com
+  - "Fred\ Bloggs"@example.com
+  - "Joe.\\Blow"@example.com""".split("\n")
+9 + [r"simple@example.com", r"very.common@example.com", r"FirstName.LastName@EasierReading.org", r"x@example.com", r"long.email-address-with-hyphens@and.subdomains.example.com", r"user.name+tag+sorting@example.com", r"name/surname@example.com", r"xample@s.example", r'" "@example.org', r'"john..doe"@example.org', r"mailhost!username@example.org", r'"very.(),:;<>[]\".VERY.\"very@\\ \"very\".unusual"@strange.example.com', r"user%example.com@example.org", r"user-@example.org", r"I❤️CHOCOLATE@example.com", r'this\ still\"not\\allowed@example.com', r"stellyamburrr985@example.com", r"Abc.123@example.com", r"user+mailbox/department=shipping@example.com", r"!#$%&'*+-/=?^_`.{|}~@example.com", r'"Abc@def"@example.com', r'"Fred\ Bloggs"@example.com', r'"Joe.\\Blow"@example.com']
+  |
+```
+
+## Escaped whitespace separators
+
+Without an explicit separator, `split()` and `rsplit()` recognize escaped control characters as whitespace. With `maxsplit=0`, they strip whitespace only from the corresponding end ([#19845](https://github.com/astral-sh/ruff/issues/19845)).
+
+```py
+# snapshot: split-static-string
+print("S\x1cP\x1dL\x1eI\x1fT".split())
+```
+
+```snapshot
+error[SIM905]: Consider using a list literal instead of `str.split`
+ --> src/mdtest_snippet.py:2:7
+  |
+2 | print("S\x1cP\x1dL\x1eI\x1fT".split())
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with list literal
+  |
+1 | # snapshot: split-static-string
+  - print("S\x1cP\x1dL\x1eI\x1fT".split())
+2 + print(["S", "P", "L", "I", "T"])
+3 | # snapshot: split-static-string
+  |
+```
+
+```py
+# snapshot: split-static-string
+print("\x1c\x1d\x1e\x1f>".split(maxsplit=0))
+```
+
+```snapshot
+error[SIM905]: Consider using a list literal instead of `str.split`
+ --> src/mdtest_snippet.py:4:7
+  |
+4 | print("\x1c\x1d\x1e\x1f>".split(maxsplit=0))
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with list literal
+  |
+3 | # snapshot: split-static-string
+  - print("\x1c\x1d\x1e\x1f>".split(maxsplit=0))
+4 + print([">"])
+5 | # snapshot: split-static-string
+  |
+```
+
+```py
+# snapshot: split-static-string
+print("<\x1c\x1d\x1e\x1f".rsplit(maxsplit=0))
+```
+
+```snapshot
+error[SIM905]: Consider using a list literal instead of `str.rsplit`
+ --> src/mdtest_snippet.py:6:7
+  |
+6 | print("<\x1c\x1d\x1e\x1f".rsplit(maxsplit=0))
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with list literal
+  |
+5 | # snapshot: split-static-string
+  - print("<\x1c\x1d\x1e\x1f".rsplit(maxsplit=0))
+6 + print(["<"])
+  |
+```

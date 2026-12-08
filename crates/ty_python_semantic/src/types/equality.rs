@@ -26,8 +26,10 @@ use super::{
 
 mod enums;
 
-pub(super) use self::enums::enum_has_distinct_member_equality;
 use self::enums::evaluate_enum_comparison;
+pub(super) use self::enums::{
+    complement_member_truthiness, enum_has_distinct_member_equality, enum_value_comparison_pairs,
+};
 
 /// The result of evaluating a runtime comparison between two types.
 ///
@@ -256,6 +258,7 @@ fn evaluate_type_comparison<'db>(
         .or_else(|| {
             builtin_literal_constraint(db, env, left, right, operator, condition_expects_equality)
         })
+        .or_else(|| enums::enum_value_constraint(db, env, left, right, operator, branch))
         .or_else(|| {
             ComparisonEvaluator::new(db, env, soundness_policy)
                 .evaluate(left, right, branch, operator)
@@ -1000,24 +1003,6 @@ fn all_values_compare_equal<'db>(
         == operator.result_from_equality(true)
 }
 
-/// Return whether `ty` is handled by [`builtin_literal_constraint`].
-///
-/// This includes `int`, `bool`, `str`, and `bytes` literals, along with `bool` itself because its
-/// only possible values are `Literal[True]` and `Literal[False]`.
-fn is_builtin_literal_type(db: &dyn Db, ty: Type) -> bool {
-    match ty.resolve_type_alias(db) {
-        Type::LiteralValue(literal) => matches!(
-            literal.kind(),
-            LiteralValueTypeKind::Int(_)
-                | LiteralValueTypeKind::Bool(_)
-                | LiteralValueTypeKind::String(_)
-                | LiteralValueTypeKind::Bytes(_)
-        ),
-        Type::NominalInstance(instance) => instance.has_known_class(db, KnownClass::Bool),
-        _ => false,
-    }
-}
-
 /// Return a constraint for comparison with an `int`, `bool`, `str`, or `bytes` literal.
 ///
 /// For example:
@@ -1069,9 +1054,8 @@ fn builtin_literal_constraint<'db>(
         Type::Union(union) => union
             .elements(db)
             .iter()
-            .copied()
-            .all(|element| is_builtin_literal_type(db, element)),
-        left => is_builtin_literal_type(db, left),
+            .all(|ty| ty.resolve_type_alias(db).is_builtin_literal_or_bool(db)),
+        left => left.is_builtin_literal_or_bool(db),
     }
     .then_some(equal_to_right)
 }
@@ -1925,6 +1909,14 @@ enum ComparisonOperator {
 }
 
 impl ComparisonOperator {
+    fn from_rich(op: RichCompareOperator) -> Option<Self> {
+        match op {
+            RichCompareOperator::Eq => Some(Self::Equality),
+            RichCompareOperator::Ne => Some(Self::Inequality),
+            _ => None,
+        }
+    }
+
     const fn dunder(self) -> &'static str {
         match self {
             ComparisonOperator::Equality => "__eq__",

@@ -124,13 +124,14 @@ impl<'a> FoldingRangeVisitor<'a> {
             .is_none_or(|range_filter| range_filter.contains_range(range))
     }
 
+    fn is_foldable(&self, range: TextRange) -> bool {
+        self.contains_range_filter(range) && self.is_multiline(range)
+    }
+
     /// Add the given folding range if it spans multiple lines.
     fn add_range(&mut self, folding_range: impl Into<FoldingRange>) -> bool {
         let folding_range = folding_range.into();
-        if !self.contains_range_filter(folding_range.range) {
-            return false;
-        }
-        if !self.is_multiline(folding_range.range) {
+        if !self.is_foldable(folding_range.range) {
             return false;
         }
         self.ranges.push(folding_range);
@@ -150,6 +151,13 @@ impl<'a> FoldingRangeVisitor<'a> {
 
     /// Adds a folding range for an expression.
     fn add_expression_range(&mut self, range: TextRange) -> bool {
+        // Skip single-line expressions before calling `line_start`, which scans backward to the
+        // start of the line. With many short string literals on one line, those repeated scans
+        // can take quadratic time.
+        if !self.is_foldable(range) {
+            return false;
+        }
+
         // Block folds preserve statement headers, so they take precedence over expression folds
         // when both would render a folding trigger on the same line.
         let line_start = self.source.line_start(range.start());
@@ -161,7 +169,8 @@ impl<'a> FoldingRangeVisitor<'a> {
             return false;
         }
 
-        self.add_range(range)
+        self.ranges.push(FoldingRange::from(range));
+        true
     }
 
     /// Add a folding range for an expression that excludes enclosing delimiters like parentheses
