@@ -1528,6 +1528,26 @@ def _(value: Any):
     reveal_type(Person.__init__)  # revealed: (self: Person, /, id: int, name: str) -> None
 ```
 
+In the following example, both overloads match because the default has type `Any`. They return
+different types, but `kw_only=True` still makes `id` a keyword-only parameter.
+
+```py
+@overload
+def field_with_default(*, default: int, kw_only: bool) -> int: ...
+@overload
+def field_with_default(*, default: str, kw_only: bool) -> str: ...
+def field_with_default(*, default: Any, kw_only: bool) -> Any: ...
+
+@dataclass_transform(field_specifiers=(field_with_default,))
+class ModelWithDefault: ...
+
+def _(value: Any):
+    class Person(ModelWithDefault):
+        id: int | str = field_with_default(default=value, kw_only=True)
+
+    reveal_type(Person.__init__)  # revealed: (self: Person, /, *, id: int | str = ...) -> None
+```
+
 When matching overloads disagree about field options, we treat the field-specifier as providing a
 default value:
 
@@ -2435,6 +2455,39 @@ class HasConvertedField(Protocol):
 
 static_assert(is_subtype_of(Basic, HasConvertedField))
 static_assert(is_assignable_to(Basic, HasConvertedField))
+```
+
+A `NewType` over `Basic` accepts the same writes and satisfies the same protocol.
+
+```py
+from typing import NewType
+
+Wrapped = NewType("Wrapped", Basic)
+
+def _(obj: Wrapped):
+    obj.a = "2"  # ok
+    obj.a = 2  # error: [invalid-assignment]
+    converted: HasConvertedField = obj  # ok
+```
+
+The converter below stores the parent's ID. Since it accepts `Self`, assigning to `parent_id` on a
+`Node` requires another `Node`.
+
+```py
+from typing import ClassVar, Self
+
+@my_model
+class Linked:
+    id: int
+    get_id: ClassVar[Callable[[Self], int]] = lambda obj: obj.id
+    parent_id: int = field(converter=get_id)
+
+Node = NewType("Node", Linked)
+
+def _(node: Node, parent: Node, linked: Linked):
+    reveal_type(node.parent_id)  # revealed: int
+    node.parent_id = parent  # ok
+    node.parent_id = linked  # error: [invalid-assignment]
 ```
 
 The default parameter for a converter field should also be verified against the converter's input

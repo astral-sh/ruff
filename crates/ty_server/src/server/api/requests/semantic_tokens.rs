@@ -3,7 +3,7 @@ use std::borrow::Cow;
 use lsp_types::{SemanticTokens, SemanticTokensParams, Uri};
 use ty_project::ProjectDatabase;
 
-use crate::document::cell_range;
+use crate::document::cell_content_range;
 use crate::server::api::semantic_tokens::generate_semantic_tokens;
 use crate::server::api::traits::{
     BackgroundDocumentRequestHandler, RequestHandler, RetriableRequestHandler,
@@ -47,7 +47,7 @@ impl BackgroundDocumentRequestHandler for SemanticTokensRequestHandler {
         // A cell without a range in the notebook's Python source, such as one that uses a cell
         // magic, has nothing to highlight.
         let cell_range = if snapshot.document().is_cell() {
-            let Some(range) = cell_range(db, file, snapshot.document().uri()) else {
+            let Some(range) = cell_content_range(db, file, snapshot.document().uri()) else {
                 return Ok(None);
             };
             Some(range)

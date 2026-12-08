@@ -6,7 +6,7 @@ python-version = "3.13"
 python-platform = "linux"
 
 [project]
-dependencies = ["strawberry-graphql==0.283.3"]
+dependencies = ["strawberry-graphql==0.345.1"]
 ```
 
 ## Basic model

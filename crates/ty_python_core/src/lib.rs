@@ -4,9 +4,12 @@
 )]
 use ruff_python_ast as ast;
 use std::iter::{FusedIterator, once};
+use std::ops::Range;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
+use ruff_db::{PythonFile, files::File};
 
 use ruff_index::{FrozenIndexVec, IndexSlice};
 use ruff_python_ast::name::Name;
@@ -24,7 +27,7 @@ pub use crate::statement::{Statement, StatementNodeKey};
 use ast_ids::AstIds;
 pub use ast_ids::ExpressionNodeKey;
 use builder::SemanticIndexBuilder;
-use definition::{Definition, DefinitionNodeKey, Definitions};
+use definition::{Definition, DefinitionNodeKey};
 use expression::Expression;
 use member::ScopedMemberId;
 use narrowing_constraints::ScopedNarrowingConstraint;
@@ -34,10 +37,10 @@ pub use scope::FileScopeId;
 use scope::{NodeWithScopeKey, NodeWithScopeRef, Scope, ScopeId, ScopeKind, ScopeLaziness};
 use symbol::ScopedSymbolId;
 pub use use_def::{
-    ApplicableConstraints, BindingWithConstraints, BindingWithConstraintsIterator,
-    BindingsSnapshotId, DeclarationWithConstraint, DeclarationsIterator, ImportedFinalCandidate,
-    ImportedFinalCandidatesIterator, LiveBinding, LoopHeaderId, NarrowingEvaluator,
-    PredicateNarrowingTargets, ScopedDefinitionId, UseDefMap,
+    ApplicableConstraints, BindingKind, BindingWithConstraints, BindingWithConstraintsIterator,
+    BindingsSnapshotId, DeclarationSources, DeclarationWithConstraint, DeclarationsIterator,
+    ImportedFinalCandidate, ImportedFinalCandidatesIterator, LiveBinding, LoopHeaderId,
+    NarrowingEvaluator, PredicateNarrowingTargets, ScopedDefinitionId, UseDefMap,
 };
 use use_def::{EnclosingSnapshotKey, ScopedEnclosingSnapshotId};
 
@@ -107,7 +110,12 @@ pub fn use_def_map<'db>(db: &'db dyn Db, scope: ScopeId<'db>) -> Arc<UseDefMap<'
     let program_file = scope.program_file(db);
     let _span = tracing::trace_span!("use_def_map", scope=?scope.as_id(), ?program_file).entered();
     let index = semantic_index(db, program_file);
-    Arc::clone(&index.use_def_maps[scope.file_scope_id(db)])
+    if let Some(map) = &index.use_def_maps[scope.file_scope_id(db)] {
+        return Arc::clone(map);
+    }
+
+    let parameters = builder::stub_parameters(db, scope);
+    Arc::new(UseDefMap::for_stub_parameters(parameters.iter().copied()))
 }
 
 /// All the bindings made in a loop, which are visible to the entire loop via "loop header
@@ -279,58 +287,23 @@ pub enum EnclosingSnapshotResult<'map, 'db> {
     NoLongerInEagerContext,
 }
 
-#[derive(Debug, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
-struct DefinitionsByNode<'db> {
-    single: FrozenMap<DefinitionNodeKey, Definition<'db>>,
-    non_single: FrozenMap<DefinitionNodeKey, Box<[Definition<'db>]>>,
-}
-
-impl<'db> DefinitionsByNode<'db> {
-    fn from_map(definitions_by_node: FxHashMap<DefinitionNodeKey, Definitions<'db>>) -> Self {
-        let single_count = definitions_by_node
-            .values()
-            .filter(|definitions| definitions.len() == 1)
-            .count();
-        let mut single = Vec::with_capacity(single_count);
-        let mut non_single = Vec::with_capacity(definitions_by_node.len() - single_count);
-
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "each node is independently partitioned by definition count"
-        )]
-        for (key, definitions) in definitions_by_node {
-            if definitions.len() == 1 {
-                single.push((key, definitions[0]));
-            } else {
-                non_single.push((key, definitions.into_boxed_slice()));
-            }
-        }
-
-        Self {
-            single: FrozenMap::from_entries(single),
-            non_single: FrozenMap::from_entries(non_single),
-        }
-    }
-
-    fn get(&self, key: DefinitionNodeKey) -> Option<&[Definition<'db>]> {
-        self.single
-            .get(&key)
-            .map(std::slice::from_ref)
-            .or_else(|| self.non_single.get(&key).map(AsRef::as_ref))
-    }
-}
-
 /// The place tables and use-def maps for all scopes in a file.
 #[derive(Debug, get_size2::GetSize, salsa::SalsaValue)]
 pub struct SemanticIndex<'db> {
+    // Inference needs these keys together. Resolve them once per index.
+    pub program_file: ProgramFile<'db>,
+    pub program: Program<'db>,
+    pub python_file: PythonFile<'db>,
+    pub file: File,
+
     /// List of all place tables in this file, indexed by scope.
     place_tables: FrozenIndexVec<FileScopeId, Arc<PlaceTable>>,
 
     /// List of all scopes in this file.
     scopes: FrozenIndexVec<FileScopeId, Scope>,
 
-    /// Map from a node creating a definition to its definition.
-    definitions_by_node: DefinitionsByNode<'db>,
+    /// Whether we've finished prefetching scopes for this file.
+    prefetching_completed: AtomicBool,
 
     /// Map from a standalone expression to its [`Expression`] ingredient.
     expressions_by_node: FxHashMap<ExpressionNodeKey, Expression<'db>>,
@@ -356,14 +329,18 @@ pub struct SemanticIndex<'db> {
     /// Map from the file-local [`FileScopeId`] to the salsa-ingredient [`ScopeId`].
     scope_ids_by_scope: FrozenIndexVec<FileScopeId, ScopeId<'db>>,
 
-    /// Use-def map for each scope in this file.
-    use_def_maps: FrozenIndexVec<FileScopeId, Arc<UseDefMap<'db>>>,
+    /// A missing map belongs to a stub function whose only bindings are parameters.
+    /// The per-scope [`use_def_map`] query builds its map on first access.
+    use_def_maps: FrozenIndexVec<FileScopeId, Option<Arc<UseDefMap<'db>>>>,
 
-    /// Lexical scopes and scope-local use IDs recorded at source occurrences.
+    /// The scope and position of each parameter whose definition is created on demand.
+    deferred_parameters: FrozenMap<DefinitionNodeKey, (FileScopeId, u32)>,
+
+    /// Definitions, lexical scopes and scope-local use IDs recorded at source occurrences.
     ///
     /// Note: We should not depend on this map when analysing other files or
     /// changing a file invalidates all dependents.
-    ast_ids: AstIds,
+    ast_ids: AstIds<'db>,
 
     /// The set of modules that are imported anywhere within this file.
     imported_modules: FrozenSet<ModuleName>,
@@ -444,8 +421,10 @@ impl<'db> SemanticIndex<'db> {
     /// Use the Salsa cached [`use_def_map()`] query if you only need the
     /// use-def map for a single scope.
     #[track_caller]
-    pub fn use_def_map(&self, scope_id: FileScopeId) -> &UseDefMap<'db> {
-        &self.use_def_maps[scope_id]
+    pub fn use_def_map(&self, db: &'db dyn Db, scope_id: FileScopeId) -> &UseDefMap<'db> {
+        self.use_def_maps[scope_id]
+            .as_deref()
+            .unwrap_or_else(|| use_def_map(db, self.scope_id(scope_id)))
     }
 
     /// Returns the modules imported anywhere in this file, including their parent packages.
@@ -458,7 +437,7 @@ impl<'db> SemanticIndex<'db> {
     }
 
     #[track_caller]
-    fn ast_ids(&self) -> &AstIds {
+    fn ast_ids(&self) -> &AstIds<'db> {
         &self.ast_ids
     }
 
@@ -536,6 +515,35 @@ impl<'db> SemanticIndex<'db> {
         self.scope_ids_by_scope.iter().copied()
     }
 
+    /// Returns the scopes that can be inferred independently without type context.
+    ///
+    /// Note that scopes such as lambda or comprehension expressions require type context
+    /// from their enclosing scope.
+    pub fn independent_scopes(&self) -> impl Iterator<Item = ScopeId<'db>> + '_ {
+        self.scopes
+            .iter_enumerated()
+            .filter(|(_, scope)| !scope.accepts_type_context())
+            .map(|(id, _)| self.scope_id(id))
+    }
+
+    /// Returns the direct children of `scope` that can be inferred without type context.
+    pub fn independent_child_scopes(
+        &self,
+        scope: FileScopeId,
+    ) -> impl Iterator<Item = FileScopeId> + '_ {
+        self.child_scopes(scope)
+            .filter(|(_, child)| !child.accepts_type_context())
+            .map(|(id, _)| id)
+    }
+
+    pub fn prefetching_completed(&self) -> bool {
+        self.prefetching_completed.load(Ordering::Relaxed)
+    }
+
+    pub fn set_prefetching_completed(&self) {
+        self.prefetching_completed.store(true, Ordering::Relaxed);
+    }
+
     pub fn symbol_is_global_in_scope(&self, symbol: ScopedSymbolId, scope: FileScopeId) -> bool {
         self.place_table(scope).symbol(symbol).is_global()
     }
@@ -596,6 +604,7 @@ impl<'db> SemanticIndex<'db> {
     /// method's body scope, or `None` if it is not a method.
     pub fn class_definition_of_method(
         &self,
+        db: &'db dyn Db,
         function_body_scope: FileScopeId,
     ) -> Option<Definition<'db>> {
         let current_scope = self.scope(function_body_scope);
@@ -622,7 +631,7 @@ impl<'db> SemanticIndex<'db> {
         class_scope
             .node()
             .as_class()
-            .map(|node_ref| self.expect_single_definition(node_ref))
+            .map(|node_ref| self.expect_single_definition(db, node_ref))
     }
 
     pub fn enclosing_lambda_statement(&self, lambda: ExpressionNodeKey) -> Option<Statement<'db>> {
@@ -651,12 +660,13 @@ impl<'db> SemanticIndex<'db> {
 
     pub fn is_in_type_checking_block(&self, scope_id: FileScopeId, range: TextRange) -> bool {
         self.ancestor_scopes(scope_id).any(|(scope_id, _)| {
-            self.use_def_map(scope_id)
-                .is_range_in_type_checking_block(range)
+            self.use_def_maps[scope_id]
+                .as_ref()
+                .is_some_and(|map| map.is_range_in_type_checking_block(range))
         })
     }
 
-    /// Return `true` if `expression` is an outermost "boolean test".
+    /// Return `true` if `expression` is an outermost "boolean test" in a file checked for diagnostics.
     ///
     /// A boolean test is an expression that Python tests for truthiness, such as an `if`
     /// condition or the operand of a `not` expression. ty's `redundant-condition` and
@@ -680,10 +690,8 @@ impl<'db> SemanticIndex<'db> {
     /// and store the required data for answering this query during semantic indexing.
     pub fn is_boolean_test_root(&self, expression: &ast::Expr) -> bool {
         self.try_expression_scope_id(expression)
-            .is_some_and(|scope| {
-                self.use_def_map(scope)
-                    .is_boolean_test_root(expression.node_index().load())
-            })
+            .and_then(|scope| self.use_def_maps[scope].as_ref())
+            .is_some_and(|map| map.is_boolean_test_root(expression.node_index().load()))
     }
 
     /// Returns an iterator over the descendent scopes of `scope`.
@@ -725,19 +733,30 @@ impl<'db> SemanticIndex<'db> {
     /// There will only ever be >1 `Definition` associated with a `definition_key`
     /// if the definitions are created by a wildcard (`*`) import.
     #[track_caller]
-    pub fn definitions(&self, definition_key: impl Into<DefinitionNodeKey>) -> &[Definition<'db>] {
-        self.definitions_by_node
-            .get(definition_key.into())
+    pub fn definitions(
+        &self,
+        db: &'db dyn Db,
+        definition_key: impl Into<DefinitionNodeKey>,
+    ) -> &[Definition<'db>] {
+        self.try_definitions(db, definition_key)
             .expect("definition should be present in the semantic index")
     }
 
-    /// Returns the [`definition::Definition`] salsa ingredient(s) for `definition_node`, if any.
+    /// Returns the definitions for a node, creating its function's parameter definitions
+    /// on first access if this is a deferred stub parameter.
     pub fn try_definitions(
         &self,
-        definition_node: ast::AnyNodeRef<'_>,
+        db: &'db dyn Db,
+        definition_key: impl Into<DefinitionNodeKey>,
     ) -> Option<&[Definition<'db>]> {
-        let definition_key = DefinitionNodeKey::from_node_ref(definition_node);
-        self.definitions_by_node.get(definition_key)
+        let key = definition_key.into();
+        self.ast_ids.definitions(key).or_else(|| {
+            let &(scope, position) = self.deferred_parameters.get(&key)?;
+            let parameters = builder::stub_parameters(db, self.scope_id(scope));
+            Some(std::slice::from_ref(
+                &parameters[position as usize].definition,
+            ))
+        })
     }
 
     /// Returns the [`definition::Definition`] salsa ingredient for `definition_key`.
@@ -754,9 +773,10 @@ impl<'db> SemanticIndex<'db> {
     #[track_caller]
     pub fn expect_single_definition(
         &self,
+        db: &'db dyn Db,
         definition_key: impl Into<DefinitionNodeKey> + std::fmt::Debug + Copy,
     ) -> Definition<'db> {
-        let definitions = self.definitions(definition_key);
+        let definitions = self.definitions(db, definition_key);
         debug_assert_eq!(
             definitions.len(),
             1,
@@ -768,12 +788,13 @@ impl<'db> SemanticIndex<'db> {
 
     pub fn try_definition(
         &self,
+        db: &'db dyn Db,
         definition_key: impl Into<DefinitionNodeKey>,
     ) -> Option<Definition<'db>> {
-        self.definitions_by_node
-            .single
-            .get(&definition_key.into())
-            .copied()
+        let [definition] = self.try_definitions(db, definition_key)? else {
+            return None;
+        };
+        Some(*definition)
     }
 
     /// Returns the [`Expression`] ingredient for an expression node.
@@ -847,6 +868,7 @@ impl<'db> SemanticIndex<'db> {
     /// * `NotFound` if the narrowing constraint / bindings do not exist in the nested scope.
     pub fn enclosing_snapshot(
         &self,
+        db: &'db dyn Db,
         enclosing_scope: FileScopeId,
         expr: PlaceExprRef,
         nested_scope: FileScopeId,
@@ -867,7 +889,8 @@ impl<'db> SemanticIndex<'db> {
                         nested_laziness: ScopeLaziness::Lazy,
                     };
                     if let Some(id) = self.enclosing_snapshots.get(&key) {
-                        return self.use_def_maps[enclosing_scope]
+                        return self
+                            .use_def_map(db, enclosing_scope)
                             .enclosing_snapshot(*id, key.nested_laziness);
                     }
                 }
@@ -886,7 +909,8 @@ impl<'db> SemanticIndex<'db> {
         let Some(id) = self.enclosing_snapshots.get(&key) else {
             return EnclosingSnapshotResult::NotFound;
         };
-        self.use_def_maps[enclosing_scope].enclosing_snapshot(*id, key.nested_laziness)
+        self.use_def_map(db, enclosing_scope)
+            .enclosing_snapshot(*id, key.nested_laziness)
     }
 
     pub fn semantic_syntax_errors(&self) -> &[SemanticSyntaxError] {
@@ -989,17 +1013,15 @@ impl FusedIterator for DescendantsIter<'_> {}
 impl ExactSizeIterator for DescendantsIter<'_> {}
 
 pub struct ChildrenIter<'a> {
-    parent: FileScopeId,
-    descendants: DescendantsIter<'a>,
+    scopes: &'a IndexSlice<FileScopeId, Scope>,
+    remaining: Range<FileScopeId>,
 }
 
 impl<'a> ChildrenIter<'a> {
     fn new(scopes: &'a IndexSlice<FileScopeId, Scope>, parent: FileScopeId) -> Self {
-        let descendants = DescendantsIter::new(scopes, parent);
-
         Self {
-            parent,
-            descendants,
+            scopes,
+            remaining: scopes[parent].descendants(),
         }
     }
 }
@@ -1008,8 +1030,16 @@ impl<'a> Iterator for ChildrenIter<'a> {
     type Item = (FileScopeId, &'a Scope);
 
     fn next(&mut self) -> Option<Self::Item> {
-        self.descendants
-            .find(|(_, scope)| scope.parent() == Some(self.parent))
+        if self.remaining.is_empty() {
+            return None;
+        }
+
+        // Jump to the next sibling scope directly.
+        let id = self.remaining.start;
+        let child = &self.scopes[id];
+        self.remaining.start = child.descendants().end;
+
+        Some((id, child))
     }
 }
 
@@ -1211,6 +1241,7 @@ mod tests {
     use ruff_db::{
         files::{File, system_path_to_file},
         parsed::ParsedModuleRef,
+        system::DbWithWritableSystem as _,
     };
     use ruff_python_ast as ast;
     use ruff_text_size::{Ranged, TextRange};
@@ -1257,20 +1288,46 @@ mod tests {
     }
 
     fn test_case(content: &str) -> TestCase {
-        const FILENAME: &str = "test.py";
+        test_case_with_path("test.py", content)
+    }
 
+    fn test_case_with_path(path: &str, content: &str) -> TestCase {
         let db = TestDbBuilder::new()
-            .with_file(FILENAME, content)
+            .with_file(path, content)
             .build()
             .unwrap();
 
-        let file = system_path_to_file(&db, FILENAME).unwrap();
+        let file = system_path_to_file(&db, path).unwrap();
 
         TestCase { db, file }
     }
 
     fn program_file(db: &TestDb, file: File) -> ProgramFile<'_> {
         db.program().program_file(db, file)
+    }
+
+    #[test]
+    fn singleton_star_import_interleaved_with_regular_definitions() {
+        // The star import enters the singleton table last, after definitions on later pages.
+        let source = format!("x = 0\nfrom library import *\n{}", "x += 1\n".repeat(64));
+        let db = TestDbBuilder::new()
+            .with_file("/src/test.py", source.as_str())
+            .with_file("/src/library.py", "a = 1")
+            .build()
+            .unwrap();
+        let file = program_file(&db, system_path_to_file(&db, "/src/test.py").unwrap());
+        let index = semantic_index(&db, file);
+        let module = parsed_module(&db, file.python_file(&db)).load(&db);
+        let alias = &module.suite()[1].as_import_from_stmt().unwrap().names[0];
+        let definition = index.try_definition(&db, alias).unwrap();
+        assert_eq!(definition.kind(&db).target_range(&module), alias.range);
+        for stmt in &module.suite()[2..] {
+            let ast::Stmt::AugAssign(assignment) = stmt else {
+                panic!("expected augmented assignment");
+            };
+            let definition = index.try_definition(&db, assignment).unwrap();
+            assert_eq!(definition.kind(&db).full_range(&module), assignment.range);
+        }
     }
 
     fn names(table: &PlaceTable) -> Vec<String> {
@@ -1444,15 +1501,16 @@ mod tests {
                     DefinitionKind::AnnotatedAssignment(_)
                 );
             }
+            let sources = use_def.declaration_sources_at_binding(assignment).unwrap();
             assert_eq!(
-                use_def
-                    .declarations_at_binding(assignment)
+                sources
+                    .declarations()
                     .map(|declaration| declaration.declaration)
                     .collect::<Vec<_>>(),
                 [declaration.map_or(DefinitionState::Undefined, DefinitionState::Defined)]
             );
 
-            let mut candidates = use_def.imported_final_candidates_at_binding(assignment);
+            let mut candidates = sources.imported_final_candidates();
             assert_matches!(
                 candidates
                     .next()
@@ -1481,6 +1539,7 @@ mod tests {
             .first_public_binding(global_table.symbol_id("x").expect("symbol exists"))
             .unwrap();
         assert_matches!(binding.kind(&db), DefinitionKind::Assignment(_));
+        assert!(use_def.declaration_sources_at_binding(binding).is_none());
     }
 
     #[test]
@@ -1532,7 +1591,7 @@ y = 2
         let class_table = index.place_table(class_scope_id);
         assert_eq!(names(class_table), vec!["x"]);
 
-        let use_def = index.use_def_map(class_scope_id);
+        let use_def = index.use_def_map(&db, class_scope_id);
         let binding = use_def
             .first_public_binding(class_table.symbol_id("x").expect("symbol exists"))
             .unwrap();
@@ -1571,7 +1630,7 @@ y = 2
         let function_table = index.place_table(function_scope_id);
         assert_eq!(names(function_table), vec!["x"]);
 
-        let use_def = index.use_def_map(function_scope_id);
+        let use_def = index.use_def_map(&db, function_scope_id);
         let binding = use_def
             .first_public_binding(function_table.symbol_id("x").expect("symbol exists"))
             .unwrap();
@@ -1605,7 +1664,7 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
             vec!["a", "b", "c", "d", "args", "kwargs"],
         );
 
-        let use_def = index.use_def_map(function_scope_id);
+        let use_def = index.use_def_map(&db, function_scope_id);
         for name in ["a", "b", "c", "d"] {
             let binding = use_def
                 .first_public_binding(function_table.symbol_id(name).expect("symbol exists"))
@@ -1628,11 +1687,46 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
         );
     }
 
-    #[test]
-    fn stub_parameter_bindings_belong_to_their_own_function() {
-        let TestCase { db, file } = test_case(
+    #[test_case("test.py")]
+    #[test_case("test.pyi")]
+    fn stub_layouts_preserve_type_checking_ranges(path: &str) {
+        let TestCase { db, file } = test_case_with_path(
+            path,
+            "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    def f(): 'doc'; pass; ...\n    def g(): ...; pass\ndef h(): 'doc'",
+        );
+        let file = program_file(&db, file);
+        let index = semantic_index(&db, file);
+        let module = parsed_module(&db, file.python_file(&db)).load(&db);
+        let ast::Stmt::If(block) = &module.suite()[1] else {
+            panic!("expected a TYPE_CHECKING block");
+        };
+        for (stmt, guarded) in [
+            (&block.body[0], true),
+            (&block.body[1], true),
+            (&module.suite()[2], false),
+        ] {
+            let ast::Stmt::FunctionDef(function) = stmt else {
+                panic!("expected a function");
+            };
+            let scope = index.node_scope(NodeWithScopeRef::Function(function));
+            let mut reference = Box::new(UseDefMapBuilder::new(ScopeKind::Function));
+            for statement in &function.body {
+                reference.record_range_reachability(statement.range(), guarded);
+            }
+            assert_eq!(
+                index.use_def_map(&db, scope),
+                &reference.finish(&mut crate::use_def::UseDefMapInterner::default())
+            );
+        }
+    }
+
+    #[test_case("test.py")]
+    #[test_case("test.pyi")]
+    fn stub_parameter_bindings_belong_to_their_own_function(path: &str) {
+        let TestCase { db, file } = test_case_with_path(
+            path,
             "def first(a, /, *rest: int, b: str, **options): ...\n\
-             def second(c, /, *values: float, d: bytes, **kwargs): pass",
+             def second(c, /, *values: float, d: bytes, **kwargs): 'doc'; pass",
         );
         let file = program_file(&db, file);
         let index = semantic_index(&db, file);
@@ -1643,7 +1737,7 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
             };
             let scope = index.node_scope(NodeWithScopeRef::Function(function));
             let table = index.place_table(scope);
-            let use_def = index.use_def_map(scope);
+            let use_def = index.use_def_map(&db, scope);
             let mut reference = Box::new(UseDefMapBuilder::new(ScopeKind::Function));
             for (_, definition, used) in use_def.definitions_with_usage() {
                 assert!(!used);
@@ -1659,12 +1753,16 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
                         PreviousDefinitions::AreShadowed,
                         FutureDefinitions::ShadowThisOne,
                         ImportedQualifierAction::Preserve,
+                        BindingKind::Default,
                     );
                 }
             }
-            assert_eq!(use_def, &reference.finish());
+            assert_eq!(
+                use_def,
+                &reference.finish(&mut crate::use_def::UseDefMapInterner::default())
+            );
             for parameter in &function.parameters {
-                let definition = index.expect_single_definition(parameter);
+                let definition = index.expect_single_definition(&db, parameter);
                 let symbol = table.symbol_id(parameter.name()).unwrap();
                 assert_eq!(use_def.first_public_binding(symbol), Some(definition));
                 assert_eq!(
@@ -1704,7 +1802,7 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
             vec!["a", "b", "c", "args", "d", "kwargs"],
         );
 
-        let use_def = index.use_def_map(lambda_scope_id);
+        let use_def = index.use_def_map(&db, lambda_scope_id);
         for name in ["a", "b", "c", "d"] {
             let binding = use_def
                 .first_public_binding(lambda_table.symbol_id(name).expect("symbol exists"))
@@ -1742,6 +1840,27 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
         );
     }
 
+    #[test]
+    fn wildcard_import_definitions_track_export_count() {
+        let mut db = TestDbBuilder::new()
+            .with_file("/src/test.py", "from library import *")
+            .with_file("/src/library.py", "")
+            .build()
+            .unwrap();
+        let importer = system_path_to_file(&db, "/src/test.py").unwrap();
+
+        for (source, count) in [("", 0), ("a = 1", 1), ("a = 1\nb = 2", 2), ("b = 2", 1)] {
+            db.write_file("/src/library.py", source).unwrap();
+            let file = program_file(&db, importer);
+            let module = parsed_module(&db, file.python_file(&db)).load(&db);
+            let index = semantic_index(&db, file);
+            let alias = &module.suite()[0].as_import_from_stmt().unwrap().names[0];
+
+            assert_eq!(index.definitions(&db, alias).len(), count);
+            assert_eq!(index.try_definition(&db, alias).is_some(), count == 1);
+        }
+    }
+
     /// Test case to validate that the comprehension scope is correctly identified and that the target
     /// variable is defined only in the comprehension scope and not in the global scope.
     #[test]
@@ -1777,7 +1896,7 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
 
         assert_eq!(names(comprehension_symbol_table), vec!["x", "y"]);
 
-        let use_def = index.use_def_map(comprehension_scope_id);
+        let use_def = index.use_def_map(&db, comprehension_scope_id);
         for name in ["x", "y"] {
             let binding = use_def
                 .first_public_binding(
@@ -1808,7 +1927,7 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
             panic!("expected one child scope")
         };
 
-        let use_def = index.use_def_map(comprehension_scope_id);
+        let use_def = index.use_def_map(&db, comprehension_scope_id);
 
         let module = parsed_module(&db, program_file(&db, file).python_file(&db)).load(&db);
         let syntax = module.syntax();
@@ -1904,7 +2023,7 @@ with item1 as x, item2 as y:
 
         assert_eq!(names(global_table), vec!["item1", "x", "item2", "y"]);
 
-        let use_def = index.use_def_map(FileScopeId::global());
+        let use_def = index.use_def_map(&db, FileScopeId::global());
         for name in ["x", "y"] {
             let binding = use_def
                 .first_public_binding(global_table.symbol_id(name).expect("symbol exists"))
@@ -1927,7 +2046,7 @@ with context() as (x, y):
 
         assert_eq!(names(global_table), vec!["context", "x", "y"]);
 
-        let use_def = index.use_def_map(FileScopeId::global());
+        let use_def = index.use_def_map(&db, FileScopeId::global());
         for name in ["x", "y"] {
             let binding = use_def
                 .first_public_binding(global_table.symbol_id(name).expect("symbol exists"))
@@ -1982,7 +2101,7 @@ def func():
         assert_eq!(names(func1_table), vec!["x"]);
         assert_eq!(names(func2_table), vec!["y"]);
 
-        let use_def = index.use_def_map(FileScopeId::global());
+        let use_def = index.use_def_map(&db, FileScopeId::global());
         let binding = use_def
             .first_public_binding(global_table.symbol_id("func").expect("symbol exists"))
             .unwrap();

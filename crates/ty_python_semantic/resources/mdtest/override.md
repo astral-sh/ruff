@@ -542,7 +542,7 @@ class Incompatible(Parent):
     def __new__(cls, value: str) -> Self: ...  # error: [incompatible-method-override]
 ```
 
-## Overrides of functional `NamedTuple` constructors
+## Overrides on functional `NamedTuple` bases
 
 The functional `NamedTuple` form also generates a constructor from its declared fields. A compatible
 override accepts those fields rather than the iterable accepted by `tuple.__new__`:
@@ -559,6 +559,17 @@ class Compatible(Parent):
 class Incompatible(Parent):
     @override
     def __new__(cls, value: str) -> Self: ...  # error: [incompatible-method-override] "Parent.__new__"
+```
+
+The named tuple doesn't define `handle`, so we check the override against `Mixin.handle`.
+
+```pyi
+class Mixin:
+    def handle(self) -> int: ...
+
+class Child(Parent, Mixin):
+    @override
+    def handle(self) -> str: ...  # error: [incompatible-method-override] "Mixin.handle"
 ```
 
 ## Constructor overrides with inherited incompatibilities
@@ -1555,6 +1566,45 @@ class Parent(Grandparent, NamedTuple):  # error: [invalid-named-tuple]
 class Child(Parent):
     @override
     def foo(self): ...  # fine because `Any` is in the MRO
+```
+
+## Looking for different kinds of overrides on the same base
+
+A subclass can override a method, an attribute annotated on the receiver, and a generated
+constructor on the same base. A new name still has no override target.
+
+```py
+from dataclasses import dataclass
+from typing_extensions import override
+
+@dataclass
+class Base:
+    x: int
+
+    def configure(self) -> None:
+        self.flag: int = 0
+
+    def method(self) -> int:
+        return 0
+
+class Intermediate(Base):
+    pass
+
+class Child(Intermediate):
+    new_field: int
+    flag: str  # error: [incompatible-attribute-override]
+
+    @override
+    def method(self) -> str:  # error: [incompatible-method-override]
+        return "bad"
+
+    @override
+    def __init__(self, x: int) -> None:
+        super().__init__(x)
+
+    @override
+    def missing(self) -> int:  # error: [invalid-explicit-override]
+        return 42
 ```
 
 ## Overloaded methods with explicit receiver annotations

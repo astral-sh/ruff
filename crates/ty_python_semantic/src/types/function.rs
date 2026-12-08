@@ -472,7 +472,7 @@ impl<'db> OverloadLiteral<'db> {
         let body_scope = self.body_scope(db);
         let index = semantic_index(db, body_scope.program_file(db));
         let node = function_node_ref(index, body_scope.file_scope_id(db));
-        index.expect_single_definition(node)
+        index.expect_single_definition(db, node)
     }
 
     /// Overload sets ending at different declarations share their earlier links.
@@ -487,7 +487,7 @@ impl<'db> OverloadLiteral<'db> {
         let module = parsed_module(db, file.python_file(db)).load(db);
         let index = semantic_index(db, file);
         let node = function_node_ref(index, scope.file_scope_id(db)).node(&module);
-        self.previous_overload(db, index, node, index.expect_single_definition(node))
+        self.previous_overload(db, index, node, index.expect_single_definition(db, node))
     }
 
     /// Find the previous overload using the declaration already available during inference.
@@ -515,7 +515,7 @@ impl<'db> OverloadLiteral<'db> {
         {
             return None;
         }
-        let use_def = index.use_def_map(local_scope);
+        let use_def = index.use_def_map(db, local_scope);
         let use_id = node.name.scoped_use_id(db, scope.program_file(db));
 
         let env = ProgramEnvironment::from_scope(scope);
@@ -569,21 +569,19 @@ impl<'db> OverloadLiteral<'db> {
     /// over-invalidation.
     pub(crate) fn signature(self, db: &'db dyn Db) -> Signature<'db> {
         let scope = self.body_scope(db);
-        let program_file = scope.program_file(db);
-        let python_file = program_file.python_file(db);
         let mut signature = if self.is_overload(db) {
             self.public_overload_signature(db).clone()
         } else {
             self.raw_signature(db, ReturnCallableTypeVarScope::Public)
         };
-        let module = parsed_module(db, python_file).load(db);
-        let index = semantic_index(db, program_file);
+        let index = semantic_index(db, scope.program_file(db));
+        let module = parsed_module(db, index.python_file).load(db);
         let file_scope_id = scope.file_scope_id(db);
         let function_node = function_node_ref(index, file_scope_id).node(&module);
         let is_generator = file_scope_id.is_generator_function(index);
 
         if function_node.is_async && !is_generator {
-            let env = ProgramEnvironment::from_file(program_file);
+            let env = ProgramEnvironment::from_program(index.program);
             signature.return_ty = KnownClass::CoroutineType.to_specialized_instance(
                 db,
                 &env,
@@ -667,7 +665,7 @@ impl<'db> OverloadLiteral<'db> {
                 return false;
             }
 
-            let Some(class_definition) = index.class_definition_of_method(scope) else {
+            let Some(class_definition) = index.class_definition_of_method(db, scope) else {
                 return false;
             };
 
@@ -691,14 +689,12 @@ impl<'db> OverloadLiteral<'db> {
         }
 
         let scope = self.body_scope(db);
-        let env = &ProgramEnvironment::from_scope(scope);
-        let program_file = scope.program_file(db);
-        let python_file = program_file.python_file(db);
-        let module = parsed_module(db, python_file).load(db);
-        let index = semantic_index(db, program_file);
+        let index = semantic_index(db, scope.program_file(db));
+        let env = &ProgramEnvironment::from_program(index.program);
+        let module = parsed_module(db, index.python_file).load(db);
         let file_scope_id = scope.file_scope_id(db);
         let function_stmt_node = function_node_ref(index, file_scope_id).node(&module);
-        let definition = index.expect_single_definition(function_stmt_node);
+        let definition = index.expect_single_definition(db, function_stmt_node);
         let pep695_ctx = function_stmt_node
             .type_params
             .as_ref()
@@ -740,7 +736,7 @@ impl<'db> OverloadLiteral<'db> {
             let class_scope_id = definition.scope(db);
             let class_scope = index.scope(class_scope_id.file_scope_id(db));
             let class_node = class_scope.node().as_class()?;
-            let class_def = index.expect_single_definition(class_node);
+            let class_def = index.expect_single_definition(db, class_node);
             let class_literal = original_class_type(db, class_def)?;
             let class_is_generic = class_literal.generic_context(db).is_some();
             let class_is_fallback = class_literal
@@ -941,18 +937,16 @@ impl<'db> FunctionLiteral<'db> {
 
     /// Whether every definition is explicitly or implicitly a classmethod.
     fn is_classmethod(self, db: &'db dyn Db) -> bool {
-        if !self.overloaded {
-            return self.last_definition_is_classmethod;
-        }
-        self.all_definitions_match(db, |definition| definition.is_classmethod(db))
+        self.last_definition_is_classmethod
+            && (!self.overloaded
+                || self.all_definitions_match(db, |definition| definition.is_classmethod(db)))
     }
 
     /// Whether every definition is explicitly or implicitly a staticmethod.
     fn is_staticmethod(self, db: &'db dyn Db) -> bool {
-        if !self.overloaded {
-            return self.last_definition_is_staticmethod;
-        }
-        self.all_definitions_match(db, |definition| definition.is_staticmethod(db))
+        self.last_definition_is_staticmethod
+            && (!self.overloaded
+                || self.all_definitions_match(db, |definition| definition.is_staticmethod(db)))
     }
 
     /// Check all overloads and the implementation. During cycle recovery, overload
@@ -1915,7 +1909,7 @@ impl<'db> FunctionType<'db> {
             return Type::unknown();
         }
 
-        let Some(class_definition) = index.class_definition_of_method(scope.file_scope_id(db))
+        let Some(class_definition) = index.class_definition_of_method(db, scope.file_scope_id(db))
         else {
             // For free functions, we simply use the type inferred from the function body.
             return infer_complete_scope_types(db, scope)
@@ -1983,7 +1977,7 @@ impl<'db> FunctionType<'db> {
         let index = semantic_index(db, scope.program_file(db));
         let class = original_class_type(
             db,
-            index.class_definition_of_method(scope.file_scope_id(db))?,
+            index.class_definition_of_method(db, scope.file_scope_id(db))?,
         )?;
 
         for base_class in class.iter_mro(db).skip(1) {
@@ -2292,7 +2286,15 @@ pub(super) fn function_body_kind<'db>(
             range: _,
         } = raise
     {
-        if infer_type(exc).is_subtype_of(
+        let exception = infer_type(exc);
+
+        // `Never` is a subtype of every exception. An operand of this type
+        // cannot produce an exception for `raise` to raise.
+        if exception.is_equivalent_to(db, env, Type::Never) {
+            return FunctionBodyKind::Regular;
+        }
+
+        if exception.is_subtype_of(
             db,
             env,
             UnionType::from_two_elements(
@@ -2420,9 +2422,12 @@ pub enum KnownFunction {
     #[strum(serialize = "field_validator")]
     PydanticFieldValidator,
 
-    /// `_pytest.fixtures.fixture`
+    /// `_pytest.fixtures.fixture` and `pytest_asyncio.plugin.fixture`
     #[strum(serialize = "fixture")]
     PytestFixture,
+    /// `_pytest.outcomes.importorskip`, re-exported as `pytest.importorskip`.
+    #[strum(serialize = "importorskip")]
+    PytestImportOrSkip,
     /// `_pytest.fixtures.yield_fixture`
     #[strum(serialize = "yield_fixture")]
     PytestYieldFixture,
@@ -2469,6 +2474,8 @@ pub enum KnownFunction {
     RevealMro,
     /// `struct.unpack`
     Unpack,
+    /// `struct.unpack_from`
+    UnpackFrom,
     /// `types.new_class`
     NewClass,
 }
@@ -2548,9 +2555,14 @@ impl KnownFunction {
             Self::PydanticFieldValidator => {
                 matches!(module, KnownModule::PydanticFunctionalValidators)
             }
-            Self::PytestFixture | Self::PytestYieldFixture => {
-                matches!(module, KnownModule::PytestFixtures)
+            Self::PytestFixture => {
+                matches!(
+                    module,
+                    KnownModule::PytestFixtures | KnownModule::PytestAsyncioPlugin
+                )
             }
+            Self::PytestImportOrSkip => matches!(module, KnownModule::PytestOutcomes),
+            Self::PytestYieldFixture => matches!(module, KnownModule::PytestFixtures),
             Self::TotalOrdering => module.is_functools(),
             Self::GetattrStatic => module.is_inspect(),
             Self::StaticAssert => module.is_ty_extensions(),
@@ -2571,7 +2583,7 @@ impl KnownFunction {
             | Self::RevealMro
             | Self::AllMembers => module.is_ty_extensions_internal(),
             Self::ImportModule => module.is_importlib(),
-            Self::Unpack => {
+            Self::Unpack | Self::UnpackFrom => {
                 matches!(module, KnownModule::Struct)
             }
             Self::NewClass => {
@@ -2646,6 +2658,7 @@ pub(crate) mod tests {
                 KnownFunction::PytestFixture | KnownFunction::PytestYieldFixture => {
                     KnownModule::PytestFixtures
                 }
+                KnownFunction::PytestImportOrSkip => KnownModule::PytestOutcomes,
 
                 KnownFunction::GetattrStatic => KnownModule::Inspect,
 
@@ -2687,7 +2700,7 @@ pub(crate) mod tests {
                 KnownFunction::ImportModule => KnownModule::ImportLib,
                 KnownFunction::NamedTuple => KnownModule::Collections,
                 KnownFunction::TotalOrdering => KnownModule::Functools,
-                KnownFunction::Unpack => KnownModule::Struct,
+                KnownFunction::Unpack | KnownFunction::UnpackFrom => KnownModule::Struct,
                 KnownFunction::NewClass => KnownModule::Types,
             };
 

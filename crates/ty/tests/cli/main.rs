@@ -18,6 +18,7 @@ use std::fmt::Write;
 
 use insta_cmd::assert_cmd_snapshot;
 use test_case::test_case;
+use ty_static::EnvVars;
 
 use common::{CliTest, user_config_directory_env_var};
 
@@ -1108,5 +1109,57 @@ fn can_handle_large_binop_expressions() -> anyhow::Result<()> {
     ----- stderr -----
     ");
 
+    Ok(())
+}
+
+// Mdtests check files sequentially. Checking these two files in parallel can expose the
+// cycle-initial signature of `Boxed.wrap` after an earlier iteration saw its declared signature.
+#[test]
+fn recover_recursive_protocol_method_signature() -> anyhow::Result<()> {
+    let case = CliTest::with_files([
+        (
+            "boxed.pyi",
+            r#"
+            from typing import Protocol, Self
+            from stream import Box
+
+            class Boxed(Protocol):
+                def wrap(self) -> Box[Self]: ...
+            "#,
+        ),
+        (
+            "stream.py",
+            r#"
+            from __future__ import annotations
+            from typing import Protocol, reveal_type
+            from boxed import Boxed
+
+            class Stream[T](Boxed, Protocol):
+                def tail(self) -> Stream[T] | None: ...
+
+            class Box[T]:
+                def stream(self) -> Stream[T]:
+                    raise NotImplementedError
+
+            def check(stream: Stream[int]) -> None:
+                reveal_type(stream.wrap())
+            "#,
+        ),
+    ])?;
+
+    assert_cmd_snapshot!(
+        case.command()
+            .env(EnvVars::TY_MAX_PARALLELISM, "2")
+            .args(["--python-version", "3.13", "--output-format=concise"]),
+        @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    stream.py:14:17: info[revealed-type] Revealed type: `Box[Stream[int]]`
+    Found 1 diagnostic
+
+    ----- stderr -----
+    "
+    );
     Ok(())
 }

@@ -12,7 +12,7 @@ use ruff_python_ast::{self as ast, AnyNodeRef, StmtClassDef, name::Name};
 use ruff_text_size::Ranged;
 use rustc_hash::FxHashMap;
 
-use super::class::{ClassLiteral, ClassType, CodeGeneratorKind, Field, KnownClass};
+use super::class::{ClassLiteral, ClassType, DynamicTypedDictLiteral, KnownClass};
 use super::context::InferContext;
 use super::diagnostic::{
     self, INVALID_ARGUMENT_TYPE, INVALID_ASSIGNMENT, INVALID_TYPED_DICT_KEY,
@@ -21,13 +21,13 @@ use super::diagnostic::{
 };
 use super::infer::{TypeExpressionFlags, infer_deferred_types};
 use super::{
-    ApplyTypeMappingVisitor, BoundTypeVarIdentity, ErrorContext, IntersectionType, Type,
-    TypeMapping, TypeQualifiers, TypeVarVariance, UnionBuilder, VarianceInferable, VarianceTerm,
-    definition_expression_annotation, definition_expression_type, visitor,
+    ApplyTypeMappingVisitor, ErrorContext, IntersectionType, SpecialFormType, StaticClassLiteral,
+    StringLiteralType, Type, TypeMapping, TypeQualifiers, TypeVarVariance, UnionBuilder,
+    VarianceContext, VarianceInferable, VarianceTerm, definition_expression_annotation,
+    definition_expression_type, visitor,
 };
 use crate::types::TypeContext;
 use crate::types::TypeDefinition;
-use crate::types::class::FieldKind;
 use crate::types::constraints::{ConstraintSet, IteratorConstraintsExtension};
 use crate::types::relation::{
     DisjointnessChecker, TypeRelation, TypeRelationChecker, try_constraint,
@@ -268,6 +268,50 @@ impl<'db> TypedDictType<'db> {
         }
     }
 
+    /// Whether both schemas require distinct string literals under the same key.
+    /// Retain one candidate per direct, non-generic subclass to avoid scanning the fields
+    /// for each pair of variants. Inherited schemas need the nominal subtype check first.
+    pub(super) fn has_conflicting_tag(self, db: &'db dyn Db, other: Self) -> bool {
+        #[salsa::tracked(returns(ref), cycle_result=|_, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+        fn typed_dict_tag<'db>(
+            db: &'db dyn Db,
+            class: StaticClassLiteral<'db>,
+        ) -> Option<(Name, StringLiteralType<'db>)> {
+            let [Type::SpecialForm(SpecialFormType::TypedDict(_))] = class.explicit_bases(db)
+            else {
+                return None;
+            };
+            class
+                .typed_dict_fields(db, None)
+                .iter()
+                .find_map(|(name, field)| {
+                    if !field.is_required() {
+                        return None;
+                    }
+                    let tag = field.declared_ty.as_string_literal()?;
+                    Some((name.clone(), tag))
+                })
+        }
+
+        let (
+            Self::Class(ClassType::NonGeneric(ClassLiteral::Static(left))),
+            Self::Class(ClassType::NonGeneric(ClassLiteral::Static(right))),
+        ) = (self, other)
+        else {
+            return false;
+        };
+        if left == right {
+            return false;
+        }
+        let Some((name, tag)) = typed_dict_tag(db, left) else {
+            return false;
+        };
+        let Some((other_name, other_tag)) = typed_dict_tag(db, right) else {
+            return false;
+        };
+        name == other_name && tag != other_tag
+    }
+
     /// Returns whether this `TypedDict` is implicitly open, closed, or has explicit extra items.
     ///
     /// A class-based `TypedDict` inherits the first explicit policy from its bases unless it
@@ -282,8 +326,7 @@ impl<'db> TypedDictType<'db> {
             db: &'db dyn Db,
             class: ClassType<'db>,
         ) -> TypedDictOpenness<'db> {
-            let (class_literal, specialization) = class.class_literal_and_specialization(db);
-            let static_class = match class_literal {
+            let static_class = match class.class_literal(db) {
                 ClassLiteral::Static(static_class) => static_class,
                 ClassLiteral::DynamicTypedDict(dynamic) => {
                     return dynamic.openness(db);
@@ -311,7 +354,7 @@ impl<'db> TypedDictType<'db> {
                 if let Some(extra_items) = arguments.find_keyword("extra_items") {
                     let annotation =
                         definition_expression_annotation(db, class_definition, &extra_items.value)
-                            .map_type(|ty| ty.apply_optional_specialization(db, specialization));
+                            .map_type(|ty| class.specialize_type(db, ty));
                     return TypedDictOpenness::extra(
                         db,
                         annotation.inner_type(),
@@ -330,7 +373,7 @@ impl<'db> TypedDictType<'db> {
             }
 
             for base in static_class.explicit_bases(db) {
-                let base = base.apply_optional_specialization(db, specialization);
+                let base = class.specialize_type(db, *base);
                 let base_class = match base {
                     Type::ClassLiteral(base) => ClassType::NonGeneric(base),
                     Type::GenericAlias(base) => ClassType::Generic(base),
@@ -551,31 +594,15 @@ impl<'db> TypedDictType<'db> {
             heap_size=ruff_memory_usage::heap_size
         )]
         fn class_based_items<'db>(db: &'db dyn Db, class: ClassType<'db>) -> TypedDictSchema<'db> {
-            let Some((class_literal, specialization)) = class.static_class_literal(db) else {
+            let Some((class_literal, specialization)) =
+                class.static_class_literal_and_specialization(db)
+            else {
                 return TypedDictSchema::default();
             };
             class_literal
-                .fields(db, specialization, CodeGeneratorKind::TypedDict)
-                .into_iter()
-                .map(|(name, field)| {
-                    let field = match field {
-                        Field {
-                            first_declaration,
-                            declared_ty,
-                            kind:
-                                FieldKind::TypedDict {
-                                    is_required,
-                                    is_read_only,
-                                },
-                        } => TypedDictFieldBuilder::new(*declared_ty)
-                            .required(*is_required)
-                            .read_only(*is_read_only)
-                            .first_declaration(*first_declaration)
-                            .build(),
-                        _ => unreachable!("TypedDict field expected"),
-                    };
-                    (name.clone(), field)
-                })
+                .typed_dict_fields(db, specialization)
+                .iter()
+                .cloned()
                 .collect()
         }
 
@@ -592,12 +619,8 @@ impl<'db> TypedDictType<'db> {
         }
     }
 
-    pub(super) fn variance_of_items(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    pub(super) fn variance_of_items(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        let db = context.db;
         let variances = self
             .items(db)
             .values()
@@ -612,7 +635,7 @@ impl<'db> TypedDictType<'db> {
                 } else {
                     TypeVarVariance::Invariant
                 };
-                ty.with_polarity(polarity).variance_of(db, env, typevar)
+                ty.with_polarity(polarity).build_variance_term(context)
             });
         VarianceTerm::join(db, variances)
     }
@@ -1418,23 +1441,20 @@ pub(super) fn walk_typed_dict_fields<'db, V: visitor::TypeVisitor<'db> + ?Sized>
 }
 
 impl<'db> VarianceInferable<'db> for TypedDictType<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         match self {
-            Self::Class(class) if class.static_class_literal(db).is_some() => {
+            Self::Class(class) if class.static_class_literal(context.db).is_some() => {
                 // Compose each type parameter's variance with its type argument. Inferred variance
                 // is computed on the unspecialized class: expanding specialized fields here would
                 // not terminate for a recursive item such as `child: Node[list[T]]`.
-                class.variance_of(db, env, typevar)
+                class.build_variance_term(context)
             }
-            Self::Class(class) => {
-                VarianceTerm::variable(db, VarianceOrigin::TypedDict(class), typevar)
-            }
-            Self::Synthesized(_) => self.variance_of_items(db, env, typevar),
+            Self::Class(class) => VarianceTerm::variable(
+                context.db,
+                VarianceOrigin::TypedDict(class),
+                context.typevar,
+            ),
+            Self::Synthesized(_) => self.variance_of_items(context),
         }
     }
 }
@@ -1446,8 +1466,11 @@ impl<'db> VarianceInferable<'db> for TypedDictType<'db> {
 )]
 pub(super) fn deferred_functional_typed_dict_schema<'db>(
     db: &'db dyn Db,
-    definition: Definition<'db>,
+    class: DynamicTypedDictLiteral<'db>,
 ) -> TypedDictSchema<'db> {
+    let definition = class
+        .definition(db)
+        .expect("deferred inference requires a definition");
     let program_file = definition.program_file(db);
     let python_file = program_file.python_file(db);
     let env = ProgramEnvironment::from_file(program_file);
@@ -1511,8 +1534,11 @@ pub(super) fn deferred_functional_typed_dict_schema<'db>(
 )]
 pub(super) fn deferred_functional_typed_dict_openness<'db>(
     db: &'db dyn Db,
-    definition: Definition<'db>,
+    class: DynamicTypedDictLiteral<'db>,
 ) -> TypedDictOpenness<'db> {
+    let definition = class
+        .definition(db)
+        .expect("deferred inference requires a definition");
     let program_file = definition.program_file(db);
     let python_file = program_file.python_file(db);
     let env = ProgramEnvironment::from_file(program_file);
@@ -2137,8 +2163,8 @@ pub(crate) fn unpacked_typed_dict_from_kwargs_annotation<'db>(
 
 /// Infers each unpacked `**kwargs` constructor argument exactly once.
 ///
-/// Mixed positional-and-keyword `TypedDict` construction needs to inspect unpacked keyword types
-/// in multiple validation passes. Precomputing them avoids re-inference in speculative builders.
+/// Mixed positional-and-keyword `TypedDict` construction needs these types before it can
+/// determine which fields to relax when inferring the positional argument.
 pub(super) fn infer_unpacked_keyword_types<'db>(
     arguments: &Arguments,
     mut expression_type_fn: impl FnMut(&ast::Expr, TypeContext<'db>) -> Type<'db>,
@@ -2571,7 +2597,7 @@ fn record_guaranteed_typed_dict_constructor_key<'db, 'ast>(
     }
 }
 
-/// Validates a `TypedDict` constructor call.
+/// Validates a `TypedDict` constructor call using the already inferred argument types.
 ///
 /// This handles keyword-only construction, a single positional mapping argument, and mixed
 /// positional-and-keyword calls. Dictionary literals are validated entry-by-entry so we can report
@@ -2582,7 +2608,7 @@ pub(super) fn validate_typed_dict_constructor<'db, 'ast>(
     typed_dict: TypedDictType<'db>,
     arguments: &'ast Arguments,
     error_node: AnyNodeRef<'ast>,
-    mut expression_type_fn: impl FnMut(&ast::Expr, TypeContext<'db>) -> Type<'db>,
+    expression_type_fn: impl Fn(&ast::Expr) -> Type<'db>,
 ) {
     let db = context.db();
     let typed_dict_ty = Type::TypedDict(typed_dict);
@@ -2607,8 +2633,6 @@ pub(super) fn validate_typed_dict_constructor<'db, 'ast>(
     let has_single_positional_arg = arguments.args.len() == 1;
     let positional_dict_literal = arguments.args.first().and_then(ast::Expr::as_dict_expr);
 
-    let unpacked_keyword_types = infer_unpacked_keyword_types(arguments, &mut expression_type_fn);
-
     if has_single_positional_arg && !arguments.keywords.is_empty() {
         // Mixed positional-and-keyword construction: guaranteed keyword-provided keys override the
         // positional mapping, so validate the positional argument against the remaining schema.
@@ -2617,8 +2641,7 @@ pub(super) fn validate_typed_dict_constructor<'db, 'ast>(
             typed_dict,
             arguments,
             error_node,
-            &unpacked_keyword_types,
-            &mut expression_type_fn,
+            &expression_type_fn,
         );
         let mut provided_keys = if let Some(dict_expr) = positional_dict_literal {
             validate_from_dict_literal(
@@ -2626,22 +2649,18 @@ pub(super) fn validate_typed_dict_constructor<'db, 'ast>(
                 typed_dict,
                 dict_expr,
                 error_node,
-                &mut expression_type_fn,
+                &expression_type_fn,
                 &keyword_keys,
             )
         } else {
             let arg = &arguments.args[0];
-            let positional_inference_target =
-                typed_dict_with_relaxed_keys(db, typed_dict, &keyword_keys);
-            let positional_target = typed_dict_without_keys(db, typed_dict, &keyword_keys);
-            let positional_target_is_unconstrained = positional_target.items(db).is_empty()
-                && positional_target.openness(db).is_implicitly_open();
-            let positional_target_ty = Type::TypedDict(positional_target);
-            let positional_inference_target_ty = Type::TypedDict(positional_inference_target);
-            let arg_ty = expression_type_fn(
-                arg,
-                TypeContext::preference(Some(positional_inference_target_ty)),
-            );
+            let arg_ty = expression_type_fn(arg);
+
+            // The keywords have already been checked. A copy of the same TypedDict supplies
+            // every required key and all its remaining values already have the declared types.
+            if arg_ty == typed_dict_ty {
+                return;
+            }
 
             if let Some(provided_keys) = validate_from_typed_dict_argument(
                 context,
@@ -2653,23 +2672,23 @@ pub(super) fn validate_typed_dict_constructor<'db, 'ast>(
             ) {
                 provided_keys
             } else {
-                if !positional_target_is_unconstrained {
-                    if !arg_ty.is_assignable_to(db, env, positional_target_ty)
-                        && let Some(builder) = context.report_lint(&INVALID_ARGUMENT_TYPE, arg)
-                    {
-                        builder.into_diagnostic(format_args!(
-                            "Argument of type `{}` is not assignable to `{}`",
-                            arg_ty.display(db, env),
-                            positional_target_ty.display(db, env),
-                        ));
-                    }
+                // Only the assignability fallback needs a schema without the overridden keys.
+                // Its diagnostic already accounts for all remaining required keys.
+                let target = typed_dict_without_keys(db, typed_dict, &keyword_keys);
+                let target_ty = Type::TypedDict(target);
+                let unconstrained =
+                    target.items(db).is_empty() && target.openness(db).is_implicitly_open();
+                if !unconstrained
+                    && !arg_ty.is_assignable_to(db, env, target_ty)
+                    && let Some(builder) = context.report_lint(&INVALID_ARGUMENT_TYPE, arg)
+                {
+                    builder.into_diagnostic(format_args!(
+                        "Argument of type `{}` is not assignable to `{}`",
+                        arg_ty.display(db, env),
+                        target_ty.display(db, env),
+                    ));
                 }
-
-                positional_target
-                    .items(db)
-                    .iter()
-                    .filter_map(|(key_name, field)| field.is_required().then_some(key_name.clone()))
-                    .collect()
+                return;
             }
         };
 
@@ -2683,7 +2702,7 @@ pub(super) fn validate_typed_dict_constructor<'db, 'ast>(
             typed_dict,
             dict_expr,
             error_node,
-            &mut expression_type_fn,
+            &expression_type_fn,
             &OrderSet::new(),
         );
         validate_typed_dict_required_keys(context, typed_dict, &provided_keys, error_node);
@@ -2693,7 +2712,7 @@ pub(super) fn validate_typed_dict_constructor<'db, 'ast>(
         // Assignability already checks for required keys and type compatibility,
         // so we don't need separate validation.
         let arg = &arguments.args[0];
-        let arg_ty = expression_type_fn(arg, TypeContext::preference(Some(typed_dict_ty)));
+        let arg_ty = expression_type_fn(arg);
 
         if !arg_ty.is_assignable_to(db, env, typed_dict_ty) {
             if let Some(builder) = context.report_lint(&INVALID_ARGUMENT_TYPE, arg) {
@@ -2712,8 +2731,7 @@ pub(super) fn validate_typed_dict_constructor<'db, 'ast>(
             typed_dict,
             arguments,
             error_node,
-            &unpacked_keyword_types,
-            &mut expression_type_fn,
+            &expression_type_fn,
         );
         validate_typed_dict_required_keys(context, typed_dict, &provided_keys, error_node);
     }
@@ -2726,7 +2744,7 @@ fn validate_from_dict_literal<'db, 'ast>(
     typed_dict: TypedDictType<'db>,
     dict_expr: &'ast ast::ExprDict,
     typed_dict_node: AnyNodeRef<'ast>,
-    expression_type_fn: &mut impl FnMut(&ast::Expr, TypeContext<'db>) -> Type<'db>,
+    expression_type_fn: &impl Fn(&ast::Expr) -> Type<'db>,
     ignored_keys: &OrderSet<Name>,
 ) -> OrderSet<Name> {
     let dict_node: AnyNodeRef<'ast> = dict_expr.into();
@@ -2758,20 +2776,11 @@ fn validate_from_keywords<'db, 'ast>(
     typed_dict: TypedDictType<'db>,
     arguments: &'ast Arguments,
     typed_dict_node: AnyNodeRef<'ast>,
-    unpacked_keyword_types: &[Option<Type<'db>>],
-    expression_type_fn: &mut impl FnMut(&ast::Expr, TypeContext<'db>) -> Type<'db>,
+    expression_type_fn: &impl Fn(&ast::Expr) -> Type<'db>,
 ) -> OrderSet<Name> {
-    let db = context.db();
-    debug_assert_eq!(arguments.keywords.len(), unpacked_keyword_types.len());
-
     let mut guaranteed_keys = BTreeMap::new();
 
-    // Validate that each key is assigned a type that is compatible with the key's value type
-    for (keyword, unpacked_type) in arguments
-        .keywords
-        .iter()
-        .zip(unpacked_keyword_types.iter().copied())
-    {
+    for keyword in &arguments.keywords {
         let keyword_node: AnyNodeRef<'ast> = keyword.into();
 
         if let Some(arg_name) = &keyword.arg {
@@ -2784,10 +2793,7 @@ fn validate_from_keywords<'db, 'ast>(
                 keyword_node,
             );
 
-            let value_tcx = typed_dict
-                .item(db, arg_name.id.as_str())
-                .map_or_default(|field| TypeContext::preference(Some(field.declared_ty)));
-            let value_ty = expression_type_fn(&keyword.value, value_tcx);
+            let value_ty = expression_type_fn(&keyword.value);
             TypedDictKeyAssignment {
                 context,
                 typed_dict,
@@ -2806,9 +2812,7 @@ fn validate_from_keywords<'db, 'ast>(
             // Unlike positional TypedDict arguments, unpacking passes all keys as explicit
             // keyword arguments, so extra keys should be flagged as errors (consistent with
             // explicitly providing those keys).
-            let Some(unpacked_type) = unpacked_type else {
-                continue;
-            };
+            let unpacked_type = expression_type_fn(&keyword.value);
             // Keep one unpack local while applying merged-dict overwrite semantics, then compare
             // the resulting keys against neighboring constructor keywords.
             let mut unpacked_guaranteed_keys = BTreeMap::new();
@@ -2857,7 +2861,7 @@ fn validate_merged_dict_literal<'db, 'ast>(
     guaranteed_keys: &mut BTreeMap<Name, Option<AnyNodeRef<'ast>>>,
     shadowed_keys: &mut OrderSet<Name>,
     unpacked_cache: &mut UnpackedTypedDictCache<'db>,
-    expression_type_fn: &mut impl FnMut(&ast::Expr, TypeContext<'db>) -> Type<'db>,
+    expression_type_fn: &impl Fn(&ast::Expr) -> Type<'db>,
 ) -> bool {
     let db = context.db();
     let mut valid = true;
@@ -2865,16 +2869,13 @@ fn validate_merged_dict_literal<'db, 'ast>(
 
     for item in dict_expr.items.iter().rev() {
         if let Some(key_expr) = &item.key {
-            let key_ty = expression_type_fn(key_expr, TypeContext::default());
+            let key_ty = expression_type_fn(key_expr);
             let Some(key_literal) = key_ty.as_string_literal() else {
                 if key_ty.is_assignable_to(db, env, KnownClass::Str.to_instance(db, env)) {
                     if let Some(expected_ty) = typed_dict
                         .arbitrary_key_initialization_type_excluding(db, env, shadowed_keys)
                     {
-                        let value_ty = expression_type_fn(
-                            &item.value,
-                            TypeContext::preference(Some(expected_ty)),
-                        );
+                        let value_ty = expression_type_fn(&item.value);
                         if !value_ty.is_assignable_to(db, env, expected_ty) {
                             valid = false;
                             if let Some(builder) =
@@ -2918,10 +2919,7 @@ fn validate_merged_dict_literal<'db, 'ast>(
             let is_shadowed = shadowed_keys.contains(&key);
 
             if !is_shadowed {
-                let value_tcx = typed_dict
-                    .item(db, key.as_str())
-                    .map_or_default(|field| TypeContext::preference(Some(field.declared_ty)));
-                let value_ty = expression_type_fn(&item.value, value_tcx);
+                let value_ty = expression_type_fn(&item.value);
                 valid &= TypedDictKeyAssignment {
                     context,
                     typed_dict,
@@ -2941,7 +2939,7 @@ fn validate_merged_dict_literal<'db, 'ast>(
             }
             shadowed_keys.insert(key);
         } else {
-            let nested_ty = expression_type_fn(&item.value, TypeContext::default());
+            let nested_ty = expression_type_fn(&item.value);
             valid &= validate_merged_unpacked_keyword_argument(
                 context,
                 typed_dict,
@@ -2975,7 +2973,7 @@ fn validate_merged_unpacked_keyword_argument<'db, 'ast>(
     guaranteed_keys: &mut BTreeMap<Name, Option<AnyNodeRef<'ast>>>,
     shadowed_keys: &mut OrderSet<Name>,
     unpacked_cache: &mut UnpackedTypedDictCache<'db>,
-    expression_type_fn: &mut impl FnMut(&ast::Expr, TypeContext<'db>) -> Type<'db>,
+    expression_type_fn: &impl Fn(&ast::Expr) -> Type<'db>,
 ) -> bool {
     let db = context.db();
     let env = context.program_environment();
@@ -3077,7 +3075,7 @@ pub(super) fn validate_typed_dict_dict_literal<'db>(
     dict_expr: &ast::ExprDict,
     typed_dict_node: AnyNodeRef,
     unpacked_cache: &mut UnpackedTypedDictCache<'db>,
-    mut expression_type_fn: impl FnMut(&ast::Expr, TypeContext<'db>) -> Type<'db>,
+    expression_type_fn: impl Fn(&ast::Expr) -> Type<'db>,
 ) -> Result<OrderSet<Name>, OrderSet<Name>> {
     let mut provided_keys = BTreeMap::new();
     let mut shadowed_keys = OrderSet::new();
@@ -3094,7 +3092,7 @@ pub(super) fn validate_typed_dict_dict_literal<'db>(
         &mut provided_keys,
         &mut shadowed_keys,
         unpacked_cache,
-        &mut expression_type_fn,
+        &expression_type_fn,
     );
 
     let provided_keys: OrderSet<Name> = provided_keys.into_keys().collect();
@@ -3257,7 +3255,7 @@ impl<'db> TypedDictField<'db> {
         self.first_declaration
     }
 
-    /// Create a `TypedDictField` from a [`Field`] with `FieldKind::TypedDict`.
+    /// Create a `TypedDictField` from a [`Field`](super::class::Field) with `FieldKind::TypedDict`.
     pub(crate) fn from_field(field: &super::class::Field<'db>) -> Self {
         TypedDictFieldBuilder::new(field.declared_ty)
             .required(field.is_required())

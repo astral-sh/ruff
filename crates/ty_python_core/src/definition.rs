@@ -1,5 +1,3 @@
-use std::ops::Deref;
-
 use ruff_db::PythonFile;
 use ruff_db::files::{File, FileRange};
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
@@ -305,39 +303,6 @@ fn attribute_docstring<'a>(
 
     // Only match string literals.
     value.as_string_literal_expr()
-}
-
-/// One or more [`Definition`]s.
-#[derive(Debug, Default, PartialEq, Eq, get_size2::GetSize)]
-pub struct Definitions<'db> {
-    definitions: smallvec::SmallVec<[Definition<'db>; 1]>,
-}
-
-impl<'db> Definitions<'db> {
-    pub(crate) fn push(&mut self, definition: Definition<'db>) {
-        self.definitions.push(definition);
-    }
-
-    pub(crate) fn into_boxed_slice(self) -> Box<[Definition<'db>]> {
-        self.definitions.into_vec().into_boxed_slice()
-    }
-}
-
-impl<'db> Deref for Definitions<'db> {
-    type Target = [Definition<'db>];
-
-    fn deref(&self) -> &Self::Target {
-        &self.definitions
-    }
-}
-
-impl<'a, 'db> IntoIterator for &'a Definitions<'db> {
-    type Item = &'a Definition<'db>;
-    type IntoIter = std::slice::Iter<'a, Definition<'db>>;
-
-    fn into_iter(self) -> Self::IntoIter {
-        self.definitions.iter()
-    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, get_size2::GetSize)]
@@ -1711,20 +1676,23 @@ impl NestedBindingsDefinitionKind {
     /// Use [`Self::visible_binding_sources`] when resolving the binding in a particular scope.
     fn binding_sources<'index, 'db>(
         &'index self,
+        db: &'db dyn Db,
         index: &'index SemanticIndex<'db>,
     ) -> impl Iterator<Item = (bool, BindingWithConstraintsIterator<'index, 'db>)> + 'index {
-        self.nested_declarations.iter().filter_map(|declaration| {
-            debug_assert!(declaration.is_bound);
-            let symbol = index
-                .place_table(declaration.file_scope_id)
-                .symbol_id(&self.name)?;
-            let use_def = index.use_def_map(declaration.file_scope_id);
-            let bindings = match self.execution {
-                NestedBindingExecution::Lazy => use_def.reachable_bindings(symbol.into()),
-                NestedBindingExecution::Eager => use_def.end_of_scope_bindings(symbol.into()),
-            };
-            Some((declaration.is_global(), bindings))
-        })
+        self.nested_declarations
+            .iter()
+            .filter_map(move |declaration| {
+                debug_assert!(declaration.is_bound);
+                let symbol = index
+                    .place_table(declaration.file_scope_id)
+                    .symbol_id(&self.name)?;
+                let use_def = index.use_def_map(db, declaration.file_scope_id);
+                let bindings = match self.execution {
+                    NestedBindingExecution::Lazy => use_def.reachable_bindings(symbol.into()),
+                    NestedBindingExecution::Eager => use_def.end_of_scope_bindings(symbol.into()),
+                };
+                Some((declaration.is_global(), bindings))
+            })
     }
 
     /// Returns nested binding sources that can update the same variable as `scope`.
@@ -1751,6 +1719,7 @@ impl NestedBindingsDefinitionKind {
     /// own bindings.
     pub fn visible_binding_sources<'index, 'db>(
         &'index self,
+        db: &'db dyn Db,
         index: &'index SemanticIndex<'db>,
         scope: FileScopeId,
     ) -> impl Iterator<Item = BindingWithConstraintsIterator<'index, 'db>> + 'index {
@@ -1763,7 +1732,7 @@ impl NestedBindingsDefinitionKind {
                     && index.place_table(scope).symbol(symbol_id).is_local())
             });
 
-        self.binding_sources(index)
+        self.binding_sources(db, index)
             .filter_map(move |(is_global, bindings)| {
                 (if is_global {
                     sees_global
@@ -1790,17 +1759,23 @@ pub enum NestedBindingExecution {
 pub struct DefinitionNodeKey(NodeKey);
 
 impl DefinitionNodeKey {
-    pub(crate) fn from_node_ref(node: ast::AnyNodeRef<'_>) -> Self {
-        match node {
-            ast::AnyNodeRef::ParameterWithDefault(parameter) => parameter.into(),
-            _ => Self(NodeKey::from_node(node)),
-        }
+    pub(super) fn index(self) -> ast::NodeIndex {
+        self.0.index()
     }
 
     pub fn from_assignment(node: &ast::StmtAssign) -> impl Iterator<Item = DefinitionNodeKey> {
         node.targets
             .iter()
             .map(|target| Self(NodeKey::from_node(target)))
+    }
+}
+
+impl From<ast::AnyNodeRef<'_>> for DefinitionNodeKey {
+    fn from(node: ast::AnyNodeRef<'_>) -> Self {
+        match node {
+            ast::AnyNodeRef::ParameterWithDefault(parameter) => parameter.into(),
+            _ => Self(NodeKey::from_node(node)),
+        }
     }
 }
 

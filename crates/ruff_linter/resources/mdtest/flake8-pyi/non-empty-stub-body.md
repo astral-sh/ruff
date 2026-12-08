@@ -1,8 +1,8 @@
 # `non-empty-stub-body` (`PYI010`)
 
 ```toml
-[lint]
-select = ["PYI010"]
+target-version = "py315"
+lint.select = ["PYI010"]
 ```
 
 ## Bodies that are already empty
@@ -65,6 +65,12 @@ def double(x: int) -> int:
 
 Outside of preview, a body holding more than one statement is left to `stub-body-multiple-statements` (`PYI048`).
 
+```toml
+target-version = "py315"
+lint.select = ["PYI010"]
+lint.preview = false
+```
+
 ```pyi
 def double(x: int) -> int:
     doubled = x * 2
@@ -76,9 +82,9 @@ def double(x: int) -> int:
 In preview, every statement in the body that is not `...`, `pass`, or a docstring is fixed, however many of them the body holds. They are covered by a single diagnostic, spanning from the first such statement to the last.
 
 ```toml
-[lint]
-preview = true
-select = ["PYI010"]
+target-version = "py315"
+lint.select = ["PYI010"]
+lint.preview = true
 ```
 
 ### Several statements to remove

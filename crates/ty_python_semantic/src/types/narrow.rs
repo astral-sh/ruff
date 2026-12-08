@@ -37,7 +37,7 @@ use ty_python_core::predicate::{
     ClassPatternPredicateKind, MappingPatternPredicateKind, PatternPredicate, PatternPredicateKind,
     Predicate, PredicateNode, SequencePatternPredicateKind, SubjectElementPatternPredicate,
 };
-use ty_python_core::scope::ScopeId;
+use ty_python_core::scope::{ScopeId, ScopeKind};
 use ty_python_core::symbol::Symbol;
 use ty_python_core::{
     ExpressionNodeKey, NarrowingAliasPredicate, NarrowingEvaluator, place_table, semantic_index,
@@ -798,22 +798,27 @@ impl<'db> Conjunctions<'db> {
         self
     }
 
-    fn evaluate_constraint_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn evaluate_constraint_type(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Type<'db> {
         if self.conjuncts.len() == 1 {
             return self.conjuncts[0].ty();
         }
 
         // Collapse shared union arms before distributing the next constraint over them.
-        self.conjuncts
-            .into_iter()
-            .fold(Type::object(), |accumulated, conjunct| match conjunct {
+        self.conjuncts.iter().copied().fold(
+            Type::object(),
+            |accumulated, conjunct| match conjunct {
                 NarrowingOperation::Intersection(ty) => {
                     IntersectionType::from_two_elements(db, env, accumulated, ty)
                 }
                 NarrowingOperation::GenericFiltering(ty) => {
                     filter_generic_narrowing_constraint(db, env, accumulated, ty)
                 }
-            })
+            },
+        )
     }
 }
 
@@ -900,7 +905,7 @@ fn specialize_narrowing_target_from_intersection<'db>(
         .iter()
         .filter_map(|element| {
             let subject_class = element.nominal_class(db, env)?;
-            subject_class.static_class_literal(db)?.1?;
+            subject_class.into_generic_alias()?;
             let target_base = target_identity
                 .iter_mro(db)
                 .filter_map(ClassBase::into_class)
@@ -992,7 +997,7 @@ fn specialize_narrowing_target<'db>(
     };
 
     // An unspecialized class cannot contribute type arguments to the narrowing target.
-    subject_class.static_class_literal(db)?.1?;
+    subject_class.into_generic_alias()?;
 
     let target_class =
         if subject_class.is_subtype_of_class_literal(db, target_class.class_literal(db)) {
@@ -1130,6 +1135,45 @@ struct CombinedNarrowingConstraint<'db> {
     /// Replacement constraints, such as `TypeGuard`, replace the previously known type.
     /// An intersection following a replacement still applies within its disjunct.
     replacement_disjuncts: SmallVec<[Conjunctions<'db>; 1]>,
+}
+
+/// Successive reads under the same guard often evaluate the same conjunctions,
+/// including the type before narrowing. Memoize their complete ordered inputs
+/// to avoid interning every intermediate intersection and union comparison.
+#[salsa::interned(heap_size=ruff_memory_usage::heap_size)]
+struct NarrowingInput<'db> {
+    #[returns(copy)]
+    program: crate::Program<'db>,
+    #[returns(deref)]
+    constraint: Box<CombinedNarrowingConstraint<'db>>,
+}
+
+impl<'db> NarrowingInput<'db> {
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "Salsa supplies None during cycle recovery"
+    )]
+    fn evaluate(self, db: &'db dyn Db) -> Type<'db> {
+        fn evaluate<'db>(db: &'db dyn Db, input: NarrowingInput<'db>) -> Type<'db> {
+            let env = ProgramEnvironment::from_program(input.program(db));
+            let combined = input.constraint(db);
+            let types: SmallVec<[_; 2]> = combined
+                .replacement_disjuncts
+                .iter()
+                .chain(&combined.intersection_disjuncts)
+                .map(|conjunctions| conjunctions.evaluate_constraint_type(db, &env))
+                .collect();
+            UnionType::normalize_place_types(db, &env, &types)
+        }
+
+        // Let the underlying relations recover cycles in the original caller.
+        #[salsa::tracked(returns(copy), cycle_result=|_, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+        fn cached<'db>(db: &'db dyn Db, input: NarrowingInput<'db>) -> Option<Type<'db>> {
+            Some(evaluate(db, input))
+        }
+
+        cached(db, self).unwrap_or_else(|| evaluate(db, self))
+    }
 }
 
 impl<'db> NarrowingConstraint<'db> {
@@ -1325,13 +1369,22 @@ impl<'db> NarrowingConstraint<'db> {
             }
             NarrowingConstraintKind::Empty => Type::Never,
             NarrowingConstraintKind::Combined(combined) => {
-                let types: SmallVec<[_; 2]> = combined
-                    .replacement_disjuncts
-                    .into_iter()
-                    .chain(combined.intersection_disjuncts)
-                    .map(|conjunctions| conjunctions.evaluate_constraint_type(db, env))
-                    .collect();
-                UnionType::normalize_place_types(db, env, &types)
+                // A single guard already forms a conjunction with the original type.
+                // Avoid retaining that pair when neither operand is a union to distribute.
+                if let ([pair], []) | ([], [pair]) = (
+                    combined.intersection_disjuncts.as_slice(),
+                    combined.replacement_disjuncts.as_slice(),
+                ) && let [
+                    NarrowingOperation::Intersection(left),
+                    NarrowingOperation::Intersection(right),
+                ] = pair.conjuncts.as_slice()
+                    && !left.is_union()
+                    && !right.is_union()
+                {
+                    let ty = pair.evaluate_constraint_type(db, env);
+                    return UnionType::normalize_place_types(db, env, &[ty]);
+                }
+                NarrowingInput::new(db, env.program(db), combined).evaluate(db)
             }
         }
     }
@@ -1831,7 +1884,7 @@ impl<'db, 'ast> NarrowingConstraintsBuilder<'db, 'ast> {
         let db = self.db;
         let scope = expression.scope(db);
         let index = semantic_index(db, expression.program_file(db));
-        let use_def = index.use_def_map(scope.file_scope_id(db));
+        let use_def = index.use_def_map(db, scope.file_scope_id(db));
 
         let mut visited_headers = FxHashSet::default();
         if alias
@@ -2610,19 +2663,11 @@ impl<'db, 'pattern> PatternSuccessAnalyzer<'db, 'pattern> {
                 member_ty = Some(specialized_member_ty);
             } else if use_generic_filtering
                 && let Some(pattern_class) = context.class
-                && pattern_class
-                    .generic_context(db)
-                    .and_then(|generic_context| {
-                        pattern_class
-                            .instance_member(
-                                db,
-                                &self.env,
-                                Some(generic_context.identity_specialization(db)),
-                                name.as_str(),
-                            )
-                            .place
-                            .ignore_possibly_undefined()
-                    })
+                && let class @ ClassType::Generic(_) = pattern_class.identity_specialization(db)
+                && class
+                    .instance_member(db, &self.env, name.as_str())
+                    .place
+                    .ignore_possibly_undefined()
                     .is_some_and(|ty| ty.has_typevar(db, &self.env))
             {
                 let unknown_pattern_class = pattern_class.unknown_specialization(db);
@@ -4303,41 +4348,6 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
             }
         }
 
-        if let Some((
-            left,
-            operator @ (ast::CmpOp::Eq | ast::CmpOp::NotEq | ast::CmpOp::Is | ast::CmpOp::IsNot),
-            right,
-        )) = expr_compare.as_single()
-        {
-            let mut narrow_attribute = |attribute: &ast::ExprAttribute, other_type: Type<'db>| {
-                let value_type = inference.expression_type(&*attribute.value);
-
-                if let Some((place, constraint)) = self.narrow_nominal_attribute(
-                    value_type,
-                    &attribute.value,
-                    attribute.attr.id(),
-                    other_type,
-                    *operator,
-                    is_positive,
-                ) {
-                    insert_narrowing_constraint(&mut constraints, place, constraint);
-                }
-            };
-
-            if let ast::Expr::Attribute(attribute) = left
-                && right.as_named_expr().is_none_or(|named| {
-                    PlaceExpr::try_from_expr(&named.target)
-                        != PlaceExpr::try_from_expr(&attribute.value)
-                })
-            {
-                narrow_attribute(attribute, inference.expression_type(right));
-            }
-
-            if let ast::Expr::Attribute(attribute) = right {
-                narrow_attribute(attribute, inference.expression_type(left));
-            }
-        }
-
         // Narrow types when a key membership test proves that a key is present, and narrow unions
         // and intersections of `TypedDict` when a key membership test proves that a required key is
         // absent:
@@ -4445,7 +4455,7 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
         };
         let mut last_rhs_ty: Option<Type> = None;
 
-        // A class check constrains the value that was read. In `type(x) == (x := C)` the
+        // A comparison constrains the value that was read. In `type(x) == (x := C)` the
         // branch sees a later binding of x. Collect assignments once for the whole chain.
         let last_assignments = LazyCell::new(|| {
             let mut ends = FxHashMap::default();
@@ -4454,6 +4464,18 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
                     if let ast::Expr::Named(named) = expr
                         && let Some(name) = named.target.as_name_expr()
                     {
+                        // A comprehension forwards the assignment to its enclosing scope.
+                        // A nested lambda body binds its own local name.
+                        let scope = expression.scope(db);
+                        let index = semantic_index(db, scope.program_file(db));
+                        if let Some(inner) = index.try_expression_scope_id(expr)
+                            && index
+                                .ancestor_scopes(inner)
+                                .take_while(|(id, _)| *id != scope.file_scope_id(db))
+                                .any(|(_, inner)| inner.kind() == ScopeKind::Lambda)
+                        {
+                            return false;
+                        }
                         let end = ends.entry(name.id.clone()).or_default();
                         *end = std::cmp::max(*end, named.end());
                     }
@@ -4462,8 +4484,39 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
             }
             ends
         });
+        let rebound_after = |target: &ast::Expr| {
+            !last_assignments.is_empty()
+                && any_over_expr(target, |part| {
+                    part.as_name_expr()
+                        .and_then(|name| last_assignments.get(&name.id))
+                        .is_some_and(|end| *end > target.end())
+                })
+        };
 
-        for (left, op, right) in expr_compare.iter() {
+        if let Some((
+            left,
+            operator @ (ast::CmpOp::Eq | ast::CmpOp::NotEq | ast::CmpOp::Is | ast::CmpOp::IsNot),
+            right,
+        )) = expr_compare.as_single()
+        {
+            for (expr, other) in [(left, right), (right, left)] {
+                if let ast::Expr::Attribute(attribute) = expr
+                    && let Some((place, constraint)) = self.narrow_nominal_attribute(
+                        inference.expression_type(&*attribute.value),
+                        &attribute.value,
+                        attribute.attr.id(),
+                        inference.expression_type(other),
+                        *operator,
+                        is_positive,
+                    )
+                    && !rebound_after(&attribute.value)
+                {
+                    insert_narrowing_constraint(&mut constraints, place, constraint);
+                }
+            }
+        }
+
+        for (index, (left, op, right)) in expr_compare.iter().enumerate() {
             let lhs_ty = last_rhs_ty.unwrap_or_else(|| expression_type(left, &self.env));
             let rhs_ty = expression_type(right, &self.env);
             let lhs_narrowing_rhs_ty = if matches!(op, ast::CmpOp::In | ast::CmpOp::NotIn) {
@@ -4489,13 +4542,7 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
                 let Some(other_class) = find_underlying_class(db, &self.env, other) else {
                     continue;
                 };
-                if !last_assignments.is_empty()
-                    && any_over_expr(target_expr, |part| {
-                        part.as_name_expr()
-                            .and_then(|name| last_assignments.get(&name.id))
-                            .is_some_and(|end| *end > target_expr.end())
-                    })
-                {
+                if rebound_after(target_expr) {
                     continue;
                 }
                 // Excluding the exact class still permits instances of its subclasses.
@@ -4599,10 +4646,12 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
                     })
                     .or_insert(constraint);
 
-                // Use the narrowed type for subsequent comparisons in a chain.
-                last_rhs_ty = Some(IntersectionType::from_two_elements(
-                    db, &self.env, rhs_ty, ty,
-                ));
+                // Only the next comparison in a chain needs the narrowed right operand.
+                if index + 1 < expr_compare.ops.len() {
+                    last_rhs_ty = Some(IntersectionType::from_two_elements(
+                        db, &self.env, rhs_ty, ty,
+                    ));
+                }
             } else {
                 last_rhs_ty = Some(rhs_ty);
             }
@@ -5484,9 +5533,8 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
             return None;
         };
 
-        let narrowed = union.filter(db, |element| {
+        let narrowed = union.filter_expanding_aliases(db, &self.env, |element| {
             element
-                .resolve_type_alias(db)
                 .member(db, &self.env, attribute_name)
                 .place
                 .ignore_possibly_undefined()
@@ -5531,9 +5579,8 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
             return None;
         };
 
-        let narrowed = union.filter(db, |element| {
+        let narrowed = union.filter_expanding_aliases(db, &self.env, |element| {
             element
-                .resolve_type_alias(db)
                 .member(db, &self.env, attribute_name)
                 .place
                 .ignore_possibly_undefined()

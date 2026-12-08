@@ -2518,10 +2518,10 @@ error[redundant-condition-strict]: Condition is always truthy
 error[redundant-condition-strict]: Condition is always false
   --> src/mdtest_snippet.py:13:10
    |
-13 |     elif some_bytes[0] == b"/x1e":  # snapshot: redundant-condition-strict
+13 |     elif some_bytes[0] == b"\x1e":  # snapshot: redundant-condition-strict
    |          -------------^^^^-------
    |          |                |
-   |          |                Has type `Literal[b"/x1e"]`
+   |          |                Has type `Literal[b"\x1e"]`
    |          Has type `int`
 ```
 
@@ -4214,6 +4214,23 @@ help: Add an `else` branch that calls `assert_never`
 9 +         assert_never(value)
   |
 note: This is an unsafe fix and may change runtime behavior
+```
+
+## Redundant comparison with a missing operand
+
+```py
+from typing import Literal
+
+class AlwaysEqual:
+    def __eq__(self, other: object) -> Literal[True]:
+        return True
+
+def check(value: AlwaysEqual, flag: bool):
+    if flag:
+        pass
+    # error: [invalid-syntax] "Expected an expression"
+    elif value == :  # error: [redundant-condition-strict]
+        pass
 ```
 
 ## Exhaustiveness checks with imported aliases

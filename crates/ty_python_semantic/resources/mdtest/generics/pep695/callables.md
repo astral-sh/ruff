@@ -1348,7 +1348,7 @@ def wrap_sum[T](fn: Callable[[T], int]) -> Callable[[T], int]:
 stage: Callable[[list[int]], int] = wrap_sum(sum)  # ok
 ```
 
-## Inference from a bounded callable type variable
+## Inferring a callback's return type
 
 The upper bound of a bounded type variable is used to infer the signature of a callable type:
 
@@ -1401,6 +1401,23 @@ class ClassClone:
 def _[F: ClassClone](callback: F) -> F:
     reveal_type(apply(callback))  # revealed: F@_
     return apply(callback)
+```
+
+When a `NewType` wraps `Clone`, a generic callback protocol also preserves the receiver type:
+
+```py
+from typing import NewType, Protocol
+
+NewClone = NewType("NewClone", Clone)
+
+class Callback[T](Protocol):
+    def __call__(self, value: int) -> T: ...
+
+def invoke[T](callback: Callback[T]) -> T:
+    return callback(1)
+
+def _(clone: NewClone):
+    reveal_type(invoke(clone))  # revealed: NewClone
 ```
 
 ## Explicit receivers in callable bounds
@@ -1488,6 +1505,48 @@ def _[F: type[C]](callback: F):
     x1: Callable[[int], C] = callback
     x2: Callable[[str], C] = callback  # error: [invalid-assignment]
     x3: Callable[[int], str] = callback  # error: [invalid-assignment]
+```
+
+## Comparing recursive generic protocol methods
+
+`Left.combine` only accepts `Left`, and `Right` has no `extra` method. Both protocols therefore
+remain in the union accepted by `Right.combine`.
+
+```py
+from __future__ import annotations
+
+from typing import Protocol
+
+class Left[T](Protocol):
+    def extra(self) -> int: ...
+    def combine[U](self, other: Left[U]) -> T: ...
+
+class Right[T](Protocol):
+    def combine[U](self, other: Left[U] | Right[U]) -> T:
+        reveal_type(other)  # revealed: Left[U@combine] | Right[U@combine]
+        raise NotImplementedError
+```
+
+## Comparing inherited recursive generic protocol methods
+
+`Left` and `Right` inherit the same generic method, but `Left.combine` returns a list and
+`Right.combine` returns a set. The method accepts either protocol for `other` and excludes `Right`
+from `left_only`.
+
+```py
+from __future__ import annotations
+
+from typing import Protocol
+from ty_extensions import Intersection, Not
+
+class Combines[T](Protocol):
+    def combine[U](self, other: Left[U] | Right[U], left_only: Intersection[Left[U], Not[Right[U]]]) -> T:
+        reveal_type(other)  # revealed: Left[U@combine] | Right[U@combine]
+        reveal_type(left_only)  # revealed: Left[U@combine] & ~Right[U@combine]
+        raise NotImplementedError
+
+class Left[T](Combines[list[T]], Protocol): ...
+class Right[T](Combines[set[T]], Protocol): ...
 ```
 
 ## Recursive callable types
@@ -1602,6 +1661,96 @@ def infer_result_with_value[T, R](callback: Callable[[T], R], consumer: Callable
 def _(a: A, b: B) -> None:
     reveal_type(infer_result_with_value(identity, consume, a))  # revealed: A
     reveal_type(infer_result_with_value(identity, consume, b))  # revealed: B
+```
+
+## Inferring from a union in a callback's return type
+
+The `callback` parameter takes in a callable that can return a key and a value in either order.
+Because `list` is invariant, the argument provided for `keys` fixes a particular `K` and determines
+which order is possible.
+
+```py
+from typing import Callable
+
+def infer[K, V](callback: Callable[[tuple[int, str]], tuple[K, V] | tuple[V, K]], keys: list[K]) -> V:
+    raise NotImplementedError
+
+def keep_pair(pair: tuple[int, str]) -> tuple[int, str]:
+    return pair
+
+def check(ints: list[int], strs: list[str], other: list[bytes]):
+    # revealed: str
+    reveal_type(infer(keep_pair, ints))
+    # revealed: int
+    reveal_type(infer(keep_pair, strs))
+    infer(keep_pair, other)  # error: [invalid-argument-type]
+```
+
+The `identity` function returns its argument unchanged. When we use it as a callback for `infer`,
+that allows solutions that satisfy either `int ≤ K ∧ str ≤ V` or `str ≤ K ∧ int ≤ V`. We choose a
+specific solution based on the `keys` argument.
+
+```py
+def identity[T](value: T) -> T:
+    return value
+
+def check_generic(ints: list[int], strs: list[str], other: list[bytes]):
+    # revealed: str
+    reveal_type(infer(identity, ints))
+    # revealed: int
+    reveal_type(infer(identity, strs))
+    infer(identity, other)  # error: [invalid-argument-type]
+```
+
+The `Letters` type is a union with a large number of elements. The callback that `partition` takes
+has both a union parameter type and a union return type. Passing in `identity` as the callback links
+those two unions, producing a separate `P ≤ R` constraint for each combination of a parameter type
+element `P` and a return type element `R`. For each `P`, we need either `P ≤ K` or `P ≤ V`.
+Enumerating all combinations of those choices can exhaust our inference budget before we can infer
+specializations of `K` and `V` from the `keys` and `values` arguments.
+
+When we eliminate `identity`'s type variable `T`, we don't need to decide yet which of `K` or `V`
+each literal belongs to. We can preserve that choice for each literal independently. Once the other
+arguments fix `K` to `int` and `V` to `str`, the choice is straightforward for every literal.
+
+```py
+from typing import Literal
+
+Letters = Literal["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m"]
+
+def partition[K, V](callback: Callable[[Letters], K | V], keys: list[K], values: list[V]) -> tuple[K, V]:
+    raise NotImplementedError
+
+def check_partition(ints: list[int], strs: list[str]):
+    # revealed: tuple[int, str]
+    reveal_type(partition(identity, ints, strs))
+    wrong: tuple[str, int] = partition(identity, ints, strs)  # error: [invalid-assignment]
+```
+
+## Projecting a callback's local type variable out of a union
+
+Passing `first` as the callback requires that `list[str]` be assignable to `list[A] | list[B]`.
+Because `list` is invariant, this gives us the constraint `A = str ∨ B = str`. The declared upper
+bound of `A` rules out the first alternative, so we should infer `B = str`.
+
+Unfortunately, `A` is local to the callback signature. When we eliminate it, we currently discard
+the entire disjunction, losing the information we need to infer `B`.
+
+```py
+from typing import Protocol
+
+class Callback[B](Protocol):
+    def __call__[A: int](self, x: list[str], y: A, /) -> list[A] | list[B]: ...
+
+def first[T](x: T, y: int) -> T:
+    return x
+
+def infer[B](f: Callback[B]) -> B:
+    raise NotImplementedError
+
+# TODO: revealed: str
+# revealed: Unknown
+reveal_type(infer(first))
 ```
 
 ## Type variables captured by a generic callback

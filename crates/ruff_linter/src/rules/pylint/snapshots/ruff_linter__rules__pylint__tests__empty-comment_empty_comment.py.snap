@@ -52,60 +52,33 @@ help: Delete the empty comment
   |
 
 PLR2044 [*] Line with empty comment
-  --> empty_comment.py:18:11
+  --> empty_comment.py:40:1
    |
-17 | def foo():  # this comment is OK, the one below is not
-18 |     pass  #
-   |           ^
-help: Delete the empty comment
-   |
-17 | def foo():  # this comment is OK, the one below is not
-   -     pass  #
-18 +     pass
-19 |
-   |
-
-PLR2044 [*] Line with empty comment
-  --> empty_comment.py:44:1
-   |
-42 | # These should be removed, despite being an empty "block comment".
-43 |
-44 | #
+38 | # These should be removed, despite being an empty "block comment".
+39 |
+40 | #
    | ^
-45 | #
+41 | #
    |
 help: Delete the empty comment
    |
-44 | #
+40 | #
    - #
-45 |
+41 |
    |
 
 PLR2044 [*] Line with empty comment
-  --> empty_comment.py:45:1
+  --> empty_comment.py:41:1
    |
-44 | #
-45 | #
+40 | #
+41 | #
    | ^
-46 |
-47 | # These should also be removed.
+42 |
+43 | # These should also be removed.
    |
 help: Delete the empty comment
    |
-44 | #
+40 | #
    - #
-45 |
-   |
-
-PLR2044 [*] Line with empty comment
-  --> empty_comment.py:58:2
-   |
-57 | α = 1
-58 | α#
-   |  ^
-help: Delete the empty comment
-   |
-57 | α = 1
-   - α#
-58 + α
+41 |
    |

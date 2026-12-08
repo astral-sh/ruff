@@ -244,6 +244,26 @@ def _(literals_first: Literal[1, 2] | NumeratorOne, protocol_first: NumeratorOne
     reveal_type(protocol_first)  # revealed: NumeratorOne | Literal[2]
 ```
 
+## Unions of string and bytes literals with a sequence
+
+A string is a sequence of its characters, and a bytes object is a sequence of integers. Only
+literals whose elements all satisfy the sequence's element type are redundant in the union.
+
+```py
+from collections.abc import Sequence
+from typing import Literal
+from ty_extensions import Intersection
+
+def _(
+    strings: Literal["aa", "ab"] | Sequence[Literal["a"]],
+    bytes_: Literal[b"ab", b"aa"] | Sequence[Literal[97]],
+    nested: Literal["aa", "ab"] | Intersection[str, Sequence[Literal["a"]]],
+):
+    reveal_type(strings)  # revealed: Literal["ab"] | Sequence[Literal["a"]]
+    reveal_type(bytes_)  # revealed: Literal[b"ab"] | Sequence[Literal[97]]
+    reveal_type(nested)  # revealed: Literal["ab"] | (str & Sequence[Literal["a"]])
+```
+
 ## Unions of string and bytes literals with a length protocol
 
 For both strings and bytes, a protocol can distinguish literals by their length.
@@ -266,7 +286,7 @@ def _(
     reveal_type(bytes_last)  # revealed: LengthOne | Literal[b"ab"]
 ```
 
-## Unions of class objects and string literals
+## Unions of class objects and built-in literals
 
 ```py
 from typing import Literal
@@ -275,6 +295,10 @@ def _(dtype: type[float] | Literal["float", "double"]):
     reveal_type(dtype)  # revealed: type[float] | Literal["float", "double"]
     if isinstance(dtype, str):
         reveal_type(dtype)  # revealed: Literal["float", "double"]
+
+def _(a: type[float] | Literal[b"f", b"d"], b: Literal[1, 2] | type[float]):
+    reveal_type(a)  # revealed: type[float] | Literal[b"f", b"d"]
+    reveal_type(b)  # revealed: Literal[1, 2] | type[float]
 ```
 
 If the metaclass never returns, there is no class object to include in the union.
@@ -289,6 +313,72 @@ class C(metaclass=meta): ...
 
 def _(x: type[C] | Literal["a"]):
     reveal_type(x)  # revealed: Literal["a"]
+
+def _(x: type[C] | Literal[1, 2], y: type[C] | Literal[b"a", b"b"]):
+    reveal_type(x)  # revealed: Literal[1, 2]
+    reveal_type(y)  # revealed: Literal[b"a", b"b"]
+```
+
+## Class objects in unions of instances
+
+A class object can be covered by its metaclass or one of the metaclass's bases. An instance of `C`
+and the class object `C` remain distinct, even when the class object appears twice.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+class Meta(type): ...
+class DerivedMeta(Meta): ...
+class A(metaclass=Meta): ...
+class B(metaclass=DerivedMeta): ...
+class C: ...
+
+def _(value: str | bytes | int | range | bytearray | Exception | C | Meta):
+    reveal_type([value, C, A, B, C])  # revealed: list[str | bytes | int | range | bytearray | Exception | C | Meta | <class 'C'>]
+```
+
+When a metaclass has a generic base, its specialization matters.
+
+```py
+class Tag[T]:
+    value: T
+
+class StringMeta(type, Tag[str]): ...
+class IntMeta(type, Tag[int]): ...
+class X(metaclass=StringMeta): ...
+class Y(metaclass=IntMeta): ...
+
+def _(value: str | bytes | int | range | bytearray | Exception | C | Tag[str]):
+    reveal_type([value, X, Y])  # revealed: list[str | bytes | int | range | bytearray | Exception | C | Tag[str] | <class 'Y'>]
+```
+
+A metaclass that never returns contributes no class object.
+
+```py
+from typing import Never
+
+def fail(*args: object) -> Never:
+    raise ValueError
+
+class Missing(metaclass=fail): ...
+
+def _(value: str | bytes | int | range | bytearray | Exception | C | Meta):
+    reveal_type([value, Missing])  # revealed: list[str | bytes | int | range | bytearray | Exception | C | Meta]
+```
+
+## A specialized sequence can distinguish literals of the same kind
+
+The sequence covers only strings made up entirely of `"a"`.
+
+```py
+from collections.abc import Sequence
+from typing import Literal
+
+def _(x: Sequence[Literal["a"]] | type[float] | Literal["ab", "aa", "ac"]):
+    reveal_type(x)  # revealed: Sequence[Literal["a"]] | type[float] | Literal["ab", "ac"]
 ```
 
 ## Do not erase `Unknown`
@@ -527,6 +617,24 @@ def f(
     reveal_type(f)  # revealed: tuple[Any, ...]
     reveal_type(g)  # revealed: tuple[Any | str, ...]
     reveal_type(h)  # revealed: tuple[Any | str, ...]
+```
+
+Two tuples can share their first class object and differ in a later element. Even if `B` inherits
+from `A`, the class objects `A` and `B` are distinct. A `type[A]` element covers both, just as an
+`int` element covers both integer literals.
+
+```py
+class A: ...
+class B(A): ...
+
+def _(flag: bool, cls: type[A], n: int):
+    classes = (A, A) if flag else (A, B)
+    reveal_type(classes)  # revealed: tuple[<class 'A'>, <class 'A'>] | tuple[<class 'A'>, <class 'B'>]
+    reveal_type(classes if flag else (A, cls))  # revealed: tuple[<class 'A'>, type[A]]
+
+    values = (A, 1) if flag else (A, 2)
+    reveal_type(values)  # revealed: tuple[<class 'A'>, Literal[1]] | tuple[<class 'A'>, Literal[2]]
+    reveal_type(values if flag else (A, n))  # revealed: tuple[<class 'A'>, int]
 ```
 
 ## Tuple unions with narrowed built-in elements

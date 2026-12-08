@@ -8,19 +8,21 @@ use std::ops::{ControlFlow, Range};
 use indexmap::map::Entry;
 use itertools::Itertools;
 use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
 use ruff_index::{IndexVec, newtype_index};
 
+use crate::types::Type;
 use crate::types::constraints::sequents::{
-    GroupedSequents, InternedSequentConstraint, Sequent, SequentGroup, SequentMap,
+    CachedDiagram, CachedSequent, GroupedSequents, Sequent, SequentGroup, SequentMap,
 };
 use crate::types::constraints::variables::AtomicConstraint::{
     ConcreteEquivalence, ConcreteLower, ConcreteUpper, TypeVarEquivalence, TypeVarRange,
 };
 use crate::types::constraints::variables::{AtomicConstraint, UnspecializedTypeVarPolicy};
 use crate::types::constraints::{
-    Assignment, AtomicConstraintId, ConstraintSetStorage, Node, NodeId, PathVisitor, SourceOrderId,
-    TypeVarId,
+    ALWAYS_FALSE, Assignment, AtomicConstraintId, ConstraintSetStorage, ConstructionBudget, Node,
+    NodeId, PathVisitor, ProjectionError, SourceOrderId, TypeVarId,
 };
 use crate::types::typevar::TypeVarSet;
 use crate::{Db, FxIndexMap, FxIndexSet, ProgramEnvironment};
@@ -28,6 +30,28 @@ use crate::{Db, FxIndexMap, FxIndexSet, ProgramEnvironment};
 /// The position of an assignment in insertion order.
 #[newtype_index]
 struct AssignmentIndex;
+
+/// Index into `diagrams` and, during projection, `projected_diagrams`.
+#[newtype_index]
+struct DiagramId;
+
+type LocalSequent = Sequent<AtomicConstraintId, DiagramId, u16>;
+
+// TODO(#29027): Only projection needs to combine the conclusion with another diagram
+// in the same builder. Solution walking can use the original variable order throughout.
+#[derive(Debug)]
+struct ProjectedDiagram {
+    node: NodeId,
+    atoms: Box<[AtomicConstraintId]>,
+}
+
+/// A diagram implication whose antecedents hold on the current path.
+#[derive(Debug)]
+struct ActiveDiagram {
+    id: DiagramId,
+    /// Remaining per-path fuel for deductions from this conclusion.
+    fuel: u16,
+}
 
 /// The collection of constraints that we know to be true or false at a certain point when
 /// traversing a BDD.
@@ -56,13 +80,23 @@ struct AssignmentIndex;
 /// actually appears in the BDD. If either of those limits are exceeded, we ignore the derived
 /// constraint that we are currently considering.
 #[derive(Debug)]
-pub(crate) struct PathAssignments {
+pub(crate) struct PathAssignments<'db> {
     /// All of the rules that we know for inferring derived constraints on the current path.
-    sequents: Vec<Sequent<AtomicConstraintId, u16>>,
-    /// The sequents that can fire when a particular assignment is added to the path.
+    sequents: Vec<LocalSequent>,
+    /// Indexed by the conclusion of a diagram implication.
+    diagrams: IndexVec<DiagramId, &'db CachedDiagram<'db>>,
+    /// During projection, each entry in `diagrams` also has a builder-local copy at the same index.
+    projected_diagrams: Option<IndexVec<DiagramId, ProjectedDiagram>>,
+    /// Diagram implications in the order they were triggered on this path.
+    active_diagrams: Vec<ActiveDiagram>,
+    /// The sequents to check when an assignment is added to the path, keyed by the assignment
+    /// ignoring provenance. Implications still require evidence from their exact antecedents.
     sequent_antecedents: FxHashMap<Assignment<AtomicConstraintId>, Vec<usize>>,
     /// Each assignment's source constraint and greatest remaining per-path fuel.
     pub(super) assignments: FxIndexMap<Assignment<AtomicConstraintId>, (AtomicConstraintId, u16)>,
+    /// A view of `assignments` that ignores provenance. This lets us check for contradictions
+    /// between assignments with different provenances.
+    assignments_ignoring_provenance: FxIndexSet<Assignment<AtomicConstraintId>>,
     /// Constraints that have been _replaced_ with other constraints on this path, because a
     /// sequent substituted an exact type for some typevar.
     substituted_constraints: FxIndexSet<AtomicConstraintId>,
@@ -71,7 +105,6 @@ pub(crate) struct PathAssignments {
     /// Positions in `assignments`, cleared when their branch is left. Fuel stays in the map so
     /// replenishment and rollback do not need to update these indices.
     positive_assignment_indices: IndexVec<AtomicConstraintId, Option<AssignmentIndex>>,
-    negative_assignment_indices: IndexVec<AtomicConstraintId, Option<AssignmentIndex>>,
     /// Previous fuel values, keyed by assignment index, for rolling back replenishments when
     /// leaving a BDD branch. Keeping the maximum in `assignments` makes fuel lookups constant-time.
     fuel_undo: Vec<(usize, u16)>,
@@ -101,9 +134,17 @@ pub(crate) struct PathAssignments {
     new_assignments: FxIndexMap<Assignment<AtomicConstraintId>, AssignmentFuel>,
 }
 
+/// New facts from assuming an edge. These ranges remain valid until we backtrack.
+pub(super) struct PathExtension {
+    assignments: Range<usize>,
+    pub(super) diagrams: Range<usize>,
+}
+
 /// Branch-local state restored after visiting an edge.
 pub(super) struct PathSnapshot {
+    active_diagrams: usize,
     assignments: usize,
+    assignments_ignoring_provenance: usize,
     substituted_constraints: usize,
     fuel_undo: usize,
     remaining_overall_fuel: u16,
@@ -190,16 +231,19 @@ impl Ord for AssignmentFuel {
     }
 }
 
-impl Default for PathAssignments {
+impl Default for PathAssignments<'_> {
     fn default() -> Self {
         Self {
             sequents: Vec::default(),
+            diagrams: IndexVec::default(),
+            projected_diagrams: None,
+            active_diagrams: Vec::new(),
             sequent_antecedents: FxHashMap::default(),
             assignments: FxIndexMap::default(),
+            assignments_ignoring_provenance: FxIndexSet::default(),
             substituted_constraints: FxIndexSet::default(),
             pending_substitutions: Vec::default(),
             positive_assignment_indices: IndexVec::default(),
-            negative_assignment_indices: IndexVec::default(),
             fuel_undo: Vec::default(),
             remaining_overall_fuel: OVERALL_FUEL_BUDGET,
             discovered: FxIndexMap::default(),
@@ -212,7 +256,12 @@ impl Default for PathAssignments {
     }
 }
 
-impl PathAssignments {
+impl<'db> PathAssignments<'db> {
+    pub(super) fn for_projection(mut self) -> Self {
+        self.projected_diagrams = Some(IndexVec::default());
+        self
+    }
+
     /// Orders projected facts by replaying the rules already discovered during this walk.
     ///
     /// Projection emits derived facts in TDD branch order. Retaining that order can prevent
@@ -277,13 +326,41 @@ impl PathAssignments {
 
     /// Seeds the path with each reachable atomic constraint in source order.
     pub(super) fn new(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        storage: &mut ConstraintSetStorage<'db>,
         constraints: impl IntoIterator<Item = AtomicConstraintId>,
-        independent_typevars: FxHashSet<TypeVarId>,
     ) -> Self {
-        let discovered = constraints
+        let discovered: FxIndexMap<_, _> = constraints
             .into_iter()
             .map(|constraint| (constraint, false))
             .collect();
+        let bound_is_concrete = |bound: Type<'db>| {
+            !bound.has_typevar(db, env)
+                && !bound.has_unspecialized_type_var(db, env)
+                && bound.bottom_materialization(db, env) == bound.top_materialization(db, env)
+        };
+
+        let mut independent_typevars = FxHashSet::default();
+        let mut dependent_typevars = FxHashSet::default();
+        for &constraint_id in discovered.keys() {
+            let constraint = storage.atomic_constraint_data(constraint_id);
+            if let Some((typevar, bound)) = constraint.as_concrete()
+                && bound_is_concrete(bound)
+            {
+                let typevar = storage.typevar_id(db, typevar);
+                independent_typevars.insert(typevar);
+            } else {
+                dependent_typevars.extend(
+                    storage
+                        .constraint_support(constraint_id.into_inner())
+                        .iter(),
+                );
+            }
+        }
+
+        independent_typevars.retain(|typevar| !dependent_typevars.contains(typevar));
+
         Self {
             discovered,
             independent_typevars,
@@ -299,17 +376,47 @@ impl PathAssignments {
     /// that exceeded the fuel budget. A callable comparison can imply both a `ParamSpec`
     /// capture and a bound on one of its binders. The path may have fuel for only the bound.
     pub(super) fn implied_constraints(&self) -> impl Iterator<Item = AtomicConstraintId> {
-        self.sequents.iter().filter_map(|sequent| match *sequent {
-            Sequent::SingleImplication { post, .. } | Sequent::PairImplication { post, .. } => {
-                Some(post)
-            }
-            // A negative conclusion `a ∧ b → ¬c` is encoded as `a ∧ b ∧ c → false`.
-            Sequent::TripleImpossibility { negated_post, .. } => Some(negated_post),
-            Sequent::SingleTautology { .. } | Sequent::PairImpossibility { .. } => None,
-        })
+        self.sequents
+            .iter()
+            .flat_map(|rule| self.conclusions(rule).iter().copied())
     }
 
-    pub(super) fn visit<'db, V>(
+    fn conclusions<'a>(&'a self, rule: &'a LocalSequent) -> &'a [AtomicConstraintId] {
+        match rule {
+            Sequent::SingleImplication { post, .. } | Sequent::PairImplication { post, .. } => {
+                std::slice::from_ref(post)
+            }
+            Sequent::DiagramImplication { post, .. } => self
+                .projected_diagrams
+                .as_ref()
+                .map_or(&[], |diagrams| &diagrams[*post].atoms),
+            Sequent::SingleTautology { .. } | Sequent::PairImpossibility { .. } => &[],
+        }
+    }
+
+    pub(super) fn implied_diagram(&self, index: usize) -> (&'db CachedDiagram<'db>, u16) {
+        let ActiveDiagram { id, fuel } = self.active_diagrams[index];
+        (self.diagrams[id], fuel)
+    }
+
+    pub(super) fn projected_diagram(&self, index: usize) -> (NodeId, &[AtomicConstraintId]) {
+        let id = self.active_diagrams[index].id;
+        let diagram = &self
+            .projected_diagrams
+            .as_ref()
+            .expect("projecting this path")[id];
+        (diagram.node, &diagram.atoms)
+    }
+
+    /// Seed discovery in source order before traversal chooses which alternative to visit first.
+    pub(super) fn seed_implied_atom(&mut self, atom: AtomicConstraintId) {
+        self.discovered.entry(atom).or_insert(false);
+    }
+
+    // TODO(#29027): Scoped existentials keep the body intact until solution walking.
+    // We can then remove this traversal and its only visitor, `AbstractVisitor`.
+    #[expect(clippy::too_many_arguments)]
+    pub(super) fn visit<V: PathVisitor<Break = ProjectionError>>(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -317,103 +424,111 @@ impl PathAssignments {
         inferable: TypeVarSet<'db>,
         node: NodeId,
         visitor: &mut V,
-    ) -> ControlFlow<V::Break, V::Result>
-    where
-        V: PathVisitor,
-    {
+        construction: &ConstructionBudget,
+        derived_fuel: Option<u16>,
+        remaining: &[(NodeId, Option<u16>)],
+    ) -> ControlFlow<ProjectionError, V::Result> {
         visitor.visit_node()?;
         match node.node() {
-            Node::AlwaysTrue => visitor.visit_satisfied(db, storage, self),
+            Node::AlwaysTrue => match remaining.split_last() {
+                Some((&(next, fuel), rest)) => self.visit(
+                    db,
+                    env,
+                    storage,
+                    inferable,
+                    next,
+                    visitor,
+                    construction,
+                    fuel,
+                    rest,
+                ),
+                None => visitor.visit_satisfied(db, storage, self),
+            },
             Node::AlwaysFalse => visitor.visit_unsatisfied(db, storage, self),
-
             Node::Interior(interior) => {
                 let interior_value = visitor.enter_interior(db, storage, interior)?;
                 let interior = storage.interior_node_data(node);
-                let Some(constraint) = interior.constraint.as_atomic(storage) else {
-                    panic!("cannot visit non-atomic constraint");
+                let constraint = interior.constraint.expect_atomic(storage);
+                let mut visit_edge = |assignment, child| {
+                    self.walk_edge(
+                        db,
+                        env,
+                        storage,
+                        inferable,
+                        assignment,
+                        UnspecializedTypeVarPolicy::Ignore,
+                        derived_fuel,
+                        construction,
+                        |storage, path, extension| {
+                            let Some(PathExtension {
+                                assignments,
+                                diagrams,
+                            }) = extension
+                            else {
+                                return visitor.visit_impossible(db, storage, path);
+                            };
+                            let mut retained = SmallVec::<[_; 1]>::new();
+                            let mut pending = SmallVec::<[_; 1]>::new();
+                            if child != ALWAYS_FALSE {
+                                for index in diagrams {
+                                    let ActiveDiagram { id, fuel } = path.active_diagrams[index];
+                                    let diagram = &path
+                                        .projected_diagrams
+                                        .as_ref()
+                                        .expect("projecting this path")[id];
+                                    if visitor.retain_diagram(storage, diagram.node) {
+                                        retained.push(index);
+                                    } else if path.diagrams[id].is_conjunction {
+                                        pending.push((diagram.node, Some(fuel)));
+                                    } else {
+                                        // Projecting a disjunction can enumerate exponentially many
+                                        // paths. We lose some bounds here until we can keep the
+                                        // quantified variables in the diagram.
+                                        continue;
+                                    }
+                                    for &atom in &diagram.atoms {
+                                        path.discovered.entry(atom).or_insert(false);
+                                    }
+                                }
+                            }
+                            // Each satisfying alternative resumes the remaining diagrams and
+                            // finally the original child.
+                            let mut rest;
+                            let (next, fuel, remaining) =
+                                if let Some((&(node, fuel), others)) = pending.split_first() {
+                                    rest = remaining.to_vec();
+                                    rest.push((child, derived_fuel));
+                                    rest.extend(others.iter().rev());
+                                    (node, fuel, rest.as_slice())
+                                } else {
+                                    (child, derived_fuel, remaining)
+                                };
+                            let subtree = path.visit(
+                                db,
+                                env,
+                                storage,
+                                inferable,
+                                next,
+                                visitor,
+                                construction,
+                                fuel,
+                                remaining,
+                            )?;
+                            visitor.visit_edge(
+                                storage,
+                                &interior_value,
+                                subtree,
+                                path,
+                                assignments,
+                                &retained,
+                            )
+                        },
+                    )
                 };
-
-                let if_true = self.walk_edge(
-                    db,
-                    env,
-                    storage,
-                    inferable,
-                    constraint.when_true(),
-                    UnspecializedTypeVarPolicy::Ignore,
-                    |storage, path, new_range, found_conflict| {
-                        let subtree = if found_conflict {
-                            visitor.visit_impossible(db, storage, path)
-                        } else {
-                            path.visit(db, env, storage, inferable, interior.if_true, visitor)
-                        };
-                        match subtree {
-                            ControlFlow::Continue(subtree) => visitor.visit_edge(
-                                db,
-                                storage,
-                                &interior_value,
-                                subtree,
-                                path,
-                                new_range,
-                            ),
-                            ControlFlow::Break(b) => ControlFlow::Break(b),
-                        }
-                    },
-                )?;
-
-                let if_uncertain = self.walk_edge(
-                    db,
-                    env,
-                    storage,
-                    inferable,
-                    constraint.when_unconstrained(),
-                    UnspecializedTypeVarPolicy::Ignore,
-                    |storage, path, new_range, found_conflict| {
-                        let subtree = if found_conflict {
-                            visitor.visit_impossible(db, storage, path)
-                        } else {
-                            path.visit(db, env, storage, inferable, interior.if_uncertain, visitor)
-                        };
-                        match subtree {
-                            ControlFlow::Continue(subtree) => visitor.visit_edge(
-                                db,
-                                storage,
-                                &interior_value,
-                                subtree,
-                                path,
-                                new_range,
-                            ),
-                            ControlFlow::Break(b) => ControlFlow::Break(b),
-                        }
-                    },
-                )?;
-
-                let if_false = self.walk_edge(
-                    db,
-                    env,
-                    storage,
-                    inferable,
-                    constraint.when_false(),
-                    UnspecializedTypeVarPolicy::Ignore,
-                    |storage, path, new_range, found_conflict| {
-                        let subtree = if found_conflict {
-                            visitor.visit_impossible(db, storage, path)
-                        } else {
-                            path.visit(db, env, storage, inferable, interior.if_false, visitor)
-                        };
-                        match subtree {
-                            ControlFlow::Continue(subtree) => visitor.visit_edge(
-                                db,
-                                storage,
-                                &interior_value,
-                                subtree,
-                                path,
-                                new_range,
-                            ),
-                            ControlFlow::Break(b) => ControlFlow::Break(b),
-                        }
-                    },
-                )?;
-
+                let if_true = visit_edge(constraint.when_true(), interior.if_true)?;
+                let if_uncertain =
+                    visit_edge(constraint.when_unconstrained(), interior.if_uncertain)?;
+                let if_false = visit_edge(constraint.when_false(), interior.if_false)?;
                 visitor.leave_interior(
                     db,
                     storage,
@@ -428,7 +543,8 @@ impl PathAssignments {
 
     /// Add an assignment and propagate its consequences. On conflict, the caller
     /// must discard the path or roll back the edge before adding another assignment.
-    pub(super) fn assume<'db>(
+    #[expect(clippy::too_many_arguments)]
+    pub(super) fn assume(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -436,24 +552,35 @@ impl PathAssignments {
         inferable: TypeVarSet<'db>,
         assignment: Assignment<AtomicConstraintId>,
         unspecialized_type_var_policy: UnspecializedTypeVarPolicy,
-    ) -> bool {
+        derived_fuel: Option<u16>,
+        construction: &ConstructionBudget,
+    ) -> Result<bool, ProjectionError> {
         debug_assert!(self.assignment_queue.is_empty());
-        self.assignment_queue
-            .push_back((assignment, AssignmentFuel::origin()));
-        self.drain_assignment_queue(
+        // The implication has already paid for the derivation of its conclusion.
+        let fuel = derived_fuel.map_or_else(AssignmentFuel::origin, |remaining| {
+            AssignmentFuel::derived(0, remaining)
+        });
+        self.assignment_queue.push_back((assignment, fuel));
+        match self.drain_assignment_queue(
             db,
             env,
             storage,
             inferable,
             assignment.constraint(),
             unspecialized_type_var_policy,
-        )
-        .is_ok()
+            construction,
+        ) {
+            Ok(()) => Ok(true),
+            Err(PathError::Conflict) => Ok(false),
+            Err(PathError::Limit(error)) => Err(error),
+        }
     }
 
     pub(super) fn snapshot(&self) -> PathSnapshot {
         PathSnapshot {
+            active_diagrams: self.active_diagrams.len(),
             assignments: self.assignments.len(),
+            assignments_ignoring_provenance: self.assignments_ignoring_provenance.len(),
             substituted_constraints: self.substituted_constraints.len(),
             fuel_undo: self.fuel_undo.len(),
             remaining_overall_fuel: self.remaining_overall_fuel,
@@ -461,6 +588,7 @@ impl PathAssignments {
     }
 
     pub(super) fn truncate(&mut self, snapshot: &PathSnapshot) {
+        self.active_diagrams.truncate(snapshot.active_diagrams);
         self.assignment_queue.clear();
         self.pending_substitutions.clear();
         // A branch can replenish an assignment more than once. Restore in reverse order while
@@ -469,46 +597,22 @@ impl PathAssignments {
             self.assignments[index].1 = previous_fuel;
         }
         for assignment in self.assignments[snapshot.assignments..].keys() {
-            match *assignment {
-                Assignment::Positive(constraint) => {
-                    self.positive_assignment_indices[constraint] = None;
-                }
-                Assignment::Negative(constraint) => {
-                    self.negative_assignment_indices[constraint] = None;
-                }
-                Assignment::Unconstrained(_) => {}
+            if let Assignment::Positive(constraint) = *assignment {
+                self.positive_assignment_indices[constraint] = None;
             }
         }
         self.assignments.truncate(snapshot.assignments);
+        self.assignments_ignoring_provenance
+            .truncate(snapshot.assignments_ignoring_provenance);
         self.substituted_constraints
             .truncate(snapshot.substituted_constraints);
         self.remaining_overall_fuel = snapshot.remaining_overall_fuel;
     }
 
-    /// Walks one of the outgoing edges of an internal BDD node. `assignment` describes the
-    /// constraint that the BDD node checks, and whether we are following the `if_true` or
-    /// `if_false` edge.
-    ///
-    /// This new assignment might cause this path to become impossible — for instance, if we were
-    /// already assuming (from an earlier edge in the path) a constraint that is disjoint with this
-    /// one. We might also be able to infer _other_ assignments that do not appear in the BDD
-    /// directly, but which are implied from a combination of constraints that we _have_ seen.
-    ///
-    /// To handle all of this, you provide a callback. If the path has become impossible, we will
-    /// return `None` _without invoking the callback_. If the path does not contain any
-    /// contradictions, we will invoke the callback and return its result (wrapped in `Some`).
-    ///
-    /// Your callback will also be provided a slice of all of the constraints that we were able to
-    /// infer from `assignment` combined with the information we already knew. (For borrow-check
-    /// reasons, we provide this as a [`Range`]; use that range to index into `self.assignments` to
-    /// get the list of all of the assignments that we learned from this edge.)
-    ///
-    /// You will presumably end up making a recursive call of some kind to keep progressing through
-    /// the BDD. You should make this call from inside of your callback, so that as you get further
-    /// down into the BDD structure, we remember all of the information that we have learned from
-    /// the path we're on.
+    /// Assume an edge for the duration of the callback. A contradiction yields `None`.
+    /// Otherwise, the caller must satisfy all newly implied diagrams on this same path.
     #[expect(clippy::too_many_arguments)]
-    pub(super) fn walk_edge<'db, R>(
+    pub(super) fn walk_edge<B: From<ProjectionError>, R>(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -516,8 +620,14 @@ impl PathAssignments {
         inferable: TypeVarSet<'db>,
         assignment: Assignment<AtomicConstraintId>,
         unspecialized_type_var_policy: UnspecializedTypeVarPolicy,
-        f: impl FnOnce(&mut ConstraintSetStorage<'db>, &mut Self, Range<usize>, bool) -> R,
-    ) -> R {
+        derived_fuel: Option<u16>,
+        construction: &ConstructionBudget,
+        f: impl FnOnce(
+            &mut ConstraintSetStorage<'db>,
+            &mut Self,
+            Option<PathExtension>,
+        ) -> ControlFlow<B, R>,
+    ) -> ControlFlow<B, R> {
         let snapshot = self.snapshot();
         let start = snapshot.assignments;
 
@@ -533,15 +643,17 @@ impl PathAssignments {
             edge = %assignment.into_inner().display(db, env, storage),
             "walk edge",
         );
-        let found_conflict = !self.assume(
+        let outcome = self.assume(
             db,
             env,
             storage,
             inferable,
             assignment,
             unspecialized_type_var_policy,
+            derived_fuel,
+            construction,
         );
-        if !found_conflict {
+        if let Ok(true) = outcome {
             tracing::trace!(
                 target: "ty_python_semantic::types::constraints::PathAssignment",
                 new = %format_args!(
@@ -553,16 +665,56 @@ impl PathAssignments {
                 "new assignments",
             );
         }
-        // Otherwise invoke the callback to keep traversing the BDD. The callback will likely
-        // traverse additional edges, which might add more to our `assignments` set. But even
-        // if that happens, `start..end` will mark the assignments that were added by the
-        // `add_assignment` call above — that is, the new assignment for this edge along with
-        // the derived information we inferred from it.
-        let end = self.assignments.len();
-        let result = f(storage, self, start..end, found_conflict);
+        let result = match outcome {
+            Ok(consistent) => {
+                let extension = consistent.then_some(PathExtension {
+                    assignments: start..self.assignments.len(),
+                    diagrams: snapshot.active_diagrams..self.active_diagrams.len(),
+                });
+                f(storage, self, extension)
+            }
+            Err(error) => ControlFlow::Break(error.into()),
+        };
 
         self.truncate(&snapshot);
         result
+    }
+
+    /// Return the active candidate constraints in source order.
+    pub(super) fn ordered_constraints(
+        &self,
+        source_orders: &FxIndexSet<AtomicConstraintId>,
+    ) -> Vec<(AtomicConstraintId, usize)> {
+        let mut constraints = Vec::with_capacity(self.assignments.len());
+
+        // Without sequents, each assignment is its own source, so we can iterate
+        // over the constraints in source order and skip the sort.
+        //
+        // The length check is purely a performance heuristic. If the path contains
+        // only a small fraction of the source constraints, it's cheaper to sort
+        // the assignments on the path than to scan all the source constraints.
+        if self.sequents.is_empty() && source_orders.len() <= 2 * self.assignments.len() {
+            constraints.extend(source_orders.iter().enumerate().filter_map(|(order, &id)| {
+                // Only the exact constraint supplies this evidence, including its provenance.
+                self.positive_assignment_indices.get(id)?.as_ref()?;
+                Some((id, order))
+            }));
+        } else {
+            for (id, source) in self.positive_constraints() {
+                // Ignore constraints that we replaced on this path when we substituted an exact
+                // type for a type variable.
+                if !self.constraint_is_substituted(id) {
+                    let order = source_orders
+                        .get_index_of(&source)
+                        .expect("every TDD constraint should have a source order");
+                    constraints.push((id, order));
+                }
+            }
+            // Several derived constraints can share a source. `positive_constraints` yields
+            // them in a stable order, so use a stable sort to preserve that order within ties.
+            constraints.sort_by_key(|(_, order)| *order);
+        }
+        constraints
     }
 
     pub(super) fn positive_constraints(
@@ -580,108 +732,108 @@ impl PathAssignments {
         self.substituted_constraints.contains(&constraint)
     }
 
-    fn assignment_holds(&self, assignment: Assignment<AtomicConstraintId>) -> bool {
-        self.assignment_index(assignment).is_some()
-    }
-
-    fn assignment_index(&self, assignment: Assignment<AtomicConstraintId>) -> Option<usize> {
-        let indices = match assignment {
-            Assignment::Positive(_) => &self.positive_assignment_indices,
-            Assignment::Negative(_) => &self.negative_assignment_indices,
-            Assignment::Unconstrained(_) => {
-                return self.assignments.get_index_of(&assignment);
-            }
-        };
-        indices
-            .get(assignment.constraint())
-            .copied()
-            .flatten()
-            .map(AssignmentIndex::as_usize)
-    }
-
-    fn record_assignment_index(
-        &mut self,
-        assignment: Assignment<AtomicConstraintId>,
-        index: usize,
-    ) {
-        let indices = match assignment {
-            Assignment::Positive(_) => &mut self.positive_assignment_indices,
-            Assignment::Negative(_) => &mut self.negative_assignment_indices,
-            Assignment::Unconstrained(_) => return,
-        };
-        let constraint = assignment.constraint();
-        if indices.len() <= constraint.into_inner().as_usize() {
-            indices.resize(constraint.into_inner().as_usize() + 1, None);
+    pub(super) fn assigned_value(
+        &self,
+        storage: &mut ConstraintSetStorage<'db>,
+        atom: AtomicConstraint<'db>,
+    ) -> Option<bool> {
+        let id = storage.lookup_atomic_constraint(atom)?;
+        if self.assignments.contains_key(&id.when_true()) {
+            Some(true)
+        } else if self.assignments.contains_key(&id.when_false()) {
+            Some(false)
+        } else {
+            None
         }
-        indices[constraint] = Some(AssignmentIndex::from_usize(index));
     }
 
-    fn contains_constraint(&self, constraint: AtomicConstraintId) -> bool {
-        self.assignment_holds(constraint.when_true())
-            || self.assignment_holds(constraint.when_false())
-            || self.assignment_holds(constraint.when_unconstrained())
+    fn assignment_holds(
+        &self,
+        storage: &mut ConstraintSetStorage<'_>,
+        assignment: Assignment<AtomicConstraintId>,
+    ) -> bool {
+        self.representative_assignment_holds(assignment.ignoring_provenance(storage))
     }
 
-    /// Returns the greatest remaining fuel for any derivation of `assignment` on this path.
-    fn max_remaining_fuel_for(&self, assignment: Assignment<AtomicConstraintId>) -> Option<u16> {
-        self.assignment_index(assignment)
-            .map(|index| self.assignments[index].1)
+    fn representative_assignment_holds(
+        &self,
+        representative: Assignment<AtomicConstraintId>,
+    ) -> bool {
+        self.assignments_ignoring_provenance
+            .contains(&representative)
     }
 
-    fn add_sequents<'db>(
+    fn contains_constraint_ignoring_provenance(&self, representative: AtomicConstraintId) -> bool {
+        self.representative_assignment_holds(representative.when_true())
+            || self.representative_assignment_holds(representative.when_false())
+            || self.representative_assignment_holds(representative.when_unconstrained())
+    }
+
+    /// Returns the greatest remaining fuel for any positive derivation of `constraint` on this path.
+    fn max_remaining_fuel_for(&self, constraint: AtomicConstraintId) -> Option<u16> {
+        let index = self.positive_assignment_indices.get(constraint)?.as_ref()?;
+        Some(self.assignments[index.as_usize()].1)
+    }
+
+    fn add_sequents(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        map: &SequentMap<'db>,
-    ) -> Range<usize> {
+        map: &'db SequentMap<'db>,
+        construction: &ConstructionBudget,
+    ) -> Result<Range<usize>, ProjectionError> {
         fn intern_sequents<'db>(
             db: &'db dyn Db,
             env: &ProgramEnvironment<'db>,
             storage: &mut ConstraintSetStorage<'db>,
-            sequents: &[Sequent<InternedSequentConstraint<'db>>],
-            dest: &mut Vec<Sequent<AtomicConstraintId, u16>>,
-            antecedents: &mut FxHashMap<Assignment<AtomicConstraintId>, Vec<usize>>,
-        ) {
+            sequents: &'db [CachedSequent<'db>],
+            path: &mut PathAssignments<'db>,
+            construction: &ConstructionBudget,
+        ) -> Result<(), ProjectionError> {
             for sequent in sequents {
-                let sequent_index = dest.len();
-                let mut add_antecedent = |assignment| {
-                    antecedents
-                        .entry(assignment)
-                        .or_default()
-                        .push(sequent_index);
-                };
+                let sequent_index = path.sequents.len();
+                let mut add_antecedent =
+                    |storage: &mut ConstraintSetStorage<'db>,
+                     assignment: Assignment<AtomicConstraintId>| {
+                        path.sequent_antecedents
+                            .entry(assignment.ignoring_provenance(storage))
+                            .or_default()
+                            .push(sequent_index);
+                    };
 
                 let sequent = match sequent {
                     Sequent::SingleTautology { ante } => {
                         let ante = storage.intern_atomic_constraint(db, env, ante.constraint(db));
-                        add_antecedent(ante.when_false());
+                        add_antecedent(storage, ante.when_false());
                         Sequent::SingleTautology { ante }
                     }
                     Sequent::PairImpossibility { ante1, ante2 } => {
                         let ante1 = storage.intern_atomic_constraint(db, env, ante1.constraint(db));
                         let ante2 = storage.intern_atomic_constraint(db, env, ante2.constraint(db));
-                        add_antecedent(ante1.when_true());
-                        add_antecedent(ante2.when_true());
+                        add_antecedent(storage, ante1.when_true());
+                        add_antecedent(storage, ante2.when_true());
                         Sequent::PairImpossibility { ante1, ante2 }
                     }
-                    Sequent::TripleImpossibility {
-                        ante1,
-                        ante2,
-                        negated_post,
-                    } => {
+                    Sequent::DiagramImplication { ante1, ante2, post } => {
                         let ante1 = storage.intern_atomic_constraint(db, env, ante1.constraint(db));
                         let ante2 = storage.intern_atomic_constraint(db, env, ante2.constraint(db));
-                        let negated_post =
-                            storage.intern_atomic_constraint(db, env, negated_post.constraint(db));
-                        add_antecedent(ante1.when_true());
-                        add_antecedent(ante2.when_true());
-                        add_antecedent(negated_post.when_true());
-                        Sequent::TripleImpossibility {
-                            ante1,
-                            ante2,
-                            negated_post,
+                        add_antecedent(storage, ante1.when_true());
+                        add_antecedent(storage, ante2.when_true());
+                        if let Some(projected) = &mut path.projected_diagrams {
+                            let (node, order) = storage.load_with_provenance(
+                                db,
+                                env,
+                                &post.constraints,
+                                Some(post.provenance),
+                                construction,
+                            )?;
+                            let order = storage.calculate_source_orders(order);
+                            let atoms = node.atoms_by_source_order(storage, &order).collect();
+                            projected.push(ProjectedDiagram { node, atoms });
                         }
+                        let post = path.diagrams.push(post);
+                        Sequent::DiagramImplication { ante1, ante2, post }
                     }
                     Sequent::PairImplication {
                         ante1,
@@ -693,8 +845,8 @@ impl PathAssignments {
                         let ante1 = storage.intern_atomic_constraint(db, env, ante1.constraint(db));
                         let ante2 = storage.intern_atomic_constraint(db, env, ante2.constraint(db));
                         let post = storage.intern_atomic_constraint(db, env, post.constraint(db));
-                        add_antecedent(ante1.when_true());
-                        add_antecedent(ante2.when_true());
+                        add_antecedent(storage, ante1.when_true());
+                        add_antecedent(storage, ante2.when_true());
                         let (ante1_depth, _) =
                             storage.cached_constraint_bound_depth(db, env, ante1);
                         let (ante2_depth, _) =
@@ -712,7 +864,7 @@ impl PathAssignments {
                     Sequent::SingleImplication { ante, post, .. } => {
                         let ante = storage.intern_atomic_constraint(db, env, ante.constraint(db));
                         let post = storage.intern_atomic_constraint(db, env, post.constraint(db));
-                        add_antecedent(ante.when_true());
+                        add_antecedent(storage, ante.when_true());
                         let (ante_depth, _) = storage.cached_constraint_bound_depth(db, env, ante);
                         let fuel_cost = storage.sequent_fuel_cost(db, env, post, ante_depth);
                         Sequent::SingleImplication {
@@ -723,22 +875,16 @@ impl PathAssignments {
                     }
                 };
 
-                dest.push(sequent);
+                path.sequents.push(sequent);
             }
+            Ok(())
         }
 
         let start = self.sequents.len();
         for group in &map.sequents {
             match group {
                 SequentGroup::Ungrouped(sequents) => {
-                    intern_sequents(
-                        db,
-                        env,
-                        storage,
-                        sequents,
-                        &mut self.sequents,
-                        &mut self.sequent_antecedents,
-                    );
+                    intern_sequents(db, env, storage, sequents, self, construction)?;
                 }
                 SequentGroup::Grouped(grouped) => {
                     let GroupedSequents {
@@ -752,27 +898,13 @@ impl PathAssignments {
                     } else {
                         (rightwards, leftwards)
                     };
-                    intern_sequents(
-                        db,
-                        env,
-                        storage,
-                        first,
-                        &mut self.sequents,
-                        &mut self.sequent_antecedents,
-                    );
-                    intern_sequents(
-                        db,
-                        env,
-                        storage,
-                        second,
-                        &mut self.sequents,
-                        &mut self.sequent_antecedents,
-                    );
+                    intern_sequents(db, env, storage, first, self, construction)?;
+                    intern_sequents(db, env, storage, second, self, construction)?;
                 }
             }
         }
         let end = self.sequents.len();
-        start..end
+        Ok(start..end)
     }
 
     /// Update our sequent map to ensure that it holds all of the sequents that involve the given
@@ -780,24 +912,25 @@ impl PathAssignments {
     /// [`SequentMap::for_constraint`] and [`for_constraint_pair`][SequentMap::for_constraint_pair]
     /// to calculate _and cache_ the constraints, so that if we walk another constraint set
     /// containing this constraint, we reuse the work to calculate its sequents.
-    fn discover_constraint<'db>(
+    fn discover_constraint(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         inferable: TypeVarSet<'db>,
         constraint: AtomicConstraintId,
-    ) {
+        construction: &ConstructionBudget,
+    ) -> Result<(), ProjectionError> {
         // If we've already processed this constraint, we can skip it.
         let (constraint_index, existing) = self.discovered.insert_full(constraint, true);
         let already_processed = existing.is_some_and(|existing| existing);
         if already_processed {
-            return;
+            return Ok(());
         }
 
         let constraint_data = storage.atomic_constraint_data(constraint);
         if let Some(map) = SequentMap::for_constraint(db, env, constraint_data, inferable) {
-            let added = self.add_sequents(db, env, storage, map);
+            let added = self.add_sequents(db, env, storage, map, construction)?;
 
             // `projection_source_order` depends on knowing the order that sequents were discovered for
             // each constraint. Since we are salsa-caching sequent derivation, we don't have easy
@@ -807,11 +940,7 @@ impl PathAssignments {
                 constraint,
                 self.sequents[added]
                     .iter()
-                    .filter_map(|sequent| match sequent {
-                        Sequent::SingleImplication { post, .. }
-                        | Sequent::PairImplication { post, .. } => Some(*post),
-                        _ => None,
-                    })
+                    .flat_map(|rule| self.conclusions(rule).iter().copied())
                     .collect(),
             );
         }
@@ -869,7 +998,7 @@ impl PathAssignments {
                 storage.empty_sequent_pairs.insert(key);
                 continue;
             }
-            let added = self.add_sequents(db, env, storage, map);
+            let added = self.add_sequents(db, env, storage, map, construction)?;
 
             // `projection_source_order` depends on knowing the order that sequents were discovered for
             // each constraint. Since we are salsa-caching sequent derivation, we don't have easy
@@ -879,17 +1008,15 @@ impl PathAssignments {
                 (a, b),
                 self.sequents[added]
                     .iter()
-                    .filter_map(|sequent| match sequent {
-                        Sequent::SingleImplication { post, .. }
-                        | Sequent::PairImplication { post, .. } => Some(*post),
-                        _ => None,
-                    })
+                    .flat_map(|rule| self.conclusions(rule).iter().copied())
                     .collect(),
             );
         }
+        Ok(())
     }
 
-    fn drain_assignment_queue<'db>(
+    #[expect(clippy::too_many_arguments)]
+    fn drain_assignment_queue(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -897,7 +1024,8 @@ impl PathAssignments {
         inferable: TypeVarSet<'db>,
         source_constraint: AtomicConstraintId,
         unspecialized_type_var_policy: UnspecializedTypeVarPolicy,
-    ) -> Result<(), PathAssignmentConflict> {
+        construction: &ConstructionBudget,
+    ) -> Result<(), PathError> {
         while let Some((assignment, fuel)) = self.assignment_queue.pop_front() {
             self.add_assignment(
                 db,
@@ -907,6 +1035,7 @@ impl PathAssignments {
                 assignment,
                 source_constraint,
                 fuel,
+                construction,
             )?;
         }
         // Either fuel limit can prevent a replacement from being admitted. Keep the original
@@ -937,9 +1066,9 @@ impl PathAssignments {
 
     /// Adds a new assignment, along with any derived information that we can infer from the new
     /// assignment combined with the assignments we've already seen. If any of this causes the path
-    /// to become invalid, due to a contradiction, returns a [`PathAssignmentConflict`] error.
+    /// to become invalid, due to a contradiction, returns a [`PathError::Conflict`] error.
     #[expect(clippy::too_many_arguments)]
-    fn add_assignment<'db>(
+    fn add_assignment(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -948,12 +1077,14 @@ impl PathAssignments {
         assignment: Assignment<AtomicConstraintId>,
         source_constraint: AtomicConstraintId,
         fuel: AssignmentFuel,
-    ) -> Result<(), PathAssignmentConflict> {
+        construction: &ConstructionBudget,
+    ) -> Result<(), PathError> {
+        let representative = assignment.ignoring_provenance(storage);
         if matches!(assignment, Assignment::Unconstrained(_)) {
             // An `Unconstrained` assignment means "this constraint can go either way". If there is
             // already any assignment for this constraint (positive, negative, or unconstrained),
             // the existing assignment is at least as informative, and we skip.
-            if self.contains_constraint(assignment.constraint()) {
+            if self.contains_constraint_ignoring_provenance(representative.constraint()) {
                 return Ok(());
             }
 
@@ -963,11 +1094,11 @@ impl PathAssignments {
             // sequent map.
             self.assignments
                 .insert(assignment, (source_constraint, fuel.remaining));
+            self.assignments_ignoring_provenance.insert(representative);
             return Ok(());
         }
 
-        // First add this assignment. If it causes a conflict, return that as an error.
-        if self.assignment_holds(assignment.negated()) {
+        if self.representative_assignment_holds(representative.negated()) {
             tracing::trace!(
                 target: "ty_python_semantic::types::constraints::PathAssignment",
                 assignment = %assignment.into_inner().display(db, env, storage),
@@ -979,7 +1110,7 @@ impl PathAssignments {
                 ),
                 "found contradiction",
             );
-            return Err(PathAssignmentConflict);
+            return Err(PathError::Conflict);
         }
 
         match self.assignments.entry(assignment) {
@@ -993,7 +1124,14 @@ impl PathAssignments {
                 }
                 let index = entry.index();
                 entry.insert((source_constraint, fuel.remaining));
-                self.record_assignment_index(assignment, index);
+                if let Assignment::Positive(constraint) = assignment {
+                    let indices = &mut self.positive_assignment_indices;
+                    if indices.len() <= constraint.into_inner().as_usize() {
+                        indices.resize(constraint.into_inner().as_usize() + 1, None);
+                    }
+                    indices[constraint] = Some(AssignmentIndex::from_usize(index));
+                }
+                self.assignments_ignoring_provenance.insert(representative);
             }
 
             Entry::Occupied(mut entry) => {
@@ -1038,15 +1176,23 @@ impl PathAssignments {
         let previous_sequents_len = self.sequents.len();
         let previous_antecedents_len = self
             .sequent_antecedents
-            .get(&assignment)
+            .get(&representative)
             .map_or(0, Vec::len);
-        self.discover_constraint(db, env, storage, inferable, assignment.constraint());
+        self.discover_constraint(
+            db,
+            env,
+            storage,
+            inferable,
+            assignment.constraint(),
+            construction,
+        )
+        .map_err(PathError::Limit)?;
         let sequents_len = self.sequents.len();
 
         // Previously discovered sequents can only start firing if the assignment that we just
         // added is one of their antecedents.
         for index in 0..previous_antecedents_len {
-            let sequent_index = self.sequent_antecedents[&assignment][index];
+            let sequent_index = self.sequent_antecedents[&representative][index];
             let sequent = self.sequents[sequent_index];
             self.check_sequent(db, env, storage, sequent)?;
         }
@@ -1079,13 +1225,13 @@ impl PathAssignments {
             .or_insert(new_fuel);
     }
 
-    fn check_sequent<'db>(
+    fn check_sequent(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        sequent: Sequent<AtomicConstraintId, u16>,
-    ) -> Result<(), PathAssignmentConflict> {
+        sequent: LocalSequent,
+    ) -> Result<(), PathError> {
         match sequent {
             Sequent::SingleTautology { ante } => {
                 self.check_single_tautology(db, env, storage, ante)
@@ -1093,11 +1239,24 @@ impl PathAssignments {
             Sequent::PairImpossibility { ante1, ante2 } => {
                 self.check_pair_impossibility(db, env, storage, ante1, ante2)
             }
-            Sequent::TripleImpossibility {
-                ante1,
-                ante2,
-                negated_post,
-            } => self.check_triple_impossibility(db, env, storage, ante1, ante2, negated_post),
+            Sequent::DiagramImplication { ante1, ante2, post } => {
+                if let Some(left) = self.max_remaining_fuel_for(ante1)
+                    && let Some(right) = self.max_remaining_fuel_for(ante2)
+                    && !self
+                        .active_diagrams
+                        .iter()
+                        .any(|diagram| diagram.id == post)
+                {
+                    let cost = self.diagrams[post].fuel_cost;
+                    if let Some(fuel) = left.min(right).checked_sub(cost)
+                        && let Some(overall) = self.remaining_overall_fuel.checked_sub(cost)
+                    {
+                        self.remaining_overall_fuel = overall;
+                        self.active_diagrams.push(ActiveDiagram { id: post, fuel });
+                    }
+                }
+                Ok(())
+            }
             Sequent::PairImplication {
                 ante1,
                 ante2,
@@ -1127,14 +1286,14 @@ impl PathAssignments {
         }
     }
 
-    fn check_single_tautology<'db>(
+    fn check_single_tautology(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         ante: AtomicConstraintId,
-    ) -> Result<(), PathAssignmentConflict> {
-        if self.assignment_holds(ante.when_false()) {
+    ) -> Result<(), PathError> {
+        if self.assignment_holds(storage, ante.when_false()) {
             // The sequent map says (ante1) is always true, and the current path asserts that
             // it's false.
             tracing::trace!(
@@ -1148,21 +1307,23 @@ impl PathAssignments {
                 ),
                 "found contradiction",
             );
-            return Err(PathAssignmentConflict);
+            return Err(PathError::Conflict);
         }
 
         Ok(())
     }
 
-    fn check_pair_impossibility<'db>(
+    fn check_pair_impossibility(
         &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         ante1: AtomicConstraintId,
         ante2: AtomicConstraintId,
-    ) -> Result<(), PathAssignmentConflict> {
-        if self.assignment_holds(ante1.when_true()) && self.assignment_holds(ante2.when_true()) {
+    ) -> Result<(), PathError> {
+        if self.assignment_holds(storage, ante1.when_true())
+            && self.assignment_holds(storage, ante2.when_true())
+        {
             // The sequent map says (ante1 ∧ ante2) is an impossible combination, and the
             // current path asserts that both are true.
             tracing::trace!(
@@ -1177,47 +1338,14 @@ impl PathAssignments {
                 ),
                 "found contradiction",
             );
-            return Err(PathAssignmentConflict);
-        }
-
-        Ok(())
-    }
-
-    fn check_triple_impossibility<'db>(
-        &mut self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        storage: &mut ConstraintSetStorage<'db>,
-        ante1: AtomicConstraintId,
-        ante2: AtomicConstraintId,
-        negated_post: AtomicConstraintId,
-    ) -> Result<(), PathAssignmentConflict> {
-        if self.assignment_holds(ante1.when_true())
-            && self.assignment_holds(ante2.when_true())
-            && self.assignment_holds(negated_post.when_true())
-        {
-            // Both antecedents hold, but the path also asserts the atom they rule out.
-            tracing::trace!(
-                target: "ty_python_semantic::types::constraints::PathAssignment",
-                ante1 = %ante1.into_inner().display(db, env, storage),
-                ante2 = %ante2.into_inner().display(db, env, storage),
-                negated_post = %negated_post.into_inner().display(db, env, storage),
-                facts = %format_args!(
-                    "[{}]",
-                    self.assignments.iter().map(|(assignment, _)| {
-                        assignment.into_inner().display(db, env, storage)
-                    }).format(", "),
-                ),
-                "found contradiction",
-            );
-            return Err(PathAssignmentConflict);
+            return Err(PathError::Conflict);
         }
 
         Ok(())
     }
 
     #[expect(clippy::too_many_arguments)]
-    fn check_pair_implication<'db>(
+    fn check_pair_implication(
         &mut self,
         db: &'db dyn Db,
         storage: &ConstraintSetStorage<'db>,
@@ -1231,10 +1359,10 @@ impl PathAssignments {
         if constraint.is_trivial_self_relation(db) {
             return;
         }
-        let Some(ante1_fuel) = self.max_remaining_fuel_for(ante1.when_true()) else {
+        let Some(ante1_fuel) = self.max_remaining_fuel_for(ante1) else {
             return;
         };
-        let Some(ante2_fuel) = self.max_remaining_fuel_for(ante2.when_true()) else {
+        let Some(ante2_fuel) = self.max_remaining_fuel_for(ante2) else {
             return;
         };
         if is_substitution {
@@ -1249,7 +1377,7 @@ impl PathAssignments {
         }
     }
 
-    fn check_single_implication<'db>(
+    fn check_single_implication(
         &mut self,
         db: &'db dyn Db,
         storage: &ConstraintSetStorage<'db>,
@@ -1261,7 +1389,7 @@ impl PathAssignments {
         if constraint.is_trivial_self_relation(db) {
             return;
         }
-        let Some(available_fuel) = self.max_remaining_fuel_for(ante.when_true()) else {
+        let Some(available_fuel) = self.max_remaining_fuel_for(ante) else {
             return;
         };
         if let Some(post_fuel) = available_fuel.checked_sub(fuel_cost) {
@@ -1274,11 +1402,16 @@ impl PathAssignments {
 }
 
 #[derive(Debug)]
-struct PathAssignmentConflict;
+enum PathError {
+    Conflict,
+    Limit(ProjectionError),
+}
 
 #[cfg(test)]
 mod tests {
+    use super::super::sequents::{InternedSequentConstraint, Sequent, SequentGroup, SequentMap};
     use super::super::solutions::{Polarity, SolutionWalker};
+    use super::super::variables::ConcreteEquivalenceBound;
     use super::super::*;
 
     use crate::db::tests::{TestDb, setup_db};
@@ -1394,6 +1527,68 @@ mod tests {
     }
 
     #[test]
+    fn previously_discovered_sequents_ignore_provenance_for_contradictions()
+    -> Result<(), ProjectionError> {
+        let db = setup_db();
+        let db = &db;
+        let env = db.program_environment();
+        let mut storage = ConstraintSetStorage::default();
+        let mut path = PathAssignments::default();
+
+        // Register A → B and B ∧ C → ⊥ before walking the path. Newly discovered
+        // sequents are checked immediately, which would bypass the antecedent lookup.
+        let [a, b, c] = ["A", "B", "C"].map(|name| {
+            let bound = ConcreteEquivalenceBound::new(
+                ConstraintProvenance::INFERRED,
+                create_typevar(db, name),
+                KnownClass::Int.to_instance(db, &env),
+            );
+            InternedSequentConstraint::new(db, AtomicConstraint::ConcreteEquivalence(bound))
+        });
+        let rules = SequentMap {
+            sequents: Box::new([SequentGroup::Ungrouped(Box::new([
+                Sequent::SingleImplication {
+                    ante: a,
+                    post: b,
+                    fuel_cost: (),
+                },
+                Sequent::PairImpossibility { ante1: b, ante2: c },
+            ]))]),
+        };
+        let budget = &ConstructionBudget::Unlimited;
+        path.add_sequents(db, &env, &mut storage, &rules, budget)?;
+
+        let [a, b, c] = [a, b, c].map(|atom| {
+            let bound = atom
+                .constraint(db)
+                .with_provenance(ConstraintProvenance::VALIDITY);
+            storage.intern_atomic_constraint(db, &env, bound)
+        });
+        let mut assume = |path: &mut _, id: AtomicConstraintId| {
+            PathAssignments::assume(
+                path,
+                db,
+                &env,
+                &mut storage,
+                TypeVarSet::All,
+                id.when_true(),
+                UnspecializedTypeVarPolicy::Ignore,
+                None,
+                budget,
+            )
+        };
+
+        // Validating A cannot supply inference evidence for B.
+        assert!(assume(&mut path, a)?);
+        assert!(path.positive_constraints().map(|(id, _)| id).eq([a]));
+
+        // Validating B and C together still contradicts the second rule.
+        assert!(assume(&mut path, b)?);
+        assert!(!assume(&mut path, c)?);
+        Ok(())
+    }
+
+    #[test]
     fn solution_walker_break_restores_path_assignments() {
         let db = setup_db();
         let db = &db;
@@ -1415,7 +1610,7 @@ mod tests {
             &env,
             set,
             inferable,
-            SolutionLimits::unbounded(build.budget),
+            SolutionContext::unbounded(build.budget, &SolutionCache::default()),
             UnspecializedTypeVarPolicy::Ignore,
             CandidateSearch::All(ReportDiagnostics::Yes),
         )
@@ -1428,13 +1623,15 @@ mod tests {
             (1, usize::MAX, ProjectionError::PathBudgetExceeded),
         ] {
             let mut storage = builder.storage.borrow_mut();
-            let limits = SolutionLimits::bounded(
+            let cache = SolutionCache::default();
+            let context = SolutionContext::bounded(
                 SolutionBudget {
                     paths: remaining_paths,
                     visits: remaining_visits,
                     ..SolutionBudget::default()
                 },
                 build.budget,
+                &cache,
             );
             let (mut walker, mut path) = SolutionWalker::for_node(
                 db,
@@ -1442,7 +1639,7 @@ mod tests {
                 &mut storage,
                 source_orders.clone(),
                 inferable,
-                limits,
+                context,
                 diagram.node,
             );
             assert_eq!(
@@ -1459,14 +1656,14 @@ mod tests {
             );
             drop(walker);
 
-            let limits = SolutionLimits::unbounded(build.budget);
+            let context = SolutionContext::unbounded(build.budget, &cache);
             let (mut walker, _) = SolutionWalker::for_node(
                 db,
                 &env,
                 &mut storage,
                 source_orders.clone(),
                 inferable,
-                limits,
+                context,
                 diagram.node,
             );
             walker

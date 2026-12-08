@@ -468,6 +468,50 @@ warning[unknown-rule-in-ignore-comment]: Unknown rule `division-by-zer`. Did you
   |                          ^^^^^^^^^^^^^^^
 ```
 
+## Removed rules
+
+```py
+# snapshot
+x = 1  # ty: ignore[invalid-overload]
+```
+
+```snapshot
+warning[unknown-rule-in-ignore-comment]: Rule `invalid-overload` has been removed
+ --> src/mdtest_snippet.py:2:21
+  |
+2 | x = 1  # ty: ignore[invalid-overload]
+  |                     ^^^^^^^^^^^^^^^^
+info: This rule has been split into multiple focussed rules with different severities.
+```
+
+```py
+# snapshot
+y = 2  # ty: ignore[mismatched-type-name]
+```
+
+```snapshot
+warning[unknown-rule-in-ignore-comment]: Rule `mismatched-type-name` has been removed
+ --> src/mdtest_snippet.py:4:21
+  |
+4 | y = 2  # ty: ignore[mismatched-type-name]
+  |                     ^^^^^^^^^^^^^^^^^^^^
+info: This rule has been split into a separate rule for each kind of type.
+```
+
+```py
+# snapshot
+z = 3  # ty: ignore[invalid-type-guard-call]
+```
+
+```snapshot
+warning[unknown-rule-in-ignore-comment]: Rule `invalid-type-guard-call` has been removed
+ --> src/mdtest_snippet.py:6:21
+  |
+6 | z = 3  # ty: ignore[invalid-type-guard-call]
+  |                     ^^^^^^^^^^^^^^^^^^^^^^^
+info: Type guard calls without a narrowing target are valid and have no narrowing effect.
+```
+
 ## Code with `lint:` prefix
 
 ```py
