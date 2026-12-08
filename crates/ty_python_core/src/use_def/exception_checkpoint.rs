@@ -176,38 +176,48 @@ impl CheckpointUpdate {
         fn changed<'a, I: Idx + Into<ScopedPlaceId>>(
             previous: &IndexSlice<I, PendingPlaceState>,
             current: &'a IndexSlice<I, PendingPlaceState>,
+            remaining: &mut usize,
             changes: &mut Vec<(ScopedPlaceId, &'a PendingPlaceState)>,
-        ) {
+        ) -> Option<()> {
             for (index, (state, old)) in current.iter().zip(previous.iter()).enumerate() {
                 if !state.shares_state_with(old) {
+                    *remaining -= 1;
+                    if *remaining == 0 {
+                        return None;
+                    }
                     changes.push((I::new(index).into(), state));
                 }
             }
-            // Place tables only grow. Every new entry must be replayed.
             for (index, state) in current.iter().enumerate().skip(previous.len()) {
                 changes.push((I::new(index).into(), state));
             }
+            Some(())
         }
 
-        // Rebinding the owner of many fields can invalidate all of them. Compare
-        // before cloning so a dense update only clones the place tables once.
+        // Rebinding the owner of many fields can invalidate all of them. Stop
+        // collecting changes as soon as a full snapshot would be just as cheap.
+        // Place tables only grow, so we can count all new entries before scanning.
+        let count = current.symbol_states.len() + current.member_states.len();
+        let cutoff = (count * size_of::<PendingPlaceState>())
+            .div_ceil(size_of::<(ScopedPlaceId, PendingPlaceState)>());
+        let added = count - (previous.symbol_states.len() + previous.member_states.len());
+        if added >= cutoff {
+            return None;
+        }
+        let mut remaining = cutoff - added;
         let mut changes = Vec::new();
         changed(
             &previous.symbol_states,
             &current.symbol_states,
+            &mut remaining,
             &mut changes,
-        );
+        )?;
         changed(
             &previous.member_states,
             &current.member_states,
+            &mut remaining,
             &mut changes,
-        );
-        let count = current.symbol_states.len() + current.member_states.len();
-        if changes.len() * size_of::<(ScopedPlaceId, PendingPlaceState)>()
-            >= count * size_of::<PendingPlaceState>()
-        {
-            return None;
-        }
+        )?;
         Some(Self {
             state: current.checkpoint_state.snapshot(),
             reachability: current.reachability,
@@ -238,17 +248,22 @@ impl FlowSnapshot {
             }
         }
 
-        swap(&mut self.checkpoint_state, &mut update.state);
-        swap(&mut self.reachability, &mut update.reachability);
-        swap(&mut self.checkpoint_flow, &mut update.checkpoint_flow);
-        swap(
-            &mut self.pending_reachability,
-            &mut update.pending_reachability,
-        );
+        let Self {
+            symbol_states,
+            member_states,
+            reachability,
+            checkpoint_flow,
+            checkpoint_state,
+            pending_reachability,
+        } = self;
+        swap(checkpoint_state, &mut update.state);
+        swap(reachability, &mut update.reachability);
+        swap(checkpoint_flow, &mut update.checkpoint_flow);
+        swap(pending_reachability, &mut update.pending_reachability);
         for (place, state) in &mut update.places {
             match *place {
-                ScopedPlaceId::Symbol(id) => apply(&mut self.symbol_states, id, state),
-                ScopedPlaceId::Member(id) => apply(&mut self.member_states, id, state),
+                ScopedPlaceId::Symbol(id) => apply(symbol_states, id, state),
+                ScopedPlaceId::Member(id) => apply(member_states, id, state),
             }
         }
     }

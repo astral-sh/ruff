@@ -281,9 +281,10 @@ def cleanup_between_lookups(row: dict[str, int]) -> None:
             row[state]
         finally:
             state = "cleaned"
+        state = "after"
         row["third"]
         state = "done"
-    reveal_type(state)  # revealed: Literal["before", "cleaned", "done"]
+    reveal_type(state)  # revealed: Literal["before", "cleaned", "after", "done"]
 ```
 
 ## Eager expressions inside a suppressing context manager
