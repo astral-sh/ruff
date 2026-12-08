@@ -1174,16 +1174,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                 // In a `@final` class, `Self` can only be the class itself.
                                 !is_one_of_the_constraints(bound)
                             } else if !matches!(argument_to_check, Type::TypeVar(_))
-                                && (argument_to_check.free_typevars(db, env).1
-                                    || any_over_type(db, env, argument_to_check, false, |ty| {
-                                        matches!(
-                                            ty,
-                                            Type::TypeVar(_)
-                                                | Type::TypeAlias(_)
-                                                | Type::Recursive(_)
-                                                | Type::RecursiveVar(_)
-                                        )
-                                    }))
+                                && (any_over_type(db, env, argument_to_check, false, |ty| {
+                                    matches!(
+                                        ty,
+                                        Type::TypeVar(_)
+                                            | Type::TypeAlias(_)
+                                            | Type::Recursive(_)
+                                            | Type::RecursiveVar(_)
+                                    )
+                                }) || argument_to_check.free_typevars(db, env).1)
                             {
                                 // A type variable can hide inside the argument, either directly
                                 // (`int | U`), behind an alias (`int | Identity[U]`, or an alias

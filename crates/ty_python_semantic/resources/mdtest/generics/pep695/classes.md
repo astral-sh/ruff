@@ -341,10 +341,11 @@ def fewer_constraints[U: (int, str)](x: Wide[U]) -> None:
 ```
 
 In a `@final` class, `Self` can only be the class itself, so it is checked like the class. In other
-classes, `Self` can be a subclass:
+classes, `Self` can be a subclass. A `@final` protocol can still be implemented structurally by
+other classes, so its `Self` is not checked like the protocol:
 
 ```py
-from typing import Self, final
+from typing import Protocol, Self, final
 
 @final
 class Closed:
@@ -355,8 +356,14 @@ class Open:
     # error: [invalid-type-arguments] "Type `Self@method` does not satisfy constraints `Open`, `str` of type variable `T@OpenOrStr`"
     def method(self, x: "OpenOrStr[Self]") -> None: ...
 
+@final
+class ClosedProtocol(Protocol):
+    # error: [invalid-type-arguments] "Type `Self@method` does not satisfy constraints `ClosedProtocol`, `str` of type variable `T@ClosedProtocolOrStr`"
+    def method(self, x: "ClosedProtocolOrStr[Self]") -> None: ...
+
 class ClosedOrStr[T: (Closed, str)]: ...
 class OpenOrStr[T: (Open, str)]: ...
+class ClosedProtocolOrStr[T: (ClosedProtocol, str)]: ...
 ```
 
 A type variable passed through a transparent type alias is checked like the type variable itself,
