@@ -288,10 +288,10 @@ use crate::{
 mod exception_checkpoint;
 mod place_state;
 
-pub(super) use exception_checkpoint::ExceptionCheckpointKey;
 use exception_checkpoint::{
     CheckpointCoverage, ExceptionCheckpointSnapshot, ExceptionCheckpointState,
 };
+pub(super) use exception_checkpoint::{ExceptionCheckpointKey, ExceptionCheckpoints};
 pub use place_state::LiveBinding;
 pub use place_state::ScopedDefinitionId;
 pub(super) use place_state::{FutureDefinitions, PreviousDefinitions};
@@ -3892,40 +3892,6 @@ impl<'db> UseDefMapBuilder<'db> {
             self.member_states.resize(num_members, undefined);
         }
         previous
-    }
-
-    /// Enters the exceptional path and returns the normal exit of the `try` or `with` suite.
-    /// With no checkpoints, leaves the current state unchanged and returns `None`.
-    pub(super) fn merge_exception_checkpoints(
-        &mut self,
-        snapshots: Vec<FlowSnapshot>,
-    ) -> Option<FlowSnapshot> {
-        let mut snapshots = snapshots.into_iter();
-        let first = snapshots.next()?;
-        let rest = snapshots.as_slice();
-
-        // Once either arena fills, no later merge can use coverage. An arena can
-        // also fill during a merge, so we recheck saturation for each place.
-        if rest.is_empty()
-            || self.has_finally_terminal_predicate
-            || self.reachability_constraints.is_saturated()
-            || self.narrowing_constraints.is_saturated()
-        {
-            let normal_exit = self.restore(first);
-            for snapshot in snapshots {
-                self.merge(snapshot);
-            }
-            return Some(normal_exit);
-        }
-
-        // Compare the original snapshots before consuming them in source order.
-        // Keeping only the masks lets the merges take ownership of the place states.
-        let coverage = self.pending_reachability.checkpoint_coverage(&first, rest);
-        let normal_exit = self.restore(first);
-        for (snapshot, covered) in snapshots.zip(coverage) {
-            self.merge_with_coverage(snapshot, covered.as_ref());
-        }
-        Some(normal_exit)
     }
 
     /// Merge the given snapshot into the current state, reflecting that we might have taken either
