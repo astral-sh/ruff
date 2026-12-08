@@ -660,6 +660,7 @@ class ChildForm(BookForm):
 
 class SignUpForm(UserCreationForm[User]):
     class Meta:  # ok
+        model = User
         fields = ["username"]
 ```
 
