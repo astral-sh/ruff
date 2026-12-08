@@ -3,6 +3,7 @@
 ```toml
 target-version = "py315"
 lint.select = ["PTH211"]
+lint.preview = false
 ```
 
 ## Symbolic links

@@ -3,7 +3,7 @@ use std::fmt::Write;
 use anyhow::Context;
 use camino::Utf8Path;
 use mdtest::parser::MarkdownTest;
-use mdtest::{Failures, TestFile, TestOutcome, attempt_test};
+use mdtest::{Failures, FileFailures, MarkdownEdits, TestFile, TestOutcome, attempt_test};
 use ruff_db::files::system_path_to_file;
 use ruff_db::system::{DbWithWritableSystem, SystemPath};
 use ty_python_semantic::Db as _;
@@ -35,11 +35,11 @@ pub fn run_ruff_pull_types(
         "ty_python_semantic",
         &suite,
         |test, assertion, _| match run_test(&mut db, root, test) {
-            Ok(failures) if !failures.is_empty() => Err(failures),
-            Ok(_) => Ok((TestOutcome::Success, vec![])),
+            Ok(failures) if !failures.is_empty() => Err(Failures::Files(failures)),
+            Ok(_) => Ok((TestOutcome::Success, MarkdownEdits::default())),
             Err(error) => {
                 let _ = writeln!(assertion, "{error:#}");
-                Err(vec![])
+                Err(Failures::Files(vec![]))
             }
         },
     )
@@ -49,7 +49,7 @@ fn run_test(
     db: &mut Db,
     root: &SystemPath,
     test: &MarkdownTest<'_, '_, toml::Table>,
-) -> anyhow::Result<Failures> {
+) -> anyhow::Result<Vec<FileFailures>> {
     let mut failures = vec![];
     for embedded in test
         .files()
@@ -76,6 +76,7 @@ fn run_test(
                     db,
                     "\"pull types\"",
                     Some(&format!("Note: pulling types as {path}")),
+                    None,
                 ));
             }
             db.remove_file(&path)?;
