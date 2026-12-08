@@ -1738,11 +1738,18 @@ fn is_import_of(expr: &ast::Expr, module: &str) -> bool {
     let ast::Expr::Call(call) = expr else {
         return false;
     };
-    matches!(call.func.as_ref(), ast::Expr::Name(name) if name.id() == "__import__")
-        && matches!(
-            call.arguments.find_argument_value("name", 0),
-            Some(ast::Expr::StringLiteral(name)) if name.value.to_str() == module
-        )
+    let ast::Expr::Name(func) = call.func.as_ref() else {
+        return false;
+    };
+    if func.id() != "__import__" {
+        return false;
+    }
+
+    let Some(ast::Expr::StringLiteral(name)) = call.arguments.find_argument_value("name", 0) else {
+        return false;
+    };
+
+    name.value.to_str() == module
 }
 
 /// Checks for `__path__ = pkgutil.extend_path(__path__, __name__)` or
@@ -1859,12 +1866,15 @@ fn is_pkg_resources_declare_namespace(value: &ast::Expr) -> bool {
         return false;
     };
 
-    method.attr.id() == "declare_namespace"
-        && is_import_of(&method.value, "pkg_resources")
-        && matches!(
-            call.arguments.find_argument_value("name", 0),
-            Some(ast::Expr::Name(name)) if name.id() == "__name__"
-        )
+    if method.attr.id() != "declare_namespace" || !is_import_of(&method.value, "pkg_resources") {
+        return false;
+    }
+
+    let Some(ast::Expr::Name(name)) = call.arguments.find_argument_value("name", 0) else {
+        return false;
+    };
+
+    name.id() == "__name__"
 }
 
 /// Info about the `py.typed` file for this package
