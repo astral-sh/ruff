@@ -37,15 +37,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         })
     }
 
-    pub(super) fn check_unused_coroutine(&self, expression: &ast::Expr, ty: Type<'db>) {
-        let db = self.db();
-        if ty.is_coroutine(db)
-            && !self.is_typing_directive_call(expression)
+    pub(super) fn report_unused_coroutine(&self, expression: &ast::Expr, ty: Type<'db>) {
+        if !self.is_typing_directive_call(expression)
             && let Some(builder) = self.context.report_lint(&UNUSED_COROUTINE, expression)
         {
             let mut diagnostic = builder.into_diagnostic(format_args!(
                 "Object of type `{}` is not awaited",
-                ty.display(db, self.program_environment()),
+                ty.display(self.db(), self.program_environment()),
             ));
             if let Some(fix) = self.await_expression_fix(expression) {
                 diagnostic.help("Did you mean to `await` this expression?");

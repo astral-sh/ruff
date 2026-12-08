@@ -8983,9 +8983,11 @@ A call that returns only `None` or never returns (`Never`) leaves the caller wit
 so ty allows it as a statement. A call with return type `int | None` can produce an integer, so ty
 reports the call if you discard its result.
 
-For a statement like `await fetch()`, ty applies the same rule to the result of `await`. If `fetch`
-is an async function annotated with `-> None`, ty allows the statement. If it's annotated with
-`-> int`, ty reports the unused integer.
+If `fetch` is an async function, the statement `fetch()` discards a coroutine. Only
+[`unused-coroutine`](#unused-coroutine) checks for discarded coroutines.
+
+For `await fetch()`, this rule checks the result of `await`. If `fetch` is annotated with `-> None`,
+ty allows the statement. If it's annotated with `-> int`, ty reports the unused integer.
 
 **Why is this bad?**
 
@@ -9036,12 +9038,6 @@ cell, which the notebook can display.
 
 
 This rule is disabled by default because many calls are useful for their side effects alone.
-
-**See also**
-
-
-If `fetch` is an async function, the statement `fetch()` discards a coroutine and can trigger both
-this rule and [`unused-coroutine`](#unused-coroutine). You can enable or suppress either rule independently.
 
 <a id="unused-awaitable"></a>
 

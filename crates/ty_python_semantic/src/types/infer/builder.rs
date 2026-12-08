@@ -2393,8 +2393,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
             if let ast::Stmt::Expr(statement) = statement {
                 let ty = self.expression_type(&statement.value);
-                self.check_unused_coroutine(&statement.value, ty);
-                self.check_unused_call_result(statement, ty);
+                if ty.is_coroutine(self.db()) {
+                    self.report_unused_coroutine(&statement.value, ty);
+                } else {
+                    self.check_unused_call_result(statement, ty);
+                }
             }
         }
 

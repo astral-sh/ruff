@@ -164,51 +164,51 @@ async def main():
 
 ## Discarded coroutines
 
-Calling `save` without awaiting it discards a coroutine, even though awaiting it would produce
-`None`. Both `unused-coroutine` and `unused-call-result` apply. Inside an async function, ty
-suggests adding `await`. We omit the suggestion to assign the result to `_` because that would still
-leave the coroutine unawaited.
+Only `unused-coroutine` reports a discarded coroutine. Awaiting the call runs `save` and produces
+`None`, which we can discard.
 
 ```py
 async def save() -> None: ...
 async def main():
-    # snapshot: unused-coroutine
-    # snapshot: unused-call-result
-    save()
+    save()  # snapshot: unused-coroutine
 ```
 
 ```snapshot
-warning[unused-call-result]: Unused call result of type `CoroutineType[Any, Any, None]`
- --> src/mdtest_snippet.py:5:5
-  |
-5 |     save()
-  |     ^^^^^^
-
-
 warning[unused-coroutine]: Object of type `CoroutineType[Any, Any, None]` is not awaited
- --> src/mdtest_snippet.py:5:5
+ --> src/mdtest_snippet.py:3:5
   |
-5 |     save()
+3 |     save()  # snapshot: unused-coroutine
   |     ^^^^^^
 help: Did you mean to `await` this expression?
   |
-4 |     # snapshot: unused-call-result
-  -     save()
-5 +     await save()
+2 | async def main():
+  -     save()  # snapshot: unused-coroutine
+3 +     await save()  # snapshot: unused-coroutine
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
-## Suppressing one diagnostic leaves the other in place
+## Suppressing unused-coroutine
+
+Suppressing `unused-coroutine` doesn't cause `unused-call-result` to report the same call.
 
 ```py
 async def save() -> None: ...
 
-# error: [unused-call-result]
 save()  # ty: ignore[unused-coroutine]
+```
 
-# error: [unused-coroutine]
-save()  # ty: ignore[unused-call-result]
+## Calls that may return a coroutine
+
+A call that can also return an integer still triggers `unused-call-result`.
+
+```py
+async def fetch() -> int:
+    return 1
+
+def run(immediate: bool):
+    get = int if immediate else fetch
+    get()  # error: [unused-call-result]
 ```
 
 ## Disabled unused-coroutine rule
@@ -222,7 +222,8 @@ unused-coroutine = "ignore"
 ```py
 async def save() -> None: ...
 
-save()  # error: [unused-call-result]
+save()  # ok
+len([])  # error: [unused-call-result]
 ```
 
 ## Notebook output
