@@ -126,6 +126,61 @@ fn merge_truthiness_guarded_pair<'db>(
     }
 }
 
+/// Merge duplicate `LiteralString`s, keeping recursion if either branch is recursive
+/// and allowing promotion only if both branches allow it. We can narrow each assignment
+/// before building the union, so both strings may already have the same exclusions.
+fn merge_literal_strings<'db>(
+    db: &'db dyn Db,
+    left: Type<'db>,
+    right: Type<'db>,
+) -> Option<Type<'db>> {
+    let literal_string = |ty: Type<'db>| {
+        let positive = match ty {
+            Type::Intersection(intersection) => {
+                intersection.iter_positive(db).exactly_one().ok()?
+            }
+            _ => ty,
+        };
+        positive
+            .as_literal_value()
+            .filter(|literal| literal.is_literal_string())
+    };
+
+    let left_literal = literal_string(left)?;
+    let right_literal = literal_string(right)?;
+    let merged = LiteralValueType::new(
+        LiteralValueTypeKind::LiteralString,
+        left_literal.is_promotable() && right_literal.is_promotable(),
+    )
+    .with_recursively_defined(
+        left_literal
+            .recursively_defined()
+            .or(right_literal.recursively_defined()),
+    );
+
+    // If either side is a bare `LiteralString`, the union has no exclusions.
+    let (Type::Intersection(left), Type::Intersection(right)) = (left, right) else {
+        return Some(Type::from(merged));
+    };
+    let exclusions = left.negative(db);
+    if !exclusions.set_eq(right.negative(db)) {
+        return None;
+    }
+    if merged == left_literal {
+        return Some(Type::Intersection(left));
+    }
+    if merged == right_literal {
+        return Some(Type::Intersection(right));
+    }
+
+    // Only the flags changed, so the intersection is already simplified.
+    Some(Type::Intersection(IntersectionType::new(
+        db,
+        FxOrderSet::from_iter([Type::from(merged)]),
+        exclusions,
+    )))
+}
+
 /// Whether the first positive element of `target` requires a class that `source` cannot supply.
 ///
 /// When all the positives are nominal, at least one source class must supply each
@@ -1755,6 +1810,22 @@ impl<'db> UnionBuilder<'db> {
                 return;
             }
 
+            // This merge only compares the stored bounds, so it also works during cycle
+            // recovery, when we skip relation checks.
+            if let Some(merged) = merge_literal_strings(db, ty, element_type) {
+                if merged == element_type {
+                    return;
+                }
+                reductions.to_remove.push(i);
+                if merged == ty {
+                    continue;
+                }
+                // The combined flags can make an earlier member redundant.
+                reductions.apply(self, None);
+                self.add_in_place_impl(merged, seen_aliases);
+                return;
+            }
+
             if should_simplify_full
                 && let Some(result) =
                     incoming_return.get_or_insert_with(|| CovariantReturn::of(db, ty))
@@ -3040,13 +3111,16 @@ impl<'db> InnerIntersectionBuilder<'db> {
         self.positive.contains(&Type::Never)
     }
 
-    /// Test the underlying value without discarding an unchanged alias from the intersection.
-    fn contains_positive(&self, db: &'db dyn Db, ty: Type<'db>) -> bool {
-        self.positive.contains(&ty)
-            || self
-                .positive
-                .iter()
-                .any(|existing| existing.resolve_type_alias(db) == ty)
+    /// Truthiness narrowing applies to every `LiteralString`, regardless of its literal flags.
+    fn positive_literal_string_index(&self, db: &'db dyn Db) -> Option<usize> {
+        self.positive
+            .get_index_of(&Type::literal_string())
+            .or_else(|| {
+                self.positive.iter().position(|ty| {
+                    ty.resolve_type_alias(db).as_literal_value_kind()
+                        == Some(LiteralValueTypeKind::LiteralString)
+                })
+            })
     }
 
     /// Remove the actual stored element when its resolved value satisfies a simplification rule.
@@ -3222,18 +3296,19 @@ impl<'db> InnerIntersectionBuilder<'db> {
 
         match new_positive.resolve_type_alias(db) {
             // `LiteralString & AlwaysTruthy` -> `LiteralString & ~Literal[""]`
-            Type::AlwaysTruthy if self.contains_positive(db, Type::literal_string()) => {
+            Type::AlwaysTruthy if self.positive_literal_string_index(db).is_some() => {
                 self.add_negative(db, env, Type::string_literal(db, ""));
             }
             // `LiteralString & AlwaysFalsy` -> `Literal[""]`
-            Type::AlwaysFalsy if self.remove_positive(db, Type::literal_string()) => {
+            Type::AlwaysFalsy if let Some(index) = self.positive_literal_string_index(db) => {
+                self.positive.swap_remove_index(index);
                 self.add_positive(db, env, Type::string_literal(db, ""));
             }
             // `AlwaysTruthy & LiteralString` -> `LiteralString & ~Literal[""]`
             Type::LiteralValue(literal)
                 if literal.is_literal_string() && self.remove_positive(db, Type::AlwaysTruthy) =>
             {
-                self.add_positive(db, env, Type::literal_string());
+                self.add_positive(db, env, Type::LiteralValue(literal));
                 self.add_negative(db, env, Type::string_literal(db, ""));
             }
             // `AlwaysFalsy & LiteralString` -> `Literal[""]`
@@ -3252,7 +3327,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
             Type::LiteralValue(literal)
                 if literal.is_literal_string() && self.remove_negative(db, Type::AlwaysFalsy) =>
             {
-                self.add_positive(db, env, Type::literal_string());
+                self.add_positive(db, env, Type::LiteralValue(literal));
                 self.add_negative(db, env, Type::string_literal(db, ""));
             }
 
@@ -3530,7 +3605,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
                 self.add_positive(db, env, Type::bool_literal(false));
             }
             // `LiteralString & ~AlwaysTruthy` -> `LiteralString & Literal[""]`
-            Type::AlwaysTruthy if self.contains_positive(db, Type::literal_string()) => {
+            Type::AlwaysTruthy if self.positive_literal_string_index(db).is_some() => {
                 self.add_positive(db, env, Type::string_literal(db, ""));
             }
             // `bool & ~AlwaysFalsy` -> `bool & Literal[True]`
@@ -3542,7 +3617,7 @@ impl<'db> InnerIntersectionBuilder<'db> {
                 self.add_positive(db, env, Type::bool_literal(true));
             }
             // `LiteralString & ~AlwaysFalsy` -> `LiteralString & ~Literal[""]`
-            Type::AlwaysFalsy if self.contains_positive(db, Type::literal_string()) => {
+            Type::AlwaysFalsy if self.positive_literal_string_index(db).is_some() => {
                 self.add_negative(db, env, Type::string_literal(db, ""));
             }
             _ => {

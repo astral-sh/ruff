@@ -977,6 +977,11 @@ impl<'db> NegativeIntersectionElements<'db> {
         }
     }
 
+    /// Compare exclusions without regard to their order.
+    fn set_eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().all(|ty| other.contains(ty))
+    }
+
     /// If all exclusions are built-in literals, test membership by value.
     ///
     /// A single guard can apply the same exclusions to many bindings. Reuse the
