@@ -9,7 +9,6 @@ use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
 use rustc_hash::FxHashMap;
 
-use crate::FxIndexMap;
 use crate::ProgramEnvironment;
 use crate::subscript::PyIndex;
 use crate::types::tuple::{TupleLength, TupleSpec};
@@ -17,7 +16,8 @@ use crate::types::type_expansion::expand_elements;
 use crate::types::typed_dict::{
     TypedDictOpenness, UnpackedTypedDictKey, extract_unpacked_typed_dict_from_value_type,
 };
-use crate::types::{Parameter, Type, TypeContext, UnionType, expand_type};
+use crate::types::{IntersectionType, Parameter, Type, TypeContext, UnionType, expand_type};
+use crate::{FxIndexMap, FxIndexSet};
 
 /// Maximum total number of expanded argument type combinations across all arguments
 /// in [`CallArgumentExpansions::iter`].
@@ -160,7 +160,7 @@ impl<'a, 'db> CallArgument<'a, 'db> {
         }
     }
 
-    fn expand(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> ArgumentExpansion<'a, 'db> {
+    fn expand(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Vec<Self>> {
         Some(match self {
             Self::Variadic(argument) => argument
                 .expand(db, env)?
@@ -954,7 +954,30 @@ impl<'a, 'db> CallArguments<'a, 'db> {
     }
 }
 
-type ArgumentExpansion<'a, 'db> = Option<Vec<CallArgument<'a, 'db>>>;
+/// Union bounds that can narrow this argument further after ordinary expansion.
+/// A narrowed argument such as `T & ~int` still carries the bound of `T`.
+fn union_bounds<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    ty: Type<'db>,
+) -> impl Iterator<Item = UnionType<'db>> {
+    let positive = match ty.resolve_type_alias(db) {
+        Type::Intersection(intersection) => Either::Left(intersection.iter_positive(db)),
+        ty => Either::Right(std::iter::once(ty)),
+    };
+    positive.filter_map(move |ty| {
+        ty.as_typevar()?
+            .typevar(db)
+            .upper_bound(db, env)?
+            .expand_top_level_aliases(db, env)
+            .as_union()
+    })
+}
+
+struct ArgumentExpansion<'a, 'db> {
+    ordinary: Option<Vec<CallArgument<'a, 'db>>>,
+    has_bounds: bool,
+}
 
 /// Shares each argument's type expansion between overload checks and argument list expansion.
 pub(super) struct CallArgumentExpansions<'s, 'a, 'db> {
@@ -965,8 +988,8 @@ pub(super) struct CallArgumentExpansions<'s, 'a, 'db> {
 }
 
 impl<'a, 'db> CallArgumentExpansions<'_, 'a, 'db> {
-    /// Returns the expanded alternatives of an argument, computing them at most once.
-    pub(super) fn argument_alternatives(&self, index: usize) -> Option<&[CallArgument<'a, 'db>]> {
+    /// Determines how to expand an argument, computing this at most once.
+    fn argument_expansion(&self, index: usize) -> &ArgumentExpansion<'a, 'db> {
         // TODO: For types inferred multiple times with distinct type context, we currently only
         // expand the default inference. Note that direct expansion of a type inferred against a
         // given declared type would not likely be assignable to other declared types without
@@ -974,117 +997,180 @@ impl<'a, 'db> CallArgumentExpansions<'_, 'a, 'db> {
         // argument type against the union a given subset of type contexts before expansion. However,
         // this only shows up in very convoluted instances of generic call inference across multiple
         // overloads, and is unlikely to happen in practice.
-        let argument = self.arguments.get(index)?;
+        let argument = &self.arguments.items[index];
         // Most calls need no expansion; allocate the cache only when a check asks for it.
         let types = self.types.get_or_init(|| {
             std::iter::repeat_with(OnceCell::new)
                 .take(self.arguments.len())
                 .collect()
         });
-        types[index]
-            .get_or_init(|| argument.expand(self.db, self.env))
-            .as_deref()
+        types[index].get_or_init(|| {
+            let ordinary = argument.expand(self.db, self.env);
+            let alternatives = ordinary
+                .as_deref()
+                .unwrap_or_else(|| std::slice::from_ref(argument));
+            let has_bounds = argument.ordinary_types().is_some()
+                && alternatives.iter().any(|alternative| {
+                    alternative
+                        .source_type()
+                        .is_some_and(|ty| union_bounds(self.db, self.env, ty).next().is_some())
+                });
+            ArgumentExpansion {
+                ordinary,
+                has_bounds,
+            }
+        })
+    }
+
+    /// Ordinary alternatives that can be refined further by splitting type variable bounds.
+    fn bound_inputs(&self, index: usize) -> Option<&[CallArgument<'a, 'db>]> {
+        let expansion = self.argument_expansion(index);
+        expansion.has_bounds.then(|| {
+            expansion
+                .ordinary
+                .as_deref()
+                .unwrap_or_else(|| std::slice::from_ref(&self.arguments.items[index]))
+        })
+    }
+
+    /// If each ordinary alternative already fits an overload, try to keep its type variables
+    /// intact. For example, one overload might accept `T` and another might accept `None`.
+    pub(super) fn can_defer_bounds(
+        &self,
+        index: usize,
+        matches: impl Fn(&CallArgument<'a, 'db>) -> bool,
+    ) -> bool {
+        self.bound_inputs(index).is_some_and(|alternatives| {
+            alternatives.len() <= MAX_TOTAL_EXPANSION && alternatives.iter().all(matches)
+        })
+    }
+
+    pub(super) fn is_expandable(&self, index: usize) -> bool {
+        let expansion = self.argument_expansion(index);
+        expansion.ordinary.is_some() || expansion.has_bounds
     }
 
     /// Whether a starred positional argument can expand into alternative types.
     pub(super) fn has_expandable_variadic(&self) -> bool {
         self.arguments.iter().enumerate().any(|(index, argument)| {
-            matches!(argument, CallArgument::Variadic(_))
-                && self.argument_alternatives(index).is_some()
+            matches!(argument, CallArgument::Variadic(_)) && self.is_expandable(index)
         })
     }
 
-    /// Iterates over argument lists with successively more argument types expanded.
-    ///
-    /// See [argument type expansion](https://typing.python.org/en/latest/spec/overload.html#argument-type-expansion).
-    pub(super) fn iter(&self) -> impl Iterator<Item = Expansion<'a, 'db>> + '_ {
-        /// Represents the state of the expansion process.
-        enum State<'a, 'db> {
-            LimitReached(usize),
-            Expanding(ExpandingState<'a, 'db>),
-        }
-
-        /// Represents the expanding state with either the initial types or the expanded types.
-        ///
-        /// This is useful to avoid cloning the initial types vector if none of the types can be
-        /// expanded.
-        enum ExpandingState<'a, 'db> {
-            Initial,
-            Expanded(Vec<CallArguments<'a, 'db>>),
-        }
-
-        impl<'a, 'db> ExpandingState<'a, 'db> {
-            fn len(&self) -> usize {
-                match self {
-                    ExpandingState::Initial => 1,
-                    ExpandingState::Expanded(expanded) => expanded.len(),
-                }
+    /// Refine each ordinary alternative by intersecting it with each possible choice
+    /// of bound members. Check the remaining call budget before building intersections.
+    fn expand_bounds(&self, index: usize, mut limit: usize) -> Option<Vec<CallArgument<'a, 'db>>> {
+        let alternatives = self.bound_inputs(index)?;
+        let mut expanded = Vec::new();
+        for alternative in alternatives {
+            let ty = alternative.source_type()?;
+            let bounds = union_bounds(self.db, self.env, ty)
+                .filter_map(|bound| expand_type(self.db, self.env, Type::Union(bound)))
+                .collect_vec();
+            let count = bounds
+                .iter()
+                .try_fold(1usize, |count, members| count.checked_mul(members.len()))?;
+            limit = limit.checked_sub(count)?;
+            if bounds.is_empty() {
+                expanded.push(alternative.clone());
+                continue;
             }
-
-            fn iter<'s>(
-                &'s self,
-                initial: &'s CallArguments<'a, 'db>,
-            ) -> impl Iterator<Item = &'s CallArguments<'a, 'db>> {
-                match self {
-                    ExpandingState::Initial => Either::Left(std::iter::once(initial)),
-                    ExpandingState::Expanded(expanded) => Either::Right(expanded.iter()),
+            for members in bounds.into_iter().multi_cartesian_product() {
+                let narrowed = IntersectionType::from_elements(
+                    self.db,
+                    self.env,
+                    std::iter::once(ty).chain(members),
+                );
+                if !narrowed.is_never() {
+                    expanded.push(CallArgument::new(alternative.kind(), Some(narrowed)));
                 }
             }
         }
+        Some(expanded)
+    }
 
-        let mut index = 0;
+    /// Try ordinary argument expansion first so a successful match can preserve a type
+    /// variable. On failure, restart with the original arguments. Splitting an early bound
+    /// may resolve the call without splitting a later, unrelated union.
+    pub(super) fn iter<'s>(
+        &'s self,
+        deferred: &'s FxIndexSet<usize>,
+    ) -> impl Iterator<Item = Expansion<'a, 'db>> + 's {
+        let has_bounds =
+            (0..self.arguments.len()).any(|index| self.argument_expansion(index).has_bounds);
+        // Hitting the limit on ordinary expansion still leaves a chance to resolve the
+        // call by splitting an earlier bound. Report the limit if the second pass hits it.
+        self.iter_pass(None)
+            .take_while(move |step| !has_bounds || !matches!(step, Expansion::LimitReached(_)))
+            .chain(
+                has_bounds
+                    .then_some(deferred)
+                    .into_iter()
+                    .flat_map(|deferred| self.iter_pass(Some(deferred))),
+            )
+    }
 
-        std::iter::successors(
-            Some(State::Expanding(ExpandingState::Initial)),
-            move |previous| {
-                let state = match previous {
-                    State::LimitReached(index) => return Some(State::LimitReached(*index)),
-                    State::Expanding(expanding_state) => expanding_state,
+    fn iter_pass<'s>(
+        &'s self,
+        deferred: Option<&'s FxIndexSet<usize>>,
+    ) -> impl Iterator<Item = Expansion<'a, 'db>> + 's {
+        // In the second pass, split bounds in source order unless ordinary expansion
+        // already covers that argument. Among deferred bounds, try bare variables before
+        // refining an ordinary alternative such as the `T` in `T | None` again.
+        let later = deferred
+            .into_iter()
+            .flatten()
+            .copied()
+            .sorted_by_key(|&index| self.argument_expansion(index).ordinary.is_some());
+        let steps = (0..self.arguments.len())
+            .map(move |index| (index, deferred.is_some_and(|later| !later.contains(&index))))
+            .chain(later.map(|index| (index, true)));
+
+        // Keep one set of choices per argument. Refining `T | None` replaces its ordinary
+        // alternatives, so we never multiply the alternatives of the same argument twice.
+        let mut choices: Vec<Cow<'_, [CallArgument<'a, 'db>]>> = self
+            .arguments
+            .iter()
+            .map(|arg| Cow::Borrowed(std::slice::from_ref(arg)))
+            .collect();
+        let mut split_bound = false;
+        steps.filter_map(move |(index, try_bounds)| {
+            let expansion = self.argument_expansion(index);
+            let split = try_bounds && expansion.has_bounds;
+            if !split && expansion.ordinary.is_none() {
+                return None;
+            }
+            let other_count = choices
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != index)
+                .map(|(_, choices)| choices.len())
+                .product::<usize>();
+            let limit = MAX_TOTAL_EXPANSION.checked_div(other_count)?;
+            choices[index] = if split {
+                let Some(expanded) = self.expand_bounds(index, limit) else {
+                    return Some(Expansion::LimitReached(index));
                 };
-
-                // Find the next type that can be expanded.
-                let expanded_types = loop {
-                    self.arguments.get(index)?;
-                    if let Some(expanded_types) = self.argument_alternatives(index) {
-                        break expanded_types;
-                    }
-                    index += 1;
-                };
-
-                let expansion_size = expanded_types.len() * state.len();
-                if expansion_size > MAX_TOTAL_EXPANSION {
-                    tracing::debug!(
-                        "Skipping argument type expansion as it would exceed the \
-                            maximum number of expansions ({MAX_TOTAL_EXPANSION})"
-                    );
-                    return Some(State::LimitReached(index));
+                split_bound = true;
+                Cow::Owned(expanded)
+            } else {
+                let ordinary = expansion.ordinary.as_deref()?;
+                if ordinary.len() > limit {
+                    return Some(Expansion::LimitReached(index));
                 }
-
-                let mut expanded_arguments = Vec::with_capacity(expansion_size);
-
-                for pre_expanded_types in state.iter(self.arguments) {
-                    for alternative in expanded_types {
-                        let mut expanded_argument = pre_expanded_types.clone();
-                        expanded_argument.items[index] = alternative.clone();
-                        expanded_arguments.push(expanded_argument);
-                    }
-                }
-
-                // Increment the index to move to the next argument type for the next iteration.
-                index += 1;
-
-                Some(State::Expanding(ExpandingState::Expanded(
-                    expanded_arguments,
-                )))
-            },
-        )
-        .skip(1) // Skip the initial state, which has no expanded types.
-        .map(|state| match state {
-            State::LimitReached(index) => Expansion::LimitReached(index),
-            State::Expanding(ExpandingState::Initial) => {
-                unreachable!("initial state should be skipped")
+                Cow::Borrowed(ordinary)
+            };
+            // The first pass already tried this prefix.
+            if deferred.is_some() && !split_bound {
+                return None;
             }
-            State::Expanding(ExpandingState::Expanded(expanded)) => Expansion::Expanded(expanded),
+            let expanded = choices
+                .iter()
+                .map(|args| args.iter().cloned())
+                .multi_cartesian_product()
+                .map(|items| CallArguments { items })
+                .collect();
+            Some(Expansion::Expanded(expanded))
         })
     }
 }

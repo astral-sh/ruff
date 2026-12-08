@@ -6,7 +6,7 @@ python-version = "3.13"
 python-platform = "linux"
 
 [project]
-dependencies = ["pytest==9.0.1"]
+dependencies = ["pytest==9.2.0"]
 ```
 
 ## `pytest.fail`

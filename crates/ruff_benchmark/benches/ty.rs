@@ -545,6 +545,26 @@ fn benchmark_many_enum_members(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[many_enum_members]", &code);
 }
 
+/// Each early return excludes the next declared member from the remaining cases.
+fn benchmark_str_enum_member_guards(criterion: &mut Criterion) {
+    const NUM_MEMBERS: usize = 400;
+
+    let mut code = String::from("from enum import StrEnum\n\nclass Code(StrEnum):\n");
+    for index in 0..NUM_MEMBERS {
+        writeln!(code, "    M{index} = 'm{index}'").unwrap();
+    }
+    code.push_str("\ndef dispatch(code: Code) -> int:\n");
+    for index in 0..NUM_MEMBERS {
+        writeln!(
+            code,
+            "    if code == Code.M{index}:\n        return {index}"
+        )
+        .unwrap();
+    }
+
+    benchmark_micro_case(criterion, "ty_micro[str_enum_member_guards]", &code);
+}
+
 /// Regression benchmark for membership narrowing over a large enum.
 ///
 /// The right-hand-side union should be evaluated one listed member at a time. Evaluating it as a
@@ -942,16 +962,16 @@ fn benchmark_integer_literal_arithmetic(criterion: &mut Criterion) {
 
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/4924>.
 fn benchmark_string_literal_union_comparison(criterion: &mut Criterion) {
-    for num_members in [100, 200, 400] {
-        let literal_members = |start| {
-            (start..start + num_members)
-                .map(|index| format!("'k{index}'"))
-                .join(", ")
-        };
-        let members = literal_members(0);
-        let other_members = literal_members(num_members / 2);
-        let overlapping_generator_filter = format!(
-            "
+    const NUM_MEMBERS: usize = 400;
+    let literal_members = |start| {
+        (start..start + NUM_MEMBERS)
+            .map(|index| format!("'k{index}'"))
+            .join(", ")
+    };
+    let members = literal_members(0);
+    let other_members = literal_members(NUM_MEMBERS / 2);
+    let overlapping_generator_filter = format!(
+        "
         OtherKind = Literal[{other_members}]
 
         class Target:
@@ -959,44 +979,39 @@ fn benchmark_string_literal_union_comparison(criterion: &mut Criterion) {
 
         def find(items: list[Item], target: Target) -> str | None:
             return next((item.kind for item in items if item.kind == target.kind), None)
-            "
-        );
-        let mut cases = vec![
-            (
-                "equality",
-                "
-        def compare(left: Item, right: Item) -> bool:
-            return left.kind == right.kind
-                ",
-            ),
-            (
-                "generator_filter",
-                "
-        def find(items: list[Item], target: Item) -> Item | None:
-            return next((item for item in items if item.kind == target.kind), None)
-                ",
-            ),
-            (
-                "overlapping_generator_filter",
-                overlapping_generator_filter.as_str(),
-            ),
-        ];
-
-        // One mixed set exercises both literal lookups and the fallback comparison with `str`.
-        let mixed_membership;
-        if num_members == 400 {
-            mixed_membership = format!(
-                "
+        "
+    );
+    // One mixed set exercises both literal lookups and the fallback comparison with `str`.
+    let mixed_membership = format!(
+        "
         def contains(item: Item, extra: str) -> bool:
             return item.kind in {{{other_members}, extra}}
-                "
-            );
-            cases.push(("mixed_membership", mixed_membership.as_str()));
-        }
+        "
+    );
 
-        for (name, body) in cases {
-            let code = format!(
-                "
+    for (name, body) in [
+        (
+            "equality",
+            "
+        def compare(left: Item, right: Item) -> bool:
+            return left.kind == right.kind
+            ",
+        ),
+        (
+            "generator_filter",
+            "
+        def find(items: list[Item], target: Item) -> Item | None:
+            return next((item for item in items if item.kind == target.kind), None)
+            ",
+        ),
+        (
+            "overlapping_generator_filter",
+            overlapping_generator_filter.as_str(),
+        ),
+        ("mixed_membership", mixed_membership.as_str()),
+    ] {
+        let code = format!(
+            "
         from typing import Literal
 
         Kind = Literal[{members}]
@@ -1004,13 +1019,12 @@ fn benchmark_string_literal_union_comparison(criterion: &mut Criterion) {
         class Item:
             kind: Kind
         {body}"
-            );
-            benchmark_micro_case(
-                criterion,
-                &format!("ty_micro[string_literal_union_{name}_{num_members}]"),
-                &code,
-            );
-        }
+        );
+        benchmark_micro_case(
+            criterion,
+            &format!("ty_micro[string_literal_union_{name}_{NUM_MEMBERS}]"),
+            &code,
+        );
     }
 }
 
@@ -1565,39 +1579,38 @@ fn benchmark_materialized_recursive_protocol_subtyping(criterion: &mut Criterion
 /// Comparing a materialized recursive protocol to its original type can repeatedly expand
 /// the protocol's members when they contain the protocol inside a generic type.
 fn benchmark_recursive_protocol_materialization_scaling(criterion: &mut Criterion) {
-    for num_methods in [24, 48, 96, 192] {
-        let mut code = "
-            from __future__ import annotations
+    const NUM_METHODS: usize = 192;
+    let mut code = "
+        from __future__ import annotations
 
-            from typing import Protocol
-            from ty_extensions import Top, static_assert
-            from ty_extensions._internal import is_subtype_of
+        from typing import Protocol
+        from ty_extensions import Top, static_assert
+        from ty_extensions._internal import is_subtype_of
 
-            class Node(Protocol):"
-            .to_string();
+        class Node(Protocol):"
+        .to_string();
 
-        for i in 0..num_methods {
-            write!(
-                &mut code,
-                "
-                def edit_{i}(self, nodes: list[Node]) -> list[Node]: ..."
-            )
-            .ok();
-        }
-
-        code.push_str(
+    for i in 0..NUM_METHODS {
+        write!(
+            &mut code,
             "
-
-            static_assert(is_subtype_of(Top[Node], Node))
-            ",
-        );
-
-        benchmark_micro_case(
-            criterion,
-            &format!("ty_micro[recursive_protocol_materialization_{num_methods}]"),
-            &code,
-        );
+            def edit_{i}(self, nodes: list[Node]) -> list[Node]: ..."
+        )
+        .ok();
     }
+
+    code.push_str(
+        "
+
+        static_assert(is_subtype_of(Top[Node], Node))
+        ",
+    );
+
+    benchmark_micro_case(
+        criterion,
+        &format!("ty_micro[recursive_protocol_materialization_{NUM_METHODS}]"),
+        &code,
+    );
 }
 
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/5041>.
@@ -1606,65 +1619,76 @@ fn benchmark_recursive_protocol_materialization_scaling(criterion: &mut Criterio
 /// Covariant layers reuse the top materialization. Contravariant layers alternate between top
 /// and bottom, so computing an unused top materialization can also lead to exponential work.
 fn benchmark_nested_generic_materialization(criterion: &mut Criterion) {
-    for depth in [12, 20] {
-        let nested = format!("{}Any{}", "Row[".repeat(depth), "]".repeat(depth));
-        for variance in ["covariant", "contravariant"] {
-            let code = format!(
-                r#"
-                from typing import Any, Generic, TypeVar
-                from ty_extensions import Top
+    const DEPTH: usize = 20;
+    let nested = format!("{}Any{}", "Row[".repeat(DEPTH), "]".repeat(DEPTH));
+    for variance in ["covariant", "contravariant"] {
+        let code = format!(
+            r#"
+            from typing import Any, Generic, TypeVar
+            from ty_extensions import Top
 
-                T = TypeVar("T", {variance}=True)
-                class Row(Generic[T]): ...
+            T = TypeVar("T", {variance}=True)
+            class Row(Generic[T]): ...
 
-                def f(x: Top[{nested}]): ...
-                "#
-            );
-            benchmark_micro_case(
-                criterion,
-                &format!("ty_micro[nested_{variance}_materialization_{depth}]"),
-                &code,
-            );
-        }
+            def f(x: Top[{nested}]): ...
+            "#
+        );
+        benchmark_micro_case(
+            criterion,
+            &format!("ty_micro[nested_{variance}_materialization_{DEPTH}]"),
+            &code,
+        );
     }
+}
+
+/// Checking the constructor's bounds searches the same child alias in each container.
+fn benchmark_shared_alias_bounds(criterion: &mut Criterion) {
+    let code = r#"
+        type Node[T] = str | list[T] | dict[str, T] | tuple[T, ...]
+        type Data = Node[Node[Node[Node[Node[Node[Node[Node[Node[str]]]]]]]]]
+
+        def copy(data: dict[str, Data]) -> dict[str, Data]:
+            return dict(data)
+    "#;
+    benchmark_micro_case(criterion, "ty_micro[shared_alias_bounds]", code);
 }
 
 /// Materializing nested callables reuses shared parameter and return types. A recursive leaf
 /// permits reuse after its cycle closes; a cycle through the whole graph also needs reuse while
 /// the cycle is still active. Both cases should avoid exponential work as the nesting grows.
 fn benchmark_recursive_callable_materialization(criterion: &mut Criterion) {
-    for (leaf_depth, cycle_depth) in [(8, 8), (12, 10)] {
-        // Implicit aliases in the leaf case expose shared callables directly, without an
-        // intervening cache for each named type alias.
-        for (name, depth, recursive_target, alias_prefix) in [
-            ("leaf", leaf_depth, "Recursive".to_string(), ""),
-            ("cycle", cycle_depth, format!("A{cycle_depth}"), "type "),
-        ] {
-            let mut code = format!(
-                "
+    const CYCLE_DEPTH: usize = 10;
+
+    // Implicit aliases in the leaf case expose shared callables directly, without an
+    // intervening cache for each named type alias.
+    for (name, depth, recursive_target, alias_prefix) in [
+        ("leaf", 12, "Recursive".to_string(), ""),
+        ("cycle", CYCLE_DEPTH, format!("A{CYCLE_DEPTH}"), "type "),
+    ] {
+        let mut code = format!(
+            "
             from collections.abc import Callable
             from ty_extensions import Top
 
             type Recursive = Callable[..., {recursive_target}]
             {alias_prefix}A0 = Recursive"
-            );
+        );
 
-            for index in 1..=depth {
-                let previous = index - 1;
-                write!(
-                    &mut code,
-                    "\n            {alias_prefix}A{index} = Callable[[A{previous}, A{previous}], A{previous}]"
-                )
-                .ok();
-            }
-            write!(&mut code, "\n            def f(value: Top[A{depth}]): ...").ok();
-
-            benchmark_micro_case(
-                criterion,
-                &format!("ty_micro[recursive_callable_materialization_{name}_{depth}]"),
-                &code,
-            );
+        for index in 1..=depth {
+            let previous = index - 1;
+            write!(
+                &mut code,
+                "\n            {alias_prefix}A{index} = Callable[[A{previous}, A{previous}], A{previous}]"
+            )
+            .ok();
         }
+        write!(&mut code, "\n            def f(value: Top[A{depth}]): ...").ok();
+
+        benchmark_micro_case(
+            criterion,
+            &format!("ty_micro[recursive_callable_materialization_{name}_{depth}]"),
+            &code,
+        );
     }
 }
 
@@ -2046,6 +2070,33 @@ fn benchmark_typed_dict_union_assignability(criterion: &mut Criterion) {
         "ty_micro[recursive_typed_dict_union_assignability]",
         &recursive,
     );
+
+    // Pydantic copies values of its CoreSchema union and compares them to any_schema().
+    // Method redundancy and reflected operator priority both compare schema pairs. The
+    // shared recursive field sorts before the tag that distinguishes the two variants.
+    let mut tagged = String::from(
+        "from typing import Literal, NotRequired, TypedDict\n\n\
+         class AnySchema(TypedDict):\n    type: Literal['any']\n    serialization: NotRequired['Schema']\n",
+    );
+    let mut schema = String::from("Schema = AnySchema");
+    for i in 0..32 {
+        writeln!(
+            tagged,
+            "\nclass Schema{i}(TypedDict):\n    type: Literal['tag{i}']\n    serialization: NotRequired['Schema']"
+        )
+        .unwrap();
+        write!(schema, " | Schema{i}").unwrap();
+    }
+    writeln!(tagged, "\n{schema}\n").unwrap();
+    tagged.push_str(
+        "def any_schema() -> AnySchema:\n    return {'type': 'any'}\n\n\
+         def check(schema: Schema) -> bool:\n    return schema.copy() != any_schema()\n",
+    );
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[recursive_tagged_schema_methods]",
+        &tagged,
+    );
 }
 
 fn benchmark_union_construction(criterion: &mut Criterion) {
@@ -2079,6 +2130,28 @@ fn benchmark_union_construction(criterion: &mut Criterion) {
         criterion,
         "ty_micro[generic_union_type_form_256]",
         &type_form,
+    );
+
+    // Each notification fetches a different event, as in the Stripe SDK.
+    // The call and the await compare the same event classes, all of which inherit from Event[int].
+    let mut notifications = String::from("from typing import Union\nclass Event[T]: ...\n");
+    for index in 0..NUM_CLASSES {
+        writeln!(
+            notifications,
+            "class Event{index}(Event[int]): ...\nclass C{index}:\n    async def fetch(self) -> Event{index}:\n        return Event{index}()"
+        )
+        .ok();
+    }
+    let handlers = (0..NUM_CLASSES).map(|index| format!("C{index}")).join(", ");
+    writeln!(
+        notifications,
+        "async def handle(item: Union[{handlers}]):\n    return await item.fetch()"
+    )
+    .ok();
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[await_coroutine_union_256]",
+        &notifications,
     );
 
     // Looking up one inherited method binds the same function to each subclass. Building
@@ -2263,44 +2336,66 @@ fn benchmark_large_union_narrowing(criterion: &mut Criterion) {
 /// The three OR patterns stay fixed as the subject union grows. Using `typing.Union` avoids
 /// the separate cost of inferring a long chain of `|` expressions.
 fn benchmark_class_or_pattern_captures(criterion: &mut Criterion) {
-    for num_classes in [45, 90] {
-        let mut code = "
-            from typing import Union"
-            .to_string();
+    const NUM_CLASSES: usize = 90;
+    let mut code = "
+        from typing import Union"
+        .to_string();
 
-        for i in 0..num_classes {
-            writeln!(
-                code,
-                "
-            class C{i}:
-                value: int"
-            )
-            .ok();
-        }
-
-        let members = (0..num_classes).map(|i| format!("C{i}")).join(", ");
+    for i in 0..NUM_CLASSES {
         writeln!(
             code,
             "
-            def get_value(subject: Union[{members}]) -> int | None:
-                match subject:
-                    case C0(value=v) | C1(value=v) | C2(value=v):
-                        return v
-                    case C3(value=v) | C4(value=v) | C5(value=v):
-                        return v
-                    case C6(value=v) | C7(value=v) | C8(value=v):
-                        return v
-                    case _:
-                        return None"
+        class C{i}:
+            value: int"
         )
         .ok();
-
-        benchmark_micro_case(
-            criterion,
-            &format!("ty_micro[class_or_pattern_captures_{num_classes}]"),
-            &code,
-        );
     }
+
+    let members = (0..NUM_CLASSES).map(|i| format!("C{i}")).join(", ");
+    writeln!(
+        code,
+        "
+        def get_value(subject: Union[{members}]) -> int | None:
+            match subject:
+                case C0(value=v) | C1(value=v) | C2(value=v):
+                    return v
+                case C3(value=v) | C4(value=v) | C5(value=v):
+                    return v
+                case C6(value=v) | C7(value=v) | C8(value=v):
+                    return v
+                case _:
+                    return None"
+    )
+    .ok();
+
+    benchmark_micro_case(
+        criterion,
+        &format!("ty_micro[class_or_pattern_captures_{NUM_CLASSES}]"),
+        &code,
+    );
+}
+
+/// Each case can fail because the pattern fails or because the guard fails.
+/// The resulting intersections share many of the same classes and exclusions.
+/// Returning `x` forces ty to build their union after the final case.
+fn benchmark_guarded_class_match(criterion: &mut Criterion) {
+    const NUM_CASES: usize = 9;
+
+    let mut code = String::from("class Ready: pass\n");
+    for i in 0..NUM_CASES {
+        writeln!(code, "class C{i}: pass").unwrap();
+    }
+    code.push_str("def dispatch(x: object):\n    match x:\n");
+    for i in 0..NUM_CASES {
+        writeln!(
+            code,
+            "        case C{i}() if isinstance(x, Ready): return {i}"
+        )
+        .unwrap();
+    }
+    code.push_str("    return x\n");
+
+    benchmark_micro_case(criterion, "ty_micro[guarded_class_match]", &code);
 }
 
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/5187>.
@@ -2308,13 +2403,13 @@ fn benchmark_class_or_pattern_captures(criterion: &mut Criterion) {
 /// Each class can have a subclass that implements `Mapping`. Computing what reaches the
 /// second case used to negate a union of intersections, one per class, at exponential cost.
 fn benchmark_mapping_class_pattern_fallthrough(criterion: &mut Criterion) {
-    for num_classes in [8, 12] {
-        let classes = (0..num_classes)
-            .map(|i| format!("class C{i}: ..."))
-            .join("\n");
-        let members = (0..num_classes).map(|i| format!("C{i}")).join(", ");
-        let code = format!(
-            "from collections.abc import Mapping
+    const NUM_CLASSES: usize = 12;
+    let classes = (0..NUM_CLASSES)
+        .map(|i| format!("class C{i}: ..."))
+        .join("\n");
+    let members = (0..NUM_CLASSES).map(|i| format!("C{i}")).join(", ");
+    let code = format!(
+        "from collections.abc import Mapping
 from typing import Union
 
 {classes}
@@ -2326,14 +2421,13 @@ def f(subject: Union[{members}]) -> None:
         case C0():
             pass
 "
-        );
+    );
 
-        benchmark_micro_case(
-            criterion,
-            &format!("ty_micro[mapping_class_pattern_fallthrough_{num_classes}]"),
-            &code,
-        );
-    }
+    benchmark_micro_case(
+        criterion,
+        &format!("ty_micro[mapping_class_pattern_fallthrough_{NUM_CLASSES}]"),
+        &code,
+    );
 }
 
 /// Each successful `isinstance` check adds another class to the intersection.
@@ -3036,33 +3130,83 @@ fn benchmark_literal_or_pattern_reachability(criterion: &mut Criterion) {
     );
 }
 
+/// Repeatedly match against the same literal union. The first alternative
+/// excludes `False` from `bool`, and the second removes a string.
+fn benchmark_repeated_literal_narrowing(criterion: &mut Criterion) {
+    let members = (0..256).map(|i| format!("'key{i}'")).join(", ");
+    let mut code = format!("from typing import Literal\n\nKey = Literal[{members}]\n");
+    for i in 0..128 {
+        writeln!(
+            code,
+            "
+def lookup_{i}(key: bool | Key):
+    match key:
+        case 0 | 'key0':
+            return False
+        case other:
+            return other"
+        )
+        .unwrap();
+    }
+    benchmark_micro_case(criterion, "ty_micro[narrow_mixed_literal_union]", &code);
+}
+
+/// Every literal alternative misses the fixed tags but can match the final
+/// `tuple[str, None]`. Each extra row and alternative adds more intersections
+/// that leave the tag unchanged.
+fn benchmark_tuple_literal_pattern_fallthrough(criterion: &mut Criterion) {
+    const SIZE: usize = 64;
+    let rows = (0..SIZE)
+        .map(|i| format!("tuple[Literal[Common, 'tag{i}'], Literal[{i}]]"))
+        .join(", ");
+    let alternatives = (0..SIZE).map(|i| format!("'other{i}'")).join(" | ");
+    let code = format!(
+        "from typing import Literal, Union
+
+Common = Literal['a', 'b', 'c', 'd', 'e', 'f', 'g']
+Row = Union[{rows}, tuple[str, None]]
+
+def lookup(row: Row):
+    match row:
+        case [{alternatives}, _]:
+            return None
+        case rest:
+            return rest
+"
+    );
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[tuple_literal_pattern_fallthrough_64]",
+        &code,
+    );
+}
+
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/4893>.
 ///
 /// Checking for an implicit return requires proving that the two OR patterns cover every member.
 fn benchmark_enum_or_pattern_exhaustiveness(criterion: &mut Criterion) {
-    for num_members in [100, 200, 400] {
-        let mut code = "from enum import StrEnum\n\nclass Status(StrEnum):\n".to_string();
-        for index in 0..num_members {
-            writeln!(code, "    M{index} = \"m{index}\"").ok();
-        }
-
-        code.push_str("\n    @property\n    def is_active(self) -> bool:\n        match self:\n");
-        let split = num_members * 3 / 10;
-        for (group, result) in [(0..split, "True"), (split..num_members, "False")] {
-            let alternatives = group.map(|index| format!("Status.M{index}")).join(" | ");
-            writeln!(
-                code,
-                "            case {alternatives}:\n                return {result}"
-            )
-            .ok();
-        }
-
-        benchmark_micro_case(
-            criterion,
-            &format!("ty_micro[enum_or_pattern_exhaustiveness_{num_members}]"),
-            &code,
-        );
+    const NUM_MEMBERS: usize = 400;
+    let mut code = "from enum import StrEnum\n\nclass Status(StrEnum):\n".to_string();
+    for index in 0..NUM_MEMBERS {
+        writeln!(code, "    M{index} = \"m{index}\"").ok();
     }
+
+    code.push_str("\n    @property\n    def is_active(self) -> bool:\n        match self:\n");
+    let split = NUM_MEMBERS * 3 / 10;
+    for (group, result) in [(0..split, "True"), (split..NUM_MEMBERS, "False")] {
+        let alternatives = group.map(|index| format!("Status.M{index}")).join(" | ");
+        writeln!(
+            code,
+            "            case {alternatives}:\n                return {result}"
+        )
+        .ok();
+    }
+
+    benchmark_micro_case(
+        criterion,
+        &format!("ty_micro[enum_or_pattern_exhaustiveness_{NUM_MEMBERS}]"),
+        &code,
+    );
 }
 
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/4676>.
@@ -3662,6 +3806,7 @@ criterion_group!(
     benchmark_gradual_vararg_call,
     benchmark_large_enum_membership,
     benchmark_many_enum_members,
+    benchmark_str_enum_member_guards,
     benchmark_narrowed_str_enum_comparison,
     benchmark_optional_str_enum_comparison,
     benchmark_str_enum_exclusions,
@@ -3685,6 +3830,7 @@ criterion_group!(
     benchmark_materialized_recursive_protocol_subtyping,
     benchmark_recursive_protocol_materialization_scaling,
     benchmark_nested_generic_materialization,
+    benchmark_shared_alias_bounds,
     benchmark_recursive_callable_materialization,
     benchmark_recursive_protocol_growing_specialization,
     benchmark_recursive_protocol_specialized_receiver,
@@ -3703,6 +3849,7 @@ criterion_group!(
     benchmark_literal_union_aliases,
     benchmark_large_union_narrowing,
     benchmark_class_or_pattern_captures,
+    benchmark_guarded_class_match,
     benchmark_mapping_class_pattern_fallthrough,
     benchmark_positive_intersection_narrowing,
     benchmark_large_isinstance_narrowing,
@@ -3724,6 +3871,8 @@ criterion_group!(
     benchmark_gradual_intersection_union_equality,
     benchmark_gradual_intersection_negation,
     benchmark_literal_or_pattern_reachability,
+    benchmark_repeated_literal_narrowing,
+    benchmark_tuple_literal_pattern_fallthrough,
     benchmark_enum_or_pattern_exhaustiveness,
     benchmark_tuple_class_pattern_captures,
     benchmark_nested_class_pattern_capture,

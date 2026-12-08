@@ -142,6 +142,8 @@ fn duplicate_handler_exceptions<'a>(
                 seen.entry(name).or_insert(type_);
                 unique_elts.push(type_);
             }
+        } else {
+            unique_elts.push(type_);
         }
     }
 

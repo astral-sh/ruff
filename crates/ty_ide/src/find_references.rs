@@ -2712,6 +2712,39 @@ class C:
     }
 
     #[test]
+    fn references_find_pytest_fixture_above_import_root() {
+        let test = pytest_cursor_test_builder()
+            .import_roots(&["src"])
+            .source(
+                "conftest.py",
+                "
+                import pytest
+
+                @pytest.fixture
+                def resource(): ...
+                ",
+            )
+            .source(
+                "tests/test_example.py",
+                "def test_use(resource<CURSOR>): ...",
+            )
+            .build();
+
+        assert_snapshot!(test.references(), @"
+        info[references]: Found 2 references
+         --> src/conftest.py:5:5
+          |
+        5 | def resource(): ...
+          |     --------
+          |
+         ::: src/tests/test_example.py:1:14
+          |
+        1 | def test_use(resource): ...
+          |              --------
+        ");
+    }
+
+    #[test]
     fn references_pytest_fixture_respect_conftest_shadowing() {
         let mut builder = pytest_cursor_test_builder();
         let test = builder
