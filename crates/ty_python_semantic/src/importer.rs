@@ -6,8 +6,7 @@ Both of them use the lower-level `ruff_python_importer::Insertion` primitive.
 The main differences here are:
 
 1. This works with ty's semantic model instead of ruff's.
-2. This owns the task of visiting AST to extract imports for
-   diagnostic fixes, completions, and inlay hints.
+2. This finds top-level imports for diagnostic fixes, completions, and inlay hints.
 3. It doesn't have as many facilities as `ruff_linter`'s importer.
 */
 
@@ -17,13 +16,12 @@ use ruff_db::PythonFile;
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 
 use crate::types::Type;
-use crate::{Db, SemanticModel};
+use crate::types::list_members::MemberNames;
+use crate::{Db, SemanticModel, stylist};
 use ruff_db::source::{SourceText, source_text};
 use ruff_diagnostics::Edit;
 use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
-use ruff_python_ast::token::Tokens;
-use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal, walk_stmt};
 use ruff_python_codegen::Stylist;
 use ruff_python_importer::Insertion;
 use ruff_text_size::{Ranged, TextRange, TextSize};
@@ -41,8 +39,6 @@ pub struct Importer<'a> {
     file: ProgramFile<'a>,
     /// The parsed module ref.
     parsed: &'a ParsedModuleRef,
-    /// The tokens representing the Python AST.
-    tokens: &'a Tokens,
     /// The source code for `file`.
     source: SourceText,
     /// The cached source style for formatting inserted code.
@@ -66,7 +62,6 @@ impl<'a> Importer<'a> {
             db,
             file,
             parsed,
-            tokens: parsed.tokens(),
             source: source_text(db, file.file(db)),
             stylist: stylist(db, file.python_file(db)),
             imports,
@@ -99,7 +94,25 @@ impl<'a> Importer<'a> {
         node: ast::AnyNodeRef<'_>,
         at: TextSize,
     ) -> MembersInScope<'a> {
-        MembersInScope::new(self.db, self.file, self.parsed, node, at)
+        MembersInScope::new(self.db, self.file, self.parsed, node, at, MemberNames::All)
+    }
+
+    /// Resolve only the names that can conflict with an import of `member` from `module`.
+    /// Unlike completions, an inlay hint already knows which names it needs.
+    pub fn members_for_import(
+        &self,
+        node: ast::AnyNodeRef<'_>,
+        module: &str,
+        member: &str,
+    ) -> MembersInScope<'a> {
+        MembersInScope::new(
+            self.db,
+            self.file,
+            self.parsed,
+            node,
+            node.start(),
+            MemberNames::Only(&[module, member]),
+        )
     }
 
     /// Builds a best-effort import action for this module, usually for an IDE completion.
@@ -133,10 +146,7 @@ impl<'a> Importer<'a> {
     /// might be an alias, or the corresponding module might already be
     /// imported in a qualified way.
     pub fn import(&self, request: ImportRequest<'_>, members: &MembersInScope) -> ImportAction {
-        let importing_file = ImportingFile::File(
-            self.file.file(self.db),
-            self.file.resolver_environment(self.db),
-        );
+        let importing_file = self.file.as_importing_file(self.db);
         let request = request.avoid_conflicts(self.db, importing_file, members);
         let mut symbol_text: Box<str> = request.member.unwrap_or(request.module).into();
         let Some(response) = self.find(importing_file, &request, members.at) else {
@@ -194,7 +204,7 @@ impl<'a> Importer<'a> {
             }
             ImportResponseKind::Partial => {
                 let import = if let Some(insertion) =
-                    Insertion::existing_import(response.import.stmt, self.tokens)
+                    Insertion::existing_import(response.import.stmt, self.parsed.tokens(self.db))
                 {
                     insertion.into_edit(member)
                 } else {
@@ -329,10 +339,7 @@ impl<'a> Importer<'a> {
         at: TextSize,
     ) -> Option<ImportAction> {
         let index = semantic_index(self.db, self.file);
-        let importing_file = ImportingFile::File(
-            self.file.file(self.db),
-            self.file.resolver_environment(self.db),
-        );
+        let importing_file = self.file.as_importing_file(self.db);
         for request in [
             request,
             ImportRequest {
@@ -364,7 +371,7 @@ impl<'a> Importer<'a> {
                 // Ignore the implicit initial unbound state, but retain deletions so a deleted
                 // import cannot be reused.
                 let mut bindings = index
-                    .use_def_map(scope)
+                    .use_def_map(self.db, scope)
                     .end_of_scope_symbol_bindings(symbol_id)
                     .map(|binding| binding.binding)
                     .filter(|binding| !matches!(binding, DefinitionState::Undefined));
@@ -485,7 +492,8 @@ impl<'a> Importer<'a> {
                     .stmt
                     .as_import_from_stmt()
                     .is_some_and(|import_from| {
-                        !import_from.is_lazy && import_from.module.as_deref() == Some("__future__")
+                        !import_from.is_lazy
+                            && import_from.is_future_import(self.file.python_version(self.db))
                     })
             })
             .last()
@@ -504,18 +512,16 @@ impl<'a> Importer<'a> {
     }
 }
 
-/// Detects source style once per file revision, shared by diagnostics and IDE features.
-#[salsa::tracked(returns(ref), no_eq)]
-fn stylist(db: &dyn Db, file: PythonFile<'_>) -> Stylist<'static> {
-    let parsed = parsed_module(db, file).load(db);
-    let source = source_text(db, file.file(db));
-    Stylist::from_tokens(parsed.tokens(), &source).into_owned()
-}
-
 #[salsa::tracked(returns(ref), no_eq, heap_size=ruff_memory_usage::heap_size)]
 fn top_level_imports(db: &dyn Db, file: PythonFile<'_>) -> Box<[AstNodeRef<ast::Stmt>]> {
     let parsed = parsed_module(db, file).load(db);
-    TopLevelImports::find(&parsed)
+    // Imports inside an `if` or `try` suite may never execute.
+    parsed
+        .suite()
+        .iter()
+        .filter(|stmt| matches!(stmt, ast::Stmt::Import(_) | ast::Stmt::ImportFrom(_)))
+        .map(|stmt| AstNodeRef::new(&parsed, stmt))
+        .collect()
 }
 
 /// A map of symbols in scope at a particular location in a module.
@@ -552,10 +558,11 @@ impl<'ast> MembersInScope<'ast> {
         parsed: &'ast ParsedModuleRef,
         node: ast::AnyNodeRef<'_>,
         at: TextSize,
+        names: MemberNames<'_>,
     ) -> MembersInScope<'ast> {
         let model = SemanticModel::new(db, file);
         let map = model
-            .members_in_scope_at(node)
+            .members_in_scope_at(node, names)
             .into_iter()
             .map(|(name, memberdef)| {
                 let def = memberdef.first_reachable_definition;
@@ -1014,72 +1021,4 @@ enum ImportStyle {
     /// Import the symbol using the `from` statement (e.g. `from foo
     /// import bar; bar`).
     ImportFrom,
-}
-
-/// An AST visitor for extracting top-level imports.
-struct TopLevelImports<'ast> {
-    parsed: &'ast ParsedModuleRef,
-    level: u64,
-    imports: Vec<AstNodeRef<ast::Stmt>>,
-}
-
-impl<'ast> TopLevelImports<'ast> {
-    /// Find all top-level imports from the given AST of a Python module.
-    fn find(parsed: &'ast ParsedModuleRef) -> Box<[AstNodeRef<ast::Stmt>]> {
-        let mut visitor = TopLevelImports {
-            parsed,
-            level: 0,
-            imports: Vec::new(),
-        };
-        visitor.visit_body(parsed.suite());
-        visitor.imports.into_boxed_slice()
-    }
-}
-
-impl<'ast> SourceOrderVisitor<'ast> for TopLevelImports<'ast> {
-    fn visit_stmt(&mut self, stmt: &'ast ast::Stmt) {
-        match *stmt {
-            ast::Stmt::Import(_) | ast::Stmt::ImportFrom(_) => {
-                if self.level == 0 {
-                    self.imports.push(AstNodeRef::new(self.parsed, stmt));
-                }
-            }
-            _ => {
-                // OK because it's not practical for the source code
-                // depth of a Python to exceed a u64.
-                //
-                // Also, it is perhaps a bit too eager to increment
-                // this for every non-import statement, particularly
-                // compared to the more refined scope tracking in the
-                // semantic index builder. However, I don't think
-                // we need anything more refined here. We only care
-                // about top-level imports. So as soon as we get into
-                // something nested, we can bail out.
-                //
-                // Although, this does mean, e.g.,
-                //
-                //     if predicate:
-                //         import whatever
-                //
-                // at the module scope is not caught here. If we
-                // need those imports, I think we'll just want some
-                // more case analysis with more careful `level`
-                // incrementing.
-                self.level = self.level.checked_add(1).unwrap();
-                walk_stmt(self, stmt);
-                // Always OK because we can only be here after
-                // a successful +1 from above.
-                self.level = self.level.checked_sub(1).unwrap();
-            }
-        }
-    }
-
-    #[inline]
-    fn enter_node(&mut self, node: ast::AnyNodeRef<'ast>) -> TraversalSignal {
-        if node.is_statement() {
-            TraversalSignal::Traverse
-        } else {
-            TraversalSignal::Skip
-        }
-    }
 }

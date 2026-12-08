@@ -23,7 +23,7 @@ class Base: ...
 
 
 def factory(base: type[Base]) -> type:
-    # `base` has type `type[Base]`, not `type[Base]` itself
+    # `base` can be `Base` or a subclass of `Base`
     return type("Dynamic", (base,), {})  # error: [unsupported-dynamic-base]
 ```
 

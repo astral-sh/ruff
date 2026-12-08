@@ -1,6 +1,6 @@
 ## What it does
 
-Detects missing required keys in `TypedDict` constructor calls.
+Detects missing required keys when constructing `TypedDict` instances.
 
 ## Why is this bad?
 
@@ -20,6 +20,9 @@ class Person(TypedDict):
 
 # missing required key 'age'
 alice: Person = {"name": "Alice"}  # error
+
+# missing required key 'name'
+graham = Person(age=42)  # error
 
 alice["age"]  # KeyError
 ```

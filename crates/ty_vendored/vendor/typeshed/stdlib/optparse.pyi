@@ -1,12 +1,5 @@
 """A powerful, extensible, and easy-to-use option parser.
 
-By Greg Ward <gward@python.net>
-
-Originally distributed as Optik.
-
-For support, use the optik-users@lists.sourceforge.net mailing list
-(http://lists.sourceforge.net/lists/listinfo/optik-users).
-
 Simple usage example:
 
    from optparse import OptionParser
@@ -52,7 +45,7 @@ SUPPRESS_HELP: Final = "SUPPRESSHELP"
 SUPPRESS_USAGE: Final = "SUPPRESSUSAGE"
 
 # Can return complex, float, or int depending on the option's type
-def check_builtin(option: Option, opt: str, value: str) -> complex: ...
+def check_builtin(option: Option, opt: str, value: str) -> complex | float | int: ...
 def check_choice(option: Option, opt: str, value: str) -> str: ...
 
 class OptParseError(Exception):

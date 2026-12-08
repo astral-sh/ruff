@@ -394,7 +394,8 @@ impl SymbolKind {
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
 pub(crate) fn symbols_for_file(db: &dyn Db, file: ProgramFile<'_>) -> FlatSymbols {
     let parsed = parsed_module(db, file.python_file(db));
-    let module = parsed.load(db);
+    // Workspace symbol searches scan every project file, so release closed files' ASTs as we go.
+    let module = parsed.load_then_clear_on_drop(db);
 
     let mut visitor = SymbolVisitor::tree(db, file);
     visitor.visit_body(&module.syntax().body);
@@ -408,25 +409,17 @@ pub(crate) fn symbols_for_file(db: &dyn Db, file: ProgramFile<'_>) -> FlatSymbol
 /// returned doesn't include children.
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|_, _, _| FlatSymbols::default(),
+    cycle_initial=|_, _, _, _| FlatSymbols::default(),
     heap_size=ruff_memory_usage::heap_size,
 )]
 pub(crate) fn symbols_for_file_global_only(db: &dyn Db, file: ProgramFile<'_>) -> FlatSymbols {
-    let source_file = file.file(db);
     let parsed = parsed_module(db, file.python_file(db));
-    let module = parsed.load(db);
+    // Auto-imports scan every module, so release closed files' ASTs as we go.
+    let module = parsed.load_then_clear_on_drop(db);
 
     let mut visitor = SymbolVisitor::globals(db, file);
     visitor.visit_body(&module.syntax().body);
 
-    if source_file
-        .path(db)
-        .as_system_path()
-        .is_none_or(|path| !db.project().is_file_included(db, path).is_included())
-    {
-        // Eagerly clear ASTs of third party files.
-        parsed.clear();
-    }
     visitor.into_flat_symbols()
 }
 
@@ -600,8 +593,7 @@ impl<'db> Imports<'db> {
         name: &ModuleName,
     ) -> Option<&'db FlatSymbols> {
         let module_kind = self.module_names.get(name.as_str())?;
-        let importing_file =
-            ImportingFile::File(program_file.file(db), program_file.resolver_environment(db));
+        let importing_file = program_file.as_importing_file(db);
         let module_name = match module_kind {
             ImportModuleKind::Definitive(name) | ImportModuleKind::Possible(name) => {
                 name.to_module_name(db, importing_file)?
@@ -935,10 +927,7 @@ impl<'db> SymbolVisitor<'db> {
             AstImport::Import(_) => ImportedFrom::import(alias, import_kind),
             AstImport::ImportFrom(ast) => ImportedFrom::import_from(
                 self.db,
-                ImportingFile::File(
-                    self.file.file(self.db),
-                    self.file.resolver_environment(self.db),
-                ),
+                self.file.as_importing_file(self.db),
                 ast,
                 import_kind,
             ),
@@ -1106,10 +1095,7 @@ impl<'db> SymbolVisitor<'db> {
             .iter()
             .find(|alias| &alias.name == "*")
             .map(Ranged::range);
-        let importing_file = ImportingFile::File(
-            self.file.file(self.db),
-            self.file.resolver_environment(self.db),
-        );
+        let importing_file = self.file.as_importing_file(self.db);
         self.symbols
             .extend(symbols.symbols.iter().filter_map(|symbol| {
                 // If there's no `__all__`, then names with an underscore
@@ -1170,10 +1156,7 @@ impl<'db> SymbolVisitor<'db> {
         &self,
         import_from: &ast::StmtImportFrom,
     ) -> Option<&'db FlatSymbols> {
-        let importing_file = ImportingFile::File(
-            self.file.file(self.db),
-            self.file.resolver_environment(self.db),
-        );
+        let importing_file = self.file.as_importing_file(self.db);
         let module_name =
             ModuleName::from_import_statement(self.db, importing_file, import_from).ok()?;
         let module = resolve_module(self.db, importing_file, &module_name)?;

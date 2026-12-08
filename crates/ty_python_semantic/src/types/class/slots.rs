@@ -1,6 +1,6 @@
 use itertools::Itertools;
 use ruff_db::parsed::parsed_module;
-use ruff_python_ast::{self as ast, PythonVersion, name::Name};
+use ruff_python_ast::{self as ast, name::Name};
 use ty_python_core::{place_table, use_def_map};
 
 use crate::place::{DefinedPlace, Definedness, Place, place_from_bindings};
@@ -177,12 +177,20 @@ impl InstanceDictionary {
             | KnownClass::TyExtensionsIterable
             | KnownClass::TyExtensionsIterator
             | KnownClass::UnittestTestCase
+            | KnownClass::DjangoModel
+            | KnownClass::DjangoField
+            | KnownClass::DjangoDateField
+            | KnownClass::DjangoForeignKey
+            | KnownClass::DjangoModelForm
+            | KnownClass::FactoryMetaClass
             | KnownClass::PydanticBaseModel
             | KnownClass::PydanticBaseSettings
             | KnownClass::PydanticConfigDict
+            | KnownClass::PydanticSettingsConfigDict
             | KnownClass::PydanticRootModel
             | KnownClass::PydanticStrict
-            | KnownClass::PytestParametrizeMarkDecorator => None,
+            | KnownClass::PytestParametrizeMarkDecorator
+            | KnownClass::SqlModelSqlModel => None,
         }
     }
 
@@ -220,7 +228,7 @@ impl<'db> StaticClassLiteral<'db> {
     }
 
     /// Returns whether a binding for this name reaches the end of the class body.
-    fn has_own_class_binding(self, db: &'db dyn Db, name: &str) -> bool {
+    pub(in crate::types) fn has_own_class_binding(self, db: &'db dyn Db, name: &str) -> bool {
         let scope = self.body_scope(db);
         place_table(db, scope)
             .symbol_id(name)
@@ -257,11 +265,11 @@ impl<'db> StaticClassLiteral<'db> {
     }
 
     /// Returns whether this class synthesizes slots through a dataclass or named tuple.
+    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| false)]
     pub(super) fn has_generated_slots(self, db: &'db dyn Db) -> bool {
-        self.dataclass_params(db).is_some_and(|parameters| {
-            parameters.flags(db).contains(DataclassFlags::SLOTS)
-                && ProgramEnvironment::from_scope(self.body_scope(db)).python_version(db)
-                    >= PythonVersion::PY310
+        CodeGeneratorKind::from_class(db, self.into()).is_some_and(|field_policy| {
+            matches!(field_policy, CodeGeneratorKind::DataclassLike(_))
+                && self.has_dataclass_param(db, field_policy, DataclassFlags::SLOTS)
         }) || self.has_named_tuple_slots(db)
     }
 
@@ -279,7 +287,7 @@ impl<'db> StaticClassLiteral<'db> {
     /// dictionary literals are resolved from the indexed reaching assignment.
     #[salsa::tracked(
         returns(ref),
-        cycle_initial=|_, _, _| SlotDefinition::DynamicOrNone,
+        cycle_initial=|_, _, _, _| SlotDefinition::DynamicOrNone,
         heap_size=ruff_memory_usage::heap_size,
     )]
     fn slot_definition(self, db: &'db dyn Db) -> SlotDefinition {
@@ -311,12 +319,16 @@ impl<'db> StaticClassLiteral<'db> {
             //         value: int
             //
             // Here, `Child.__slots__` contains only `value` and `__weakref__`.
-            let field_policy = CodeGeneratorKind::DataclassLike(None);
+            let Some(field_policy @ CodeGeneratorKind::DataclassLike(_)) =
+                CodeGeneratorKind::from_class(db, self.into())
+            else {
+                return SlotDefinition::DynamicOrNone;
+            };
             let inherited_slots: FxIndexSet<_> = self
                 .iter_mro(db, None)
                 .skip(1)
                 .filter_map(ClassBase::into_class)
-                .filter_map(|class| class.static_class_literal(db).map(|(class, _)| class))
+                .filter_map(|class| class.static_class_literal(db))
                 .filter_map(|class| class.slot_names(db))
                 .flatten()
                 .cloned()
@@ -438,7 +450,7 @@ impl<'db> StaticClassLiteral<'db> {
     /// Here, `Child` has both slots and can also store additional dictionary-backed attributes.
     #[salsa::tracked(
         returns(ref),
-        cycle_initial=|_, _, _| InstanceLayout::unknown(),
+        cycle_initial=|_, _, _, _| InstanceLayout::unknown(),
         heap_size=ruff_memory_usage::heap_size,
     )]
     fn instance_layout(self, db: &'db dyn Db) -> InstanceLayout {

@@ -180,10 +180,10 @@ from _socket import (
     ntohs as ntohs,
     setdefaulttimeout as setdefaulttimeout,
 )
-from _typeshed import ReadableBuffer, Unused, WriteableBuffer
+from _typeshed import FloatInt, ReadableBuffer, Unused, WriteableBuffer
 from collections.abc import Iterable
 from enum import IntEnum, IntFlag
-from io import BufferedReader, BufferedRWPair, BufferedWriter, IOBase, RawIOBase, TextIOWrapper
+from io import BufferedReader, BufferedRWPair, BufferedWriter, RawIOBase, TextIOWrapper
 from typing import Any, Final, Literal, Protocol, SupportsIndex, TypeAlias, overload, type_check_only
 from typing_extensions import Self
 
@@ -1008,6 +1008,11 @@ if sys.platform == "linux" and sys.version_info >= (3, 13):
 
     __all__ += ["NI_IDN", "SO_BINDTOIFINDEX"]
 
+if sys.platform == "linux" and sys.version_info >= (3, 15):
+    from _socket import SO_PASSRIGHTS as SO_PASSRIGHTS
+
+    __all__ += ["SO_PASSRIGHTS"]
+
 if sys.version_info >= (3, 12):
     from _socket import (
         IP_ADD_SOURCE_MEMBERSHIP as IP_ADD_SOURCE_MEMBERSHIP,
@@ -1082,9 +1087,10 @@ if sys.platform != "win32" and sys.platform != "darwin":
 if sys.platform != "win32" and sys.platform != "darwin" and sys.platform != "linux":
     __all__ += ["BTPROTO_HCI", "BTPROTO_L2CAP", "BTPROTO_SCO"]
 
-if sys.platform != "win32" and sys.platform != "darwin" and sys.platform != "linux":
+if sys.platform != "win32" and sys.platform != "darwin":
     from _socket import HCI_DATA_DIR as HCI_DATA_DIR, HCI_FILTER as HCI_FILTER, HCI_TIME_STAMP as HCI_TIME_STAMP
 
+if sys.platform != "win32" and sys.platform != "darwin" and sys.platform != "linux":
     __all__ += ["HCI_FILTER", "HCI_TIME_STAMP", "HCI_DATA_DIR"]
 
 if sys.version_info >= (3, 11) and sys.platform != "linux" and sys.platform != "win32" and sys.platform != "darwin":
@@ -1581,7 +1587,7 @@ class socket(_socket.socket):
         encoding: str | None = None,
         errors: str | None = None,
         newline: str | None = None,
-    ) -> IOBase: ...
+    ) -> SocketIO | BufferedRWPair | BufferedReader | BufferedWriter: ...
     @overload
     def makefile(
         self,
@@ -1721,7 +1727,7 @@ def getfqdn(name: str = "") -> str:
 if sys.version_info >= (3, 11):
     def create_connection(
         address: tuple[str | None, bytes | str | int | None],
-        timeout: float | None = ...,
+        timeout: FloatInt | None = ...,
         source_address: _Address | None = None,
         *,
         all_errors: bool = False,
@@ -1742,7 +1748,7 @@ if sys.version_info >= (3, 11):
 
 else:
     def create_connection(
-        address: tuple[str | None, int], timeout: float | None = ..., source_address: _Address | None = None
+        address: tuple[str | None, int], timeout: FloatInt | None = ..., source_address: _Address | None = None
     ) -> socket:
         """Connect to *address* and return the socket object.
 

@@ -1,9 +1,9 @@
 use crate::Db;
 use crate::ProgramEnvironment;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::hash::Hash;
 
-use rustc_hash::{FxBuildHasher, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use ty_python_core::definition::Definition;
 
@@ -22,14 +22,17 @@ use crate::types::{
     instance::{walk_nominal_instance_type, walk_protocol_instance_type},
     known_instance::walk_known_instance_type,
     method::{walk_bound_method_type, walk_method_wrapper_type},
-    newtype::{NewType, walk_newtype_instance_type},
+    newtype::{NewType, walk_newtype_base, walk_newtype_instance_type},
     protocol_class::walk_protocol_instance_interface,
     set_theoretic::{walk_intersection_type, walk_union},
+    signatures::Parameter,
     subclass_of::walk_subclass_of_type,
-    type_alias::walk_type_alias_type,
+    type_alias::{walk_type_alias_arguments, walk_type_alias_type},
     type_form::walk_typeform_type,
-    typed_dict::walk_typed_dict_type,
-    typevar::{TypeVarInstance, walk_bound_type_var_type, walk_type_var_type},
+    typed_dict::{walk_typed_dict_fields, walk_typed_dict_type},
+    typevar::{
+        TypeVarInstance, walk_bound_type_var_type, walk_type_var_attributes, walk_type_var_type,
+    },
     walk_property_instance_type, walk_typeguard_type, walk_typeis_type,
 };
 
@@ -49,6 +52,11 @@ pub(crate) trait TypeVisitor<'db> {
 
     fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>);
 
+    /// Most type operations inspect a parameter's annotation and can skip its default value.
+    fn visit_parameter(&self, db: &'db dyn Db, parameter: &Parameter<'db>) {
+        self.visit_type(db, parameter.annotated_type());
+    }
+
     fn visit_union_type(&self, db: &'db dyn Db, union: UnionType<'db>) {
         walk_union(db, union, self);
     }
@@ -65,6 +73,10 @@ pub(crate) trait TypeVisitor<'db> {
 
     fn visit_callable_type(&self, db: &'db dyn Db, callable: CallableType<'db>) {
         walk_callable_type(db, callable, self);
+    }
+
+    fn visit_signature(&self, db: &'db dyn Db, signature: &super::Signature<'db>) {
+        super::walk_signature(db, signature, self);
     }
 
     fn visit_property_instance_type(&self, db: &'db dyn Db, property: PropertyInstanceType<'db>) {
@@ -135,6 +147,16 @@ pub(crate) trait TypeVisitor<'db> {
         walk_known_instance_type(db, known_instance, self);
     }
 
+    /// Visit an alias used as a value, such as `Box[T]` in `values = [Box[T]]`.
+    /// Its specialization arguments are available without evaluating its lazy `__value__`.
+    fn visit_type_alias_object(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
+        if self.should_visit_lazy_type_attributes() {
+            self.visit_type_alias_type(db, alias);
+        } else {
+            self.notify_skipped_lazy_type_attributes();
+        }
+    }
+
     fn visit_type_alias_type(&self, db: &'db dyn Db, type_alias: TypeAliasType<'db>) {
         walk_type_alias_type(db, type_alias, self);
     }
@@ -160,7 +182,7 @@ pub(crate) trait TypeVisitor<'db> {
 }
 
 /// Enumeration of types that may contain other types, such as unions, intersections, and generics.
-#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, salsa::SalsaValue)]
 pub(super) enum NonAtomicType<'db> {
     Union(UnionType<'db>),
     Intersection(IntersectionType<'db>),
@@ -349,6 +371,16 @@ pub(crate) fn walk_type_with_recursion_guard<'db>(
     visitor: &impl TypeVisitor<'db>,
     recursion_guard: &TypeCollector<'db>,
 ) {
+    // An ordinary nominal instance visits only its class. Class literals have no children,
+    // and generic aliases have their own recursion guard. Exact tuples visit their elements
+    // directly, so they still need the guard on the instance.
+    if let Type::NominalInstance(instance) = ty
+        && !instance.is_exact_tuple()
+    {
+        visitor.visit_nominal_instance_type(db, instance);
+        return;
+    }
+
     match TypeKind::from(ty) {
         TypeKind::Atomic => {}
         TypeKind::NonAtomic(non_atomic_type) => {
@@ -446,10 +478,10 @@ impl DynamicContent {
 }
 
 #[derive(Clone, Copy)]
-enum DynamicContentMode {
+pub(super) enum DynamicContentMode {
     All,
     NonAny,
-    /// Require enough information to prove that materialization preserves type requirements.
+    /// Inspect type requirements affected by materialization.
     Materialization,
 }
 
@@ -460,19 +492,6 @@ pub(super) fn dynamic_content<'db>(
     ty: Type<'db>,
 ) -> DynamicContent {
     dynamic_content_impl(db, env, ty, DynamicContentMode::All)
-}
-
-/// Whether both materializations preserve the requirements described by `ty`.
-///
-/// Unlike ordinary static-content checks, this proof cannot ignore lazy function signatures or
-/// the wrapped callable of a partial. It does not compare metadata such as parameter-default types,
-/// which do not affect whether one callable satisfies another's requirements.
-pub(super) fn materialization_is_noop<'db>(
-    db: &'db dyn Db,
-    env: &ProgramEnvironment<'db>,
-    ty: Type<'db>,
-) -> bool {
-    dynamic_content_impl(db, env, ty, DynamicContentMode::Materialization).is_absent()
 }
 
 /// Determine whether `ty` contains a dynamic type other than `Any`.
@@ -499,7 +518,7 @@ pub(super) fn non_any_dynamic_content<'db>(
     dynamic_content_impl(db, env, ty, DynamicContentMode::NonAny)
 }
 
-fn dynamic_content_impl<'db>(
+pub(super) fn dynamic_content_impl<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
@@ -590,6 +609,12 @@ fn dynamic_content_impl<'db>(
             walk_specialization_types(db, alias.specialization(db), self);
         }
 
+        fn visit_typeis_type(&self, db: &'db dyn Db, type_is: TypeIsType<'db>) {
+            if type_is.materialization_kind(db).is_none() {
+                walk_typeis_type(db, type_is, self);
+            }
+        }
+
         fn visit_type_alias_type(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
             self.active_type_aliases.visit(
                 &alias.definition(db),
@@ -612,11 +637,12 @@ fn dynamic_content_impl<'db>(
             protocol: ProtocolInstanceType<'db>,
         ) {
             let protocol_ty = Type::ProtocolInstance(protocol);
-            let Some(class) = protocol.class_origin(db) else {
-                walk_protocol_instance_interface(db, protocol.interface(db), protocol_ty, self);
-                return;
-            };
-            let Some((origin, specialization)) = class.static_class_literal(db) else {
+            let Some((origin, specialization)) = protocol
+                .class_origin(db)
+                .and_then(|class| class.static_class_literal_and_specialization(db))
+            else {
+                // The synthesized interface is immutable. A changed member produces a different
+                // protocol type; lazy types inside its members are still inspected here.
                 walk_protocol_instance_interface(db, protocol.interface(db), protocol_ty, self);
                 return;
             };
@@ -642,11 +668,12 @@ fn dynamic_content_impl<'db>(
         }
 
         fn visit_typed_dict_type(&self, db: &'db dyn Db, typed_dict: TypedDictType<'db>) {
-            let Some(class) = typed_dict.defining_class() else {
-                walk_typed_dict_type(db, typed_dict, self);
-                return;
-            };
-            let Some((origin, _)) = class.static_class_literal(db) else {
+            let Some(origin) = typed_dict
+                .defining_class()
+                .and_then(|class| class.static_class_literal(db))
+            else {
+                // Synthesized schemas and inline functional TypedDict schemas are immutable
+                // snapshots; definition-backed schemas re-read their tracked field queries.
                 walk_typed_dict_type(db, typed_dict, self);
                 return;
             };
@@ -671,6 +698,179 @@ fn dynamic_content_impl<'db>(
     };
     visitor.visit_type(db, ty);
     visitor.content.get()
+}
+
+/// Whether a type may depend on any matching type variables, including in lazy attributes.
+///
+/// Recursive definitions can keep changing their specialization without introducing any of the
+/// variables we are looking for. After visiting a definition's body, inspect the arguments of a
+/// recursive reference instead of expanding the body again. This can overestimate dependencies
+/// carried in unused recursive arguments, but a recursion cutoff alone is not a dependency.
+pub(super) fn may_contain_typevar_matching<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    ty: Type<'db>,
+    matches: impl Fn(BoundTypeVarInstance<'db>) -> bool,
+) -> bool {
+    struct TypeVarOccurrenceVisitor<'a, 'db> {
+        env: &'a ProgramEnvironment<'db>,
+        matches: &'a dyn Fn(BoundTypeVarInstance<'db>) -> bool,
+        visited_types: TypeCollector<'db>,
+        active_types: ActiveRecursionDetector<TypeIdentity<'db>>,
+        active_protocols: ActiveRecursionDetector<Definition<'db>>,
+        found: Cell<bool>,
+    }
+
+    impl<'db> TypeVarOccurrenceVisitor<'_, 'db> {
+        fn visit_guarded(
+            &self,
+            db: &'db dyn Db,
+            ty: Type<'db>,
+            visit_arguments: impl FnOnce(),
+            visit: impl FnOnce(),
+        ) {
+            let identity = ty.to_type_identity(db);
+            self.active_types.visit(
+                &identity,
+                || {
+                    // An exact cycle adds no new dependencies. A coarsened identity can hide
+                    // a different specialization, whose arguments still need inspecting.
+                    if !matches!(identity, TypeIdentity::Other(_)) {
+                        visit_arguments();
+                    }
+                },
+                visit,
+            );
+        }
+    }
+
+    impl<'db> TypeVisitor<'db> for TypeVarOccurrenceVisitor<'_, 'db> {
+        fn should_visit_lazy_type_attributes(&self) -> bool {
+            false
+        }
+
+        fn program_environment(&self) -> &ProgramEnvironment<'db> {
+            self.env
+        }
+
+        fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
+            if self.found.get() {
+                return;
+            }
+
+            if ty.as_typevar().is_some_and(self.matches) {
+                self.found.set(true);
+                return;
+            }
+
+            walk_type_with_recursion_guard(db, ty, self, &self.visited_types);
+        }
+
+        fn visit_type_alias_object(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
+            walk_type_alias_arguments(db, alias, self);
+        }
+
+        fn visit_type_alias_type(&self, db: &'db dyn Db, alias: TypeAliasType<'db>) {
+            self.visit_guarded(
+                db,
+                Type::TypeAlias(alias),
+                || walk_type_alias_arguments(db, alias, self),
+                || self.visit_type(db, alias.value_type(db)),
+            );
+        }
+
+        fn visit_recursive_type(&self, db: &'db dyn Db, recursive: RecursiveType<'db>) {
+            self.visit_guarded(
+                db,
+                Type::Recursive(recursive),
+                || {
+                    if let Some(arguments) = recursive.arguments(db) {
+                        walk_specialization_types(db, arguments, self);
+                    }
+                },
+                || self.visit_type(db, recursive.unfold(db, self.env).into_type()),
+            );
+        }
+
+        fn visit_protocol_instance_type(
+            &self,
+            db: &'db dyn Db,
+            protocol: ProtocolInstanceType<'db>,
+        ) {
+            let ty = Type::ProtocolInstance(protocol);
+            let visit_members = || {
+                walk_protocol_instance_interface(db, protocol.interface(db), ty, self);
+            };
+
+            let Some(definition) = protocol
+                .class_origin(db)
+                .and_then(|class| class.definition(db))
+            else {
+                self.visit_guarded(db, ty, || {}, visit_members);
+                return;
+            };
+
+            self.active_protocols.visit(
+                &definition,
+                || {
+                    // The body has already exposed any captured variables. Only argument
+                    // substitution can introduce further dependencies on this recursive edge.
+                    if let Some(specialization) = protocol
+                        .class_origin(db)
+                        .and_then(|class| class.specialization(db))
+                    {
+                        walk_specialization_types(db, specialization, self);
+                    }
+                },
+                visit_members,
+            );
+        }
+
+        fn visit_typed_dict_type(&self, db: &'db dyn Db, typed_dict: TypedDictType<'db>) {
+            if let Some(class) = typed_dict.defining_class() {
+                self.visit_type(db, class.into());
+            }
+            self.visit_guarded(
+                db,
+                Type::TypedDict(typed_dict),
+                || {},
+                || {
+                    walk_typed_dict_fields(db, typed_dict, self);
+                },
+            );
+        }
+
+        fn visit_newtype_instance_type(&self, db: &'db dyn Db, newtype: NewType<'db>) {
+            self.visit_guarded(
+                db,
+                Type::NewTypeInstance(newtype),
+                || {},
+                || {
+                    walk_newtype_base(db, newtype, self);
+                },
+            );
+        }
+
+        fn visit_type_var_type(&self, db: &'db dyn Db, typevar: TypeVarInstance<'db>) {
+            self.visit_guarded(
+                db,
+                Type::KnownInstance(KnownInstanceType::TypeVar(typevar)),
+                || {},
+                || walk_type_var_attributes(db, typevar, self),
+            );
+        }
+    }
+
+    let visitor = TypeVarOccurrenceVisitor {
+        env,
+        matches: &matches,
+        visited_types: TypeCollector::default(),
+        active_types: ActiveRecursionDetector::default(),
+        active_protocols: ActiveRecursionDetector::default(),
+        found: Cell::new(false),
+    };
+    visitor.visit_type(db, ty);
+    visitor.found.get()
 }
 
 /// Whether inspecting `ty` can encounter recursive types with changing specializations.
@@ -741,7 +941,7 @@ pub(super) fn contains_growing_type<'db>(
             let protocol_ty = Type::ProtocolInstance(protocol);
             let Some((origin, specialization)) = protocol
                 .class_origin(db)
-                .and_then(|class| class.static_class_literal(db))
+                .and_then(|class| class.static_class_literal_and_specialization(db))
             else {
                 walk_protocol_instance_interface(db, protocol.interface(db), protocol_ty, self);
                 return;
@@ -907,6 +1107,9 @@ pub(super) fn any_over_type_including_alias_arguments<'db>(
 
 /// Searches through type aliases without forcing other lazily inferred type attributes.
 ///
+/// The search can skip an alias body it has already searched, so callers cannot rely on
+/// `query` running for every occurrence of a type.
+///
 /// Revisiting a recursive alias counts as a match because its specialization can grow on each
 /// visit. Distinct specializations of a nonrecursive alias remain separate, so nested uses such as
 /// `Identity[Identity[int]]` are still considered finite.
@@ -916,40 +1119,118 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
     ty: Type<'db>,
     query: impl Fn(Type<'db>) -> bool,
 ) -> bool {
-    fn search<'db>(
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        ty: Type<'db>,
-        query: &impl Fn(Type<'db>) -> bool,
-        active_aliases: &ActiveRecursionDetector<TypeIdentity<'db>>,
-    ) -> bool {
-        any_over_type(db, env, ty, false, |nested| {
-            query(nested)
-                || match nested {
-                    Type::TypeAlias(alias) => active_aliases.visit(
-                        &nested.to_type_identity(db),
-                        || true,
-                        || search(db, env, alias.value_type(db), query, active_aliases),
-                    ),
-                    Type::Recursive(recursive) => active_aliases.visit(
-                        &nested.to_type_identity(db),
-                        || true,
-                        || {
-                            search(
-                                db,
-                                env,
-                                recursive.unfold(db, env).into_type(),
-                                query,
-                                active_aliases,
-                            )
-                        },
-                    ),
-                    _ => false,
-                }
-        })
+    /// The order in which alias searches finish without a match. Zero precedes the first search.
+    #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+    struct CompletionId(u64);
+
+    impl CompletionId {
+        fn next(self) -> Self {
+            Self(self.0 + 1)
+        }
+
+        fn steps_back(self, count: usize) -> Self {
+            Self(self.0 - count as u64)
+        }
     }
 
-    search(db, env, ty, &query, &ActiveRecursionDetector::default())
+    #[derive(Default)]
+    struct AliasVisits<'db> {
+        active: ActiveRecursionDetector<TypeIdentity<'db>>,
+        completed: RefCell<FxHashMap<Type<'db>, CompletionId>>,
+        last_completion: Cell<CompletionId>,
+    }
+
+    impl<'db> AliasVisits<'db> {
+        fn already_searched(&self, ty: Type<'db>, scope_start: CompletionId) -> bool {
+            // A negative result found since entering the innermost growing definition
+            // has already ruled out cycles with every growing definition active here.
+            self.completed
+                .borrow()
+                .get(&ty)
+                .is_some_and(|&completed_at| completed_at > scope_start)
+        }
+
+        fn remember_no_match(&self, ty: Type<'db>) {
+            // A predicate can start another search while this cache is still live.
+            const MAX_CACHED_ALIASES: usize = 64;
+
+            let completion = self.last_completion.get().next();
+            self.last_completion.set(completion);
+
+            let mut completed = self.completed.borrow_mut();
+            completed.insert(ty, completion);
+
+            if completed.len() > MAX_CACHED_ALIASES {
+                // Keep recent results for the next sibling and make room for new entries.
+                let cutoff = completion.steps_back(MAX_CACHED_ALIASES / 2);
+                completed.retain(|_, completed_at| *completed_at > cutoff);
+            }
+        }
+    }
+
+    struct AliasSearch<'db, 'a, F> {
+        db: &'db dyn Db,
+        env: &'a ProgramEnvironment<'db>,
+        query: &'a F,
+        visits: OnceCell<Box<AliasVisits<'db>>>,
+    }
+
+    impl<'db, F: Fn(Type<'db>) -> bool> AliasSearch<'db, '_, F> {
+        fn expand(
+            &self,
+            ty: Type<'db>,
+            scope_start: CompletionId,
+            value: impl FnOnce() -> Type<'db>,
+        ) -> bool {
+            let identity = ty.to_type_identity(self.db);
+            let visits = self.visits.get_or_init(Box::default);
+            visits.active.visit(
+                &identity,
+                || true,
+                || {
+                    if !visits.already_searched(ty, scope_start) {
+                        // Inside a growing definition, reaching another specialization of it counts
+                        // as a cycle. Only reuse results found after entering its body.
+                        let scope_start = if matches!(identity, TypeIdentity::Other(_)) {
+                            scope_start
+                        } else {
+                            visits.last_completion.get()
+                        };
+                        if self.search(value(), scope_start) {
+                            return true;
+                        }
+                    }
+
+                    // Refresh cache hits too, since later siblings may share this child.
+                    visits.remember_no_match(ty);
+                    false
+                },
+            )
+        }
+
+        fn search(&self, ty: Type<'db>, scope_start: CompletionId) -> bool {
+            any_over_type(self.db, self.env, ty, false, |nested| {
+                (self.query)(nested)
+                    || match nested {
+                        Type::TypeAlias(alias) => {
+                            self.expand(nested, scope_start, || alias.value_type(self.db))
+                        }
+                        Type::Recursive(recursive) => self.expand(nested, scope_start, || {
+                            recursive.unfold(self.db, self.env).into_type()
+                        }),
+                        _ => false,
+                    }
+            })
+        }
+    }
+
+    AliasSearch {
+        db,
+        env,
+        query: &query,
+        visits: OnceCell::new(),
+    }
+    .search(ty, CompletionId::default())
 }
 
 /// Recurse into a type and calls the passed-in closure on every nested type
@@ -993,7 +1274,39 @@ mod tests {
     use crate::place::global_symbol;
     use crate::types::{DynamicType, Parameter, Parameters, SpecialFormType, Type};
 
-    use super::{CollectedTypes, dynamic_content, materialization_is_noop};
+    use super::{
+        CollectedTypes, DynamicContentMode, any_over_type_expanding_aliases, dynamic_content,
+        dynamic_content_impl,
+    };
+
+    #[test]
+    fn alias_search_detects_cycles_through_previously_visited_aliases() -> anyhow::Result<()> {
+        let mut db = setup_db();
+        db.write_dedented(
+            "/src/a.py",
+            r#"
+            type Id[T] = T
+            type Branch[T, U] = U | tuple[Id[Branch[list[T], object]]]
+
+            indirect: tuple[Id[Branch[list[int], object]], Branch[int, int]]
+            reversed_order: tuple[Branch[int, int], Id[Branch[list[int], object]]]
+            "#,
+        )?;
+        let env = db.program_environment();
+        let file = system_path_to_file(&db, "/src/a.py")?;
+        let module = ProgramFile::new(&db, file, env.program(&db));
+
+        // The standalone Id expands to object. Inside Branch[int, int], we need to
+        // expand the same Id again to see that Branch is already active.
+        for name in ["indirect", "reversed_order"] {
+            let ty = global_symbol(&db, module, name).place.expect_type();
+            assert!(
+                any_over_type_expanding_aliases(&db, &env, ty, |_| false),
+                "{name}"
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn fully_static_paramspec_value_has_no_dynamic_content() {
@@ -1025,14 +1338,20 @@ mod tests {
                 @property
                 def callback(self) -> TypeOf[gradual_callback]: ...
 
+            class VariadicSetter(Protocol):
+                @property
+                def value(self) -> int: ...
+                @value.setter
+                def value(self, *values: Any) -> None: ...
+
             class Recursive[T](Protocol):
                 @property
                 def value(self) -> T: ...
                 @property
                 def child(self) -> Recursive[T]: ...
 
-            plain: Recursive[int]
             callbacks: Recursive[Callbacks]
+            variadic_setter: VariadicSetter
             partial_callback = partial(gradual_callback, 0)
             partial_call = partial_callback.__call__
             "#,
@@ -1040,14 +1359,18 @@ mod tests {
         let env = db.program_environment();
         let file = system_path_to_file(&db, "/src/a.py")?;
         let module = ProgramFile::new(&db, file, env.program(&db));
-        for (name, expected) in [
-            ("plain", true),
-            ("callbacks", false),
-            ("partial_callback", false),
-            ("partial_call", false),
+        for name in [
+            "callbacks",
+            "variadic_setter",
+            "partial_callback",
+            "partial_call",
         ] {
             let ty = global_symbol(&db, module, name).place.expect_type();
-            assert_eq!(materialization_is_noop(&db, &env, ty), expected, "{name}");
+            assert!(
+                !dynamic_content_impl(&db, &env, ty, DynamicContentMode::Materialization)
+                    .is_absent(),
+                "{name}"
+            );
         }
         Ok(())
     }
@@ -1063,7 +1386,10 @@ mod tests {
             divergent.top_materialization(&db, &env),
             divergent.bottom_materialization(&db, &env),
         ] {
-            assert!(!materialization_is_noop(&db, &env, ty));
+            assert!(
+                !dynamic_content_impl(&db, &env, ty, DynamicContentMode::Materialization)
+                    .is_absent()
+            );
         }
     }
 

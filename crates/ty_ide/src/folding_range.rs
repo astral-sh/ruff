@@ -8,7 +8,7 @@ use ruff_python_ast::visitor::source_order::{
 use ruff_python_ast::{
     AnyNodeRef, ExprAttribute, ExprCall, ExprGenerator, ExprRef, ExprSubscript, Stmt,
 };
-use ruff_python_trivia::{CommentLinePosition, is_python_whitespace};
+use ruff_python_trivia::{CommentLinePosition, PythonWhitespace, is_python_whitespace};
 use ruff_source_file::{LineRanges, UniversalNewlines};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
@@ -67,7 +67,7 @@ pub fn folding_ranges(
         source: source.as_str(),
         ranges: vec![],
         active_block_fold_start_lines: vec![],
-        tokens: parsed.tokens(),
+        tokens: parsed.tokens(db),
         range_filter,
     };
     walk_node(&mut visitor, AnyNodeRef::from(parsed.syntax()));
@@ -77,8 +77,8 @@ pub fn folding_ranges(
     );
 
     // Add remaining ranges not covered by the AST visitor.
-    let own_line_comment_ranges: Vec<_> = parsed
-        .tokens()
+    let own_line_comment_ranges: Vec<_> = visitor
+        .tokens
         .iter()
         .filter_map(|token| {
             if token.kind() == TokenKind::Comment
@@ -124,13 +124,14 @@ impl<'a> FoldingRangeVisitor<'a> {
             .is_none_or(|range_filter| range_filter.contains_range(range))
     }
 
+    fn is_foldable(&self, range: TextRange) -> bool {
+        self.contains_range_filter(range) && self.is_multiline(range)
+    }
+
     /// Add the given folding range if it spans multiple lines.
     fn add_range(&mut self, folding_range: impl Into<FoldingRange>) -> bool {
         let folding_range = folding_range.into();
-        if !self.contains_range_filter(folding_range.range) {
-            return false;
-        }
-        if !self.is_multiline(folding_range.range) {
+        if !self.is_foldable(folding_range.range) {
             return false;
         }
         self.ranges.push(folding_range);
@@ -150,6 +151,13 @@ impl<'a> FoldingRangeVisitor<'a> {
 
     /// Adds a folding range for an expression.
     fn add_expression_range(&mut self, range: TextRange) -> bool {
+        // Skip single-line expressions before calling `line_start`, which scans backward to the
+        // start of the line. With many short string literals on one line, those repeated scans
+        // can take quadratic time.
+        if !self.is_foldable(range) {
+            return false;
+        }
+
         // Block folds preserve statement headers, so they take precedence over expression folds
         // when both would render a folding trigger on the same line.
         let line_start = self.source.line_start(range.start());
@@ -161,7 +169,8 @@ impl<'a> FoldingRangeVisitor<'a> {
             return false;
         }
 
-        self.add_range(range)
+        self.ranges.push(FoldingRange::from(range));
+        true
     }
 
     /// Add a folding range for an expression that excludes enclosing delimiters like parentheses
@@ -251,7 +260,7 @@ impl<'a> FoldingRangeVisitor<'a> {
     }
 
     fn is_multiline(&self, range: TextRange) -> bool {
-        self.source[range].contains('\n') || self.source[range].contains('\r')
+        self.source.contains_line_break(range)
     }
 
     /// Compute folding ranges for consecutive import statements.
@@ -328,17 +337,16 @@ impl<'a> FoldingRangeVisitor<'a> {
             if !self.intersects_range_filter(comment_range) {
                 continue;
             }
-            let text = &self.source[comment_range];
-            let trimmed = text.strip_prefix('#').unwrap_or(text).trim_start();
-            if trimmed.starts_with("region") {
+            let text = self.comment_body(comment_range);
+            if text.starts_with("region") {
                 region_starts.push(comment_range.start());
-            } else if trimmed.starts_with("endregion") {
-                if let Some(start) = region_starts.pop() {
-                    self.add_range(
-                        FoldingRange::from(TextRange::new(start, comment_range.end()))
-                            .with_kind(FoldingRangeKind::Region),
-                    );
-                }
+            } else if text.starts_with("endregion")
+                && let Some(start) = region_starts.pop()
+            {
+                self.add_range(
+                    FoldingRange::from(TextRange::new(start, comment_range.end()))
+                        .with_kind(FoldingRangeKind::Region),
+                );
             }
         }
     }
@@ -356,8 +364,7 @@ impl<'a> FoldingRangeVisitor<'a> {
                 continue;
             }
 
-            let comment = &self.source[comment_range];
-            let text = comment.strip_prefix('#').unwrap_or(comment).trim_start();
+            let text = self.comment_body(comment_range);
 
             // Check if this is a comment line (but not a region marker)
             let is_non_region_comment =
@@ -396,6 +403,11 @@ impl<'a> FoldingRangeVisitor<'a> {
         if let Some(range) = comment_block_range {
             self.add_range(FoldingRange::from(range).with_kind(FoldingRangeKind::Comment));
         }
+    }
+
+    fn comment_body(&self, range: TextRange) -> &str {
+        let comment = self.source[range].trim_whitespace_start();
+        comment.strip_prefix('#').unwrap_or(comment).trim_start()
     }
 
     /// Add a folding range for a docstring if present at the start of a body.
@@ -587,6 +599,12 @@ impl<'a> FoldingRangeVisitor<'a> {
 impl<'a> SourceOrderVisitor<'a> for FoldingRangeVisitor<'a> {
     fn enter_node(&mut self, node: AnyNodeRef<'a>) -> TraversalSignal {
         if !self.intersects_range_filter(node.range()) {
+            return TraversalSignal::Skip;
+        }
+
+        // No child of a single-line statement can span multiple lines. Import
+        // groups are handled by `visit_body` before we visit their statements.
+        if node.is_statement() && !self.is_multiline(node.range()) {
             return TraversalSignal::Skip;
         }
 
@@ -2137,6 +2155,47 @@ def main():
          9 | |     pass
         10 | | # endregion
            | |___________^
+        ");
+    }
+
+    #[test]
+    fn folding_region_inside_function() {
+        let test = CursorTest::builder()
+            .source(
+                "main.py",
+                r#"
+                def total(prices):
+                    # region Apply discount
+                    # Members get 10% off.
+                    discounted = sum(prices) * 0.9
+                    # endregion
+                    return discounted
+                <CURSOR>
+                "#,
+            )
+            .build();
+
+        assert_snapshot!(test.folding_ranges(), @"
+        info[folding-range]: Folding Range
+         --> main.py:2:19
+          |
+        2 |   def total(prices):
+          |  ___________________^
+        3 | |     # region Apply discount
+        4 | |     # Members get 10% off.
+        5 | |     discounted = sum(prices) * 0.9
+        6 | |     # endregion
+        7 | |     return discounted
+          | |_____________________^
+
+        info[folding-range]: Folding Range (region)
+         --> main.py:3:1
+          |
+        3 | /     # region Apply discount
+        4 | |     # Members get 10% off.
+        5 | |     discounted = sum(prices) * 0.9
+        6 | |     # endregion
+          | |_______________^
         ");
     }
 

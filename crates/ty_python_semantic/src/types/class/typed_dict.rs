@@ -1,5 +1,4 @@
 use crate::ProgramEnvironment;
-use std::borrow::Cow;
 
 use itertools::Either;
 use ruff_db::diagnostic::Span;
@@ -17,15 +16,17 @@ use crate::types::class::{
 use crate::types::generics::GenericContext;
 use crate::types::member::Member;
 use crate::types::mro::Mro;
+use crate::types::set_theoretic::RecursivelyDefined;
 use crate::types::signatures::{CallableSignature, Parameter, Parameters, Signature};
 use crate::types::typed_dict::{
     SynthesizedTypedDictType, TypedDictField, TypedDictOpenness, TypedDictSchema,
     deferred_functional_typed_dict_openness, deferred_functional_typed_dict_schema,
 };
 use crate::types::{
-    BoundTypeVarInstance, CallableType, ClassBase, ClassLiteral, ClassType, KnownClass,
-    MemberLookupPolicy, Type, TypeContext, TypeMapping, TypeVarVariance, TypedDictType,
-    TypingModule, UnionType, determine_upper_bound,
+    BoundMethodType, BoundTypeVarInstance, CallableType, ClassBase, ClassLiteral, ClassType,
+    IntersectionBuilder, KnownClass, MemberLookupPolicy, SelfTypeVarOrigin, StringLiteralType,
+    Type, TypeContext, TypeMapping, TypeVarVariance, TypedDictType, TypingModule, UnionType,
+    determine_self_class,
 };
 use crate::{Db, FxIndexMap};
 use ty_python_core::definition::Definition;
@@ -102,7 +103,7 @@ pub(super) fn synthesize_typed_dict_method<'db>(
 #[derive(Debug, Copy, Clone)]
 pub(super) enum TypedDictFields<'db> {
     Dynamic(&'db TypedDictSchema<'db>),
-    Static(&'db FxIndexMap<Name, super::Field<'db>>),
+    Static(&'db [(Name, TypedDictField<'db>)]),
 }
 
 impl<'db> TypedDictFields<'db> {
@@ -113,18 +114,12 @@ impl<'db> TypedDictFields<'db> {
         }
     }
 
-    fn iter(self) -> impl Iterator<Item = (&'db Name, Cow<'db, TypedDictField<'db>>)> {
+    fn iter(self) -> impl Iterator<Item = (&'db Name, &'db TypedDictField<'db>)> {
         match self {
-            TypedDictFields::Dynamic(schema) => Either::Left(
-                schema
-                    .iter()
-                    .map(|(name, field)| (name, Cow::Borrowed(field))),
-            ),
-            TypedDictFields::Static(fields) => Either::Right(
-                fields
-                    .iter()
-                    .map(|(name, field)| (name, Cow::Owned(TypedDictField::from_field(field)))),
-            ),
+            TypedDictFields::Dynamic(schema) => Either::Left(schema.iter()),
+            TypedDictFields::Static(fields) => {
+                Either::Right(fields.iter().map(|(name, field)| (name, field)))
+            }
         }
     }
 }
@@ -376,6 +371,44 @@ fn synthesize_typed_dict_delitem<'db>(
     ))
 }
 
+/// Overloads to retain for a positional call to the synthesized `TypedDict.get`.
+#[derive(Copy, Clone)]
+pub(in crate::types) enum TypedDictGetOverloads<'db> {
+    Key(Option<StringLiteralType<'db>>),
+    /// Even other keys can supply inference context for the default or affect
+    /// argument expansion when another member of a union is overloaded.
+    WithDefault,
+}
+
+impl<'db> TypedDictGetOverloads<'db> {
+    /// An attribute named `get` can hold another method, such as `row.pop`.
+    pub(in crate::types) fn applies_to(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        method: BoundMethodType<'db>,
+    ) -> bool {
+        let receiver = method.self_instance(db);
+        receiver.is_typed_dict()
+            && matches!(method.func(db), Type::Callable(_))
+            && receiver.member(db, env, "get").ignore_possibly_undefined()
+                == Some(Type::BoundMethod(method))
+    }
+
+    pub(in crate::types) fn includes(self, signature: &Signature<'db>) -> bool {
+        match (self, signature.parameters().as_slice()) {
+            (Self::Key(Some(key)), [_, parameter]) => {
+                // Non-literal parameters cover missing keys and the general string fallback.
+                parameter
+                    .annotated_type()
+                    .as_string_literal()
+                    .is_none_or(|expected| key == expected)
+            }
+            (Self::Key(None), [_, _]) | (Self::WithDefault, [_, _, _]) => true,
+            _ => false,
+        }
+    }
+}
+
 /// Synthesize the `get` method for a `TypedDict`.
 fn synthesize_typed_dict_get<'db>(
     db: &'db dyn Db,
@@ -389,10 +422,43 @@ fn synthesize_typed_dict_get<'db>(
     } else {
         typed_dict.value_type(db, env)
     };
-    let overloads = fields
-        .iter()
-        .flat_map(|(field_name, field)| {
-            let key_type = Type::string_literal(db, field_name);
+    let str_ty = KnownClass::Str.to_instance(db, env);
+    let missing_keys = typed_dict.openness(db).is_closed().then(|| {
+        let key_ty = IntersectionBuilder::new(db, env)
+            .add_positive(str_ty)
+            .add_negative(typed_dict.key_type(db, env))
+            .build();
+        (key_ty, Type::Never)
+    });
+    let fallback_types = missing_keys
+        .into_iter()
+        .chain(std::iter::once((str_ty, fallback_value_ty)));
+    // Keys with the same value type and requiredness have identical overloads. Grouping
+    // their literals lets calls with a union of these keys match the precise overloads
+    // before the broad string fallback, which otherwise prevents argument expansion.
+    let mut fields_by_type = FxIndexMap::<_, Vec<Type<'db>>>::default();
+    for (field_name, field) in fields.iter() {
+        let key_type = Type::string_literal(db, field_name);
+        fields_by_type
+            .entry((field.declared_ty, field.is_required()))
+            .or_default()
+            .push(key_type);
+    }
+    let overloads = fields_by_type
+        .into_iter()
+        .flat_map(|((value_type, is_required), keys)| {
+            let key_type = match keys.as_slice() {
+                [] => Type::Never,
+                [key] => *key,
+                // Field names are unique string literals, so this union needs no simplification.
+                // Keep it exact: UnionBuilder can widen large literal sets to `str`, which would
+                // let this overload match unrelated or missing keys before the fallback.
+                _ => Type::Union(UnionType::new(
+                    db,
+                    keys.into_boxed_slice(),
+                    RecursivelyDefined::No,
+                )),
+            };
 
             let get_sig_params = [
                 Parameter::positional_only(Some(Name::new_static("self")))
@@ -402,10 +468,10 @@ fn synthesize_typed_dict_get<'db>(
             ];
             let get_sig = Signature::new(
                 Parameters::standard(get_sig_params),
-                if field.is_required() {
-                    field.declared_ty
+                if is_required {
+                    value_type
                 } else {
-                    UnionType::from_two_elements(db, env, field.declared_ty, Type::none(db, env))
+                    UnionType::from_two_elements(db, env, value_type, Type::none(db, env))
                 },
             );
 
@@ -427,15 +493,10 @@ fn synthesize_typed_dict_get<'db>(
             let get_with_default_sig = Signature::new_generic(
                 Some(GenericContext::from_typevar_instances(db, env, [t_default])),
                 Parameters::standard(get_with_default_sig_params),
-                if field.is_required() {
-                    field.declared_ty
+                if is_required {
+                    value_type
                 } else {
-                    UnionType::from_two_elements(
-                        db,
-                        env,
-                        field.declared_ty,
-                        Type::TypeVar(t_default),
-                    )
+                    UnionType::from_two_elements(db, env, value_type, Type::TypeVar(t_default))
                 },
             );
 
@@ -443,7 +504,7 @@ fn synthesize_typed_dict_get<'db>(
             // field type as the default. This is ordered before the generic TypeVar
             // overload so that `td.get("key", {})` can use the field type as
             // bidirectional inference context for the default argument.
-            if field.is_required() {
+            if is_required {
                 Either::Left([get_sig, get_with_default_sig].into_iter())
             } else {
                 let get_with_typed_default_sig = Signature::new(
@@ -453,47 +514,47 @@ fn synthesize_typed_dict_get<'db>(
                         Parameter::positional_only(Some(Name::new_static("key")))
                             .with_annotated_type(key_type),
                         Parameter::positional_only(Some(Name::new_static("default")))
-                            .with_annotated_type(field.declared_ty),
+                            .with_annotated_type(value_type),
                     ]),
-                    field.declared_ty,
+                    value_type,
                 );
                 Either::Right(
                     [get_sig, get_with_typed_default_sig, get_with_default_sig].into_iter(),
                 )
             }
         })
-        // Fallback overloads for unknown keys
-        .chain(std::iter::once(Signature::new(
-            Parameters::standard([
-                Parameter::positional_only(Some(Name::new_static("self")))
-                    .with_annotated_type(instance_ty),
-                Parameter::positional_only(Some(Name::new_static("key")))
-                    .with_annotated_type(KnownClass::Str.to_instance(db, env)),
-            ]),
-            UnionType::from_two_elements(db, env, fallback_value_ty, Type::none(db, env)),
-        )))
-        .chain(std::iter::once({
+        // For keys absent from a closed TypedDict, `get` returns only `None` or
+        // the supplied default. Put these overloads before the general string
+        // fallback so it doesn't add declared field types to the result.
+        .chain(fallback_types.flat_map(|(key_type, value_type)| {
+            let get_sig = Signature::new(
+                Parameters::standard([
+                    Parameter::positional_only(Some(Name::new_static("self")))
+                        .with_annotated_type(instance_ty),
+                    Parameter::positional_only(Some(Name::new_static("key")))
+                        .with_annotated_type(key_type),
+                ]),
+                UnionType::from_two_elements(db, env, value_type, Type::none(db, env)),
+            );
             let t_default = BoundTypeVarInstance::synthetic(
                 db,
                 env,
                 Name::new_static("T"),
                 TypeVarVariance::Covariant,
             );
-
-            let parameters = [
-                Parameter::positional_only(Some(Name::new_static("self")))
-                    .with_annotated_type(instance_ty),
-                Parameter::positional_only(Some(Name::new_static("key")))
-                    .with_annotated_type(KnownClass::Str.to_instance(db, env)),
-                Parameter::positional_only(Some(Name::new_static("default")))
-                    .with_annotated_type(Type::TypeVar(t_default)),
-            ];
-
-            Signature::new_generic(
+            let get_with_default_sig = Signature::new_generic(
                 Some(GenericContext::from_typevar_instances(db, env, [t_default])),
-                Parameters::standard(parameters),
-                UnionType::from_two_elements(db, env, fallback_value_ty, Type::TypeVar(t_default)),
-            )
+                Parameters::standard([
+                    Parameter::positional_only(Some(Name::new_static("self")))
+                        .with_annotated_type(instance_ty),
+                    Parameter::positional_only(Some(Name::new_static("key")))
+                        .with_annotated_type(key_type),
+                    Parameter::positional_only(Some(Name::new_static("default")))
+                        .with_annotated_type(Type::TypeVar(t_default)),
+                ]),
+                UnionType::from_two_elements(db, env, value_type, Type::TypeVar(t_default)),
+            );
+            [get_sig, get_with_default_sig]
         }));
 
     Type::Callable(CallableType::new(
@@ -954,8 +1015,8 @@ impl<'db> DynamicTypedDictLiteral<'db> {
 
     pub(crate) fn items(self, db: &'db dyn Db) -> &'db TypedDictSchema<'db> {
         match self.anchor(db) {
-            DynamicTypedDictAnchor::Definition(definition) => {
-                deferred_functional_typed_dict_schema(db, *definition)
+            DynamicTypedDictAnchor::Definition(_) => {
+                deferred_functional_typed_dict_schema(db, self)
             }
             DynamicTypedDictAnchor::ScopeOffset { schema, .. } => schema,
         }
@@ -963,8 +1024,8 @@ impl<'db> DynamicTypedDictLiteral<'db> {
 
     pub(crate) fn openness(self, db: &'db dyn Db) -> TypedDictOpenness<'db> {
         match self.anchor(db) {
-            DynamicTypedDictAnchor::Definition(definition) => {
-                deferred_functional_typed_dict_openness(db, *definition)
+            DynamicTypedDictAnchor::Definition(_) => {
+                deferred_functional_typed_dict_openness(db, self)
             }
             DynamicTypedDictAnchor::ScopeOffset { openness, .. } => *openness,
         }
@@ -1002,8 +1063,7 @@ impl<'db> DynamicTypedDictLiteral<'db> {
         synthesize_typed_dict_method(db, &env, typed_dict, name, || {
             TypedDictFields::Dynamic(self.items(db))
         })
-        .map(Member::definitely_declared)
-        .unwrap_or_default()
+        .map_or_default(Member::definitely_declared)
     }
 
     /// Look up a class-level member by name (including superclasses).
@@ -1056,7 +1116,12 @@ pub(in crate::types) fn synthesized_typed_dict_class_member<'db>(
         TypingModule::Typing,
         lookup_policy,
         name,
-        || Type::TypedDict(typed_dict),
+        || {
+            (
+                SelfTypeVarOrigin::SynthesizedTypedDict,
+                Type::TypedDict(typed_dict),
+            )
+        },
     )
 }
 
@@ -1093,7 +1158,13 @@ pub(super) fn typed_dict_class_member<'db>(
         module,
         lookup_policy,
         name,
-        || determine_upper_bound(db, env, class, ClassBase::is_typed_dict),
+        || {
+            let self_class = determine_self_class(db, class, ClassBase::is_typed_dict);
+            (
+                SelfTypeVarOrigin::Class(self_class.class_literal(db)),
+                Type::instance(db, env, self_class),
+            )
+        },
     )
 }
 
@@ -1104,12 +1175,14 @@ fn typed_dict_inherited_class_member<'db>(
     module: TypingModule,
     lookup_policy: MemberLookupPolicy,
     name: &str,
-    new_upper_bound: impl FnOnce() -> Type<'db>,
+    replacement_self: impl FnOnce() -> (SelfTypeVarOrigin<'db>, Type<'db>),
 ) -> PlaceAndQualifiers<'db> {
     let fallback_member = typed_dict_fallback_class_member(db, env, module, lookup_policy, name)
         .map_type(|ty| {
+            let (new_origin, new_upper_bound) = replacement_self();
             let mapping = TypeMapping::ReplaceSelf {
-                new_upper_bound: new_upper_bound(),
+                new_origin,
+                new_upper_bound,
             };
             ty.apply_type_mapping(db, env, &mapping, TypeContext::default())
         });

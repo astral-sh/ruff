@@ -1,5 +1,5 @@
 use crate::Db;
-use crate::goto::find_goto_target;
+use crate::goto::{find_goto_target, find_hierarchy_target};
 use rayon::prelude::*;
 use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
@@ -97,7 +97,7 @@ fn resolve_type_at<'db>(
     let module = parsed_module(db, file.python_file(db)).load(db);
     let model = SemanticModel::new(db, file);
 
-    let goto_target = find_goto_target(&model, &module, offset)?;
+    let goto_target = find_hierarchy_target(&model, &module, offset)?;
     goto_target.inferred_type(&model)
 }
 
@@ -232,7 +232,7 @@ mod tests {
         let supertypes = test.supertypes();
         insta::assert_snapshot!(
             snapshot(&test.db, &supertypes),
-            @"vendored://stdlib/builtins.pyi:3608:3614 object :: builtins",
+            @"vendored://stdlib/builtins.pyi:4128:4134 object :: builtins",
         );
     }
 
@@ -446,12 +446,12 @@ mod tests {
         let item = test.prepare().unwrap();
         insta::assert_snapshot!(
             snapshot(&test.db, &[item]),
-            @"vendored://stdlib/builtins.pyi:8508:8512 type :: builtins",
+            @"vendored://stdlib/builtins.pyi:9028:9032 type :: builtins",
         );
         let supertypes = test.supertypes();
         insta::assert_snapshot!(
             snapshot(&test.db, &supertypes),
-            @"vendored://stdlib/builtins.pyi:3608:3614 object :: builtins",
+            @"vendored://stdlib/builtins.pyi:4128:4134 object :: builtins",
         );
     }
 
@@ -503,7 +503,7 @@ mod tests {
         let supertypes = test.supertypes();
         insta::assert_snapshot!(
             snapshot(&test.db, &supertypes),
-            @"vendored://stdlib/builtins.pyi:104669:104674 tuple :: builtins",
+            @"vendored://stdlib/builtins.pyi:106885:106890 tuple :: builtins",
         );
     }
 

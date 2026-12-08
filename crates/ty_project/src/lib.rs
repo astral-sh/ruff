@@ -3,7 +3,7 @@
     reason = "Prefer System trait methods over std methods in ty crates"
 )]
 use crate::glob::{GlobFilterCheckMode, IncludeResult};
-use crate::metadata::options::OptionDiagnostic;
+use crate::metadata::options::{OptionDiagnostic, ToProgramSettingsError};
 use crate::parallel::ParallelIteratorExt;
 use crate::script::Script;
 use crate::walk::{ProjectFilesFilter, ProjectFilesWalker};
@@ -18,7 +18,7 @@ use rayon::prelude::*;
 use ruff_db::diagnostic::{
     Annotation, Diagnostic, DiagnosticId, Severity, Span, SubDiagnostic, SubDiagnosticSeverity,
 };
-use ruff_db::files::{File, system_path_to_file};
+use ruff_db::files::{File, FilePath, system_path_to_directory, system_path_to_file};
 use ruff_db::parsed::parsed_module;
 use ruff_db::system::{SystemPath, SystemPathBuf, deduplicate_nested_paths};
 use rustc_hash::FxHashSet;
@@ -29,21 +29,25 @@ use std::collections::{BTreeSet, hash_set};
 use std::iter::FusedIterator;
 use std::panic::{AssertUnwindSafe, UnwindSafe};
 use std::sync::Arc;
+use std::time::Duration;
 use ty_python_core::ProgramFile;
-use ty_python_core::program::{FallibleStrategy, Program, ProgramSettings};
+use ty_python_core::program::{FallibleStrategy, Program, ProgramSettings, PythonEnvironmentError};
 pub use ty_python_semantic::Db as SemanticDb;
 use ty_python_semantic::dependency::{DependencyMetadata, DependencyProjectKind};
 use ty_python_semantic::lint::RuleSelection;
 use uv::DependencyMetadataError;
 pub use uv::{
-    ScriptEnvironmentAvailability, UseUv, UvEnvironments, UvSyncChanges, uv_test_env_vars,
+    ScriptEnvironmentAvailability, UseUv, UvEnvironments, UvSyncChanges, UvWorkspace,
+    uv_test_env_vars,
 };
 
+pub mod baseline;
 mod db;
 mod files;
 pub mod glob;
 pub mod metadata;
 pub mod parallel;
+mod prefetch;
 mod script;
 mod uv;
 mod walk;
@@ -93,38 +97,20 @@ pub struct Project {
     #[returns(ref)]
     pub program_settings: ProgramSettings,
 
-    /// The paths that should be included when checking this project.
-    ///
-    /// The default (when this list is empty) is to include all files in the project root
-    /// (that satisfy the configured include and exclude patterns).
-    /// However, it's sometimes desired to only check a subset of the project, e.g. to see
-    /// the diagnostics for a single file or a folder.
-    ///
-    /// This list gets initialized by the paths passed to `ty check <paths>`
-    ///
-    /// ## How is this different from `open_files`?
-    ///
-    /// The `included_paths` is closely related to `open_files`. The only difference is that
-    /// `open_files` is already a resolved set of files whereas `included_paths` is only a list of paths
-    /// that are resolved to files by indexing them. The other difference is that
-    /// new files added to any directory in `included_paths` will be indexed and added to the project
-    /// whereas `open_files` needs to be updated manually (e.g. by the IDE).
-    ///
-    /// In short, `open_files` is cheaper in contexts where the set of files is known, like
-    /// in an IDE when the user only wants to check the open tabs. This could be modeled
-    /// with `included_paths` too but it would require an explicit walk dir step that's simply unnecessary.
+    /// How to discover project files, independently of open-file bookkeeping and import resolution.
+    /// Unlike `open_fileset`, indexing discovers new files beneath its configured paths.
     #[default]
-    #[returns(deref)]
-    included_paths_list: Vec<SystemPathBuf>,
+    #[returns(ref)]
+    indexing_mode: ProjectIndexing,
 
     /// Diagnostics that were generated when resolving the project settings.
     #[returns(deref)]
     settings_diagnostics: Vec<OptionDiagnostic>,
 
-    /// The mode in which the project should be checked.
+    /// The check mode requested by the caller.
     ///
-    /// This changes the behavior of `check` to either check only the open files or all files in
-    /// the project including the virtual files that might exists in the editor.
+    /// Project-wide checks cover only open files while indexing is disabled. The project
+    /// retains the requested mode so it can use it when indexing resumes.
     #[default]
     #[returns(copy)]
     check_mode: CheckMode,
@@ -137,6 +123,20 @@ pub struct Project {
     #[default]
     #[returns(copy)]
     force_exclude_flag: bool,
+}
+
+/// Controls discovery of indexed project members.
+///
+/// Disabling indexing still allows imports and analysis of eligible open files.
+#[derive(Default, Debug, Clone, PartialEq, Eq, get_size2::GetSize)]
+pub enum ProjectIndexing {
+    /// Discover files beneath the project root, applying the project's file filters.
+    #[default]
+    ProjectRoot,
+    /// Discover files from explicit paths, applying the project's file filters.
+    Paths(Box<[SystemPathBuf]>),
+    /// Keep indexed membership empty, including when files are opened or created.
+    Disabled,
 }
 
 /// A progress reporter.
@@ -183,12 +183,8 @@ pub struct CollectReporter(std::sync::Mutex<Vec<Diagnostic>>);
 
 impl CollectReporter {
     pub fn into_sorted(self, db: &dyn Db) -> Vec<Diagnostic> {
-        let mut diagnostics = self.0.into_inner().unwrap();
-        diagnostics.sort_by(|left, right| {
-            left.rendering_sort_key(db)
-                .cmp(&right.rendering_sort_key(db))
-        });
-        diagnostics
+        let resolver: &dyn ruff_db::Db = db;
+        ruff_db::diagnostic::sort_project_diagnostics(self.0.into_inner().unwrap(), &resolver)
     }
 }
 
@@ -242,7 +238,7 @@ impl Project {
         let program_settings = self.program_settings(db).clone();
         let metadata = Box::new(self.metadata(db).clone());
         let settings = Box::new(self.settings(db).clone());
-        let included_paths = self.included_paths_list(db).to_vec();
+        let indexing = self.indexing_mode(db).clone();
         let check_mode = self.check_mode(db);
         let verbose = self.verbose_flag(db);
         let force_exclude = self.force_exclude_flag(db);
@@ -256,9 +252,9 @@ impl Project {
         self.set_program_settings(db)
             .with_durability(durability)
             .to(program_settings);
-        self.set_included_paths_list(db)
+        self.set_indexing_mode(db)
             .with_durability(durability)
-            .to(included_paths);
+            .to(indexing);
         self.set_check_mode(db)
             .with_durability(durability)
             .to(check_mode);
@@ -277,7 +273,7 @@ impl Project {
         Program::from_settings(db, self.program_settings(db))
     }
 
-    /// Extract dependency information once per metadata update. Unrelated project settings and
+    /// Extract dependency information for the resolved Python environment. Unrelated settings and
     /// source ranges do not invalidate import inference when the extracted information is equal.
     #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
     pub(crate) fn dependency_metadata(
@@ -285,7 +281,7 @@ impl Project {
         db: &dyn Db,
     ) -> Result<Option<Box<DependencyMetadata>>, DependencyMetadataError> {
         let metadata = self.metadata(db);
-        let Some(workspace) = metadata.uv_workspace() else {
+        let Some(workspace) = metadata.uv_workspace_metadata() else {
             tracing::debug!(
                 "Skipping dependency checks for '{}': no uv workspace metadata is available",
                 metadata.root(),
@@ -295,28 +291,41 @@ impl Project {
         let environment = workspace
             .environment()
             .ok_or(DependencyMetadataError::MissingEnvironment)?;
-        let environment = db
-            .system()
-            .canonicalize_path(environment)
-            .map_err(|error| DependencyMetadataError::InvalidEnvironment {
-                path: environment.to_path_buf(),
-                message: error.to_string().into(),
-            })?;
-        let selected_environment = metadata
-            .to_merged_options()
-            .python_environment(db.system())
-            .map_err(|error| {
-                DependencyMetadataError::EnvironmentResolution(error.to_string().into())
-            })?
+        // Track the path before resolving it, so a synced change can invalidate the result.
+        if let Ok(directory) = system_path_to_directory(db, environment) {
+            let _ = directory.revision(db);
+        }
+        let canonical_environment =
+            db.system()
+                .canonicalize_path(environment)
+                .map_err(|error| {
+                    // If `.venv` points to `env`, deleting `env` makes this fail before we read
+                    // the target's directory status below. Salsa then drops that dependency,
+                    // so recreating `env` and syncing only its path won't invalidate the cached
+                    // error. Retry on the next revision so dependency checks can recover.
+                    db.report_untracked_read();
+                    DependencyMetadataError::InvalidEnvironment {
+                        path: environment.to_path_buf(),
+                        message: error.to_string().into(),
+                    }
+                })?;
+        // Changes may be reported for the canonical target instead of the symlink.
+        let _ = system_path_to_directory(db, &canonical_environment);
+        let program_settings = self.program_settings(db);
+        let selected_environment = program_settings
+            .python_environment
+            .as_ref()
+            .map_err(|error| DependencyMetadataError::EnvironmentResolution(error.message.clone()))?
+            .as_ref()
             .ok_or(DependencyMetadataError::MissingSelectedEnvironment)?;
 
         // An explicit Python environment can override uv's selection. Its installed modules may
         // belong to different distributions, so uv's ownership map cannot describe those imports.
-        if selected_environment.sys_prefix().as_std_path() != environment.as_std_path() {
+        if selected_environment.sys_prefix().as_std_path() != canonical_environment.as_std_path() {
             return Err(DependencyMetadataError::EnvironmentMismatch {
                 selected: selected_environment.sys_prefix().to_path_buf(),
                 selected_origin: selected_environment.origin().to_string().into(),
-                uv: environment,
+                uv: canonical_environment,
             });
         }
 
@@ -330,6 +339,23 @@ impl Project {
             settings.search_paths.try_register_static_roots(db);
             self.set_program_settings(db).to(settings);
         }
+    }
+
+    /// Update or clear the environment error while retaining the last working search paths.
+    fn update_environment_error(self, db: &mut dyn Db, error: &ToProgramSettingsError) {
+        let mut settings = self.program_settings(db).clone();
+        let last_usable = match settings.python_environment {
+            Ok(environment) => environment,
+            Err(error) => error.last_usable,
+        };
+        settings.python_environment = match error {
+            ToProgramSettingsError::PythonEnvironment(error) => Err(PythonEnvironmentError {
+                message: error.to_string().into(),
+                last_usable,
+            }),
+            _ => Ok(last_usable),
+        };
+        self.update_program(db, settings);
     }
 
     pub fn root(self, db: &dyn Db) -> &SystemPath {
@@ -350,7 +376,7 @@ impl Project {
         self.settings(db).to_rules()
     }
 
-    /// Returns whether `path` is part of the project and included (see `included_paths_list`).
+    /// Returns whether `path` is included by the indexing policy and project file filters.
     ///
     /// Unlike [Self::files], this method does not respect `.gitignore` files. It only checks
     /// the project's include and exclude settings as well as the paths that were passed to `ty check <paths>`.
@@ -375,19 +401,17 @@ impl Project {
         self,
         db: &mut dyn Db,
         path: &SystemPath,
-        environment: uv::ProjectEnvironment,
+        workspace: uv::UvWorkspace,
     ) -> Result<ProjectReloadResult, ProjectMetadataError> {
-        let mut metadata = self
-            .metadata(db)
-            .rediscover(db.system(), path, environment)?;
-        if let Err(error) = metadata.apply_configuration_files(db.system()) {
-            let error = anyhow::Error::new(error);
-            tracing::error!(
-                "Failed to apply configuration files, \
-                continuing without applying them: {error:#}"
-            );
-        }
+        let metadata = self.metadata(db).rediscover(db.system(), path, workspace)?;
+        Ok(self.apply_rediscovered_metadata(db, metadata))
+    }
 
+    fn apply_rediscovered_metadata(
+        self,
+        db: &mut dyn Db,
+        metadata: ProjectMetadata,
+    ) -> ProjectReloadResult {
         metadata.try_add_project_root(db);
         let merged_options = metadata.to_merged_options();
 
@@ -403,6 +427,7 @@ impl Project {
                         "Failed to convert metadata to program settings, \
                          continuing without applying them: {error}"
                     );
+                    self.update_environment_error(db, &error);
                     Vec::new()
                 }
             };
@@ -425,7 +450,7 @@ impl Project {
         );
 
         tracing::debug!("Reloading project after structural change");
-        Ok(self.reload(db, metadata, settings, settings_diagnostics))
+        self.reload(db, metadata, settings, settings_diagnostics)
     }
 
     /// Reload the project after its metadata or settings have changed.
@@ -486,6 +511,16 @@ impl Project {
         }
     }
 
+    /// Returns the effective check mode, which may differ from the one explicitly requested.
+    ///
+    /// Specifically, when indexing is disabled, project-wide checks cover only open files.
+    fn effective_check_mode(self, db: &dyn Db) -> CheckMode {
+        match self.indexing_mode(db) {
+            ProjectIndexing::Disabled => CheckMode::OpenFiles,
+            ProjectIndexing::ProjectRoot | ProjectIndexing::Paths(_) => self.check_mode(db),
+        }
+    }
+
     /// Checks the project and its dependencies according to the project's check mode.
     fn check(self, db: &ProjectDatabase, reporter: &mut dyn ProgressReporter) {
         let project_span = tracing::debug_span!("Project::check");
@@ -493,7 +528,7 @@ impl Project {
 
         tracing::debug!(
             "Checking {} in project '{name}'",
-            self.check_mode(db),
+            self.effective_check_mode(db),
             name = self.name(db)
         );
 
@@ -509,20 +544,29 @@ impl Project {
         let reporter: &dyn ProgressReporter = reporter;
         let open_files = self.open_files(db);
         let check_start = ruff_db::Instant::now();
-
-        let files: Vec<_> = (&files).into_iter().collect();
+        let initial_full_check =
+            matches!(files, ProjectFiles::Indexed(_)) && !db.has_completed_full_check();
 
         files
-            .into_par_iter()
+            .parallel_checks(db, initial_full_check)
             .for_each_with_project_db(db, |db, file| {
                 db.unwind_if_revision_cancelled();
+
+                if db.uv_environments().is_initialization_pending(db, file) {
+                    tracing::debug!(
+                        "Deferring diagnostics for `{}` until its first uv sync completes",
+                        file.path(db)
+                    );
+                    reporter.report_checked_file(db, file, &[]);
+                    return;
+                }
 
                 let check_file_span =
                     tracing::debug_span!(parent: &project_span, "check_file", ?file);
                 let _entered = check_file_span.entered();
                 let program_file = db.program_file(file);
 
-                match check_file_impl(db, program_file) {
+                match check_program_file(db, program_file) {
                     Ok(diagnostics) => {
                         reporter.report_checked_file(db, file, diagnostics);
 
@@ -545,11 +589,16 @@ impl Project {
                             parsed.clear();
                         }
                     }
-                    Err(io_error) => {
-                        reporter.report_checked_file(db, file, std::slice::from_ref(io_error));
+                    Err(diagnostic) => {
+                        reporter.report_checked_file(db, file, &[diagnostic]);
                     }
                 }
             });
+
+        // A cancelled check unwinds before this point, so its retry can still start large files first.
+        if initial_full_check {
+            db.mark_full_check_completed();
+        }
 
         tracing::debug!(
             "Checking all files took {:.3}s",
@@ -580,7 +629,19 @@ impl Project {
     pub fn set_included_paths(self, db: &mut dyn Db, paths: Vec<SystemPathBuf>) {
         tracing::debug!("Setting included paths: {paths}", paths = paths.len());
 
-        self.set_included_paths_list(db).to(paths);
+        self.set_indexing(
+            db,
+            if paths.is_empty() {
+                ProjectIndexing::ProjectRoot
+            } else {
+                ProjectIndexing::Paths(paths.into_boxed_slice())
+            },
+        );
+    }
+
+    /// Changes project-file discovery and invalidates any previously indexed membership.
+    fn set_indexing(self, db: &mut dyn Db, indexing: ProjectIndexing) {
+        self.set_indexing_mode(db).to(indexing);
         self.reload_files(db);
     }
 
@@ -615,9 +676,10 @@ impl Project {
     /// This can be useful to check arbitrary files, but it isn't something we recommend.
     /// We should try to support this use case but it's okay if there are some limitations around it.
     fn included_paths_or_root(self, db: &dyn Db) -> &[SystemPathBuf] {
-        match self.included_paths_list(db) {
-            [] => std::slice::from_ref(&self.metadata(db).root),
-            paths => paths,
+        match self.indexing_mode(db) {
+            ProjectIndexing::ProjectRoot => std::slice::from_ref(&self.metadata(db).root),
+            ProjectIndexing::Paths(paths) => paths,
+            ProjectIndexing::Disabled => &[],
         }
     }
 
@@ -736,6 +798,13 @@ impl Project {
     ///
     /// This is a no-op if the project files haven't been indexed yet.
     fn replace_index_diagnostics(self, db: &mut dyn Db, diagnostics: Vec<Diagnostic>) {
+        // Check before acquiring a mutable index, which cancels pending queries.
+        match self.file_set(db).get() {
+            Index::Lazy(_) => return,
+            Index::Indexed(index) if index.diagnostics() == diagnostics => return,
+            Index::Indexed(_) => {}
+        }
+
         let Some(mut index) = IndexedFiles::indexed_mut(db, self) else {
             return;
         };
@@ -743,13 +812,13 @@ impl Project {
         index.set_diagnostics(diagnostics);
     }
 
-    /// Returns whether `file` itself is an explicit check path.
+    /// Returns whether `path` itself is an explicit check path.
     ///
     /// Including a parent directory does not count as explicitly including the file.
-    fn is_file_explicitly_included(self, db: &dyn Db, file: File) -> bool {
+    fn is_file_explicitly_included(self, db: &dyn Db, path: &SystemPath) -> bool {
         self.included_paths_or_root(db)
             .iter()
-            .any(|path| file.path(db) == path)
+            .any(|included| included.as_path() == path)
     }
 
     /// Returns the files belonging to this project.
@@ -789,6 +858,16 @@ impl Project {
         }
     }
 
+    /// Returns the scripts whose uv environments need preparing at startup or after a reload.
+    pub fn scripts_to_synchronize(self, db: &dyn Db) -> Vec<File> {
+        // Discovering scripts reads every project file. Keep the index lazy when
+        // no environment synchronization will be requested.
+        if self.metadata(db).script_uv_override() == Some(false) {
+            return Vec::new();
+        }
+        self.script_files(db).iter().collect()
+    }
+
     fn reload_files(self, db: &mut dyn Db) {
         tracing::debug!("Reloading files for project `{}`", self.name(db));
 
@@ -802,7 +881,7 @@ impl Project {
     pub fn check_settings(&self, db: &dyn Db) -> Vec<Diagnostic> {
         let metadata = self.metadata(db);
         let uv_diagnostic = metadata.uv_diagnostic(db).or_else(|| {
-            let workspace = metadata.uv_workspace()?;
+            let workspace = metadata.uv_workspace_metadata()?;
             let error = self.dependency_metadata(db).as_ref().err()?;
             let mut diagnostic = error.to_diagnostic(DependencyProjectKind::Project);
             if let Ok(file) =
@@ -819,6 +898,7 @@ impl Project {
             .iter()
             .map(OptionDiagnostic::to_diagnostic)
             .chain(uv_diagnostic)
+            .chain(baseline::settings_diagnostic(db))
             .collect()
     }
 }
@@ -843,21 +923,22 @@ impl ScriptFiles<'_> {
 }
 
 fn check_file(db: &dyn Db, file: File) -> Vec<Diagnostic> {
-    if !db.should_check_file(file) {
+    if !should_report_diagnostics(db, file) {
         return Vec::new();
     }
 
-    check_file_impl(db, db.program_file(file))
+    check_program_file(db, db.program_file(file))
         .map(<[Diagnostic]>::to_vec)
-        .unwrap_or_else(|diagnostic| vec![diagnostic.clone()])
+        .unwrap_or_else(|diagnostic| vec![diagnostic])
 }
 
 /// Returns whether semantic checking and semantic diagnostics should run for `file`.
 ///
 /// Scripts with invalid configuration still produce configuration diagnostics and retain a program
 /// for editor operations, but their semantic diagnostics must not be reported.
+/// Call this outside Salsa queries because uv initialization progress is untracked.
 pub fn should_check_semantics(db: &dyn Db, file: File) -> bool {
-    if !db.should_check_file(file) {
+    if !should_report_diagnostics(db, file) {
         return false;
     }
 
@@ -880,20 +961,51 @@ pub(crate) fn is_project_file(db: &dyn Db, file: File) -> bool {
     project.files(db).contains(file) || project.open_files(db).contains(&file)
 }
 
-/// Returns `true` if the file should be checked.
+/// In open-files mode, only report diagnostics while the file is open, even if
+/// we already collected them while resolving an import.
 ///
-/// This depends on the project's check mode:
-/// * For [`CheckMode::OpenFiles`], it checks if the file is explicitly in the open file set.
-/// * For [`CheckMode::AllFiles`], it checks if the file is virtual, indexed in the project, or in
-///   the open file set.
+/// Call this outside Salsa queries because uv initialization progress is untracked.
+fn should_report_diagnostics(db: &dyn Db, file: File) -> bool {
+    let project = db.project();
+    if project.effective_check_mode(db) == CheckMode::OpenFiles
+        && !project.open_files(db).contains(&file)
+    {
+        tracing::trace!(
+            "Not reporting diagnostics for {} because it is not open",
+            file.path(db)
+        );
+        return false;
+    }
+
+    should_check_file(db, file) && !db.uv_environments().is_initialization_pending(db, file)
+}
+
+fn should_check_file(db: &dyn Db, file: File) -> bool {
+    match file.path(db) {
+        FilePath::System(_) => should_check_system_file(db, file),
+        FilePath::SystemVirtual(_) => true,
+        FilePath::Vendored(path) => {
+            tracing::trace!("Not checking {path} because it is a vendored path");
+            false
+        }
+    }
+}
+
+/// Returns whether to collect diagnostics for a system file.
+///
+/// Both modes check open files. For closed files, [`CheckMode::OpenFiles`] uses the
+/// language server's inclusion rules and [`CheckMode::AllFiles`] uses the project index.
 ///
 /// This query provides a per-file backdating boundary around the project-wide file sets. Updating
-/// either set still revalidates this query, but unchanged results are backdated before invalidation
+/// either set can revalidate this query, but Salsa can backdate unchanged results before invalidation
 /// reaches semantic-index and type-inference queries.
 #[salsa::tracked(returns(copy))]
-pub(crate) fn should_check_file(db: &dyn Db, file: File) -> bool {
+fn should_check_system_file(db: &dyn Db, file: File) -> bool {
     let project = db.project();
-    let path = file.path(db);
+    let path = file
+        .path(db)
+        .as_system_path()
+        .expect("Expected a system file");
 
     // NOTE: The tracing messages below were added because whether a file should be checked or not
     // can sometimes be at the root of confusing UX like "diagnostics all of a sudden stopped
@@ -901,25 +1013,21 @@ pub(crate) fn should_check_file(db: &dyn Db, file: File) -> bool {
     // be quite helpful for narrowing down the issue. The messages are at TRACE because they are
     // extremely noisy.
 
-    if path.is_vendored_path() {
-        tracing::trace!("Not checking {path} because it is a vendored path");
-        return false;
-    }
-
     match project.check_mode(db) {
         CheckMode::OpenFiles => {
-            let should_check = project.open_files(db).contains(&file);
+            // Check the path first so we don't walk the project or depend on the open file set
+            // for included files. Opening or closing one can then reuse its index and inferred types.
+            let should_check = project.is_file_included(db, path).is_included()
+                || project.open_files(db).contains(&file);
             if !should_check {
                 tracing::trace!(
                     "Not checking {path} because check mode is `OpenFiles` \
-                     and it is not in the open file set"
+                     and it is neither included nor open"
                 );
             }
             should_check
         }
         CheckMode::AllFiles => {
-            // Virtual files are always checked.
-            //
             // We also check the open file set. In theory, we shouldn't need to do this since it is
             // accounted for by the virtual file check (for the case when a file wants to be checked
             // but isn't saved to disk yet). However, not all clients follow the LSP convention that
@@ -927,10 +1035,6 @@ pub(crate) fn should_check_file(db: &dyn Db, file: File) -> bool {
             // that a `file://...` scheme corresponds to a saved file on disk, and anything else is
             // "virtual." For example, neovim uses `file://...` even for an open buffer that does not
             // correspond to a file saved to disk yet.
-            if path.is_system_virtual_path() {
-                return true;
-            }
-
             let should_check =
                 project.files(db).contains(file) || project.open_files(db).contains(&file);
             if !should_check {
@@ -954,6 +1058,28 @@ pub enum ProjectReloadResult {
         /// Whether the indexed project files changed.
         files_changed: bool,
     },
+}
+
+fn check_program_file<'db>(
+    db: &'db dyn Db,
+    file: ProgramFile<'db>,
+) -> Result<&'db [Diagnostic], Diagnostic> {
+    let start = ruff_db::Instant::now();
+
+    // Prefetching runs outside of the file-scoped Salsa query, allowing us to check
+    // scopes in parallel while retaining cached inference for the outer file.
+    let result = prefetch::prefetch_scopes(db, file)
+        .and_then(|()| check_file_impl(db, file).map_err(Clone::clone));
+
+    let elapsed = start.elapsed();
+    if elapsed >= Duration::from_millis(100) {
+        tracing::info!(
+            "Checking file `{path}` took more than 100ms ({elapsed:?})",
+            path = file.file(db).path(db)
+        );
+    }
+
+    result
 }
 
 #[salsa::tracked(returns(as_deref), heap_size=ruff_memory_usage::heap_size)]
@@ -995,7 +1121,10 @@ pub(crate) fn check_file_impl(
             diagnostics.extend(dependency_diagnostic);
             Ok(diagnostics.into_boxed_slice())
         }) {
-            Ok(result) => result,
+            Ok(result) => result.map(|mut diagnostics| {
+                baseline::demote_diagnostics(*db, source_file, &mut diagnostics);
+                diagnostics
+            }),
             Err(diagnostic) => Ok(Box::new([diagnostic])),
         }
     }
@@ -1009,10 +1138,36 @@ enum ProjectFiles<'a> {
 
 impl<'a> ProjectFiles<'a> {
     fn new(db: &'a dyn Db, project: Project) -> Self {
-        match project.check_mode(db) {
+        match project.effective_check_mode(db) {
             CheckMode::OpenFiles => ProjectFiles::OpenFiles(project.open_files(db)),
             CheckMode::AllFiles => ProjectFiles::Indexed(project.files(db)),
         }
+    }
+
+    /// Start larger files first when checking the whole project for the first time.
+    fn parallel_checks(
+        &self,
+        db: &dyn Db,
+        initial_full_check: bool,
+    ) -> impl ParallelIterator<Item = File> + use<> {
+        let mut files: Vec<_> = self.into_iter().collect();
+        if !initial_full_check || rayon::current_num_threads() == 1 {
+            return rayon::iter::Either::Left(files.into_par_iter());
+        }
+
+        // A large file started late can leave most workers idle. Discovery scans ordinary
+        // sources for script tags, so their text is usually cached. Don't load notebooks just to sort.
+        files.sort_by_cached_key(|&file| {
+            db.unwind_if_revision_cancelled();
+            let bytes = if ruff_db::source::is_notebook(db, file) {
+                0
+            } else {
+                ruff_db::source::source_text(db, file).as_str().len()
+            };
+            std::cmp::Reverse(bytes)
+        });
+
+        rayon::iter::Either::Right(parallel::schedule_in_order(files))
     }
 
     fn diagnostics(&self) -> &[Diagnostic] {
@@ -1136,11 +1291,16 @@ mod tests {
     use crate::check_file_impl;
     use crate::db::Db as _;
     use crate::db::testing::TestDb;
-    use crate::{IncludeResult, ProjectMetadata};
+    use crate::watch::{ChangeEvent, CreatedKind};
+    use crate::{IncludeResult, ProjectDatabase, ProjectIndexing, ProjectMetadata};
     use ruff_db::files::system_path_to_file;
+    use ruff_db::parsed::parsed_module;
     use ruff_db::source::source_text;
-    use ruff_db::system::{DbWithTestSystem, DbWithWritableSystem as _, SystemPath, SystemPathBuf};
+    use ruff_db::system::{
+        DbWithTestSystem, DbWithWritableSystem as _, SystemPath, SystemPathBuf, TestSystem,
+    };
     use ruff_db::testing::assert_function_query_was_not_run;
+    use ty_python_core::semantic_index;
     use ty_python_semantic::Db as _;
     use ty_python_semantic::types::check_types;
 
@@ -1189,6 +1349,54 @@ mod tests {
     }
 
     #[test]
+    fn explicit_file_under_an_excluded_directory() -> ruff_db::system::Result<()> {
+        let root = SystemPathBuf::from("/project");
+        let path = root.join("dist/keep.py");
+        let mut db = TestDb::new(ProjectMetadata::new("test", root.clone()));
+        let project = db.project();
+        db.write_file(&path, "")?;
+        let file = system_path_to_file(&db, &path).unwrap();
+
+        project.set_included_paths(&mut db, vec![root, path]);
+        assert!(project.files(&db).contains(file));
+
+        project.set_force_exclude(&mut db, true);
+        project.reload_files(&mut db);
+        assert!(!project.files(&db).contains(file));
+        Ok(())
+    }
+
+    #[test]
+    fn opening_a_dependency_enables_diagnostic_indexing() -> anyhow::Result<()> {
+        let metadata = ProjectMetadata::new("test", SystemPathBuf::from("/project"));
+        let mut db = TestDb::new(metadata);
+        let path = "/deps/library.py";
+        db.write_file(path, "if (value := 1):\n    return\n")?;
+        let file = system_path_to_file(&db, path)?;
+        let module = parsed_module(&db, db.program_file(file).python_file(&db)).load(&db);
+        let condition = &module.syntax().body[0].as_if_stmt().unwrap().test;
+
+        let check_index = |db: &TestDb, checked: bool| {
+            let index = semantic_index(db, db.program_file(file));
+            assert!(
+                index
+                    .try_definition(db, condition.as_named_expr().unwrap())
+                    .is_some()
+            );
+            assert_eq!(index.is_boolean_test_root(condition), checked);
+            assert_eq!(index.semantic_syntax_errors().len(), usize::from(checked));
+        };
+
+        let project = db.project();
+        check_index(&db, false);
+        project.open_file(&mut db, file);
+        check_index(&db, true);
+        project.close_file(&mut db, file);
+        check_index(&db, false);
+        Ok(())
+    }
+
+    #[test]
     fn explicit_nested_included_file_is_a_literal_match() {
         let root = SystemPathBuf::from("/project");
         let explicit_file = root.join("build/keep.txt");
@@ -1204,5 +1412,72 @@ mod tests {
                 literal_match: Some(true)
             }
         );
+    }
+
+    #[test]
+    fn disabling_indexing_limits_checks_to_open_files_until_reenabled() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let root = SystemPathBuf::from("/project");
+        let open_path = root.join("open.py");
+        let closed_path = root.join("closed.py");
+        system
+            .memory_file_system()
+            .write_files_all([(&open_path, "missing"), (&closed_path, "missing")])?;
+        let metadata = ProjectMetadata::discover(&root, &system)?;
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        let project = db.project();
+        let open_file = system_path_to_file(&db, &open_path)?;
+        let closed_file = system_path_to_file(&db, &closed_path)?;
+        project.open_file(&mut db, open_file);
+
+        let diagnostic_files = |db: &ProjectDatabase| {
+            let mut files: Vec<_> = db
+                .check()
+                .iter()
+                .map(|diagnostic| {
+                    diagnostic
+                        .primary_span()
+                        .expect("expected a source diagnostic")
+                        .expect_ty_file()
+                })
+                .collect();
+            files.sort_unstable();
+            files
+        };
+
+        project.set_indexing(&mut db, ProjectIndexing::Disabled);
+        assert_eq!(diagnostic_files(&db), [open_file]);
+
+        let mut both_files = [open_file, closed_file];
+        both_files.sort_unstable();
+        project.set_indexing(&mut db, ProjectIndexing::ProjectRoot);
+        assert_eq!(diagnostic_files(&db), both_files);
+
+        Ok(())
+    }
+
+    #[test]
+    fn configuration_reload_preserves_disabled_indexing() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let root = SystemPathBuf::from("/project");
+        system
+            .memory_file_system()
+            .write_file_all(root.join("main.py"), "value = 1")?;
+        let metadata = ProjectMetadata::discover(&root, &system)?;
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        let project = db.project();
+        project.set_indexing(&mut db, ProjectIndexing::Disabled);
+
+        let config = root.join("ty.toml");
+        db.write_file(&config, "[src]\nexclude = ['ignored.py']")?;
+        let change = db.apply_changes(&[ChangeEvent::Created {
+            path: config,
+            kind: CreatedKind::File,
+        }]);
+
+        assert!(change.project_changed());
+        assert!(project.files(&db).is_empty());
+
+        Ok(())
     }
 }

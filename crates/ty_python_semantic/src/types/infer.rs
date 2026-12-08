@@ -51,79 +51,138 @@ use ruff_text_size::{Ranged, TextRange};
 use rustc_hash::FxHashMap;
 use salsa;
 use salsa::plumbing::AsId;
-use std::borrow::Cow;
 pub(super) use ty_python_core::frozen::{FrozenMap, FrozenSet, FrozenValueMap};
 
+use crate::types::context::InferContextResult;
 use crate::types::diagnostic::TypeCheckDiagnostics;
 use crate::types::function::{FunctionDecorators, FunctionType};
-use crate::types::generics::Specialization;
 use crate::types::unpacker::{UnpackResult, Unpacker};
 use crate::types::{
-    ClassLiteral, KnownClass, RecursiveType, StaticClassLiteral, Type, TypeAndQualifiers,
-    TypeQualifiers,
+    ClassLiteral, DeclaredType, KnownClass, RecursiveType, StaticClassLiteral, Type, TypeQualifiers,
 };
 use crate::{Db, FxIndexSet};
 
+pub(super) use builder::MethodCall;
 use builder::TypeInferenceBuilder;
-pub(super) use comparisons::UnsupportedComparisonError;
+pub(super) use comparisons::{RichCompareOperator, UnsupportedComparisonError};
 use ty_python_core::definition::{Definition, DefinitionKind};
-use ty_python_core::expression::Expression;
+use ty_python_core::expression::{Expression, ExpressionKind};
 use ty_python_core::scope::ScopeId;
 use ty_python_core::statement::StatementInner;
 use ty_python_core::unpack::Unpack;
 use ty_python_core::{ExpressionNodeKey, SemanticIndex, Statement, Truthiness, semantic_index};
 
 mod builder;
-mod implicit_alias;
-use implicit_alias::implicit_alias_parameters;
+mod legacy_type_alias;
+pub(super) use legacy_type_alias::legacy_type_alias_parameters;
 mod comparisons;
+mod expression_truthiness;
+pub(crate) use expression_truthiness::TruthinessAnalyzer;
 #[cfg(test)]
 mod tests;
+mod type_context;
+pub(crate) use type_context::TypeContext;
+pub(super) use type_context::TypeContextKind;
 
-/// Infer the type denoted by an implicit alias independently of its runtime value.
+/// The inferred alias type, or a cycle error retaining a type for recovery.
+pub(super) type LegacyTypeAliasResult<'db> = Result<Type<'db>, CyclicTypeAliasError<'db>>;
+
+/// An alias that reaches itself through aliases and unions without a containing type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+pub(super) struct CyclicTypeAliasError<'db> {
+    /// The type available for recovery. Normalizing this type does not make the alias valid.
+    fallback_type: Type<'db>,
+}
+
+/// Infer the type denoted by a legacy type alias independently of its runtime value.
 ///
-/// `_parameters` supplies the formal type parameters collected by [`implicit_alias_parameters`].
-/// Although the function body does not read it, Salsa's `cycle_initial` uses it to construct
-/// `μa. a` with an identity specialization (for example, `T -> T`) on both the recursive type and
-/// its self-reference. This lets recursive uses such as `Alias[int]` or `Alias[list[T]]` specialize
+/// The generic parameters are part of the query key and are used by Salsa's cycle callbacks.
+/// `cycle_initial` uses them to construct `μa. a` with an identity specialization (for example,
+/// `T -> T`) on both the recursive type and its self-reference. This lets recursive uses such as
+/// `Alias[int]` or `Alias[list[T]]` specialize
 /// the provisional type before inference of the alias's body is complete. `cycle_fn` then binds
 /// self-references in the inferred result through [`RecursiveType::recover`].
 ///
 /// For generic aliases, the caller applies explicit type arguments or the default specialization.
 /// If inference does not encounter a cycle, the result need not contain a structural recursive type.
+/// Validation examines the inferred constructor before recovery, so diagnostics do not depend on
+/// which recursive references remain in the recovered type.
 #[salsa::tracked(
-    returns(copy),
-    cycle_initial=|db, id, definition: Definition<'db>, parameters: Option<crate::types::GenericContext<'db>>| {
-        Type::Recursive(RecursiveType::initial(db, definition, id, parameters))
+    returns(ref),
+    cycle_initial=|db, id, _, definition: Definition<'db>, parameters: Option<crate::types::GenericContext<'db>>| {
+        LegacyTypeAliasInference {
+            ty: Ok(Type::Recursive(RecursiveType::initial(db, definition, id, parameters))),
+            context: InferContextResult::default(),
+            legacy_aliases: Box::default(),
+        }
     },
-    cycle_fn=|db, cycle: &salsa::Cycle, _: &Type<'db>, result: Type<'db>, definition: Definition<'db>, parameters: Option<crate::types::GenericContext<'db>>| {
-        RecursiveType::recover(db, definition, cycle.id(), parameters, result)
+    cycle_fn=|db, cycle: &salsa::Cycle, previous: &LegacyTypeAliasInference<'db>, mut result: LegacyTypeAliasInference<'db>, definition: Definition<'db>, parameters: Option<crate::types::GenericContext<'db>>| {
+        let previous = match previous.ty {
+            Ok(ty) => ty,
+            Err(error) => error.fallback_type,
+        };
+        let recover = |ty| RecursiveType::recover(db, definition, cycle, parameters, ty, previous);
+        result.ty = result.ty.map(recover).map_err(|error| CyclicTypeAliasError {
+            fallback_type: recover(error.fallback_type),
+        });
+        result
     },
     heap_size=ruff_memory_usage::heap_size
 )]
-pub(super) fn infer_implicit_alias_type<'db>(
+pub(super) fn infer_legacy_type_alias<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
     _parameters: Option<crate::types::GenericContext<'db>>,
-) -> Type<'db> {
+) -> LegacyTypeAliasInference<'db> {
     let program_file = definition.program_file(db);
     let python_file = program_file.python_file(db);
     let module = parsed_module(db, python_file).load(db);
     let Some(value) = definition.kind(db).value(&module) else {
-        return Type::unknown();
+        return LegacyTypeAliasInference {
+            ty: Ok(Type::unknown()),
+            context: InferContextResult::default(),
+            legacy_aliases: Box::default(),
+        };
     };
-    let index = semantic_index(db, program_file);
     let env = ProgramEnvironment::from_file(program_file);
-    TypeInferenceBuilder::new(
-        db,
-        &env,
-        InferenceRegion::Definition(definition),
-        python_file.file(db),
-        program_file,
-        index,
-        &module,
-    )
-    .finish_implicit_alias_type(definition, value)
+    TypeInferenceBuilder::for_definition(db, &env, definition, &module)
+        .finish_legacy_type_alias(definition, value)
+}
+
+/// The type and diagnostics inferred from an alias's right-hand side.
+///
+/// An alias's own diagnostics are kept separate from those of aliases it references. File
+/// checking collects each referenced alias once, so recursive aliases cannot accumulate each
+/// other's diagnostics during fixed-point iteration.
+#[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+pub(super) struct LegacyTypeAliasInference<'db> {
+    pub(super) ty: LegacyTypeAliasResult<'db>,
+    pub(super) context: InferContextResult,
+    pub(super) legacy_aliases: Box<[Definition<'db>]>,
+}
+
+/// Explain why an ordinary assignment's right-hand side is not a valid type expression.
+///
+/// These diagnostics are attached to errors at references to the value. They are inferred
+/// separately so unchecked dependencies and local suppressions do not hide the explanation.
+#[salsa::tracked(
+    returns(ref),
+    cycle_initial=|_, _, _, _| TypeCheckDiagnostics::default(),
+    heap_size=ruff_memory_usage::heap_size
+)]
+pub(super) fn non_alias_type_expression_diagnostics<'db>(
+    db: &'db dyn Db,
+    definition: Definition<'db>,
+) -> TypeCheckDiagnostics {
+    let program_file = definition.program_file(db);
+    let python_file = program_file.python_file(db);
+    let module = parsed_module(db, python_file).load(db);
+    let Some(value) = definition.kind(db).value(&module) else {
+        return TypeCheckDiagnostics::default();
+    };
+    let env = ProgramEnvironment::from_file(program_file);
+    TypeInferenceBuilder::for_definition(db, &env, definition, &module)
+        .finish_non_alias_type_expression_diagnostics(definition, value)
 }
 
 bitflags::bitflags! {
@@ -197,7 +256,7 @@ fn normalize_collection_use_constraints<'db>(
 /// Use when resolving a place use or public type of a place.
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|db, id, definition: Definition<'db>| {
+    cycle_initial=|db, id, _, definition: Definition<'db>| {
         DefinitionInference::cycle_initial(db, definition, Type::divergent(id))
     },
     cycle_fn=|db: &'db dyn Db, cycle, previous: &DefinitionInference<'db>, inference: DefinitionInference<'db>, definition: Definition<'db>| {
@@ -209,8 +268,8 @@ pub(crate) fn infer_definition_types<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> DefinitionInference<'db> {
-    let program_file = definition.program_file(db);
-    let python_file = program_file.python_file(db);
+    let index = semantic_index(db, definition.program_file(db));
+    let python_file = index.python_file;
     let module = parsed_module(db, python_file).load(db);
     let _span = tracing::trace_span!(
         "infer_definition_types",
@@ -219,16 +278,11 @@ pub(crate) fn infer_definition_types<'db>(
     )
     .entered();
 
-    let index = semantic_index(db, program_file);
-
-    let env = ProgramEnvironment::from_file(program_file);
-
+    let env = ProgramEnvironment::from_program(index.program);
     TypeInferenceBuilder::new(
         db,
         &env,
         InferenceRegion::Definition(definition),
-        python_file.file(db),
-        program_file,
         index,
         &module,
     )
@@ -264,9 +318,14 @@ pub(crate) fn is_discarded_dict_key_assignment<'db>(
 /// `@staticmethod`).
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|_, _, _| FunctionDecoratorInference {
-        has_unknown_decorators: true,
+    cycle_initial=|_, _, _, _| FunctionDecoratorInference {
+        is_cycle_head: true,
+        may_produce_abstract_method: true,
         ..FunctionDecoratorInference::default()
+    },
+    cycle_fn=|_, _, _, mut inference: FunctionDecoratorInference<'db>, _| {
+        inference.is_cycle_head = true;
+        inference
     },
     heap_size=ruff_memory_usage::heap_size
 )]
@@ -274,19 +333,15 @@ pub(crate) fn function_known_decorators<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> FunctionDecoratorInference<'db> {
-    let program_file = definition.program_file(db);
-    let python_file = program_file.python_file(db);
-    let module = parsed_module(db, python_file).load(db);
-    let index = semantic_index(db, program_file);
+    let index = semantic_index(db, definition.program_file(db));
+    let module = parsed_module(db, index.python_file).load(db);
 
-    let env = ProgramEnvironment::from_file(program_file);
+    let env = ProgramEnvironment::from_program(index.program);
 
     TypeInferenceBuilder::new(
         db,
         &env,
         InferenceRegion::FunctionDecorators(definition),
-        python_file.file(db),
-        program_file,
         index,
         &module,
     )
@@ -307,13 +362,17 @@ pub(crate) fn function_known_decorator_flags<'db>(
 /// function-definition inference.
 #[derive(Debug, Eq, PartialEq, Default, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) struct FunctionDecoratorInference<'db> {
+    is_cycle_head: bool,
     expression_types: FrozenMap<ExpressionNodeKey, Type<'db>>,
+    deferred_name_loads: FrozenSet<ExpressionNodeKey>,
     bindings: Box<[(Definition<'db>, Type<'db>)]>,
     called_functions: Box<[FunctionType<'db>]>,
+    legacy_aliases: Box<[Definition<'db>]>,
     known_decorators: FunctionDecorators,
-    /// Whether any decorator is unrecognized, or decorator inference is incomplete.
-    has_unknown_decorators: bool,
-    diagnostics: TypeCheckDiagnostics,
+    /// Whether a decorator could produce an explicitly abstract method, or decorator
+    /// inference is incomplete.
+    may_produce_abstract_method: bool,
+    context: InferContextResult,
 }
 
 impl<'db> FunctionDecoratorInference<'db> {
@@ -338,16 +397,20 @@ impl<'db> FunctionDecoratorInference<'db> {
         &self.called_functions
     }
 
-    pub(super) fn known_decorators(&self) -> FunctionDecorators {
+    fn legacy_aliases(&self) -> &[Definition<'db>] {
+        &self.legacy_aliases
+    }
+
+    fn known_decorators(&self) -> FunctionDecorators {
         self.known_decorators
     }
 
-    pub(super) fn has_unknown_decorators(&self) -> bool {
-        self.has_unknown_decorators
+    pub(super) fn may_produce_abstract_method(&self) -> bool {
+        self.may_produce_abstract_method
     }
 
-    fn diagnostics(&self) -> &TypeCheckDiagnostics {
-        &self.diagnostics
+    fn context_result(&self) -> &InferContextResult {
+        &self.context
     }
 }
 
@@ -358,7 +421,7 @@ impl<'db> FunctionDecoratorInference<'db> {
 /// Function parameter defaults are inferred separately by [`infer_function_default_types`].
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|db, id, definition: Definition<'db>| {
+    cycle_initial=|db, id, _, definition: Definition<'db>| {
         DefinitionInference::cycle_initial(db, definition, Type::divergent(id))
     },
     cycle_fn=|db: &'db dyn Db, cycle, previous: &DefinitionInference<'db>, inference: DefinitionInference<'db>, definition: Definition<'db>| {
@@ -370,8 +433,8 @@ pub(crate) fn infer_deferred_types<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> DefinitionInference<'db> {
-    let program_file = definition.program_file(db);
-    let python_file = program_file.python_file(db);
+    let index = semantic_index(db, definition.program_file(db));
+    let python_file = index.python_file;
     let module = parsed_module(db, python_file).load(db);
     let _span = tracing::trace_span!(
         "infer_deferred_types",
@@ -381,16 +444,12 @@ pub(crate) fn infer_deferred_types<'db>(
     )
     .entered();
 
-    let index = semantic_index(db, program_file);
-
-    let env = ProgramEnvironment::from_file(program_file);
+    let env = ProgramEnvironment::from_program(index.program);
 
     TypeInferenceBuilder::new(
         db,
         &env,
         InferenceRegion::Deferred(definition),
-        python_file.file(db),
-        program_file,
         index,
         &module,
     )
@@ -404,7 +463,7 @@ pub(crate) fn infer_deferred_types<'db>(
 /// Keeping the results separate also avoids caching annotation expressions twice.
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|db, id, definition: Definition<'db>| {
+    cycle_initial=|db, id, _, definition: Definition<'db>| {
         DefinitionInference::cycle_initial(db, definition, Type::divergent(id))
     },
     cycle_fn=|db: &'db dyn Db, cycle, previous: &DefinitionInference<'db>, inference: DefinitionInference<'db>, definition: Definition<'db>| {
@@ -416,18 +475,14 @@ pub(crate) fn infer_function_default_types<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
 ) -> DefinitionInference<'db> {
-    let program_file = definition.program_file(db);
-    let python_file = program_file.python_file(db);
-    let module = parsed_module(db, python_file).load(db);
-    let index = semantic_index(db, program_file);
-    let env = ProgramEnvironment::from_file(program_file);
+    let index = semantic_index(db, definition.program_file(db));
+    let module = parsed_module(db, index.python_file).load(db);
+    let env = ProgramEnvironment::from_program(index.program);
 
     TypeInferenceBuilder::new(
         db,
         &env,
         InferenceRegion::FunctionDefaults(definition),
-        python_file.file(db),
-        program_file,
         index,
         &module,
     )
@@ -438,9 +493,9 @@ pub(crate) fn infer_function_default_types<'db>(
 /// Use when checking a scope, or needing to provide a type for an arbitrary expression in the
 /// scope.
 ///
-/// Unlike [`infer_scope_types`], this function does not take a type context, as it may infer
+/// Unlike `infer_scope_types`, this function does not take a type context, as it may infer
 /// the parent scope to obtain the necessary type context by which to infer the inner scope.
-pub(crate) fn infer_complete_scope_types<'db>(
+pub fn infer_complete_scope_types<'db>(
     db: &'db dyn Db,
     scope: ScopeId<'db>,
 ) -> &'db ScopeInference<'db> {
@@ -478,7 +533,7 @@ pub(crate) fn infer_scope_types<'db>(
 
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|_, id, _| ScopeInference::cycle_initial(Type::divergent(id)),
+    cycle_initial=|_, id, _, _| ScopeInference::cycle_initial(Type::divergent(id)),
     cycle_fn=|db, cycle, previous: &ScopeInference<'db>, inference: ScopeInference<'db>, input: InferScope<'db>| {
         let (scope, _) = input.into_inner(db);
         let env = ProgramEnvironment::from_scope(scope);
@@ -491,29 +546,17 @@ pub(crate) fn infer_scope_types_impl<'db>(
     input: InferScope<'db>,
 ) -> ScopeInference<'db> {
     let (scope, tcx) = input.into_inner(db);
-    let program_file = scope.program_file(db);
-    let python_file = program_file.python_file(db);
+    // This query already depends on the AST and isolates callers through its inferred types.
+    let index = semantic_index(db, scope.program_file(db));
+    let python_file = index.python_file;
     let _span =
         tracing::trace_span!("infer_scope_types", scope=?scope.as_id(), ?python_file).entered();
 
     let module = parsed_module(db, python_file).load(db);
+    let env = ProgramEnvironment::from_program(index.program);
 
-    // Using the index here is fine because the code below depends on the AST anyway.
-    // The isolation of the query is by the return inferred types.
-    let index = semantic_index(db, program_file);
-
-    let env = ProgramEnvironment::from_file(program_file);
-
-    TypeInferenceBuilder::new(
-        db,
-        &env,
-        InferenceRegion::Scope(scope, tcx),
-        python_file.file(db),
-        program_file,
-        index,
-        &module,
-    )
-    .finish_scope()
+    TypeInferenceBuilder::new(db, &env, InferenceRegion::Scope(scope, tcx), index, &module)
+        .finish_scope()
 }
 
 /// Infer all types for an [`Expression`] (including sub-expressions).
@@ -528,9 +571,62 @@ pub(crate) fn infer_expression_types<'db>(
     infer_expression_types_impl(db, InferExpression::new(db, expression, tcx))
 }
 
+/// A loop predicate can depend on bindings it guards in the previous iteration.
+/// Evaluate it in the caller's query to keep an extra query out of that cycle.
+pub(crate) fn infer_predicate_truthiness<'db>(
+    db: &'db dyn Db,
+    expression: Expression<'db>,
+) -> Truthiness {
+    if matches!(
+        expression.kind(db),
+        ExpressionKind::Predicate { in_loop: true, .. }
+    ) {
+        evaluate_predicate_truthiness(db, expression)
+    } else {
+        cached_predicate_truthiness(db, expression)
+    }
+}
+
+/// Reachability walks can revisit the same predicate for many different bindings.
+#[salsa::tracked(
+    returns(copy),
+    cycle_initial = |_, _, _, _| Truthiness::Ambiguous,
+    cycle_fn = |_, cycle: &salsa::Cycle, previous: &Truthiness, current: Truthiness, _| {
+        // A predicate can guard one of its own inputs. Keep both outcomes when iterations
+        // disagree, but give the initial ambiguous result a chance to resolve first.
+        if cycle.iteration() > crate::TAINTED_CYCLES {
+            previous.union(current)
+        } else {
+            current
+        }
+    },
+    heap_size = get_size2::GetSize::get_heap_size
+)]
+fn cached_predicate_truthiness<'db>(db: &'db dyn Db, expression: Expression<'db>) -> Truthiness {
+    evaluate_predicate_truthiness(db, expression)
+}
+
+/// A widened operand can require a new metaclass lookup, so evaluate truthiness after
+/// expression inference has normalized the operand types.
+fn evaluate_predicate_truthiness<'db>(db: &'db dyn Db, expression: Expression<'db>) -> Truthiness {
+    let ExpressionKind::Predicate { context, .. } = expression.kind(db) else {
+        return Truthiness::Ambiguous;
+    };
+    let inference = infer_expression_types(db, expression, TypeContext::default());
+    let env = ProgramEnvironment::from_scope(expression.scope(db));
+    let module = parsed_module(db, expression.python_file(db)).load(db);
+    TruthinessAnalyzer::new(
+        db,
+        &env,
+        |node| inference.expression_type(node),
+        |node| inference.comparison_truthiness(node),
+    )
+    .truthiness(expression.node_ref(db).node(&module), context)
+}
+
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=expression_cycle_initial,
+    cycle_initial=|db, id, _, input| expression_cycle_initial(db, id, input),
     cycle_fn=|db, cycle, previous: &ExpressionInference<'db>, inference: ExpressionInference<'db>, input: InferExpression<'db>| {
         let (expression, _) = input.into_inner(db);
         let env = ProgramEnvironment::from_scope(expression.scope(db));
@@ -544,8 +640,8 @@ pub(super) fn infer_expression_types_impl<'db>(
 ) -> ExpressionInference<'db> {
     let (expression, tcx) = input.into_inner(db);
 
-    let program_file = expression.program_file(db);
-    let python_file = program_file.python_file(db);
+    let index = semantic_index(db, expression.program_file(db));
+    let python_file = index.python_file;
     let module = parsed_module(db, python_file).load(db);
     let _span = tracing::trace_span!(
         "infer_expression_types",
@@ -555,16 +651,12 @@ pub(super) fn infer_expression_types_impl<'db>(
     )
     .entered();
 
-    let index = semantic_index(db, program_file);
-
-    let env = ProgramEnvironment::from_file(program_file);
+    let env = ProgramEnvironment::from_program(index.program);
 
     TypeInferenceBuilder::new(
         db,
         &env,
         InferenceRegion::Expression(expression, tcx),
-        python_file.file(db),
-        program_file,
         index,
         &module,
     )
@@ -612,7 +704,7 @@ pub(crate) fn infer_expression_type<'db>(
 
 #[salsa::tracked(
     returns(copy),
-    cycle_initial=|_, id, _| Type::divergent(id),
+    cycle_initial=|_, id, _, _| Type::divergent(id),
     cycle_fn=|db, cycle, previous: &Type<'db>, result: Type<'db>, input: InferExpression<'db>| {
         let (expression, _) = input.into_inner(db);
         let env = ProgramEnvironment::from_scope(expression.scope(db));
@@ -652,7 +744,7 @@ pub(super) fn infer_statement_types<'db>(
 
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|db, id, statement: StatementInner<'db>| {
+    cycle_initial=|db, id, _, statement: StatementInner<'db>| {
         StatementInferenceInner::cycle_initial(statement.scope(db), Type::divergent(id))
     },
     cycle_fn=|db, cycle, previous: &StatementInferenceInner<'db>, inference: StatementInferenceInner<'db>, statement: StatementInner<'db>| {
@@ -665,8 +757,8 @@ fn infer_statement_types_impl<'db>(
     db: &'db dyn Db,
     statement: StatementInner<'db>,
 ) -> StatementInferenceInner<'db> {
-    let program_file = statement.program_file(db);
-    let python_file = program_file.python_file(db);
+    let index = semantic_index(db, statement.program_file(db));
+    let python_file = index.python_file;
     let module = parsed_module(db, python_file).load(db);
     let _span = tracing::trace_span!(
         "infer_statement_types",
@@ -676,16 +768,12 @@ fn infer_statement_types_impl<'db>(
     )
     .entered();
 
-    let index = semantic_index(db, program_file);
-
-    let env = ProgramEnvironment::from_file(program_file);
+    let env = ProgramEnvironment::from_program(index.program);
 
     TypeInferenceBuilder::new(
         db,
         &env,
         InferenceRegion::Statement(statement),
-        python_file.file(db),
-        program_file,
         index,
         &module,
     )
@@ -716,7 +804,7 @@ impl<'db> InferExpression<'db> {
         expression: Expression<'db>,
         tcx: TypeContext<'db>,
     ) -> InferExpression<'db> {
-        if tcx.annotation.is_some() {
+        if tcx.expected_type().is_some() {
             InferExpression::WithContext(ExpressionWithContext::new(db, expression, tcx))
         } else {
             InferExpression::Bare(expression)
@@ -751,7 +839,7 @@ pub(super) struct ScopeWithContext<'db> {
 
 impl<'db> InferScope<'db> {
     fn new(db: &'db dyn Db, scope: ScopeId<'db>, tcx: TypeContext<'db>) -> InferScope<'db> {
-        if tcx.annotation.is_some() {
+        if tcx.expected_type().is_some() {
             InferScope::WithContext(ScopeWithContext::new(db, scope, tcx))
         } else {
             InferScope::Bare(scope)
@@ -768,78 +856,6 @@ impl<'db> InferScope<'db> {
     }
 }
 
-/// The type context for a given expression, namely the type annotation
-/// in an annotated assignment.
-///
-/// Knowing the outer type context when inferring an expression can enable
-/// more precise inference results, aka "bidirectional type inference".
-#[derive(
-    Default, Copy, Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue,
-)]
-pub(crate) struct TypeContext<'db> {
-    pub(crate) annotation: Option<Type<'db>>,
-}
-
-impl<'db> TypeContext<'db> {
-    pub(crate) fn new(annotation: Option<Type<'db>>) -> Self {
-        Self { annotation }
-    }
-
-    /// If the type annotation is a specialized instance of the given `KnownClass`, returns the
-    /// specialization.
-    fn known_specialization(
-        &self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        known_class: KnownClass,
-    ) -> Option<Specialization<'db>> {
-        self.annotation
-            .and_then(|ty| ty.known_specialization(db, env, known_class))
-    }
-
-    fn map(self, f: impl FnOnce(Type<'db>) -> Type<'db>) -> Self {
-        Self {
-            annotation: self.annotation.map(f),
-        }
-    }
-
-    fn is_typealias(&self) -> bool {
-        self.annotation
-            .is_some_and(|ty| ty.is_typealias_special_form())
-    }
-
-    /// If the type annotation is a union, returns the target elements that it can be narrowed to.
-    fn narrow_targets(
-        &self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-    ) -> Option<Cow<'db, [Type<'db>]>> {
-        let union = self.annotation?.as_union_like(db)?;
-
-        let targets = if union.has_aliases(db) {
-            let expanded = union.expand_aliases(db, env);
-            if let Some(union) = expanded.as_union_like(db) {
-                Cow::Borrowed(union.elements(db))
-            } else {
-                Cow::Owned(vec![expanded])
-            }
-        } else {
-            Cow::Borrowed(union.elements(db))
-        };
-
-        // TODO: We could theoretically attempt to narrow to every element of
-        // the power set of this union. However, this leads to an exponential
-        // explosion of inference attempts, and is rarely needed in practice.
-        Some(targets)
-    }
-}
-
-impl<'db> From<Type<'db>> for TypeContext<'db> {
-    fn from(annotation: Type<'db>) -> Self {
-        Self::new(Some(annotation))
-    }
-}
-
 /// Infer the types for an [`Unpack`] operation.
 ///
 /// This infers the expression type and performs structural match against the target expression
@@ -848,7 +864,7 @@ impl<'db> From<Type<'db>> for TypeContext<'db> {
 /// during this unpacking.
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|_, id, _| UnpackResult::cycle_initial(Type::divergent(id)),
+    cycle_initial=|_, id, _, _| UnpackResult::cycle_initial(Type::divergent(id)),
     cycle_fn=|db, cycle, previous: &UnpackResult<'db>, result: UnpackResult<'db>, unpack: Unpack<'db>| {
         let env = ProgramEnvironment::from_file(unpack.program_file(db));
         result.cycle_normalized(db, &env, previous, cycle)
@@ -890,7 +906,7 @@ pub(crate) fn nearest_enclosing_class<'db>(
         .ancestor_scopes(scope.file_scope_id(db))
         .find_map(|(_, ancestor_scope)| {
             let class = ancestor_scope.node().as_class()?;
-            let definition = semantic.expect_single_definition(class);
+            let definition = semantic.expect_single_definition(db, class);
             original_class_type(db, definition).and_then(ClassLiteral::as_static)
         })
 }
@@ -937,7 +953,7 @@ pub(crate) fn nearest_enclosing_function<'db>(
         .ancestor_scopes(scope.file_scope_id(db))
         .find_map(|(_, ancestor_scope)| {
             let func = ancestor_scope.node().as_function()?;
-            let definition = semantic.expect_single_definition(func);
+            let definition = semantic.expect_single_definition(db, func);
             infer_definition_types(db, definition).function_type(definition)
         })
 }
@@ -962,6 +978,12 @@ pub(crate) enum InferenceRegion<'db> {
 }
 
 impl<'db> InferenceRegion<'db> {
+    /// Whether to collect binding types from nested inference regions.
+    /// Scope inference leaves these types to the individual definition queries.
+    fn collects_bindings(self) -> bool {
+        !matches!(self, Self::Scope(..))
+    }
+
     fn scope(self, db: &'db dyn Db) -> ScopeId<'db> {
         match self {
             InferenceRegion::Statement(statement) => statement.scope(db),
@@ -977,7 +999,7 @@ impl<'db> InferenceRegion<'db> {
 
 /// The inferred types for a scope region.
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
-pub(crate) struct ScopeInference<'db> {
+pub struct ScopeInference<'db> {
     /// The types of every expression in this region.
     expressions: FrozenValueMap<ExpressionNodeKey, Type<'db>>,
 
@@ -987,8 +1009,14 @@ pub(crate) struct ScopeInference<'db> {
 
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, Default, salsa::SalsaValue)]
 struct ScopeInferenceExtra<'db> {
+    /// Aliases whose type-expression diagnostics are needed by this region.
+    legacy_aliases: Box<[Definition<'db>]>,
+
     /// String annotations found in this region
     string_annotations: FrozenSet<ExpressionNodeKey>,
+
+    /// Name loads inferred as deferred.
+    deferred_name_loads: FrozenSet<ExpressionNodeKey>,
 
     /// Type qualifiers (`Required`, `NotRequired`, etc.) for annotation expressions.
     qualifiers: FrozenMap<ExpressionNodeKey, TypeQualifiers>,
@@ -1005,15 +1033,29 @@ struct ScopeInferenceExtra<'db> {
     /// The fallback type for missing expressions/bindings/declarations or recursive type inference.
     cycle_recovery: Option<Type<'db>>,
 
-    /// The diagnostics for this region.
-    diagnostics: TypeCheckDiagnostics,
+    /// Diagnostics and semantic validity for this region.
+    context: InferContextResult,
+
+    /// For function bodies, this type represents the inferred return type, a union of all types inferred
+    /// for the expressions in reachable `return` statements, and possibly `None` if control flow can
+    /// reach the end of the function. This type is `Never` if the function cannot return.
+    return_type: Option<Type<'db>>,
 }
 
 impl<'db> ScopeInference<'db> {
+    pub(crate) fn is_deferred_name_load(&self, name: &ast::ExprName) -> bool {
+        self.extra.as_deref().is_some_and(|extra| {
+            extra
+                .deferred_name_loads
+                .contains(&ast::ExprRef::Name(name).into())
+        })
+    }
+
     fn cycle_initial(cycle_recovery: Type<'db>) -> Self {
         Self {
             extra: Some(Box::new(ScopeInferenceExtra {
                 cycle_recovery: Some(cycle_recovery),
+                return_type: Some(cycle_recovery),
                 ..ScopeInferenceExtra::default()
             })),
             expressions: FrozenValueMap::default(),
@@ -1043,6 +1085,10 @@ impl<'db> ScopeInference<'db> {
         }
 
         if let Some(extra) = self.extra.as_deref_mut() {
+            if let Some(return_type) = &mut extra.return_type {
+                *return_type =
+                    return_type.cycle_normalized(db, env, previous_inference.return_type(), cycle);
+            }
             normalize_collection_use_constraints(
                 db,
                 env,
@@ -1054,8 +1100,23 @@ impl<'db> ScopeInference<'db> {
         self
     }
 
+    pub(super) fn return_type(&self) -> Type<'db> {
+        self.extra
+            .as_deref()
+            .and_then(|extra| extra.return_type)
+            .unwrap_or_else(Type::unknown)
+    }
+
     pub(crate) fn diagnostics(&self) -> Option<&TypeCheckDiagnostics> {
-        self.extra.as_deref().map(|extra| &extra.diagnostics)
+        self.extra
+            .as_deref()
+            .map(|extra| &extra.context.diagnostics)
+    }
+
+    pub(crate) fn legacy_aliases(&self) -> &[Definition<'db>] {
+        self.extra
+            .as_deref()
+            .map_or(&[], |extra| &extra.legacy_aliases)
     }
 
     pub(crate) fn expression_type(&self, expression: impl Into<ExpressionNodeKey>) -> Type<'db> {
@@ -1119,8 +1180,9 @@ impl<'db> ScopeInference<'db> {
 /// The result of inferring a declaration recorded by the semantic index.
 #[derive(Debug, Clone, Copy, Eq, PartialEq, get_size2::GetSize)]
 pub(crate) enum InferredDeclaration<'db> {
-    /// A valid declaration with an inferred declared type.
-    Declared(TypeAndQualifiers<'db>),
+    /// A declaration accepted for this target. Its annotation may supply only qualifiers
+    /// or a recovery type.
+    Declared(DeclaredType<'db>),
     /// An invalid declaration that should not participate in declaration resolution.
     ///
     /// For example, `obj.attr: int` when `obj` is not a valid implicit receiver, or
@@ -1129,7 +1191,7 @@ pub(crate) enum InferredDeclaration<'db> {
 }
 
 impl<'db> InferredDeclaration<'db> {
-    pub(crate) fn declared(self) -> Option<TypeAndQualifiers<'db>> {
+    pub(crate) fn declared(self) -> Option<DeclaredType<'db>> {
         match self {
             InferredDeclaration::Declared(declared) => Some(declared),
             InferredDeclaration::Rejected => None,
@@ -1163,13 +1225,14 @@ enum DefinitionTypes<'db> {
     #[default]
     Empty,
     Binding(Type<'db>),
-    Declaration(TypeAndQualifiers<'db>),
-    BindingAndDeclaration(TypeAndQualifiers<'db>),
+    Declaration(DeclaredType<'db>),
+    /// The binding takes the declaration's type, or `Unknown` for a bare qualifier.
+    BindingAndDeclaration(DeclaredType<'db>),
     Other(Box<OtherDefinitionTypes<'db>>),
 }
 
 type DefinitionBinding<'db> = (Definition<'db>, Type<'db>);
-type DefinitionDeclaration<'db> = (Definition<'db>, TypeAndQualifiers<'db>);
+type DefinitionDeclaration<'db> = (Definition<'db>, DeclaredType<'db>);
 
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 struct OtherDefinitionTypes<'db> {
@@ -1190,7 +1253,7 @@ impl<'db> DefinitionTypes<'db> {
             ([(binding, binding_ty)], [(declaration, declaration_ty)])
                 if *binding == owner
                     && binding == declaration
-                    && *binding_ty == declaration_ty.inner_type() =>
+                    && *binding_ty == declaration_ty.inner_type_or_unknown() =>
             {
                 Self::BindingAndDeclaration(*declaration_ty)
             }
@@ -1214,7 +1277,7 @@ impl<'db> DefinitionTypes<'db> {
         &self,
         owner: Definition<'db>,
         definition: Definition<'db>,
-    ) -> Option<TypeAndQualifiers<'db>> {
+    ) -> Option<DeclaredType<'db>> {
         self.declarations(owner)
             .find_map(|(candidate, ty)| (candidate == definition).then_some(ty))
     }
@@ -1242,10 +1305,12 @@ impl<'db> DefinitionTypes<'db> {
         cycle: &salsa::Cycle,
         owner: Definition<'db>,
         definition: Definition<'db>,
-        ty: TypeAndQualifiers<'db>,
-    ) -> TypeAndQualifiers<'db> {
-        if let Some(previous_ty) = previous.declaration_type(owner, definition) {
-            ty.map_type(|inner| inner.cycle_normalized(db, env, previous_ty.inner_type(), cycle))
+        ty: DeclaredType<'db>,
+    ) -> DeclaredType<'db> {
+        if let Some(previous_ty) = previous.declaration_type(owner, definition)
+            && let Some(previous_inner) = previous_ty.inner_type()
+        {
+            ty.map_type(|inner| inner.cycle_normalized(db, env, previous_inner, cycle))
         } else {
             ty.map_type(|inner| inner.recursive_type_normalized(db, env, cycle))
         }
@@ -1275,7 +1340,7 @@ impl<'db> DefinitionTypes<'db> {
                     cycle,
                     owner,
                     owner,
-                    declaration_ty.inner_type(),
+                    declaration_ty.inner_type_or_unknown(),
                 );
                 let declaration_ty = Self::normalize_declaration(
                     db,
@@ -1287,7 +1352,7 @@ impl<'db> DefinitionTypes<'db> {
                     declaration_ty,
                 );
 
-                if binding_ty == declaration_ty.inner_type() {
+                if binding_ty == declaration_ty.inner_type_or_unknown() {
                     Self::BindingAndDeclaration(declaration_ty)
                 } else {
                     Self::Other(Box::new(OtherDefinitionTypes {
@@ -1317,7 +1382,7 @@ impl<'db> DefinitionTypes<'db> {
                     ([(binding, binding_ty)], [(declaration, declaration_ty)])
                         if *binding == owner
                             && binding == declaration
-                            && *binding_ty == declaration_ty.inner_type() =>
+                            && *binding_ty == declaration_ty.inner_type_or_unknown() =>
                     {
                         Self::BindingAndDeclaration(*declaration_ty)
                     }
@@ -1333,9 +1398,10 @@ impl<'db> DefinitionTypes<'db> {
     ) -> impl ExactSizeIterator<Item = (Definition<'db>, Type<'db>)> {
         match self {
             Self::Binding(ty) => Either::Left(std::iter::once((owner, *ty))),
-            Self::BindingAndDeclaration(declaration) => {
-                Either::Left(std::iter::once((owner, declaration.inner_type())))
-            }
+            Self::BindingAndDeclaration(declaration) => Either::Left(std::iter::once((
+                owner,
+                declaration.inner_type_or_unknown(),
+            ))),
             Self::Other(other) => Either::Right(other.bindings.iter().copied()),
             Self::Empty | Self::Declaration(..) => Either::Right([].iter().copied()),
         }
@@ -1344,7 +1410,7 @@ impl<'db> DefinitionTypes<'db> {
     fn declarations(
         &self,
         owner: Definition<'db>,
-    ) -> impl ExactSizeIterator<Item = (Definition<'db>, TypeAndQualifiers<'db>)> {
+    ) -> impl ExactSizeIterator<Item = DefinitionDeclaration<'db>> {
         match self {
             Self::Declaration(declaration) | Self::BindingAndDeclaration(declaration) => {
                 Either::Left(std::iter::once((owner, *declaration)))
@@ -1365,7 +1431,10 @@ enum DefinitionInferenceExtra<'db> {
     /// Deferred definitions are the only extra data for most definitions with annotations.
     Deferred(Box<[Definition<'db>]>),
 
-    Diagnostics(Box<TypeCheckDiagnostics>),
+    Context(Box<InferContextResult>),
+
+    /// Invalid type form with no emitted diagnostics or used suppressions.
+    InvalidTypeForm,
 
     Undecorated(Box<Type<'db>>),
 
@@ -1377,6 +1446,8 @@ enum DefinitionInferenceExtra<'db> {
     ExpectedTypes(FrozenMap<ExpressionNodeKey, Type<'db>>),
 
     StringAnnotations(FrozenSet<ExpressionNodeKey>),
+
+    DeferredNameLoads(FrozenSet<ExpressionNodeKey>),
 
     DiscardsDictKeyAssignments,
 
@@ -1391,12 +1462,18 @@ struct DeferredAndUndecorated<'db> {
 
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, Default, salsa::SalsaValue)]
 struct OtherDefinitionInferenceExtra<'db> {
+    /// Aliases whose type-expression diagnostics are needed by this region.
+    legacy_aliases: Box<[Definition<'db>]>,
+
     /// Condition truthiness retained for checks of enclosing conditions containing walrus expressions.
     /// See [`ExpressionInferenceExtra::comparison_truthiness`] for the distinction from value types.
     comparison_truthiness: FrozenMap<ExpressionNodeKey, Truthiness>,
 
     /// String annotations found in this region
     string_annotations: FrozenSet<ExpressionNodeKey>,
+
+    /// Name loads inferred as deferred.
+    deferred_name_loads: FrozenSet<ExpressionNodeKey>,
 
     /// Expected types for expression nodes tracked for IDE completion.
     expected_types: FrozenMap<ExpressionNodeKey, Type<'db>>,
@@ -1416,13 +1493,13 @@ struct OtherDefinitionInferenceExtra<'db> {
     /// The definitions that have some deferred parts.
     deferred: Box<[Definition<'db>]>,
 
-    /// The diagnostics for this region.
-    diagnostics: TypeCheckDiagnostics,
+    /// Diagnostics and semantic validity for this region.
+    context: InferContextResult,
 
     /// For decorated function or class definitions, the type before applying decorators.
     undecorated_type: Option<Type<'db>>,
 
-    /// Input types for failed decorator applications that are checked after inference.
+    /// Input types for decorator applications that need validation after inference.
     deferred_decorator_calls: FrozenMap<ExpressionNodeKey, Type<'db>>,
 
     /// Whether synthesized dictionary-key assignments derived from the right-hand side should be
@@ -1445,8 +1522,15 @@ impl<'db> DefinitionInferenceExtra<'db> {
                 deferred,
                 ..OtherDefinitionInferenceExtra::default()
             },
-            Self::Diagnostics(diagnostics) => OtherDefinitionInferenceExtra {
-                diagnostics: *diagnostics,
+            Self::Context(context) => OtherDefinitionInferenceExtra {
+                context: *context,
+                ..OtherDefinitionInferenceExtra::default()
+            },
+            Self::InvalidTypeForm => OtherDefinitionInferenceExtra {
+                context: InferContextResult {
+                    has_invalid_type_form: true,
+                    ..InferContextResult::default()
+                },
                 ..OtherDefinitionInferenceExtra::default()
             },
             Self::Undecorated(undecorated_type) => OtherDefinitionInferenceExtra {
@@ -1474,6 +1558,10 @@ impl<'db> DefinitionInferenceExtra<'db> {
             },
             Self::StringAnnotations(string_annotations) => OtherDefinitionInferenceExtra {
                 string_annotations,
+                ..OtherDefinitionInferenceExtra::default()
+            },
+            Self::DeferredNameLoads(deferred_name_loads) => OtherDefinitionInferenceExtra {
+                deferred_name_loads,
                 ..OtherDefinitionInferenceExtra::default()
             },
             Self::DiscardsDictKeyAssignments => OtherDefinitionInferenceExtra {
@@ -1540,7 +1628,7 @@ impl<'db> DefinitionInference<'db> {
 
             if assignment.value(&module).is_none()
                 && index
-                    .use_def_map(definition.file_scope(db))
+                    .use_def_map(db, definition.file_scope(db))
                     .bindings_at_definition(definition)
                     .any(|binding| {
                         binding
@@ -1554,8 +1642,6 @@ impl<'db> DefinitionInference<'db> {
                     db,
                     &env,
                     InferenceRegion::Definition(definition),
-                    python_file.file(db),
-                    program_file,
                     index,
                     &module,
                 )
@@ -1624,12 +1710,7 @@ impl<'db> DefinitionInference<'db> {
                 .and_then(DefinitionInferenceExtra::collection_use_constraints)
             && !previous_constraints.is_empty()
         {
-            let mut extra = self
-                .extra
-                .take()
-                .map_or_else(OtherDefinitionInferenceExtra::default, |extra| {
-                    extra.into_other()
-                });
+            let mut extra = self.extra.take().map_or_default(|extra| extra.into_other());
             extend_collection_use_constraints(
                 &mut extra.collection_use_constraints,
                 previous_constraints,
@@ -1667,12 +1748,7 @@ impl<'db> DefinitionInference<'db> {
             |expression| previous.expression_type(expression).bool(db, env),
         );
         if comparison_truthiness.iter().next().is_some() {
-            let mut extra = self
-                .extra
-                .take()
-                .map_or_else(OtherDefinitionInferenceExtra::default, |extra| {
-                    extra.into_other()
-                });
+            let mut extra = self.extra.take().map_or_default(|extra| extra.into_other());
             extra.comparison_truthiness = comparison_truthiness;
             self.extra = Some(Box::new(DefinitionInferenceExtra::Other(Box::new(extra))));
         }
@@ -1691,6 +1767,16 @@ impl<'db> DefinitionInference<'db> {
             .get(&expression.into())
             .copied()
             .or_else(|| self.fallback_type())
+    }
+
+    /// Returns whether inference parsed this expression as a string annotation.
+    pub(super) fn is_string_annotation(&self, expression: impl Into<ExpressionNodeKey>) -> bool {
+        let annotations = match self.extra.as_deref() {
+            Some(DefinitionInferenceExtra::StringAnnotations(annotations)) => annotations,
+            Some(DefinitionInferenceExtra::Other(extra)) => &extra.string_annotations,
+            _ => return false,
+        };
+        annotations.contains(&expression.into())
     }
 
     fn collection_use_constraints(
@@ -1768,7 +1854,7 @@ impl<'db> DefinitionInference<'db> {
             })
             .or_else(|| {
                 self.fallback_type()
-                    .map(TypeAndQualifiers::declared)
+                    .map(DeclaredType::from_type)
                     .map(InferredDeclaration::Declared)
             })
             .unwrap_or(InferredDeclaration::Rejected)
@@ -1777,7 +1863,7 @@ impl<'db> DefinitionInference<'db> {
     fn declarations(
         &self,
         owner: Definition<'db>,
-    ) -> impl ExactSizeIterator<Item = (Definition<'db>, TypeAndQualifiers<'db>)> {
+    ) -> impl ExactSizeIterator<Item = DefinitionDeclaration<'db>> {
         self.types.declarations(owner)
     }
 
@@ -1788,7 +1874,7 @@ impl<'db> DefinitionInference<'db> {
         }
     }
 
-    fn discards_dict_key_assignments(&self) -> bool {
+    pub(crate) fn discards_dict_key_assignments(&self) -> bool {
         match self.extra.as_deref() {
             Some(DefinitionInferenceExtra::DiscardsDictKeyAssignments) => true,
             Some(DefinitionInferenceExtra::Other(extra)) => extra.discards_dict_key_assignments,
@@ -1828,7 +1914,7 @@ impl<'db> DefinitionInference<'db> {
         } else {
             self.inferred_declaration(definition)
                 .declared()?
-                .inner_type()
+                .inner_type()?
         };
 
         ty.as_function_literal()
@@ -1860,14 +1946,7 @@ fn widen_comparison_truthiness(
                 .and_then(|overrides| overrides.get(expression))
                 .copied()
                 .unwrap_or_else(|| previous_fallback(*expression));
-            (
-                *expression,
-                if truthiness == previous_truthiness {
-                    truthiness
-                } else {
-                    Truthiness::Ambiguous
-                },
-            )
+            (*expression, truthiness.union(previous_truthiness))
         })
         .collect()
 }
@@ -1888,8 +1967,14 @@ pub(crate) struct ExpressionInference<'db> {
 /// Extra data that only exists for few inferred expression regions.
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, Default, salsa::SalsaValue)]
 struct ExpressionInferenceExtra<'db> {
+    /// Aliases whose type-expression diagnostics are needed by this region.
+    legacy_aliases: Box<[Definition<'db>]>,
+
     /// String annotations found in this region
     string_annotations: FrozenSet<ExpressionNodeKey>,
+
+    /// Name loads inferred as deferred.
+    deferred_name_loads: FrozenSet<ExpressionNodeKey>,
 
     /// Expected types for expression nodes tracked for IDE completion.
     expected_types: FrozenMap<ExpressionNodeKey, Type<'db>>,
@@ -1907,9 +1992,9 @@ struct ExpressionInferenceExtra<'db> {
     /// `AlwaysFalse`, but its value type must still include objects returned by the first comparison.
     ///
     /// The same distinction matters for `and`/`or`, but their operands have separate expression
-    /// nodes with inferred types. [`crate::reachability::analyze_condition_expression`] can
-    /// reconstruct their condition truthiness by recursively visiting those operands, without
-    /// relying on the compound expression's value type.
+    /// nodes with inferred types. [`TruthinessAnalyzer`] can reconstruct their condition
+    /// truthiness by recursively visiting those operands, without relying on the compound
+    /// expression's value type.
     ///
     /// A comparison chain instead has one `ExprCompare` node with the operands and operators.
     /// In `x < 1 < 0`, neither `x < 1` nor `1 < 0` has its own expression node, so their result
@@ -1932,8 +2017,8 @@ struct ExpressionInferenceExtra<'db> {
     /// Only very few expression regions have bindings (around 0.1%).
     bindings: Box<[(Definition<'db>, Type<'db>)]>,
 
-    /// The diagnostics for this region.
-    diagnostics: TypeCheckDiagnostics,
+    /// Diagnostics and semantic validity for this region.
+    context: InferContextResult,
 
     /// Functions called while inferring this expression.
     called_functions: Box<[FunctionType<'db>]>,
@@ -2044,7 +2129,7 @@ impl<'db> ExpressionInference<'db> {
             .unwrap_or_else(Type::unknown)
     }
 
-    pub(crate) fn comparison_truthiness(
+    fn comparison_truthiness(
         &self,
         expression: impl Into<ExpressionNodeKey>,
     ) -> Option<Truthiness> {
@@ -2063,6 +2148,11 @@ impl<'db> ExpressionInference<'db> {
             .as_ref()?
             .collection_use_constraints
             .get(&collection_def)
+    }
+
+    /// Whether this result depends on provisional types from cycle recovery.
+    pub(super) fn is_provisional(&self) -> bool {
+        self.fallback_type().is_some()
     }
 
     fn fallback_type(&self) -> Option<Type<'db>> {
@@ -2122,7 +2212,7 @@ pub(crate) struct StatementInferenceInner<'db> {
     bindings: Box<[(Definition<'db>, Type<'db>)]>,
 
     /// The types and type qualifiers of every declaration in this region.
-    declarations: Box<[(Definition<'db>, TypeAndQualifiers<'db>)]>,
+    declarations: Box<[DefinitionDeclaration<'db>]>,
 
     /// The extra data that is only present for few inference regions.
     extra: Option<Box<StatementInferenceInnerExtra<'db>>>,
@@ -2130,12 +2220,18 @@ pub(crate) struct StatementInferenceInner<'db> {
 
 #[derive(Debug, Eq, PartialEq, get_size2::GetSize, Default, salsa::SalsaValue)]
 struct StatementInferenceInnerExtra<'db> {
+    /// Aliases whose type-expression diagnostics are needed by this region.
+    legacy_aliases: Box<[Definition<'db>]>,
+
     /// Condition truthiness retained for checks performed by the enclosing suite.
     /// See [`ExpressionInferenceExtra::comparison_truthiness`] for the distinction from value types.
     comparison_truthiness: FrozenMap<ExpressionNodeKey, Truthiness>,
 
     /// String annotations found in this region
     string_annotations: FrozenSet<ExpressionNodeKey>,
+
+    /// Name loads inferred as deferred.
+    deferred_name_loads: FrozenSet<ExpressionNodeKey>,
 
     /// Expected types for expression nodes tracked for IDE completion.
     expected_types: FrozenMap<ExpressionNodeKey, Type<'db>>,
@@ -2158,8 +2254,8 @@ struct StatementInferenceInnerExtra<'db> {
     /// The definitions that have some deferred parts.
     deferred: Box<[Definition<'db>]>,
 
-    /// The diagnostics for this region.
-    diagnostics: TypeCheckDiagnostics,
+    /// Diagnostics and semantic validity for this region.
+    context: InferContextResult,
 
     /// Type qualifiers (`Required`, `NotRequired`, etc.) for annotation expressions.
     /// Only populated for expressions that have non-empty qualifiers.
@@ -2214,10 +2310,10 @@ impl<'db> StatementInferenceInner<'db> {
                 .declarations
                 .iter()
                 .find(|(previous_declaration, _)| previous_declaration == declaration)
+                && let Some(previous_ty) = previous_declaration.inner_type()
             {
-                *declaration_ty = declaration_ty.map_type(|decl_ty| {
-                    decl_ty.cycle_normalized(db, env, previous_declaration.inner_type(), cycle)
-                });
+                *declaration_ty = declaration_ty
+                    .map_type(|decl_ty| decl_ty.cycle_normalized(db, env, previous_ty, cycle));
             } else {
                 *declaration_ty = declaration_ty
                     .map_type(|decl_ty| decl_ty.recursive_type_normalized(db, env, cycle));
@@ -2295,9 +2391,7 @@ impl<'db> StatementInferenceInner<'db> {
         self.bindings.iter().copied()
     }
 
-    fn declarations(
-        &self,
-    ) -> impl ExactSizeIterator<Item = (Definition<'db>, TypeAndQualifiers<'db>)> {
+    fn declarations(&self) -> impl ExactSizeIterator<Item = DefinitionDeclaration<'db>> {
         self.declarations.iter().copied()
     }
 
@@ -2338,34 +2432,31 @@ bitflags::bitflags! {
         /// Whether we are currently in a context where `Concatenate` can be legal
         const IN_VALID_CONCATENATE_CONTEXT = 1 << 6;
 
-        /// Whether we're in the first pass of inferring a PEP-613 type alias.
-        ///
-        /// During this pass, `invalid-type-form` diagnostics are suppressed;
-        /// these are emitted during the second, post-inference, pass.
-        const IN_PEP_613_ALIAS_FIRST_PASS = 1 << 7;
-
-        const IN_NO_TYPE_CHECK = 1 << 8;
+        const IN_NO_TYPE_CHECK = 1 << 7;
 
         /// Whether the visitor is currently visiting a `**kwargs` annotation.
-        const IN_KWARG_ANNOTATION = 1 << 9;
+        const IN_KWARG_ANNOTATION = 1 << 8;
 
         /// Whether we're in a context where `Unpack` can be legal.
-        const IN_VALID_UNPACK_CONTEXT = 1 << 10;
+        const IN_VALID_UNPACK_CONTEXT = 1 << 9;
 
         /// Whether to disable the `int`/`float` special case in a type expression.
-        const DISABLE_INT_FLOAT_SPECIAL_CASE = 1 << 11;
+        const DISABLE_INT_FLOAT_SPECIAL_CASE = 1 << 10;
 
         /// Whether the visitor is currently visiting a type expression.
-        const IN_TYPE_EXPRESSION = 1 << 12;
+        const IN_TYPE_EXPRESSION = 1 << 11;
 
         /// Whether the visitor is currently visiting a nested position in a type expression.
-        const IN_NESTED_TYPE_EXPRESSION = 1 << 13;
+        const IN_NESTED_TYPE_EXPRESSION = 1 << 12;
 
         /// Whether the visitor is currently visiting the argument to `Unpack[...]` or `*`.
-        const IN_UNPACK_TYPE_ARGUMENT = 1 << 14;
+        const IN_UNPACK_TYPE_ARGUMENT = 1 << 13;
 
         /// Whether the current method's explicit receiver annotation is incompatible with `Self`.
-        const HAS_INCOMPATIBLE_SELF_RECEIVER = 1 << 15;
+        const HAS_INCOMPATIBLE_SELF_RECEIVER = 1 << 14;
+
+        /// Whether the visitor is currently visiting an explicit `__init__` receiver annotation.
+        const IN_INIT_RECEIVER_ANNOTATION = 1 << 15;
     }
 }
 
@@ -2385,7 +2476,7 @@ impl InferenceFlags {
         } else if self.contains(InferenceFlags::IN_PARAMETER_ANNOTATION) {
             "parameter annotation"
         } else if self.contains(InferenceFlags::IN_TYPE_ALIAS) {
-            "type alias value"
+            "type alias definition"
         } else {
             "type expression"
         }

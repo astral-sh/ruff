@@ -105,7 +105,7 @@ Prior to opening a pull request, ensure that your code has been auto-formatted,
 and that it passes both the lint and test validation checks:
 
 ```shell
-cargo clippy --workspace --all-targets --all-features -- -D warnings  # Rust linting
+CARGO_BUILD_WARNINGS=deny cargo clippy --workspace --all-targets --all-features  # Rust linting
 RUFF_UPDATE_SCHEMA=1 cargo test  # Rust testing and updating ruff.schema.json
 uv run --only-dev --locked prek run --all-files  # Rust and Python formatting, Markdown and Python linting, etc.
 ```
@@ -335,6 +335,19 @@ max-line-length = 100
 
 Mdtests are run as part of a normal `cargo test` invocation as part of the `ruff_mdtest` crate.
 
+#### Testing preview behavior
+
+Ruff runs each mdtest in both stable and preview mode unless its TOML configuration sets
+`preview` or `lint.preview`. When testing new preview behavior, prefer a dedicated section
+with `preview = true` so you can use plain `# error` and `# snapshot` assertions throughout.
+
+When one example illustrates how the modes differ, use `# error(preview)` or `# snapshot(preview)`
+for assertions that apply only in preview. Use `(stable)` for assertions that apply only in stable mode.
+
+If both modes need snapshots and the output differs, use separate sections with `preview = false`
+and `preview = true`. Section-level `<!-- snapshot-diagnostics -->` snapshots always require an
+explicit `preview` or `lint.preview` setting.
+
 ### Example: Adding an auto-fix
 
 Sometimes a lint violation has a natural fix in the form of an edit to the
@@ -403,7 +416,7 @@ Finally, regenerate the documentation and generated code with `cargo dev generat
 ### Opening a PR
 
 After you finish your changes, the next step is to open a PR. By default, two
-sections will be filled into the PR body: the summary and the test plan.
+sections will be filled into the PR body: the summary and optional notes to reviewers.
 
 #### The summary
 
@@ -422,19 +435,24 @@ You can find examples of excellent issues and PRs by searching for the
 [`great writeup`](https://github.com/astral-sh/ruff/issues?q=label%3A%22great%20writeup%22)
 label.
 
-#### The test plan
+#### Notes to reviewers (optional)
 
-The test plan is likely to be shorter than the summary and can be as simple as
-"Added new snapshot tests for `RUF123`," at least for rule bugs. For LSP or some
-types of CLI changes, in particular, it can also be helpful to include
-screenshots or recordings of your change in action.
+Omit this section if you have nothing to add to the summary. You can use it to
+explain how your PR fits into a larger effort.
+
+If you tested something manually that CI doesn't cover, describe what you found
+and why the check couldn't be automated. For LSP or CLI changes, screenshots or
+recordings can help reviewers see the change in action.
+
+Reviewers can see the CI results on the PR, so don't list checks that CI
+already runs.
 
 #### Ecosystem report
 
 After opening the PR, an ecosystem report will be run as part of CI. This shows
 a diff of linter and formatter behavior before and after the changes in your PR.
 Going through these changes and reporting your findings in the PR summary or an
-additional comment help us to review your PR more efficiently. It's also a great
+additional comment helps us review your PR more efficiently. It's also a great
 way to find new test cases to incorporate into your PR if you identify any
 issues.
 
@@ -472,12 +490,11 @@ The documentation should then be available locally at
 
 ## Release Process
 
-As of now, Ruff has an ad hoc release process: releases are cut with high frequency via GitHub
+As of now, Ruff has an ad hoc release process: releases are cut frequently via GitHub
 Actions, which automatically generates the appropriate wheels across architectures and publishes
 them to [PyPI](https://pypi.org/project/ruff/).
 
-Ruff follows the [semver](https://semver.org/) versioning standard. However, as pre-1.0 software,
-even patch releases may contain [non-backwards-compatible changes](https://semver.org/#spec-item-4).
+See Ruff's [versioning policy](https://docs.astral.sh/ruff/versioning/).
 
 ### Installing tools
 
@@ -506,7 +523,7 @@ review and remaining preparation steps below. To prepare the release locally, st
 
 1. The changelog should then be editorialized for consistency
 
-    - Often labels will be missing from pull requests they will need to be manually organized into the proper section
+    - Pull requests often lack labels and will need to be manually organized into the proper section
     - Changes should be edited to be user-facing descriptions, avoiding internal details
     - Square brackets (eg, `[ruff]` project name) will be automatically escaped by `prek`
 
@@ -529,9 +546,9 @@ review and remaining preparation steps below. To prepare the release locally, st
 
 1. Merge the PR
 
-1. Run the [release workflow](https://github.com/astral-sh/ruff/actions/workflows/release.yml) with:
-
-    - The new version number (without starting `v`)
+1. Run the [release workflow](https://github.com/astral-sh/ruff/actions/workflows/release.yml) from
+    `main`. The workflow reads the version from `crates/ruff/Cargo.toml` and rejects versions that
+    already have a GitHub release. Enable **dry-run** to build release artifacts without publishing.
 
 1. Request a deployment approval from another team member
 
@@ -543,7 +560,7 @@ review and remaining preparation steps below. To prepare the release locally, st
         jobs](https://docs.github.com/en/actions/managing-workflow-runs/re-running-workflows-and-jobs#re-running-failed-jobs-in-a-workflow) and not just a single failed job.
     1. Wait for aforementioned approval
     1. Upload to PyPI.
-    1. Create and push the Git tag (as extracted from `pyproject.toml`). We create the Git tag only
+    1. Create and push the Git tag for the resolved version. We create the Git tag only
         after building the wheels and uploading to PyPI, since we can't delete or modify the tag ([#4468](https://github.com/astral-sh/ruff/issues/4468)).
     1. Attach artifacts to draft GitHub release
     1. Trigger downstream repositories. This can fail non-catastrophically, as we can run any
@@ -560,8 +577,10 @@ review and remaining preparation steps below. To prepare the release locally, st
     1. Run `uv run scripts/update_schemastore.py --proto <https|ssh>`
     1. Once run successfully, you should follow the link in the output to create a PR.
 
-1. Update the [`ruff-vscode`](https://github.com/astral-sh/ruff-vscode) repository by following
-    the [release instructions](https://github.com/astral-sh/ruff-vscode/blob/main/CONTRIBUTING.md#release) there.
+1. A stable Ruff release starts the [VS Code extension preparation workflow](https://github.com/astral-sh/ruff-vscode/actions/workflows/release-prepare.yml)
+    with the released Ruff version. After the extension builds succeed, approve its `release-gate` to
+    publish to VS Code Marketplace and Open VSX. See the [extension release instructions](https://github.com/astral-sh/ruff-vscode/blob/main/CONTRIBUTING.md#release)
+    to start the workflow manually if needed.
 
 ## Ecosystem CI
 
@@ -583,6 +602,70 @@ See the [ruff-ecosystem package](https://github.com/astral-sh/ruff/tree/main/pyt
 1. Create and merge the PR
 1. Bump the Rust version in Ruff's conda forge recipe. See [this PR](https://github.com/conda-forge/ruff-feedstock/pull/266) for an example.
 1. Enjoy the new Rust version!
+
+## Updating the Python version
+
+1. Update `PythonVersion::latest` in `crates/ruff_python_ast/src/python_version.rs` to the latest
+    version.
+
+1. Update `PythonVersion::default` in the same file, assuming that version has also reached
+    end-of-life. You can check this schedule
+    [here](https://devguide.python.org/versions/#supported-versions).
+
+1. Update the `Options::target_version` metadata and docs in `crates/ruff_workspace/src/options.rs`.
+
+1. Remove any preview warnings about the new version, typically in
+    `crates/ruff_linter/src/linter.rs`
+
+1. Run the tests and update snapshots
+
+    Note that if the tests were intentionally exercising behavior on a particular version, you may need
+    to pin the version in the tests or add new tests to maintain coverage. Otherwise, prefer updating
+    the snapshots in place.
+
+1. Also consider updating the values for ty in the following locations:
+
+    - `PythonVersion::latest_ty` in `crates/ruff_python_ast/src/python_version.rs`
+    - The default in the `EnvironmentOptions::python_version` metadata in
+        `crates/ty_project/src/metadata/options.rs`
+
+1. Regenerate the affected schemas with `cargo dev generate-all`
+
+See [#28792](https://github.com/astral-sh/ruff/pull/28792) and
+[#20725](https://github.com/astral-sh/ruff/pull/20725) for previous examples.
+
+### Updating the supported Unicode version
+
+When adding support for a new Python version, update Ruff's Unicode data to match
+the Unicode standard used by that Python version. Check the target interpreter's
+`unicodedata.unidata_version` to find the required version.
+
+Check that the `unicode-ident` and `unicode-normalization` dependencies also
+support that Unicode version; the parser uses them to recognize and normalize
+identifiers.
+
+Unicode names and aliases for `\N{...}` escapes are vendored in
+[`ruff_unicode_names2`](https://github.com/astral-sh/ruff/blob/main/crates/ruff_unicode_names2/README.md). To update them:
+
+1. Download `UnicodeData.txt` and `NameAliases.txt` from
+    `https://www.unicode.org/Public/<version>/ucd/` and replace both files in
+    `crates/ruff_unicode_names2/data/`.
+
+1. Update the Unicode version in `crates/ruff_unicode_names2/src/lib.rs` and its
+    README, and the data source URLs in `crates/ruff_unicode_names2/build.rs`.
+
+1. Add a parser regression test for a name introduced in the new Unicode version.
+    Run the parser tests and the vendored library's exhaustive tests:
+
+    ```shell
+    cargo test -p ruff_python_parser
+    cargo +nightly test -p ruff_unicode_names2 --lib
+    ```
+
+The build script regenerates the lookup tables from these files automatically;
+there are no generated tables to check in. Preserve the vendored crate's strict,
+case-insensitive matching when taking upstream changes: Python requires spaces,
+hyphens, and underscores to match the registered name or alias.
 
 ## Benchmarking and Profiling
 
@@ -715,7 +798,8 @@ will execute Pylint with maximum parallelism and only report errors.
 To benchmark Pyupgrade, run the following from `crates/ruff_linter/resources/test/cpython`:
 
 ```shell
-uv run --only-dev hyperfine --ignore-failure --warmup 5 --prepare "git reset --hard HEAD" \
+uv run --only-dev hyperfine --shell=default --ignore-failure --warmup=5 \
+  --prepare="git reset --hard HEAD" \
   "find . -type f -name \"*.py\" | xargs -P 0 pyupgrade --py311-plus"
 
 Benchmark 1: find . -type f -name "*.py" | xargs -P 0 pyupgrade --py311-plus
@@ -1045,8 +1129,8 @@ The project root does not have a significant impact beyond that all relative pat
 configuration file are resolved relative to the project root.
 
 For example, to indicate that `bar` above is a namespace package (it isn't, but let's run with it),
-the `pyproject.toml` would list `namespace-packages = ["./src/bar"]`, which would resolve
-to `my_project/src/bar`.
+the `pyproject.toml` would list `namespace-packages = ["./src/foo/bar"]`, which would resolve
+to `my_project/src/foo/bar`.
 
 The same logic applies when providing a configuration file via `--config`. In that case, the
 _current working directory_ is used as the project root, and so all paths in that configuration file
@@ -1115,5 +1199,5 @@ There are three ways in which an import can be categorized as "first-party":
     the `src` setting and, for each directory, check for the existence of a subdirectory `foo` or a
     file `foo.py`.
 
-By default, `src` is set to the project root, along with `"src"` subdirectory in the project root.
+By default, `src` is set to the project root, along with the `"src"` subdirectory in the project root.
 This ensures that Ruff supports both flat and "src" layouts out of the box.

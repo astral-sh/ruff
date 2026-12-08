@@ -16,7 +16,7 @@ use crate::{
         member::class_member,
         signatures::ReturnCallableTypeVarScope,
         typevar::TypeVarInstance,
-        variance::{MemberVariance, VarianceInferable},
+        variance::{MemberVariance, VarianceInferable, VarianceTerm},
         visitor::find_over_type,
     },
 };
@@ -30,29 +30,52 @@ use ruff_text_size::{Ranged, TextRange};
 use rustc_hash::FxHashSet;
 use ty_python_core::definition::Definition;
 
+/// The overload we checked and the return type from its signature.
+pub(crate) struct CheckedFunction<'db> {
+    pub(super) overload: OverloadLiteral<'db>,
+    pub(super) return_ty: Type<'db>,
+}
+
+/// Check the function definition, retaining its return type for type guard validation.
 pub(crate) fn check_function_definition<'db>(
     context: &InferContext<'db, '_>,
     definition: Definition<'db>,
     file_expression_type: &impl Fn(&ast::Expr) -> Type<'db>,
-) {
+) -> Option<CheckedFunction<'db>> {
     let db = context.db();
 
-    let Some(function_type) =
-        infer_definition_types(context.db(), definition).function_type(definition)
-    else {
-        return;
-    };
+    let function_type = infer_definition_types(db, definition).function_type(definition)?;
 
     let last_definition = function_type.literal(db).last_definition;
     if last_definition.has_known_decorator(db, FunctionDecorators::NO_TYPE_CHECK) {
-        return;
+        return None;
     }
-    let signature = last_definition.raw_signature(db, ReturnCallableTypeVarScope::Public);
+    // The checks below read parameter kinds and the public generic context. A function's
+    // ordinary callable signature already has both, including for async functions whose
+    // public return type is wrapped in a coroutine.
+    let raw_signature;
+    let signature = if last_definition.is_overload(db) {
+        last_definition.public_overload_signature(db)
+    } else if function_type.updated_signature(db).is_none()
+        && let ([], Some(_)) = function_type.overloads_and_implementation(db)
+        && let [signature] = function_type.signature(db).overloads.as_slice()
+        && signature.definition == Some(definition)
+    {
+        signature
+    } else {
+        raw_signature = last_definition.raw_signature(db, ReturnCallableTypeVarScope::Public);
+        &raw_signature
+    };
 
-    check_legacy_positional_only_convention(context, last_definition, &signature);
+    check_legacy_positional_only_convention(context, last_definition, signature);
     check_pep695_function_legacy_typevars(context, last_definition, file_expression_type);
-    check_legacy_typevar_defaults(context, last_definition, &signature, file_expression_type);
-    check_legacy_typevar_ordering(context, last_definition, &signature, file_expression_type);
+    check_legacy_typevar_defaults(context, last_definition, signature, file_expression_type);
+    check_legacy_typevar_ordering(context, last_definition, signature, file_expression_type);
+
+    Some(CheckedFunction {
+        overload: last_definition,
+        return_ty: signature.return_ty,
+    })
 }
 
 /// Check that a nominal class's exposed methods respect its declared type-parameter variance.
@@ -159,6 +182,19 @@ fn exclude_from_variance<'db>(db: &'db dyn Db, function: FunctionType<'db>) -> b
     })
 }
 
+/// A method returning `Node[T_co]` remains valid if an imported `Node[T]`
+/// starts returning its previously unused `T`. Returning `None` for both
+/// cases lets Salsa reuse the importing scope's diagnostics across the edit.
+#[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
+fn incompatible_method_variance<'db>(
+    db: &'db dyn Db,
+    equation: VarianceTerm<'db>,
+    declared: TypeVarVariance,
+) -> Option<TypeVarVariance> {
+    let required = equation.evaluate(db);
+    (declared.join(required) != declared).then_some(required)
+}
+
 fn check_method_typevar_variance<'db>(
     context: &InferContext<'db, '_>,
     generic_context: GenericContext<'db>,
@@ -190,12 +226,12 @@ fn check_method_typevar_variance<'db>(
         if declared_variance == TypeVarVariance::Invariant {
             continue;
         }
-        let required_variance = member
-            .variance_of(db, env, typevar.identity(db))
-            .evaluate(db);
-        if declared_variance.join(required_variance) == declared_variance
-            || !reported.insert((function.definition(db), typevar.identity(db)))
-        {
+        let equation = member.variance_of(db, env, typevar.identity(db));
+        let Some(required_variance) = incompatible_method_variance(db, equation, declared_variance)
+        else {
+            continue;
+        };
+        if !reported.insert((function.definition(db), typevar.identity(db))) {
             continue;
         }
         let node = last_definition.node(db, context.file(), context.module());
@@ -218,8 +254,7 @@ fn check_method_typevar_variance<'db>(
                         annotation.range(),
                         parameter_type
                             .with_polarity(TypeVarVariance::Contravariant)
-                            .variance_of(db, env, typevar.identity(db))
-                            .evaluate(db),
+                            .variance_of(db, env, typevar.identity(db)),
                     ))
                 });
                 let returns = node.returns.iter().map(|annotation| {
@@ -227,12 +262,11 @@ fn check_method_typevar_variance<'db>(
                         annotation.range(),
                         signature
                             .return_ty
-                            .variance_of(db, env, typevar.identity(db))
-                            .evaluate(db),
+                            .variance_of(db, env, typevar.identity(db)),
                     )
                 });
-                parameters.chain(returns).find_map(|(range, variance)| {
-                    (declared_variance.join(variance) != declared_variance).then_some(range)
+                parameters.chain(returns).find_map(|(range, equation)| {
+                    incompatible_method_variance(db, equation, declared_variance).map(|_| range)
                 })
             })
             .unwrap_or_else(|| node.name.range());
