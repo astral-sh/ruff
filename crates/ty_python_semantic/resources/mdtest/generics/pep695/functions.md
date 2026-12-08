@@ -7329,6 +7329,27 @@ def check(default: int) -> None:
     add(1, "x")
 ```
 
+The same specialization of `T` must also hold across calls to a single closure. Here, `add` saves
+its first argument, so the second call tries to evaluate `1 + "b"`.
+
+```py
+def combine_with_first[T: (int, str), R](fn: Callable[[T], R], default: R) -> Callable[[T], R]:
+    first: list[T] = []
+
+    def run(x: T) -> R:
+        first.append(x)
+        return fn(first[0] + x)
+    return run
+
+def check_closure(default: int) -> None:
+    add = combine_with_first(identity, default)
+    # revealed: (int | str, /) -> int | str
+    reveal_type(add)
+    add(1)  # ok
+    # TODO: Reject this call. No single choice of T allows both calls.
+    add("b")
+```
+
 ## Related type parameters in higher-order functions
 
 Both declaration orders preserve the output bound when the input tuple is empty.
