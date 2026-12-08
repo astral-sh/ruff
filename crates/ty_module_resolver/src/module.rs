@@ -285,6 +285,8 @@ pub enum KnownModule {
     DjangoDbModelsFields,
     #[strum(serialize = "django.db.models.fields.related")]
     DjangoDbModelsFieldsRelated,
+    #[strum(serialize = "django.forms.models")]
+    DjangoFormsModels,
     #[strum(serialize = "factory.base")]
     FactoryBase,
     #[strum(serialize = "pydantic.config")]
@@ -311,6 +313,8 @@ pub enum KnownModule {
     PytestFixtures,
     #[strum(serialize = "_pytest.mark.structures")]
     PytestMarkStructures,
+    #[strum(serialize = "sqlmodel.main")]
+    SqlModelMain,
 }
 
 impl KnownModule {
@@ -354,6 +358,7 @@ impl KnownModule {
             Self::DjangoDbModelsBase => "django.db.models.base",
             Self::DjangoDbModelsFields => "django.db.models.fields",
             Self::DjangoDbModelsFieldsRelated => "django.db.models.fields.related",
+            Self::DjangoFormsModels => "django.forms.models",
             Self::FactoryBase => "factory.base",
             Self::PydanticConfig => "pydantic.config",
             Self::PydanticFields => "pydantic.fields",
@@ -367,6 +372,7 @@ impl KnownModule {
             Self::PytestConfig => "_pytest.config",
             Self::PytestFixtures => "_pytest.fixtures",
             Self::PytestMarkStructures => "_pytest.mark.structures",
+            Self::SqlModelMain => "sqlmodel.main",
         }
     }
 
@@ -395,6 +401,7 @@ impl KnownModule {
             | Self::DjangoDbModelsBase
             | Self::DjangoDbModelsFields
             | Self::DjangoDbModelsFieldsRelated
+            | Self::DjangoFormsModels
             | Self::FactoryBase
             | Self::PydanticConfig
             | Self::PydanticFields
@@ -407,7 +414,8 @@ impl KnownModule {
             | Self::PytestAsyncioPlugin
             | Self::PytestConfig
             | Self::PytestFixtures
-            | Self::PytestMarkStructures => true,
+            | Self::PytestMarkStructures
+            | Self::SqlModelMain => true,
             Self::Builtins
             | Self::Enum
             | Self::Types

@@ -1798,6 +1798,17 @@ pub struct BindingWithConstraintsIterator<'map, 'db> {
 }
 
 impl<'map, 'db> BindingWithConstraintsIterator<'map, 'db> {
+    /// Whether every remaining binding is implicit and unbound. The optional
+    /// initial unbound entry always qualifies, so only the live bindings matter.
+    #[inline]
+    pub fn is_unbound(&self) -> bool {
+        match self.inner.as_slice() {
+            [] => true,
+            [binding] => binding.binding().is_unbound(),
+            _ => false,
+        }
+    }
+
     /// Returns the only remaining binding if there is exactly one.
     pub fn as_single(&self) -> Option<BindingWithConstraints<'map, 'db>> {
         let len = self.inner.len() + usize::from(self.initial_unbound.is_some());

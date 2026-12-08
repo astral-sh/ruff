@@ -583,6 +583,18 @@ def _(not_abstract: NotAbstract, abstract: Abstract):
     abstract.id  # error: [missing-attribute]
 ```
 
+A model can replace the inherited `Meta` with a new nested class, but an incompatible attribute
+still triggers an override error.
+
+```py
+class Book(AbstractBook):
+    class Meta:  # ok
+        ordering = ["id"]
+
+class InvalidBook(AbstractBook):
+    Meta: int = 0  # error: [incompatible-attribute-override]
+```
+
 Configuration inherited from an ordinary class retains its `abstract` setting.
 
 ```py
@@ -632,6 +644,46 @@ def _(book1: Book1, book2: Book2):
     reveal_type(book2.id)  # revealed: UUID
     reveal_type(book2.pk)  # revealed: UUID
     reveal_type(book2.title)  # revealed: str
+```
+
+## Model forms
+
+A model form is configured through a nested `Meta` class. Like a model's `Meta`, it does not have to
+inherit from the `Meta` of a base form.
+
+```py
+from django import forms
+from django.contrib.auth.forms import UserCreationForm
+from django.contrib.auth.models import User
+from django.db import models
+
+class Book(models.Model):
+    title = models.CharField(max_length=200)
+
+class BookForm(forms.ModelForm[Book]):
+    class Meta:
+        model = Book
+        fields = ["title"]
+
+class ChildForm(BookForm):
+    class Meta:  # ok
+        model = Book
+        fields = ["title"]
+
+class SignUpForm(UserCreationForm[User]):
+    class Meta:  # ok
+        model = User
+        fields = ["username"]
+```
+
+The `Meta` class of other forms has no special meaning.
+
+```py
+class PlainForm(forms.Form):
+    class Meta: ...
+
+class ChildPlainForm(PlainForm):
+    class Meta: ...  # error: [incompatible-attribute-override]
 ```
 
 ## Completions for generated members

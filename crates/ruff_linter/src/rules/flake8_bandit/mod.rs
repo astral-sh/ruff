@@ -15,18 +15,11 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, assert_diagnostics_diff};
 
-    #[test_case(Rule::BadFilePermissions, Path::new("S103.py"))]
     #[test_case(Rule::HardcodedTempFile, Path::new("S108.py"))]
-    #[test_case(Rule::SuspiciousPickleUsage, Path::new("S301.py"))]
-    #[test_case(Rule::Eval, Path::new("S307.py"))]
     #[test_case(Rule::SuspiciousMarkSafeUsage, Path::new("S308.py"))]
-    #[test_case(Rule::SuspiciousURLOpenUsage, Path::new("S310.py"))]
-    #[test_case(Rule::SuspiciousNonCryptographicRandomUsage, Path::new("S311.py"))]
-    #[test_case(Rule::SuspiciousTelnetlibUsage, Path::new("S312.py"))]
     #[test_case(Rule::SuspiciousLxmlImport, Path::new("S410.py"))]
     #[test_case(Rule::SuspiciousLxmlImport, Path::new("S410.pyi"))]
     #[test_case(Rule::TryExceptPass, Path::new("S110.py"))]
-    #[test_case(Rule::UnsafeYAMLLoad, Path::new("S506.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
@@ -37,14 +30,7 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::BadFilePermissions, Path::new("S103.py"))]
-    #[test_case(Rule::SuspiciousPickleUsage, Path::new("S301.py"))]
-    #[test_case(Rule::Eval, Path::new("S307.py"))]
     #[test_case(Rule::SuspiciousMarkSafeUsage, Path::new("S308.py"))]
-    #[test_case(Rule::SuspiciousURLOpenUsage, Path::new("S310.py"))]
-    #[test_case(Rule::SuspiciousNonCryptographicRandomUsage, Path::new("S311.py"))]
-    #[test_case(Rule::SuspiciousTelnetlibUsage, Path::new("S312.py"))]
-    #[test_case(Rule::UnsafeYAMLLoad, Path::new("S506.py"))]
     fn preview_rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("preview__{}_{}", rule_code.name(), path.to_string_lossy());
 

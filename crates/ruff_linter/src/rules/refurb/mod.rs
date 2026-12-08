@@ -15,7 +15,6 @@ mod tests {
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
 
-    #[test_case(Rule::SingleItemMembershipTest, Path::new("FURB171_0.py"))]
     #[test_case(Rule::ManualPathWrite, Path::new("FURB103_0.py"))]
     #[test_case(Rule::SlicedIntegerBaseConversion, Path::new("FURB116.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {

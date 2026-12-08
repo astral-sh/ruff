@@ -17,6 +17,8 @@ use ruff_db::diagnostic::{Annotation, Diagnostic, Span, UnifiedFile};
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
+use ruff_python_ast::str::TripleQuotes;
+use ruff_python_literal::escape::UnicodeEscape;
 use ruff_text_size::Ranged;
 use smallvec::smallvec_inline;
 use ty_module_resolver::{KnownModule, Module, ModuleName, file_to_module, resolve_module};
@@ -11194,10 +11196,20 @@ impl<'db> Type<'db> {
                 }
                 LiteralValueTypeKind::Bool(true) => Type::string_literal(db, "True"),
                 LiteralValueTypeKind::Bool(false) => Type::string_literal(db, "False"),
-                LiteralValueTypeKind::String(literal) => Type::string_literal(
-                    db,
-                    compact_str::format_compact!("'{}'", literal.value(db).escape_default()),
-                ),
+                LiteralValueTypeKind::String(literal) => {
+                    let value = literal.value(db);
+                    // How `repr` escapes non-ASCII characters depends on the Python version's
+                    // Unicode database, so we only infer the exact value for ASCII strings.
+                    if value.is_ascii() {
+                        let escape = UnicodeEscape::new_repr(value);
+                        Type::string_literal(
+                            db,
+                            escape.str_repr(TripleQuotes::No).to_compact_string(),
+                        )
+                    } else {
+                        Type::literal_string()
+                    }
+                }
                 LiteralValueTypeKind::LiteralString => Type::literal_string(),
                 _ => KnownClass::Str.to_instance(db, env),
             },

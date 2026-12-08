@@ -98,8 +98,10 @@ help: Remove unused import: `fu.bar`
 ### Package and submodule
 
 When a package and its submodule are both imported, stable mode reports only the submodule import.
+Preview reports both imports.
 
 ```py
+# error(preview): [unused-import] "`fu` imported but unused"
 import fu
 
 # snapshot: unused-import
@@ -108,13 +110,13 @@ import fu.bar
 
 ```snapshot
 error[F401]: `fu.bar` imported but unused
- --> src/mdtest_snippet.py:4:8
+ --> src/mdtest_snippet.py:5:8
   |
-4 | import fu.bar
+5 | import fu.bar
   |        ^^^^^^
 help: Remove unused import: `fu.bar`
   |
-3 | # snapshot: unused-import
+4 | # snapshot: unused-import
   - import fu.bar
   |
 ```

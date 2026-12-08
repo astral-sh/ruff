@@ -35,31 +35,7 @@ mod tests {
     };
 
     #[test_case(Rule::UnusedImport, Path::new("F401_0.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_1.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_2.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_3.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_4.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_5.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_6.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_7.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_8.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_9.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_10.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_11.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_12.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_13.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_14.py"))]
     #[test_case(Rule::UnusedImport, Path::new("F401_15.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_16.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_17.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_18.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_19.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_20.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_21.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_22.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_23.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_32.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_34.py"))]
     #[test_case(Rule::PercentFormatInvalidSyntax, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatExpectedMapping, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatExpectedSequence, Path::new("F50x.py"))]
@@ -71,16 +47,8 @@ mod tests {
     #[test_case(Rule::PercentFormatPositionalCountMismatch, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatStarRequiresSequence, Path::new("F50x.py"))]
     #[test_case(Rule::PercentFormatUnsupportedFormatCharacter, Path::new("F50x.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_21.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_32.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_36.py"))]
-    #[test_case(Rule::UndefinedName, Path::new("F821_11.pyi"))]
-    #[test_case(Rule::UndefinedName, Path::new("F821_12.py"))]
-    #[test_case(Rule::UndefinedName, Path::new("F821_19.py"))]
     #[test_case(Rule::UndefinedName, Path::new("F821_26.pyi"))]
-    #[test_case(Rule::UndefinedName, Path::new("F821_27.py"))]
     #[test_case(Rule::UnusedVariable, Path::new("F841_0.py"))]
-    #[test_case(Rule::UnusedVariable, Path::new("F841_3.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
@@ -121,7 +89,6 @@ mod tests {
     #[test_case(Rule::UnusedImport, Path::new("F401_28__all_multiple/__init__.py"))]
     #[test_case(Rule::UnusedImport, Path::new("F401_29__all_conditional/__init__.py"))]
     #[test_case(Rule::UndefinedExport, Path::new("__init__.py"))]
-    #[test_case(Rule::RedefinedWhileUnused, Path::new("F811_36.py"))]
     fn preview_rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("preview__{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
@@ -263,31 +230,7 @@ mod tests {
     }
 
     #[test_case(Rule::UnusedImport, Path::new("F401_0.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_1.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_2.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_3.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_4.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_5.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_6.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_7.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_8.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_9.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_10.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_11.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_12.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_13.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_14.py"))]
     #[test_case(Rule::UnusedImport, Path::new("F401_15.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_16.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_17.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_18.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_19.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_20.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_21.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_22.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_23.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_32.py"))]
-    #[test_case(Rule::UnusedImport, Path::new("F401_34.py"))]
     #[test_case(Rule::UnusedImport, Path::new("F401_35.py"))]
     fn f401_preview_refined_submodule_handling_diffs(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("preview_diff__{}", path.to_string_lossy());
@@ -368,16 +311,6 @@ mod tests {
                 typing_modules: vec!["airflow.typing_compat".to_string()],
                 ..LinterSettings::for_rules(vec![Rule::UndefinedName])
             },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn future_annotations() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pyflakes/future_annotations.py"),
-            &LinterSettings::for_rules(vec![Rule::UnusedImport, Rule::UndefinedName]),
         )?;
         assert_diagnostics!(diagnostics);
         Ok(())

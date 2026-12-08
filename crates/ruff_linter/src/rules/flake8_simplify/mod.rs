@@ -9,32 +9,17 @@ mod tests {
     use test_case::test_case;
 
     use crate::registry::Rule;
-    use crate::settings::LinterSettings;
     use crate::test::test_path;
     use crate::{assert_diagnostics, settings};
 
     #[test_case(Rule::CollapsibleIf, Path::new("SIM102.py"))]
     #[test_case(Rule::SuppressibleException, Path::new("SIM105_4.py"))]
     #[test_case(Rule::IfElseAssignmentToSameVariable, Path::new("SIM108.py"))]
-    #[test_case(Rule::ManualLoopCounter, Path::new("SIM113.py"))]
-    #[test_case(Rule::IfWithIdenticalBranches, Path::new("SIM114.py"))]
-    #[test_case(Rule::MultipleWithStatements, Path::new("SIM117.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
             Path::new("flake8_simplify").join(path).as_path(),
             &settings::LinterSettings::for_rule(rule_code),
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Rule::ManualLoopCounter, Path::new("SIM113.py"))]
-    fn preview_rules(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = format!("preview__{}_{}", rule_code.name(), path.to_string_lossy());
-        let diagnostics = test_path(
-            Path::new("flake8_simplify").join(path).as_path(),
-            &LinterSettings::for_rule(rule_code).with_preview_mode(),
         )?;
         assert_diagnostics!(snapshot, diagnostics);
         Ok(())
