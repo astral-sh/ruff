@@ -1500,6 +1500,110 @@ fn first_public_binding<'db>(db: &'db TestDb, file: File, name: &str) -> Definit
 }
 
 #[test]
+fn import_after_a_dictionary_value_mutation_skips_entry_inference() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let source = r#"
+key = object()
+registry = {}
+registry[key] = dict(x=1)
+registry[key].update(y=2)
+
+def answer() -> int:
+    return 42
+"#;
+    db.write_files([
+        ("/src/main.py", "from dependency import answer"),
+        ("/src/dependency.py", source),
+    ])?;
+    let main = system_path_to_file(&db, "/src/main.py")?;
+    let dependency = system_path_to_file(&db, "/src/dependency.py")?;
+
+    db.clear_salsa_events();
+    let answer = global_symbol(&db, main, "answer").place.expect_type();
+    assert!(answer.as_function_literal().is_some());
+    let events = db.take_salsa_events();
+    let registry = first_public_binding(&db, dependency, "registry");
+    assert_function_query_was_not_run(&db, infer_definition_types, registry, &events);
+
+    // Reading the dictionary itself still infers the entry types.
+    let ty = global_symbol(&db, dependency, "registry")
+        .place
+        .expect_type();
+    assert_eq!(
+        ty.display(&db, &db.program_environment()).to_string(),
+        "dict[object, dict[str, int]]"
+    );
+
+    // Shadowing the constructor can make the same statement terminal.
+    let shadow = r#"
+from typing import Never
+class Exit:
+    def __init__(self, **kwargs): ...
+    def update(self, **kwargs) -> Never:
+        raise ValueError
+dict = Exit
+"#;
+    db.write_file("/src/dependency.py", format!("{shadow}{source}"))?;
+    assert_eq!(
+        global_symbol(&db, main, "answer").place.expect_type(),
+        Type::Never
+    );
+    Ok(())
+}
+
+#[test]
+fn dictionary_update_with_a_cyclic_constructor() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    // Resolving the implicit builtin `dict` requires knowing whether `Factory` is
+    // reachable, which in turn depends on whether `registry[key].update()` returns.
+    let cyclic = "from dependency import Factory as dict\n__all__ = ['dict']";
+    db.write_files([
+        ("/src/main.py", "from dependency import answer"),
+        ("/src/__builtins__.pyi", cyclic),
+        (
+            "/src/dependency.py",
+            r#"
+from typing import Never
+
+class Exit:
+    def update(self) -> Never: ...
+
+key = object()
+registry = {}
+registry[key] = dict()
+registry[key].update()
+
+Factory = Exit
+
+def answer() -> int:
+    return 42
+"#,
+        ),
+    ])?;
+    // Start the cycle while inferring the dictionary entry. Resolving the
+    // re-export ahead of normal inference would make the function unreachable.
+    let dependency = system_path_to_file(&db, "/src/dependency.py")?;
+    let _ = check_types(&db, program_file(&db, dependency));
+    let file = system_path_to_file(&db, "/src/main.py")?;
+    let answer = global_symbol(&db, file, "answer").place.expect_type();
+    assert!(answer.as_function_literal().is_some());
+
+    db.write_file(
+        "/src/__builtins__.pyi",
+        "from typing import Never\nclass dict:\n    def update(self) -> Never: ...",
+    )?;
+    assert_eq!(
+        global_symbol(&db, file, "answer").place.expect_type(),
+        Type::Never
+    );
+
+    db.write_file("/src/__builtins__.pyi", cyclic)?;
+    let answer = global_symbol(&db, file, "answer").place.expect_type();
+    assert!(answer.as_function_literal().is_some());
+    Ok(())
+}
+
+#[test]
 fn star_import_infers_unused_bindings_on_demand() -> anyhow::Result<()> {
     let mut db = setup_db();
     db.write_files([

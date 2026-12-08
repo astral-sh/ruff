@@ -103,6 +103,106 @@ def f():
     print("unreachable")
 ```
 
+### Appending to a list in a dictionary
+
+Even though `append` always returns `None`, checking its argument requires the element type.
+
+```py
+key = object()
+numbers = {key: [1]}
+numbers[key].append("bad")  # error: [invalid-argument-type]
+reveal_type(key)  # revealed: object
+```
+
+### Popping from a list in a dictionary
+
+The element type determines whether `pop` returns.
+
+```py
+from typing import cast
+from typing_extensions import Never
+
+key = object()
+values = {key: [cast(Never, None)]}
+values[key].pop()
+reveal_type(key)  # revealed: Never
+```
+
+### Overloads that depend on the dictionary value type
+
+Only the overload of `setdefault` that returns `Never` applies to this receiver. The missing default
+argument is still an error.
+
+```py
+from typing import cast
+from typing_extensions import Never
+
+key = object()
+values = {key: {0: cast(Never, None)}}
+values[key].setdefault(0)  # error: [invalid-argument-type]
+reveal_type(key)  # revealed: Never
+```
+
+### Reassigning an imported `Final` dictionary
+
+After an incompatible reassignment, we keep the imported dictionary's type. The call to `Exit.clear`
+never returns, even though `list.clear` would return normally.
+
+`source.py`:
+
+```py
+from typing import Final
+from typing_extensions import Never
+
+class Exit:
+    def clear(self) -> Never:
+        raise ValueError
+
+values: Final[dict[object, Exit]] = {}
+```
+
+`main.py`:
+
+```py
+from source import values
+
+key = object()
+# error: [invalid-assignment] "Reassignment of `Final` symbol"
+# error: [invalid-assignment] "is not assignable to `dict[object, Exit]`"
+values = {key: []}
+values[key].clear()
+reveal_type(key)  # revealed: Never
+```
+
+### A narrowed implicit global used as a constructor
+
+The module global `__builtins__` takes precedence over the project's alias for `dict`. The type
+guard narrows the constructor to `Exit`, whose `update` method never returns.
+
+```py
+from typing_extensions import Never, TypeGuard
+
+class Exit:
+    def update(self) -> Never:
+        raise ValueError
+
+def is_exit(cls: object) -> TypeGuard[type[Exit]]:
+    return cls is Exit
+
+key = object()
+registry = {}
+if is_exit(__builtins__):
+    registry[key] = __builtins__()
+registry[key].update()
+reveal_type(key)  # revealed: Never
+```
+
+`__builtins__.pyi`:
+
+```pyi
+__builtins__ = dict
+```
+
 ### Reading an unchanged parameter after nested branches
 
 Both inner branches end in a call that never returns. The read of `y` must see the merged conditions
