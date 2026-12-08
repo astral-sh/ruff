@@ -30,7 +30,7 @@ use crate::types::typed_dict::{
     TypedDictAssignmentKind, TypedDictExtraItems, TypedDictField, TypedDictKeyAssignment,
 };
 use crate::types::typevar::{BindingContext, TypeVarKind, TypeVarSet};
-use crate::types::visitor::any_over_type_including_alias_arguments;
+use crate::types::visitor::any_over_type;
 use crate::types::{
     BoundTypeVarInstance, CallArguments, CallDunderError, CallableBinding, ClassType,
     CycleDetector, DisplaySettings, DynamicType, InternedType, KnownClass, KnownInstanceType,
@@ -1166,22 +1166,26 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                     .iter()
                                     .all(|constraint| is_one_of_the_constraints(*constraint))
                             } else if !matches!(argument_to_check, Type::TypeVar(_))
-                                && any_over_type_including_alias_arguments(
-                                    db,
-                                    env,
-                                    argument_to_check,
-                                    Type::is_type_var,
-                                )
+                                && any_over_type(db, env, argument_to_check, false, |ty| {
+                                    matches!(
+                                        ty,
+                                        Type::TypeVar(_)
+                                            | Type::TypeAlias(_)
+                                            | Type::Recursive(_)
+                                            | Type::RecursiveVar(_)
+                                    )
+                                })
                             {
-                                // We also find type variables passed to nested aliases, as in
-                                // `int | Identity[U]`. We search alias arguments rather than
-                                // expanding alias values, since expanding them can be exponential
-                                // when aliases are shared.
+                                // A type variable can hide inside the argument, either directly
+                                // (`int | U`) or behind an alias (`int | Identity[U]`, or an alias
+                                // that captures `U` from an enclosing scope). We don't expand
+                                // nested aliases to find out, since that can be exponential when
+                                // aliases are shared.
                                 //
                                 // TODO: `tuple[U, U]` is not a valid specialization of
                                 // `T: (int, tuple[object, ...])` either, but for now we only check
-                                // that an argument containing type variables is assignable to the
-                                // union of the constraints.
+                                // that such an argument is assignable to the union of the
+                                // constraints.
                                 type_to_check
                                     .when_assignable_to(
                                         db,

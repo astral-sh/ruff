@@ -967,6 +967,12 @@ class Overlap(Generic[OverlapT]): ...
 
 def aliased_union(x: Overlap[int | Identity[SameConstraintsT]]) -> None:
     reveal_type(x)  # revealed: Overlap[int | Identity[SameConstraintsT@aliased_union]]
+
+class Outer(Generic[SameConstraintsT]):
+    Captured = TypeAliasType("Captured", SameConstraintsT)
+
+    def method(self, x: Overlap[int | Captured]) -> None:
+        reveal_type(x)  # revealed: Overlap[int | Captured]
 ```
 
 If the type variable has a default, it can be omitted:

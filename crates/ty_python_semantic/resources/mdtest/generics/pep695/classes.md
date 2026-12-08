@@ -385,8 +385,25 @@ def aliased_union[U: (int, str)](x: Overlap[int | Identity[U]]) -> None:
     reveal_type(x)  # revealed: Overlap[int | Identity[U@aliased_union]]
 ```
 
-We look for type variables in the arguments of nested aliases without expanding the aliases, so a
-type variable passed to an alias that discards it still counts:
+An alias can also capture a type variable from an enclosing scope:
+
+```py
+class Outer[U: (int, str)]:
+    type Captured = U
+
+    def method(self, x: Overlap[int | Captured]) -> None:
+        reveal_type(x)  # revealed: Overlap[int | Captured]
+
+def outer[U: (int, str)]() -> None:
+    type Captured = U
+
+    def inner(x: Overlap[int | Captured]) -> None:
+        reveal_type(x)  # revealed: Overlap[int | Captured]
+```
+
+We don't expand aliases nested inside a type argument, since that can be exponential when aliases
+are shared. An argument that contains an alias is therefore only checked against the union of the
+constraints, even if the alias doesn't use its type parameter:
 
 ```py
 # TODO: error: [invalid-type-arguments]
