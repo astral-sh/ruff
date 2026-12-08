@@ -2215,6 +2215,21 @@ fn benchmark_union_construction(criterion: &mut Criterion) {
     .ok();
     benchmark_micro_case(criterion, "ty_micro[class_and_instance_union_256]", &mixed);
 
+    // Each class method returns an instance of its receiver class. To rule out one model
+    // as the expected return type for the whole call, it suffices to check a sibling.
+    let mut factories = String::from(
+        "from typing import Union\nclass Model:\n    @classmethod\n    def parse[M: Model](cls: type[M], data: str) -> M: return cls()\n",
+    );
+    for index in 0..NUM_CLASSES {
+        writeln!(factories, "class C{index}(Model): ...").ok();
+    }
+    writeln!(
+        factories,
+        "Models = Union[{classes}]\ndef parse(cls: type[Models], data: str) -> Models:\n    return cls.parse(data)"
+    )
+    .ok();
+    benchmark_micro_case(criterion, "ty_micro[generic_factory_union_256]", &factories);
+
     // Each assignment extends a previously inferred union by one literal. The final union is unused,
     // but rescanning the growing prefix at each assignment would still make construction quadratic.
     let mut split = String::from("from typing import Literal\nU1 = Literal[0] | Literal[1]\n");
