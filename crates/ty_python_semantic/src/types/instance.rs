@@ -17,7 +17,7 @@ use super::class::{
 use super::protocol_class::{ProtocolInterface, ProtocolInterfaceView, StructuralMemberPriority};
 use super::{
     BoundTypeVarInstance, ClassType, DivergentType, KnownClass, MaterializationKind,
-    SubclassOfType, Type, TypeAliasType, TypeVarVariance,
+    Specialization, SubclassOfType, Type, TypeAliasType, TypeVarVariance,
 };
 use crate::place::PlaceAndQualifiers;
 use crate::types::constraints::projection::ProjectionError;
@@ -264,6 +264,36 @@ impl<'db> NominalInstanceType<'db> {
             }
             NominalInstanceInner::Object => ClassType::object(db, env),
         }
+    }
+    pub(super) fn erase_generic_arguments(self, db: &'db dyn Db) -> Option<Self> {
+        let NominalInstanceInner::NonTuple(class) = self.0.kind() else {
+            return None;
+        };
+
+        let ClassType::Generic(alias) = class.class(db) else {
+            return None;
+        };
+
+        let specialization = alias.specialization(db);
+        let erased_types: Cow<'_, [Type<'db>]> =
+            Cow::Owned(vec![Type::any(); specialization.types(db).len()]);
+        let erased_specialization = Specialization::new(
+            db,
+            specialization.generic_context(db),
+            erased_types,
+            specialization.materialization_kind(db),
+            None,
+        );
+
+        let erased_class = ClassType::Generic(GenericAlias::new(
+            db,
+            alias.origin(db),
+            erased_specialization,
+        ));
+
+        Some(Self(NominalInstanceRepr::non_tuple(
+            class.with_class(db, erased_class),
+        )))
     }
 
     /// The class whose ancestry determines redundancy for an ordinary nominal instance.

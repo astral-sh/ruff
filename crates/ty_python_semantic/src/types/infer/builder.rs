@@ -5386,15 +5386,46 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             )),
                         }
                     }
+
                     Err(CallDunderError::CallError(_, bindings, _)) => {
                         let value_ty = bindings.type_for_argument(&call_arguments, 0);
-                        report_unsupported_augmented_assignment(
-                            &self.context,
-                            assignment,
-                            target_type,
-                            value_ty,
+                        let recovery_ty = bindings.return_type(db, env);
+
+                        let probe_target = target_type
+                            .as_nominal_instance()
+                            .and_then(|instance| instance.erase_generic_arguments(db))
+                            .map(Type::NominalInstance)
+                            .unwrap_or(target_type);
+
+                        let mut probe_arguments = CallArguments::positional([Type::unknown()]);
+
+                        let mut probe_builder = self.speculate();
+
+                        let probe = probe_builder.infer_and_try_call_dunder(
+                            probe_target,
+                            op.in_place_dunder(),
+                            MemberLookupPolicy::NO_INSTANCE_FALLBACK,
+                            ArgumentsIter::synthesized(&ast_arguments),
+                            &mut probe_arguments,
+                            &mut |_, _| value_ty,
+                            TypeContext::default(),
                         );
-                        Err(bindings.return_type(db, env))
+
+                        match probe {
+                            Ok(_) | Err(CallDunderError::PossiblyUnbound { .. }) => {
+                                report_unsupported_augmented_assignment(
+                                    &self.context,
+                                    assignment,
+                                    target_type,
+                                    value_ty,
+                                );
+                                Err(recovery_ty)
+                            }
+                            Err(CallDunderError::CallError(..))
+                            | Err(CallDunderError::MethodNotAvailable) => {
+                                binary_return_ty(self, value_ty, state).map_err(|_| recovery_ty)
+                            }
+                        }
                     }
                 }
             }

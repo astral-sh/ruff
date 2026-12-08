@@ -58,6 +58,8 @@ x += "Hello"
 reveal_type(x)  # revealed: int
 ```
 
+
+
 ## Unsupported types
 
 ```py
@@ -81,6 +83,56 @@ error[unsupported-operator]: Unsupported `-=` operation
   | |    |
   | |    Has type `Literal[1]`
   | Has type `C`
+```
+
+## Reflected operator fallback
+
+```py
+class R:
+    def __rsub__(self, other: set[int]) -> str:
+        return "R.__rsub__"
+
+s: set[int] = {1}
+t = s
+t -= R()
+
+reveal_type(t)  # revealed: str
+```
+
+## Non-generic receiver fallback
+
+```py
+class C:
+    def __isub__(self, other: str) -> int:
+        return 42
+
+class R:
+    def __rsub__(self, other: C) -> str:
+        return "fallback"
+
+x = C()
+x -= R()
+
+reveal_type(x)  # revealed: str
+```
+
+## In-place operator accepts incompatible generic argument
+
+```py
+s: set[int] = {1}
+# snapshot: invalid-assignment
+s |= {"x"}
+```
+
+```snapshot
+error[invalid-assignment]: Object of type `set[str | int]` is not assignable to `set[int]`
+ --> src/mdtest_snippet.py:3:1
+  |
+1 | s: set[int] = {1}
+  |    -------- Declared type
+2 | # snapshot: invalid-assignment
+3 | s |= {"x"}
+  | ^ Augmented assignment produces a value of type `set[str | int]`
 ```
 
 ## Method union
