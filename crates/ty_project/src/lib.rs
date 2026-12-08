@@ -812,13 +812,13 @@ impl Project {
         index.set_diagnostics(diagnostics);
     }
 
-    /// Returns whether `file` itself is an explicit check path.
+    /// Returns whether `path` itself is an explicit check path.
     ///
     /// Including a parent directory does not count as explicitly including the file.
-    fn is_file_explicitly_included(self, db: &dyn Db, file: File) -> bool {
+    fn is_file_explicitly_included(self, db: &dyn Db, path: &SystemPath) -> bool {
         self.included_paths_or_root(db)
             .iter()
-            .any(|path| file.path(db) == path)
+            .any(|included| included.as_path() == path)
     }
 
     /// Returns the files belonging to this project.
