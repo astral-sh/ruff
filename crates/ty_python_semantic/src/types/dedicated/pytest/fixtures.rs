@@ -69,7 +69,6 @@ use crate::lexical_name_path::lexical_name_path_for_definition;
 use crate::place::definitions::{DefinitionResolution, definitions_for_module_global};
 use crate::types::function::{FunctionType, KnownFunction};
 use crate::types::infer::{function_known_decorators, infer_definition_types, original_class_type};
-use crate::types::signatures::Parameter as SignatureParameter;
 use crate::types::{
     ClassBase, ClassLiteral, KnownClass, ProgramEnvironment, Type, definition_expression_type,
     extract_fixed_length_iterable_element_types, may_exist_at_runtime,
@@ -764,34 +763,30 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
         db: &'db dyn Db,
         definition: Definition<'db>,
     ) -> Option<FixtureRequest<'db>> {
-        let signature_parameters = self
-            .function_type
-            .last_definition_signature(db)
-            .parameters();
-        let parameter = signature_parameters
+        let signature = self.function_type.last_definition_signature(db);
+        let has_slash = !self.function.parameters.posonlyargs.is_empty();
+        let has_receiver = !has_slash && self.function_type.has_implicit_receiver(db);
+
+        // Pytest inspects bound fixture methods, but removes the receiver of a test
+        // method only after filtering out parameters with defaults.
+        // https://github.com/pytest-dev/pytest/blob/9.2.0/src/_pytest/compat.py#L145-L174
+        let parameter = signature
+            .parameters()
             .iter()
+            .skip(usize::from(has_receiver && self.is_fixture_dependency))
+            .filter(|parameter| {
+                // Python accepts PEP 484's positional-only `__name` parameters by keyword.
+                parameter.keyword_name().is_some() || (!has_slash && parameter.is_positional_only())
+            })
+            .filter(|parameter| !parameter.has_default())
+            .skip(usize::from(has_receiver && !self.is_fixture_dependency) + self.mock_patch_count)
             .find(|parameter| parameter.definition() == Some(definition))?;
-        let parameter_name = parameter.keyword_name()?;
-
-        // Match pytest's logic for only injecting fixtures for required
-        // parameters and by keyword:
-        // https://docs.pytest.org/en/9.0.x/how-to/fixtures.html#requesting-fixtures
-        // https://github.com/pytest-dev/pytest/blob/9.0.1/src/_pytest/compat.py#L145-L153
-        if parameter.has_default() {
-            return None;
-        }
-
-        if self.function_type.has_implicit_receiver(db)
-            && signature_parameters
-                .get_positional(0)
-                .is_some_and(|parameter| parameter.definition() == Some(definition))
-        {
-            return None;
-        }
-
-        if self.is_mock_patch_parameter(db, definition) {
-            return None;
-        }
+        // A leading `__name` in a method would require Python's class name mangling.
+        let parameter_name = if self.class_scope.is_some() {
+            parameter.keyword_name()?
+        } else {
+            parameter.name()?
+        };
 
         if !self.is_fixture_dependency && self.directly_parametrized(db, parameter_name.as_str()) {
             return None;
@@ -802,38 +797,6 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
             function_definition: self.function_definition,
             name: parameter_name.clone(),
         })
-    }
-
-    /// Returns whether `parameter` is supplied by `unittest.mock.patch`.
-    fn is_mock_patch_parameter(
-        &self,
-        db: &'db dyn Db,
-        parameter_definition: Definition<'db>,
-    ) -> bool {
-        if self.mock_patch_count == 0 {
-            return false;
-        }
-
-        let signature = self.function_type.last_definition_signature(db);
-        let parameters = signature.parameters();
-        let is_source_keyword_parameter = |parameter: &SignatureParameter<'db>| {
-            parameter.keyword_name().is_some()
-                // ty applies PEP 484's legacy positional-only convention to leading `__name`
-                // parameters, but Python and pytest still inspect them as positional-or-keyword.
-                || (self.function.parameters.posonlyargs.is_empty()
-                    && parameter.is_positional_only())
-        };
-        let skips_receiver = self.function_type.has_implicit_receiver(db)
-            && parameters
-                .get_positional(0)
-                .is_some_and(is_source_keyword_parameter);
-
-        parameters
-            .iter()
-            .filter(|parameter| is_source_keyword_parameter(parameter) && !parameter.has_default())
-            .skip(usize::from(skips_receiver))
-            .take(self.mock_patch_count)
-            .any(|candidate| candidate.definition() == Some(parameter_definition))
     }
 
     /// Returns whether static parametrization on the function or an enclosing class prevents this
@@ -2295,14 +2258,38 @@ import pytest
 @pytest.fixture
 def value(): ...
 
+@pytest.fixture
+def __token(): ...
+
+def test_module(__token): ...
+
 def helper(value): ...
 
 def test_defaults(positional_only, /, value=None, *args, **kwargs): ...
+
+class TestExample:
+    @pytest.fixture
+    def resource(self=None, *, value): ...
+
+    def test_use(self=None, *, value): ...
+
+    def test_private(self, __token): ...
 
 class Example:
     def test_method(value): ...
 "#,
         );
+
+        test.function("test_module")
+            .assert_fixture("__token", "/src/test_example.py", "__token");
+        test.function("TestExample.resource").assert_fixture(
+            "value",
+            "/src/test_example.py",
+            "value",
+        );
+        assert_snapshot!(test.function("TestExample.test_use").fixture_resolution("value"), @"No fixture resolved for parameter `value`");
+
+        assert_snapshot!(test.function("TestExample.test_private").fixture_resolution("__token"), @"No fixture resolved for parameter `__token`");
 
         let helper = test.function("helper");
         let test_defaults = test.function("test_defaults");
