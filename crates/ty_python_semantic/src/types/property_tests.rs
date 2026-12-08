@@ -65,6 +65,10 @@ macro_rules! type_property_test {
         type_property_test!(@impl $test_name, $db, $env, FullyStaticTy, $($types),+ . $property);
     };
 
+    ($test_name:ident, $db:ident, $env:ident, forall fully_static_nominal_types $($types:ident),+ . $property:expr) => {
+        type_property_test!(@impl $test_name, $db, $env, FullyStaticNominalTy, $($types),+ . $property);
+    };
+
     // A property test with a logical implication.
     ($name:ident, $db:ident, $env:ident, forall $typekind:ident $($types:ident),+ . $premise:expr => $conclusion:expr) => {
         type_property_test!($name, $db, $env, forall $typekind $($types),+ . !($premise) || ($conclusion));
@@ -74,7 +78,7 @@ macro_rules! type_property_test {
 mod stable {
     use super::{
         setup::get_cached_db,
-        type_generation::{FullyStaticTy, Ty},
+        type_generation::{FullyStaticNominalTy, FullyStaticTy, Ty},
         union,
     };
     use crate::types::constraints::ConstraintSetBuilder;
@@ -224,12 +228,55 @@ mod stable {
         forall fully_static_types t. t.is_subtype_of(db, env, t)
     );
 
-    // For any two fully static types, each type in the pair must be a subtype of their union.
-    // (This is clearly not true for non-fully-static types, since their subtyping is not
-    // reflexive.)
+    // For two fully static nominal types, each must be a subtype of their union.
+    //
+    // We do not assert this for pairs that include a structural type. In the example below,
+    // `TypeOf[Parser]` (the type of the class object `Parser`) is nominal and the callable
+    // type `Parse` is structural. Both are fully static, but only `Parse` is a subtype of
+    // their union.
+    //
+    // ```python
+    // from typing import Any, Callable, Protocol
+    // from ty_extensions import static_assert
+    // from ty_extensions._internal import TypeOf, is_subtype_of
+    //
+    // class Reader(Protocol):
+    //     def read(self) -> Any: ...
+    //
+    // class File:
+    //     def read(self) -> Any: ...
+    //
+    // class Parser:
+    //     def __init__(self, source: Reader) -> None: ...
+    //
+    // Parse = Callable[[File], Parser]
+    // static_assert(not is_subtype_of(TypeOf[Parser], TypeOf[Parser] | Parse))
+    // ```
+    //
+    // To decide whether we can drop `TypeOf[Parser]` from the union, we check whether
+    // `Parser` can be called with a `File`, as `Parse` requires. Only when we compare
+    // `File.read` with `Reader.read` do we encounter `Any`, the return type of both methods.
+    //
+    // Since `Any` is redundant with itself, we simplify the union to `Parse`. But `Any` is
+    // not a subtype of itself, so `TypeOf[Parser]` is not a subtype of the simplified union.
+    //
+    // See https://github.com/astral-sh/ty/issues/5256.
     type_property_test!(
-        all_fully_static_type_pairs_are_subtype_of_their_union, db, env,
-        forall fully_static_types s, t. s.is_subtype_of(db, env, union(db, env, [s, t])) && t.is_subtype_of(db, env, union(db, env, [s, t]))
+        fully_static_nominal_types_are_subtypes_of_their_union, db, env,
+        forall fully_static_nominal_types s, t. {
+            let union = union(db, env, [s, t]);
+            s.is_subtype_of(db, env, union) && t.is_subtype_of(db, env, union)
+        }
+    );
+
+    // For any two fully static types `S` and `T`, adding either one back to `S | T` must be
+    // redundant, even if union simplification removed it.
+    type_property_test!(
+        fully_static_types_are_redundant_with_their_union, db, env,
+        forall fully_static_types s, t. {
+            let union = union(db, env, [s, t]);
+            s.is_redundant_with(db, env, union) && t.is_redundant_with(db, env, union)
+        }
     );
 
     // Any type assignable to `Iterable[object]` should be considered iterable.

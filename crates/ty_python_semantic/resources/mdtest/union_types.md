@@ -94,6 +94,45 @@ def _(
     reveal_type(u4)  # revealed: str | bytes
 ```
 
+## Redundancy without subtyping
+
+For two fully static nominal types, each is a subtype of their union. When we compare types
+structurally, however, we can simplify away a union member even if it isn't a subtype of the result.
+
+```py
+from typing import Any, Callable, Protocol
+from ty_extensions import static_assert
+from ty_extensions._internal import TypeOf, is_subtype_of
+
+class Reader(Protocol):
+    def read(self) -> Any: ...
+
+class File:
+    def read(self) -> Any: ...
+
+class Parser:
+    def __init__(self, source: Reader) -> None: ...
+
+Parse = Callable[[File], Parser]
+```
+
+Both `TypeOf[Parser]` (the type of the class object `Parser`) and `Parse` are fully static. We only
+encounter `Any` when we compare them structurally.
+
+To see whether we can drop `TypeOf[Parser]` from the union, we check whether calling `Parser` with a
+`File` would satisfy `Parse`. This requires comparing `File.read` with `Reader.read`. Both return
+`Any`.
+
+Since `Any` is redundant with itself, we simplify the union to `Parse`. But `Any` is not a *subtype*
+of itself, so `TypeOf[Parser]` is not a subtype of the simplified union.
+
+```py
+def _(parse: TypeOf[Parser] | Parse) -> None:
+    reveal_type(parse)  # revealed: (File, /) -> Parser
+
+static_assert(not is_subtype_of(TypeOf[Parser], TypeOf[Parser] | Parse))
+```
+
 ## Boolean literals
 
 The union `Literal[True] | Literal[False]` is exactly equivalent to `bool`:

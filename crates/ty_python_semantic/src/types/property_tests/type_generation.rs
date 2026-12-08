@@ -431,27 +431,50 @@ impl FullyStaticTy {
     }
 }
 
-// A single draw across both groups keeps unrestricted candidates equally likely without
-// allocating a combined list or maintaining a positional boundary between the groups.
+/// A fully static nominal type or a union or intersection built from such types.
+/// Restricting the generator at every depth also excludes nested structural comparisons,
+/// while keeping complex inputs in the sample (see [`FullyStaticTy`]).
+#[derive(Debug, Clone)]
+pub(super) struct FullyStaticNominalTy(FullyStaticTy);
+
+impl FullyStaticNominalTy {
+    pub(super) fn into_type<'db>(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Type<'db> {
+        self.0.into_type(db, env)
+    }
+}
+
+/// Which types may occur at any depth in a generated type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum TypeDomain {
+    All,
+    FullyStatic,
+    FullyStaticNominal,
+}
+
+// A single draw across the eligible groups keeps candidates equally likely without
+// allocating a Vec or maintaining positional boundaries between groups.
 macro_rules! choose_core_type {
     (
         $generator:expr,
-        $fully_static:expr,
+        $domain:expr,
         dynamic_types: [$($dynamic:expr),+ $(,)?],
-        fully_static_types: [$($static:expr),+ $(,)?] $(,)?
+        other_static_types: [$($other:expr),+ $(,)?],
+        static_nominal_types: [$($nominal:expr),+ $(,)?] $(,)?
     ) => {{
-        if $fully_static {
-            $generator.choose(&[$($static),+]).unwrap().clone()
-        } else {
-            $generator
-                .choose(&[$($dynamic),+, $($static),+])
-                .unwrap()
-                .clone()
-        }
+        let candidates: &[Ty] = match $domain {
+            TypeDomain::All => &[$($dynamic),+, $($other),+, $($nominal),+],
+            TypeDomain::FullyStatic => &[$($other),+, $($nominal),+],
+            TypeDomain::FullyStaticNominal => &[$($nominal),+],
+        };
+        $generator.choose(candidates).unwrap().clone()
     }};
 }
 
-fn arbitrary_core_type(g: &mut Gen, fully_static: bool) -> Ty {
+fn arbitrary_core_type(g: &mut Gen, domain: TypeDomain) -> Ty {
     // We could select a random integer here, but this would make it much less
     // likely to explore interesting edge cases:
     let int_lit = Ty::IntLiteral(*g.choose(&[-2, -1, 0, 1, 2]).unwrap());
@@ -459,7 +482,7 @@ fn arbitrary_core_type(g: &mut Gen, fully_static: bool) -> Ty {
 
     choose_core_type!(
         g,
-        fully_static,
+        domain,
         dynamic_types: [
             Ty::Any,
             Ty::Unknown,
@@ -467,10 +490,14 @@ fn arbitrary_core_type(g: &mut Gen, fully_static: bool) -> Ty {
             Ty::SubclassOfAny,
             Ty::UnittestMockInstance,
         ],
-        fully_static_types: [
+        other_static_types: [
             Ty::Never,
             Ty::TopDivergent,
             Ty::BottomDivergent,
+            Ty::AlwaysTruthy,
+            Ty::AlwaysFalsy,
+        ],
+        static_nominal_types: [
             Ty::None,
             int_lit,
             bool_lit,
@@ -510,8 +537,6 @@ fn arbitrary_core_type(g: &mut Gen, fully_static: bool) -> Ty {
             Ty::AbcClassLiteral("ABCMeta"),
             Ty::SubclassOfAbcClass("ABC"),
             Ty::SubclassOfAbcClass("ABCMeta"),
-            Ty::AlwaysTruthy,
-            Ty::AlwaysFalsy,
             Ty::BuiltinsFunction("chr"),
             Ty::BuiltinsFunction("ascii"),
             Ty::BuiltinsBoundMethod {
@@ -533,53 +558,65 @@ fn arbitrary_core_type(g: &mut Gen, fully_static: bool) -> Ty {
     )
 }
 
-/// Constructs an arbitrary type.
+/// The initial `size` passed to all three generators.
 ///
-/// The `size` parameter controls the depth of the type tree. For example,
-/// a simple type like `int` has a size of 0, `Union[int, str]` has a size
-/// of 1, `tuple[int, Union[str, bytes]]` has a size of 2, etc.
+/// See [`arbitrary_type`] for how `size` controls the depth of the type tree.
+const INITIAL_SIZE: u32 = 2;
+
+/// Generates an arbitrary type from `domain`.
 ///
-/// The `fully_static` parameter, if `true`, limits generation to fully static types.
-fn arbitrary_type(g: &mut Gen, size: u32, fully_static: bool) -> Ty {
+/// The `size` parameter controls the depth of the type tree. At size 0, we choose only
+/// from the "core" types in [`arbitrary_core_type`], such as `int`. At size 1, we can also
+/// generate `Union[int, str]`. In domains that allow callables, a size of 2 lets us generate
+/// `Callable[[], Union[int, str]]`.
+///
+/// We decrease `size` by one for union and intersection members and callable return types.
+/// Callable parameter annotations and defaults reuse the current `size`, so the tree can
+/// be deeper than `size`.
+fn arbitrary_type(g: &mut Gen, size: u32, domain: TypeDomain) -> Ty {
     if size == 0 {
-        arbitrary_core_type(g, fully_static)
+        arbitrary_core_type(g, domain)
     } else {
-        match u32::arbitrary(g) % 4 {
-            0 => arbitrary_core_type(g, fully_static),
+        let choices = match domain {
+            TypeDomain::FullyStaticNominal => 3, // "Core" types, unions, and intersections.
+            TypeDomain::All | TypeDomain::FullyStatic => 4, // Also callables.
+        };
+        match u32::arbitrary(g) % choices {
+            0 => arbitrary_core_type(g, domain),
             1 => Ty::Union(
                 (0..*g.choose(&[2, 3]).unwrap())
-                    .map(|_| arbitrary_type(g, size - 1, fully_static))
+                    .map(|_| arbitrary_type(g, size - 1, domain))
                     .collect(),
             ),
             2 => Ty::Intersection {
                 pos: (0..*g.choose(&[0, 1, 2]).unwrap())
-                    .map(|_| arbitrary_type(g, size - 1, fully_static))
+                    .map(|_| arbitrary_type(g, size - 1, domain))
                     .collect(),
                 neg: (0..*g.choose(&[0, 1, 2]).unwrap())
-                    .map(|_| arbitrary_type(g, size - 1, fully_static))
+                    .map(|_| arbitrary_type(g, size - 1, domain))
                     .collect(),
             },
             3 => Ty::Callable {
                 params: match u32::arbitrary(g) % 2 {
-                    0 if !fully_static => CallableParams::GradualForm,
-                    _ => CallableParams::List(arbitrary_parameter_list(g, size, fully_static)),
+                    0 if domain == TypeDomain::All => CallableParams::GradualForm,
+                    _ => CallableParams::List(arbitrary_parameter_list(g, size, domain)),
                 },
-                returns: Box::new(arbitrary_type(g, size - 1, fully_static)),
+                returns: Box::new(arbitrary_type(g, size - 1, domain)),
             },
             // TODO: Re-enable tuple types once they are fixed, and change the modulus back to 6.
             // See https://github.com/astral-sh/ty/issues/4263.
             // 4 => Ty::FixedLengthTuple(
             //     (0..*g.choose(&[0, 1, 2]).unwrap())
-            //         .map(|_| arbitrary_type(g, size - 1, fully_static))
+            //         .map(|_| arbitrary_type(g, size - 1, domain))
             //         .collect(),
             // ),
             // 5 => Ty::VariableLengthTuple(
             //     (0..*g.choose(&[0, 1, 2]).unwrap())
-            //         .map(|_| arbitrary_type(g, size - 1, fully_static))
+            //         .map(|_| arbitrary_type(g, size - 1, domain))
             //         .collect(),
-            //     Box::new(arbitrary_type(g, size - 1, fully_static)),
+            //     Box::new(arbitrary_type(g, size - 1, domain)),
             //     (0..*g.choose(&[0, 1, 2]).unwrap())
-            //         .map(|_| arbitrary_type(g, size - 1, fully_static))
+            //         .map(|_| arbitrary_type(g, size - 1, domain))
             //         .collect(),
             // ),
             _ => unreachable!(),
@@ -587,7 +624,7 @@ fn arbitrary_type(g: &mut Gen, size: u32, fully_static: bool) -> Ty {
     }
 }
 
-fn arbitrary_parameter_list(g: &mut Gen, size: u32, fully_static: bool) -> Vec<Param> {
+fn arbitrary_parameter_list(g: &mut Gen, size: u32, domain: TypeDomain) -> Vec<Param> {
     let mut params: Vec<Param> = vec![];
     let mut used_names = FxHashSet::default();
 
@@ -639,11 +676,11 @@ fn arbitrary_parameter_list(g: &mut Gen, size: u32, fully_static: bool) -> Vec<P
         params.push(Param {
             kind: next_kind,
             name,
-            annotated_ty: arbitrary_type(g, size, fully_static),
+            annotated_ty: arbitrary_type(g, size, domain),
             default_ty: if matches!(next_kind, ParamKind::Variadic | ParamKind::KeywordVariadic) {
                 None
             } else {
-                arbitrary_optional_type(g, size, fully_static)
+                arbitrary_optional_type(g, size, domain)
             },
         });
     }
@@ -651,8 +688,8 @@ fn arbitrary_parameter_list(g: &mut Gen, size: u32, fully_static: bool) -> Vec<P
     params
 }
 
-fn arbitrary_optional_type(g: &mut Gen, size: u32, fully_static: bool) -> Option<Ty> {
-    bool::arbitrary(g).then(|| arbitrary_type(g, size, fully_static))
+fn arbitrary_optional_type(g: &mut Gen, size: u32, domain: TypeDomain) -> Option<Ty> {
+    bool::arbitrary(g).then(|| arbitrary_type(g, size, domain))
 }
 
 fn arbitrary_name(g: &mut Gen) -> Name {
@@ -665,8 +702,7 @@ fn arbitrary_optional_name(g: &mut Gen) -> Option<Name> {
 
 impl Arbitrary for Ty {
     fn arbitrary(g: &mut Gen) -> Ty {
-        const MAX_SIZE: u32 = 2;
-        arbitrary_type(g, MAX_SIZE, false)
+        arbitrary_type(g, INITIAL_SIZE, TypeDomain::All)
     }
 
     fn shrink(&self) -> Box<dyn Iterator<Item = Self>> {
@@ -772,12 +808,25 @@ impl Arbitrary for Ty {
 
 impl Arbitrary for FullyStaticTy {
     fn arbitrary(g: &mut Gen) -> FullyStaticTy {
-        const MAX_SIZE: u32 = 2;
-        FullyStaticTy(arbitrary_type(g, MAX_SIZE, true))
+        FullyStaticTy(arbitrary_type(g, INITIAL_SIZE, TypeDomain::FullyStatic))
     }
 
     fn shrink(&self) -> Box<dyn Iterator<Item = Self>> {
         Box::new(self.0.shrink().map(FullyStaticTy))
+    }
+}
+
+impl Arbitrary for FullyStaticNominalTy {
+    fn arbitrary(g: &mut Gen) -> Self {
+        Self(FullyStaticTy(arbitrary_type(
+            g,
+            INITIAL_SIZE,
+            TypeDomain::FullyStaticNominal,
+        )))
+    }
+
+    fn shrink(&self) -> Box<dyn Iterator<Item = Self>> {
+        Box::new(self.0.shrink().map(Self))
     }
 }
 

@@ -88,8 +88,11 @@ pub(crate) enum TypeRelation {
     /// type checker should emit an error when a value of type `B` is assigned to a
     /// variable declared as having type `A`.
     ///
-    /// For a pair of [fully static] types `A` and `B`, the assignability relation
-    /// between `A` and `B` is the same as the subtyping relation.
+    /// For a pair of [fully static] types `A` and `B` where both `A` and `B` are nominal types,
+    /// the assignability relation between `A` and `B` is the same as the subtyping relation.
+    /// A structural comparison can involve gradual member types even when both types are
+    /// fully static, so assignment can succeed where subtyping fails (see
+    /// [`TypeRelation::Redundancy`]).
     ///
     /// Between a pair of `C` and `D` where either `C` or `D` is not fully static, the
     /// assignability relation may be more permissive than the subtyping relation. `D`
@@ -127,8 +130,9 @@ pub(crate) enum TypeRelation {
     /// type to be considered redundant with another type, and allows some types to be considered
     /// redundant with non-fully-static types.
     ///
-    /// For a pair of [fully static] types `A` and `B`, the redundancy relation between `A`
-    /// and `B` is the same as the subtyping relation.
+    /// For any two [fully static] types `A` and `B`, adding either type back to `A | B` is
+    /// redundant. When both `A` and `B` are nominal types, redundancy and subtyping agree,
+    /// so both `A` and `B` are also subtypes of `A | B`.
     ///
     /// Between a pair of `C` and `D` where either `C` or `D` is not fully static, the
     /// redundancy relation sits in between the subtyping relation and the assignability relation.
@@ -178,6 +182,35 @@ pub(crate) enum TypeRelation {
     /// will yield very different results to attribute access over `Any` alone. The top
     /// materialization of `Any` and `int | Any` may be the same type (`object`), but the
     /// two differ in their bottom materializations (`Never` and `int`, respectively).
+    ///
+    /// Even when both types are fully static, comparing them structurally can expose gradual
+    /// types in their members. For example, a nominal type with an attribute `value: Any` can
+    /// be assignable to a protocol requiring `value: int` without being a subtype of it.
+    ///
+    /// For the same reason, one fully static type can be redundant with another without being
+    /// a subtype of it. For example, to decide whether we can drop a class-literal type from a
+    /// union with a callable, we check whether the class's constructor accepts the callable's
+    /// argument type. Here, that means checking whether `File` satisfies the `Reader` protocol.
+    ///
+    /// ```python
+    /// from typing import Any, Callable, Protocol
+    ///
+    /// class Reader(Protocol):
+    ///     def read(self) -> Any: ...
+    ///
+    /// class File:
+    ///     def read(self) -> Any: ...
+    ///
+    /// class Parser:
+    ///     def __init__(self, source: Reader) -> None: ...
+    ///
+    /// def choose(parse: Callable[[File], Parser], use_default: bool) -> None:
+    ///     reveal_type(Parser if use_default else parse)  # revealed: (File, /) -> Parser
+    /// ```
+    ///
+    /// Both `File.read` and `Reader.read` return `Any`. Since `Any` is redundant with itself,
+    /// we drop the class-literal type of `Parser` from the union. But `Any` is not a subtype
+    /// of itself, so the class-literal type is not a subtype of `Callable[[File], Parser]`.
     ///
     /// Despite the above principles, there is one exceptional type that should never be union-simplified: the `Divergent` type.
     /// This is a kind of dynamic type, but it acts as a marker to track recursive type structures.
