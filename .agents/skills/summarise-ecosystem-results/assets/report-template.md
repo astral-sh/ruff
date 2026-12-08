@@ -5,7 +5,9 @@ Order diagnostic sections and subsections by descending total ecosystem hit coun
 
 For failure subsections, count one hit per affected project and distinct reported failure outcome, regardless of how many runs exhibit it. A crash newly observed in three of ten runs contributes one failure hit; retain the 3/10 frequency in the affected-project entry alongside the merge-base frequency. Keep failure counts separate from diagnostic totals, and include per-rule counts if a failure subsection also covers diagnostic changes.
 
-Keep the opening summary as short as possible. Omit any further introduction before the first numbered subsection unless readers need it to follow the examples. In that case, limit it to one or two short sentences, such as “Install pytest and enable the relevant rules.” Keep minimized examples and explanations with the changes they illustrate. Reserve detailed reproduction instructions, including what to name the example files, where to save them, and the exact commands to run, for the collapsed `<details>` block under `## Reproduction` at the end of the report.
+Keep the opening summary as short as possible. Omit any further introduction before the first numbered subsection unless readers need it to follow the examples. In that case, limit it to one or two short sentences, such as “Install pytest and enable the relevant rules.” Keep minimized examples and explanations with the changes they illustrate.
+
+Omit setup steps that readers can reasonably infer from the examples and their explanations. If only some examples need non-obvious setup, describe it in a separate collapsed `<details>` block beside those examples in each affected subsection. Reserve the final `## Reproduction` block for details of the original ecosystem run and setup shared by all examples.
 
 Link every mention of an external source line or range, even when the same link appears in the collapsed inventory. For example, write `**Reduced from [project file.py:123](permalink)**`.
 
@@ -132,7 +134,5 @@ if x:
 - Checker deadline: `<deadline in seconds; analyzer profile>`
 - Project analysis mode: `<project: strict or non-strict, ...>`
 - Comparison method: `<concise exact commands or method used to run both copied ty binaries, including --config analysis.strict-equality-semantics=true and --config analysis.strict-generic-narrowing=true for strict projects>`
-
-<!-- If any minimized examples need special setup, add those instructions here and identify the examples they apply to. -->
 
 </details>
