@@ -41,6 +41,15 @@ struct ProjectedDiagram {
     atoms: Box<[AtomicConstraintId]>,
 }
 
+/// A diagram implication whose antecedents hold on the current path.
+#[derive(Debug)]
+struct ActiveDiagram {
+    /// Index into `diagrams` and, during projection, `projected_diagrams`.
+    id: usize,
+    /// Remaining per-path fuel for deductions from this conclusion.
+    fuel: u16,
+}
+
 /// The collection of constraints that we know to be true or false at a certain point when
 /// traversing a BDD.
 ///
@@ -75,8 +84,8 @@ pub(crate) struct PathAssignments<'db> {
     diagrams: Vec<&'db CachedDiagram<'db>>,
     /// During projection, each entry in `diagrams` also has a builder-local copy at the same index.
     projected_diagrams: Option<Vec<ProjectedDiagram>>,
-    /// Implications triggered on this path, in order, with their remaining derivation fuel.
-    active_diagrams: Vec<(usize, u16)>,
+    /// Diagram implications in the order they were triggered on this path.
+    active_diagrams: Vec<ActiveDiagram>,
     /// The sequents to check when an assignment is added to the path, keyed by the assignment
     /// ignoring provenance. Implications still require evidence from their exact antecedents.
     sequent_antecedents: FxHashMap<Assignment<AtomicConstraintId>, Vec<usize>>,
@@ -383,12 +392,12 @@ impl<'db> PathAssignments<'db> {
     }
 
     pub(super) fn implied_diagram(&self, index: usize) -> (&'db CachedDiagram<'db>, u16) {
-        let (id, fuel) = self.active_diagrams[index];
+        let ActiveDiagram { id, fuel } = self.active_diagrams[index];
         (self.diagrams[id], fuel)
     }
 
     pub(super) fn projected_diagram(&self, index: usize) -> (NodeId, &[AtomicConstraintId]) {
-        let (id, _) = self.active_diagrams[index];
+        let id = self.active_diagrams[index].id;
         let diagram = &self
             .projected_diagrams
             .as_ref()
@@ -459,7 +468,7 @@ impl<'db> PathAssignments<'db> {
                             let mut pending = SmallVec::<[_; 1]>::new();
                             if child != ALWAYS_FALSE {
                                 for index in diagrams {
-                                    let (id, fuel) = path.active_diagrams[index];
+                                    let ActiveDiagram { id, fuel } = path.active_diagrams[index];
                                     let diagram = &path
                                         .projected_diagrams
                                         .as_ref()
@@ -1231,14 +1240,17 @@ impl<'db> PathAssignments<'db> {
             Sequent::DiagramImplication { ante1, ante2, post } => {
                 if let Some(left) = self.max_remaining_fuel_for(ante1)
                     && let Some(right) = self.max_remaining_fuel_for(ante2)
-                    && !self.active_diagrams.iter().any(|&(id, _)| id == post)
+                    && !self
+                        .active_diagrams
+                        .iter()
+                        .any(|diagram| diagram.id == post)
                 {
                     let cost = self.diagrams[post].fuel_cost;
                     if let Some(fuel) = left.min(right).checked_sub(cost)
                         && let Some(overall) = self.remaining_overall_fuel.checked_sub(cost)
                     {
                         self.remaining_overall_fuel = overall;
-                        self.active_diagrams.push((post, fuel));
+                        self.active_diagrams.push(ActiveDiagram { id: post, fuel });
                     }
                 }
                 Ok(())
