@@ -69,39 +69,36 @@ impl QueryPattern {
     }
 
     pub(crate) fn is_match_symbol_name(&self, symbol_name: &str) -> bool {
-        if let Some(ref re) = self.re {
-            // On ASCII input, `(?i)a.*b.*` looks for a case-insensitive subsequence.
-            // Use the regex for Unicode case folding and for strings where `.` could
-            // encounter a newline.
-            if self.original.is_ascii() {
-                if self.original.len() > symbol_name.len() {
-                    return false;
-                }
+        let query = self.original.as_str();
+        let re = match &self.re {
+            Some(re) => re,
+            None if self.original_is_exact => return symbol_name == query,
+            // Fall back to a substring search if the regex was too large to compile.
+            // An empty query also matches every symbol when there's no text at the cursor.
+            None => return symbol_name.contains(query),
+        };
 
-                if symbol_name.is_ascii() {
-                    let mut name = symbol_name.bytes();
-                    if !self
-                        .original
-                        .bytes()
-                        .all(|q| name.any(|b| b.eq_ignore_ascii_case(&q)))
-                    {
-                        return false;
-                    }
-                    if !symbol_name.contains('\n') {
-                        return true;
-                    }
-                }
-            }
-            re.is_match(symbol_name)
-        } else if self.original_is_exact {
-            symbol_name == self.original
-        } else {
-            // This is a degenerate case. The only way
-            // we should get here is if the query string
-            // was thousands (or more) characters long.
-            // ... or, if "typed" text could not be found.
-            symbol_name.contains(&self.original)
+        // Unicode case folding can change the byte length (e.g. `ſ` matches `s`).
+        if !query.is_ascii() {
+            return re.is_match(symbol_name);
         }
+        if query.len() > symbol_name.len() {
+            return false;
+        }
+        if !symbol_name.is_ascii() {
+            return re.is_match(symbol_name);
+        }
+
+        // For ASCII, `(?i)a.*b.*` just looks for each query byte in order.
+        let mut name = symbol_name.bytes();
+        for query_byte in query.bytes() {
+            if !name.any(|byte| byte.eq_ignore_ascii_case(&query_byte)) {
+                return false;
+            }
+        }
+
+        // Only check potential matches for newlines, which `.*` can't cross.
+        !symbol_name.contains('\n') || re.is_match(symbol_name)
     }
 
     /// Returns true when it is known that this pattern will return `true` for
