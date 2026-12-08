@@ -148,7 +148,7 @@ impl<'a> PortableGlobPattern<'a> {
 
         if pattern.starts_with('/') {
             return AbsolutePortableGlobPattern {
-                absolute: pattern.to_string(),
+                absolute: self.pattern.to_string(),
                 relative: self.pattern.to_string(),
             };
         }
@@ -399,7 +399,9 @@ mod tests {
     #[test]
     fn absolute_pattern() {
         assert_absolute_path("/src", "/root", "/src");
+        assert_absolute_path("!/src", "/root", "!/src");
         assert_absolute_path("./src", "/root", "/root/src");
+        assert_absolute_path("!./src", "/root", "!/root/src");
     }
 
     #[test]
