@@ -5,6 +5,10 @@ Order diagnostic sections and subsections by descending total ecosystem hit coun
 
 For failure subsections, count one hit per affected project and distinct reported failure outcome, regardless of how many runs exhibit it. A crash newly observed in three of ten runs contributes one failure hit; retain the 3/10 frequency in the affected-project entry alongside the merge-base frequency. Keep failure counts separate from diagnostic totals, and include per-rule counts if a failure subsection also covers diagnostic changes.
 
+When helpful, give one or two short sentences of setup before the first numbered subsection. For example, “Install pytest and enable the relevant rules.” Keep minimized examples and explanations with the changes they illustrate. Reserve detailed reproduction instructions, including what to name the example files, where to save them, and the exact commands to run, for the collapsed `<details>` block under `## Reproduction` at the end of the report.
+
+Link every mention of an external source line or range, even when the same link appears in the collapsed inventory. For example, write `**Reduced from [project file.py:123](permalink)**`.
+
 Keep each subsection's exhaustive bulleted entry inventory inside a details block; keep its explanation and examples outside. Identify each diagnostic's source permalink, rule, and whether it was added, removed, or changed. Preserve duplicate occurrences with explicit multiplicities. For failures without source diagnostics, list the affected project outcomes. Reconcile each subsection's inventory and examples with its subsection counts, and all subsection inventories with the retained report inventory so that every retained entry is represented exactly once.
 
 Do not mention the absence of new panics, overflows, or timeouts. Do not add change-count tables, bot-update timestamps, reproduction-completeness bookkeeping, import-audit details, exhaustive traceability appendices, raw URLs, or artifact hashes.
@@ -79,6 +83,8 @@ Do not mention the absence of new panics, overflows, or timeouts. Do not add cha
 
 <Concisely explain the common theme and exact behavior on the merge base and PR. Distinguish related causes with separate explanations and examples, and identify which entries each example explains. Cover every changed rule with an example; one example may cover multiple rules when the same cause and explanation account for all of them.>
 
+<!-- On typeshed sync PRs, link the relevant verified upstream PRs in the explanation of each subsection that reports diagnostic changes. Explain how each stub change affected the diagnostics. Use [python/typeshed#<number>](https://github.com/python/typeshed/pull/<number>) even if another subsection links to the same PR. -->
+
 <!-- If this diagnostic change exposes an existing ty shortcoming, search astral-sh/ty for issues covering that exact shortcoming. Include the following paragraph only when a matching issue exists. -->
 
 **Existing ty issues:** [ty#<issue-number>](https://github.com/astral-sh/ty/issues/<issue-number>)
@@ -126,5 +132,7 @@ if x:
 - Checker deadline: `<deadline in seconds; analyzer profile>`
 - Project analysis mode: `<project: strict or non-strict, ...>`
 - Comparison method: `<concise exact commands or method used to run both copied ty binaries, including --config analysis.strict-equality-semantics=true and --config analysis.strict-generic-narrowing=true for strict projects>`
+
+<!-- If any minimized examples need special setup, add those instructions here and identify the examples they apply to. -->
 
 </details>
