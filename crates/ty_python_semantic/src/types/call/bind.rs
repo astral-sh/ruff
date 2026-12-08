@@ -3501,11 +3501,21 @@ struct OverloadCheckContext<'a, 'db> {
     call_expression_tcx: TypeContext<'db>,
 }
 
-/// Direct checking found no match, or an expandable variadic argument needs a new arity check.
+/// The state needed to resume overload resolution after direct checking.
+///
+/// We keep the partially checked binding but leave the arguments with
+/// the caller, so it can infer additional argument types before resuming.
 struct PendingOverloadCheck<'a, 'db> {
     binding: &'a mut CallableBinding<'db>,
     check: OverloadCheckContext<'a, 'db>,
+
+    /// Overloads that we skipped during direct checking. We still need
+    /// their inferred types and diagnostics for error recovery.
     deferred: SmallVec<[usize; 4]>,
+
+    /// Overloads whose binding state we must preserve across argument
+    /// expansion. This includes overloads that failed direct checking
+    /// and, if arity matching was provisional, all overloads.
     overloads_for_expansion: Vec<usize>,
 }
 
@@ -3521,6 +3531,9 @@ impl<'db> PendingOverloadCheck<'_, 'db> {
             deferred,
             overloads_for_expansion,
         } = self;
+        // If we deferred any overloads, checking them might give us a direct
+        // match. When arity matching is provisional, we never defer overloads
+        // and must try expansion even if we already have a direct match.
         if !deferred.is_empty() {
             for index in deferred {
                 binding.overloads[index].check_types(
@@ -4233,6 +4246,17 @@ impl<'db> CallableBinding<'db> {
         }
     }
 
+    /// Check whether we can resolve this call without checking every overload
+    /// or expanding the arguments.
+    ///
+    /// `is_direct_candidate` can exclude overloads that we know cannot match
+    /// the unexpanded arguments, such as overloads with incompatible literal
+    /// parameters. If another overload matches, we can skip checking those
+    /// overloads entirely.
+    ///
+    /// Returns `None` if overload resolution is complete, even if the call
+    /// failed. Otherwise, the caller must finish the pending check, which
+    /// may require argument types inferred under additional type contexts.
     fn check_direct_overloads<'a>(
         &'a mut self,
         check: OverloadCheckContext<'a, 'db>,
