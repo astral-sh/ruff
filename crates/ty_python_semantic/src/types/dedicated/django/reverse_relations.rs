@@ -3,7 +3,7 @@
 
 use ruff_python_ast::{ExprCall, name::Name};
 use ty_module_resolver::{
-    KnownModule, ModuleName, ModuleResolveMode, file_to_module, list_modules,
+    KnownModule, ModuleName, ModuleResolveMode, file_to_module, first_party_module_candidates,
     resolve_module_confident,
 };
 use ty_python_core::{
@@ -42,7 +42,11 @@ pub(super) fn reverse_descriptors<'db>(
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
 fn model_files<'db>(db: &'db dyn Db, program: Program<'db>) -> FxIndexSet<ProgramFile<'db>> {
     let mut files = FxIndexSet::default();
-    let mut modules = list_modules(db, program.resolver_environment(db)).to_vec();
+    let env = program.resolver_environment(db);
+    let mut modules: Vec<_> = first_party_module_candidates(db, env, "models")
+        .into_iter()
+        .filter_map(|name| resolve_module_confident(db, env, &name))
+        .collect();
     while let Some(module) = modules.pop() {
         let first_party = match module.search_path(db) {
             Some(path) => path.is_first_party(),
@@ -62,9 +66,7 @@ fn model_files<'db>(db: &'db dyn Db, program: Program<'db>) -> FxIndexSet<Progra
         if module.kind(db).is_package() {
             modules.extend_from_slice(module.all_submodules(db));
         }
-        if module.name(db).components().any(|part| part == "models")
-            && let Some(file) = module.file(db)
-        {
+        if let Some(file) = module.file(db) {
             files.insert(program.program_file(db, file));
         }
     }
