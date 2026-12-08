@@ -36,7 +36,7 @@ bitflags! {
     /// Stored in each [`LiteralValueTypeInner`] variant, fitting into the
     /// discriminant's padding so that the enum size is unchanged.
     #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
-    struct LiteralFlags: u8 {
+    pub(super) struct LiteralFlags: u8 {
         const PROMOTABLE = 1 << 0;
         const RECURSIVELY_DEFINED = 1 << 1;
     }
@@ -116,7 +116,7 @@ impl<'db> LiteralValueType<'db> {
         }
     }
 
-    fn flags(self) -> LiteralFlags {
+    pub(super) fn flags(self) -> LiteralFlags {
         match self.0 {
             LiteralValueTypeInner::Int(_, f)
             | LiteralValueTypeInner::Bool(_, f)
@@ -127,9 +127,8 @@ impl<'db> LiteralValueType<'db> {
         }
     }
 
-    /// Whether the two literals have the same promotion and recursion flags.
-    pub(super) fn has_same_flags(self, other: Self) -> bool {
-        self.flags() == other.flags()
+    pub(super) fn with_flags(self, flags: LiteralFlags) -> Self {
+        self.map_flags(|_| flags)
     }
 
     fn map_flags(self, func: impl FnOnce(LiteralFlags) -> LiteralFlags) -> Self {

@@ -828,3 +828,224 @@ error[F811]: Redefinition of unused `x` from line 7
   | ^ `x` redefined here
 help: Remove definition: `x`
 ```
+
+## Stable and preview behavior
+
+Stable mode accepts a repeated import under `TYPE_CHECKING`; preview reports the redefinition when
+the runtime import is unconditional.
+
+```py
+from typing import TYPE_CHECKING
+from module import Name
+
+if TYPE_CHECKING:
+    from module import Name  # error(preview): [redefined-while-unused]
+```
+
+## Runtime and type-checking imports
+
+```toml
+target-version = "py315"
+lint.select = ["F811"]
+lint.preview = true
+```
+
+In preview, importing an already-bound name again under `TYPE_CHECKING` is reported when the
+runtime import is unconditional. Stable mode accepts the repeated import.
+
+```py
+from typing import TYPE_CHECKING
+from faststream._internal.broker import BrokerUsecase
+
+if TYPE_CHECKING:
+    # See: https://github.com/astral-sh/ruff/issues/22554
+    # should detect -------------------------vvvvvvvvvvvvv
+    # snapshot: redefined-while-unused
+    from faststream._internal.broker import BrokerUsecase
+    from faststream.specification.schema import Contact, License
+```
+
+```snapshot
+error[F811]: Redefinition of unused `BrokerUsecase` from line 2
+ --> src/mdtest_snippet.py:8:45
+  |
+8 |     from faststream._internal.broker import BrokerUsecase
+  |                                             ^^^^^^^^^^^^^ `BrokerUsecase` redefined here
+  |
+ ::: src/mdtest_snippet.py:2:41
+  |
+2 | from faststream._internal.broker import BrokerUsecase
+  |                                         ------------- previous definition of `BrokerUsecase` here
+help: Remove definition: `BrokerUsecase`
+  |
+7 |     # snapshot: redefined-while-unused
+  -     from faststream._internal.broker import BrokerUsecase
+8 |     from faststream.specification.schema import Contact, License
+  |
+```
+
+## Accepted import orders
+
+A conditional runtime import is accepted. Imports in separate scopes and type-checking imports
+that precede their runtime imports are also accepted in both modes.
+
+```py
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    # See: https://github.com/astral-sh/ruff/pull/22560#discussion_r2866237036
+    # should not detect
+    import pyarrow_hotfix
+
+
+def foo():
+    import pyarrow_hotfix
+
+
+# Should NOT detect: the runtime import is itself conditional, so the
+# TYPE_CHECKING import is not redundant (e.g., needed for type checkers
+# when the condition is False).
+HAS_THING = True
+
+if HAS_THING:
+    from foo import Bar
+
+if TYPE_CHECKING:
+    from foo import Bar
+
+if TYPE_CHECKING:
+    from langchain_huggingface.llms.huggingface_endpoint import HuggingFaceEndpoint
+    from langchain_huggingface.llms.huggingface_pipeline import HuggingFacePipeline
+
+from langchain_huggingface.llms.huggingface_endpoint import HuggingFaceEndpoint
+from langchain_huggingface.llms.huggingface_pipeline import HuggingFacePipeline
+```
+
+## Duplicate aliases within a multiline import
+
+A repeated alias within the same import is reported and removed without changing the alias used
+by the annotation.
+
+<!-- fmt:off -->
+
+```py
+"""Regression test for: https://github.com/astral-sh/ruff/issues/15583"""
+
+from typing import (
+    List,
+    # snapshot: redefined-while-unused
+    List,
+)
+
+
+def foo() -> List[int]: ...
+
+```
+
+```snapshot
+error[F811]: Redefinition of unused `List` from line 4
+ --> src/mdtest_snippet.py:6:5
+  |
+4 |     List,
+  |     ---- previous definition of `List` here
+5 |     # snapshot: redefined-while-unused
+6 |     List,
+  |     ^^^^ `List` redefined here
+help: Remove definition: `List`
+  |
+4 |     List,
+  -     # snapshot: redefined-while-unused
+  -     List,
+5 | )
+  |
+```
+
+<!-- fmt:on -->
+
+## Suppression positions in repeated imports
+
+A directive can suppress a whole import or a single alias. A directive on `List` leaves the
+redefinition of `Sequence` visible; the fix removes that import block.
+
+<!-- fmt:off -->
+
+```py
+"""Test: noqa directives."""
+
+from typing_extensions import List, Sequence
+
+# This should ignore both errors.
+from typing import (  # noqa: F811
+    List,
+    Sequence,
+)
+
+# This should ignore both errors.
+from typing import (  # noqa
+    List,
+    Sequence,
+)
+
+# This should ignore both errors.
+from typing import (
+    List,  # noqa: F811
+    Sequence,  # noqa: F811
+)
+
+# This should ignore both errors.
+from typing import (
+    List,  # noqa
+    Sequence,  # noqa
+)
+
+# This should ignore the first error.
+from typing import (
+    List,  # noqa: F811
+    Sequence,  # snapshot: redefined-while-unused
+)
+
+# This should ignore both errors.
+from typing import (  # noqa
+    List,
+    Sequence,
+)
+
+# This should ignore both errors.
+from typing import List, Sequence  # noqa: F811
+
+# This should ignore both errors.
+from typing import List, Sequence  # noqa
+
+
+def f():
+    # This should ignore both errors.
+    from typing import (  # noqa: F811
+        List,
+        Sequence,
+    )
+
+```
+
+```snapshot
+error[F811]: Redefinition of unused `Sequence` from line 26
+  --> src/mdtest_snippet.py:32:5
+   |
+32 |     Sequence,  # snapshot: redefined-while-unused
+   |     ^^^^^^^^ `Sequence` redefined here
+   |
+  ::: src/mdtest_snippet.py:26:5
+   |
+26 |     Sequence,  # noqa
+   |     -------- previous definition of `Sequence` here
+help: Remove definition: `Sequence`
+   |
+29 | # This should ignore the first error.
+   - from typing import (
+   -     List,  # noqa: F811
+   -     Sequence,  # snapshot: redefined-while-unused
+   - )
+30 |
+   |
+```
+
+<!-- fmt:on -->

@@ -2548,6 +2548,44 @@ class NamedNode(Parent):
 static_assert(not is_assignable_to(Tree, Other | NamedNode | Parent))
 ```
 
+## Comparing recursive tagged variants
+
+Distinct literal tags rule out assignability even when both variants have the same recursive field.
+For a shared tag we still need to check the other fields. A read-only view can accept multiple
+variants.
+
+```py
+from typing import Literal, TypedDict
+from typing_extensions import ReadOnly, assert_type
+from ty_extensions import static_assert
+from ty_extensions._internal import is_assignable_to, is_subtype_of
+
+class ListNode(TypedDict):
+    children: list["Node"]
+    tag: Literal["list"]
+
+class SetNode(TypedDict):
+    children: list["Node"]
+    tag: Literal["set"]
+
+Node = ListNode | SetNode
+
+class EmptySet(TypedDict):
+    children: None
+    tag: Literal["set"]
+
+class NodeView(TypedDict):
+    tag: ReadOnly[Literal["list", "set"]]
+
+static_assert(is_subtype_of(SetNode, Node))
+static_assert(not is_assignable_to(ListNode, SetNode))
+static_assert(not is_assignable_to(SetNode, EmptySet))
+static_assert(is_subtype_of(Node, NodeView))
+
+def copy_node(node: Node) -> None:
+    assert_type(node.copy(), ListNode | SetNode)
+```
+
 ## Recursively-specialized generic `TypedDict`s
 
 ```toml

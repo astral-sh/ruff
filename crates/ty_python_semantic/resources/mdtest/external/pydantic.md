@@ -6,7 +6,7 @@ python-version = "3.13"
 python-platform = "linux"
 
 [project]
-dependencies = ["pydantic==2.13.4", "pydantic-settings==2.14.2"]
+dependencies = ["pydantic==2.14.4", "pydantic-settings==2.16.4"]
 ```
 
 ## Basic model

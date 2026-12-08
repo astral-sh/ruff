@@ -53,7 +53,8 @@ use crate::types::variance::VarianceOrigin;
 use crate::types::{
     ApplyTypeMappingVisitor, CallableType, CallableTypes, DataclassFlags, DataclassParams,
     ErrorContext, FindLegacyTypeVarsVisitor, IntersectionType, RecursiveTypeNormalizer,
-    TypeContext, TypeMapping, TypingModule, UnionBuilder, VarianceInferable, VarianceTerm,
+    TypeContext, TypeMapping, TypingModule, UnionBuilder, VarianceContext, VarianceInferable,
+    VarianceTerm,
 };
 use crate::{
     Db, FxIndexMap, FxIndexSet, FxOrderSet,
@@ -517,12 +518,8 @@ impl<'db> From<GenericAlias<'db>> for Type<'db> {
 }
 
 impl<'db> VarianceInferable<'db> for GenericAlias<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        let db = context.db;
         match self.specialization(db).tuple(db) {
             Some(tuple) => {
                 let elements = match tuple {
@@ -534,9 +531,9 @@ impl<'db> VarianceInferable<'db> for GenericAlias<'db> {
                             .chain(tuple.iter_suffix_elements()),
                     ),
                 };
-                VarianceTerm::join(db, elements.map(|ty| ty.variance_of(db, env, typevar)))
+                VarianceTerm::join(db, elements.map(|ty| ty.build_variance_term(context)))
             }
-            None => VarianceTerm::variable(db, VarianceOrigin::GenericAlias(self), typevar),
+            None => VarianceTerm::variable(db, VarianceOrigin::GenericAlias(self), context.typevar),
         }
     }
 }
@@ -2560,21 +2557,16 @@ impl<'db> From<ClassType<'db>> for Type<'db> {
 }
 
 impl<'db> VarianceInferable<'db> for ClassType<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         match self {
-            Self::NonGeneric(ClassLiteral::Static(class)) => class.variance_of(db, env, typevar),
+            Self::NonGeneric(ClassLiteral::Static(class)) => class.build_variance_term(context),
             Self::NonGeneric(
                 ClassLiteral::Dynamic(_)
                 | ClassLiteral::DynamicNamedTuple(_)
                 | ClassLiteral::DynamicTypedDict(_)
                 | ClassLiteral::DynamicEnum(_),
             ) => VarianceTerm::BIVARIANT,
-            Self::Generic(generic) => generic.variance_of(db, env, typevar),
+            Self::Generic(generic) => generic.build_variance_term(context),
         }
     }
 }
@@ -2782,14 +2774,9 @@ impl<'db> Field<'db> {
 }
 
 impl<'db> VarianceInferable<'db> for ClassLiteral<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         match self {
-            Self::Static(class) => class.variance_of(db, env, typevar),
+            Self::Static(class) => class.build_variance_term(context),
             Self::Dynamic(_)
             | Self::DynamicNamedTuple(_)
             | Self::DynamicTypedDict(_)

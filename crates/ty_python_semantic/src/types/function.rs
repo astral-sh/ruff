@@ -569,21 +569,19 @@ impl<'db> OverloadLiteral<'db> {
     /// over-invalidation.
     pub(crate) fn signature(self, db: &'db dyn Db) -> Signature<'db> {
         let scope = self.body_scope(db);
-        let program_file = scope.program_file(db);
-        let python_file = program_file.python_file(db);
         let mut signature = if self.is_overload(db) {
             self.public_overload_signature(db).clone()
         } else {
             self.raw_signature(db, ReturnCallableTypeVarScope::Public)
         };
-        let module = parsed_module(db, python_file).load(db);
-        let index = semantic_index(db, program_file);
+        let index = semantic_index(db, scope.program_file(db));
+        let module = parsed_module(db, index.python_file).load(db);
         let file_scope_id = scope.file_scope_id(db);
         let function_node = function_node_ref(index, file_scope_id).node(&module);
         let is_generator = file_scope_id.is_generator_function(index);
 
         if function_node.is_async && !is_generator {
-            let env = ProgramEnvironment::from_file(program_file);
+            let env = ProgramEnvironment::from_program(index.program);
             signature.return_ty = KnownClass::CoroutineType.to_specialized_instance(
                 db,
                 &env,
@@ -691,11 +689,9 @@ impl<'db> OverloadLiteral<'db> {
         }
 
         let scope = self.body_scope(db);
-        let env = &ProgramEnvironment::from_scope(scope);
-        let program_file = scope.program_file(db);
-        let python_file = program_file.python_file(db);
-        let module = parsed_module(db, python_file).load(db);
-        let index = semantic_index(db, program_file);
+        let index = semantic_index(db, scope.program_file(db));
+        let env = &ProgramEnvironment::from_program(index.program);
+        let module = parsed_module(db, index.python_file).load(db);
         let file_scope_id = scope.file_scope_id(db);
         let function_stmt_node = function_node_ref(index, file_scope_id).node(&module);
         let definition = index.expect_single_definition(db, function_stmt_node);
@@ -2290,7 +2286,15 @@ pub(super) fn function_body_kind<'db>(
             range: _,
         } = raise
     {
-        if infer_type(exc).is_subtype_of(
+        let exception = infer_type(exc);
+
+        // `Never` is a subtype of every exception. An operand of this type
+        // cannot produce an exception for `raise` to raise.
+        if exception.is_equivalent_to(db, env, Type::Never) {
+            return FunctionBodyKind::Regular;
+        }
+
+        if exception.is_subtype_of(
             db,
             env,
             UnionType::from_two_elements(
@@ -2418,7 +2422,7 @@ pub enum KnownFunction {
     #[strum(serialize = "field_validator")]
     PydanticFieldValidator,
 
-    /// `_pytest.fixtures.fixture`
+    /// `_pytest.fixtures.fixture` and `pytest_asyncio.plugin.fixture`
     #[strum(serialize = "fixture")]
     PytestFixture,
     /// `_pytest.fixtures.yield_fixture`
@@ -2548,9 +2552,13 @@ impl KnownFunction {
             Self::PydanticFieldValidator => {
                 matches!(module, KnownModule::PydanticFunctionalValidators)
             }
-            Self::PytestFixture | Self::PytestYieldFixture => {
-                matches!(module, KnownModule::PytestFixtures)
+            Self::PytestFixture => {
+                matches!(
+                    module,
+                    KnownModule::PytestFixtures | KnownModule::PytestAsyncioPlugin
+                )
             }
+            Self::PytestYieldFixture => matches!(module, KnownModule::PytestFixtures),
             Self::TotalOrdering => module.is_functools(),
             Self::GetattrStatic => module.is_inspect(),
             Self::StaticAssert => module.is_ty_extensions(),

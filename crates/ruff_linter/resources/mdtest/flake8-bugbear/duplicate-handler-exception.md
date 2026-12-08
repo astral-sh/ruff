@@ -229,3 +229,50 @@ help: De-duplicate exceptions
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+## Non-name exception expressions
+
+```py
+errors = (TypeError,)
+
+try:
+    pass
+# snapshot: duplicate-handler-exception
+except (ValueError, ValueError, errors[0]):
+    pass
+
+try:
+    pass
+# snapshot: duplicate-handler-exception
+except (errors[0], ValueError, ValueError):
+    pass
+```
+
+```snapshot
+error[B014]: Exception handler with duplicate exception: `ValueError`
+ --> src/mdtest_snippet.py:6:8
+  |
+6 | except (ValueError, ValueError, errors[0]):
+  |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: De-duplicate exceptions
+  |
+5 | # snapshot: duplicate-handler-exception
+  - except (ValueError, ValueError, errors[0]):
+6 + except (ValueError, errors[0]):
+7 |     pass
+  |
+
+
+error[B014]: Exception handler with duplicate exception: `ValueError`
+  --> src/mdtest_snippet.py:12:8
+   |
+12 | except (errors[0], ValueError, ValueError):
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: De-duplicate exceptions
+   |
+11 | # snapshot: duplicate-handler-exception
+   - except (errors[0], ValueError, ValueError):
+12 + except (errors[0], ValueError):
+13 |     pass
+   |
+```

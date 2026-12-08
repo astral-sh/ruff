@@ -55,7 +55,9 @@ use crate::{
         typed_dict::{
             TypedDictField, TypedDictParams, TypedDictType, typed_dict_params_from_class_def,
         },
-        variance::{MemberVariance, VarianceInferable, VarianceOrigin, VarianceTerm},
+        variance::{
+            MemberVariance, VarianceContext, VarianceInferable, VarianceOrigin, VarianceTerm,
+        },
         visitor::{TypeCollector, TypeVisitor, walk_type_with_recursion_guard},
     },
 };
@@ -922,9 +924,18 @@ impl<'db> StaticClassLiteral<'db> {
 
     /// Whether a known MRO rules out `target` as an ancestor.
     pub(in crate::types) fn excludes_ancestor(self, db: &'db dyn Db, target: Self) -> bool {
+        self.excludes_ancestors(db, |class| class == target)
+    }
+
+    /// Whether the unspecialized MRO rules out all matching classes as proper ancestors.
+    pub(in crate::types) fn excludes_ancestors(
+        self,
+        db: &'db dyn Db,
+        matches: impl Fn(Self) -> bool,
+    ) -> bool {
         self.try_mro_ancestors(db, None).is_ok_and(|bases| {
             bases.iter().all(|base| match base {
-                ClassBase::Class(class) => class.class_literal(db) != ClassLiteral::Static(target),
+                ClassBase::Class(class) => !class.static_class_literal(db).is_some_and(&matches),
                 ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => false,
                 ClassBase::Generic | ClassBase::Protocol | ClassBase::TypedDict(_) => true,
             })
@@ -3861,13 +3872,8 @@ fn expanded_fixed_length_starred_class_base_tuple<'db>(
 }
 
 impl<'db> VarianceInferable<'db> for StaticClassLiteral<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        _: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
-        VarianceTerm::variable(db, VarianceOrigin::Class(self), typevar)
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        VarianceTerm::variable(context.db, VarianceOrigin::Class(self), context.typevar)
     }
 }
 
@@ -3886,7 +3892,7 @@ impl<'db> StaticClassLiteral<'db> {
 
         if self.is_typed_dict(db) {
             return TypedDictType::new(self.identity_specialization(db))
-                .variance_of_items(db, &env, typevar);
+                .variance_of_items(&VarianceContext::new(db, &env, typevar));
         }
 
         let typevar_in_generic_context = self

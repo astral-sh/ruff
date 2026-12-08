@@ -1005,3 +1005,45 @@ class C:
 reveal_type(C().f)  # revealed: tuple[Divergent, ...]
 C.f = ()
 ```
+
+## Excluding nodes handled by an AST visitor
+
+The base of `DeferredBlock` depends on `Pending`, which itself excludes `DeferredBlock`. During
+inference, ty can retain both `~stmt` and `~DeferredBlock`. By the time we check for an expression,
+the hierarchy is known and `~stmt` also excludes `DeferredBlock`.
+
+The 16 classes in `Handled` plus `ast.stmt` give us 17 exclusions. With more than 16 exclusions, ty
+checks the whole group for classes that inherit from another excluded class.
+
+```py
+import ast
+from collections.abc import Sequence
+from typing import TypeAlias
+from ty_extensions import Intersection, Not
+
+class DeferredBlock(ast.stmt, Sequence["Pending"]): ...
+
+Handled: TypeAlias = (
+    ast.Name
+    | ast.Constant
+    | ast.Attribute
+    | ast.Subscript
+    | ast.List
+    | ast.Tuple
+    | ast.Set
+    | ast.Dict
+    | ast.Starred
+    | ast.BinOp
+    | ast.UnaryOp
+    | ast.BoolOp
+    | ast.Compare
+    | ast.Call
+    | ast.IfExp
+    | DeferredBlock
+)
+Pending: TypeAlias = Intersection[ast.AST, Not[Handled], Not[ast.stmt]]
+
+def visit(node: Pending):
+    if not isinstance(node, ast.expr):
+        reveal_type(node)  # revealed: AST & ~stmt & ~expr
+```

@@ -977,6 +977,35 @@ impl<'db> NegativeIntersectionElements<'db> {
         }
     }
 
+    /// Compare exclusions without regard to their order.
+    fn set_eq(&self, other: &Self) -> bool {
+        self.len() == other.len() && self.iter().all(|ty| other.contains(ty))
+    }
+
+    /// If all exclusions are built-in literals, test membership by value.
+    ///
+    /// A single guard can apply the same exclusions to many bindings. Reuse the
+    /// existing set by looking up each value with the combinations of promotion
+    /// and recursion flags present in the set. Usually there is only one.
+    fn builtin_literal_membership(&self) -> Option<impl Fn(LiteralValueType<'db>) -> bool> {
+        let mut combinations = SmallVec::<[_; 4]>::new();
+        for ty in self {
+            let literal = ty.as_literal_value()?;
+            if !literal.is_concrete_builtin() {
+                return None;
+            }
+            let flags = literal.flags();
+            if !combinations.contains(&flags) {
+                combinations.push(flags);
+            }
+        }
+        Some(move |literal: LiteralValueType<'db>| {
+            combinations
+                .iter()
+                .any(|&flags| self.contains(&Type::LiteralValue(literal.with_flags(flags))))
+        })
+    }
+
     pub(crate) fn is_empty(&self) -> bool {
         match self {
             Self::Empty => true,
@@ -1367,9 +1396,7 @@ impl<'db> IntersectionType<'db> {
         )]
         fn intersection_from_two_elements<'db>(db: &'db dyn Db, types: TypePair<'db>) -> Type<'db> {
             let env = ProgramEnvironment::from_program(types.program(db));
-            IntersectionBuilder::new(db, &env)
-                .positive_elements([types.first(db), types.second(db)])
-                .build()
+            IntersectionBuilder::intersect(db, &env, types.first(db), types.second(db))
         }
 
         intersection_from_two_elements(db, TypePair::new(db, env.program(db), a, b))

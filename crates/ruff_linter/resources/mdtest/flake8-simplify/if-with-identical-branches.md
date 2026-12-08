@@ -432,3 +432,203 @@ help: Combine `if` branches
 <!-- fmt:on -->
 
 <!-- markdownlint-enable MD010 -->
+
+## Nested identical branches
+
+Combining an outer pair does not hide identical branches nested inside either body.
+
+<!-- fmt:off -->
+
+```py
+# snapshot: if-with-identical-branches
+if x == 1:
+    # snapshot: if-with-identical-branches
+    if True:
+        for _ in range(20):
+            print("hello")
+    elif False:
+        for _ in range(20):
+            print("hello")
+elif x == 2:
+    # snapshot: if-with-identical-branches
+    if True:
+        for _ in range(20):
+            print("hello")
+    elif False:
+        for _ in range(20):
+            print("hello")
+
+```
+
+<!-- fmt:on -->
+
+```snapshot
+error[SIM114]: Combine `if` branches using logical `or` operator
+  --> src/mdtest_snippet.py:2:1
+   |
+ 2 | / if x == 1:
+ 3 | |     # snapshot: if-with-identical-branches
+ 4 | |     if True:
+ 5 | |         for _ in range(20):
+ 6 | |             print("hello")
+ 7 | |     elif False:
+ 8 | |         for _ in range(20):
+ 9 | |             print("hello")
+10 | | elif x == 2:
+11 | |     # snapshot: if-with-identical-branches
+12 | |     if True:
+13 | |         for _ in range(20):
+14 | |             print("hello")
+15 | |     elif False:
+16 | |         for _ in range(20):
+17 | |             print("hello")
+   | |__________________________^
+help: Combine `if` branches
+  |
+1 | # snapshot: if-with-identical-branches
+  - if x == 1:
+  -     # snapshot: if-with-identical-branches
+  -     if True:
+  -         for _ in range(20):
+  -             print("hello")
+  -     elif False:
+  -         for _ in range(20):
+  -             print("hello")
+  - elif x == 2:
+2 + if x == 1 or x == 2:
+3 |     # snapshot: if-with-identical-branches
+  |
+
+
+error[SIM114]: Combine `if` branches using logical `or` operator
+ --> src/mdtest_snippet.py:4:5
+  |
+4 | /     if True:
+5 | |         for _ in range(20):
+6 | |             print("hello")
+7 | |     elif False:
+8 | |         for _ in range(20):
+9 | |             print("hello")
+  | |__________________________^
+help: Combine `if` branches
+  |
+3 |     # snapshot: if-with-identical-branches
+  -     if True:
+  -         for _ in range(20):
+  -             print("hello")
+  -     elif False:
+4 +     if True or False:
+5 |         for _ in range(20):
+  |
+
+
+error[SIM114]: Combine `if` branches using logical `or` operator
+  --> src/mdtest_snippet.py:12:5
+   |
+12 | /     if True:
+13 | |         for _ in range(20):
+14 | |             print("hello")
+15 | |     elif False:
+16 | |         for _ in range(20):
+17 | |             print("hello")
+   | |__________________________^
+help: Combine `if` branches
+   |
+11 |     # snapshot: if-with-identical-branches
+   -     if True:
+   -         for _ in range(20):
+   -             print("hello")
+   -     elif False:
+12 +     if True or False:
+13 |         for _ in range(20):
+   |
+```
+
+## Overlapping `elif` pairs
+
+Each adjacent pair with the same body has its own safe fix, even when several pairs overlap.
+
+<!-- fmt:off -->
+
+```py
+if result.eofs == "O":
+    pass
+elif result.eofs == "S":
+    skipped = 1
+# snapshot: if-with-identical-branches
+elif result.eofs == "F":
+    errors = 1
+# snapshot: if-with-identical-branches
+elif result.eofs == "E":
+    errors = 1
+# snapshot: if-with-identical-branches
+elif result.eofs == "X":
+    errors = 1
+elif result.eofs == "C":
+    errors = 1
+
+```
+
+<!-- fmt:on -->
+
+```snapshot
+error[SIM114]: Combine `if` branches using logical `or` operator
+  --> src/mdtest_snippet.py:6:1
+   |
+ 6 | / elif result.eofs == "F":
+ 7 | |     errors = 1
+ 8 | | # snapshot: if-with-identical-branches
+ 9 | | elif result.eofs == "E":
+10 | |     errors = 1
+   | |______________^
+help: Combine `if` branches
+  |
+5 | # snapshot: if-with-identical-branches
+  - elif result.eofs == "F":
+  -     errors = 1
+  - # snapshot: if-with-identical-branches
+  - elif result.eofs == "E":
+6 + elif result.eofs == "F" or result.eofs == "E":
+7 |     errors = 1
+  |
+
+
+error[SIM114]: Combine `if` branches using logical `or` operator
+  --> src/mdtest_snippet.py:9:1
+   |
+ 9 | / elif result.eofs == "E":
+10 | |     errors = 1
+11 | | # snapshot: if-with-identical-branches
+12 | | elif result.eofs == "X":
+13 | |     errors = 1
+   | |______________^
+help: Combine `if` branches
+   |
+8  | # snapshot: if-with-identical-branches
+   - elif result.eofs == "E":
+   -     errors = 1
+   - # snapshot: if-with-identical-branches
+   - elif result.eofs == "X":
+9  + elif result.eofs == "E" or result.eofs == "X":
+10 |     errors = 1
+   |
+
+
+error[SIM114]: Combine `if` branches using logical `or` operator
+  --> src/mdtest_snippet.py:12:1
+   |
+12 | / elif result.eofs == "X":
+13 | |     errors = 1
+14 | | elif result.eofs == "C":
+15 | |     errors = 1
+   | |______________^
+help: Combine `if` branches
+   |
+11 | # snapshot: if-with-identical-branches
+   - elif result.eofs == "X":
+   -     errors = 1
+   - elif result.eofs == "C":
+12 + elif result.eofs == "X" or result.eofs == "C":
+13 |     errors = 1
+   |
+```

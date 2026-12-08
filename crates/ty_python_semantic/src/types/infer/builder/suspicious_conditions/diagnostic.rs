@@ -1515,7 +1515,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         };
 
         candidates.into_iter().flatten().find_map(|candidate| {
-            let name = candidate.as_name_expr()?;
+            let name = candidate.as_name_expr().filter(|name| name.ctx.is_load())?;
             let ty = self.expression_type(candidate);
             if ty.is_never()
                 || !self

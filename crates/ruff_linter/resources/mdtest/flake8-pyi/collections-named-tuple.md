@@ -49,3 +49,48 @@ help: Replace with `typing.NamedTuple`
 ```
 
 <!-- fmt:on -->
+
+## Named tuples in Python source
+
+Ruff also reports references to `collections.namedtuple` in Python annotations and calls, whether
+accessed through the module or imported directly. The diagnostic offers advice without an edit.
+
+```py
+import collections
+
+# snapshot: collections-named-tuple
+person: collections.namedtuple
+
+from collections import namedtuple
+
+# snapshot: collections-named-tuple
+person: namedtuple
+
+# snapshot: collections-named-tuple
+person = namedtuple("Person", ["name", "age"])
+```
+
+```snapshot
+error[PYI024]: Use `typing.NamedTuple` instead of `collections.namedtuple`
+ --> src/mdtest_snippet.py:4:9
+  |
+4 | person: collections.namedtuple
+  |         ^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `typing.NamedTuple`
+
+
+error[PYI024]: Use `typing.NamedTuple` instead of `collections.namedtuple`
+ --> src/mdtest_snippet.py:9:9
+  |
+9 | person: namedtuple
+  |         ^^^^^^^^^^
+help: Replace with `typing.NamedTuple`
+
+
+error[PYI024]: Use `typing.NamedTuple` instead of `collections.namedtuple`
+  --> src/mdtest_snippet.py:12:10
+   |
+12 | person = namedtuple("Person", ["name", "age"])
+   |          ^^^^^^^^^^
+help: Replace with `typing.NamedTuple`
+```

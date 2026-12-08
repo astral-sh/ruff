@@ -1,9 +1,9 @@
 use crate::Db;
 use crate::ProgramEnvironment;
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::hash::Hash;
 
-use rustc_hash::{FxBuildHasher, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use ty_python_core::definition::Definition;
 
@@ -1107,6 +1107,9 @@ pub(super) fn any_over_type_including_alias_arguments<'db>(
 
 /// Searches through type aliases without forcing other lazily inferred type attributes.
 ///
+/// The search can skip an alias body it has already searched, so callers cannot rely on
+/// `query` running for every occurrence of a type.
+///
 /// Revisiting a recursive alias counts as a match because its specialization can grow on each
 /// visit. Distinct specializations of a nonrecursive alias remain separate, so nested uses such as
 /// `Identity[Identity[int]]` are still considered finite.
@@ -1116,40 +1119,118 @@ pub(super) fn any_over_type_expanding_aliases<'db>(
     ty: Type<'db>,
     query: impl Fn(Type<'db>) -> bool,
 ) -> bool {
-    fn search<'db>(
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        ty: Type<'db>,
-        query: &impl Fn(Type<'db>) -> bool,
-        active_aliases: &ActiveRecursionDetector<TypeIdentity<'db>>,
-    ) -> bool {
-        any_over_type(db, env, ty, false, |nested| {
-            query(nested)
-                || match nested {
-                    Type::TypeAlias(alias) => active_aliases.visit(
-                        &nested.to_type_identity(db),
-                        || true,
-                        || search(db, env, alias.value_type(db), query, active_aliases),
-                    ),
-                    Type::Recursive(recursive) => active_aliases.visit(
-                        &nested.to_type_identity(db),
-                        || true,
-                        || {
-                            search(
-                                db,
-                                env,
-                                recursive.unfold(db, env).into_type(),
-                                query,
-                                active_aliases,
-                            )
-                        },
-                    ),
-                    _ => false,
-                }
-        })
+    /// The order in which alias searches finish without a match. Zero precedes the first search.
+    #[derive(Clone, Copy, Default, PartialEq, Eq, PartialOrd, Ord)]
+    struct CompletionId(u64);
+
+    impl CompletionId {
+        fn next(self) -> Self {
+            Self(self.0 + 1)
+        }
+
+        fn steps_back(self, count: usize) -> Self {
+            Self(self.0 - count as u64)
+        }
     }
 
-    search(db, env, ty, &query, &ActiveRecursionDetector::default())
+    #[derive(Default)]
+    struct AliasVisits<'db> {
+        active: ActiveRecursionDetector<TypeIdentity<'db>>,
+        completed: RefCell<FxHashMap<Type<'db>, CompletionId>>,
+        last_completion: Cell<CompletionId>,
+    }
+
+    impl<'db> AliasVisits<'db> {
+        fn already_searched(&self, ty: Type<'db>, scope_start: CompletionId) -> bool {
+            // A negative result found since entering the innermost growing definition
+            // has already ruled out cycles with every growing definition active here.
+            self.completed
+                .borrow()
+                .get(&ty)
+                .is_some_and(|&completed_at| completed_at > scope_start)
+        }
+
+        fn remember_no_match(&self, ty: Type<'db>) {
+            // A predicate can start another search while this cache is still live.
+            const MAX_CACHED_ALIASES: usize = 64;
+
+            let completion = self.last_completion.get().next();
+            self.last_completion.set(completion);
+
+            let mut completed = self.completed.borrow_mut();
+            completed.insert(ty, completion);
+
+            if completed.len() > MAX_CACHED_ALIASES {
+                // Keep recent results for the next sibling and make room for new entries.
+                let cutoff = completion.steps_back(MAX_CACHED_ALIASES / 2);
+                completed.retain(|_, completed_at| *completed_at > cutoff);
+            }
+        }
+    }
+
+    struct AliasSearch<'db, 'a, F> {
+        db: &'db dyn Db,
+        env: &'a ProgramEnvironment<'db>,
+        query: &'a F,
+        visits: OnceCell<Box<AliasVisits<'db>>>,
+    }
+
+    impl<'db, F: Fn(Type<'db>) -> bool> AliasSearch<'db, '_, F> {
+        fn expand(
+            &self,
+            ty: Type<'db>,
+            scope_start: CompletionId,
+            value: impl FnOnce() -> Type<'db>,
+        ) -> bool {
+            let identity = ty.to_type_identity(self.db);
+            let visits = self.visits.get_or_init(Box::default);
+            visits.active.visit(
+                &identity,
+                || true,
+                || {
+                    if !visits.already_searched(ty, scope_start) {
+                        // Inside a growing definition, reaching another specialization of it counts
+                        // as a cycle. Only reuse results found after entering its body.
+                        let scope_start = if matches!(identity, TypeIdentity::Other(_)) {
+                            scope_start
+                        } else {
+                            visits.last_completion.get()
+                        };
+                        if self.search(value(), scope_start) {
+                            return true;
+                        }
+                    }
+
+                    // Refresh cache hits too, since later siblings may share this child.
+                    visits.remember_no_match(ty);
+                    false
+                },
+            )
+        }
+
+        fn search(&self, ty: Type<'db>, scope_start: CompletionId) -> bool {
+            any_over_type(self.db, self.env, ty, false, |nested| {
+                (self.query)(nested)
+                    || match nested {
+                        Type::TypeAlias(alias) => {
+                            self.expand(nested, scope_start, || alias.value_type(self.db))
+                        }
+                        Type::Recursive(recursive) => self.expand(nested, scope_start, || {
+                            recursive.unfold(self.db, self.env).into_type()
+                        }),
+                        _ => false,
+                    }
+            })
+        }
+    }
+
+    AliasSearch {
+        db,
+        env,
+        query: &query,
+        visits: OnceCell::new(),
+    }
+    .search(ty, CompletionId::default())
 }
 
 /// Recurse into a type and calls the passed-in closure on every nested type
@@ -1193,7 +1274,39 @@ mod tests {
     use crate::place::global_symbol;
     use crate::types::{DynamicType, Parameter, Parameters, SpecialFormType, Type};
 
-    use super::{CollectedTypes, DynamicContentMode, dynamic_content, dynamic_content_impl};
+    use super::{
+        CollectedTypes, DynamicContentMode, any_over_type_expanding_aliases, dynamic_content,
+        dynamic_content_impl,
+    };
+
+    #[test]
+    fn alias_search_detects_cycles_through_previously_visited_aliases() -> anyhow::Result<()> {
+        let mut db = setup_db();
+        db.write_dedented(
+            "/src/a.py",
+            r#"
+            type Id[T] = T
+            type Branch[T, U] = U | tuple[Id[Branch[list[T], object]]]
+
+            indirect: tuple[Id[Branch[list[int], object]], Branch[int, int]]
+            reversed_order: tuple[Branch[int, int], Id[Branch[list[int], object]]]
+            "#,
+        )?;
+        let env = db.program_environment();
+        let file = system_path_to_file(&db, "/src/a.py")?;
+        let module = ProgramFile::new(&db, file, env.program(&db));
+
+        // The standalone Id expands to object. Inside Branch[int, int], we need to
+        // expand the same Id again to see that Branch is already active.
+        for name in ["indirect", "reversed_order"] {
+            let ty = global_symbol(&db, module, name).place.expect_type();
+            assert!(
+                any_over_type_expanding_aliases(&db, &env, ty, |_| false),
+                "{name}"
+            );
+        }
+        Ok(())
+    }
 
     #[test]
     fn fully_static_paramspec_value_has_no_dynamic_content() {

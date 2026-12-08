@@ -319,7 +319,8 @@ print(os.sep)
 
 ## Blanket and code-specific directives
 
-Ruff removes unused blanket directives and preserves a following comment only when it begins with its own `#`. A blanket directive attached to `print(a)` remains in use because it suppresses `F821`.
+Ruff removes unused blanket directives and preserves a following comment only when it begins with
+its own `#`. A blanket directive attached to `print(a)` remains in use because it suppresses `F821`.
 
 ```toml
 target-version = "py315"
@@ -401,7 +402,8 @@ help: Remove unused `noqa` directive
   |
 ```
 
-A code-specific directive is removed when none of its selected rules reports a diagnostic. Its trailing comment is treated the same way.
+A code-specific directive is removed when none of its selected rules reports a diagnostic. A
+trailing comment remains only when it begins with a second `#`.
 
 ```py
 # snapshot: unused-suppression-comment
@@ -674,4 +676,78 @@ help: Remove unused `noqa` directive
    - print(a)  # comment with unicode µ    # noqa: E501, F821
 50 + print(a)  # comment with unicode µ    # noqa: F821
    |
+```
+
+## Suppression on one alias in a multiline import
+
+Suppressing `F401` on one alias leaves the other unused alias reportable. Its safe fix keeps the
+suppressed `Mapping` import but reindents the closing parenthesis after removing `Union`.
+
+```toml
+target-version = "py315"
+lint.select = ["RUF100", "F401"]
+```
+
+<!-- fmt:off -->
+
+```py
+def f():
+    # This should ignore the first error.
+    from typing import (
+        Mapping,  # noqa: F401
+        Union,  # snapshot: unused-import
+    )
+
+
+pass
+
+```
+
+```snapshot
+error[F401]: `typing.Union` imported but unused
+ --> src/mdtest_snippet.py:5:9
+  |
+5 |         Union,  # snapshot: unused-import
+  |         ^^^^^
+help: Remove unused import: `typing.Union`
+  |
+4 |         Mapping,  # noqa: F401
+  -         Union,  # snapshot: unused-import
+  -     )
+5 +         )
+6 |
+  |
+```
+
+<!-- fmt:on -->
+
+## A per-file ignore makes a directive unnecessary
+
+A `noqa: F401` is unused when `F401` is already ignored for that filename.
+
+```toml
+target-version = "py315"
+lint.select = ["RUF100", "F401"]
+lint.per-file-ignores = { "RUF100_2.py" = ["F401"] }
+```
+
+`RUF100_2.py`:
+
+```py
+# snapshot: unused-suppression-comment
+import itertools  # noqa: F401
+```
+
+```snapshot
+error[RUF100]: Unused `noqa` directive (non-enabled: `F401`)
+ --> src/RUF100_2.py:2:19
+  |
+2 | import itertools  # noqa: F401
+  |                   ^^^^^^^^^^^^
+help: Remove unused `noqa` directive
+  |
+1 | # snapshot: unused-suppression-comment
+  - import itertools  # noqa: F401
+2 + import itertools
+  |
 ```

@@ -16,7 +16,7 @@ use crate::{
             AliasPolicy, ApplySpecialization, Specialization, bind_typevar,
             walk_specialization_types,
         },
-        variance::{VarianceInferable, VarianceOrigin},
+        variance::{VarianceContext, VarianceInferable, VarianceOrigin},
         visitor,
     },
 };
@@ -922,13 +922,8 @@ impl<'db> TypeAliasType<'db> {
 }
 
 impl<'db> VarianceInferable<'db> for TypeAliasType<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        _: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
-        VarianceTerm::variable(db, VarianceOrigin::TypeAlias(self), typevar)
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        VarianceTerm::variable(context.db, VarianceOrigin::TypeAlias(self), context.typevar)
     }
 }
 

@@ -356,6 +356,38 @@ impl<'db> PartitionedEnumComparison<'db> {
     }
 }
 
+/// A guard against a member of the same enum has a boolean result if we can
+/// model the comparison. Avoid inferring it on a union of all remaining members.
+pub(in crate::types) fn complement_member_truthiness<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    left: Type<'db>,
+    right: Type<'db>,
+    op: RichCompareOperator,
+) -> Option<Truthiness> {
+    let operator = ComparisonOperator::from_rich(op)?;
+    let ((Type::EnumComplement(complement), member) | (member, Type::EnumComplement(complement))) =
+        (left, right)
+    else {
+        return None;
+    };
+    if member.as_enum_literal()?.enum_class_literal(db) != complement.enum_class_literal(db)
+        || !complement.rest(db).is_empty()
+    {
+        return None;
+    }
+    let mut seen = FxHashSet::default();
+    let left = EnumValueSet::from_type(db, env, left, &mut seen)?;
+    let right = EnumValueSet::from_type(db, env, right, &mut seen)?;
+    let comparison = SameEnumComparison::new(db, left, right, operator);
+    // With distinct keys every member pair has a definite boolean result. Otherwise
+    // an ambiguous pair can take its result type from the comparison method.
+    if comparison.profile.comparison_keys != Some(SameEnumComparisonKeys::Distinct) {
+        return None;
+    }
+    comparison.truthiness(db, operator)
+}
+
 /// Two non-empty value domains from the same enum and the semantics used to compare them.
 ///
 /// This representation avoids constructing and pairwise comparing unions of every declared

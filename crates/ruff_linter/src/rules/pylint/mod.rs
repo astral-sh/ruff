@@ -16,9 +16,9 @@ mod tests {
     use crate::registry::Rule;
     use crate::rules::pylint;
 
+    use crate::assert_diagnostics;
     use crate::settings::LinterSettings;
     use crate::test::test_path;
-    use crate::{assert_diagnostics, assert_diagnostics_diff};
 
     #[test_case(
         Rule::BooleanChainedComparison,
@@ -47,10 +47,6 @@ mod tests {
     #[test_case(Rule::UselessImportAlias, Path::new("import_aliasing_2/__init__.py"))]
     #[test_case(Rule::NonDecoratorClassmethod, Path::new("non_decorator_methods.py"))]
     #[test_case(Rule::NonDecoratorStaticmethod, Path::new("non_decorator_methods.py"))]
-    #[test_case(
-        Rule::UselessExceptionStatement,
-        Path::new("useless_exception_statement.py")
-    )]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
@@ -66,22 +62,6 @@ mod tests {
             },
         )?;
         assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test_case(
-        Rule::UselessExceptionStatement,
-        Path::new("useless_exception_statement.py")
-    )]
-    fn preview_rules(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = format!("preview__{}_{}", rule_code.name(), path.to_string_lossy());
-
-        assert_diagnostics_diff!(
-            snapshot,
-            Path::new("pylint").join(path).as_path(),
-            &LinterSettings::for_rule(rule_code),
-            &LinterSettings::for_rule(rule_code).with_preview_mode()
-        );
         Ok(())
     }
 

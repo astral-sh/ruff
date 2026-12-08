@@ -956,10 +956,7 @@ fn pattern_fallthrough_type<'db>(
             false,
             ComparisonSoundnessPolicy::from_analysis_settings(db.analysis_settings(value.file(db))),
         ) {
-            return IntersectionBuilder::new(db, env)
-                .add_positive(subject_ty)
-                .add_positive(constraint)
-                .build();
+            return IntersectionBuilder::intersect(db, env, subject_ty, constraint);
         }
     }
 

@@ -21,9 +21,10 @@ use super::diagnostic::{
 };
 use super::infer::{TypeExpressionFlags, infer_deferred_types};
 use super::{
-    ApplyTypeMappingVisitor, BoundTypeVarIdentity, ErrorContext, IntersectionType, Type,
-    TypeMapping, TypeQualifiers, TypeVarVariance, UnionBuilder, VarianceInferable, VarianceTerm,
-    definition_expression_annotation, definition_expression_type, visitor,
+    ApplyTypeMappingVisitor, ErrorContext, IntersectionType, SpecialFormType, StaticClassLiteral,
+    StringLiteralType, Type, TypeMapping, TypeQualifiers, TypeVarVariance, UnionBuilder,
+    VarianceContext, VarianceInferable, VarianceTerm, definition_expression_annotation,
+    definition_expression_type, visitor,
 };
 use crate::types::TypeContext;
 use crate::types::TypeDefinition;
@@ -265,6 +266,50 @@ impl<'db> TypedDictType<'db> {
             Self::Class(defining_class) => Some(defining_class),
             Self::Synthesized(_) => None,
         }
+    }
+
+    /// Whether both schemas require distinct string literals under the same key.
+    /// Retain one candidate per direct, non-generic subclass to avoid scanning the fields
+    /// for each pair of variants. Inherited schemas need the nominal subtype check first.
+    pub(super) fn has_conflicting_tag(self, db: &'db dyn Db, other: Self) -> bool {
+        #[salsa::tracked(returns(ref), cycle_result=|_, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+        fn typed_dict_tag<'db>(
+            db: &'db dyn Db,
+            class: StaticClassLiteral<'db>,
+        ) -> Option<(Name, StringLiteralType<'db>)> {
+            let [Type::SpecialForm(SpecialFormType::TypedDict(_))] = class.explicit_bases(db)
+            else {
+                return None;
+            };
+            class
+                .typed_dict_fields(db, None)
+                .iter()
+                .find_map(|(name, field)| {
+                    if !field.is_required() {
+                        return None;
+                    }
+                    let tag = field.declared_ty.as_string_literal()?;
+                    Some((name.clone(), tag))
+                })
+        }
+
+        let (
+            Self::Class(ClassType::NonGeneric(ClassLiteral::Static(left))),
+            Self::Class(ClassType::NonGeneric(ClassLiteral::Static(right))),
+        ) = (self, other)
+        else {
+            return false;
+        };
+        if left == right {
+            return false;
+        }
+        let Some((name, tag)) = typed_dict_tag(db, left) else {
+            return false;
+        };
+        let Some((other_name, other_tag)) = typed_dict_tag(db, right) else {
+            return false;
+        };
+        name == other_name && tag != other_tag
     }
 
     /// Returns whether this `TypedDict` is implicitly open, closed, or has explicit extra items.
@@ -574,12 +619,8 @@ impl<'db> TypedDictType<'db> {
         }
     }
 
-    pub(super) fn variance_of_items(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    pub(super) fn variance_of_items(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        let db = context.db;
         let variances = self
             .items(db)
             .values()
@@ -594,7 +635,7 @@ impl<'db> TypedDictType<'db> {
                 } else {
                     TypeVarVariance::Invariant
                 };
-                ty.with_polarity(polarity).variance_of(db, env, typevar)
+                ty.with_polarity(polarity).build_variance_term(context)
             });
         VarianceTerm::join(db, variances)
     }
@@ -1400,23 +1441,20 @@ pub(super) fn walk_typed_dict_fields<'db, V: visitor::TypeVisitor<'db> + ?Sized>
 }
 
 impl<'db> VarianceInferable<'db> for TypedDictType<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         match self {
-            Self::Class(class) if class.static_class_literal(db).is_some() => {
+            Self::Class(class) if class.static_class_literal(context.db).is_some() => {
                 // Compose each type parameter's variance with its type argument. Inferred variance
                 // is computed on the unspecialized class: expanding specialized fields here would
                 // not terminate for a recursive item such as `child: Node[list[T]]`.
-                class.variance_of(db, env, typevar)
+                class.build_variance_term(context)
             }
-            Self::Class(class) => {
-                VarianceTerm::variable(db, VarianceOrigin::TypedDict(class), typevar)
-            }
-            Self::Synthesized(_) => self.variance_of_items(db, env, typevar),
+            Self::Class(class) => VarianceTerm::variable(
+                context.db,
+                VarianceOrigin::TypedDict(class),
+                context.typevar,
+            ),
+            Self::Synthesized(_) => self.variance_of_items(context),
         }
     }
 }
