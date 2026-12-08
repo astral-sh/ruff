@@ -1492,6 +1492,26 @@ impl MemberLookupPolicy {
         self.contains(Self::MRO_NO_INT_OR_STR_LOOKUP)
     }
 
+    fn excludes_mro_base<'db>(
+        self,
+        db: &'db dyn Db,
+        class: StaticClassLiteral<'db>,
+        is_self_object: bool,
+    ) -> bool {
+        if !self.mro_no_object_fallback()
+            && !self.meta_class_no_type_fallback()
+            && !self.mro_no_int_or_str_fallback()
+        {
+            return false;
+        }
+        match class.known(db) {
+            Some(KnownClass::Object) => self.mro_no_object_fallback() && !is_self_object,
+            Some(KnownClass::Type) => self.meta_class_no_type_fallback(),
+            Some(KnownClass::Int | KnownClass::Str) => self.mro_no_int_or_str_fallback(),
+            _ => false,
+        }
+    }
+
     /// Do not call `__getattr__` during member lookup.
     const fn no_getattr_lookup(self) -> bool {
         self.contains(Self::NO_GETATTR_LOOKUP)
