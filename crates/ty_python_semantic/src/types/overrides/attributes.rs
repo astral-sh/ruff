@@ -469,10 +469,11 @@ fn attribute_violation<'db>(
     source: &AttributeContract<'db>,
     target: &AttributeContract<'db>,
 ) -> Option<AttributeViolation<'db>> {
-    // Django encourages a pattern where nested `Meta` classes are used for model and model form
-    // configuration that would lead to invalid override errors. We suppress errors for that exact
-    // pattern.
+    // Django models and model forms can replace a nested `Meta` class without
+    // inheriting from the base class's `Meta`.
     if name == "Meta"
+        && source.qualifiers.contains(TypeQualifiers::NESTED_CLASS)
+        && target.qualifiers.contains(TypeQualifiers::NESTED_CLASS)
         && receiver
             .nominal_class(db, env)
             .and_then(|class| class.static_class_literal(db))
