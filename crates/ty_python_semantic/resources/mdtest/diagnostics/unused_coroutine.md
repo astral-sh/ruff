@@ -224,24 +224,149 @@ help: Did you mean to `await` this expression?
 note: This is an unsafe fix and may change runtime behavior
 ```
 
-## Union of coroutines
+## Coroutine aliases
 
-When every element of a union is a coroutine, the lint should fire.
+The rule also applies when the return annotation is an alias for `CoroutineType`.
+
+```toml
+[environment]
+python-version = "3.13"
+```
 
 ```py
 from types import CoroutineType
 from typing import Any
 
+LegacyJob = CoroutineType[Any, Any, int]
+type Job = CoroutineType[Any, Any, int]
+type Result[T] = CoroutineType[Any, Any, T]
+
+async def work() -> int:
+    return 1
+
+def direct() -> LegacyJob:
+    return work()
+
+def start() -> Job:
+    return work()
+
+def load() -> Result[int]:
+    return work()
+
+direct()  # error: [unused-coroutine]
+start()  # error: [unused-coroutine]
+load()  # error: [unused-coroutine]
+```
+
+The result of `batch` might be a list, so we can't assume it's a coroutine.
+
+```py
+type Jobs = Job | list[Jobs]
+
+def batch() -> Jobs:
+    return []
+
+batch()  # ok
+```
+
+## Expressions typed as `Coroutine`
+
+The rule recognizes both `collections.abc.Coroutine` and `typing.Coroutine`, including aliases.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+import typing
+from collections.abc import Coroutine
+from typing import Any
+
+type Job[T] = Coroutine[Any, Any, T]
+
+def check(a: Coroutine[Any, Any, int], b: typing.Coroutine[str, bytes, int], job: Job[int]):
+    a  # error: [unused-coroutine]
+    b  # error: [unused-coroutine]
+    job  # error: [unused-coroutine]
+```
+
+## User-defined coroutines
+
+The rule skips values whose static type is a user-defined class, even if the class inherits from
+`Coroutine` or implements the protocol structurally.
+
+```py
+from collections.abc import Coroutine, Generator
+
+class Subclass(Coroutine[None, None, int]): ...
+
+class Job:
+    def __await__(self) -> Generator[None, None, int]:
+        yield
+        return 1
+
+    def send(self, value: object) -> None: ...
+    def throw(self, *args: object) -> None: ...
+    def close(self) -> None: ...
+
+def start() -> Coroutine[None, None, int]:
+    return Job()
+
+def check(value: Subclass):
+    value  # ok
+    Job()  # ok
+    start()  # error: [unused-coroutine]
+```
+
+## Other awaitables
+
+An awaitable need not be a coroutine. In particular, tasks can run without being awaited.
+
+```py
+from asyncio import Future, Task
+from collections.abc import Awaitable, Generator
+from typing import Any
+
+class CustomAwaitable:
+    def __await__(self) -> Generator[Any, Any, int]:
+        yield
+        return 1
+
+def check(value: Awaitable[int], future: Future[int], task: Task[int]):
+    value  # ok
+    future  # ok
+    task  # ok
+    CustomAwaitable()  # ok
+```
+
+## Union of coroutines
+
+We report a discarded union if every member is a recognized coroutine type.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from collections.abc import Coroutine
+from types import CoroutineType
+from typing import Any
+
+type Job = Coroutine[Any, Any, str]
+
 def get_coroutine() -> CoroutineType[Any, Any, int] | CoroutineType[Any, Any, str]:
     raise NotImplementedError
 
-async def main():
+async def main(job: CoroutineType[Any, Any, int] | Job):
     get_coroutine()  # error: [unused-coroutine]
+    job  # error: [unused-coroutine]
 ```
 
-## Union with non-coroutine
+## Union with a non-coroutine
 
-When a union contains a non-coroutine element, the lint should not fire.
+If the result could be something other than a coroutine, we don't suggest awaiting it.
 
 ```py
 from types import CoroutineType
@@ -250,13 +375,14 @@ from typing import Any
 def get_maybe_coroutine() -> CoroutineType[Any, Any, int] | int:
     raise NotImplementedError
 
-async def main():
-    get_maybe_coroutine()
+async def main(unknown: CoroutineType[Any, Any, int] | Any):
+    get_maybe_coroutine()  # ok
+    unknown  # ok
 ```
 
-## Intersection with coroutine
+## Intersection with a coroutine
 
-When an intersection type contains an coroutine element, the lint should fire.
+One positive member of an intersection is enough to establish that the result is a coroutine.
 
 ```py
 from collections.abc import Coroutine
@@ -269,8 +395,9 @@ class Bar: ...
 def get_coroutine() -> Intersection[Coroutine[Foo, Foo, Foo], CoroutineType[Bar, Bar, Bar]]:
     raise NotImplementedError
 
-async def main():
+async def main(job: Intersection[Foo, Coroutine[str, bytes, int]]):
     get_coroutine()  # error: [unused-coroutine]
+    job  # error: [unused-coroutine]
 ```
 
 ## `reveal_type` and `assert_type` are not flagged
@@ -303,24 +430,36 @@ def main():
     compute()
 ```
 
-## Dynamic type
+## Dynamic and bottom types
 
-`Any` and `Unknown` types should not trigger the lint.
+Neither a dynamic type nor `Never` establishes that the expression produces a coroutine.
+
+```toml
+[environment]
+python-version = "3.13"
+```
 
 ```py
-from typing import Any
+from typing import Any, Never
 
-def get_any() -> Any:
-    return None
+type Bottom = Never
 
-async def main():
-    get_any()
+def check(value: Any, unknown, bottom: Never, alias: Bottom):
+    value  # ok
+    unknown  # ok
+    bottom  # ok
+    alias  # ok
 ```
 
 ## Notebook cells
 
 Notebook cells allow top-level `await`, so ty can offer an `await` autofix for unused coroutines at
 module scope.
+
+```toml
+[environment]
+python-version = "3.13"
+```
 
 ```ipynb
 {
@@ -335,6 +474,20 @@ module scope.
         "    return 42\n",
         "\n",
         "fetch()  # snapshot: unused-coroutine\n"
+      ]
+    },
+    {
+      "cell_type": "code",
+      "execution_count": null,
+      "metadata": {},
+      "outputs": [],
+      "source": [
+        "from types import CoroutineType\n",
+        "from typing import Any\n",
+        "type Job = CoroutineType[Any, Any, int]\n",
+        "def start() -> Job:\n",
+        "    return fetch()\n",
+        "start()  # error: [unused-coroutine]\n"
       ]
     }
   ],

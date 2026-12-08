@@ -248,6 +248,8 @@ pub enum KnownClass {
     AsyncIterator,
     /// `typing.Awaitable`
     Awaitable,
+    /// `typing.Coroutine`
+    Coroutine,
     /// `typing.Generator`
     Generator,
     /// `typing.Hashable`
@@ -390,6 +392,7 @@ impl KnownClass {
             | Self::NoneType
             | Self::SupportsKeysAndGetItem
             | Self::Awaitable
+            | Self::Coroutine
             | Self::Generator
             | Self::AsyncGenerator
             | Self::Deprecated
@@ -573,6 +576,7 @@ impl KnownClass {
             | Self::Classmethod
             | Self::Super
             | Self::Awaitable
+            | Self::Coroutine
             | Self::Generator
             | Self::AsyncGenerator
             | Self::Deprecated
@@ -642,6 +646,7 @@ impl KnownClass {
             Self::AsyncGenerator => Properties::PROTOCOL,
             Self::AsyncIterator => Properties::PROTOCOL,
             Self::Awaitable => Properties::PROTOCOL,
+            Self::Coroutine => Properties::PROTOCOL,
             Self::Generator => Properties::PROTOCOL,
             Self::Hashable => Properties::PROTOCOL,
             Self::Iterable => Properties::PROTOCOL,
@@ -832,6 +837,7 @@ impl KnownClass {
             Self::Staticmethod => "staticmethod",
             Self::Classmethod => "classmethod",
             Self::Awaitable => "Awaitable",
+            Self::Coroutine => "Coroutine",
             Self::Generator => "Generator",
             Self::AsyncGenerator => "AsyncGenerator",
             Self::Deprecated => "deprecated",
@@ -1296,6 +1302,7 @@ impl KnownClass {
             | Self::GetSetDescriptorType => KnownModule::Types,
             Self::NoneType | Self::SupportsKeysAndGetItem => KnownModule::Typeshed,
             Self::Awaitable
+            | Self::Coroutine
             | Self::Generator
             | Self::AsyncGenerator
             | Self::SpecialForm
@@ -1433,6 +1440,7 @@ impl KnownClass {
             "staticmethod" => &[Self::Staticmethod],
             "classmethod" => &[Self::Classmethod],
             "Awaitable" => &[Self::Awaitable],
+            "Coroutine" => &[Self::Coroutine],
             "Generator" => &[Self::Generator],
             "AsyncGenerator" => &[Self::AsyncGenerator],
             "deprecated" => &[Self::Deprecated],
@@ -1622,6 +1630,7 @@ impl KnownClass {
             | Self::TyExtensionsIterable
             | Self::TyExtensionsIterator
             | Self::Awaitable
+            | Self::Coroutine
             | Self::Generator
             | Self::AsyncGenerator
             | Self::Template
