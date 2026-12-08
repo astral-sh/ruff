@@ -875,21 +875,20 @@ pub(super) fn check_instance_overrides<'db>(
         }
         // Avoid inferring method bodies for names that do not override anything. Ordinary
         // assignments in a base do not replace the inherited declaration's owner.
-        let Some(inherited_owner) =
-            bases
-                .iter()
-                .filter_map(|base| base.into_class())
-                .find(|base| {
-                    !base.own_class_member(db, env, None, name).is_undefined()
-                        || matches!(
-                            base.own_instance_member(db, env, name).inner.place,
-                            Place::Defined(DefinedPlace {
-                                origin: TypeOrigin::Declared,
-                                ..
-                            })
-                        )
-                })
-        else {
+        let candidates = bases
+            .iter()
+            .filter_map(|base| base.into_class())
+            .filter(|base| base.may_have_own_member(db, name));
+        let Some(inherited_owner) = candidates.clone().find(|base| {
+            !base.own_class_member(db, env, None, name).is_undefined()
+                || matches!(
+                    base.own_instance_member(db, env, name).inner.place,
+                    Place::Defined(DefinedPlace {
+                        origin: TypeOrigin::Declared,
+                        ..
+                    })
+                )
+        }) else {
             continue;
         };
         let Place::Defined(place) = class.own_instance_member(db, env, name).inner.place else {
@@ -906,18 +905,7 @@ pub(super) fn check_instance_overrides<'db>(
             // class-member pass has already checked.
             continue;
         }
-        for base in bases.iter().filter_map(|base| base.into_class()) {
-            let base_member = base.own_instance_member(db, env, name).inner;
-            let base_definition = match base_member.place {
-                Place::Defined(place) => place.provenance.definition(),
-                Place::Undefined => None,
-            }
-            .or_else(
-                || match base.own_class_member(db, env, None, name).inner.place {
-                    Place::Defined(place) => place.provenance.definition(),
-                    Place::Undefined => None,
-                },
-            );
+        for base in candidates {
             if let OverrideCheck::Attribute(Some(violation)) = check_override(
                 db,
                 env,
@@ -927,6 +915,17 @@ pub(super) fn check_instance_overrides<'db>(
                 name,
                 definition,
             ) {
+                let base_member = base.own_instance_member(db, env, name).inner;
+                let base_definition = match base_member.place {
+                    Place::Defined(place) => place.provenance.definition(),
+                    Place::Undefined => None,
+                }
+                .or_else(|| {
+                    match base.own_class_member(db, env, None, name).inner.place {
+                        Place::Defined(place) => place.provenance.definition(),
+                        Place::Undefined => None,
+                    }
+                });
                 violation.report(context, base, name, definition, base_definition);
                 if context.is_lint_enabled(violation.rule()) {
                     break;
@@ -1005,6 +1004,7 @@ fn conflicting_parent_member<'db>(
     let owner = parent
         .iter_mro(db)
         .filter_map(ClassBase::into_class)
+        .filter(|owner| owner.may_have_own_member(db, &name))
         .find(|owner| {
             !owner.own_class_member(db, &env, None, &name).is_undefined()
                 || !owner.own_instance_member(db, &env, &name).is_undefined()

@@ -30,6 +30,7 @@ use crate::{
         MemberLookupResult, Parameter, ProtocolInstanceType, SelfBinding, Signature,
         StaticClassLiteral, Type, TypeMapping, TypeQualifiers, TypeVarVariance, UnionType,
         VarianceContext, VarianceInferable, VarianceTerm,
+        class::NameFilter,
         constraints::{ConstraintSet, IteratorConstraintsExtension, OptionConstraintsExtension},
         context::InferContext,
         diagnostic::{INVALID_PROTOCOL, report_undeclared_protocol_member},
@@ -3601,6 +3602,22 @@ fn object_member_names<'db>(db: &'db dyn Db, program: Program<'db>) -> FxHashSet
     names
 }
 
+/// Names that must occur in the source MRO, which includes `object`. The attrs
+/// protocol can supply `__attrs_attrs__` without a declaration in any class body.
+#[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
+fn required_protocol_member_names<'db>(
+    db: &'db dyn Db,
+    interface: ProtocolInterface<'db>,
+) -> NameFilter {
+    let mut names = NameFilter::default();
+    for name in interface.inner(db).keys() {
+        if name != "__attrs_attrs__" {
+            names.add(name);
+        }
+    }
+    names
+}
+
 /// Count protocol requirements that cannot be supplied by inherited `object` members.
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
 fn non_object_protocol_member_count<'db>(
@@ -3845,31 +3862,15 @@ pub(super) fn has_all_protocol_members_defined<'db>(
 
     match ty {
         Type::ProtocolInstance(source_protocol) => {
-            // Specializing a generic protocol's interface computes the types of all its members.
-            // A missing name can rule out compatibility before we need any of those types.
+            // A missing name rules out every specialization of the source protocol before
+            // we compute its member types. A possible match still needs the exact check below.
             if let Some(class) = source_protocol.class_origin(db)
-                && matches!(*class, ClassType::Generic(_))
+                && let ClassType::Generic(alias) = *class
+                && !alias.origin(db).mro_member_names(db).may_contain_all(
+                    required_protocol_member_names(db, target_interface.interface),
+                )
             {
-                let program = class.class_literal(db).program_file(db).program(db);
-                let object_names = object_member_names(db, program);
-                // Probe at most one name: if the protocols are compatible, scanning every
-                // member here would duplicate work in the full interface comparison below.
-                if let Some(member) = target_interface
-                    .members(db)
-                    .find(|member| !object_names.contains(member.name()))
-                    && !class
-                        .iter_mro(db)
-                        .filter_map(ClassBase::into_class)
-                        .any(|base| {
-                            base.static_class_literal(db).is_some_and(|base| {
-                                place_table(db, base.body_scope(db))
-                                    .symbol_id(member.name())
-                                    .is_some()
-                            })
-                        })
-                {
-                    return false;
-                }
+                return false;
             }
 
             let source_interface = source_protocol.interface(db);
