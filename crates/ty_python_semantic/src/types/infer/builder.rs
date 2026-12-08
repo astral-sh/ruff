@@ -5421,10 +5421,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                 );
                                 Err(recovery_ty)
                             }
-                            Err(CallDunderError::CallError(..))
-                            | Err(CallDunderError::MethodNotAvailable) => {
-                                binary_return_ty(self, value_ty, state).map_err(|_| recovery_ty)
-                            }
+                            Err(
+                                CallDunderError::CallError(..)
+                                | CallDunderError::MethodNotAvailable,
+                            ) => binary_return_ty(self, value_ty, state).map_err(|_| recovery_ty),
                         }
                     }
                 }
