@@ -152,10 +152,11 @@ impl<'m, 's, C> MarkdownTest<'m, 's, C> {
         &self.section.config
     }
 
-    pub(crate) fn should_snapshot_diagnostics(&self) -> bool {
+    /// Start of the `<!-- snapshot-diagnostics -->` directive applying to this section.
+    pub fn snapshot_diagnostics_offset(&self) -> Option<TextSize> {
         self.section
             .directives
-            .has_directive_set(MdtestDirective::SnapshotDiagnostics)
+            .offset(MdtestDirective::SnapshotDiagnostics)
     }
 
     #[expect(clippy::result_unit_err)]
@@ -637,7 +638,13 @@ where
                                 self.process_mdtest_directive(MdtestDirective::ExpectPanic, value)?;
                             }
                             _ => {
-                                if !HTML_COMMENT_ALLOWLIST.contains(&html_comment) {
+                                let is_markdownlint_directive = matches!(
+                                    html_comment.split_whitespace().next(),
+                                    Some("markdownlint-disable" | "markdownlint-enable")
+                                );
+                                if !HTML_COMMENT_ALLOWLIST.contains(&html_comment)
+                                    && !is_markdownlint_directive
+                                {
                                     bail!(
                                         "Unknown HTML comment `{html_comment}` -- \
                                         possibly a typo? (Add to `HTML_COMMENT_ALLOWLIST` \
@@ -705,10 +712,7 @@ where
 
                         let ignore = if metadata.is_empty() {
                             false
-                        } else if let Some(attributes) = metadata
-                            .strip_prefix('{')
-                            .and_then(|metadata| metadata.strip_suffix('}'))
-                        {
+                        } else if let Some(attributes) = metadata.strip_circumfix('{', '}') {
                             attributes
                                 .split_ascii_whitespace()
                                 .any(|attribute| attribute == r#"data-mdtest="ignore""#)
@@ -1047,7 +1051,10 @@ where
                  at most once.",
             );
         }
-        current_section.directives.add_directive(directive, value);
+        let offset = self.cursor.offset() - "<!--".text_len();
+        current_section
+            .directives
+            .add_directive(directive, offset, value);
 
         Ok(())
     }
@@ -1093,7 +1100,7 @@ impl std::fmt::Display for MdtestDirective {
 /// The directives applied to a Markdown test section.
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MdtestDirectives {
-    directives: FxHashMap<MdtestDirective, Option<String>>,
+    directives: FxHashMap<MdtestDirective, (TextSize, Option<String>)>,
 }
 
 impl MdtestDirectives {
@@ -1104,12 +1111,21 @@ impl MdtestDirectives {
     fn get(&self, directive: MdtestDirective) -> Result<Option<&str>, ()> {
         self.directives
             .get(&directive)
-            .map(|s| s.as_deref())
+            .map(|(_, s)| s.as_deref())
             .ok_or(())
     }
 
-    fn add_directive(&mut self, directive: MdtestDirective, value: Option<String>) {
-        self.directives.insert(directive, value);
+    fn offset(&self, directive: MdtestDirective) -> Option<TextSize> {
+        self.directives.get(&directive).map(|(offset, _)| *offset)
+    }
+
+    fn add_directive(
+        &mut self,
+        directive: MdtestDirective,
+        offset: TextSize,
+        value: Option<String>,
+    ) {
+        self.directives.insert(directive, (offset, value));
     }
 }
 
@@ -2385,6 +2401,9 @@ mod tests {
         let source = dedent(
             "
             # Some header
+            <!-- markdownlint-disable -->
+            <!-- markdownlint-enable -->
+            <!-- markdownlint-disable MD010 -->
             <!-- fmt:off -->
 
             ```py
@@ -2392,9 +2411,13 @@ mod tests {
             ```
 
             <!-- fmt:on -->
+            <!-- markdownlint-enable MD010 -->
+            <!-- markdownlint-disable MD013 MD014 -->
+            <!-- markdownlint-enable MD013 MD014 -->
             ",
         );
         let parse_result = parse("file.md", &source);
         assert!(parse_result.is_ok(), "{parse_result:?}");
+        assert!(parse("file.md", "# Header\n<!-- markdownlint-disabled MD010 -->").is_err());
     }
 }

@@ -11,12 +11,11 @@ use ruff_db::Db as SourceDb;
 use ruff_db::diagnostic::Diagnostic;
 use ruff_db::files::{File, Files, system_path_to_file};
 use ruff_db::system::{
-    DbWithTestSystem, DbWithWritableSystem as _, System, SystemPathBuf, TestSystem,
+    DbWithTestSystem, DbWithWritableSystem as _, System, SystemPath, SystemPathBuf, TestSystem,
 };
 use ruff_db::vendored::VendoredFileSystem;
 use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
 use ty_module_resolver::{Db as ModuleResolverDb, SearchPathSettings};
-use ty_python_core::platform::PythonPlatform;
 use ty_python_core::program::{FallibleStrategy, ProgramSettings};
 use ty_python_core::{Db as _, ProgramFile, TestProgramDb};
 use ty_python_semantic::dependency::DependencyMetadata;
@@ -65,15 +64,11 @@ impl TestDb {
             .create_directory_all(&src_root)
             .unwrap();
 
-        let program_settings = ProgramSettings {
-            python_version: PythonVersionWithSource::default(),
-            python_platform: PythonPlatform::default(),
-            search_paths: SearchPathSettings::new(vec![src_root])
-                .to_search_paths(db.system(), db.vendored(), &FallibleStrategy)
-                .expect("Valid search path settings"),
-        };
-        program_settings.search_paths.try_register_static_roots(&db);
-        db.program_settings = program_settings;
+        let search_paths = SearchPathSettings::new(vec![src_root])
+            .to_search_paths(db.system(), db.vendored(), &FallibleStrategy)
+            .expect("Valid search path settings");
+        search_paths.try_register_static_roots(&db);
+        db.program_settings.search_paths = search_paths;
 
         db
     }
@@ -126,6 +121,10 @@ impl SemanticDb for TestDb {
 
     fn program_file(&self, file: File) -> ProgramFile<'_> {
         self.program().program_file(self, file)
+    }
+
+    fn project_root(&self, _file: File) -> &SystemPath {
+        SystemPath::new("/src")
     }
 
     fn python_version_with_source(&self, _file: File) -> &PythonVersionWithSource {

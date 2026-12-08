@@ -12,27 +12,30 @@ use crate::types::attribute_write::{
     property_setter_value_type,
 };
 use crate::types::overrides::{VariableKind, effective_superclass_variable_kind};
-use crate::types::relation::{DisjointnessChecker, TypeRelationChecker};
+use crate::types::relation::{
+    DisjointnessChecker, TypeRelationChecker, TypeVarEvaluation, try_constraint,
+};
 use crate::types::visitor::any_over_type_expanding_aliases;
 use crate::types::{TypeContext, UpcastPolicy};
 use crate::{
     Db, FxOrderSet,
     place::{
-        DefinedPlace, Definedness, Place, PlaceAndQualifiers, Provenance, place_from_bindings,
-        place_from_declarations,
+        DefinedPlace, Definedness, Place, PlaceAndQualifiers, Provenance, place_from_declarations,
     },
     types::{
-        ApplyTypeMappingVisitor, BindingContext, BoundTypeVarIdentity, BoundTypeVarInstance,
-        CallableType, ClassBase, ClassType, ErrorContext, FindLegacyTypeVarsVisitor, GenericAlias,
+        ApplyTypeMappingVisitor, BindingContext, BoundTypeVarInstance, CallableType, ClassBase,
+        ClassLiteral, ClassType, ErrorContext, FindLegacyTypeVarsVisitor, GenericAlias,
         GenericContext, InstanceFallbackShadowsNonDataDescriptor, KnownFunction, KnownInstanceType,
-        MaterializationKind, MemberLookupKey, MemberLookupPolicy, Parameter, ProtocolInstanceType,
-        SelfBinding, Signature, StaticClassLiteral, Type, TypeMapping, TypeQualifiers,
-        TypeVarVariance, UnionType, VarianceInferable, VarianceTerm,
+        MaterializationKind, MemberLookupErrorKind, MemberLookupKey, MemberLookupPolicy,
+        MemberLookupResult, Parameter, ProtocolInstanceType, SelfBinding, Signature,
+        StaticClassLiteral, Type, TypeMapping, TypeQualifiers, TypeVarVariance, UnionType,
+        VarianceContext, VarianceInferable, VarianceTerm,
         constraints::{ConstraintSet, IteratorConstraintsExtension, OptionConstraintsExtension},
         context::InferContext,
         diagnostic::{INVALID_PROTOCOL, report_undeclared_protocol_member},
         generics::Specialization,
-        signatures::{CallableSignature, walk_signature},
+        member::{class_member_with_symbol, inherited_class_body_declaration},
+        signatures::CallableSignature,
         variance::infer_protocol_variance,
     },
 };
@@ -84,7 +87,7 @@ impl<'db> ProtocolClass<'db> {
     /// TODO: Support recursive type aliases and descriptor writes with unrepresentable domains.
     pub(super) fn supports_variance_inference(self, db: &'db dyn Db) -> bool {
         self.static_class_literal(db)
-            .is_some_and(|(class, _)| supports_protocol_variance_inference(db, class))
+            .is_some_and(|class| supports_protocol_variance_inference(db, class))
     }
 
     /// Returns the interface before an invariant specialization is materialized.
@@ -130,7 +133,11 @@ impl<'db> ProtocolClass<'db> {
                 if !seen_members.insert(name.clone()) {
                     return;
                 }
-                let candidate = candidate.apply_specialization(db, specialization);
+                let candidate = candidate.apply_specialization(
+                    db,
+                    visitor.program_environment(),
+                    specialization,
+                );
                 candidate.walk_recursive_member_types(db, visitor);
             },
         );
@@ -145,18 +152,14 @@ impl<'db> ProtocolClass<'db> {
         env: &ProgramEnvironment<'db>,
         mut visit: impl FnMut(&Name, ProtocolMemberCandidate<'db>, Option<Specialization<'db>>),
     ) {
-        for (parent_scope, specialization) in self
+        for (parent, specialization) in self
             .iter_mro(db)
             .filter_map(ClassBase::into_class)
-            .filter_map(|class| {
-                let (class_literal, specialization) = class.static_class_literal(db)?;
-                let protocol_class = class_literal.into_protocol_class(db)?;
-                Some((
-                    protocol_class.static_class_literal(db)?.0.body_scope(db),
-                    specialization,
-                ))
-            })
+            .filter_map(|class| class.static_class_literal_and_specialization(db))
+            .filter(|(class, _)| class.is_protocol(db))
         {
+            let parent_scope = parent.body_scope(db);
+            let class_binding_context = BindingContext::Definition(parent.definition(db));
             let use_def_map = use_def_map(db, parent_scope);
             let place_table = place_table(db, parent_scope);
             let mut direct_members = FxHashMap::default();
@@ -164,15 +167,28 @@ impl<'db> ProtocolClass<'db> {
             // Bindings that are not declared in the class body are invalid protocol members, but
             // runtime-checkable protocols still consider them members for `isinstance()` and
             // `issubclass()`.
-            for (symbol_id, bindings) in use_def_map.all_end_of_scope_symbol_bindings() {
-                let place_and_definition = place_from_bindings(db, env, bindings);
-                if let Some(ty) = place_and_definition.place.ignore_possibly_undefined() {
+            for (symbol_id, _) in use_def_map.all_end_of_scope_symbol_bindings() {
+                // Defaults retain inherited annotations, just as they do for ordinary classes.
+                let member = class_member_with_symbol(db, parent_scope, Some(symbol_id)).inner;
+                if let Place::Defined(place) = member.place {
+                    let ty = if member.is_class_var() {
+                        place.public_type(db, env)
+                    } else {
+                        place.ty
+                    };
+                    // Function declarations below replace the class context with their own scope.
+                    let self_binding_context = ty.contains_self(db, env).then(|| {
+                        let class = inherited_class_body_declaration(db, parent_scope, symbol_id)
+                            .map_or(parent, |inherited| inherited.class);
+                        BindingContext::Definition(class.definition(db))
+                    });
                     direct_members.insert(
                         symbol_id,
                         ProtocolMemberCandidate {
                             ty,
-                            qualifiers: TypeQualifiers::default(),
-                            definition: place_and_definition.first_definition,
+                            qualifiers: member.qualifiers,
+                            definition: place.provenance.definition(),
+                            self_binding_context,
                             bound_on_class: BoundOnClass::Yes,
                         },
                     );
@@ -188,17 +204,36 @@ impl<'db> ProtocolClass<'db> {
                     );
                 let first_declaration = place_result.first_declaration;
                 let place = place_result.ignore_conflicting_declarations();
+                // Class member lookup includes the defaults of bare qualifiers, even when
+                // another branch supplies a type. It also includes unannotated ClassVar defaults.
+                if (place_result.has_qualifier_only_declaration
+                    || (place.is_class_var() && !place.place.is_definitely_bound()))
+                    && direct_members.contains_key(&symbol_id)
+                {
+                    continue;
+                }
                 if let Some(ty) = place.place.ignore_possibly_undefined() {
+                    let self_binding_context = ty.contains_self(db, env).then(|| {
+                        if let Some(definition) = first_declaration
+                            && definition.kind(db).is_function_def()
+                        {
+                            BindingContext::Definition(definition)
+                        } else {
+                            class_binding_context
+                        }
+                    });
                     direct_members
                         .entry(symbol_id)
                         .and_modify(|candidate| {
                             candidate.ty = ty;
                             candidate.qualifiers = place.qualifiers;
+                            candidate.self_binding_context = self_binding_context;
                         })
                         .or_insert(ProtocolMemberCandidate {
                             ty,
                             qualifiers: place.qualifiers,
                             definition: first_declaration,
+                            self_binding_context,
                             bound_on_class: BoundOnClass::No,
                         });
                 }
@@ -216,16 +251,30 @@ impl<'db> ProtocolClass<'db> {
 
                 visit(name, candidate, specialization);
             }
+
+            // A synthesized class variable has no declaration in the protocol's class body.
+            if let Some(ty) = super::dedicated::attrs::protocol_metadata_type(db, parent) {
+                visit(
+                    &Name::new_static("__attrs_attrs__"),
+                    ProtocolMemberCandidate {
+                        ty,
+                        qualifiers: TypeQualifiers::CLASS_VAR,
+                        definition: None,
+                        self_binding_context: None,
+                        bound_on_class: BoundOnClass::No,
+                    },
+                    None,
+                );
+            }
         }
     }
 
     pub(super) fn is_runtime_checkable(self, db: &'db dyn Db) -> bool {
-        self.static_class_literal(db)
-            .is_some_and(|(class_literal, _)| {
-                class_literal
-                    .known_function_decorators(db)
-                    .contains(&KnownFunction::RuntimeCheckable)
-            })
+        self.static_class_literal(db).is_some_and(|class_literal| {
+            class_literal
+                .known_function_decorators(db)
+                .contains(&KnownFunction::RuntimeCheckable)
+        })
     }
 
     /// Return whether `name` is declared by this protocol or one of its superclasses.
@@ -238,14 +287,14 @@ impl<'db> ProtocolClass<'db> {
     ///     __doc__: str
     /// ```
     pub(super) fn has_member_declaration(self, db: &'db dyn Db, name: &str) -> bool {
-        let Some((class, _)) = self.static_class_literal(db) else {
+        let Some(class) = self.static_class_literal(db) else {
             return false;
         };
         let env = ProgramEnvironment::from_scope(class.body_scope(db));
         self.iter_mro(db)
             .filter_map(ClassBase::into_class)
             .any(|superclass| {
-                let Some((superclass_literal, _)) = superclass.static_class_literal(db) else {
+                let Some(superclass_literal) = superclass.static_class_literal(db) else {
                     return false;
                 };
                 let superclass_scope = superclass_literal.body_scope(db);
@@ -271,7 +320,7 @@ impl<'db> ProtocolClass<'db> {
     pub(super) fn validate_members(self, context: &InferContext) {
         let db = context.db();
         let interface = self.interface(db);
-        let Some((class_literal, _)) = self.static_class_literal(db) else {
+        let Some(class_literal) = self.static_class_literal(db) else {
             return;
         };
         let body_scope = class_literal.body_scope(db);
@@ -307,18 +356,18 @@ impl<'db> ProtocolClass<'db> {
         }
 
         let db = context.db();
-        let Some((class, _)) = self.static_class_literal(db) else {
+        let Some(class) = self.static_class_literal(db) else {
             return;
         };
         // TODO: Validate protocols with inherited members too. This single-base pattern skips
         // subclasses such as `class Child(Base[T], Protocol[T])`, even when their declared
         // variance disagrees with the inherited interface.
-        let [Type::KnownInstance(KnownInstanceType::SubscriptedProtocol(generic_context))] =
+        let [Type::KnownInstance(KnownInstanceType::SubscriptedProtocol(Some(generic_context)))] =
             class.explicit_bases(db)
         else {
             return;
         };
-        if class.has_pep_695_type_params(db) || class.try_mro(db, None).is_err() {
+        if class.has_pep_695_type_params(db) || class.try_mro_ancestors(db, None).is_err() {
             return;
         }
         let env = ProgramEnvironment::from_scope(class.body_scope(db));
@@ -468,6 +517,10 @@ impl<'db> ProtocolInterfaceView<'db> {
         self.interface.member_count(db)
     }
 
+    pub(super) fn has_only_methods(self, db: &'db dyn Db) -> bool {
+        self.members(db).all(|member| member.is_method())
+    }
+
     /// Returns whether structural comparison can avoid recursive member expansion.
     pub(super) fn has_only_finite_members(self, db: &'db dyn Db) -> bool {
         let env = ProgramEnvironment::from_program(self.interface.program(db));
@@ -538,11 +591,11 @@ impl<'db> ProtocolInterfaceView<'db> {
             };
 
             if materialized
-                .access(db, env, ProtocolMemberAccessMode::Instance)
-                .resolved(db, env)
+                .access(ProtocolMemberAccessMode::Instance)
+                .materialized_types(db, env)
                 != original
-                    .access(db, env, ProtocolMemberAccessMode::Instance)
-                    .resolved(db, env)
+                    .access(ProtocolMemberAccessMode::Instance)
+                    .materialized_types(db, env)
             {
                 return true;
             }
@@ -555,11 +608,11 @@ impl<'db> ProtocolInterfaceView<'db> {
             }
 
             materialized
-                .access(db, env, ProtocolMemberAccessMode::Class)
-                .resolved(db, env)
+                .access(ProtocolMemberAccessMode::Class)
+                .materialized_types(db, env)
                 != original
-                    .access(db, env, ProtocolMemberAccessMode::Class)
-                    .resolved(db, env)
+                    .access(ProtocolMemberAccessMode::Class)
+                    .materialized_types(db, env)
         })
     }
 
@@ -578,9 +631,9 @@ impl<'db> ProtocolInterfaceView<'db> {
         self.member_by_name(db, name).map(|member| {
             (
                 member
-                    .access(db, env, ProtocolMemberAccessMode::Instance)
-                    .write
-                    .and_then(|write| write.bind_requirement(db, env, receiver_ty)),
+                    .access(ProtocolMemberAccessMode::Instance)
+                    .write()
+                    .and_then(|write| write.requirement(db, env, Some(receiver_ty))),
                 member.qualifiers(),
             )
         })
@@ -600,9 +653,10 @@ impl<'db> ProtocolInterfaceView<'db> {
         self.member_by_name(db, name).map(|member| {
             (
                 member
-                    .access(db, env, ProtocolMemberAccessMode::Class)
-                    .write
-                    .and_then(|write| write.bind_compatibility_type(db, env, receiver_ty)),
+                    .access(ProtocolMemberAccessMode::Class)
+                    .write()
+                    .and_then(|write| write.requirement(db, env, Some(receiver_ty)))
+                    .and_then(|requirement| requirement.accepted_type()),
                 member.qualifiers(),
             )
         })
@@ -617,10 +671,10 @@ impl<'db> ProtocolInterfaceView<'db> {
         self.member_by_name(db, name)
             .map(|member| PlaceAndQualifiers {
                 place: member
-                    .access(db, env, ProtocolMemberAccessMode::Instance)
-                    .read
-                    .and_then(|read| read.resolve(db, env))
-                    .map(|read| Place::bound(read.ty()))
+                    .access(ProtocolMemberAccessMode::Instance)
+                    .read()
+                    .and_then(|read| read.result_type(db, env, None))
+                    .map(Place::bound)
                     .unwrap_or(Place::Undefined)
                     .with_provenance(Provenance::from_definition(member.definition())),
                 qualifiers: member.qualifiers(),
@@ -630,9 +684,9 @@ impl<'db> ProtocolInterfaceView<'db> {
 
     /// Looks up a member guaranteed to exist on every inhabitant of `type[Protocol]`.
     ///
-    /// Methods retain their unbound signatures and `ClassVar`s retain their class-side types.
-    /// Properties are only required on the constructed instance, so they are undefined even when
-    /// the nominal protocol origin provides a property descriptor.
+    /// Methods retain their unbound signatures, while `ClassVar`s and nested classes expose their
+    /// class-side types. Properties are only required on the constructed instance, so they are
+    /// undefined even when the nominal protocol origin provides a property descriptor.
     pub(super) fn meta_member(
         self,
         db: &'db dyn Db,
@@ -640,11 +694,12 @@ impl<'db> ProtocolInterfaceView<'db> {
         name: &str,
     ) -> Option<PlaceAndQualifiers<'db>> {
         self.member_by_name(db, name).map(|member| {
-            let read = member.access(db, env, ProtocolMemberAccessMode::Class).read;
+            let access = member.access(ProtocolMemberAccessMode::Class);
             PlaceAndQualifiers {
-                place: read
-                    .and_then(|read| read.resolve(db, env))
-                    .map(|read| Place::bound(read.ty()))
+                place: access
+                    .read()
+                    .and_then(|read| read.result_type(db, env, None))
+                    .map(Place::bound)
                     .unwrap_or(Place::Undefined)
                     .with_provenance(Provenance::from_definition(member.definition())),
                 qualifiers: member.qualifiers(),
@@ -678,6 +733,9 @@ pub(super) fn walk_protocol_interface<'db, V: super::visitor::TypeVisitor<'db> +
 /// class P[T](Protocol):
 ///     def method(self) -> T: ...
 /// ```
+///
+/// If a property's exposed type cannot be extracted, visit its accessor callable instead.
+/// Extraction can fail for valid signatures, such as setters that accept the value via `*args`.
 pub(super) fn walk_protocol_instance_interface<
     'db,
     V: super::visitor::TypeVisitor<'db> + ?Sized,
@@ -701,45 +759,51 @@ pub(super) fn walk_protocol_instance_member<'db, V: super::visitor::TypeVisitor<
 ) {
     let env = visitor.program_environment();
     match member.data.kind {
-        ProtocolMemberKind::Method(method, _) => {
+        ProtocolMemberKind::Method(method, kind) => {
             let method = member
                 .materialization
-                .map_or(method, |kind| method.materialize(db, env, kind));
-            let Type::Callable(callable) = method.ty() else {
-                visitor.visit_type(db, method.ty());
+                .map_or(method, |kind| method.materialization(db, env, kind));
+            let Type::Callable(callable) = method else {
+                visitor.visit_type(db, method);
                 return;
             };
             for signature in callable.signatures(db) {
-                if signature.has_implicit_positional_receiver_annotation() {
-                    let signature = signature.bind_self(db, env, Some(receiver_ty));
-                    walk_signature(db, &signature, visitor);
+                if signature.has_implicit_positional_receiver_annotation()
+                    && kind != ProtocolMethodKind::Static
+                {
+                    let runtime_type = if kind == ProtocolMethodKind::Class {
+                        receiver_ty.to_meta_type(db, env)
+                    } else {
+                        receiver_ty
+                    };
+                    let signature = signature.bind_self_with_receiver(
+                        db,
+                        env,
+                        Some(runtime_type),
+                        Some(receiver_ty),
+                    );
+                    visitor.visit_signature(db, &signature);
                 } else {
-                    walk_signature(db, signature, visitor);
+                    visitor.visit_signature(db, signature);
                 }
             }
         }
         ProtocolMemberKind::Property { .. } => {
-            let access = member.access(db, env, ProtocolMemberAccessMode::Instance);
-            for member_type in [
-                access.read,
-                access.write.and_then(ProtocolMemberWrite::domain),
-                access.write.and_then(ProtocolMemberWrite::descriptor_type),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                if let Some(ty) = member_type.bind_self(db, env, receiver_ty) {
-                    visitor.visit_type(db, ty);
-                }
-            }
+            walk_protocol_member_access(
+                db,
+                member.access(ProtocolMemberAccessMode::Instance),
+                Some(receiver_ty),
+                visitor,
+            );
         }
         ProtocolMemberKind::Attribute(attribute) => {
-            let attribute = member
-                .materialization
-                .map_or(attribute, |kind| attribute.materialize(db, env, kind));
-            if let Some(ty) = attribute.bind_self(db, env, receiver_ty) {
-                visitor.visit_type(db, ty);
-            }
+            let attribute = ProtocolAnnotation {
+                ty: member.materialization.map_or(attribute.ty, |kind| {
+                    attribute.ty.materialization(db, env, kind)
+                }),
+                ..attribute
+            };
+            visitor.visit_type(db, attribute.bind_self(db, env, receiver_ty));
         }
     }
 }
@@ -762,7 +826,7 @@ impl<'db> ProtocolInterface<'db> {
             .map(|(name, ty)| {
                 (
                     Name::new(name),
-                    ProtocolMemberData::property(Some(ProtocolMemberType::new(ty)), None, None),
+                    ProtocolMemberData::property(Some(ProtocolPropertyType::new(ty)), None, None),
                 )
             })
             .collect();
@@ -783,7 +847,7 @@ impl<'db> ProtocolInterface<'db> {
             .map(|(name, callable)| {
                 (
                     Name::new(name),
-                    ProtocolMemberData::method(db, env, callable, None),
+                    ProtocolMemberData::method(db, callable, None),
                 )
             })
             .collect();
@@ -875,16 +939,15 @@ impl<'db> ProtocolInterface<'db> {
         env: &'a ProgramEnvironment<'db>,
     ) -> impl Iterator<Item = (Type<'db>, TypeVarVariance)> + 'a {
         self.members(db).flat_map(move |member| {
-            let capabilities = member.capabilities(db, env);
             // Instance methods are checked only through their bound instance signature.
-            let class_access = if member.is_instance_method() {
-                ProtocolMemberAccess::NONE
-            } else {
-                capabilities.class
-            };
-            [capabilities.instance, class_access]
-                .into_iter()
-                .flat_map(|access| access.variances(db, env))
+            let is_instance_method = member.is_instance_method();
+            [
+                ProtocolMemberAccessMode::Instance,
+                ProtocolMemberAccessMode::Class,
+            ]
+            .into_iter()
+            .filter(move |mode| *mode != ProtocolMemberAccessMode::Class || !is_instance_method)
+            .flat_map(move |mode| member.access(mode).variances(db, env))
         })
     }
 
@@ -899,12 +962,22 @@ impl<'db> ProtocolInterface<'db> {
     ) -> bool {
         self.inner(db)
             .get(name)
-            .and_then(|data| data.capabilities(db, env).instance.write)
-            .and_then(ProtocolMemberWrite::domain)
-            .and_then(|write| write.resolve(db, env))
+            .and_then(|data| {
+                ProtocolMemberAccess {
+                    declaration: data,
+                    mode: ProtocolMemberAccessMode::Instance,
+                    materialization: None,
+                }
+                .write()
+            })
+            .and_then(|write| {
+                write
+                    .requirement(db, env, None)
+                    .and_then(|requirement| requirement.accepted_type())
+            })
             .is_some_and(|write| {
                 matches!(
-                    write.ty(),
+                    write,
                     Type::SubclassOf(subclass_of)
                         if subclass_of.into_type_var().is_some_and(|typevar| {
                             generic_context.contains(db, typevar.identity(db))
@@ -1004,15 +1077,15 @@ impl<'db> ProtocolInterface<'db> {
 /// setter and lets real assignments use normal call binding.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 enum ProtocolMemberWrite<'db> {
-    Type(ProtocolMemberType<'db>),
+    Type(ProtocolPropertyType<'db>),
     Descriptor {
-        descriptor: ProtocolMemberType<'db>,
-        domain: Option<ProtocolMemberType<'db>>,
+        descriptor: ProtocolPropertyType<'db>,
+        domain: Option<ProtocolPropertyType<'db>>,
     },
 }
 
 impl<'db> ProtocolMemberWrite<'db> {
-    const fn from_type(member: ProtocolMemberType<'db>) -> Self {
+    const fn from_type(member: ProtocolPropertyType<'db>) -> Self {
         Self::Type(member)
     }
 
@@ -1022,103 +1095,33 @@ impl<'db> ProtocolMemberWrite<'db> {
         definition: Option<Definition<'db>>,
     ) -> Self {
         Self::Descriptor {
-            descriptor: ProtocolMemberType::with_definition(descriptor_ty, definition),
-            domain: domain.map(|ty| ProtocolMemberType::with_definition(ty, definition)),
+            descriptor: ProtocolPropertyType::with_definition(descriptor_ty, definition),
+            domain: domain.map(|ty| ProtocolPropertyType::with_definition(ty, definition)),
         }
     }
 
-    const fn domain(self) -> Option<ProtocolMemberType<'db>> {
+    const fn domain(self) -> Option<ProtocolPropertyType<'db>> {
         match self {
             Self::Type(member) => Some(member),
             Self::Descriptor { domain, .. } => domain,
         }
     }
 
-    const fn descriptor_type(self) -> Option<ProtocolMemberType<'db>> {
+    const fn descriptor_type(self) -> Option<ProtocolPropertyType<'db>> {
         match self {
             Self::Type(_) => None,
             Self::Descriptor { descriptor, .. } => Some(descriptor),
         }
     }
 
-    fn display_type(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-    ) -> Option<ProtocolMemberType<'db>> {
+    fn display_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
         match self {
             Self::Type(member) => member.resolve(db, env),
             Self::Descriptor {
                 domain: Some(domain),
                 ..
             } => domain.resolve(db, env),
-            Self::Descriptor { domain: None, .. } => Some(ProtocolMemberType::new(Type::unknown())),
-        }
-    }
-
-    fn bind_requirement(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        self_type: Type<'db>,
-    ) -> Option<ProtocolMemberWriteRequirement<'db>> {
-        match self {
-            Self::Type(member) => Some(ProtocolMemberWriteRequirement::AssignableTo(
-                member.bind_self(db, env, self_type)?,
-            )),
-            Self::Descriptor { descriptor, domain } => {
-                Some(ProtocolMemberWriteRequirement::Descriptor {
-                    descriptor_ty: descriptor.bind_self(db, env, self_type)?,
-                    receiver_ty: self_type,
-                    domain: domain.and_then(|domain| domain.bind_self(db, env, self_type)),
-                })
-            }
-        }
-    }
-
-    fn bind_compatibility_type(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        self_type: Type<'db>,
-    ) -> Option<Type<'db>> {
-        match self {
-            Self::Type(member) => member.bind_self(db, env, self_type),
-            Self::Descriptor { domain, .. } => Some(
-                domain
-                    .and_then(|domain| domain.bind_self(db, env, self_type))
-                    .unwrap_or_else(Type::unknown),
-            ),
-        }
-    }
-
-    /// Materialize an exposed write domain in its contravariant position.
-    ///
-    /// The descriptor itself remains unchanged so normal descriptor dispatch and deletion
-    /// continue to use the declaration on the original protocol class.
-    fn materialize(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        kind: MaterializationKind,
-    ) -> Self {
-        match self {
-            Self::Type(member) => Self::Type(member.materialize(db, env, kind.flip())),
-            Self::Descriptor { descriptor, domain } => Self::Descriptor {
-                descriptor,
-                domain: domain.map(|domain| domain.materialize(db, env, kind.flip())),
-            },
-        }
-    }
-
-    /// Resolve accessor representations without changing descriptor identity.
-    fn resolved(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
-        match self {
-            Self::Type(member) => Self::Type(member.resolve(db, env).unwrap_or(member)),
-            Self::Descriptor { descriptor, domain } => Self::Descriptor {
-                descriptor: descriptor.resolve(db, env).unwrap_or(descriptor),
-                domain: domain.map(|member| member.resolve(db, env).unwrap_or(member)),
-            },
+            Self::Descriptor { domain: None, .. } => Some(Type::unknown()),
         }
     }
 
@@ -1167,7 +1170,7 @@ impl<'db> ProtocolMemberWrite<'db> {
         env: &ProgramEnvironment<'db>,
         cycle: &salsa::Cycle,
     ) -> Self {
-        let normalize = |member: ProtocolMemberType<'db>| {
+        let normalize = |member: ProtocolPropertyType<'db>| {
             member.with_ty(member.ty().recursive_type_normalized(db, env, cycle))
         };
         match self {
@@ -1223,54 +1226,152 @@ impl<'db> ProtocolMemberWrite<'db> {
 }
 
 impl<'db> VarianceInferable<'db> for ProtocolInterface<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         VarianceTerm::join(
-            db,
-            self.variance_types(db, env)
-                .map(|(ty, variance)| ty.with_polarity(variance).variance_of(db, env, typevar)),
+            context.db,
+            self.variance_types(context.db, context.env)
+                .map(|(ty, variance)| ty.with_polarity(variance).build_variance_term(context)),
         )
     }
 }
 
-/// A protocol member's exposed type and the context required to resolve it lazily.
-///
-/// Property accessors remain as callables until a relation needs their read or write type. Once
-/// resolved, `Value` retains the accessor's binding context so that only its own `Self` type is
-/// rebound during protocol checks.
+/// A type annotation in a protocol together with the scope of its `typing.Self` references.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
-enum ProtocolMemberType<'db> {
-    Value {
-        ty: Type<'db>,
-        // Accessor annotations can contain `Self` bound by the accessor definition. Retain that
-        // context after reducing a property to its read/write types so relation checks only bind
-        // the `Self` that belongs to this member.
-        self_binding_context: Option<BindingContext<'db>>,
-    },
-    // Property accessors remain as raw callable types until a relation or ordinary member access
-    // needs the exposed value type. Resolving every property while constructing a protocol
-    // interface causes unrelated protocol checks to materialize large return-type unions.
-    PropertyGetter(Type<'db>),
-    PropertySetter(Type<'db>),
+struct ProtocolAnnotation<'db> {
+    ty: Type<'db>,
+    self_binding_context: Option<BindingContext<'db>>,
 }
 
-impl<'db> ProtocolMemberType<'db> {
-    const fn new(ty: Type<'db>) -> Self {
-        Self::Value {
-            ty,
-            self_binding_context: None,
+impl<'db> ProtocolAnnotation<'db> {
+    fn bind_self(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        self_type: Type<'db>,
+    ) -> Type<'db> {
+        if !self.ty.contains_self(db, env) {
+            return self.ty;
+        }
+        self.ty.apply_type_mapping(
+            db,
+            env,
+            &TypeMapping::BindSelf(SelfBinding::new(
+                db,
+                env,
+                self_type,
+                self.self_binding_context,
+            )),
+            TypeContext::default(),
+        )
+    }
+
+    fn cycle_normalized(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        previous: Self,
+        cycle: &salsa::Cycle,
+    ) -> Self {
+        Self {
+            ty: self.ty.cycle_normalized(db, env, previous.ty, cycle),
+            ..self
         }
     }
 
+    fn recursive_type_normalized_impl(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        div: Type<'db>,
+        nested: bool,
+    ) -> Option<Self> {
+        let ty = if nested {
+            self.ty.recursive_type_normalized_impl(db, env, div, true)?
+        } else {
+            self.ty
+                .recursive_type_normalized_impl(db, env, div, true)
+                .unwrap_or(div)
+        };
+        Some(Self { ty, ..self })
+    }
+
+    fn apply_type_mapping_impl<'a>(
+        self,
+        db: &'db dyn Db,
+        type_mapping: &TypeMapping<'a, 'db>,
+        tcx: TypeContext<'db>,
+        visitor: &ApplyTypeMappingVisitor<'_, 'db>,
+    ) -> Self {
+        Self {
+            ty: self
+                .ty
+                .apply_type_mapping_impl(db, type_mapping, tcx, visitor),
+            ..self
+        }
+    }
+}
+
+/// Describes where to obtain a protocol member's read type or accepted write type.
+///
+/// The type is either given directly by an annotation or extracted from a property accessor (the
+/// return annotation of a getter or the value-parameter annotation of a setter). This also supports
+/// ordinary attributes such as `name: str`, whose write type is given directly by `str`.
+///
+/// Accessor callables are retained until their annotations are needed. Resolving every property
+/// while constructing a protocol interface would expand return-type unions even when the property
+/// is unrelated to the current check.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+enum ProtocolPropertyType<'db> {
+    /// The type is provided directly by the stored annotation.
+    /// For example, this attribute provides the annotation `str`:
+    ///
+    /// ```python
+    /// class Named(Protocol):
+    ///     name: str
+    /// ```
+    ///
+    /// The annotation can still require `Self` substitution when used.
+    Annotation(ProtocolAnnotation<'db>),
+    /// The type should be extracted from the return annotation of the stored getter callable.
+    /// For example:
+    ///
+    /// ```python
+    /// class Named(Protocol):
+    ///     @property
+    ///     def name(self) -> str: ...
+    /// ```
+    ///
+    /// Here, reading `name` produces `str`.
+    PropertyGetter(Type<'db>),
+    /// The type should be extracted from the `value`-parameter annotation of the stored
+    /// setter callable. For example:
+    ///
+    /// ```python
+    /// class Named(Protocol):
+    ///     @property
+    ///     def name(self) -> str: ...
+    ///
+    ///     @name.setter
+    ///     def name(self, value: str | None) -> None: ...
+    /// ```
+    ///
+    /// Here, assignment to `name` accepts `str | None`, from the `value` parameter.
+    PropertySetter(Type<'db>),
+}
+
+impl<'db> ProtocolPropertyType<'db> {
+    const fn new(ty: Type<'db>) -> Self {
+        Self::Annotation(ProtocolAnnotation {
+            ty,
+            self_binding_context: None,
+        })
+    }
+
     fn with_definition(ty: Type<'db>, definition: Option<Definition<'db>>) -> Self {
-        Self::Value {
+        Self::Annotation(ProtocolAnnotation {
             ty,
             self_binding_context: definition.map(BindingContext::Definition),
-        }
+        })
     }
 
     const fn property_getter(ty: Type<'db>) -> Self {
@@ -1283,77 +1384,44 @@ impl<'db> ProtocolMemberType<'db> {
 
     const fn ty(self) -> Type<'db> {
         match self {
-            Self::Value { ty, .. } | Self::PropertyGetter(ty) | Self::PropertySetter(ty) => ty,
+            Self::Annotation(annotation) => annotation.ty,
+            Self::PropertyGetter(ty) | Self::PropertySetter(ty) => ty,
         }
     }
 
     const fn with_ty(self, ty: Type<'db>) -> Self {
         match self {
-            Self::Value {
-                self_binding_context,
-                ..
-            } => Self::Value {
-                ty,
-                self_binding_context,
-            },
+            Self::Annotation(annotation) => {
+                Self::Annotation(ProtocolAnnotation { ty, ..annotation })
+            }
             Self::PropertyGetter(_) => Self::PropertyGetter(ty),
             Self::PropertySetter(_) => Self::PropertySetter(ty),
         }
     }
 
-    /// Resolves a stored property accessor to the value type exposed by that access.
-    fn resolve(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Self> {
+    fn annotation(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Option<ProtocolAnnotation<'db>> {
         match self {
-            Self::Value { .. } => Some(self),
+            Self::Annotation(annotation) => Some(annotation),
             Self::PropertyGetter(getter) => property_get_member_type(db, env, getter),
             Self::PropertySetter(setter) => property_set_member_type(db, env, setter),
         }
     }
 
-    /// Materialize the value exposed by a member, not the accessor implementing it.
-    ///
-    /// In particular, resolving a property setter before materialization prevents its callable
-    /// parameter from introducing a second contravariant flip.
-    fn materialize(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        kind: MaterializationKind,
-    ) -> Self {
-        let Some(resolved) = self.resolve(db, env) else {
-            return self;
-        };
-        let ty = match kind {
-            MaterializationKind::Top => resolved.ty().top_materialization(db, env),
-            MaterializationKind::Bottom => resolved.ty().bottom_materialization(db, env),
-        };
-        resolved.with_ty(ty)
+    fn resolve(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Type<'db>> {
+        self.annotation(db, env).map(|annotation| annotation.ty)
     }
 
-    /// Resolves this member type and binds member-local `Self` occurrences to `self_type`.
     fn bind_self(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         self_type: Type<'db>,
     ) -> Option<Type<'db>> {
-        let Self::Value {
-            ty,
-            self_binding_context,
-        } = self.resolve(db, env)?
-        else {
-            return None;
-        };
-        if !ty.contains_self(db, env) {
-            return Some(ty);
-        }
-
-        Some(ty.apply_type_mapping(
-            db,
-            env,
-            &TypeMapping::BindSelf(SelfBinding::new(db, env, self_type, self_binding_context)),
-            TypeContext::default(),
-        ))
+        Some(self.annotation(db, env)?.bind_self(db, env, self_type))
     }
 
     fn cycle_normalized(
@@ -1399,49 +1467,93 @@ impl<'db> ProtocolMemberType<'db> {
     }
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, get_size2::GetSize)]
-/// The types supported by one way of accessing a protocol member.
-///
-/// `read` is covariant and `write` is contravariant. Either operation can be absent: for example,
-/// an instance cannot write a `ClassVar`, while a normal instance attribute has no class access.
-struct ProtocolMemberAccess<'db> {
-    read: Option<ProtocolMemberType<'db>>,
-    write: Option<ProtocolMemberWrite<'db>>,
+/// Describes instance or class-based access to a protocol member.
+#[derive(Debug, Copy, Clone)]
+struct ProtocolMemberAccess<'a, 'db> {
+    declaration: &'a ProtocolMemberData<'db>,
+    mode: ProtocolMemberAccessMode,
+    materialization: Option<MaterializationKind>,
 }
 
-impl<'db> ProtocolMemberAccess<'db> {
-    const NONE: Self = Self {
-        read: None,
-        write: None,
-    };
-
-    const fn new(
-        read: Option<ProtocolMemberType<'db>>,
-        write: Option<ProtocolMemberWrite<'db>>,
-    ) -> Self {
-        Self { read, write }
+impl<'a, 'db> ProtocolMemberAccess<'a, 'db> {
+    fn unbound_instance_method(self, db: &'db dyn Db) -> Option<&'db CallableSignature<'db>> {
+        // Raw declaration signatures do not include a pending materialization.
+        if self.mode != ProtocolMemberAccessMode::Instance || self.materialization.is_some() {
+            return None;
+        }
+        let ProtocolMemberKind::Method(Type::Callable(callable), ProtocolMethodKind::Instance) =
+            self.declaration.kind
+        else {
+            return None;
+        };
+        Some(callable.signatures(db))
     }
 
-    fn materialize(
+    fn read(self) -> Option<ProtocolMemberReadAccess<'a, 'db>> {
+        let is_instance = self.mode == ProtocolMemberAccessMode::Instance;
+        let is_nested_class = self
+            .declaration
+            .qualifiers
+            .contains(TypeQualifiers::NESTED_CLASS);
+        let supported = match self.declaration.kind {
+            ProtocolMemberKind::Method(..) => true,
+            ProtocolMemberKind::Property { read, .. } => {
+                read.is_some() && (is_instance || is_nested_class)
+            }
+            ProtocolMemberKind::Attribute(_) => {
+                is_instance || is_nested_class || self.declaration.is_class_var()
+            }
+        };
+        supported.then_some(ProtocolMemberReadAccess { access: self })
+    }
+
+    fn requires_read(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        kind: MaterializationKind,
-    ) -> Self {
-        Self {
-            read: self.read.map(|read| read.materialize(db, env, kind)),
-            write: self.write.map(|write| write.materialize(db, env, kind)),
-        }
+        receiver: Type<'db>,
+    ) -> bool {
+        self.read().is_some_and(|read| {
+            // A descriptor may support only instance access or only class access.
+            !self.declaration.is_class_var() || read.result_type(db, env, Some(receiver)).is_some()
+        })
     }
 
-    /// Resolve readable and writable accessor representations without losing descriptor identity.
-    fn resolved(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
-        Self {
-            read: self
-                .read
-                .map(|member| member.resolve(db, env).unwrap_or(member)),
-            write: self.write.map(|write| write.resolved(db, env)),
-        }
+    fn materialize_type(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+    ) -> Type<'db> {
+        self.materialization
+            .map_or(ty, |kind| ty.materialization(db, env, kind))
+    }
+
+    fn write(self) -> Option<ProtocolMemberWriteAccess<'db>> {
+        let write = match self.declaration.kind {
+            ProtocolMemberKind::Method(..) => return None,
+            ProtocolMemberKind::Property { write, .. }
+                if self.mode == ProtocolMemberAccessMode::Instance =>
+            {
+                write?
+            }
+            ProtocolMemberKind::Attribute(annotation) => {
+                let is_class_var = self.declaration.is_class_var();
+                let is_read_only = self
+                    .declaration
+                    .qualifiers
+                    .intersects(TypeQualifiers::FINAL | TypeQualifiers::NESTED_CLASS);
+                if is_read_only || is_class_var != (self.mode == ProtocolMemberAccessMode::Class) {
+                    return None;
+                }
+                ProtocolMemberWrite::from_type(ProtocolPropertyType::Annotation(annotation))
+            }
+            ProtocolMemberKind::Property { .. } => return None,
+        };
+        Some(ProtocolMemberWriteAccess {
+            declaration: write,
+            materialization: self.materialization.map(MaterializationKind::flip),
+        })
     }
 
     fn variances(
@@ -1449,45 +1561,214 @@ impl<'db> ProtocolMemberAccess<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> impl Iterator<Item = (Type<'db>, TypeVarVariance)> {
-        self.read
-            .and_then(|member| member.resolve(db, env))
-            .map(|member| (member.ty(), TypeVarVariance::Covariant))
+        self.read()
+            .and_then(|read| read.result_type(db, env, None))
+            .map(|ty| (ty, TypeVarVariance::Covariant))
             .into_iter()
             .chain(
-                self.write
-                    .and_then(ProtocolMemberWrite::domain)
-                    .and_then(|member| member.resolve(db, env))
-                    .map(|member| (member.ty(), TypeVarVariance::Contravariant)),
+                self.write()
+                    .and_then(|write| {
+                        write
+                            .requirement(db, env, None)
+                            .and_then(|requirement| requirement.accepted_type())
+                    })
+                    .map(|ty| (ty, TypeVarVariance::Contravariant)),
             )
     }
-}
 
-/// The readable and writable types exposed through instance and class access.
-///
-/// Instance access and class access each independently record readable and writable types. For
-/// example, a mutable `ClassVar` is readable through both, writable through the class, and
-/// read-only through an instance.
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-struct ProtocolMemberCapabilities<'db> {
-    instance: ProtocolMemberAccess<'db>,
-    class: ProtocolMemberAccess<'db>,
-}
-
-impl<'db> ProtocolMemberCapabilities<'db> {
-    fn materialize(
+    /// The exposed types affected by materialization. Descriptor identity and write presence
+    /// are fixed by the declaration, so they need not be resolved to compare its two views.
+    fn materialized_types(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        kind: MaterializationKind,
-    ) -> Self {
-        Self {
-            instance: self.instance.materialize(db, env, kind),
-            class: self.class.materialize(db, env, kind),
+    ) -> (Option<Type<'db>>, Option<Type<'db>>) {
+        (
+            self.read().and_then(|read| read.result_type(db, env, None)),
+            self.write().and_then(|write| {
+                write
+                    .requirement(db, env, None)
+                    .and_then(|requirement| requirement.accepted_type())
+            }),
+        )
+    }
+}
+
+fn walk_protocol_member_access<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
+    db: &'db dyn Db,
+    access: ProtocolMemberAccess<'_, 'db>,
+    self_type: Option<Type<'db>>,
+    visitor: &V,
+) {
+    let env = visitor.program_environment();
+    let read_ty = access
+        .read()
+        .and_then(|read| read.result_type(db, env, self_type));
+    if let Some(read_ty) = read_ty {
+        visitor.visit_type(db, read_ty);
+    } else if access.mode == ProtocolMemberAccessMode::Instance
+        && let ProtocolMemberKind::Property {
+            read: Some(read), ..
+        } = access.declaration.kind
+    {
+        // Fall back to the accessor callable when its read type cannot be extracted.
+        visitor.visit_type(db, read.ty());
+    }
+
+    let Some(write) = access.write() else {
+        return;
+    };
+    let requirement = write.requirement(db, env, self_type);
+    let write_ty = requirement
+        .as_ref()
+        .and_then(ProtocolMemberWriteRequirement::accepted_type);
+    if let Some(write_ty) = write_ty {
+        visitor.visit_type(db, write_ty);
+    } else if let Some(domain) = write.declaration.domain() {
+        // Apply the same accessor fallback when the write type cannot be extracted.
+        visitor.visit_type(db, domain.ty());
+    }
+    if let Some(ProtocolMemberWriteRequirement::Descriptor { descriptor_ty, .. }) = requirement {
+        visitor.visit_type(db, descriptor_ty);
+    }
+}
+
+/// A supported read operation, resolved only when its result type is needed.
+#[derive(Debug, Copy, Clone)]
+struct ProtocolMemberReadAccess<'a, 'db> {
+    access: ProtocolMemberAccess<'a, 'db>,
+}
+
+impl<'db> ProtocolMemberReadAccess<'_, 'db> {
+    fn result_type(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        self_type: Option<Type<'db>>,
+    ) -> Option<Type<'db>> {
+        let annotation = match self.access.declaration.kind {
+            ProtocolMemberKind::Method(ty, kind) => {
+                // TODO: Passing `None` binds the method without a concrete receiver type.
+                // Supply the actual receiver type instead. For `Example.create()`, a classmethod
+                // receives `cls: type[Example]`, while `Self` must be replaced with `Example`.
+                // Binding therefore needs separate types for the receiver and for `Self`.
+                // See https://github.com/astral-sh/ruff/pull/28671.
+                let ty = if let Type::Callable(callable) = ty
+                    && (kind == ProtocolMethodKind::Class
+                        || (kind == ProtocolMethodKind::Instance
+                            && self.access.mode == ProtocolMemberAccessMode::Instance))
+                {
+                    Type::Callable(protocol_bind_self(db, env.program(db), callable, None))
+                } else {
+                    ty
+                };
+                ProtocolAnnotation {
+                    ty,
+                    self_binding_context: self
+                        .access
+                        .declaration
+                        .definition
+                        .map(BindingContext::Definition),
+                }
+            }
+            ProtocolMemberKind::Property { read, .. } => read?.annotation(db, env)?,
+            ProtocolMemberKind::Attribute(annotation)
+                if let Some(receiver) = self_type
+                    && self.access.declaration.is_class_var() =>
+            {
+                // The unbound lookup supplies the stored value to normal attribute lookup, which
+                // invokes the descriptor itself. When comparing a read on a particular receiver,
+                // expose the result of that same descriptor binding.
+                let read = annotation
+                    .bind_self(db, env, receiver)
+                    .class_variable_read_type(
+                        db,
+                        env,
+                        (self.access.mode == ProtocolMemberAccessMode::Instance)
+                            .then_some(receiver),
+                        receiver.to_meta_type(db, env),
+                    )?;
+                return Some(self.access.materialize_type(db, env, read));
+            }
+            ProtocolMemberKind::Attribute(annotation) => annotation,
+        };
+        let annotation = ProtocolAnnotation {
+            ty: self.access.materialize_type(db, env, annotation.ty),
+            ..annotation
+        };
+        let ty = self_type.map_or(annotation.ty, |self_type| {
+            annotation.bind_self(db, env, self_type)
+        });
+        if self
+            .access
+            .declaration
+            .qualifiers
+            .contains(TypeQualifiers::NESTED_CLASS)
+        {
+            Some(ty.promote_class_literals(db, env))
+        } else {
+            Some(ty)
         }
     }
 }
 
-#[derive(Copy, Clone, Eq, PartialEq)]
+/// A write operation retains the setter declaration while materializing only its accepted values.
+#[derive(Debug, Copy, Clone)]
+struct ProtocolMemberWriteAccess<'db> {
+    declaration: ProtocolMemberWrite<'db>,
+    materialization: Option<MaterializationKind>,
+}
+
+impl<'db> ProtocolMemberWriteAccess<'db> {
+    fn resolve_value(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        value: ProtocolPropertyType<'db>,
+        self_type: Option<Type<'db>>,
+    ) -> Option<Type<'db>> {
+        let annotation = value.annotation(db, env)?;
+        let annotation = ProtocolAnnotation {
+            ty: self.materialization.map_or(annotation.ty, |kind| {
+                annotation.ty.materialization(db, env, kind)
+            }),
+            ..annotation
+        };
+        Some(self_type.map_or(annotation.ty, |self_type| {
+            annotation.bind_self(db, env, self_type)
+        }))
+    }
+
+    /// Resolve the complete write requirement. Type-only queries can omit the receiver;
+    /// assignment checking supplies one for `Self` substitution.
+    fn requirement(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        self_type: Option<Type<'db>>,
+    ) -> Option<ProtocolMemberWriteRequirement<'db>> {
+        match self.declaration {
+            ProtocolMemberWrite::Type(annotation) => {
+                Some(ProtocolMemberWriteRequirement::AssignableTo(
+                    self.resolve_value(db, env, annotation, self_type)?,
+                ))
+            }
+            ProtocolMemberWrite::Descriptor { descriptor, domain } => {
+                let descriptor_ty = match self_type {
+                    Some(self_type) => descriptor.bind_self(db, env, self_type)?,
+                    None => descriptor.resolve(db, env)?,
+                };
+                Some(ProtocolMemberWriteRequirement::Descriptor {
+                    descriptor_ty,
+                    domain: domain
+                        .and_then(|domain| self.resolve_value(db, env, domain, self_type)),
+                })
+            }
+        }
+    }
+}
+
+#[derive(Debug, Copy, Clone, Eq, PartialEq)]
 enum ProtocolMemberAccessMode {
     Instance,
     Class,
@@ -1496,10 +1777,10 @@ enum ProtocolMemberAccessMode {
 fn cycle_normalized_optional_type<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    current: Option<ProtocolMemberType<'db>>,
-    previous: Option<ProtocolMemberType<'db>>,
+    current: Option<ProtocolPropertyType<'db>>,
+    previous: Option<ProtocolPropertyType<'db>>,
     cycle: &salsa::Cycle,
-) -> Option<ProtocolMemberType<'db>> {
+) -> Option<ProtocolPropertyType<'db>> {
     match (current, previous) {
         (Some(current), Some(previous)) => Some(current.cycle_normalized(db, env, previous, cycle)),
         (Some(current), None) => {
@@ -1517,17 +1798,17 @@ pub(super) struct ProtocolMemberData<'db> {
 }
 
 impl<'db> ProtocolMemberData<'db> {
+    fn is_class_var(&self) -> bool {
+        self.qualifiers.contains(TypeQualifiers::CLASS_VAR)
+    }
+
     fn method(
         db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
         callable: CallableType<'db>,
         definition: Option<Definition<'db>>,
     ) -> Self {
         let (method_kind, callable) = if callable.is_classmethod_like(db) {
-            (
-                ProtocolMethodKind::Class,
-                protocol_bind_self(db, env.program(db), callable, None),
-            )
+            (ProtocolMethodKind::Class, callable)
         } else if callable.is_staticmethod_like(db) {
             (ProtocolMethodKind::Static, callable.into_regular(db))
         } else {
@@ -1535,17 +1816,14 @@ impl<'db> ProtocolMemberData<'db> {
         };
 
         Self {
-            kind: ProtocolMemberKind::Method(
-                ProtocolMemberType::with_definition(Type::Callable(callable), definition),
-                method_kind,
-            ),
+            kind: ProtocolMemberKind::Method(Type::Callable(callable), method_kind),
             qualifiers: TypeQualifiers::default(),
             definition,
         }
     }
 
     fn property(
-        read: Option<ProtocolMemberType<'db>>,
+        read: Option<ProtocolPropertyType<'db>>,
         write: Option<ProtocolMemberWrite<'db>>,
         definition: Option<Definition<'db>>,
     ) -> Self {
@@ -1556,65 +1834,14 @@ impl<'db> ProtocolMemberData<'db> {
         }
     }
 
-    fn attribute(
-        ty: Type<'db>,
-        qualifiers: TypeQualifiers,
-        definition: Option<Definition<'db>>,
-    ) -> Self {
+    fn attribute(candidate: ProtocolMemberCandidate<'db>) -> Self {
         Self {
-            kind: ProtocolMemberKind::Attribute(ProtocolMemberType::with_definition(
-                ty, definition,
-            )),
-            qualifiers,
-            definition,
-        }
-    }
-
-    /// Derives the instance/class read/write capabilities exposed by this member.
-    ///
-    /// These are views of the canonical method, property, or attribute representation below;
-    /// keeping them derived prevents the stored member kind and its capabilities from diverging.
-    fn capabilities(
-        &self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-    ) -> ProtocolMemberCapabilities<'db> {
-        match self.kind {
-            ProtocolMemberKind::Method(member, kind) => {
-                let instance_method = match (member.ty(), kind) {
-                    (Type::Callable(callable), ProtocolMethodKind::Instance) => member.with_ty(
-                        Type::Callable(protocol_bind_self(db, env.program(db), callable, None)),
-                    ),
-                    _ => member,
-                };
-                ProtocolMemberCapabilities {
-                    instance: ProtocolMemberAccess::new(Some(instance_method), None),
-                    class: ProtocolMemberAccess::new(Some(member), None),
-                }
-            }
-            ProtocolMemberKind::Property { read, write } => ProtocolMemberCapabilities {
-                instance: ProtocolMemberAccess::new(read, write),
-                class: ProtocolMemberAccess::NONE,
-            },
-            ProtocolMemberKind::Attribute(member_ty) => {
-                let is_class_var = self.qualifiers.contains(TypeQualifiers::CLASS_VAR);
-                let is_final = self.qualifiers.contains(TypeQualifiers::FINAL);
-                ProtocolMemberCapabilities {
-                    instance: ProtocolMemberAccess::new(
-                        Some(member_ty),
-                        (!is_class_var && !is_final)
-                            .then_some(ProtocolMemberWrite::from_type(member_ty)),
-                    ),
-                    class: if is_class_var {
-                        ProtocolMemberAccess::new(
-                            Some(member_ty),
-                            (!is_final).then_some(ProtocolMemberWrite::from_type(member_ty)),
-                        )
-                    } else {
-                        ProtocolMemberAccess::NONE
-                    },
-                }
-            }
+            kind: ProtocolMemberKind::Attribute(ProtocolAnnotation {
+                ty: candidate.ty,
+                self_binding_context: candidate.self_binding_context,
+            }),
+            qualifiers: candidate.qualifiers,
+            definition: candidate.definition,
         }
     }
 
@@ -1673,9 +1900,7 @@ impl<'db> ProtocolMemberData<'db> {
         _visitor: &FindLegacyTypeVarsVisitor<'db>,
     ) {
         for member_type in self.kind.member_types() {
-            member_type
-                .ty()
-                .find_legacy_typevars(db, env, binding_context, typevars);
+            member_type.find_legacy_typevars(db, env, binding_context, typevars);
         }
     }
 
@@ -1689,21 +1914,21 @@ impl<'db> ProtocolMemberData<'db> {
     {
         std::fmt::from_fn(move |f| match self.kind {
             ProtocolMemberKind::Method(member, _) => {
-                write!(f, "MethodMember(`{}`)", member.ty().display(db, env))
+                write!(f, "MethodMember(`{}`)", member.display(db, env))
             }
             ProtocolMemberKind::Property { read, write } => {
                 let mut d = f.debug_struct("PropertyMember");
                 if let Some(read) = read.and_then(|read| read.resolve(db, env)) {
-                    d.field("read", &format_args!("`{}`", read.ty().display(db, env)));
+                    d.field("read", &format_args!("`{}`", read.display(db, env)));
                 }
                 if let Some(write) = write.and_then(|write| write.display_type(db, env)) {
-                    d.field("write", &format_args!("`{}`", write.ty().display(db, env)));
+                    d.field("write", &format_args!("`{}`", write.display(db, env)));
                 }
                 d.finish()
             }
             ProtocolMemberKind::Attribute(attribute) => {
                 f.write_str("AttributeMember(")?;
-                write!(f, "`{}`", attribute.ty().display(db, env))?;
+                write!(f, "`{}`", attribute.ty.display(db, env))?;
                 if self.qualifiers.contains(TypeQualifiers::CLASS_VAR) {
                     f.write_str("; ClassVar")?;
                 }
@@ -1715,12 +1940,12 @@ impl<'db> ProtocolMemberData<'db> {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 enum ProtocolMemberKind<'db> {
-    Method(ProtocolMemberType<'db>, ProtocolMethodKind),
+    Method(Type<'db>, ProtocolMethodKind),
     Property {
-        read: Option<ProtocolMemberType<'db>>,
+        read: Option<ProtocolPropertyType<'db>>,
         write: Option<ProtocolMemberWrite<'db>>,
     },
-    Attribute(ProtocolMemberType<'db>),
+    Attribute(ProtocolAnnotation<'db>),
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
@@ -1731,15 +1956,19 @@ enum ProtocolMethodKind {
 }
 
 impl<'db> ProtocolMemberKind<'db> {
-    fn member_types(self) -> impl Iterator<Item = ProtocolMemberType<'db>> {
+    fn member_types(self) -> impl Iterator<Item = Type<'db>> {
         match self {
             Self::Method(method, _) => [Some(method), None, None],
             Self::Property { read, write } => [
-                read,
-                write.and_then(ProtocolMemberWrite::domain),
-                write.and_then(ProtocolMemberWrite::descriptor_type),
+                read.map(ProtocolPropertyType::ty),
+                write
+                    .and_then(ProtocolMemberWrite::domain)
+                    .map(ProtocolPropertyType::ty),
+                write
+                    .and_then(ProtocolMemberWrite::descriptor_type)
+                    .map(ProtocolPropertyType::ty),
             ],
-            Self::Attribute(attribute) => [Some(attribute), None, None],
+            Self::Attribute(attribute) => [Some(attribute.ty), None, None],
         }
         .into_iter()
         .flatten()
@@ -1755,7 +1984,7 @@ impl<'db> ProtocolMemberKind<'db> {
         match (self, previous) {
             (Self::Method(current, kind), Self::Method(previous, _)) => {
                 let (Type::Callable(current_callable), Type::Callable(previous_callable)) =
-                    (current.ty(), previous.ty())
+                    (current, previous)
                 else {
                     return Self::Method(current.cycle_normalized(db, env, previous, cycle), kind);
                 };
@@ -1767,9 +1996,7 @@ impl<'db> ProtocolMemberKind<'db> {
                     cycle,
                 );
                 Self::Method(
-                    current.with_ty(Type::Callable(
-                        current_callable.with_signatures(db, signatures),
-                    )),
+                    Type::Callable(current_callable.with_signatures(db, signatures)),
                     kind,
                 )
             }
@@ -1809,10 +2036,16 @@ impl<'db> ProtocolMemberKind<'db> {
         nested: bool,
     ) -> Option<Self> {
         Some(match self {
-            Self::Method(member, kind) => Self::Method(
-                member.recursive_type_normalized_impl(db, env, div, nested)?,
-                kind,
-            ),
+            Self::Method(member, kind) => {
+                let ty = if nested {
+                    member.recursive_type_normalized_impl(db, env, div, true)?
+                } else {
+                    member
+                        .recursive_type_normalized_impl(db, env, div, true)
+                        .unwrap_or(div)
+                };
+                Self::Method(ty, kind)
+            }
             Self::Property { read, write } => Self::Property {
                 read: match read {
                     Some(read) => Some(read.recursive_type_normalized_impl(db, env, div, nested)?),
@@ -1883,24 +2116,16 @@ fn walk_protocol_member<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
     visitor: &V,
 ) {
     if member.materialization.is_some() {
-        let capabilities = member.capabilities(db, visitor.program_environment());
-        for access in [capabilities.instance, capabilities.class] {
-            for member_type in [
-                access.read,
-                access.write.and_then(ProtocolMemberWrite::domain),
-                access.write.and_then(ProtocolMemberWrite::descriptor_type),
-            ]
-            .into_iter()
-            .flatten()
-            {
-                visitor.visit_type(db, member_type.ty());
-            }
+        for mode in [
+            ProtocolMemberAccessMode::Instance,
+            ProtocolMemberAccessMode::Class,
+        ] {
+            walk_protocol_member_access(db, member.access(mode), None, visitor);
         }
-        return;
-    }
-
-    for member_type in member.data.kind.member_types() {
-        visitor.visit_type(db, member_type.ty());
+    } else {
+        for ty in member.data.kind.member_types() {
+            visitor.visit_type(db, ty);
+        }
     }
 }
 
@@ -1972,16 +2197,79 @@ impl<'a, 'db> ProtocolMember<'a, 'db> {
                 })
     }
 
-    fn is_method(&self) -> bool {
+    pub(super) fn is_method(&self) -> bool {
         matches!(self.data.kind, ProtocolMemberKind::Method(..))
+    }
+
+    /// Returns whether this member has a form supported by
+    /// `protocol_materialization_is_noop_with_type_parameters`.
+    ///
+    /// That proof inspects `P[T]` once and treats recursive specializations of `P` as leaves after
+    /// checking their arguments. This check limits the member binding and accessor resolution it
+    /// needs to account for:
+    ///
+    /// - Ordinary properties must have resolvable getter return types and setter value types.
+    /// - Instance methods must have at least one signature, and every overload must have a
+    ///   positional receiver. The walker binds inferred receivers. Explicit receivers must be
+    ///   direct, unmaterialized specializations of `class_origin`, so the proof can handle them
+    ///   using the same rule as other recursive references to `P`.
+    ///
+    /// Arbitrary descriptor access can select an overload based on the specialized receiver;
+    /// inspecting `P[T]` alone does not establish the result for every specialization.
+    /// Attributes, arbitrary descriptors, static methods, class methods, and other receiver forms
+    /// are conservatively excluded from this proof. They may still be unchanged by materialization;
+    /// the caller can use concrete interface inspection or structural comparison instead.
+    /// This check does not establish that the supported member types or type arguments are static.
+    pub(super) fn supports_type_parameter_materialization_proof(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        class_origin: ClassLiteral<'db>,
+    ) -> bool {
+        if let ProtocolMemberKind::Property { read, write } = self.data.kind {
+            // The proof supports resolved ordinary property accessors, excluding descriptors.
+            return matches!(
+                (read, write),
+                (
+                    None | Some(ProtocolPropertyType::PropertyGetter(_)),
+                    None | Some(ProtocolMemberWrite::Type(
+                        ProtocolPropertyType::PropertySetter(_)
+                    ))
+                )
+            ) && read.is_none_or(|getter| getter.resolve(db, env).is_some())
+                && write.is_none_or(|setter| {
+                    setter
+                        .domain()
+                        .is_some_and(|setter| setter.resolve(db, env).is_some())
+                });
+        }
+        let ProtocolMemberKind::Method(Type::Callable(callable), ProtocolMethodKind::Instance) =
+            self.data.kind
+        else {
+            return false;
+        };
+        callable.signatures(db).iter().next().is_some()
+            && callable.signatures(db).iter().all(|signature| {
+                signature.has_implicit_positional_receiver_annotation()
+                    || (signature.has_explicit_positional_receiver_annotation()
+                        && signature.parameters().get(0).is_some_and(|parameter| {
+                            parameter
+                                .annotated_type()
+                                .as_protocol_instance()
+                                .is_some_and(|protocol| {
+                                    protocol.materialization_kind(db).is_none()
+                                        && protocol.class_origin(db).is_some_and(|class| {
+                                            class.class_literal(db) == class_origin
+                                        })
+                                })
+                        }))
+            })
     }
 
     /// Returns whether an instance method has an explicit positional receiver annotation.
     pub(super) fn has_explicit_receiver_annotation(&self, db: &'db dyn Db) -> bool {
         match self.data.kind {
-            ProtocolMemberKind::Method(member, ProtocolMethodKind::Instance)
-                if let Type::Callable(callable) = member.ty() =>
-            {
+            ProtocolMemberKind::Method(Type::Callable(callable), ProtocolMethodKind::Instance) => {
                 callable
                     .signatures(db)
                     .iter()
@@ -2006,11 +2294,24 @@ impl<'a, 'db> ProtocolMember<'a, 'db> {
             })
         };
 
-        let ProtocolMemberKind::Method(member, _) = self.data.kind else {
-            let is_finite = self.data.kind.member_types().all(|member| {
-                member
+        let ProtocolMemberKind::Method(callable, _) = self.data.kind else {
+            let values = match self.data.kind {
+                ProtocolMemberKind::Attribute(annotation) => [
+                    Some(ProtocolPropertyType::Annotation(annotation)),
+                    None,
+                    None,
+                ],
+                ProtocolMemberKind::Property { read, write } => [
+                    read,
+                    write.and_then(ProtocolMemberWrite::domain),
+                    write.and_then(ProtocolMemberWrite::descriptor_type),
+                ],
+                ProtocolMemberKind::Method(..) => [None, None, None],
+            };
+            let is_finite = values.into_iter().flatten().all(|value| {
+                value
                     .resolve(db, env)
-                    .is_some_and(|member| !is_recursive_type(member.ty()))
+                    .is_some_and(|ty| !is_recursive_type(ty))
             });
             return if is_finite {
                 StructuralMemberPriority::Simple
@@ -2018,7 +2319,7 @@ impl<'a, 'db> ProtocolMember<'a, 'db> {
                 StructuralMemberPriority::Recursive
             };
         };
-        let Type::Callable(callable) = member.ty() else {
+        let Type::Callable(callable) = callable else {
             return StructuralMemberPriority::Recursive;
         };
         let signatures = callable.signatures(db);
@@ -2187,33 +2488,12 @@ impl<'a, 'db> ProtocolMember<'a, 'db> {
         self.data.definition
     }
 
-    fn capabilities(
-        &self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-    ) -> ProtocolMemberCapabilities<'db> {
-        let capabilities = self.data.capabilities(db, env);
-        self.materialization
-            .map_or(capabilities, |kind| capabilities.materialize(db, env, kind))
-    }
-
-    /// Materialize only the access that an operation actually observes.
-    ///
-    /// In particular, an instance-method relation must not materialize the class-side callable:
-    /// its unbound receiver can recursively refer to the very protocol being compared.
-    fn access(
-        &self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        mode: ProtocolMemberAccessMode,
-    ) -> ProtocolMemberAccess<'db> {
-        let capabilities = self.data.capabilities(db, env);
-        let access = match mode {
-            ProtocolMemberAccessMode::Instance => capabilities.instance,
-            ProtocolMemberAccessMode::Class => capabilities.class,
-        };
-        self.materialization
-            .map_or(access, |kind| access.materialize(db, env, kind))
+    fn access(&self, mode: ProtocolMemberAccessMode) -> ProtocolMemberAccess<'a, 'db> {
+        ProtocolMemberAccess {
+            declaration: self.data,
+            mode,
+            materialization: self.materialization,
+        }
     }
 
     /// Returns the access that a candidate value must provide for this member.
@@ -2224,11 +2504,9 @@ impl<'a, 'db> ProtocolMember<'a, 'db> {
     /// case needs a separate class-side check for the same member.
     fn implementation_access(
         &self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         mode: ProtocolMemberAccessMode,
-    ) -> ProtocolMemberAccess<'db> {
+    ) -> Option<ProtocolMemberAccess<'a, 'db>> {
         if mode == ProtocolMemberAccessMode::Class
             && (matches!(
                 (ty, self.data.kind),
@@ -2241,9 +2519,9 @@ impl<'a, 'db> ProtocolMember<'a, 'db> {
                 )
             ) || (is_class_object_type(ty) && self.is_method()))
         {
-            ProtocolMemberAccess::NONE
+            None
         } else {
-            self.access(db, env, mode)
+            Some(self.access(mode))
         }
     }
 }
@@ -2252,7 +2530,7 @@ fn property_get_member_type<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     getter: Type<'db>,
-) -> Option<ProtocolMemberType<'db>> {
+) -> Option<ProtocolAnnotation<'db>> {
     let mut get_types = Vec::new();
     let mut definition = None;
     for callable in &getter.try_upcast_to_callable(db, env)? {
@@ -2261,30 +2539,42 @@ fn property_get_member_type<'db>(
             definition = definition.or(signature.definition());
         }
     }
-    Some(ProtocolMemberType::with_definition(
-        UnionType::from_elements(db, env, get_types),
-        definition,
-    ))
+    Some(ProtocolAnnotation {
+        ty: UnionType::from_elements(db, env, get_types),
+        self_binding_context: definition.map(BindingContext::Definition),
+    })
 }
 
 fn property_set_member_type<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     setter: Type<'db>,
-) -> Option<ProtocolMemberType<'db>> {
+) -> Option<ProtocolAnnotation<'db>> {
     let (ty, definition) = property_setter_value_type(db, env, setter)?;
-    Some(ProtocolMemberType::with_definition(ty, definition))
+    Some(ProtocolAnnotation {
+        ty,
+        self_binding_context: definition.map(BindingContext::Definition),
+    })
 }
 
-/// Derive the observable instance capabilities of a descriptor-decorated protocol member.
-fn descriptor_decorated_protocol_member<'db>(
+/// Derive the observable capabilities of a descriptor bound on a protocol class.
+fn descriptor_protocol_member<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    descriptor_ty: Type<'db>,
     protocol: ClassType<'db>,
-    definition: Option<Definition<'db>>,
+    mut candidate: ProtocolMemberCandidate<'db>,
 ) -> Option<ProtocolMemberData<'db>> {
-    let descriptor_ty = descriptor_ty.resolve_type_alias(db);
+    let descriptor_ty = candidate.ty.resolve_type_alias(db);
+    let getter = descriptor_ty
+        .class_member_with_policy(db, env, "__get__", MemberLookupPolicy::REQUIRE_CONCRETE)
+        .place;
+    if candidate.qualifiers.contains(TypeQualifiers::NESTED_CLASS) && !getter.is_undefined() {
+        // A nested descriptor's getter can return different types on instance and class access.
+        // Modeling just the instance read as a property would accept property-only implementations.
+        // Keep the unbound descriptor as an ordinary attribute until we can model both reads.
+        candidate.qualifiers.remove(TypeQualifiers::NESTED_CLASS);
+        return Some(ProtocolMemberData::attribute(candidate));
+    }
 
     // Applying a generic descriptor decorator to a method that refers to an enclosing type
     // variable can currently materialize that variable as `Unknown`. Reducing the descriptor to
@@ -2294,43 +2584,47 @@ fn descriptor_decorated_protocol_member<'db>(
         return None;
     }
 
-    let Place::Defined(DefinedPlace {
-        definedness: Definedness::AlwaysDefined,
-        ..
-    }) = descriptor_ty
-        .class_member_with_policy(db, env, "__get__", MemberLookupPolicy::REQUIRE_CONCRETE)
-        .place
-    else {
+    let definition = candidate.definition;
+    let receiver_ty = Type::instance(db, env, protocol);
+    let write = if descriptor_ty.is_data_descriptor(db, env) {
+        match descriptor_setter_domain(db, env, descriptor_ty, receiver_ty) {
+            DescriptorSetterDomain::Missing => None,
+            DescriptorSetterDomain::Known(domain) => Some(ProtocolMemberWrite::descriptor(
+                descriptor_ty,
+                Some(domain),
+                definition,
+            )),
+            DescriptorSetterDomain::Deferred => Some(ProtocolMemberWrite::descriptor(
+                descriptor_ty,
+                None,
+                definition,
+            )),
+        }
+    } else {
+        None
+    };
+
+    let read_ty = if getter.is_definitely_bound() {
+        descriptor_ty
+            .try_call_dunder_get(
+                db,
+                env,
+                Some(receiver_ty),
+                receiver_ty.to_meta_type(db, env),
+            )
+            .unwrap_or_else(|error| Some(error.fallback()))?
+            .return_type
+    } else if write.is_some() {
+        descriptor_ty
+    } else {
         return None;
     };
-
-    let receiver_ty = Type::instance(db, env, protocol);
-    let read_ty = descriptor_ty
-        .try_call_dunder_get(
-            db,
-            env,
-            Some(receiver_ty),
-            receiver_ty.to_meta_type(db, env),
-        )
-        .unwrap_or_else(|error| Some(error.fallback()))?
-        .return_type;
-    let read = Some(ProtocolMemberType::with_definition(read_ty, definition));
-
-    let write = match descriptor_setter_domain(db, env, descriptor_ty, receiver_ty) {
-        DescriptorSetterDomain::Missing => None,
-        DescriptorSetterDomain::Known(domain) => Some(ProtocolMemberWrite::descriptor(
-            descriptor_ty,
-            Some(domain),
-            definition,
-        )),
-        DescriptorSetterDomain::Deferred => Some(ProtocolMemberWrite::descriptor(
-            descriptor_ty,
-            None,
-            definition,
-        )),
-    };
-
-    Some(ProtocolMemberData::property(read, write, definition))
+    let read = Some(ProtocolPropertyType::with_definition(read_ty, definition));
+    let mut member = ProtocolMemberData::property(read, write, definition);
+    // Without `__get__`, a nested descriptor still exposes its class object on both the
+    // protocol instance and its class. Only instance writes invoke the descriptor setter.
+    member.qualifiers = candidate.qualifiers & TypeQualifiers::NESTED_CLASS;
+    Some(member)
 }
 
 fn is_class_object_type(ty: Type<'_>) -> bool {
@@ -2338,6 +2632,27 @@ fn is_class_object_type(ty: Type<'_>) -> bool {
         ty,
         Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_)
     )
+}
+
+/// Check a class variable's instance and class reads against the operations its descriptor
+/// supports. Other protocol members use the normal lookup recovery type, including recursive
+/// descriptor checks where the receiver must satisfy the very protocol being checked.
+fn protocol_implementation_read_place<'db>(
+    db: &'db dyn Db,
+    required: &ProtocolMember<'_, 'db>,
+    lookup: MemberLookupResult<'db>,
+) -> Place<'db> {
+    let resolved = match lookup {
+        Ok(resolved) => resolved,
+        Err(error)
+            if required.data.is_class_var()
+                && matches!(error.kind(db), MemberLookupErrorKind::DescriptorGet(_)) =>
+        {
+            return Place::Undefined;
+        }
+        Err(error) => error.fallback_member(db),
+    };
+    resolved.member(db).place
 }
 
 fn protocol_member_read_type<'db>(
@@ -2359,7 +2674,7 @@ fn protocol_member_read_type<'db>(
 
     // Module-level functions and ordinary methods on class objects are matched through direct
     // member access. Special instance methods still use special-method lookup on the meta-type.
-    let place = if access == ProtocolMemberAccessMode::Instance
+    let lookup = if access == ProtocolMemberAccessMode::Instance
         && member.is_instance_method()
         && !matches!(ty, Type::ModuleLiteral(_))
         && (!is_class_object_type(ty) || member.uses_special_method_lookup())
@@ -2380,14 +2695,11 @@ fn protocol_member_read_type<'db>(
             Place::Undefined.into(),
             InstanceFallbackShadowsNonDataDescriptor::No,
         )
-        .unwrap_or_else(|error| error.fallback_member(db))
-        .member(db)
-        .place
     } else {
-        receiver_ty.member(db, env, member.name).place
+        receiver_ty.try_member_lookup(db, env, member.name)
     };
 
-    match place {
+    match protocol_implementation_read_place(db, member, lookup) {
         Place::Defined(DefinedPlace {
             ty: attribute_type,
             definedness: Definedness::AlwaysDefined,
@@ -2398,36 +2710,79 @@ fn protocol_member_read_type<'db>(
 }
 
 impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
+    /// Prove receiver compatibility without unfolding two instances of the same protocol.
+    ///
+    /// A target receiver restriction `P[B]` implies a source restriction `P[A]` if `P[B]`
+    /// is assignable to `P[A]`. Comparing their type arguments using the protocol's variance
+    /// is sufficient; checking the implementing instance against both annotations would
+    /// recursively check this same method with fresh type variables. Retaining the receiver
+    /// parameter keeps its constraints in the same scope as the other parameters and return type.
+    fn try_check_protocol_receiver_pair(
+        &self,
+        db: &'db dyn Db,
+        source: &CallableSignature<'db>,
+        target: &CallableSignature<'db>,
+        source_self_type: Type<'db>,
+        target_self_type: Type<'db>,
+    ) -> Option<ConstraintSet<'db, 'c>> {
+        let target_receiver = target.overloads.first()?.parameters().get_positional(0)?;
+        let receiver_protocol = target_receiver
+            .annotated_type()
+            .resolve_type_alias(db)
+            .as_protocol_instance()?;
+        let origin = receiver_protocol.class_origin(db)?.class_literal(db);
+        let prepare = |signatures: &CallableSignature<'db>, self_type| {
+            signatures
+                .iter()
+                .map(|signature| {
+                    signature.with_nominal_protocol_receiver(db, self.env, origin, self_type)
+                })
+                .collect::<Option<Vec<_>>>()
+                .map(CallableSignature::from_overloads)
+        };
+        let source = prepare(source, source_self_type)?;
+        let target = prepare(target, target_self_type)?;
+        let mut checker = self.clone();
+        checker.typevar_evaluation = TypeVarEvaluation::Lazy;
+        let result = checker.check_callable_signature_pair(db, &source, &target);
+        // This is a sufficient proof. A failed nominal comparison does not rule out a
+        // structural match, even between specializations of the same protocol.
+        (!try_constraint!(self.try_is_never_satisfied(db, result))).then_some(result)
+    }
+
     fn check_protocol_member_read(
         &self,
         db: &'db dyn Db,
         ty: Type<'db>,
         receiver_ty: Type<'db>,
         member: &ProtocolMember<'_, 'db>,
-        required_ty: ProtocolMemberType<'db>,
-        access: ProtocolMemberAccessMode,
+        required: ProtocolMemberAccess<'_, 'db>,
     ) -> ConstraintSet<'db, 'c> {
         let env = self.env;
-        // Reading a member as `object` imposes no constraint on its value type. A class
+        // Reading a member as `object` imposes no constraint on the type read. A class
         // attribute establishes presence without inferring a shadowing instance assignment.
         if !member.is_method()
-            && required_ty
-                .resolve(db, env)
-                .is_some_and(|required| required.ty().resolve_type_alias(db) == Type::object())
-            && receiver_ty
-                .member_lookup_with_policy(
+            && required
+                .read()
+                .and_then(|read| read.result_type(db, env, None))
+                .is_some_and(|required| required.resolve_type_alias(db) == Type::object())
+            && protocol_implementation_read_place(
+                db,
+                member,
+                receiver_ty.member_lookup_with_policy_and_receiver(
                     db,
                     env,
                     member.name,
                     MemberLookupPolicy::NO_INSTANCE_FALLBACK,
-                )
-                .place
-                .is_definitely_bound()
+                    None,
+                ),
+            )
+            .is_definitely_bound()
         {
             return self.always();
         }
         let Some(attribute_type) =
-            protocol_member_read_type(db, env, ty, receiver_ty, member, access)
+            protocol_member_read_type(db, env, ty, receiver_ty, member, required.mode)
         else {
             return self.never();
         };
@@ -2437,6 +2792,24 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         // `Self` returns `Factory`, not `type[Factory]`. Keep the bindings separate so a method
         // that returns an instance cannot satisfy a protocol that promises the class object.
         let protocol_self_binding_ty = ty.literal_fallback_instance(db, env).unwrap_or(ty);
+        if !member.is_method() {
+            return required
+                .read()
+                .and_then(|read| read.result_type(db, env, Some(protocol_self_binding_ty)))
+                .when_some_and(db, self.constraints, |required_ty| {
+                    let result = self.check_type_pair(db, attribute_type, required_ty);
+                    if let Some(context) = self.report_context()
+                        && result.is_never_satisfied(db, env, self.inferable)
+                    {
+                        context.push(ErrorContext::ProtocolMemberReadTypeIncompatible {
+                            source: attribute_type,
+                            target: required_ty,
+                        });
+                    }
+                    result
+                });
+        }
+
         let implementation_self_binding_ty = ty
             .to_instance_approximation(db, env)
             .or_else(|| ty.literal_fallback_instance(db, env))
@@ -2451,13 +2824,43 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 (implementation_self_binding_ty, protocol_self_binding_ty)
             };
 
-        if member.is_method() && access == ProtocolMemberAccessMode::Instance {
-            let Some(required_ty) = required_ty.resolve(db, env) else {
-                return self.never();
-            };
-            let Type::Callable(required_callable) = required_ty.ty() else {
-                return self.never();
-            };
+        if let Some(target) = required.unbound_instance_method(db)
+            && let Type::BoundMethod(method) = attribute_type
+            && method.signature_receiver(db) == protocol_receiver_binding_ty
+            && let Some(source) = method.unbound_signatures(db)
+        {
+            // A stored bound method keeps its captured receiver; only descriptor binding to
+            // this object lets us use the target's receiver restriction as a premise.
+            let source_descriptor = ty
+                .class_member_with_policy(
+                    db,
+                    env,
+                    member.name,
+                    MemberLookupPolicy::NO_INSTANCE_FALLBACK,
+                )
+                .place
+                .ignore_possibly_undefined();
+            if source_descriptor
+                .is_some_and(|descriptor| descriptor.function_like_kind(db).is_some())
+                && let Some(result) = self.try_check_protocol_receiver_pair(
+                    db,
+                    source,
+                    target,
+                    method.typing_self_type(db),
+                    protocol_self_binding_ty,
+                )
+            {
+                return result;
+            }
+        }
+
+        let Some(Type::Callable(required_callable)) = required
+            .read()
+            .and_then(|read| read.result_type(db, env, None))
+        else {
+            return self.never();
+        };
+        if required.mode == ProtocolMemberAccessMode::Instance {
             attribute_type
                 .try_upcast_to_callable_with_policy(db, env, UpcastPolicy::from(self.relation))
                 .when_some_and(db, self.constraints, |callables| {
@@ -2482,12 +2885,6 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     )
                 })
         } else if member.is_instance_method() {
-            let Some(required_ty) = required_ty.resolve(db, env) else {
-                return self.never();
-            };
-            let Type::Callable(required_callable) = required_ty.ty() else {
-                return self.never();
-            };
             attribute_type
                 .try_upcast_to_callable_with_policy(db, env, UpcastPolicy::from(self.relation))
                 .when_some_and(db, self.constraints, |callables| {
@@ -2530,13 +2927,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                         }
                     })
                 })
-        } else if member.is_method() {
-            let Some(required_ty) = required_ty.resolve(db, env) else {
-                return self.never();
-            };
-            let Type::Callable(required_callable) = required_ty.ty() else {
-                return self.never();
-            };
+        } else {
             self.check_type_pair(
                 db,
                 attribute_type,
@@ -2548,21 +2939,6 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     protocol_self_binding_ty,
                 )),
             )
-        } else {
-            required_ty
-                .bind_self(db, env, protocol_self_binding_ty)
-                .when_some_and(db, self.constraints, |required_ty| {
-                    let result = self.check_type_pair(db, attribute_type, required_ty);
-                    if let Some(context) = self.report_context()
-                        && result.is_never_satisfied(db, env)
-                    {
-                        context.push(ErrorContext::ProtocolMemberReadTypeIncompatible {
-                            source: attribute_type,
-                            target: required_ty,
-                        });
-                    }
-                    result
-                })
         }
     }
 
@@ -2576,10 +2952,12 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         ty: Type<'db>,
         receiver_ty: Type<'db>,
         member: &ProtocolMember<'_, 'db>,
-        required: ProtocolMemberAccess<'db>,
-        access: ProtocolMemberAccessMode,
+        required: Option<ProtocolMemberAccess<'_, 'db>>,
     ) -> ConstraintSet<'db, 'c> {
-        if access == ProtocolMemberAccessMode::Class
+        let Some(required) = required else {
+            return self.always();
+        };
+        if required.mode == ProtocolMemberAccessMode::Class
             && member.has_incompatible_class_variable_declaration(db, self.env, ty)
         {
             if let Some(context) = self.report_context() {
@@ -2591,16 +2969,15 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             return self.never();
         }
 
-        if access == ProtocolMemberAccessMode::Class
+        if required.mode == ProtocolMemberAccessMode::Class
             && member.is_instance_method()
-            && required.read.is_some()
+            && required.read().is_some()
         {
             // The instance-side check is authoritative for the signature of a method
             // implementation. Class access only establishes that the member is present. Callable
             // types and several callable literal forms do not expose a useful `__call__` member
             // through their meta-type.
-            return ConstraintSet::from_bool(
-                self.constraints,
+            return self.when(
                 member.name == "__call__"
                     || protocol_member_read_type(
                         db,
@@ -2614,20 +2991,19 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             );
         }
 
-        let read_result = required.read.map_or_else(
-            || self.always(),
-            |required_ty| {
-                self.check_protocol_member_read(db, ty, receiver_ty, member, required_ty, access)
-            },
-        );
+        let read_result = if required.requires_read(db, self.env, ty) {
+            self.check_protocol_member_read(db, ty, receiver_ty, member, required)
+        } else {
+            self.always()
+        };
 
         read_result.and(db, self.constraints, || {
-            required.write.map_or_else(
+            required.write().map_or_else(
                 || self.always(),
                 |write| {
                     let env = self.env;
                     let fallback_ty = ty.literal_fallback_instance(db, env).unwrap_or(ty);
-                    let receiver_ty = if access == ProtocolMemberAccessMode::Instance
+                    let receiver_ty = if required.mode == ProtocolMemberAccessMode::Instance
                         && matches!(ty, Type::LiteralValue(_))
                     {
                         fallback_ty
@@ -2635,12 +3011,16 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                         receiver_ty
                     };
                     write
-                        .bind_compatibility_type(db, env, fallback_ty)
+                        .requirement(db, env, Some(fallback_ty))
+                        .map(|requirement| {
+                            // TODO: Check if using `Unknown` here is correct
+                            requirement.accepted_type().unwrap_or_else(Type::unknown)
+                        })
                         .when_some_and(db, self.constraints, |write_ty| {
                             let result =
                                 self.check_attribute_write(db, receiver_ty, member.name, write_ty);
                             if let Some(context) = self.report_context()
-                                && result.is_never_satisfied(db, env)
+                                && result.is_never_satisfied(db, env, self.inferable)
                             {
                                 context.push(ErrorContext::ProtocolMemberWriteTypeIncompatible {
                                     target: write_ty,
@@ -2661,8 +3041,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         member: &ProtocolMember<'_, 'db>,
     ) -> ConstraintSet<'db, 'c> {
         let env = self.env;
-        let instance_access =
-            member.implementation_access(db, env, ty, ProtocolMemberAccessMode::Instance);
+        let instance_access = member.implementation_access(ty, ProtocolMemberAccessMode::Instance);
         if let Some(context) = self.report_context() {
             if member.has_incompatible_class_variable_declaration(db, env, ty) {
                 context.push(ErrorContext::ProtocolMemberClassVarMismatch {
@@ -2675,7 +3054,8 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 return self.never();
             }
 
-            let instance_read_missing = instance_access.read.is_some()
+            let instance_read_missing = instance_access
+                .is_some_and(|access| access.requires_read(db, env, ty))
                 && protocol_member_read_type(
                     db,
                     env,
@@ -2685,9 +3065,9 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     ProtocolMemberAccessMode::Instance,
                 )
                 .is_none();
-            let class_access =
-                member.implementation_access(db, env, ty, ProtocolMemberAccessMode::Class);
-            let class_read_missing = class_access.read.is_some()
+            let class_access = member.implementation_access(ty, ProtocolMemberAccessMode::Class);
+            let class_read_missing = class_access
+                .is_some_and(|access| access.requires_read(db, env, ty))
                 && !(member.is_instance_method() && member.name == "__call__")
                 && protocol_member_read_type(
                     db,
@@ -2715,28 +3095,20 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         }
 
         let result = self
-            .type_satisfies_protocol_member_access(
-                db,
-                ty,
-                ty,
-                member,
-                instance_access,
-                ProtocolMemberAccessMode::Instance,
-            )
+            .type_satisfies_protocol_member_access(db, ty, ty, member, instance_access)
             .and(db, self.constraints, || {
                 let class_access =
-                    member.implementation_access(db, env, ty, ProtocolMemberAccessMode::Class);
+                    member.implementation_access(ty, ProtocolMemberAccessMode::Class);
                 self.type_satisfies_protocol_member_access(
                     db,
                     ty,
                     ty.to_meta_type(db, env),
                     member,
                     class_access,
-                    ProtocolMemberAccessMode::Class,
                 )
             });
         if let Some(context) = self.report_context()
-            && result.is_never_satisfied(db, env)
+            && result.is_never_satisfied(db, env, self.inferable)
         {
             context.push(ErrorContext::ProtocolMemberIncompatible {
                 member_name: member.name.into(),
@@ -2749,8 +3121,9 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     ///
     /// Ordinary instance attributes and properties are deliberately absent from this check. They
     /// are requirements on the object produced by constructing the class, not on the class object
-    /// itself. `ClassVar`s and methods are checked through class access; unlike ordinary protocol
-    /// matching, method access compares the unbound signature instead of checking only presence.
+    /// itself. `ClassVar`s, nested classes, and methods are checked through class access; unlike
+    /// ordinary protocol matching, method access compares the unbound signature instead of checking
+    /// only presence.
     pub(super) fn check_meta_protocol_members(
         &self,
         db: &'db dyn Db,
@@ -2763,38 +3136,25 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             .interface(db)
             .members(db)
             .when_all(db, self.constraints, |member| {
-                let required = member.access(db, env, ProtocolMemberAccessMode::Class);
-                if required.read.is_none() && required.write.is_none() {
+                let required = member.access(ProtocolMemberAccessMode::Class);
+                if required.read().is_none() && required.write().is_none() {
                     return self.always();
                 }
 
                 let result = if member.is_method() {
-                    required.read.map_or_else(
-                        || self.always(),
-                        |required_ty| {
-                            self.check_protocol_member_read(
-                                db,
-                                instance_ty,
-                                meta_ty,
-                                &member,
-                                required_ty,
-                                ProtocolMemberAccessMode::Class,
-                            )
-                        },
-                    )
+                    self.check_protocol_member_read(db, instance_ty, meta_ty, &member, required)
                 } else {
                     self.type_satisfies_protocol_member_access(
                         db,
                         instance_ty,
                         meta_ty,
                         &member,
-                        required,
-                        ProtocolMemberAccessMode::Class,
+                        Some(required),
                     )
                 };
 
                 if let Some(context) = self.report_context()
-                    && result.is_never_satisfied(db, env)
+                    && result.is_never_satisfied(db, env, self.inferable)
                 {
                     context.push(ErrorContext::ProtocolMemberIncompatible {
                         member_name: member.name.into(),
@@ -2817,7 +3177,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         access: ProtocolMemberAccessMode,
     ) -> ConstraintSet<'db, 'c> {
         let env = self.env;
-        let source = source_member.access(db, env, access);
+        let source = source_member.access(access);
 
         if access == ProtocolMemberAccessMode::Class
             && source_member.is_method()
@@ -2825,51 +3185,56 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         {
             // The instance-side check is authoritative for an ordinary method's signature. Class
             // access only establishes that the source member is also present on the class.
-            return ConstraintSet::from_bool(self.constraints, source.read.is_some());
+            return self.when(source.read().is_some());
         }
-        let target = target_member.access(db, env, access);
+        let target = target_member.access(access);
 
-        let read_result = match (source.read, target.read) {
-            (_, None) => self.always(),
-            (None, Some(_)) => self.never(),
-            (Some(source), Some(target)) => {
-                let bind_read = |member_type: ProtocolMemberType<'db>,
-                                 member: &ProtocolMember<'_, 'db>| {
-                    let member_type = member_type.resolve(db, env)?;
-                    if member.is_method()
-                        && let Type::Callable(callable) = member_type.ty()
-                    {
-                        Some(Type::Callable(protocol_apply_self_with_receiver(
-                            db,
-                            env.program(db),
-                            callable,
-                            source_type,
-                            source_type,
-                        )))
-                    } else {
-                        member_type.bind_self(db, env, source_type)
-                    }
-                };
-                let (Some(source), Some(target)) = (
-                    bind_read(source, source_member),
-                    bind_read(target, target_member),
-                ) else {
-                    return self.never();
-                };
-                let result = self.check_type_pair(db, source, target);
-                if let Some(context) = self.report_context()
-                    && !target_member.is_method()
-                    && result.is_never_satisfied(db, env)
+        let read_result = if !target.requires_read(db, env, source_type) {
+            self.always()
+        } else if source.read().is_none() {
+            self.never()
+        } else if let Some(source) = source.unbound_instance_method(db)
+            && let Some(target) = target.unbound_instance_method(db)
+            && let Some(result) =
+                self.try_check_protocol_receiver_pair(db, source, target, source_type, source_type)
+        {
+            result
+        } else {
+            let bind_read = |access: ProtocolMemberAccess<'_, 'db>,
+                             member: &ProtocolMember<'_, 'db>| {
+                let read = access.read()?;
+                if member.is_method()
+                    && let Some(Type::Callable(callable)) = read.result_type(db, env, None)
                 {
-                    context
-                        .push(ErrorContext::ProtocolMemberReadTypeIncompatible { source, target });
+                    Some(Type::Callable(protocol_apply_self_with_receiver(
+                        db,
+                        env.program(db),
+                        callable,
+                        source_type,
+                        source_type,
+                    )))
+                } else {
+                    read.result_type(db, env, Some(source_type))
                 }
-                result
+            };
+            let (Some(source), Some(target)) = (
+                bind_read(source, source_member),
+                bind_read(target, target_member),
+            ) else {
+                return self.never();
+            };
+            let result = self.check_type_pair(db, source, target);
+            if let Some(context) = self.report_context()
+                && !target_member.is_method()
+                && result.is_never_satisfied(db, env, self.inferable)
+            {
+                context.push(ErrorContext::ProtocolMemberReadTypeIncompatible { source, target });
             }
+            result
         };
 
         read_result.and(db, self.constraints, || {
-            match (source.write, target.write) {
+            match (source.write(), target.write()) {
                 (_, None) => self.always(),
                 (None, Some(_)) => {
                     if let Some(context) = self.report_context() {
@@ -2879,14 +3244,24 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 }
                 (Some(source), Some(target)) => {
                     let (Some(target), Some(source)) = (
-                        target.bind_compatibility_type(db, env, source_type),
-                        source.bind_compatibility_type(db, env, source_type),
+                        target
+                            .requirement(db, env, Some(source_type))
+                            .map(|requirement| {
+                                // TODO: Check if using `Unknown` here is correct
+                                requirement.accepted_type().unwrap_or_else(Type::unknown)
+                            }),
+                        source
+                            .requirement(db, env, Some(source_type))
+                            .map(|requirement| {
+                                // TODO: Check if using `Unknown` here is correct
+                                requirement.accepted_type().unwrap_or_else(Type::unknown)
+                            }),
                     ) else {
                         return self.never();
                     };
                     let result = self.check_type_pair(db, target, source);
                     if let Some(context) = self.report_context()
-                        && result.is_never_satisfied(db, env)
+                        && result.is_never_satisfied(db, env, self.inferable)
                     {
                         context.push(ErrorContext::ProtocolMemberWriteTypeIncompatible { target });
                     }
@@ -2952,7 +3327,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     })
                 });
                 if let Some(context) = self.report_context()
-                    && result.is_never_satisfied(db, env)
+                    && result.is_never_satisfied(db, env, self.inferable)
                 {
                     context.push(ErrorContext::ProtocolMemberIncompatible {
                         member_name: target_member.name.into(),
@@ -2976,8 +3351,8 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
     ) -> ConstraintSet<'db, 'c> {
         let env = self.env;
         if member
-            .access(db, env, ProtocolMemberAccessMode::Instance)
-            .write
+            .access(ProtocolMemberAccessMode::Instance)
+            .write()
             .is_none()
         {
             return self.never();
@@ -2996,7 +3371,7 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
         if missing && let Some(context) = self.report_context() {
             context.push(ErrorContext::ProtocolMemberNotWritable);
         }
-        ConstraintSet::from_bool(self.constraints, missing)
+        self.when(missing)
     }
 
     /// Checks whether `ty` is disjoint from the readable type required by `member`.
@@ -3007,32 +3382,32 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
         &self,
         db: &'db dyn Db,
         member: &ProtocolMember<'_, 'db>,
+        receiver: Type<'db>,
         ty: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
         let env = self.env;
-        let access = member.access(db, env, ProtocolMemberAccessMode::Instance);
+        let access = member.access(ProtocolMemberAccessMode::Instance);
         let result = if !member.is_method() {
-            access.read.when_some_and(db, self.constraints, |read_ty| {
-                read_ty
-                    .resolve(db, env)
-                    .when_some_and(db, self.constraints, |read_ty| {
-                        let result = self.check_type_pair(db, ty, read_ty.ty());
-                        if let Some(context) = self.report_context()
-                            && result.is_always_satisfied(db, env)
-                        {
-                            context.push(ErrorContext::DisjointTypes {
-                                left: ty,
-                                right: read_ty.ty(),
-                            });
-                        }
-                        result
-                    })
-            })
+            let descriptor_receiver = member.data.is_class_var().then_some(receiver);
+            access
+                .read()
+                .and_then(|read| read.result_type(db, env, descriptor_receiver))
+                .when_some_and(db, self.constraints, |read_ty| {
+                    let result = self.check_type_pair(db, ty, read_ty);
+                    if let Some(context) = self.report_context()
+                        && result.is_always_satisfied(db, env, self.inferable)
+                    {
+                        context.push(ErrorContext::DisjointTypes {
+                            left: ty,
+                            right: read_ty,
+                        });
+                    }
+                    result
+                })
         } else {
             let Some(Type::Callable(method)) = access
-                .read
-                .and_then(|read| read.resolve(db, env))
-                .map(ProtocolMemberType::ty)
+                .read()
+                .and_then(|read| read.result_type(db, env, None))
             else {
                 return self.never();
             };
@@ -3068,7 +3443,7 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
                                     callable_signature.return_ty,
                                 );
                                 if let Some(context) = self.report_context()
-                                    && result.is_always_satisfied(db, env)
+                                    && result.is_always_satisfied(db, env, self.inferable)
                                 {
                                     context.push(ErrorContext::DisjointReturnTypes {
                                         left: method_signature.return_ty,
@@ -3082,7 +3457,7 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
             })
         };
         if let Some(context) = self.report_context()
-            && !result.is_always_satisfied(db, env)
+            && !result.is_always_satisfied(db, env, self.inferable)
         {
             context.take();
         }
@@ -3146,6 +3521,8 @@ struct ProtocolMemberCandidate<'db> {
     ty: Type<'db>,
     qualifiers: TypeQualifiers,
     definition: Option<Definition<'db>>,
+    // A default's value provenance can differ from the declaration that scopes `Self`.
+    self_binding_context: Option<BindingContext<'db>>,
     bound_on_class: BoundOnClass,
 }
 
@@ -3153,9 +3530,13 @@ impl<'db> ProtocolMemberCandidate<'db> {
     fn apply_specialization(
         mut self,
         db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
         specialization: Option<Specialization<'db>>,
     ) -> Self {
-        self.ty = self.ty.apply_optional_specialization(db, specialization);
+        self.ty = self
+            .ty
+            .freshen_member_for_owner_specialization(db, env, specialization)
+            .apply_optional_owner_specialization_to_member(db, specialization);
         self
     }
 
@@ -3179,14 +3560,18 @@ impl<'db> ProtocolMemberCandidate<'db> {
                 // accessor callables themselves would also visit their receiver and make every
                 // generic protocol property appear recursive.
                 for member in [
-                    property.getter(db).map(ProtocolMemberType::property_getter),
-                    property.setter(db).map(ProtocolMemberType::property_setter),
+                    property
+                        .getter(db)
+                        .map(ProtocolPropertyType::property_getter),
+                    property
+                        .setter(db)
+                        .map(ProtocolPropertyType::property_setter),
                 ]
                 .into_iter()
                 .flatten()
                 {
                     if let Some(member) = member.resolve(db, visitor.program_environment()) {
-                        visitor.visit_type(db, member.ty());
+                        visitor.visit_type(db, member);
                     }
                 }
             }
@@ -3200,7 +3585,7 @@ impl<'db> ProtocolMemberCandidate<'db> {
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
 fn object_member_names<'db>(db: &'db dyn Db, program: Program<'db>) -> FxHashSet<Name> {
     let env = ProgramEnvironment::from_program(program);
-    let Some((object, _)) = ClassType::object(db, &env).static_class_literal(db) else {
+    let Some(object) = ClassType::object(db, &env).static_class_literal(db) else {
         return FxHashSet::default();
     };
 
@@ -3233,7 +3618,7 @@ fn non_object_protocol_member_count<'db>(
 /// fixed-point computation starting from bivariance.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial=|_, _, _| true,
+    cycle_initial=|_, _, _, _| true,
     heap_size=ruff_memory_usage::heap_size,
 )]
 fn supports_protocol_variance_inference<'db>(
@@ -3285,7 +3670,7 @@ fn supports_protocol_variance_inference<'db>(
 /// Inner Salsa query for [`ProtocolClass::interface`].
 #[salsa::tracked(
     returns(copy),
-    cycle_initial=protocol_interface_cycle_initial,
+    cycle_initial=|db, id, _, input| protocol_interface_cycle_initial(db, id, input),
     cycle_fn=proto_interface_cycle_recover,
     heap_size=ruff_memory_usage::heap_size,
 )]
@@ -3303,45 +3688,48 @@ fn cached_protocol_interface<'db>(
 
         let specialization =
             specialization.map(|specialization| specialization.with_typevar_bounds(db));
-        let candidate = candidate.apply_specialization(db, specialization);
+        let candidate = candidate.apply_specialization(db, &env, specialization);
         let ProtocolMemberCandidate {
             ty,
             qualifiers,
             definition,
             bound_on_class,
+            ..
         } = candidate;
 
         let member = match ty {
+            _ if candidate.qualifiers.contains(TypeQualifiers::CLASS_VAR) => {
+                ProtocolMemberData::attribute(candidate)
+            }
             Type::PropertyInstance(property) => ProtocolMemberData::property(
-                property.getter(db).map(ProtocolMemberType::property_getter),
+                property
+                    .getter(db)
+                    .map(ProtocolPropertyType::property_getter),
                 property
                     .setter(db)
-                    .map(ProtocolMemberType::property_setter)
+                    .map(ProtocolPropertyType::property_setter)
                     .map(ProtocolMemberWrite::from_type),
                 definition,
             ),
             Type::Callable(callable) if bound_on_class.is_yes() && callable.is_method_like(db) => {
-                ProtocolMemberData::method(db, &env, callable, definition)
+                ProtocolMemberData::method(db, callable, definition)
             }
             Type::FunctionLiteral(function)
                 if bound_on_class.is_yes()
                     || function.is_staticmethod(db)
                     || function.is_classmethod(db) =>
             {
-                ProtocolMemberData::method(db, &env, function.into_callable_type(db), definition)
+                ProtocolMemberData::method(db, function.into_callable_type(db), definition)
             }
             _ if bound_on_class.is_yes()
-                && definition.is_some_and(|definition| definition.kind(db).is_function_def()) =>
+                && (definition.is_some_and(|definition| definition.kind(db).is_function_def())
+                    || qualifiers.contains(TypeQualifiers::NESTED_CLASS))
+                && let Some(descriptor) =
+                    descriptor_protocol_member(db, &env, class, candidate) =>
             {
-                if let Some(descriptor) =
-                    descriptor_decorated_protocol_member(db, &env, ty, class, definition)
-                {
-                    descriptor
-                } else {
-                    ProtocolMemberData::attribute(ty, qualifiers, definition)
-                }
+                descriptor
             }
-            _ => ProtocolMemberData::attribute(ty, qualifiers, definition),
+            _ => ProtocolMemberData::attribute(candidate),
         };
 
         members.insert(name.clone(), member);
@@ -3379,6 +3767,10 @@ fn proto_interface_cycle_recover<'db>(
 /// This additional upcasting is required in order for protocols with `__call__` method
 /// members to be considered assignable to `Callable` types, since the `Callable` supertype
 /// of the `__call__` method will be function-like but a `Callable` type is not.
+///
+/// Protocol interfaces can be prepared before their receiver is known, so we do not use
+/// [`CallableType::bind_self`] here. Preserve all overloads and record receiver constraints for
+/// later compatibility checks instead of specializing or filtering signatures here.
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
 fn protocol_bind_self<'db>(
     db: &'db dyn Db,
@@ -3386,14 +3778,25 @@ fn protocol_bind_self<'db>(
     callable: CallableType<'db>,
     self_type: Option<Type<'db>>,
 ) -> CallableType<'db> {
+    if callable.is_dunder_paramspec(db) {
+        return callable.into_regular(db);
+    }
+
     let env = ProgramEnvironment::from_program(program);
-    callable.bind_self(db, &env, self_type).into_regular(db)
+    callable
+        .with_signatures(
+            db,
+            callable
+                .signatures(db)
+                .bind_self_with_receiver(db, &env, self_type, self_type),
+        )
+        .into_regular(db)
 }
 
 /// Cache receiver and `Self` binding only for protocol-member compatibility checks.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial=|db, _, _, _, _, _| CallableType::bottom(db),
+    cycle_initial=|db, _, _, _, _, _, _| CallableType::bottom(db),
     heap_size=ruff_memory_usage::heap_size
 )]
 fn protocol_apply_self_with_receiver<'db>(
@@ -3405,11 +3808,7 @@ fn protocol_apply_self_with_receiver<'db>(
 ) -> CallableType<'db> {
     let env = ProgramEnvironment::from_program(program);
 
-    if receiver_type == self_type {
-        callable.apply_self(db, &env, self_type)
-    } else {
-        callable.apply_self_with_receiver(db, &env, receiver_type, self_type)
-    }
+    callable.apply_self_with_receiver(db, &env, receiver_type, self_type)
 }
 
 /// Return `true` if a callable has at least one overload and none return `Never`.
@@ -3435,12 +3834,40 @@ pub(super) fn has_all_protocol_members_defined<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
+    receiver: Type<'db>,
     protocol: ProtocolInstanceType<'db>,
 ) -> bool {
     let target_interface = protocol.interface(db);
 
     match ty {
         Type::ProtocolInstance(source_protocol) => {
+            // Specializing a generic protocol's interface computes the types of all its members.
+            // A missing name can rule out compatibility before we need any of those types.
+            if let Some(class) = source_protocol.class_origin(db)
+                && matches!(*class, ClassType::Generic(_))
+            {
+                let program = class.class_literal(db).program_file(db).program(db);
+                let object_names = object_member_names(db, program);
+                // Probe at most one name: if the protocols are compatible, scanning every
+                // member here would duplicate work in the full interface comparison below.
+                if let Some(member) = target_interface
+                    .members(db)
+                    .find(|member| !object_names.contains(member.name()))
+                    && !class
+                        .iter_mro(db)
+                        .filter_map(ClassBase::into_class)
+                        .any(|base| {
+                            base.static_class_literal(db).is_some_and(|base| {
+                                place_table(db, base.body_scope(db))
+                                    .symbol_id(member.name())
+                                    .is_some()
+                            })
+                        })
+                {
+                    return false;
+                }
+            }
+
             let source_interface = source_protocol.interface(db);
 
             (source_interface.member_count(db) >= target_interface.member_count(db)
@@ -3451,6 +3878,28 @@ pub(super) fn has_all_protocol_members_defined<'db>(
                 })
         }
         _ => target_interface.members(db).all(|member| {
+            // For an ordinary instance method, `protocol_member_read_type` binds the class
+            // descriptor with an undefined instance fallback. Descriptor binding preserves
+            // definedness, so we can check the raw class member here. Neither an instance
+            // attribute nor `__getattr__` can supply a missing method. Keep the general lookup
+            // for callbacks and when a type variable's bound differs from its receiver.
+            if matches!(ty, Type::NominalInstance(_) | Type::LiteralValue(_))
+                && ty == receiver
+                && member.is_instance_method()
+                && member.name() != "__call__"
+            {
+                let key = MemberLookupKey::new(
+                    db,
+                    env.program(db),
+                    ty,
+                    member.name(),
+                    MemberLookupPolicy::NO_INSTANCE_FALLBACK,
+                );
+                return Type::instance_lookup_class_member_with_policy(db, env, key, ty)
+                    .place
+                    .is_definitely_bound();
+            }
+
             ty.member_lookup_with_policy(
                 db,
                 env,

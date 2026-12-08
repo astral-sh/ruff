@@ -57,50 +57,40 @@ use ruff_db::PythonFile;
 use ruff_db::diagnostic::{Annotation, DiagnosticId, Severity, Span};
 use ruff_db::files::{File, FileRange};
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
-use ruff_db::source::source_text;
-use ruff_diagnostics::{Edit, Fix};
-use ruff_python_ast::find_node::covering_node;
 use ruff_python_ast::{self as ast, ParameterWithDefault};
-use ruff_python_edits::unwrapped_call_argument;
 use ruff_text_size::Ranged;
 use salsa::plumbing::AsId;
-use ty_module_resolver::{ImportingFile, KnownModule, ModuleName, file_to_module, resolve_module};
+use ty_module_resolver::{KnownModule, file_to_module};
 
 use crate::place::{DefinedPlace, Definedness, Place, place_from_bindings};
-use crate::types::call::{Binding, CallArguments};
 use crate::types::callable::CallableTypeKind;
 use crate::types::constraints::ConstraintSet;
 use crate::types::context::InferContext;
 use crate::types::cyclic::ActiveRecursionDetector;
-use crate::types::diagnostic::{
-    ASSERT_TYPE_UNSPELLABLE_SUBTYPE, DISJOINT_CAST, INVALID_ARGUMENT_TYPE, REDUNDANT_CAST,
-    STATIC_ASSERT_ERROR, TYPE_ASSERTION_FAILURE, report_bad_argument_to_get_protocol_members,
-    report_bad_argument_to_protocol_interface, report_invalid_total_ordering_call,
-    report_issubclass_check_against_protocol_with_non_method_members,
-    report_runtime_check_against_non_runtime_checkable_protocol,
-    report_runtime_check_against_typed_dict,
+
+use crate::types::dedicated::attrs;
+use crate::types::generics::{
+    GenericContext, Specialization, typing_self, walk_specialization_types,
 };
-use crate::types::display::DisplaySettings;
-use crate::types::generics::{GenericContext, typing_self};
-use crate::types::infer::{infer_definition_types, nearest_enclosing_class, original_class_type};
+use crate::types::infer::{
+    infer_complete_scope_types, infer_definition_types, nearest_enclosing_class,
+    original_class_type,
+};
 use crate::types::known_instance::DeprecatedInstance;
-use crate::types::list_members::all_members;
 use crate::types::narrow::ClassInfoConstraintFunction;
 use crate::types::relation::TypeRelationChecker;
 use crate::types::signatures::{CallableSignature, ReturnCallableTypeVarScope, Signature};
-use crate::types::tuple::TupleSpec;
 use crate::types::variance::{VarianceInferable, VarianceOrigin, VarianceTerm};
-use crate::types::visitor::non_any_dynamic_content;
 use crate::types::{
     ApplyTypeMappingVisitor, BoundMethodType, BoundTypeVarIdentity, BoundTypeVarInstance,
-    CallableType, ClassBase, ClassLiteral, ClassType, FindLegacyTypeVarsVisitor,
-    IntersectionBuilder, KnownClass, KnownInstanceType, SpecialFormType, SubclassOfInner,
-    SubclassOfType, Truthiness, Type, TypeContext, TypeMapping, TypeVarBoundOrConstraints,
-    UnionBuilder, UnionType, binding_type, definition_expression_type, walk_signature,
+    CallableType, ClassType, DataclassFlags, DataclassParams, FindLegacyTypeVarsVisitor,
+    KnownClass, MemberLookupPolicy, SubclassOfInner, SubclassOfType, Type, TypeContext,
+    TypeMapping, UnionType, binding_type, definition_expression_type,
 };
-use crate::{Db, FxIndexMap, FxOrderSet, ProgramEnvironment};
+use crate::{Db, FxOrderSet, ProgramEnvironment};
 use ty_python_core::ast_ids::HasScopedUseId;
-use ty_python_core::definition::{Definition, DefinitionKind};
+use ty_python_core::ast_node_ref::AstNodeRef;
+use ty_python_core::definition::Definition;
 use ty_python_core::scope::ScopeId;
 use ty_python_core::{FileScopeId, ProgramFile, SemanticIndex, semantic_index};
 
@@ -221,6 +211,7 @@ bitflags! {
         const ORDER_DEFAULT = 1 << 1;
         const KW_ONLY_DEFAULT = 1 << 2;
         const FROZEN_DEFAULT = 1 << 3;
+        const SLOTS_DEFAULT = 1 << 4;
     }
 }
 
@@ -245,6 +236,21 @@ pub struct DataclassTransformerParams<'db> {
 
 impl get_size2::GetSize for DataclassTransformerParams<'_> {}
 
+impl<'db> DataclassTransformerParams<'db> {
+    pub(super) fn recursive_type_normalized_impl(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        div: Type<'db>,
+        nested: bool,
+    ) -> Option<Self> {
+        let field_specifiers =
+            super::normalize_field_specifiers(db, env, self.field_specifiers(db), div, nested)?;
+
+        Some(Self::new(db, self.flags(db), field_specifiers))
+    }
+}
+
 /// Whether a function should implicitly be treated as a staticmethod based on its name.
 pub(crate) fn is_implicit_staticmethod(function_name: &str) -> bool {
     matches!(function_name, "__new__")
@@ -253,6 +259,14 @@ pub(crate) fn is_implicit_staticmethod(function_name: &str) -> bool {
 /// Whether a function should implicitly be treated as a classmethod based on its name.
 pub(crate) fn is_implicit_classmethod(function_name: &str) -> bool {
     matches!(function_name, "__init_subclass__" | "__class_getitem__")
+}
+
+/// Look up the function that owns this body scope without querying the semantic index again.
+fn function_node_ref<'db>(
+    index: &'db SemanticIndex<'db>,
+    body: FileScopeId,
+) -> &'db AstNodeRef<ast::StmtFunctionDef> {
+    index.scope(body).node().expect_function()
 }
 
 /// Representation of a function definition in the AST: either a non-generic function, or a generic
@@ -367,6 +381,12 @@ impl<'db> OverloadLiteral<'db> {
             || is_implicit_classmethod(self.name(db))
     }
 
+    /// Constructor methods are exempt from return type inference; see `return_type_inference.md`.
+    fn is_exempt_from_return_type_inference(self, db: &'db dyn Db) -> bool {
+        matches!(self.name(db).as_str(), "__new__" | "__init__")
+            && self.body_scope(db).is_method_scope(db)
+    }
+
     /// Returns true if this overload has an implicit `self` or `cls` receiver parameter.
     pub(crate) fn has_implicit_receiver(self, db: &'db dyn Db) -> bool {
         self.body_scope(db).is_method_scope(db) && !self.is_staticmethod(db)
@@ -451,25 +471,52 @@ impl<'db> OverloadLiteral<'db> {
     fn definition(self, db: &'db dyn Db) -> Definition<'db> {
         let body_scope = self.body_scope(db);
         let index = semantic_index(db, body_scope.program_file(db));
-        index.expect_single_definition(body_scope.node(db).expect_function())
+        let node = function_node_ref(index, body_scope.file_scope_id(db));
+        index.expect_single_definition(db, node)
     }
 
-    /// Returns the overload immediately before this one in the AST. Returns `None` if there is no
-    /// previous overload.
-    fn previous_overload(self, db: &'db dyn Db) -> Option<FunctionLiteral<'db>> {
+    /// Overload sets ending at different declarations share their earlier links.
+    #[salsa::tracked(
+        returns(copy),
+        cycle_initial=|_, _, _, _| None,
+        heap_size=ruff_memory_usage::heap_size,
+    )]
+    fn previous_overload_in_chain(self, db: &'db dyn Db) -> Option<OverloadLiteral<'db>> {
+        let scope = self.body_scope(db);
+        let file = scope.program_file(db);
+        let module = parsed_module(db, file.python_file(db)).load(db);
+        let index = semantic_index(db, file);
+        let node = function_node_ref(index, scope.file_scope_id(db)).node(&module);
+        self.previous_overload(db, index, node, index.expect_single_definition(db, node))
+    }
+
+    /// Find the previous overload using the declaration already available during inference.
+    /// Keeping the binding out of the literal's identity lets importers reuse the function
+    /// when an edit renumbers places in the enclosing scope.
+    fn previous_overload(
+        self,
+        db: &'db dyn Db,
+        index: &SemanticIndex<'db>,
+        node: &ast::StmtFunctionDef,
+        definition: Definition<'db>,
+    ) -> Option<OverloadLiteral<'db>> {
         // The semantic model records a use for each function on the name node. This is used
         // here to get the previous function definition with the same name.
-        let scope = self.definition(db).scope(db);
-        let module = parsed_module(db, self.python_file(db)).load(db);
-        let use_def =
-            semantic_index(db, scope.program_file(db)).use_def_map(scope.file_scope_id(db));
-        let use_id = self
-            .body_scope(db)
-            .node(db)
-            .expect_function()
-            .node(&module)
-            .name
-            .scoped_use_id(db, self.program_file(db));
+        let scope = definition.scope(db);
+        let local_scope = scope.file_scope_id(db);
+        // A loop can reach this same def from a previous iteration. An undecorated
+        // def cannot be its own overload, and there is no other local binding.
+        if node.decorator_list.is_empty()
+            && index.scope(local_scope).kind().is_function_like()
+            && index
+                .place_table(local_scope)
+                .symbol_by_name(node.name.as_str())
+                .is_some_and(|symbol| symbol.is_local() && !symbol.is_reassigned())
+        {
+            return None;
+        }
+        let use_def = index.use_def_map(db, local_scope);
+        let use_id = node.name.scoped_use_id(db, scope.program_file(db));
 
         let env = ProgramEnvironment::from_scope(scope);
         let Place::Defined(DefinedPlace {
@@ -506,7 +553,7 @@ impl<'db> OverloadLiteral<'db> {
             return None;
         }
 
-        Some(previous_literal)
+        Some(previous_overload)
     }
 
     /// Typed internally-visible signature for this function.
@@ -522,18 +569,24 @@ impl<'db> OverloadLiteral<'db> {
     /// over-invalidation.
     pub(crate) fn signature(self, db: &'db dyn Db) -> Signature<'db> {
         let scope = self.body_scope(db);
-        let program_file = self.program_file(db);
-        let python_file = program_file.python_file(db);
-        let mut signature = self.raw_signature(db, ReturnCallableTypeVarScope::Public);
-        let module = parsed_module(db, python_file).load(db);
-        let function_node = scope.node(db).expect_function().node(&module);
-        let index = semantic_index(db, program_file);
+        let mut signature = if self.is_overload(db) {
+            self.public_overload_signature(db).clone()
+        } else {
+            self.raw_signature(db, ReturnCallableTypeVarScope::Public)
+        };
+        let index = semantic_index(db, scope.program_file(db));
+        let module = parsed_module(db, index.python_file).load(db);
         let file_scope_id = scope.file_scope_id(db);
+        let function_node = function_node_ref(index, file_scope_id).node(&module);
         let is_generator = file_scope_id.is_generator_function(index);
 
         if function_node.is_async && !is_generator {
-            let env = ProgramEnvironment::from_file(program_file);
-            signature = signature.wrap_coroutine_return_type(db, &env);
+            let env = ProgramEnvironment::from_program(index.program);
+            signature.return_ty = KnownClass::CoroutineType.to_specialized_instance(
+                db,
+                &env,
+                &[Type::any(), Type::any(), signature.return_ty],
+            );
         }
 
         signature
@@ -550,6 +603,18 @@ impl<'db> OverloadLiteral<'db> {
             }
             _ => Either::Right(std::iter::once(self.signature(db))),
         }
+    }
+
+    /// An overload's signature is used both to validate its declaration and to
+    /// assemble the callable. The individual declaration can also occur in more
+    /// than one overload set.
+    #[salsa::tracked(
+        returns(ref),
+        cycle_initial=|_, _, _, _| Signature::bottom(),
+        heap_size=ruff_memory_usage::heap_size,
+    )]
+    pub(super) fn public_overload_signature(self, db: &'db dyn Db) -> Signature<'db> {
+        self.raw_signature(db, ReturnCallableTypeVarScope::Public)
     }
 
     /// Typed internally-visible "raw" signature for this function.
@@ -600,7 +665,7 @@ impl<'db> OverloadLiteral<'db> {
                 return false;
             }
 
-            let Some(class_definition) = index.class_definition_of_method(scope) else {
+            let Some(class_definition) = index.class_definition_of_method(db, scope) else {
                 return false;
             };
 
@@ -623,18 +688,19 @@ impl<'db> OverloadLiteral<'db> {
                 .is_some_and(|class| class.is_protocol(db))
         }
 
-        let env = &ProgramEnvironment::from_scope(self.body_scope(db));
         let scope = self.body_scope(db);
-        let program_file = self.program_file(db);
-        let python_file = program_file.python_file(db);
-        let module = parsed_module(db, python_file).load(db);
-        let function_stmt_node = scope.node(db).expect_function().node(&module);
-        let definition = self.definition(db);
-        let index = semantic_index(db, program_file);
-        let pep695_ctx = function_stmt_node.type_params.as_ref().map(|type_params| {
-            GenericContext::from_type_params(db, index, definition, type_params)
-        });
+        let index = semantic_index(db, scope.program_file(db));
+        let env = &ProgramEnvironment::from_program(index.program);
+        let module = parsed_module(db, index.python_file).load(db);
         let file_scope_id = scope.file_scope_id(db);
+        let function_stmt_node = function_node_ref(index, file_scope_id).node(&module);
+        let definition = index.expect_single_definition(db, function_stmt_node);
+        let pep695_ctx = function_stmt_node
+            .type_params
+            .as_ref()
+            .and_then(|type_params| {
+                GenericContext::from_type_params(db, index, definition, type_params)
+            });
 
         let has_implicitly_positional_first_parameter = has_implicitly_positional_only_first_param(
             db,
@@ -670,7 +736,7 @@ impl<'db> OverloadLiteral<'db> {
             let class_scope_id = definition.scope(db);
             let class_scope = index.scope(class_scope_id.file_scope_id(db));
             let class_node = class_scope.node().as_class()?;
-            let class_def = index.expect_single_definition(class_node);
+            let class_def = index.expect_single_definition(db, class_node);
             let class_literal = original_class_type(db, class_def)?;
             let class_is_generic = class_literal.generic_context(db).is_some();
             let class_is_fallback = class_literal
@@ -693,7 +759,22 @@ impl<'db> OverloadLiteral<'db> {
             //   - The class cannot be a "fallback class". A fallback class is used like a mixin,
             //     and so we need specialization inference to determine the "real" class that the
             //     fallback is augmenting. (See KnownClass::is_fallback_class for more details.)
-            if method_has_explicit_self || class_is_generic || class_is_fallback {
+            //
+            // We cannot skip creating `Self` if return type inference is active. Otherwise, a function
+            // like `def method(self): return self`, that has an inferred return type of `Self`, would
+            // not be generic.
+            let return_type_inference_is_active = function_stmt_node.returns.is_none()
+                && db
+                    .analysis_settings(self.file(db))
+                    .return_type_inference
+                    .is_active()
+                && !self.is_exempt_from_return_type_inference(db);
+
+            if method_has_explicit_self
+                || class_is_generic
+                || class_is_fallback
+                || return_type_inference_is_active
+            {
                 let scope_id = definition.scope(db);
                 let typevar_binding_context = Some(definition);
                 let index = semantic_index(db, scope_id.program_file(db));
@@ -782,14 +863,29 @@ impl<'db> OverloadLiteral<'db> {
 pub struct FunctionLiteral<'db> {
     pub(crate) last_definition: OverloadLiteral<'db>,
     overloaded: bool,
+    last_definition_is_classmethod: bool,
+    last_definition_is_staticmethod: bool,
 }
 
 impl<'db> FunctionLiteral<'db> {
-    pub(super) fn new(db: &'db dyn Db, last_definition: OverloadLiteral<'db>) -> Self {
+    pub(super) fn new(
+        db: &'db dyn Db,
+        last_definition: OverloadLiteral<'db>,
+        index: &SemanticIndex<'db>,
+        node: &ast::StmtFunctionDef,
+        definition: Definition<'db>,
+    ) -> Self {
+        let decorators = last_definition.decorators(db);
         Self {
             last_definition,
-            overloaded: last_definition.is_overload(db)
-                || last_definition.previous_overload(db).is_some(),
+            last_definition_is_classmethod: decorators.contains(FunctionDecorators::CLASSMETHOD)
+                || is_implicit_classmethod(&node.name),
+            last_definition_is_staticmethod: decorators.contains(FunctionDecorators::STATICMETHOD)
+                || is_implicit_staticmethod(&node.name),
+            overloaded: decorators.contains(FunctionDecorators::OVERLOAD)
+                || last_definition
+                    .previous_overload(db, index, node, definition)
+                    .is_some(),
         }
     }
 
@@ -839,6 +935,31 @@ impl<'db> FunctionLiteral<'db> {
             .any(|overload| overload.decorators(db).contains(decorator))
     }
 
+    /// Whether every definition is explicitly or implicitly a classmethod.
+    fn is_classmethod(self, db: &'db dyn Db) -> bool {
+        self.last_definition_is_classmethod
+            && (!self.overloaded
+                || self.all_definitions_match(db, |definition| definition.is_classmethod(db)))
+    }
+
+    /// Whether every definition is explicitly or implicitly a staticmethod.
+    fn is_staticmethod(self, db: &'db dyn Db) -> bool {
+        self.last_definition_is_staticmethod
+            && (!self.overloaded
+                || self.all_definitions_match(db, |definition| definition.is_staticmethod(db)))
+    }
+
+    /// Check all overloads and the implementation. During cycle recovery, overload
+    /// discovery can return no definitions, in which case neither decorator applies.
+    fn all_definitions_match(
+        self,
+        db: &'db dyn Db,
+        predicate: impl Fn(OverloadLiteral<'db>) -> bool,
+    ) -> bool {
+        let mut definitions = self.iter_overloads_and_implementation(db);
+        definitions.next().is_some_and(&predicate) && definitions.all(predicate)
+    }
+
     /// If the implementation of this function is deprecated, returns the `@warnings.deprecated`.
     ///
     /// Checking if an overload is deprecated requires deeper call analysis.
@@ -865,7 +986,7 @@ impl<'db> FunctionLiteral<'db> {
     ) -> (&'db [OverloadLiteral<'db>], Option<OverloadLiteral<'db>>) {
         #[salsa::tracked(
             returns(ref),
-            cycle_initial=|_, _, _| (Box::default(), None),
+            cycle_initial=|_, _, _, _| (Box::default(), None),
             heap_size=ruff_memory_usage::heap_size,
         )]
         fn overloads_and_implementation_inner<'db>(
@@ -875,10 +996,9 @@ impl<'db> FunctionLiteral<'db> {
             let mut current = self_overload;
             let mut overloads = vec![];
 
-            while let Some(previous) = current.previous_overload(db) {
-                let overload = previous.last_definition;
-                overloads.push(overload);
-                current = overload;
+            while let Some(previous) = current.previous_overload_in_chain(db) {
+                overloads.push(previous);
+                current = previous;
             }
 
             // Overloads are inserted in reverse order, from bottom to top.
@@ -1001,7 +1121,7 @@ impl<'db> FunctionLiteral<'db> {
         if self.has_known_decorator(db, FunctionDecorators::ABSTRACT_METHOD) {
             return Some(AbstractMethodKind::Explicit);
         }
-        if self.definition(db).file(db).is_stub(db) {
+        if self.last_definition.file(db).is_stub(db) {
             return None;
         }
         if !enclosing_class.is_protocol(db) {
@@ -1053,7 +1173,7 @@ impl<'db> FunctionLiteral<'db> {
     /// Methods defined in stub files are never considered to have trivial bodies,
     /// since stubs use `...` as a placeholder regardless of the runtime implementation.
     fn has_trivial_body(self, db: &'db dyn Db) -> bool {
-        !self.definition(db).file(db).is_stub(db)
+        !self.last_definition.file(db).is_stub(db)
             && matches!(
                 self.body_kind(db),
                 FunctionBodyKind::Stub | FunctionBodyKind::AlwaysRaisesNotImplementedError
@@ -1118,17 +1238,26 @@ pub struct UpdatedFunctionSignatures<'db> {
     ///
     /// See also: [`FunctionLiteral::last_definition_signature`].
     implementation_callables: Option<Box<[CallableType<'db>]>>,
+
+    /// Retains the owner's type arguments for return types inferred after member lookup.
+    /// Static methods have no receiver from which these arguments could be recovered.
+    class_specialization: Option<Specialization<'db>>,
 }
 
 impl<'db> UpdatedFunctionSignatures<'db> {
     fn new(
         signature: Option<CallableSignature<'db>>,
         implementation_callables: Option<Box<[CallableType<'db>]>>,
+        class_specialization: Option<Specialization<'db>>,
     ) -> Option<Box<Self>> {
-        (signature.is_some() || implementation_callables.is_some()).then(|| {
+        (signature.is_some()
+            || implementation_callables.is_some()
+            || class_specialization.is_some())
+        .then(|| {
             Box::new(Self {
                 signature,
                 implementation_callables,
+                class_specialization,
             })
         })
     }
@@ -1163,13 +1292,16 @@ pub(super) fn walk_function_type<'db, V: super::visitor::TypeVisitor<'db> + ?Siz
 ) {
     if let Some(callable_signature) = function.updated_signature(db) {
         for signature in &callable_signature.overloads {
-            walk_signature(db, signature, visitor);
+            visitor.visit_signature(db, signature);
         }
     }
     if let Some(callables) = function.updated_implementation_callables(db) {
         for callable in callables {
             visitor.visit_callable_type(db, *callable);
         }
+    }
+    if let Some(specialization) = function.class_specialization(db) {
+        walk_specialization_types(db, specialization, visitor);
     }
 }
 
@@ -1226,6 +1358,12 @@ impl<'db> FunctionType<'db> {
         Some(signature)
     }
 
+    fn class_specialization(self, db: &'db dyn Db) -> Option<Specialization<'db>> {
+        self.updated_signatures(db)
+            .as_deref()
+            .and_then(|updated| updated.class_specialization)
+    }
+
     fn updated_implementation_callables(self, db: &'db dyn Db) -> Option<&'db [CallableType<'db>]> {
         self.updated_signatures(db)
             .as_deref()
@@ -1257,6 +1395,7 @@ impl<'db> FunctionType<'db> {
             UpdatedFunctionSignatures::new(
                 self.updated_signature(db).cloned(),
                 Some(implementation_callables),
+                self.class_specialization(db),
             ),
             self.descriptor_kind(db),
         )
@@ -1267,29 +1406,41 @@ impl<'db> FunctionType<'db> {
         db: &'db dyn Db,
         inherited_generic_context: GenericContext<'db>,
     ) -> Self {
-        let updated_signature = self
-            .signature(db)
-            .with_inherited_generic_context(db, inherited_generic_context);
+        self.map_signatures(db, |signature| {
+            signature.with_inherited_generic_context(db, inherited_generic_context)
+        })
+    }
+
+    /// Transforms the public overloads and any separate implementation signatures.
+    pub(super) fn map_signatures(
+        self,
+        db: &'db dyn Db,
+        mut map: impl FnMut(&CallableSignature<'db>) -> CallableSignature<'db>,
+    ) -> Self {
+        let signature = self.signature(db);
+        let updated_signature = map(signature);
+        let mut changed = updated_signature != *signature;
         let literal = self.literal(db);
         let updated_implementation_callables = literal.has_separate_implementation(db).then(|| {
             self.implementation_callables(db)
                 .iter()
                 .map(|callable| {
-                    callable.with_signatures(
-                        db,
-                        callable
-                            .signatures(db)
-                            .with_inherited_generic_context(db, inherited_generic_context),
-                    )
+                    let mapped = callable.with_signatures(db, map(callable.signatures(db)));
+                    changed |= mapped != *callable;
+                    mapped
                 })
                 .collect()
         });
+        if !changed {
+            return self;
+        }
         Self::new_internal(
             db,
             literal,
             UpdatedFunctionSignatures::new(
                 Some(updated_signature),
                 updated_implementation_callables,
+                self.class_specialization(db),
             ),
             self.descriptor_kind(db),
         )
@@ -1342,16 +1493,71 @@ impl<'db> FunctionType<'db> {
             )
         };
 
-        if updated_signature.is_none() && updated_implementation_callables.is_none() {
+        let class_specialization = match self.class_specialization(db) {
+            Some(specialization) => {
+                Some(specialization.apply_type_mapping_impl(db, type_mapping, &[], visitor))
+            }
+            None => match type_mapping {
+                TypeMapping::ApplySpecialization(specialization)
+                | TypeMapping::ApplySpecializationWithMaterialization { specialization, .. }
+                    if specialization.specialize_self_domain()
+                        && db
+                            .analysis_settings(self.file(db))
+                            .return_type_inference
+                            .is_active()
+                        && !self.file(db).is_stub(db)
+                        && !self.has_explicit_return_annotation(db) =>
+                {
+                    // When we call an unannotated method on a type like `Box[int]`, where `Box[T]`
+                    // is a generic type, we might later need to specialize the inferred return type
+                    // of `method`, which might refer to the class-scoped type variable `T`. For
+                    // example:
+                    //
+                    //     class Box[T]:
+                    //         value: T
+                    //         def get(self): return self.value
+                    //
+                    // When calling `Box[int]().get()`, the inferred return type (naively inferred as `T`)
+                    // should be specialized to `int`. We therefore retain the specialization here, as it
+                    // cannot be recovered from the specialized signature in all cases (e.g. static methods).
+                    specialization.as_specialization(db)
+                }
+                _ => None,
+            },
+        };
+
+        if updated_signature.is_none()
+            && updated_implementation_callables.is_none()
+            && class_specialization.is_none()
+        {
             self
         } else {
             Self::new_internal(
                 db,
                 literal,
-                UpdatedFunctionSignatures::new(updated_signature, updated_implementation_callables),
+                UpdatedFunctionSignatures::new(
+                    updated_signature,
+                    updated_implementation_callables,
+                    class_specialization,
+                ),
                 self.descriptor_kind(db),
             )
         }
+    }
+
+    /// Default dataclass parameters when this function is used as a decorator or decorator factory.
+    pub(super) fn dataclass_params(self, db: &'db dyn Db) -> Option<DataclassParams<'db>> {
+        // Ideally, either the implementation, or exactly one of the overloads
+        // of the function can have the dataclass_transform decorator applied.
+        // However, we do not yet enforce this, and in the case of multiple
+        // applications of the decorator, we will only consider the last one.
+        let params = self
+            .iter_overloads_and_implementation(db)
+            .rev()
+            .find_map(|overload| overload.dataclass_transformer_params(db))?;
+        let mut flags = DataclassFlags::from(params.flags(db));
+        flags.set(DataclassFlags::ATTRS, attrs::is_known_decorator(db, self));
+        Some(DataclassParams::new(db, flags, params.field_specifiers(db)))
     }
 
     pub(crate) fn with_dataclass_transformer_params(
@@ -1368,7 +1574,12 @@ impl<'db> FunctionType<'db> {
                 .with_dataclass_transformer_params(db, params),
             ..literal
         };
-        Self::new_internal(db, literal, None, self.descriptor_kind(db))
+        Self::new_internal(
+            db,
+            literal,
+            UpdatedFunctionSignatures::new(None, None, self.class_specialization(db)),
+            self.descriptor_kind(db),
+        )
     }
 
     pub(crate) fn with_deprecated(
@@ -1439,22 +1650,15 @@ impl<'db> FunctionType<'db> {
         self.literal(db).has_known_decorator(db, decorator)
     }
 
-    /// Returns true if every definition of this method uses `@classmethod`, or is implicitly a
-    /// classmethod. An inconsistently applied decorator does not affect method binding.
+    /// Whether this function acts as a classmethod after any descriptor override.
     pub(crate) fn is_classmethod(self, db: &'db dyn Db) -> bool {
-        if let Some(kind) = self.descriptor_kind(db) {
-            return kind == CallableTypeKind::ClassMethodLike;
-        }
-        let mut overloads = self.iter_overloads_and_implementation(db);
-        // Overload discovery can return no definitions during cycle recovery.
-        overloads
-            .next()
-            .is_some_and(|overload| overload.is_classmethod(db))
-            && overloads.all(|overload| overload.is_classmethod(db))
+        self.descriptor_kind(db).map_or_else(
+            || self.literal(db).is_classmethod(db),
+            |kind| kind == CallableTypeKind::ClassMethodLike,
+        )
     }
 
-    /// Returns true if every definition of this method uses `@staticmethod`, or is implicitly a
-    /// static method. An inconsistently applied decorator does not affect method binding.
+    /// Whether this function acts as a staticmethod after any descriptor override.
     pub(crate) fn is_staticmethod(self, db: &'db dyn Db) -> bool {
         self.descriptor_kind(db).map_or_else(
             || self.has_staticmethod_declaration(db),
@@ -1465,12 +1669,7 @@ impl<'db> FunctionType<'db> {
     /// Whether this function was declared as a staticmethod, even if descriptor access has
     /// already exposed the ordinary function. Diagnostics can still use its declaration kind.
     pub(super) fn has_staticmethod_declaration(self, db: &'db dyn Db) -> bool {
-        let mut overloads = self.iter_overloads_and_implementation(db);
-        // Overload discovery can return no definitions during cycle recovery.
-        overloads
-            .next()
-            .is_some_and(|overload| overload.is_staticmethod(db))
-            && overloads.all(|overload| overload.is_staticmethod(db))
+        self.literal(db).is_staticmethod(db)
     }
 
     /// Returns true if this function has an implicit `self` or `cls` receiver parameter.
@@ -1488,7 +1687,7 @@ impl<'db> FunctionType<'db> {
         self.literal(db).implementation_deprecated(db)
     }
 
-    /// Returns the [`Definition`] of the implementation or first overload of this function.
+    /// Returns the [`Definition`] of the implementation or last overload of this function.
     ///
     /// ## Warning
     ///
@@ -1619,11 +1818,215 @@ impl<'db> FunctionType<'db> {
             .unwrap_or_else(|| self.literal_signature(db))
     }
 
+    /// The signature of this function, with the return type possibly inferred from the body.
+    ///
+    /// TODO: We should rename this function to `signature` and use it almost everywhere where
+    /// `signature` (above) is currently used. The function above should instead be renamed to
+    /// `signature_without_inferred_return_type` or `external_signature`, and only be used in
+    /// places where this is explicitly needed. This will make signatures more consistent with
+    /// the type inferred for calls to these functions (see also corresponding TODOs in
+    /// `return_type_inference.md`).
+    pub(super) fn signature_with_inferred_return_type(
+        self,
+        db: &'db dyn Db,
+    ) -> Cow<'db, CallableSignature<'db>> {
+        let signature = self.signature(db);
+        // Never infer return types for functions with multiple overloads.
+        let [overload] = signature.overloads.as_slice() else {
+            return Cow::Borrowed(signature);
+        };
+
+        // Decorators and signature transformations can supply a return type without an annotation.
+        if !overload.return_ty.is_unknown()
+            || !db.analysis_settings(self.file(db)).return_type_inference.is_active()
+            || self.has_explicit_return_annotation(db)
+            // We never infer return types in stubs
+            || self.file(db).is_stub(db)
+            // An (invalid) function with a single `@overload` could still fall through the filter above.
+            // We should not replace the `@overload`'s return type with the inferred type from the implementation.
+            || !self.overloads_and_implementation(db).0.is_empty()
+        {
+            return Cow::Borrowed(signature);
+        }
+        let mut overload = overload.clone();
+        // The body refers to the declaration's method typevars. Rename them to this
+        // signature's binders before substituting class arguments, which may themselves
+        // refer to the original occurrences.
+        let method_renaming = overload.generic_context.and_then(|context| {
+            let definition = self.definition(db);
+            let fresh = context.variables(db).filter(|var| {
+                var.is_fresh(db) && var.binding_context(db).definition() == Some(definition)
+            });
+            let env = ProgramEnvironment::from_definition(definition);
+            let declared = GenericContext::try_from_typevar_instances(
+                db,
+                &env,
+                fresh
+                    .clone()
+                    .map(|var| var.typevar(db).with_binding_context(db, definition)),
+            )?;
+            Some(declared.specialize(db, fresh.map(Type::TypeVar).collect::<Vec<_>>()))
+        });
+        overload.return_ty = self
+            .inferred_return_type(db)
+            .apply_optional_specialization(db, method_renaming)
+            .apply_optional_specialization(db, self.class_specialization(db));
+        Cow::Owned(CallableSignature::single(overload))
+    }
+
+    #[salsa::tracked(
+        returns(copy),
+        cycle_initial=|_, id, _, _| Type::divergent(id),
+        cycle_fn=|db, cycle, previous: &Type<'db>, result: Type<'db>, function: FunctionType<'db>| {
+            let env = ProgramEnvironment::from_scope(function.literal(db).last_definition.body_scope(db));
+            result.cycle_normalized(db, &env, *previous, cycle)
+        },
+        heap_size=ruff_memory_usage::heap_size,
+    )]
+    fn inferred_return_type(self, db: &'db dyn Db) -> Type<'db> {
+        let scope = self.literal(db).last_definition.body_scope(db);
+        let env = ProgramEnvironment::from_scope(scope);
+        let index = semantic_index(db, scope.program_file(db));
+        let module = parsed_module(db, self.python_file(db)).load(db);
+        let function = scope.node(db).expect_function();
+
+        // Do not perform return type inference for functions in `if TYPE_CHECKING` blocks.
+        if index.is_in_type_checking_block(scope.file_scope_id(db), function.node(&module).range())
+        {
+            return Type::unknown();
+        }
+
+        // TODO: Infer return types for async functions and generator functions
+        if function.node(&module).is_async || scope.file_scope_id(db).is_generator_function(index) {
+            return Type::unknown();
+        }
+
+        // Abstract methods often have a no-op body, and even if they contain an implementation,
+        // we treat their return type as unknown, based on the assumption that these default
+        // implementations are often not a reliable indicator of the actual contract that subclass
+        // methods are expected to fulfill.
+        if self.has_known_decorator(db, FunctionDecorators::ABSTRACT_METHOD) {
+            return Type::unknown();
+        }
+
+        let Some(class_definition) = index.class_definition_of_method(db, scope.file_scope_id(db))
+        else {
+            // For free functions, we simply use the type inferred from the function body.
+            return infer_complete_scope_types(db, scope)
+                .return_type()
+                .apply_type_mapping(
+                    db,
+                    &env,
+                    &TypeMapping::GeneralizeLocalTypes(scope),
+                    TypeContext::default(),
+                );
+        };
+        if self
+            .literal(db)
+            .last_definition
+            .is_exempt_from_return_type_inference(db)
+        {
+            return Type::unknown();
+        }
+        let class = original_class_type(db, class_definition);
+
+        // Protocol methods follow the same logic as abstract methods (see reasoning above).
+        if class.is_some_and(|class| class.is_protocol(db)) {
+            return Type::unknown();
+        }
+
+        // We currently skip return type inference for the `__call__` method of metaclasses.
+        if self.name(db) == "__call__"
+            && class.is_some_and(|class| {
+                class.iter_mro(db).any(|base| {
+                    base.into_class()
+                        .is_some_and(|base| base.class_literal(db).is_known(db, KnownClass::Type))
+                })
+            })
+        {
+            return Type::unknown();
+        }
+
+        let mut return_type = infer_complete_scope_types(db, scope).return_type();
+        if let Some(inherited) = self.inherited_return_annotation(db) {
+            return_type = inherited;
+        } else if !self.has_known_decorator(db, FunctionDecorators::FINAL)
+            && !class.is_some_and(|class| class.is_final(db))
+        {
+            // For non-final methods on non-final classes, we include `Unknown` in the return type
+            // to allow subclasses to widen the return type if necessary.
+            return_type = UnionType::from_two_elements(db, &env, return_type, Type::unknown());
+        }
+
+        return_type.apply_type_mapping(
+            db,
+            &env,
+            &TypeMapping::GeneralizeLocalTypes(scope),
+            TypeContext::default(),
+        )
+    }
+
+    #[salsa::tracked(
+        returns(copy),
+        cycle_initial=|_, _, _, _| None,
+        heap_size=ruff_memory_usage::heap_size,
+    )]
+    fn inherited_return_annotation(self, db: &'db dyn Db) -> Option<Type<'db>> {
+        let scope = self.literal(db).last_definition.body_scope(db);
+        let env = ProgramEnvironment::from_scope(scope);
+        let index = semantic_index(db, scope.program_file(db));
+        let class = original_class_type(
+            db,
+            index.class_definition_of_method(db, scope.file_scope_id(db))?,
+        )?;
+
+        for base_class in class.iter_mro(db).skip(1) {
+            let member = class.class_member_from_mro(
+                db,
+                &env,
+                self.name(db),
+                MemberLookupPolicy::default(),
+                std::iter::once(base_class),
+            );
+            let Some(member) = member.place.ignore_possibly_undefined() else {
+                continue;
+            };
+            let base = member.as_function_literal()?;
+            if !base.has_explicit_return_annotation(db) {
+                continue;
+            }
+            let [signature] = base.signature(db).overloads.as_slice() else {
+                return None;
+            };
+
+            return Some(
+                // TODO: specialization here is important for a case like
+                //
+                // class Base:
+                //     def method[T](self, x: T) -> list[T]: ...
+                // class Derived(Base):
+                //     def method(self, x): ...
+                //
+                // The inherited return type `list[T]` cannot be used as the return type of
+                // `Derived.method`, which is not generic itself. We currently use the default
+                // specialization of the base class's return type, but we should investigate
+                // this more carefully. Maybe we should instead return `None` for such cases.
+                signature.return_ty.apply_optional_specialization(
+                    db,
+                    signature
+                        .generic_context
+                        .map(|context| context.default_specialization(db, None)),
+                ),
+            );
+        }
+        None
+    }
+
     /// This query isolates the function's AST dependency, so callers only invalidate when the
     /// computed signature changes. Updated signatures are already stored on the interned function.
     #[salsa::tracked(
         returns(ref),
-        cycle_initial=|db, id, function: FunctionType<'db>| {
+        cycle_initial=|db, id, _, function: FunctionType<'db>| {
             let env = ProgramEnvironment::from_scope(
                 function.literal(db).last_definition.body_scope(db),
             );
@@ -1654,7 +2057,7 @@ impl<'db> FunctionType<'db> {
     /// the caller's environment. Recursive `TypeOf` annotations remain named references.
     #[salsa::tracked(
         returns(copy),
-        cycle_initial=|_, _, _, _| VarianceTerm::BIVARIANT,
+        cycle_initial=|_, _, _, _, _| VarianceTerm::BIVARIANT,
         heap_size=ruff_memory_usage::heap_size,
     )]
     pub(in crate::types) fn variance_equation(
@@ -1677,7 +2080,7 @@ impl<'db> FunctionType<'db> {
     /// would depend on the function's AST and rerun for every change in that file.
     #[salsa::tracked(
         returns(ref),
-        cycle_initial=|_, _, _|Signature::bottom(),
+        cycle_initial=|_, _, _, _|Signature::bottom(),
         heap_size=ruff_memory_usage::heap_size,
     )]
     pub(crate) fn last_definition_signature(self, db: &'db dyn Db) -> Signature<'db> {
@@ -1698,7 +2101,7 @@ impl<'db> FunctionType<'db> {
     /// return-position `Callable` stay bound to the function or move to the returned callable.
     #[salsa::tracked(
         returns(ref),
-        cycle_initial=|_, _, _, _|Signature::bottom(),
+        cycle_initial=|_, _, _, _, _|Signature::bottom(),
         heap_size=ruff_memory_usage::heap_size,
     )]
     pub(super) fn last_definition_raw_signature(
@@ -1712,9 +2115,13 @@ impl<'db> FunctionType<'db> {
 
     /// Return the kind for this function when it is converted into a [`CallableType`].
     pub(crate) fn callable_type_kind(self, db: &'db dyn Db) -> CallableTypeKind {
-        if self.is_classmethod(db) {
+        if let Some(kind) = self.descriptor_kind(db) {
+            return kind;
+        }
+        let literal = self.literal(db);
+        if literal.is_classmethod(db) {
             CallableTypeKind::ClassMethodLike
-        } else if self.is_staticmethod(db) {
+        } else if literal.is_staticmethod(db) {
             CallableTypeKind::StaticMethodLike
         } else {
             CallableTypeKind::FunctionLike
@@ -1722,12 +2129,10 @@ impl<'db> FunctionType<'db> {
     }
 
     pub(super) fn runtime_class(self, db: &'db dyn Db) -> KnownClass {
-        if self.is_classmethod(db) {
-            KnownClass::Classmethod
-        } else if self.is_staticmethod(db) {
-            KnownClass::Staticmethod
-        } else {
-            KnownClass::FunctionType
+        match self.callable_type_kind(db) {
+            CallableTypeKind::ClassMethodLike => KnownClass::Classmethod,
+            CallableTypeKind::StaticMethodLike => KnownClass::Staticmethod,
+            _ => KnownClass::FunctionType,
         }
     }
 
@@ -1770,7 +2175,14 @@ impl<'db> FunctionType<'db> {
             nested,
             || None,
             || {
-                let literal = self.literal(db);
+                let mut literal = self.literal(db);
+                // A field specifier may refer back to this function or its result.
+                if let Some(params) = literal.last_definition.dataclass_transformer_params(db) {
+                    let params = params.recursive_type_normalized_impl(db, env, div, nested)?;
+                    literal.last_definition = literal
+                        .last_definition
+                        .with_dataclass_transformer_params(db, params);
+                }
                 let updated_signature = match self.updated_signature(db) {
                     Some(signature) => {
                         Some(signature.recursive_type_normalized_impl(db, env, div, nested)?)
@@ -1795,6 +2207,13 @@ impl<'db> FunctionType<'db> {
                     UpdatedFunctionSignatures::new(
                         updated_signature,
                         updated_implementation_callables,
+                        match self.class_specialization(db) {
+                            Some(specialization) => Some(
+                                specialization
+                                    .recursive_type_normalized_impl(db, env, div, nested)?,
+                            ),
+                            None => None,
+                        },
                     ),
                     self.descriptor_kind(db),
                 ))
@@ -1824,412 +2243,6 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             return self.never();
         }
         self.check_callable_signature_pair(db, source.signature(db), target.signature(db))
-    }
-}
-
-/// Check the second argument to `isinstance()` or `issubclass()` for types that cannot be used
-/// at runtime (protocol classes, typed dicts, `typing.Any` in `isinstance`, and invalid
-/// `UnionType` elements). Handles class literals, tuples (including nested tuples), and
-/// recursively validates each element.
-///
-/// `classinfo_expr` is the AST expression corresponding to `classinfo`, if available. It is
-/// used for precise annotation spans (e.g., highlighting just the `UnionType` inside a tuple
-/// rather than the whole tuple). It may be `None` when the tuple is not a literal in the AST
-/// (e.g., when it's stored in a variable).
-fn check_classinfo_in_isinstance<'db>(
-    db: &'db dyn Db,
-    context: &InferContext<'db, '_>,
-    call_expression: &ast::ExprCall,
-    function: KnownFunction,
-    classinfo: Type<'db>,
-    classinfo_expr: Option<&ast::Expr>,
-) {
-    match classinfo {
-        Type::ClassLiteral(class) => {
-            if class.is_typed_dict(db) {
-                report_runtime_check_against_typed_dict(context, call_expression, class, function);
-            } else if let Some(protocol_class) = class.into_protocol_class(db) {
-                if !protocol_class.is_runtime_checkable(db) {
-                    report_runtime_check_against_non_runtime_checkable_protocol(
-                        context,
-                        call_expression,
-                        protocol_class,
-                        function,
-                    );
-                } else if function == KnownFunction::IsSubclass {
-                    let non_method_members = protocol_class.interface(db).non_method_members(db);
-                    if !non_method_members.is_empty() {
-                        report_issubclass_check_against_protocol_with_non_method_members(
-                            context,
-                            call_expression,
-                            protocol_class,
-                            &non_method_members,
-                        );
-                    }
-                }
-            }
-        }
-        Type::SpecialForm(SpecialFormType::Any) if function == KnownFunction::IsInstance => {
-            let Some(builder) = context.report_lint(&INVALID_ARGUMENT_TYPE, call_expression) else {
-                return;
-            };
-            let mut diagnostic = builder.into_diagnostic(format_args!(
-                "`typing.Any` cannot be used with `isinstance()`"
-            ));
-            diagnostic
-                .set_primary_annotation_message("This call will raise `TypeError` at runtime");
-        }
-        Type::KnownInstance(KnownInstanceType::UnionType(_)) => {
-            report_invalid_union_type_elements(
-                db,
-                context,
-                call_expression,
-                function,
-                classinfo,
-                classinfo_expr,
-            );
-        }
-        Type::NominalInstance(nominal)
-            if let Some(tuple_spec) = nominal.tuple_spec(db, context.program_environment()) =>
-        {
-            let element_exprs = match classinfo_expr {
-                Some(ast::Expr::Tuple(tuple_expr)) => Some(&tuple_expr.elts),
-                _ => None,
-            };
-            for (index, element) in tuple_spec.iter_element_types(db).enumerate() {
-                let element_expr = element_exprs.and_then(|elts| elts.get(index));
-                check_classinfo_in_isinstance(
-                    db,
-                    context,
-                    call_expression,
-                    function,
-                    element,
-                    element_expr,
-                );
-            }
-        }
-
-        _ => {}
-    }
-}
-
-/// Report an error if a `types.UnionType` instance passed to `isinstance()`/`issubclass()`
-/// contains elements that are not class objects.
-fn report_invalid_union_type_elements<'db>(
-    db: &'db dyn Db,
-    context: &InferContext<'db, '_>,
-    call_expression: &ast::ExprCall,
-    function: KnownFunction,
-    union_type: Type<'db>,
-    union_type_expr: Option<&ast::Expr>,
-) {
-    fn find_invalid_elements<'db>(
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        function: KnownFunction,
-        ty: Type<'db>,
-        invalid_elements: &mut Vec<Type<'db>>,
-    ) {
-        match ty {
-            Type::ClassLiteral(_) => {}
-            Type::NominalInstance(instance)
-                if instance.has_known_class(db, KnownClass::NoneType) => {}
-            Type::SpecialForm(special_form) if special_form.is_valid_isinstance_target() => {}
-            // `Any` can be used in `issubclass()` calls but not `isinstance()` calls
-            Type::SpecialForm(SpecialFormType::Any) if function == KnownFunction::IsSubclass => {}
-            Type::KnownInstance(KnownInstanceType::UnionType(instance)) => {
-                match instance.value_expression_types(db, env) {
-                    Ok(value_expression_types) => {
-                        for element in value_expression_types {
-                            find_invalid_elements(db, env, function, element, invalid_elements);
-                        }
-                    }
-                    Err(_) => {
-                        invalid_elements.push(ty);
-                    }
-                }
-            }
-            _ => invalid_elements.push(ty),
-        }
-    }
-
-    let mut invalid_elements = vec![];
-    let env = context.program_environment();
-    find_invalid_elements(db, env, function, union_type, &mut invalid_elements);
-
-    let Some((first_invalid_element, other_invalid_elements)) = invalid_elements.split_first()
-    else {
-        return;
-    };
-
-    let Some(builder) = context.report_lint(&INVALID_ARGUMENT_TYPE, call_expression) else {
-        return;
-    };
-
-    let function_name: &str = function.into();
-
-    let mut diagnostic =
-        builder.into_diagnostic(format_args!("Invalid second argument to `{function_name}`"));
-    diagnostic.info(format_args!(
-        "A `UnionType` instance can only be used as the second argument to \
-        `{function_name}` if all elements are class objects"
-    ));
-    if let Some(union_type_expr) = union_type_expr {
-        diagnostic.annotate(
-            Annotation::secondary(context.span(union_type_expr))
-                .message("This `UnionType` instance contains non-class elements"),
-        );
-    }
-
-    // When we have a secondary annotation pointing at the UnionType expression,
-    // "the union" is unambiguous. Otherwise, spell out the union type in the message.
-    let env = context.program_environment();
-    let union_suffix = match (&union_type_expr, union_type) {
-        (None, Type::KnownInstance(KnownInstanceType::UnionType(instance))) => {
-            match instance.union_type(db) {
-                Ok(ty) => format!(" `{}`", ty.display(db, env)),
-                Err(_) => String::new(),
-            }
-        }
-        _ => String::new(),
-    };
-
-    match other_invalid_elements {
-        [] => diagnostic.info(format_args!(
-            "Element `{}` in the union{union_suffix} is not a class object",
-            first_invalid_element.display(db, env)
-        )),
-        [single] => diagnostic.info(format_args!(
-            "Elements `{}` and `{}` in the union{union_suffix} are not class objects",
-            first_invalid_element.display(db, env),
-            single.display(db, env),
-        )),
-        _ => diagnostic.info(format_args!(
-            "Element `{}` in the union{union_suffix}, and {} more elements, are not class objects",
-            first_invalid_element.display(db, env),
-            other_invalid_elements.len(),
-        )),
-    }
-}
-
-/// Evaluate an `isinstance` call. Return `Truthiness::AlwaysTrue` if we can definitely infer that
-/// this will return `True` at runtime, `Truthiness::AlwaysFalse` if we can definitely infer
-/// that this will return `False` at runtime, or `Truthiness::Ambiguous` if we should infer `bool`
-/// instead.
-fn is_instance_truthiness<'db>(
-    db: &'db dyn Db,
-    env: &ProgramEnvironment<'db>,
-    ty: Type<'db>,
-    class: ClassLiteral<'db>,
-) -> Truthiness {
-    let is_instance = |ty: &Type<'_>| {
-        ty.as_nominal_instance().is_some_and(|instance| {
-            instance
-                .class(db, env)
-                .is_subtype_of_class_literal(db, class)
-        })
-    };
-
-    let always_true_if = |test: bool| {
-        if test {
-            Truthiness::AlwaysTrue
-        } else {
-            Truthiness::Ambiguous
-        }
-    };
-
-    match ty {
-        Type::Recursive(recursive) => {
-            recursive.map_or(db, env, Truthiness::Ambiguous, |unfolded| {
-                is_instance_truthiness(db, env, unfolded, class)
-            })
-        }
-        Type::RecursiveVar(_) => {
-            unreachable!("semantic operation on an unbound recursive variable")
-        }
-        Type::Union(..) => {
-            // We do not handle unions specifically here, because something like `A | SubclassOfA` would
-            // have been simplified to `A` anyway
-            Truthiness::Ambiguous
-        }
-
-        // Create a new intersection that maps type variables to their upper bounds,
-        // and evaluate the truthiness of the `isinstance()` check with that type.
-        // Along the way, short-circuit to `AlwaysTrue` if we find any positive element
-        // that is always true.
-        Type::Intersection(intersection) => {
-            let mut effective = IntersectionBuilder::new(db, env);
-            let mut found_tvars_or_newtypes = false;
-
-            for &positive in intersection.positive(db) {
-                if is_instance_truthiness(db, env, positive, class).is_always_true() {
-                    return Truthiness::AlwaysTrue;
-                } else if let Type::TypeVar(tvar) = positive {
-                    match tvar.require_bound_or_constraints(db, env) {
-                        TypeVarBoundOrConstraints::UpperBound(bound) => {
-                            effective.add_positive_in_place(bound);
-                        }
-                        TypeVarBoundOrConstraints::Constraints(constraints) => {
-                            effective.add_positive_in_place(constraints.as_type(db, env));
-                        }
-                    }
-                    found_tvars_or_newtypes = true;
-                } else if let Type::NewTypeInstance(newtype) = positive {
-                    found_tvars_or_newtypes = true;
-                    effective.add_positive_in_place(newtype.concrete_base_type(db));
-                } else {
-                    effective.add_positive_in_place(positive);
-                }
-            }
-
-            if !found_tvars_or_newtypes {
-                return Truthiness::Ambiguous;
-            }
-
-            for &negative in intersection.negative(db) {
-                if is_instance_truthiness(db, env, negative, class).is_always_true() {
-                    return Truthiness::AlwaysFalse;
-                }
-                effective.add_negative_in_place(negative);
-            }
-
-            let effective = effective.build();
-
-            if effective == ty {
-                Truthiness::Ambiguous
-            } else {
-                is_instance_truthiness(db, env, effective, class)
-            }
-        }
-
-        Type::EnumComplement(complement) => {
-            is_instance_truthiness(db, env, complement.to_intersection(db, env), class)
-        }
-
-        Type::NominalInstance(..) => always_true_if(is_instance(&ty)),
-
-        Type::NewTypeInstance(newtype) => {
-            always_true_if(is_instance(&newtype.concrete_base_type(db)))
-        }
-
-        Type::LiteralValue(..) | Type::ModuleLiteral(..) | Type::FunctionLiteral(..) => {
-            always_true_if(
-                ty.literal_fallback_instance(db, env)
-                    .as_ref()
-                    .is_some_and(is_instance),
-            )
-        }
-
-        Type::ClassLiteral(..) => {
-            always_true_if(is_instance(&KnownClass::Type.to_instance(db, env)))
-        }
-
-        Type::TypeAlias(alias) => is_instance_truthiness(db, env, alias.value_type(db), class),
-
-        Type::TypeVar(bound_typevar) => match bound_typevar.require_bound_or_constraints(db, env) {
-            TypeVarBoundOrConstraints::UpperBound(bound) => {
-                is_instance_truthiness(db, env, bound, class)
-            }
-            TypeVarBoundOrConstraints::Constraints(constraints) => always_true_if(
-                constraints
-                    .elements(db)
-                    .iter()
-                    .all(|c| is_instance_truthiness(db, env, *c, class).is_always_true()),
-            ),
-        },
-
-        Type::BoundMethod(..)
-        | Type::KnownBoundMethod(..)
-        | Type::WrapperDescriptor(..)
-        | Type::DataclassDecorator(..)
-        | Type::DataclassTransformer(..)
-        | Type::GenericAlias(..)
-        | Type::SubclassOf(..)
-        | Type::ProtocolInstance(..)
-        | Type::SpecialForm(..)
-        | Type::KnownInstance(..)
-        | Type::PropertyInstance(..)
-        | Type::SlotDescriptor(..)
-        | Type::AlwaysTruthy
-        | Type::AlwaysFalsy
-        | Type::BoundSuper(..)
-        | Type::TypeIs(..)
-        | Type::TypeGuard(..)
-        | Type::TypeForm(..)
-        | Type::Callable(..)
-        | Type::Dynamic(..)
-        | Type::Divergent(_)
-        | Type::Never
-        | Type::TypedDict(_) => {
-            // We could probably try to infer more precise types in some of these cases, but it's unclear
-            // if it's worth the effort.
-            Truthiness::Ambiguous
-        }
-    }
-}
-
-/// Return whether a fixed `isinstance` tuple covers every possible type of an input.
-///
-/// Each class in the tuple uses the same truthiness inference as a single-class `isinstance` check.
-///
-/// ```python
-/// def f(x: A | B) -> bool:
-///     if isinstance(x, (A, B)):
-///         return True
-/// ```
-fn is_instance_tuple_exhaustive<'db>(
-    db: &'db dyn Db,
-    env: &ProgramEnvironment<'db>,
-    ty: Type<'db>,
-    classinfo: Type<'db>,
-) -> bool {
-    let Some(tuple) = classinfo.tuple_instance_spec(db, env) else {
-        return false;
-    };
-    if tuple.is_variadic() {
-        return false;
-    }
-
-    is_instance_tuple_covers(db, env, &tuple, ty, &ActiveRecursionDetector::default())
-}
-
-fn is_instance_tuple_covers<'db>(
-    db: &'db dyn Db,
-    env: &ProgramEnvironment<'db>,
-    tuple: &TupleSpec<'db>,
-    ty: Type<'db>,
-    recursion_guard: &ActiveRecursionDetector<Type<'db>>,
-) -> bool {
-    match ty {
-        Type::TypeAlias(_) | Type::Recursive(_) => recursion_guard.visit(
-            &ty,
-            || true,
-            || is_instance_tuple_covers(db, env, tuple, ty.resolve_type_alias(db), recursion_guard),
-        ),
-        Type::Union(union) => union
-            .elements(db)
-            .iter()
-            .all(|element| is_instance_tuple_covers(db, env, tuple, *element, recursion_guard)),
-        Type::Intersection(intersection) => intersection
-            .positive(db)
-            .iter()
-            .any(|element| is_instance_tuple_covers(db, env, tuple, *element, recursion_guard)),
-        Type::TypeVar(typevar) => match typevar.require_bound_or_constraints(db, env) {
-            TypeVarBoundOrConstraints::UpperBound(bound) => {
-                is_instance_tuple_covers(db, env, tuple, bound, recursion_guard)
-            }
-            TypeVarBoundOrConstraints::Constraints(constraints) => {
-                constraints.elements(db).iter().all(|constraint| {
-                    is_instance_tuple_covers(db, env, tuple, *constraint, recursion_guard)
-                })
-            }
-        },
-        ty => tuple.fixed_elements().any(|element| {
-            let Type::ClassLiteral(class) = element else {
-                return false;
-            };
-            is_instance_truthiness(db, env, ty, *class).is_always_true()
-        }),
     }
 }
 
@@ -2273,7 +2286,15 @@ pub(super) fn function_body_kind<'db>(
             range: _,
         } = raise
     {
-        if infer_type(exc).is_subtype_of(
+        let exception = infer_type(exc);
+
+        // `Never` is a subtype of every exception. An operand of this type
+        // cannot produce an exception for `raise` to raise.
+        if exception.is_equivalent_to(db, env, Type::Never) {
+            return FunctionBodyKind::Regular;
+        }
+
+        if exception.is_subtype_of(
             db,
             env,
             UnionType::from_two_elements(
@@ -2379,6 +2400,21 @@ pub enum KnownFunction {
     /// `dataclasses.field`
     Field,
 
+    /// `attr.attrs`, also exported as `attr.s`, `attr.attributes`, and `attr.dataclass`.
+    #[strum(serialize = "attrs")]
+    AttrAttrs,
+    /// `attr.attrib`, also exported as `attr.ib` and `attr.attr`.
+    #[strum(serialize = "attrib")]
+    AttrAttrib,
+    /// `attrs.field`
+    AttrsField,
+    /// `attrs.define`, also exported as `attrs.mutable`.
+    #[strum(serialize = "define")]
+    AttrsDefine,
+    /// `attrs.frozen`
+    #[strum(serialize = "frozen")]
+    AttrsFrozen,
+
     /// `pydantic.fields.Field`
     #[strum(serialize = "Field")]
     PydanticField,
@@ -2386,9 +2422,12 @@ pub enum KnownFunction {
     #[strum(serialize = "field_validator")]
     PydanticFieldValidator,
 
-    /// `_pytest.fixtures.fixture`
+    /// `_pytest.fixtures.fixture` and `pytest_asyncio.plugin.fixture`
     #[strum(serialize = "fixture")]
     PytestFixture,
+    /// `_pytest.outcomes.importorskip`, re-exported as `pytest.importorskip`.
+    #[strum(serialize = "importorskip")]
+    PytestImportOrSkip,
     /// `_pytest.fixtures.yield_fixture`
     #[strum(serialize = "yield_fixture")]
     PytestYieldFixture,
@@ -2405,6 +2444,8 @@ pub enum KnownFunction {
     IsEquivalentTo,
     /// `ty_extensions._internal.is_subtype_of`
     IsSubtypeOf,
+    /// `ty_extensions._internal.is_constraint_set_subtype_of`
+    IsConstraintSetSubtypeOf,
     /// `ty_extensions._internal.is_assignable_to`
     IsAssignableTo,
     /// `ty_extensions._internal.is_constraint_set_assignable_to`
@@ -2433,22 +2474,10 @@ pub enum KnownFunction {
     RevealMro,
     /// `struct.unpack`
     Unpack,
+    /// `struct.unpack_from`
+    UnpackFrom,
     /// `types.new_class`
     NewClass,
-}
-
-fn call_argument_node<'a>(
-    call_expression: &'a ast::ExprCall,
-    name: &str,
-    position: usize,
-) -> Option<ast::AnyNodeRef<'a>> {
-    call_expression
-        .arguments
-        .find_argument(name, position)
-        .map(|argument| match argument {
-            ast::ArgOrKeyword::Arg(expr) => ast::AnyNodeRef::from(expr),
-            ast::ArgOrKeyword::Keyword(keyword) => ast::AnyNodeRef::from(keyword),
-        })
 }
 
 impl KnownFunction {
@@ -2473,12 +2502,18 @@ impl KnownFunction {
             return Some(Self::DataclassTransform);
         }
 
-        let candidate = Self::from_str(name).ok()?;
-        candidate
-            .check_module(
-                file_to_module(db, definition.program_file(db).resolver_file(db))?.known(db)?,
-            )
-            .then_some(candidate)
+        let candidates: &[Self] = match name {
+            "field" => &[Self::Field, Self::AttrsField],
+            _ => &[Self::from_str(name).ok()?],
+        };
+
+        let file = definition.program_file(db).resolver_file(db);
+        let module = file_to_module(db, file)?.known(db)?;
+
+        candidates
+            .iter()
+            .copied()
+            .find(|candidate| candidate.check_module(module))
     }
 
     /// Return `true` if `self` is defined in `module`
@@ -2511,18 +2546,29 @@ impl KnownFunction {
             Self::Dataclass | Self::Field => {
                 matches!(module, KnownModule::Dataclasses)
             }
+            Self::AttrAttrs | Self::AttrAttrib => matches!(module, KnownModule::Attr),
+            // Older attrs stubs define the modern API in `attr`.
+            Self::AttrsDefine | Self::AttrsFrozen | Self::AttrsField => {
+                matches!(module, KnownModule::Attr | KnownModule::Attrs)
+            }
             Self::PydanticField => matches!(module, KnownModule::PydanticFields),
             Self::PydanticFieldValidator => {
                 matches!(module, KnownModule::PydanticFunctionalValidators)
             }
-            Self::PytestFixture | Self::PytestYieldFixture => {
-                matches!(module, KnownModule::PytestFixtures)
+            Self::PytestFixture => {
+                matches!(
+                    module,
+                    KnownModule::PytestFixtures | KnownModule::PytestAsyncioPlugin
+                )
             }
+            Self::PytestImportOrSkip => matches!(module, KnownModule::PytestOutcomes),
+            Self::PytestYieldFixture => matches!(module, KnownModule::PytestFixtures),
             Self::TotalOrdering => module.is_functools(),
             Self::GetattrStatic => module.is_inspect(),
             Self::StaticAssert => module.is_ty_extensions(),
             Self::IsAssignableTo
             | Self::IsConstraintSetAssignableTo
+            | Self::IsConstraintSetSubtypeOf
             | Self::IsDisjointFrom
             | Self::IsEquivalentTo
             | Self::IsSingleton
@@ -2537,7 +2583,7 @@ impl KnownFunction {
             | Self::RevealMro
             | Self::AllMembers => module.is_ty_extensions_internal(),
             Self::ImportModule => module.is_importlib(),
-            Self::Unpack => {
+            Self::Unpack | Self::UnpackFrom => {
                 matches!(module, KnownModule::Struct)
             }
             Self::NewClass => {
@@ -2549,587 +2595,11 @@ impl KnownFunction {
         }
     }
 
-    /// Evaluate a call to this known function, and emit any diagnostics that are necessary
-    /// as a result of the call.
-    pub(super) fn check_call<'db>(
-        self,
-        context: &InferContext<'db, '_>,
-        overload: &mut Binding<'db>,
-        call_arguments: &CallArguments<'_, 'db>,
-        call_expression: &ast::ExprCall,
-        caller_semantic_index: &SemanticIndex<'db>,
-    ) {
-        let db = context.db();
-        let parameter_types = overload.parameter_types();
-
-        match self {
-            KnownFunction::RevealType => {
-                let env = context.program_environment();
-                let revealed_type = overload
-                    .arguments_for_parameter(call_arguments, 0)
-                    .fold(UnionBuilder::new(db, env), |builder, (_, ty)| {
-                        builder.add(ty)
-                    })
-                    .build();
-                report_revealed_type(
-                    context,
-                    revealed_type,
-                    call_argument_node(call_expression, "obj", 0)
-                        .unwrap_or_else(|| ast::AnyNodeRef::from(call_expression)),
-                );
-            }
-
-            KnownFunction::HasMember => {
-                let [Some(ty), Some(Type::LiteralValue(literal))] = parameter_types else {
-                    return;
-                };
-                let Some(member) = literal.as_string() else {
-                    return;
-                };
-                let env = context.program_environment();
-                let ty_members = all_members(db, env, *ty);
-                overload.set_return_type(Type::bool_literal(
-                    ty_members.iter().any(|m| m.name == member.value(db)),
-                ));
-            }
-
-            KnownFunction::AssertType => {
-                let [Some(actual_ty), Some(asserted_ty)] = parameter_types else {
-                    return;
-                };
-                let env = context.program_environment();
-                let asserted_ty = asserted_ty.project_type_form(db, env);
-                if actual_ty.is_equivalent_to(db, env, asserted_ty) {
-                    return;
-                }
-                let diagnostic = if actual_ty.is_spellable(db)
-                    || !actual_ty.is_subtype_of(db, env, asserted_ty)
-                {
-                    &TYPE_ASSERTION_FAILURE
-                } else {
-                    &ASSERT_TYPE_UNSPELLABLE_SUBTYPE
-                };
-                if let Some(builder) = context.report_lint(diagnostic, call_expression) {
-                    let settings = DisplaySettings::from_possibly_ambiguous_types(
-                        db,
-                        env,
-                        [*actual_ty, asserted_ty],
-                    );
-                    let mut diagnostic = builder.into_diagnostic(format_args!(
-                        "Argument does not have asserted type `{}`",
-                        asserted_ty.display_with(db, env, settings.clone()),
-                    ));
-
-                    diagnostic.annotate(
-                        Annotation::secondary(
-                            context.span(
-                                call_argument_node(call_expression, "val", 0)
-                                    .unwrap_or_else(|| ast::AnyNodeRef::from(call_expression)),
-                            ),
-                        )
-                        .message(format_args!(
-                            "Inferred type is `{}`",
-                            actual_ty.display_with(db, env, settings.clone())
-                        )),
-                    );
-
-                    if actual_ty.is_subtype_of(db, env, asserted_ty) {
-                        diagnostic.info(format_args!(
-                            "`{inferred_type}` is a subtype of `{asserted_type}`, but they are not equivalent",
-                            asserted_type = asserted_ty.display_with(db, env, settings.clone()),
-                            inferred_type = actual_ty.display_with(db, env, settings.clone()),
-                        ));
-                    } else {
-                        diagnostic.info(format_args!(
-                            "`{asserted_type}` and `{inferred_type}` are not equivalent types",
-                            asserted_type = asserted_ty.display_with(db, env, settings.clone()),
-                            inferred_type = actual_ty.display_with(db, env, settings.clone()),
-                        ));
-                    }
-
-                    diagnostic.set_concise_message(format_args!(
-                        "Type `{}` does not match asserted type `{}`",
-                        actual_ty.display_with(db, env, settings.clone()),
-                        asserted_ty.display_with(db, env, settings),
-                    ));
-                }
-            }
-
-            KnownFunction::AssertNever => {
-                let [Some(actual_ty)] = parameter_types else {
-                    return;
-                };
-                let env = context.program_environment();
-                if actual_ty.is_equivalent_to(db, env, Type::Never) {
-                    return;
-                }
-                if let Some(builder) = context.report_lint(&TYPE_ASSERTION_FAILURE, call_expression)
-                {
-                    let mut diagnostic =
-                        builder.into_diagnostic("Argument does not have asserted type `Never`");
-                    diagnostic.annotate(
-                        Annotation::secondary(
-                            context.span(
-                                call_argument_node(call_expression, "arg", 0)
-                                    .unwrap_or_else(|| ast::AnyNodeRef::from(call_expression)),
-                            ),
-                        )
-                        .message(format_args!(
-                            "Inferred type of argument is `{}`",
-                            actual_ty.display(db, env)
-                        )),
-                    );
-                    diagnostic.info(format_args!(
-                        "`Never` and `{inferred_type}` are not equivalent types",
-                        inferred_type = actual_ty.display(db, env),
-                    ));
-
-                    diagnostic.set_concise_message(format_args!(
-                        "Type `{}` is not equivalent to `Never`",
-                        actual_ty.display(db, env),
-                    ));
-                }
-            }
-
-            KnownFunction::StaticAssert => {
-                let [Some(parameter_ty), message] = parameter_types else {
-                    return;
-                };
-                let env = context.program_environment();
-                let truthiness = match parameter_ty.try_bool(db, env) {
-                    Ok(truthiness) => truthiness,
-                    Err(err) => {
-                        err.report_diagnostic(
-                            context,
-                            call_argument_node(call_expression, "condition", 0)
-                                .unwrap_or_else(|| ast::AnyNodeRef::from(call_expression)),
-                        );
-
-                        return;
-                    }
-                };
-
-                if let Some(builder) = context.report_lint(&STATIC_ASSERT_ERROR, call_expression) {
-                    if truthiness.is_always_true() {
-                        return;
-                    }
-                    let mut diagnostic = if let Some(message) = message
-                        .and_then(Type::as_string_literal)
-                        .map(|s| s.value(db))
-                    {
-                        builder.into_diagnostic(format_args!("Static assertion error: {message}"))
-                    } else if *parameter_ty == Type::bool_literal(false) {
-                        builder.into_diagnostic(
-                            "Static assertion error: argument evaluates to `False`",
-                        )
-                    } else if truthiness.is_always_false() {
-                        builder.into_diagnostic(format_args!(
-                            "Static assertion error: argument of type `{parameter_ty}` \
-                            is always falsy",
-                            parameter_ty = parameter_ty.display(db, env)
-                        ))
-                    } else {
-                        builder.into_diagnostic(format_args!(
-                            "Static assertion error: argument of type `{parameter_ty}` \
-                            has an ambiguous static truthiness",
-                            parameter_ty = parameter_ty.display(db, env)
-                        ))
-                    };
-                    if let Some(condition) = call_argument_node(call_expression, "condition", 0) {
-                        diagnostic.annotate(
-                            Annotation::secondary(context.span(condition)).message(format_args!(
-                                "Inferred type of argument is `{}`",
-                                parameter_ty.display(db, env)
-                            )),
-                        );
-                    }
-                }
-            }
-
-            KnownFunction::Cast => {
-                let [Some(casted_type), Some(source_type)] = parameter_types else {
-                    return;
-                };
-                let env = context.program_environment();
-                let casted_type = casted_type.project_type_form(db, env);
-                if source_type.is_equivalent_to(db, env, casted_type)
-                    && non_any_dynamic_content(db, env, *source_type).is_absent()
-                    && non_any_dynamic_content(db, env, casted_type).is_absent()
-                {
-                    if let Some(builder) = context.report_lint(&REDUNDANT_CAST, call_expression) {
-                        let source_display = source_type.display(db, env).to_string();
-                        let casted_display = casted_type.display(db, env).to_string();
-                        let mut diagnostic = builder.into_diagnostic(format_args!(
-                            "Value is already of type `{casted_display}`",
-                        ));
-                        if source_display != casted_display {
-                            diagnostic.info(format_args!(
-                                "`{casted_display}` is equivalent to `{source_display}`",
-                            ));
-                        }
-                        if let Some(value) = call_expression.arguments.find_argument_value("val", 1)
-                        {
-                            let source = source_text(db, context.file());
-                            let covering = covering_node(
-                                context.module().syntax().into(),
-                                call_expression.range(),
-                            );
-                            let replacement = unwrapped_call_argument(
-                                call_expression,
-                                value,
-                                covering.parent(),
-                                context.module().tokens(),
-                                &source,
-                            );
-                            diagnostic.help("Remove the redundant `cast`");
-                            diagnostic.set_fix(Fix::safe_edit(Edit::range_replacement(
-                                replacement,
-                                call_expression.range(),
-                            )));
-                        }
-                    }
-                } else if context.is_lint_enabled(&DISJOINT_CAST)
-                    && !context.file().is_stub(db)
-                    && !caller_semantic_index.is_in_type_checking_block(
-                        context.scope().file_scope_id(db),
-                        call_expression.range(),
-                    )
-                    && source_type.is_disjoint_from(db, env, casted_type)
-                    && !casted_type.is_equivalent_to(db, env, Type::Never)
-                    && !source_type.is_equivalent_to(db, env, Type::Never)
-                    && let Some(builder) = context.report_lint(&DISJOINT_CAST, call_expression)
-                {
-                    let types = [*source_type, casted_type];
-                    let settings = DisplaySettings::from_possibly_ambiguous_types(db, env, types);
-                    let source_display = source_type.display_with(db, env, settings.clone());
-                    let casted_display = casted_type.display_with(db, env, settings.clone());
-                    let mut diagnostic = builder.into_diagnostic("Cast to a disjoint type");
-                    diagnostic.set_concise_message(format_args!(
-                        "Cast from `{source_display}` to disjoint type `{casted_display}`",
-                    ));
-                    if let Some(arg) = call_expression.arguments.find_argument_value("typ", 0) {
-                        diagnostic.annotate(
-                            context
-                                .secondary(arg)
-                                .message("Disjoint from the inferred type"),
-                        );
-                    }
-                    if let Some(arg) = call_expression.arguments.find_argument_value("val", 1) {
-                        diagnostic.annotate(
-                            context
-                                .secondary(arg)
-                                .message(format_args!("Inferred as `{source_display}`")),
-                        );
-                    }
-
-                    // deduplicate definitions before attaching a subdiagnostic to each definition,
-                    // or we'd have multiple subdiagnostics pointing to a single definition
-                    // if the two types are specializations of the same generic class.
-                    let definitions: FxIndexMap<Definition<'db>, String> = types
-                        .into_iter()
-                        .filter_map(|ty| ty.definition(db, env))
-                        .filter_map(|definition| definition.definition())
-                        .filter_map(|definition| Some((definition, definition.name(db)?)))
-                        .collect();
-
-                    for (definition, name) in definitions {
-                        let file = definition.python_file(db);
-                        let module = parsed_module(db, file).load(db);
-                        let mut range = definition.focus_range(db, &module);
-                        if let DefinitionKind::Class(class) = definition.kind(db) {
-                            let definition_types = infer_definition_types(db, definition);
-                            if let Some(decorator) =
-                                class.node(&module).decorator_list.iter().find(|decorator| {
-                                    definition_types
-                                        .expression_type(&decorator.expression)
-                                        .as_function_literal()
-                                        .is_some_and(|func| func.is_known(db, KnownFunction::Final))
-                                })
-                            {
-                                range = range.cover_range(decorator.range());
-                            }
-                        }
-                        diagnostic.annotate(
-                            Annotation::secondary(Span::from(range))
-                                .message(format_args!("`{name}` defined here")),
-                        );
-                    }
-
-                    if casted_type.is_protocol_instance() {
-                        if source_type.is_protocol_instance() {
-                            diagnostic.info(format_args!(
-                                "protocol `{casted_display}` is disjoint \
-                                from protocol `{source_display}`"
-                            ));
-                        } else {
-                            diagnostic.info(format_args!(
-                                "protocol `{casted_display}` is disjoint \
-                                from `{source_display}`"
-                            ));
-                        }
-                    } else if source_type.is_protocol_instance() {
-                        diagnostic.info(format_args!(
-                            "`{casted_display}` is disjoint \
-                            from protocol `{source_display}`"
-                        ));
-                    } else {
-                        diagnostic.info(format_args!(
-                            "`{casted_display}` is disjoint from `{source_display}`"
-                        ));
-                    }
-
-                    source_type
-                        .disjointness_error_context(db, env, casted_type)
-                        .attach_to(db, env, &mut diagnostic);
-                }
-            }
-
-            KnownFunction::GetProtocolMembers => {
-                let [Some(Type::ClassLiteral(class))] = parameter_types else {
-                    return;
-                };
-                if class.is_protocol(context.db()) {
-                    return;
-                }
-                report_bad_argument_to_get_protocol_members(context, call_expression, *class);
-            }
-
-            KnownFunction::RevealProtocolInterface => {
-                let [Some(param_type)] = parameter_types else {
-                    return;
-                };
-                let env = context.program_environment();
-                let Some(protocol_class) = param_type
-                    .to_class_type(db)
-                    .and_then(|class| class.into_protocol_class(db))
-                else {
-                    report_bad_argument_to_protocol_interface(
-                        context,
-                        call_expression,
-                        *param_type,
-                    );
-                    return;
-                };
-                if let Some(builder) =
-                    context.report_diagnostic(DiagnosticId::RevealedType, Severity::Info)
-                {
-                    let mut diag = builder.into_diagnostic("Revealed protocol interface");
-                    let span = context.span(
-                        call_argument_node(call_expression, "protocol", 0)
-                            .unwrap_or_else(|| ast::AnyNodeRef::from(call_expression)),
-                    );
-                    diag.annotate(Annotation::primary(span).message(format_args!(
-                        "`{}`",
-                        protocol_class.interface(db).display(db, env)
-                    )));
-                }
-            }
-
-            KnownFunction::RevealMro => {
-                let [Some(param_type)] = parameter_types else {
-                    return;
-                };
-                let mut good_argument = true;
-                let classes = match param_type {
-                    Type::ClassLiteral(class) => vec![ClassType::NonGeneric(*class)],
-                    Type::GenericAlias(generic_alias) => vec![ClassType::Generic(*generic_alias)],
-                    Type::Union(union) => {
-                        let elements = union.elements(db);
-                        let mut classes = Vec::with_capacity(elements.len());
-                        for element in elements {
-                            match element {
-                                Type::ClassLiteral(class) => {
-                                    classes.push(ClassType::NonGeneric(*class));
-                                }
-                                Type::GenericAlias(generic_alias) => {
-                                    classes.push(ClassType::Generic(*generic_alias));
-                                }
-                                _ => {
-                                    good_argument = false;
-                                    break;
-                                }
-                            }
-                        }
-                        classes
-                    }
-                    _ => {
-                        good_argument = false;
-                        vec![]
-                    }
-                };
-                if !good_argument {
-                    let Some(builder) =
-                        context.report_lint(&INVALID_ARGUMENT_TYPE, call_expression)
-                    else {
-                        return;
-                    };
-                    let mut diagnostic =
-                        builder.into_diagnostic("Invalid argument to `reveal_mro`");
-                    diagnostic.set_primary_annotation_message(format_args!(
-                        "Can only pass a class object, generic alias or a union thereof"
-                    ));
-                    return;
-                }
-                if let Some(builder) =
-                    context.report_diagnostic(DiagnosticId::RevealedType, Severity::Info)
-                {
-                    let env = context.program_environment();
-                    let mut diag = builder.into_diagnostic("Revealed MRO");
-                    let span = context.span(
-                        call_argument_node(call_expression, "cls", 0)
-                            .unwrap_or_else(|| ast::AnyNodeRef::from(call_expression)),
-                    );
-                    let mut message = String::new();
-                    let display_settings = DisplaySettings::from_possibly_ambiguous_types(
-                        db,
-                        env,
-                        classes
-                            .iter()
-                            .flat_map(|class| class.iter_mro(db))
-                            .filter_map(ClassBase::into_class),
-                    );
-                    for (i, class) in classes.iter().enumerate() {
-                        message.push('(');
-                        for class in class.iter_mro(db) {
-                            message.push_str(
-                                &class
-                                    .display_with(db, env, display_settings.clone())
-                                    .to_string(),
-                            );
-                            // Omit the comma for the last element (which is always `object`)
-                            if class
-                                .into_class()
-                                .is_none_or(|base| !base.is_object(context.db()))
-                            {
-                                message.push_str(", ");
-                            }
-                        }
-                        // If the last element was also the first element
-                        // (i.e., it's a length-1 tuple -- which can only happen if we're revealing
-                        // the MRO for `object` itself), add a trailing comma so that it's still a
-                        // valid tuple display.
-                        if class.is_object(db) {
-                            message.push(',');
-                        }
-                        message.push(')');
-                        if i < classes.len() - 1 {
-                            message.push_str(" | ");
-                        }
-                    }
-                    diag.annotate(Annotation::primary(span).message(message));
-                }
-            }
-
-            KnownFunction::IsInstance | KnownFunction::IsSubclass => {
-                let [Some(first_arg), Some(second_argument)] = parameter_types else {
-                    return;
-                };
-
-                check_classinfo_in_isinstance(
-                    db,
-                    context,
-                    call_expression,
-                    self,
-                    *second_argument,
-                    call_expression.arguments.args.get(1),
-                );
-
-                if self == KnownFunction::IsInstance {
-                    let env = context.program_environment();
-                    let truthiness = match second_argument {
-                        Type::ClassLiteral(class) => {
-                            is_instance_truthiness(db, env, *first_arg, *class)
-                        }
-                        Type::SpecialForm(
-                            SpecialFormType::TypingCallable
-                            | SpecialFormType::CollectionsAbcCallable,
-                        ) => {
-                            let callable_top = Type::Callable(CallableType::top(db));
-                            if first_arg.is_subtype_of(db, env, callable_top) {
-                                Truthiness::AlwaysTrue
-                            } else {
-                                Truthiness::Ambiguous
-                            }
-                        }
-                        _ if is_instance_tuple_exhaustive(
-                            db,
-                            env,
-                            *first_arg,
-                            *second_argument,
-                        ) =>
-                        {
-                            Truthiness::AlwaysTrue
-                        }
-                        _ => Truthiness::Ambiguous,
-                    };
-                    overload.set_return_type(Type::from_truthiness(db, env, truthiness));
-                }
-            }
-
-            known @ (KnownFunction::DunderImport | KnownFunction::ImportModule) => {
-                let [Some(first), rest @ ..] = parameter_types else {
-                    return;
-                };
-                let Some(full_module_name) = first.as_string_literal() else {
-                    return;
-                };
-
-                if rest.iter().any(Option::is_some) {
-                    return;
-                }
-
-                let module_name = full_module_name.value(db);
-
-                if known == KnownFunction::DunderImport && module_name.contains('.') {
-                    // `__import__("collections.abc")` returns the `collections` module.
-                    // `importlib.import_module("collections.abc")` returns the `collections.abc` module.
-                    // ty doesn't have a way to represent the return type of the former yet.
-                    // https://github.com/astral-sh/ruff/pull/19008#discussion_r2173481311
-                    return;
-                }
-
-                let Some(module_name) = ModuleName::new(module_name) else {
-                    return;
-                };
-                let importing_file = ImportingFile::File(
-                    context.file(),
-                    context.program_environment().resolver_environment(db),
-                );
-                let Some(module) = resolve_module(db, importing_file, &module_name) else {
-                    return;
-                };
-
-                overload.set_return_type(Type::module_literal(db, context.program_file(), module));
-            }
-
-            KnownFunction::TotalOrdering => {
-                // When `total_ordering(cls)` is called as a function (not as a decorator),
-                // check that the class defines at least one ordering method.
-                let [Some(class_type)] = parameter_types else {
-                    return;
-                };
-
-                let class = match class_type {
-                    Type::ClassLiteral(class) => ClassType::NonGeneric(*class),
-                    Type::GenericAlias(generic) => ClassType::Generic(*generic),
-                    _ => return,
-                };
-
-                if !class.has_ordering_method_in_mro(db) {
-                    report_invalid_total_ordering_call(
-                        context,
-                        class.class_literal(db),
-                        call_expression,
-                    );
-                }
-            }
-
-            _ => {}
-        }
-    }
-
     pub(crate) fn name(self) -> &'static str {
-        self.into()
+        match self {
+            Self::Field | Self::AttrsField => "field",
+            _ => self.into(),
+        }
     }
 }
 
@@ -3179,11 +2649,16 @@ pub(crate) mod tests {
 
                 KnownFunction::Dataclass | KnownFunction::Field => KnownModule::Dataclasses,
 
+                KnownFunction::AttrAttrs | KnownFunction::AttrAttrib => KnownModule::Attr,
+                KnownFunction::AttrsDefine
+                | KnownFunction::AttrsFrozen
+                | KnownFunction::AttrsField => KnownModule::Attrs,
                 KnownFunction::PydanticField => KnownModule::PydanticFields,
                 KnownFunction::PydanticFieldValidator => KnownModule::PydanticFunctionalValidators,
                 KnownFunction::PytestFixture | KnownFunction::PytestYieldFixture => {
                     KnownModule::PytestFixtures
                 }
+                KnownFunction::PytestImportOrSkip => KnownModule::PytestOutcomes,
 
                 KnownFunction::GetattrStatic => KnownModule::Inspect,
 
@@ -3207,6 +2682,7 @@ pub(crate) mod tests {
 
                 KnownFunction::IsSingleton
                 | KnownFunction::IsSubtypeOf
+                | KnownFunction::IsConstraintSetSubtypeOf
                 | KnownFunction::GenericContext
                 | KnownFunction::IntoCallable
                 | KnownFunction::IntoRegularCallable
@@ -3224,7 +2700,7 @@ pub(crate) mod tests {
                 KnownFunction::ImportModule => KnownModule::ImportLib,
                 KnownFunction::NamedTuple => KnownModule::Collections,
                 KnownFunction::TotalOrdering => KnownModule::Functools,
-                KnownFunction::Unpack => KnownModule::Struct,
+                KnownFunction::Unpack | KnownFunction::UnpackFrom => KnownModule::Struct,
                 KnownFunction::NewClass => KnownModule::Types,
             };
 

@@ -1,6 +1,7 @@
 use std::fmt::Formatter;
 use std::panic::RefUnwindSafe;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{cmp, fmt};
 
 pub use self::changes::ChangeResult;
@@ -13,12 +14,14 @@ use get_size2::StandardTracker;
 use ruff_db::Db as SourceDb;
 use ruff_db::diagnostic::Diagnostic;
 use ruff_db::files::{File, Files};
-use ruff_db::system::{DbWithWritableSystem, System, WritableSystem};
+use ruff_db::system::{DbWithWritableSystem, System, SystemPath, WritableSystem};
 use ruff_db::vendored::VendoredFileSystem;
 use salsa::{Database, Event, Setter};
 use ty_module_resolver::system_module_search_paths;
 use ty_python_core::ProgramFile;
-use ty_python_core::program::{FallibleStrategy, MisconfigurationStrategy, UseDefaultStrategy};
+use ty_python_core::program::{
+    FallibleStrategy, MisconfigurationStrategy, Program, UseDefaultStrategy,
+};
 use ty_python_semantic::dependency::DependencyMetadata;
 use ty_python_semantic::lint::{LintRegistry, RuleSelection};
 use ty_python_semantic::{AnalysisSettings, Db as SemanticDb, PythonVersionWithSource};
@@ -49,14 +52,32 @@ fn program_file(db: &dyn Db, file: File) -> ProgramFile<'_> {
         return project_program.program_file(db, file);
     };
 
-    if project.is_file_included(db, path).is_included()
-        || system_module_search_paths(db, project_program.resolver_environment(db))
-            .any(|search_path| path.starts_with(search_path))
+    // Even if this file is excluded, `program_for_dependency` prefers the project's
+    // search paths over any script's. Skip the glob checks for files under a source root.
+    if project_program
+        .search_paths(db)
+        .first_party_roots()
+        .any(|root| path.starts_with(root))
+        || project.is_file_included(db, path).is_included()
     {
         return project_program.program_file(db, file);
     }
 
-    let program = project
+    program_for_dependency(db, path)
+        .unwrap_or(project_program)
+        .program_file(db, file)
+}
+
+fn program_for_dependency<'db>(db: &'db dyn Db, path: &SystemPath) -> Option<Program<'db>> {
+    let project = db.project();
+    let project_program = project.program(db);
+    if system_module_search_paths(db, project_program.resolver_environment(db))
+        .any(|search_path| path.starts_with(search_path))
+    {
+        return Some(project_program);
+    }
+
+    project
         .script_files(db)
         .iter()
         .filter_map(|script| Script::for_file(db, script))
@@ -65,9 +86,6 @@ fn program_file(db: &dyn Db, file: File) -> ProgramFile<'_> {
             system_module_search_paths(db, program.resolver_environment(db))
                 .any(|search_path| path.starts_with(search_path))
         })
-        .unwrap_or(project_program);
-
-    program.program_file(db, file)
 }
 
 /// Tracked so that a change to the open-file set only invalidates queries
@@ -90,6 +108,8 @@ pub struct ProjectDatabase {
     // Structural reloads must update the existing `Project` in place via salsa
     // setters instead of swapping in a freshly constructed handle.
     project: Option<Project>,
+    /// Shared across snapshots and full walks because the database can reuse cached checks.
+    has_completed_full_check: Arc<AtomicBool>,
     files: Files,
     uv_environments: UvEnvironments,
 
@@ -141,6 +161,12 @@ impl ProjectDatabase {
         project.freeze_open_files(self);
     }
 
+    /// Skips dropping cached Salsa data when the CLI is about to exit. The remaining fields
+    /// drop normally so the uv worker pool receives its shutdown signal.
+    pub fn forget_storage_on_exit(self) {
+        std::mem::forget(self.storage);
+    }
+
     fn new<S, Strategy: MisconfigurationStrategy>(
         project_metadata: ProjectMetadata,
         system: S,
@@ -149,9 +175,9 @@ impl ProjectDatabase {
     where
         S: System + 'static + Send + Sync + RefUnwindSafe,
     {
-        let uv_environments = UvEnvironments::new(project_metadata.use_uv());
         let mut db = Self {
             project: None,
+            has_completed_full_check: Arc::new(AtomicBool::new(false)),
             storage: salsa::Storage::new(if tracing::enabled!(tracing::Level::TRACE) {
                 Some(Box::new({
                     move |event: Event| {
@@ -166,7 +192,7 @@ impl ProjectDatabase {
                 None
             }),
             files: Files::default(),
-            uv_environments,
+            uv_environments: UvEnvironments::default(),
             system: Arc::new(system),
         };
 
@@ -210,8 +236,8 @@ impl ProjectDatabase {
 
     /// Checks the files in the project and its dependencies as per the project's check mode.
     ///
-    /// Uses current settings and environments without starting or waiting for uv. Callers that
-    /// require synchronized environments must request synchronization and apply its results first.
+    /// Uses current settings and environments without starting or waiting for uv. Returns no
+    /// diagnostics for a script while its initial environment synchronization is pending.
     ///
     /// Use [`set_check_mode`] to update the check mode.
     ///
@@ -233,12 +259,29 @@ impl ProjectDatabase {
         self.project().check(self, reporter);
     }
 
+    pub(super) fn has_completed_full_check(&self) -> bool {
+        self.has_completed_full_check.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn mark_full_check_completed(&self) {
+        self.has_completed_full_check.store(true, Ordering::Relaxed);
+    }
+
     /// Checks `file` using its current settings and available environment.
+    /// Reports no diagnostics for a script while its first uv sync is pending.
     ///
     /// Uses the same environment synchronization behavior as [`check`](Self::check).
     #[tracing::instrument(level = "debug", skip(self))]
     pub fn check_file(&self, file: File) -> Vec<Diagnostic> {
         crate::check_file(self, file)
+    }
+
+    /// Returns a program whose configured search paths contain `path`.
+    ///
+    /// Prefers the project environment, then existing script environments. This does not require
+    /// the file to exist or to have been imported, and does not synchronize environments.
+    pub fn program_for_dependency(&self, path: &SystemPath) -> Option<Program<'_>> {
+        program_for_dependency(self, path)
     }
 
     /// Set the check mode for the project.
@@ -260,9 +303,12 @@ impl ProjectDatabase {
         )
     }
 
-    /// Returns a [`SalsaMemoryDump`] that can be use to dump Salsa memory usage information
+    /// Returns a [`SalsaMemoryDump`] that can be used to dump Salsa memory usage information
     /// to the CLI after a typechecker run.
-    pub fn salsa_memory_dump(&self) -> SalsaMemoryDump {
+    ///
+    /// Triggers cancellation and waits for all other database handles to be dropped.
+    /// This can deadlock if the current thread owns another handle.
+    pub fn salsa_memory_dump(&mut self) -> SalsaMemoryDump {
         let memory_usage = ruff_memory_usage::attach_tracker(StandardTracker::new(), || {
             <dyn salsa::Database>::memory_usage(self)
         });
@@ -585,6 +631,10 @@ impl SemanticDb for ProjectDatabase {
         program_file(self, file)
     }
 
+    fn project_root(&self, _file: File) -> &SystemPath {
+        self.project().root(self)
+    }
+
     fn python_version_with_source(&self, file: File) -> &PythonVersionWithSource {
         match Script::for_file(self, file) {
             None => &self.project().program_settings(self).python_version,
@@ -634,11 +684,6 @@ impl SemanticDb for ProjectDatabase {
 #[salsa::db]
 impl ty_python_core::Db for ProjectDatabase {
     fn should_check_file(&self, file: File) -> bool {
-        // Avoid creating a dependency on the `should_check_file` query for vendored files.
-        if file.path(self).is_vendored_path() {
-            return false;
-        }
-
         self.project
             .is_some_and(|_| crate::should_check_file(self, file))
     }
@@ -713,13 +758,12 @@ pub(crate) mod testing {
     use ruff_db::Db as SourceDb;
     use ruff_db::diagnostic::Diagnostic;
     use ruff_db::files::{File, FileRootKind, Files};
-    use ruff_db::system::{DbWithTestSystem, System, TestSystem};
+    use ruff_db::system::{DbWithTestSystem, System, SystemPath, TestSystem};
     use ruff_db::vendored::VendoredFileSystem;
     #[cfg(feature = "testing")]
     use ruff_python_ast::PythonVersion;
     use ty_module_resolver::SearchPathSettings;
     use ty_python_core::ProgramFile;
-    use ty_python_core::platform::PythonPlatform;
     use ty_python_core::program::{FallibleStrategy, ProgramSettings};
     #[cfg(feature = "testing")]
     use ty_python_semantic::ProgramEnvironment;
@@ -750,7 +794,6 @@ pub(crate) mod testing {
     impl TestDb {
         pub fn new(project: ProjectMetadata) -> Self {
             let events = Events::default();
-            let uv_environments = UvEnvironments::new(project.use_uv());
             let mut db = Self {
                 storage: salsa::Storage::new(Some(Box::new({
                     let events = events.clone();
@@ -762,7 +805,7 @@ pub(crate) mod testing {
                 system: TestSystem::default(),
                 vendored: ty_vendored::file_system().clone(),
                 files: Files::default(),
-                uv_environments,
+                uv_environments: UvEnvironments::default(),
                 events,
                 project: None,
             };
@@ -782,11 +825,8 @@ pub(crate) mod testing {
 
             db.files().try_add_root(&db, &root, FileRootKind::Project);
 
-            let program_settings = ProgramSettings {
-                python_version: PythonVersionWithSource::default(),
-                python_platform: PythonPlatform::default(),
-                search_paths,
-            };
+            let mut program_settings = ProgramSettings::empty(db.vendored());
+            program_settings.search_paths = search_paths;
             let project = Project::from_metadata(
                 &db,
                 project,
@@ -800,16 +840,13 @@ pub(crate) mod testing {
 
         #[cfg(feature = "testing")]
         pub fn set_python_version(&mut self, python_version: PythonVersion) {
-            let program = self.project().program(self);
-            let settings = ProgramSettings {
-                python_version: PythonVersionWithSource {
-                    source: ty_python_semantic::PythonVersionSource::Default,
-                    version: python_version,
-                },
-                python_platform: program.python_platform(self).clone(),
-                search_paths: program.search_paths(self).clone(),
+            let project = self.project();
+            let mut settings = project.program_settings(self).clone();
+            settings.python_version = PythonVersionWithSource {
+                source: ty_python_semantic::PythonVersionSource::Default,
+                version: python_version,
             };
-            self.project().update_program(self, settings);
+            project.update_program(self, settings);
         }
     }
 
@@ -866,6 +903,10 @@ pub(crate) mod testing {
     impl ty_python_semantic::Db for TestDb {
         fn program_file(&self, file: File) -> ProgramFile<'_> {
             super::program_file(self, file)
+        }
+
+        fn project_root(&self, _file: File) -> &SystemPath {
+            self.project().root(self)
         }
 
         fn python_version_with_source(&self, file: File) -> &PythonVersionWithSource {
@@ -943,12 +984,13 @@ mod tests {
     use ruff_db::system::{DbWithWritableSystem as _, SystemPathBuf, TestSystem};
     use ruff_db::testing::assert_function_query_was_not_run_by_name;
     use ruff_python_trivia::textwrap::dedent;
+    use salsa::plumbing::current_revision;
     use ty_module_resolver::list_modules;
     use ty_python_semantic::Db as _;
 
     use crate::db::testing::TestDb;
-    use crate::watch::ChangeEvent;
-    use crate::{Db, ProjectDatabase, ProjectMetadata, UseUv};
+    use crate::watch::{ChangeEvent, CreatedKind};
+    use crate::{Db, ProjectDatabase, ProjectMetadata};
 
     #[test]
     fn checks_use_available_script_environment_without_running_uv() -> anyhow::Result<()> {
@@ -960,13 +1002,17 @@ mod tests {
                 r"
                 # /// script
                 # dependencies = []
+                #
+                # [tool.ty]
+                # project-manager.script = 'uv'
                 # ///
+
                 import nonexistent_script_dependency
                 ",
             )
             .as_ref(),
         )?;
-        let metadata = ProjectMetadata::discover(&root, &system)?.with_use_uv(UseUv::Scripts);
+        let metadata = ProjectMetadata::discover(&root, &system)?;
         let db = ProjectDatabase::fallible(metadata, system)?;
         let file = system_path_to_file(&db, root.join("script.py"))?;
 
@@ -974,10 +1020,86 @@ mod tests {
         // available configuration; preparing the environment is the host's responsibility.
         let diagnostics = db.check();
         assert_eq!(diagnostics.len(), 1);
-        assert_eq!(diagnostics[0].id().as_str(), "unresolved-import");
+        assert_eq!(diagnostics[0].id().as_str(), "import-not-found");
         let diagnostics = db.check_file(file);
         assert_eq!(diagnostics.len(), 1);
-        assert_eq!(diagnostics[0].id().as_str(), "unresolved-import");
+        assert_eq!(diagnostics[0].id().as_str(), "import-not-found");
+
+        Ok(())
+    }
+
+    #[test]
+    fn unrelated_file_change_does_not_advance_revision() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let fs = system.memory_file_system().clone();
+        fs.write_files_all([
+            ("/project/main.py", ""),
+            ("/project/unrelated.log", "before"),
+        ])?;
+        let metadata = ProjectMetadata::new("test", SystemPathBuf::from("/project"));
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        db.project().files(&db);
+        let revision = current_revision(&db);
+
+        fs.write_file_all("/project/unrelated.log", "after")?;
+        db.apply_changes(&[ChangeEvent::file_content_changed(SystemPathBuf::from(
+            "/project/unrelated.log",
+        ))]);
+
+        assert_eq!(current_revision(&db), revision);
+
+        Ok(())
+    }
+
+    #[test]
+    fn force_exclude_respects_globs_for_recreated_files() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let fs = system.memory_file_system().clone();
+        let root = SystemPathBuf::from("/project");
+        let path = root.join("tool");
+        fs.write_file_all(root.join("ty.toml"), "[src]\nexclude = ['tool*']\n")?;
+        fs.write_file_all(&path, "")?;
+        let metadata = ProjectMetadata::discover(&root, &system)?;
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        let project = db.project();
+        project.set_included_paths(&mut db, vec![path.clone()]);
+        project.set_force_exclude(&mut db, true);
+        assert!(project.files(&db).is_empty());
+
+        fs.remove_file(&path)?;
+        fs.write_file_all(&path, "")?;
+        db.apply_changes(&[ChangeEvent::Created {
+            path,
+            kind: CreatedKind::File,
+        }]);
+        assert!(project.files(&db).is_empty());
+
+        Ok(())
+    }
+
+    #[test]
+    fn force_exclude_tracks_edits_to_explicit_extensionless_scripts() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let fs = system.memory_file_system().clone();
+        let root = SystemPathBuf::from("/project");
+        let path = root.join("script");
+        fs.write_file_all(root.join("ty.toml"), "[src]\nexclude-scripts = true\n")?;
+        fs.write_file_all(&path, "")?;
+        let metadata = ProjectMetadata::discover(&root, &system)?;
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        let project = db.project();
+        project.set_included_paths(&mut db, vec![path.clone()]);
+        project.set_force_exclude(&mut db, true);
+        let file = system_path_to_file(&db, &path)?;
+        assert!(project.files(&db).contains(file));
+
+        fs.write_file_all(&path, "# /// script\n# dependencies = []\n# ///\n")?;
+        db.apply_changes(&[ChangeEvent::file_content_changed(path.clone())]);
+        assert!(!project.files(&db).contains(file));
+
+        fs.write_file_all(&path, "")?;
+        db.apply_changes(&[ChangeEvent::file_content_changed(path)]);
+        assert!(project.files(&db).contains(file));
 
         Ok(())
     }

@@ -27,6 +27,7 @@ use ty_python_semantic::{
     types::{CycleDetector, KnownClass, Type},
 };
 
+use crate::annotation_expression::is_in_annotation_expression;
 use crate::docstring::Docstring;
 use crate::goto::Definitions;
 use crate::symbols::QueryPattern;
@@ -64,6 +65,7 @@ pub fn completion<'db>(
         add_string_literal_completions(
             &model,
             string_expr,
+            context.cursor.subscript_for_string(string_expr),
             context.cursor.string_quote_style(),
             &mut completions,
         );
@@ -256,7 +258,11 @@ impl<'db> Completions<'db> {
         env: &ProgramEnvironment<'db>,
         completion: SemanticCompletion<'db>,
     ) -> bool {
-        self.add(CompletionBuilder::from_semantic_completion(
+        // Constructing the builder looks up the definition and its docstring.
+        if !self.query.is_match(completion.name.as_str()) {
+            return false;
+        }
+        self.add_skip_query(CompletionBuilder::from_semantic_completion(
             db, env, completion,
         ))
     }
@@ -801,7 +807,7 @@ impl<'m> Context<'m> {
         source: &'m SourceText,
         offset: TextSize,
     ) -> Option<Context<'m>> {
-        let cursor = ContextCursor::new(parsed, source, offset);
+        let cursor = ContextCursor::new(db, parsed, source, offset);
         if cursor.is_in_comment() {
             return None;
         }
@@ -810,11 +816,9 @@ impl<'m> Context<'m> {
             ContextKind::Keywords(keywords)
         } else if cursor.is_in_definition_place() {
             return None;
-        } else if let Some(import) = ImportStatement::detect(
-            db,
-            ImportingFile::File(file.file(db), file.resolver_environment(db)),
-            &cursor,
-        ) {
+        } else if let Some(import) =
+            ImportStatement::detect(db, file.as_importing_file(db), &cursor)
+        {
             ContextKind::Import(import)
         } else {
             let target_token = CompletionTargetTokens::find(&cursor)?;
@@ -896,6 +900,8 @@ struct ContextCursor<'m> {
     /// When empty, this is just an empty range at the
     /// position of the cursor.
     range: TextRange,
+    /// All tokens in the module.
+    tokens: &'m Tokens,
     /// The tokens that appear before the cursor.
     tokens_before: &'m [Token],
     /// The covering node based on `parsed` and `range`.
@@ -935,11 +941,13 @@ impl RangeEndPosition {
 impl<'m> ContextCursor<'m> {
     /// Returns information about the context of the cursor.
     fn new(
+        db: &dyn Db,
         parsed: &'m ParsedModuleRef,
         source: &'m SourceText,
         offset: TextSize,
     ) -> ContextCursor<'m> {
-        let tokens_before = tokens_start_before(parsed.tokens(), offset);
+        let tokens = parsed.tokens(db);
+        let tokens_before = tokens_start_before(tokens, offset);
         let Some(range) = ContextCursor::find_typed_text_range(tokens_before, offset) else {
             let range = TextRange::empty(offset);
             let covering_node = covering_node(parsed.syntax().into(), range);
@@ -949,6 +957,7 @@ impl<'m> ContextCursor<'m> {
                 typed: None,
                 offset,
                 range,
+                tokens,
                 tokens_before,
                 covering_node,
             };
@@ -967,6 +976,7 @@ impl<'m> ContextCursor<'m> {
             typed: Some(text),
             offset,
             range,
+            tokens,
             tokens_before,
             covering_node,
         }
@@ -1034,6 +1044,29 @@ impl<'m> ContextCursor<'m> {
         }
     }
 
+    /// Returns the subscript whose complete slice is this string.
+    fn subscript_for_string(
+        &self,
+        string_expr: &ast::ExprStringLiteral,
+    ) -> Option<&'m ast::ExprSubscript> {
+        let parent = self
+            .covering_node
+            .ancestors()
+            .skip_while(|node| {
+                !matches!(
+                    node,
+                    ast::AnyNodeRef::ExprStringLiteral(expr)
+                        if expr.range() == string_expr.range()
+                )
+            })
+            .nth(1)?;
+        let ast::AnyNodeRef::ExprSubscript(subscript) = parent else {
+            return None;
+        };
+
+        (subscript.slice.range() == string_expr.range()).then_some(subscript)
+    }
+
     /// Returns the quote style of the string literal that the cursor is positioned within, if any.
     fn string_quote_style(&self) -> Option<Quote> {
         self.tokens_before
@@ -1061,8 +1094,7 @@ impl<'m> ContextCursor<'m> {
     }
 
     fn next_token_is_open_parenthesis(&self) -> bool {
-        self.parsed
-            .tokens()
+        self.tokens
             .at_offset(self.offset)
             .last()
             .is_some_and(|token| token.kind() == TokenKind::Lpar)
@@ -1080,32 +1112,14 @@ impl<'m> ContextCursor<'m> {
     }
 
     fn suppress_class_parentheses(&self, model: &SemanticModel<'_>) -> bool {
-        let contains = |expr: &ast::Expr| expr.range().contains_range(self.range);
-
-        self.covering_node.ancestors().any(|node| match node {
-            ast::AnyNodeRef::StmtAnnAssign(stmt) => {
-                contains(&stmt.annotation)
-                    || (stmt.value.as_deref().is_some_and(contains)
-                        && model.is_type_alias_annotation(&stmt.annotation))
-            }
-            ast::AnyNodeRef::StmtFunctionDef(stmt) => stmt.returns.as_deref().is_some_and(contains),
-            ast::AnyNodeRef::StmtTypeAlias(stmt) => contains(&stmt.value),
-            ast::AnyNodeRef::Parameter(param) => param.annotation.as_deref().is_some_and(contains),
-            ast::AnyNodeRef::TypeParamTypeVar(type_param) => {
-                type_param.bound.as_deref().is_some_and(contains)
-                    || type_param.default.as_deref().is_some_and(contains)
-            }
-            ast::AnyNodeRef::TypeParamTypeVarTuple(type_param) => {
-                type_param.default.as_deref().is_some_and(contains)
-            }
-            ast::AnyNodeRef::TypeParamParamSpec(type_param) => {
-                type_param.default.as_deref().is_some_and(contains)
-            }
-            ast::AnyNodeRef::ExceptHandlerExceptHandler(handler) => {
-                handler.type_.as_deref().is_some_and(contains)
-            }
-            _ => false,
-        })
+        is_in_annotation_expression(model, &self.covering_node, self.range)
+            || self.covering_node.ancestors().any(|node| match node {
+                ast::AnyNodeRef::ExceptHandlerExceptHandler(handler) => handler
+                    .type_
+                    .as_deref()
+                    .is_some_and(|expr| expr.range().contains_range(self.range)),
+                _ => false,
+            })
     }
 
     /// Returns true when the tokens indicate that the definition of a new
@@ -1147,6 +1161,10 @@ impl<'m> ContextCursor<'m> {
     /// E.g. naming a parameter, type parameter, or `for` `<name>`).
     fn is_in_variable_binding(&self) -> bool {
         self.covering_node.ancestors().any(|node| match node {
+            ast::AnyNodeRef::Alias(alias) => alias
+                .asname
+                .as_ref()
+                .is_some_and(|name| name.range.contains_range(self.range)),
             ast::AnyNodeRef::Parameter(param) => param.name.range.contains_range(self.range),
             ast::AnyNodeRef::TypeParamTypeVar(type_param) => {
                 type_param.name.range.contains_range(self.range)
@@ -1183,15 +1201,13 @@ impl<'m> ContextCursor<'m> {
         parent: AnyNodeRef,
     ) -> impl Iterator<Item = &Token> {
         let right_parentheses = self
-            .parsed
-            .tokens()
+            .tokens
             .in_range(TextRange::new(range.end(), parent.end()))
             .iter()
             .filter(|token| !token.kind().is_trivia())
             .take_while(|token| token.kind() == TokenKind::Rpar);
         let left_parentheses = self
-            .parsed
-            .tokens()
+            .tokens
             .before(range.start())
             .iter()
             .rev()
@@ -1249,8 +1265,7 @@ impl<'m> ContextCursor<'m> {
         }
 
         let Some(next) = self
-            .parsed
-            .tokens()
+            .tokens
             .after(self.offset)
             .iter()
             .find(|token| !token.kind().is_trivia())
@@ -1305,8 +1320,7 @@ impl<'m> ContextCursor<'m> {
         if token.kind() == TokenKind::Newline
             || token.end() >= start
             || self
-                .parsed
-                .tokens()
+                .tokens
                 .in_range(TextRange::new(token.end(), start))
                 .iter()
                 .any(|token| !token.kind().is_trivia())
@@ -2032,7 +2046,7 @@ fn is_type_check_only_module<'db>(
     importing_from: ProgramFile<'db>,
     module: Module<'db>,
 ) -> bool {
-    if !module.is_type_check_only(db) {
+    if !module.is_bundled_typing_stub(db) {
         return false;
     }
 
@@ -2044,12 +2058,12 @@ fn is_type_check_only_module<'db>(
     // though the actual module is a third-party package. Since the bundled stub
     // takes precedence during module resolution, look past it to check whether a
     // corresponding runtime module is also available from the project or site-packages.
-    let importing_file = ImportingFile::File(
-        importing_from.file(db),
-        importing_from.resolver_environment(db),
-    );
-    resolve_real_shadowable_module(db, importing_file, &KnownModule::TypingExtensions.name())
-        .is_none()
+    resolve_real_shadowable_module(
+        db,
+        importing_from.as_importing_file(db),
+        &KnownModule::TypingExtensions.name(),
+    )
+    .is_none()
 }
 
 /// An instruction to indicate an ordering preference.
@@ -2222,13 +2236,12 @@ fn detect_set_function_args<'m>(cursor: &ContextCursor<'m>) -> FxHashSet<&'m str
             ast::AnyNodeRef::Arguments(args) => Some(args),
             _ => None,
         })
-        .map(|args| {
+        .map_or_default(|args| {
             args.keywords
                 .iter()
                 .filter_map(|kw| kw.arg.as_ref().map(|ident| ident.id.as_str()))
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 pub(crate) struct ImportEdit {
@@ -2319,6 +2332,7 @@ fn add_keyword_completions<'db>(
 fn add_string_literal_completions<'db>(
     model: &SemanticModel<'db>,
     string_expr: &ast::ExprStringLiteral,
+    subscript: Option<&ast::ExprSubscript>,
     quote_style: Option<Quote>,
     completions: &mut Completions<'db>,
 ) {
@@ -2354,7 +2368,7 @@ fn add_string_literal_completions<'db>(
         Some(force_escape_quote(&out, quote))
     }
 
-    let candidates = model.expected_string_literal_completions(string_expr);
+    let candidates = model.expected_string_literal_completions(string_expr, subscript);
     if candidates.is_empty() {
         return;
     }
@@ -2822,6 +2836,8 @@ impl<'a> ImportStatement<'a> {
         // Usually either `from foo imp<CURSOR>`
         // or `import foo a<CURSOR>`.
         let mut incomplete_as_or_import = false;
+        // Whether the cursor is at the name being defined by `as`.
+        let mut completing_alias = false;
         for token in cursor.tokens_before.iter().rev().take(Self::LIMIT) {
             if token.kind().is_trivia() {
                 continue;
@@ -2846,7 +2862,10 @@ impl<'a> ImportStatement<'a> {
                 (S::Start | S::FirstName | S::AdjacentName, TK::Comma) => S::NameList,
                 (S::Start | S::FirstName | S::AdjacentName, TK::Dot) => S::InitialDot,
                 (S::Start | S::FirstName | S::AdjacentName, TK::Ellipsis) => S::FromEllipsisName,
-                (S::Start | S::FirstName, TK::As) => S::As,
+                (S::Start | S::FirstName, TK::As) => {
+                    completing_alias = true;
+                    S::As
+                }
                 (S::Start | S::AdjacentName, TK::From) => S::From,
                 (S::FirstName, TK::From) => S::From,
                 (S::FirstName, TK::Identifier) => S::AdjacentName,
@@ -2895,6 +2914,7 @@ impl<'a> ImportStatement<'a> {
                 (S::AsName, TK::Dot) => S::AsDottedNameDot,
                 (S::AsName, TK::Import) => S::Import,
                 (S::AsName, TK::Comma) => S::NameList,
+                (S::AsName, TK::Lpar) if !completing_alias => S::FromLpar,
 
                 // This is the mini state machine for handling
                 // `dotted_as_names`. We enter it when we see
@@ -3349,7 +3369,7 @@ fn completion_kind_from_type<'db>(db: &'db dyn Db, ty: Type<'db>) -> Option<Comp
             Type::Recursive(recursive) => visitor.visit(db, ty, || {
                 imp(
                     db,
-                    recursive.unfold(db, &recursive.environment(db)),
+                    recursive.unfold(db, &recursive.environment(db)).into_type(),
                     visitor,
                 )
             })?,
@@ -3415,6 +3435,7 @@ mod tests {
     use ruff_python_ast::helpers::is_dunder;
     use ruff_python_ast::token::{TokenKind, Tokens};
     use ruff_python_parser::{Mode, ParseOptions};
+    use ruff_python_trivia::textwrap::dedent;
     use ty_module_resolver::ModuleName;
 
     use crate::CompletionCapabilities;
@@ -5090,7 +5111,7 @@ Meta.<CURSOR>
                 __getattribute__ :: def __getattribute__(self, name: str, /) -> Any
                 __getstate__ :: def __getstate__(self) -> object
                 __hash__ :: def __hash__(self) -> int
-                __init__ :: Overload[(self, o: object, /) -> None, (self, name: str, bases: tuple[type, ...], dict: dict[str, Any], /, **kwds: Any) -> None]
+                __init__ :: Overload[(self, o: object, /) -> None, (self, name: str, bases: tuple[type, ...], dict: dict[str, Any] | frozendict[str, Any], /, **kwds: Any) -> None]
                 __init_subclass__ :: bound method <class 'Meta'>.__init_subclass__() -> None
                 __instancecheck__ :: def __instancecheck__(self, instance: Any, /) -> bool
                 __itemsize__ :: int
@@ -5499,6 +5520,29 @@ foo(b<CURSOR>
         barbaz=
         baz=
         "
+        );
+    }
+
+    #[test]
+    fn call_keyword_argument_specialized_in_unmatched_overload() {
+        let builder = completion_test_builder(
+            r#"
+from typing import Literal, overload
+
+@overload
+def select[T](key: Literal["number"], value: T, *, fallback: T | None = None) -> T: ...
+@overload
+def select(key: Literal["text"], value: str) -> str: ...
+def select(key, value, *, fallback=None): return value
+
+def use(value: str):
+    select("text", value, <CURSOR>)
+"#,
+        );
+
+        assert_snapshot!(
+            builder.filter(|c| c.name == "fallback").type_signatures().build().snapshot(),
+            @"fallback= :: str | None"
         );
     }
 
@@ -6694,6 +6738,37 @@ from sys import (
 ",
         );
         builder.build().contains("getsizeof");
+    }
+
+    #[test]
+    fn parenthesized_import_after_alias_completes_without_import_edit() {
+        let builder = completion_test_builder(&dedent(
+            "
+            from datetime import (
+                date as _date,
+                timede<CURSOR>
+            )
+            ",
+        ))
+        .imports()
+        .filter(|completion| completion.name == "timedelta");
+
+        assert_snapshot!(builder.build().snapshot(), @"timedelta :: <no import edit>");
+    }
+
+    #[test]
+    fn parenthesized_import_alias_on_next_line_does_not_complete_members() {
+        let builder = completion_test_builder(&dedent(
+            "
+            from datetime import (
+                date as
+                timede<CURSOR>
+            )
+            ",
+        ))
+        .skip_auto_import();
+
+        builder.build().not_contains("timedelta");
     }
 
     #[test]
@@ -7989,6 +8064,215 @@ consume("<CURSOR>")
     }
 
     #[test]
+    fn string_literal_completions_dictionary_initializers() {
+        let builder = completion_test_builder(
+            r#"
+d = {"b": 2, "a": 1, "b": 3}
+d["read_only"]
+d["<CURSOR>"]
+"#,
+        )
+        .skip_auto_import();
+
+        assert_snapshot!(builder.build().snapshot(), @"
+        a
+        b
+        ");
+    }
+
+    #[test]
+    fn string_literal_completions_dictionary_alias() {
+        let builder = completion_test_builder(
+            r#"
+d = {"old": 1}
+alias = d
+d = {"new": 2}
+alias["<CURSOR>"]
+"#,
+        )
+        .skip_auto_import();
+
+        assert_snapshot!(builder.build().snapshot(), @"old");
+    }
+
+    #[test]
+    fn string_literal_completions_nested_dictionary_initializer() {
+        let builder = completion_test_builder(
+            r#"
+d = {"outer": {"nested": 1}}
+d["outer"]["<CURSOR>"]
+"#,
+        )
+        .skip_auto_import();
+
+        assert_snapshot!(builder.build().snapshot(), @"nested");
+    }
+
+    #[test]
+    fn string_literal_completions_dictionary_unpacking_overwrites_nested_keys() {
+        let builder = completion_test_builder(
+            r#"
+d = {
+    "outer": {"stale": 1},
+    **{"outer": {"current": 2}},
+}
+d["outer"]["<CURSOR>"]
+"#,
+        )
+        .skip_auto_import();
+
+        assert_snapshot!(builder.build().snapshot(), @"current");
+    }
+
+    #[test]
+    fn string_literal_completions_dictionary_lookup_in_class_body() {
+        let builder = completion_test_builder(
+            r#"
+d = {"current": 1}
+
+
+class C:
+    d["<CURSOR>"]
+
+
+d = {"future": 2}
+"#,
+        )
+        .skip_auto_import();
+
+        assert_snapshot!(builder.build().snapshot(), @"current");
+    }
+
+    #[test]
+    fn string_literal_completions_implicit_class_attribute_shadows_dictionary() {
+        let builder = completion_test_builder(
+            r#"
+__module__ = {"shadowed": 1}
+
+
+class C:
+    __module__["<CURSOR>"]
+"#,
+        )
+        .skip_auto_import();
+
+        assert_snapshot!(builder.build().snapshot(), @"<No completions found>");
+    }
+
+    #[test]
+    fn string_literal_completions_dictionary_reassigned_in_loop() {
+        let builder = completion_test_builder(
+            r#"
+def f(flag: bool):
+    d = {"initial": 1}
+    while flag:
+        d["<CURSOR>"]
+        d = {"later": 2}
+"#,
+        )
+        .skip_auto_import();
+
+        assert_snapshot!(builder.build().snapshot(), @"
+        initial
+        later
+        ");
+    }
+
+    #[test]
+    fn string_literal_completions_dictionary_incompatible_key_type() {
+        let builder = completion_test_builder(
+            r#"
+original = {"invalid": 1}
+d: dict[int, int] = original
+d["<CURSOR>"]
+"#,
+        )
+        .skip_auto_import();
+
+        assert_snapshot!(builder.build().snapshot(), @"<No completions found>");
+    }
+
+    #[test]
+    fn string_literal_completions_dictionary_rejected_initializer() {
+        let builder = completion_test_builder(
+            r#"
+d: dict[str, int] = {"invalid": "bad"}
+d["<CURSOR>"]
+"#,
+        )
+        .skip_auto_import();
+
+        assert_snapshot!(builder.build().snapshot(), @"<No completions found>");
+    }
+
+    #[test]
+    fn string_literal_completions_reexported_dictionary_initializer() {
+        let builder = CursorTest::builder()
+            .source("pkg/origin.py", r#"d = {"old": 1}"#)
+            .source(
+                "pkg/values.py",
+                r#"
+from .origin import d
+
+d = {"new": 2}
+alias = d
+"#,
+            )
+            .source("pkg/__init__.py", "from .values import *")
+            .source(
+                "main.py",
+                r#"
+from pkg import alias as config
+
+config["<CURSOR>"]
+"#,
+            )
+            .completion_test_builder()
+            .skip_auto_import();
+
+        assert_snapshot!(builder.build().snapshot(), @"new");
+    }
+
+    #[test]
+    fn string_literal_completions_cyclic_dictionary_imports() {
+        let builder = CursorTest::builder()
+            .source("a.py", "from b import d")
+            .source("b.py", "from a import d")
+            .source(
+                "main.py",
+                r#"
+from a import d
+
+d["<CURSOR>"]
+"#,
+            )
+            .completion_test_builder()
+            .skip_auto_import();
+
+        assert_snapshot!(builder.build().snapshot(), @"<No completions found>");
+    }
+
+    #[test]
+    fn string_literal_completions_declared_keys_override_initializer() {
+        let builder = completion_test_builder(
+            r#"
+from typing import TypedDict
+
+
+class D(TypedDict):
+    declared: int
+
+
+d: D = {"invalid": 1}
+d["<CURSOR>"]
+"#,
+        )
+        .skip_auto_import();
+
+        assert_snapshot!(builder.build().snapshot(), @"declared");
+    }
+
+    #[test]
     fn string_literal_completions_typed_dict_keys() {
         let builder = completion_test_builder(
             r#"
@@ -8583,6 +8867,20 @@ from collections import defaultdict as f<CURSOR>
             builder.build().snapshot(),
             @"<No completions found>",
         );
+    }
+
+    #[test]
+    fn typing_import_alias_on_next_line_suppresses_completions() {
+        let builder = completion_test_builder(&ruff_python_trivia::textwrap::dedent(
+            "
+            from datetime import (
+                date as
+                timede<CURSOR>
+            )
+            ",
+        ));
+
+        assert_snapshot!(builder.build().snapshot(), @"<No completions found>");
     }
 
     #[test]
@@ -9692,7 +9990,10 @@ from .<CURSOR>
 ",
             )
             .completion_test_builder();
-        assert_snapshot!(builder.build().snapshot(), @"import");
+        assert_snapshot!(builder.build().snapshot(), @"
+        import
+        bar
+        ");
     }
 
     #[test]
@@ -9732,6 +10033,7 @@ from .imp<CURSOR>
         assert_snapshot!(builder.build().snapshot(), @"
         import
         foo
+        sub1
         ");
     }
 
@@ -9757,7 +10059,10 @@ from .imp<CURSOR>
             .source("package/foo.py", "")
             .source("package/sub1/sub2/bar.py", "from.<CURSOR>")
             .completion_test_builder();
-        assert_snapshot!(builder.build().snapshot(), @"import");
+        assert_snapshot!(builder.build().snapshot(), @"
+        import
+        bar
+        ");
     }
 
     #[test]
@@ -9770,6 +10075,7 @@ from .imp<CURSOR>
         assert_snapshot!(builder.build().snapshot(), @"
         import
         foo
+        sub1
         ");
     }
 
@@ -10408,6 +10714,64 @@ collabc<CURSOR>
             .build()
             .snapshot();
         assert_snapshot!(snapshot, @"collections.abc");
+    }
+
+    #[test]
+    fn auto_import_namespace_descendants() {
+        let builder = CursorTest::builder()
+            .source("main.py", "NamespaceSymbol<CURSOR>")
+            .source("acme/reports.py", "class NamespaceSymbolLocal: ...")
+            .completion_test_builder()
+            .skip_builtins()
+            .imports()
+            .module_names();
+
+        assert_snapshot!(builder.build().snapshot(), @"NamespaceSymbolLocal :: acme.reports :: from acme.reports import NamespaceSymbolLocal");
+    }
+
+    #[test]
+    fn auto_import_namespace_descendant_but_not_namespace_package() {
+        // TODO: We should in fact suggest the namespace package itself (not just its descendants);
+        // this was merely a scope cut in the original delivery of namespace package support.
+
+        let builder = CursorTest::builder()
+            .source("main.py", "acme<CURSOR>")
+            .source("acme/reports.py", "")
+            .completion_test_builder();
+
+        let completions = builder.build();
+        completions.not_contains("acme").contains("acme.reports");
+    }
+
+    #[test]
+    fn import_statement_completes_split_namespace_children() {
+        let builder = CursorTest::builder()
+            .with_site_packages()
+            .source("main.py", "from acme import <CURSOR>")
+            .source("acme/reports.py", "")
+            .site_packages("acme/widgets.py", "")
+            .completion_test_builder()
+            .skip_builtins()
+            .imports()
+            .module_names()
+            .skip_auto_import()
+            .skip_dunders();
+
+        assert_snapshot!(builder.build().snapshot(), @"
+        reports :: <no import required> :: <no import edit>
+        widgets :: <no import required> :: <no import edit>
+        ");
+    }
+
+    #[test]
+    fn import_completion_triggers_desperate_module_resolution() {
+        let builder = CursorTest::builder()
+            .source("scripts/main.py", "from package import <CURSOR>")
+            .source("scripts/package/__init__.py", "")
+            .source("scripts/package/child.py", "")
+            .completion_test_builder()
+            .skip_auto_import();
+        builder.build().contains("child");
     }
 
     #[test]

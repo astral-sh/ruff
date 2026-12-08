@@ -4,9 +4,7 @@ use camino::Utf8Path;
 pub use mdtest::RunOptions;
 use mdtest::matcher::{self, Failure};
 use mdtest::parser::{self};
-use mdtest::{
-    Failures, FileFailures, MarkdownEdit, OutputFormat, TestFile, TestOutcome, attempt_test,
-};
+use mdtest::{Failures, MarkdownEdits, OutputFormat, TestFile, TestOutcome, attempt_test};
 use ruff_db::Db;
 use ruff_db::cancellation::CancellationTokenSource;
 use ruff_db::diagnostic::DiagnosticId;
@@ -27,11 +25,13 @@ use ty_python_core::program::{FallibleStrategy, ProgramSettings};
 use ty_python_semantic::pull_types::pull_types;
 use ty_python_semantic::types::UNDEFINED_REVEAL;
 use ty_python_semantic::{
-    Db as _, PythonEnvironment, PythonVersionSource, PythonVersionWithSource, SysPrefixPathOrigin,
-    fix_all_diagnostics,
+    Db as _, FixAllResult, PythonEnvironment, PythonVersionSource, PythonVersionWithSource,
+    SysPrefixPathOrigin, fix_all_diagnostics,
 };
 
 mod config;
+mod corpus;
+pub use corpus::run_ruff_pull_types;
 mod db;
 mod external_dependencies;
 
@@ -94,7 +94,7 @@ fn run_test(
     assertion: &mut String,
     output_format: OutputFormat,
     options: RunOptions,
-) -> Result<(TestOutcome, Vec<MarkdownEdit>), Failures> {
+) -> Result<(TestOutcome, MarkdownEdits), Failures> {
     let FixturePaths {
         absolute: absolute_fixture_path,
         relative: relative_fixture_path,
@@ -140,7 +140,7 @@ fn run_test(
     let venv_for_external_dependencies = SystemPathBuf::from("/.venv");
     if let Some(dependencies) = test.configuration().dependencies() {
         if !std::env::var(MDTEST_EXTERNAL).is_ok_and(|v| v == "1") {
-            return Ok((TestOutcome::Skipped, vec![]));
+            return Ok((TestOutcome::Skipped, MarkdownEdits::default()));
         }
 
         let python_platform = test.configuration().python_platform().expect(
@@ -246,29 +246,22 @@ fn run_test(
 
     let configuration = test.configuration();
 
-    let site_packages_paths = if configuration.dependencies().is_some() {
+    let python = if configuration.dependencies().is_some() {
         // If dependencies were specified, use the venv we just set up
-        let environment = PythonEnvironment::new(
-            &venv_for_external_dependencies,
-            SysPrefixPathOrigin::PythonCliFlag,
-            db.system(),
-        )
-        .expect("Python environment to point to a valid path");
-        environment
-            .site_packages_paths(db.system())
-            .expect("Python environment to be valid")
-            .into_vec()
-    } else if let Some(python) = configuration.python() {
-        let environment =
-            PythonEnvironment::new(python, SysPrefixPathOrigin::PythonCliFlag, db.system())
-                .expect("Python environment to point to a valid path");
-        environment
-            .site_packages_paths(db.system())
-            .expect("Python environment to be valid")
-            .into_vec()
+        Some(venv_for_external_dependencies.as_path())
     } else {
-        vec![]
+        configuration.python()
     };
+    let python_environment = python.map(|python| {
+        PythonEnvironment::new(python, SysPrefixPathOrigin::PythonCliFlag, db.system())
+            .expect("Python environment to point to a valid path")
+    });
+    let site_packages_paths = python_environment.as_ref().map_or_default(|environment| {
+        environment
+            .site_packages_paths(db.system())
+            .expect("Python environment to be valid")
+            .into_vec()
+    });
 
     // Make any relative extra-paths be relative to src_path
     let extra_paths = configuration
@@ -286,6 +279,7 @@ fn run_test(
         .collect();
 
     let settings = ProgramSettings {
+        python_environment: Ok(python_environment),
         python_version: PythonVersionWithSource {
             version: python_version,
             source: PythonVersionSource::Cli,
@@ -318,12 +312,12 @@ fn run_test(
     let mut all_diagnostics = vec![];
 
     // Edits for updating changed inline snapshots.
-    let mut markdown_edits = vec![];
+    let mut markdown_edits = MarkdownEdits::default();
 
     let mut any_pull_types_failures = false;
     let mut panic_info = None;
 
-    let mut failures: Failures = test_files
+    let mut failures: Vec<_> = test_files
         .iter()
         .filter_map(|test_file| {
             let mdtest_result = attempt_test(
@@ -338,7 +332,12 @@ fn run_test(
                         return None;
                     }
 
-                    return Some(failures.into_file_failures(db, "run mdtest", None));
+                    return Some(failures.into_file_failures(
+                        db,
+                        "run mdtest",
+                        None,
+                        options.qualifier,
+                    ));
                 }
             };
 
@@ -360,10 +359,7 @@ fn run_test(
                 )
             }) {
                 Ok(()) => None,
-                Err(line_failures) => Some(FileFailures {
-                    backtick_offsets: test_file.to_code_block_backtick_offsets(),
-                    by_line: line_failures,
-                }),
+                Err(by_line) => Some(test_file.failures(by_line, options.qualifier)),
             };
 
             all_diagnostics.extend(diagnostics);
@@ -382,6 +378,7 @@ fn run_test(
                                 "Note: either fix the panic or add the `<!-- pull-types:skip -->` \
                     directive to this test",
                             ),
+                            options.qualifier,
                         ));
                     }
                 }
@@ -402,11 +399,7 @@ fn run_test(
                  succeeded for all files in the test.",
             )],
         );
-        let failure = FileFailures {
-            backtick_offsets: test_files[0].to_code_block_backtick_offsets(),
-            by_line,
-        };
-        failures.push(failure);
+        failures.push(test_files[0].failures(by_line, options.qualifier));
     }
 
     // Filter out `revealed-type` and `undefined-reveal` diagnostics from snapshots,
@@ -433,12 +426,18 @@ fn run_test(
             all_diagnostics,
             Applicability::Unsafe,
             &token_source.token(),
+            None,
         )
         .expect("to succeed because fixing is never cancelled");
 
-        tracing::debug!("Fixed {} diagnostics", result.count);
+        let mut fatals = match result {
+            FixAllResult::Unchanged(diagnostics) => diagnostics,
+            FixAllResult::Fixed { count, errors } => {
+                tracing::debug!("Fixed {count} diagnostics");
+                errors
+            }
+        };
 
-        let mut fatals = result.diagnostics;
         fatals.retain(|diagnostic| diagnostic.id() == DiagnosticId::InternalError);
 
         for diagnostic in fatals {
@@ -457,11 +456,7 @@ fn run_test(
                     mdtest::render_diagnostic(db, "ty", &diagnostic)
                 ))],
             );
-            let failure = FileFailures {
-                backtick_offsets: test_file.to_code_block_backtick_offsets(),
-                by_line,
-            };
-            failures.push(failure);
+            failures.push(test_file.failures(by_line, options.qualifier));
         }
     }
 
@@ -476,7 +471,7 @@ fn run_test(
     if failures.is_empty() && inconsistencies.is_ok() {
         Ok((TestOutcome::Success, markdown_edits))
     } else {
-        Err(failures)
+        Err(Failures::Files(failures))
     }
 }
 
@@ -520,7 +515,7 @@ fn run_module_resolution_consistency_test(db: &db::Db) -> Result<(), Vec<ModuleI
             },
         );
     }
-    if errs.is_empty() { Ok(()) } else { Err(errs) }
+    errs.is_empty().ok_or(errs)
 }
 
 impl std::fmt::Display for ModuleInconsistency<'_> {

@@ -166,7 +166,7 @@ reveal_mro(Z)
 
 ```py
 from ty_extensions._internal import reveal_mro
-from does_not_exist import DoesNotExist  # error: [unresolved-import]
+from does_not_exist import DoesNotExist  # error: [import-not-found]
 
 class A(DoesNotExist): ...
 class B: ...
@@ -189,7 +189,7 @@ disjoint from `type`.
 
 ```py
 from ty_extensions._internal import reveal_mro
-from does_not_exist import DoesNotExist  # error: [unresolved-import]
+from does_not_exist import DoesNotExist  # error: [import-not-found]
 
 reveal_type(DoesNotExist)  # revealed: Unknown
 
@@ -600,7 +600,7 @@ the dynamic base can usually be materialised to a type that would lead to a reso
 
 ```py
 from ty_extensions._internal import reveal_mro
-from unresolvable_module import UnknownBase1, UnknownBase2  # error: [unresolved-import]
+from unresolvable_module import UnknownBase1, UnknownBase2  # error: [import-not-found]
 
 reveal_type(UnknownBase1)  # revealed: Unknown
 reveal_type(UnknownBase2)  # revealed: Unknown
@@ -688,7 +688,7 @@ class InlineTupleInvalidBases(*(int, 1)): ...
 ## Unrelated objects inferred as `Any`/`Unknown` do not have special `__mro__` attributes
 
 ```py
-from does_not_exist import unknown_object  # error: [unresolved-import]
+from does_not_exist import unknown_object  # error: [import-not-found]
 
 reveal_type(unknown_object)  # revealed: Unknown
 reveal_type(unknown_object.__mro__)  # revealed: Unknown
@@ -858,6 +858,18 @@ class Baz(Foo, Spam): ...  # error: [cyclic-class-definition]
 reveal_mro(Foo)  # revealed: (<class 'Foo'>, Unknown, <class 'object'>)
 reveal_mro(Bar)  # revealed: (<class 'Bar'>, Unknown, <class 'object'>)
 reveal_mro(Baz)  # revealed: (<class 'Baz'>, Unknown, <class 'object'>)
+```
+
+## Overlapping inheritance cycles
+
+`B` and `C` form a cycle, but `C`'s other base closes a second cycle through `A`. Only `D` inherits
+a cycle without participating in one.
+
+```pyi
+class A(B): ...  # error: [cyclic-class-definition]
+class B(C): ...  # error: [cyclic-class-definition]
+class C(B, A): ...  # error: [cyclic-class-definition]
+class D(B): ...
 ```
 
 ## Classes with cycles in their MRO, and a sub-graph

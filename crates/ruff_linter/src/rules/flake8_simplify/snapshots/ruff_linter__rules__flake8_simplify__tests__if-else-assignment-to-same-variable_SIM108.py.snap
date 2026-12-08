@@ -1,0 +1,23 @@
+---
+source: crates/ruff_linter/src/rules/flake8_simplify/mod.rs
+---
+SIM108 [*] Use binary operator `z = cond or other_cond` instead of `if`-`else`-block
+ --> SIM108.py:3:1
+  |
+1 |   # SIM108 - should suggest
+2 |   # z = cond or other_cond
+3 | / if cond:
+4 | |     z = cond 
+5 | | else:
+6 | |     z = other_cond
+  | |__________________^
+help: Replace `if`-`else`-block with `z = cond or other_cond`
+  |
+2 | # z = cond or other_cond
+  - if cond:
+  -     z = cond 
+  - else:
+  -     z = other_cond
+3 + z = cond or other_cond
+  |
+note: This is an unsafe fix and may change runtime behavior

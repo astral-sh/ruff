@@ -6,7 +6,7 @@ but random access is not allowed.
 
 import sys
 import zlib
-from _typeshed import ReadableBuffer, SizedBuffer, StrOrBytesPath, WriteableBuffer
+from _typeshed import FloatInt, ReadableBuffer, SizedBuffer, StrOrBytesPath, WriteableBuffer
 from io import FileIO, TextIOWrapper
 from typing import Final, Literal, Protocol, TypeAlias, overload, type_check_only
 from typing_extensions import deprecated
@@ -65,7 +65,7 @@ def open(
 
     The mode argument can be "r", "rb", "w", "wb", "x", "xb", "a" or "ab"
     for binary mode, or "rt", "wt", "xt" or "at" for text mode.  The default
-    mode is "rb", and the default compresslevel is 9.
+    mode is "rb", and the default compresslevel is 6.
 
     For binary mode, this function is equivalent to the GzipFile
     constructor: GzipFile(filename, mode, compresslevel).  In this case,
@@ -142,7 +142,7 @@ class GzipFile(BaseStream):
         mode: _ReadBinaryMode,
         compresslevel: int = 9,
         fileobj: _ReadableFileobj | None = None,
-        mtime: float | None = None,
+        mtime: FloatInt | None = None,
     ) -> None:
         """Constructor for the GzipFile class.
 
@@ -170,7 +170,7 @@ class GzipFile(BaseStream):
         The compresslevel argument is an integer from 0 to 9 controlling
         the level of compression; 1 is fastest and produces the least
         compression, and 9 is slowest and produces the most compression.
-        0 is no compression at all. The default is 9.
+        0 is no compression at all. The default is 6.
 
         The optional mtime argument is the timestamp requested by gzip.
         The time is in Unix format, i.e., seconds since 00:00:00 UTC,
@@ -187,7 +187,7 @@ class GzipFile(BaseStream):
         mode: _ReadBinaryMode,
         compresslevel: int = 9,
         fileobj: _ReadableFileobj | None = None,
-        mtime: float | None = None,
+        mtime: FloatInt | None = None,
     ) -> None: ...
     @overload
     def __init__(
@@ -196,7 +196,7 @@ class GzipFile(BaseStream):
         mode: _WriteBinaryMode,
         compresslevel: int = 9,
         fileobj: _WritableFileobj | None = None,
-        mtime: float | None = None,
+        mtime: FloatInt | None = None,
     ) -> None: ...
     @overload
     def __init__(
@@ -205,7 +205,7 @@ class GzipFile(BaseStream):
         mode: _WriteBinaryMode,
         compresslevel: int = 9,
         fileobj: _WritableFileobj | None = None,
-        mtime: float | None = None,
+        mtime: FloatInt | None = None,
     ) -> None: ...
     @overload
     def __init__(
@@ -214,7 +214,7 @@ class GzipFile(BaseStream):
         mode: str | None = None,
         compresslevel: int = 9,
         fileobj: _ReadableFileobj | _WritableFileobj | None = None,
-        mtime: float | None = None,
+        mtime: FloatInt | None = None,
     ) -> None: ...
 
     if sys.version_info < (3, 12):
@@ -261,7 +261,7 @@ class _GzipReader(DecompressReader):
     def __init__(self, fp: _ReadableFileobj) -> None: ...
 
 if sys.version_info >= (3, 15):
-    def compress(data: SizedBuffer, compresslevel: int = 6, *, mtime: float = 0) -> bytes:
+    def compress(data: SizedBuffer, compresslevel: int = 6, *, mtime: FloatInt = 0) -> bytes:
         """Compress data in one shot and return the compressed string.
 
         compresslevel sets the compression level in range of 0-9.
@@ -270,7 +270,7 @@ if sys.version_info >= (3, 15):
         """
 
 elif sys.version_info >= (3, 14):
-    def compress(data: SizedBuffer, compresslevel: int = 9, *, mtime: float = 0) -> bytes:
+    def compress(data: SizedBuffer, compresslevel: int = 9, *, mtime: FloatInt = 0) -> bytes:
         """Compress data in one shot and return the compressed string.
 
         compresslevel sets the compression level in range of 0-9.
@@ -279,7 +279,7 @@ elif sys.version_info >= (3, 14):
         """
 
 else:
-    def compress(data: SizedBuffer, compresslevel: int = 9, *, mtime: float | None = None) -> bytes:
+    def compress(data: SizedBuffer, compresslevel: int = 9, *, mtime: FloatInt | None = None) -> bytes:
         """Compress data in one shot and return the compressed string.
 
         compresslevel sets the compression level in range of 0-9.

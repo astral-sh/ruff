@@ -114,7 +114,7 @@ def nested_transitive[T, U, V]() -> None:
     # TODO: sometimes: revealed tuple[Solution[T=list[int], U=int], Solution[T=Never, V=bytes], Solution[V=bytes]]
     # TODO: sometimes: revealed tuple[Solution[T=list[int], U=int], Solution[T=list[int], V=bytes], Solution[V=bytes]]
     # TODO: sometimes: revealed tuple[Solution[T=list[int], U=int], Solution[U=Never, V=bytes], Solution[V=bytes]]
-    # revealed: tuple[Solution[T=list[int], U=int], Solution[V=bytes]]
+    # revealed: tuple[Solution[U=int, T=list[int]], Solution[V=bytes]]
     reveal_type(constraints.solutions(inferable=tuple[T, U, V]))
 ```
 
@@ -205,13 +205,11 @@ def chain_stu[S, T, U]() -> None:
     static_assert(chain == linked)
 
     constraints = chain & ConstraintSet.lower_bound(int, S) & ConstraintSet.upper_bound(U, int)
-    # TODO: inferable typevars should not remain in these concrete solutions.
-    # TODO: sometimes: revealed tuple[Solution[S=int | U@chain_stu | T@chain_stu]]
-    # revealed: tuple[Solution[S=T@chain_stu | U@chain_stu | int]]
+    # revealed: tuple[Solution[S=int]]
     reveal_type(constraints.solutions_for(S, inferable=tuple[S, T, U]))
-    # revealed: tuple[Solution[T=S@chain_stu | int | U@chain_stu]]
+    # revealed: tuple[Solution[T=int]]
     reveal_type(constraints.solutions_for(T, inferable=tuple[S, T, U]))
-    # revealed: tuple[Solution[U=S@chain_stu | int | T@chain_stu]]
+    # revealed: tuple[Solution[U=int]]
     reveal_type(constraints.solutions_for(U, inferable=tuple[S, T, U]))
 
 def chain_uts[U, T, S]() -> None:
@@ -221,59 +219,12 @@ def chain_uts[U, T, S]() -> None:
     static_assert(chain == linked)
 
     constraints = chain & ConstraintSet.lower_bound(int, S) & ConstraintSet.upper_bound(U, int)
-    # TODO: inferable typevars should not remain in these concrete solutions.
-    # TODO: sometimes: revealed tuple[Solution[S=int | U@chain_uts | T@chain_uts]]
-    # revealed: tuple[Solution[S=T@chain_uts | U@chain_uts | int]]
+    # revealed: tuple[Solution[S=int]]
     reveal_type(constraints.solutions_for(S, inferable=tuple[S, T, U]))
-    # revealed: tuple[Solution[T=S@chain_uts | int | U@chain_uts]]
+    # revealed: tuple[Solution[T=int]]
     reveal_type(constraints.solutions_for(T, inferable=tuple[S, T, U]))
-    # revealed: tuple[Solution[U=S@chain_uts | int | T@chain_uts]]
+    # revealed: tuple[Solution[U=int]]
     reveal_type(constraints.solutions_for(U, inferable=tuple[S, T, U]))
-```
-
-## Abstraction and non-inferable typevars
-
-Removing non-inferable typevars rebuilds the TDD with `ite`; irrelevant positive decisions must not
-leak onto the surviving paths. Universal abstraction of an alternative must likewise leave only the
-unrelated branch.
-
-```py
-from ty_extensions import static_assert
-from ty_extensions._internal import ConstraintSet
-
-def noninferable_nested[T, U, V]() -> None:
-    constraints = (
-        ConstraintSet.upper_bound(T, list[U]) & ConstraintSet.upper_bound(U, int) & ConstraintSet.lower_bound(list[int], T)
-    ) | ConstraintSet.lower_bound(bytes, V)
-
-    # `U` is deliberately non-inferable here.
-    # TODO: We should not include a solution for non-inferable U.
-    # TODO: sometimes: revealed tuple[Solution[T=list[int], U=int], Solution[T=Never, V=bytes], Solution[V=bytes]]
-    # TODO: sometimes: revealed tuple[Solution[T=list[int], U=int], Solution[T=list[int], V=bytes], Solution[V=bytes]]
-    # revealed: tuple[Solution[T=list[int], U=int], Solution[V=bytes]]
-    reveal_type(constraints.solutions(inferable=tuple[T, V]))
-    # TODO: sometimes: revealed tuple[Solution[T=list[int]], Solution[T=Never], Solution[]]
-    # TODO: sometimes: revealed tuple[Solution[T=list[int]], Solution[T=list[int]], Solution[]]
-    # revealed: tuple[Solution[T=list[int]], Solution[]]
-    reveal_type(constraints.solutions_for(T, inferable=tuple[T, V]))
-    # TODO: sometimes: revealed tuple[Solution[], Solution[V=bytes], Solution[V=bytes]]
-    # revealed: tuple[Solution[], Solution[V=bytes]]
-    reveal_type(constraints.solutions_for(V, inferable=tuple[T, V]))
-
-    quantified = constraints.for_all(tuple[T, U])
-    expected = ConstraintSet.lower_bound(bytes, V)
-    static_assert(quantified == expected)
-    # revealed: tuple[Solution[V=bytes]]
-    reveal_type(quantified.solutions_for(V, inferable=tuple[V]))
-
-def noninferable_negated[T, U]() -> None:
-    constraints = ~(ConstraintSet.upper_bound(T, int) | ConstraintSet.upper_bound(T, str)) | ConstraintSet.lower_bound(bytes, U)
-
-    quantified = constraints.for_all(tuple[T])
-    expected = ConstraintSet.lower_bound(bytes, U)
-    static_assert(quantified == expected)
-    # revealed: tuple[Solution[U=bytes]]
-    reveal_type(quantified.solutions_for(U, inferable=tuple[U]))
 ```
 
 ## Call-site upper bounds preserve intersection order
@@ -359,8 +310,7 @@ def get_value(value: GetValue[ConstrainedValue]) -> ConstrainedValue:
     raise NotImplementedError
 
 def typed_dict_union(value: ValueA | ValueB) -> None:
-    # TODO: revealed int
-    # revealed: object
+    # revealed: int
     reveal_type(get_value(value))
 ```
 
@@ -516,4 +466,92 @@ def high_fanout[
     # TODO: sometimes: revealed tuple[Solution[R11=P@high_fanout]]
     # revealed: None
     reveal_type(impossible.solutions_for(R11, inferable=inferable))
+```
+
+## Satisfiability checks exceeding the traversal budget
+
+Independent alternatives can produce too many paths to check within the computation budget. An
+incomplete check returns `bool`, without claiming either literal result. This applies both to
+checking that a constraint set never holds and to checking that its negation always holds. Orderings
+that reach the contradiction early can instead prove the result within the budget.
+
+```py
+from ty_extensions._internal import ConstraintSet
+
+def bounded[A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, X]() -> None:
+    # (A = int ∨ A = str) ∧ … ∧ (R = int ∨ R = str)
+    choices = (
+        (ConstraintSet.equality(A, int) | ConstraintSet.equality(A, str))
+        & (ConstraintSet.equality(B, int) | ConstraintSet.equality(B, str))
+        & (ConstraintSet.equality(C, int) | ConstraintSet.equality(C, str))
+        & (ConstraintSet.equality(D, int) | ConstraintSet.equality(D, str))
+        & (ConstraintSet.equality(E, int) | ConstraintSet.equality(E, str))
+        & (ConstraintSet.equality(F, int) | ConstraintSet.equality(F, str))
+        & (ConstraintSet.equality(G, int) | ConstraintSet.equality(G, str))
+        & (ConstraintSet.equality(H, int) | ConstraintSet.equality(H, str))
+        & (ConstraintSet.equality(I, int) | ConstraintSet.equality(I, str))
+        & (ConstraintSet.equality(J, int) | ConstraintSet.equality(J, str))
+        & (ConstraintSet.equality(K, int) | ConstraintSet.equality(K, str))
+        & (ConstraintSet.equality(L, int) | ConstraintSet.equality(L, str))
+        & (ConstraintSet.equality(M, int) | ConstraintSet.equality(M, str))
+        & (ConstraintSet.equality(N, int) | ConstraintSet.equality(N, str))
+        & (ConstraintSet.equality(O, int) | ConstraintSet.equality(O, str))
+        & (ConstraintSet.equality(P, int) | ConstraintSet.equality(P, str))
+        & (ConstraintSet.equality(Q, int) | ConstraintSet.equality(Q, str))
+        & (ConstraintSet.equality(R, int) | ConstraintSet.equality(R, str))
+    )
+    # Every combination of choices eventually encounters X = int ∧ X = str.
+    impossible = ConstraintSet.equality(X, int) & ConstraintSet.equality(X, str) & choices
+    # TODO: sometimes: revealed Literal[True]
+    # revealed: bool
+    reveal_type(impossible.is_never_satisfied(inferable=tuple[A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, X]))
+
+    # TODO: sometimes: revealed Literal[True]
+    # revealed: bool
+    reveal_type((~impossible).is_always_satisfied(inferable=tuple[A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, X]))
+
+    # Finding one witness for the choices alone does not require exploring every combination.
+    # revealed: Literal[False]
+    reveal_type(choices.is_never_satisfied(inferable=tuple[A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R]))
+```
+
+## Inferring a callback return union from many literals
+
+Each letter must belong to `A` or `B`. Depending on the constraint order, inference can run out of
+budget exploring those choices before the lists fix `A` and `B`.
+
+```py
+from typing import Callable, Literal
+
+type Letters = Literal["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p"]
+
+def identity[T](x: T) -> T:
+    return x
+
+def infer[A, B](callback: Callable[[Letters], A | B], a: list[A], b: list[B]) -> tuple[A, B]:
+    raise NotImplementedError
+
+def check(ints: list[int], strs: list[str]):
+    # TODO: sometimes: revealed tuple[Unknown, Unknown]
+    # revealed: tuple[int, str]
+    reveal_type(infer(identity, ints, strs))
+```
+
+## Union order in an inferred constructor result
+
+The arguments fix `A` to `int` and `B` to `str | None`. The constraint order can affect the order in
+which we display the elements of `A | B`.
+
+```py
+class Box[T]:
+    value: T
+
+    def __init__[A, B](self: "Box[A | B]", left: "Box[A]", right: "Box[B]") -> None: ...
+
+def combine(left: Box[int], right: Box[str | None]):
+    # TODO: sometimes: revealed Box[int | str | None]
+    # TODO: sometimes: revealed Box[int | None | str]
+    # TODO: sometimes: revealed Box[str | None | int]
+    # revealed: Box[None | str | int]
+    reveal_type(Box(left, right))
 ```

@@ -28,10 +28,12 @@
 //! [`await_notification`]: TestServer::await_notification
 
 mod call_hierarchy;
+mod closed_documents;
 mod code_actions;
 mod commands;
 mod completions;
 mod configuration;
+mod diagnostic_snapshots;
 mod file_watching;
 mod folding_range;
 mod goto_definition;
@@ -47,6 +49,7 @@ mod script_preparation;
 mod semantic_tokens;
 mod signature_help;
 mod type_hierarchy;
+mod will_rename_files;
 mod workspace_folders;
 
 use std::collections::{BTreeMap, HashMap, VecDeque};
@@ -71,19 +74,20 @@ use lsp_types::{
     DidCloseTextDocumentNotification, DidCloseTextDocumentParams, DidOpenTextDocumentNotification,
     DidOpenTextDocumentParams, DidSaveTextDocumentNotification, DidSaveTextDocumentParams,
     DocumentDiagnosticParams, DocumentDiagnosticReport, DocumentDiagnosticRequest,
-    ExitNotification, FileEvent, FileSystemWatcher, FoldingRange, FoldingRangeParams, Hover,
-    HoverParams, HoverRequest, InitializeParams, InitializeRequest, InitializeResult,
-    InitializedNotification, InitializedParams, InlayHint, InlayHintClientCapabilities,
-    InlayHintParams, InlayHintRequest, LanguageKind, Notification, PartialResultParams, Position,
-    PrepareRenameRequest, PreviousResultId, PublishDiagnosticsClientCapabilities, Range,
-    RegistrationRequest, Request, SemanticTokens, ShutdownRequest, SignatureHelp,
-    SignatureHelpParams, SignatureHelpRequest, SignatureHelpTriggerKind,
-    TextDocumentClientCapabilities, TextDocumentContentChangeEvent, TextDocumentIdentifier,
-    TextDocumentItem, TextDocumentPositionParams, UnregistrationRequest, Uri,
-    VersionedTextDocumentIdentifier, WorkDoneProgressParams, WorkspaceClientCapabilities,
+    ExitNotification, FileChangeType, FileEvent, FileSystemWatcher, FoldingRange,
+    FoldingRangeParams, Hover, HoverParams, HoverRequest, InitializeParams, InitializeRequest,
+    InitializeResult, InitializedNotification, InitializedParams, InlayHint,
+    InlayHintClientCapabilities, InlayHintParams, InlayHintRequest, LanguageKind, Notification,
+    PartialResultParams, Position, PrepareRenameRequest, PreviousResultId,
+    PublishDiagnosticsClientCapabilities, Range, RegistrationRequest, Request, SemanticTokens,
+    ShutdownRequest, SignatureHelp, SignatureHelpParams, SignatureHelpRequest,
+    SignatureHelpTriggerKind, TextDocumentClientCapabilities, TextDocumentContentChangeEvent,
+    TextDocumentIdentifier, TextDocumentItem, TextDocumentPositionParams, UnregistrationRequest,
+    Uri, VersionedTextDocumentIdentifier, WorkDoneProgressParams, WorkspaceClientCapabilities,
     WorkspaceDiagnosticParams, WorkspaceDiagnosticReport, WorkspaceDiagnosticRequest,
     WorkspaceEdit, WorkspaceFolder, WorkspaceFoldersChangeEvent, WorkspaceFoldersInitializeParams,
 };
+use lsp_types::{FileRename, WillRenameFilesRequest};
 #[cfg(feature = "test-uv")]
 use ruff_db::system::System as _;
 use ruff_db::system::{OsSystem, SystemPath, SystemPathBuf, SystemVirtualPath, TestSystem};
@@ -947,6 +951,18 @@ impl TestServer {
         self.send_notification::<DidChangeWatchedFilesNotification>(params);
     }
 
+    /// Sends a `workspace/didChangeWatchedFiles` notification for one path.
+    pub(crate) fn did_change_watched_file(
+        &mut self,
+        path: impl AsRef<SystemPath>,
+        kind: FileChangeType,
+    ) {
+        self.did_change_watched_files(vec![FileEvent {
+            uri: self.file_uri(path),
+            kind,
+        }]);
+    }
+
     /// Send a `workspace/didChangeWorkspaceFolders` notification with the given added/removed
     /// workspace folders. The paths provided should be paths to the root of the workspace folder.
     pub(crate) fn change_workspace_folders<P: AsRef<SystemPath>>(
@@ -1009,6 +1025,10 @@ impl TestServer {
                 work_done_progress_params: WorkDoneProgressParams::default(),
             }),
         )
+    }
+
+    pub(crate) fn will_rename_files(&mut self, files: Vec<FileRename>) -> Option<WorkspaceEdit> {
+        self.send_request_await::<WillRenameFilesRequest>(lsp_types::RenameFilesParams { files })
     }
 
     /// Send a `textDocument/diagnostic` request for the document at the given path.
@@ -1168,6 +1188,36 @@ impl TestServer {
             work_done_progress_params: WorkDoneProgressParams::default(),
             partial_result_params: PartialResultParams::default(),
         })
+    }
+
+    pub(crate) fn document_highlights_request(
+        &mut self,
+        uri: &Uri,
+        position: Position,
+    ) -> Option<Vec<lsp_types::DocumentHighlight>> {
+        self.send_request_await::<lsp_types::DocumentHighlightRequest>(
+            lsp_types::DocumentHighlightParams {
+                text_document_position_params: lsp_types::TextDocumentPositionParams {
+                    text_document: TextDocumentIdentifier { uri: uri.clone() },
+                    position,
+                },
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default(),
+            },
+        )
+    }
+
+    pub(crate) fn document_symbols_request(
+        &mut self,
+        uri: &Uri,
+    ) -> Option<lsp_types::DocumentSymbolResponse> {
+        self.send_request_await::<lsp_types::DocumentSymbolRequest>(
+            lsp_types::DocumentSymbolParams {
+                text_document: TextDocumentIdentifier { uri: uri.clone() },
+                work_done_progress_params: WorkDoneProgressParams::default(),
+                partial_result_params: PartialResultParams::default(),
+            },
+        )
     }
 
     /// Adds a workspace folder configuration to this wrapper's state.
@@ -1336,16 +1386,23 @@ impl TestServerBuilder {
         self
     }
 
-    /// Enable uv integration using the uv executable on the test process's PATH.
+    /// Use the uv executable on the test process's PATH.
     #[cfg(feature = "test-uv")]
-    pub(crate) fn with_real_uv(mut self, use_uv: UseUv) -> Result<Self> {
+    pub(crate) fn with_real_uv(mut self) -> Result<Self> {
         let uv = OsSystem::default().which("uv")?;
         self.env_vars
             .extend(uv_test_env_vars().map(|(name, value)| (name.to_owned(), Some(value))));
-        Ok(self.with_use_uv(use_uv).with_env_var("UV", uv.as_str()))
+        Ok(self.with_env_var("UV", uv.as_str()))
     }
 
-    /// Configure which uv integrations the test server enables.
+    /// Select uv as the script project manager in the editor configuration.
+    pub(crate) fn with_uv_script_manager(mut self) -> Self {
+        let options = self.initialization_options.get_or_insert_with(|| json!({}));
+        options["configuration"]["project-manager"]["script"] = json!("uv");
+        self
+    }
+
+    /// Set the legacy `experimental.useUv` editor option.
     pub(crate) fn with_use_uv(mut self, use_uv: UseUv) -> Self {
         self.initialization_options.get_or_insert_with(|| json!({}))["experimental"]["useUv"] =
             json!(use_uv);
@@ -1403,6 +1460,17 @@ impl TestServerBuilder {
         } else {
             None
         };
+        self
+    }
+
+    /// Enable or disable hierarchical document symbol responses.
+    pub(crate) fn enable_hierarchical_document_symbols(mut self, enabled: bool) -> Self {
+        self.client_capabilities
+            .text_document
+            .get_or_insert_default()
+            .document_symbol
+            .get_or_insert_default()
+            .hierarchical_document_symbol_support = Some(enabled);
         self
     }
 
@@ -1615,7 +1683,6 @@ impl TestServerBuilder {
     }
 
     /// Write multiple files to the test directory
-    #[expect(dead_code)]
     pub(crate) fn with_files<P, C, I>(mut self, files: I) -> Result<Self>
     where
         I: IntoIterator<Item = (P, C)>,
@@ -1681,6 +1748,11 @@ impl TestContext {
             .map_err(|()| anyhow!("Failed to convert root directory to uri"))?;
         settings.add_filter(&tempdir_filter(project_dir.as_str()), "<temp_dir>/");
         settings.add_filter(&tempdir_filter(project_dir_uri.path()), "<temp_dir>/");
+        // Absolute globs use forward slashes on every platform.
+        settings.add_filter(
+            &tempdir_filter(project_dir.as_str().replace('\\', "/")),
+            "<temp_dir>/",
+        );
         settings.add_filter(r#"\\\\"#, "/");
         settings.add_filter(
             r#"The system cannot find the file specified."#,

@@ -1,7 +1,12 @@
+use std::cell::RefCell;
+
+use rustc_hash::FxHashMap;
+
 use crate::{
-    Db, ProgramEnvironment,
+    Db, Program, ProgramEnvironment,
     types::{
-        BindingContext, BoundTypeVarIdentity, BoundTypeVarInstance, StaticClassLiteral, Type,
+        BindingContext, BoundTypeVarIdentity, BoundTypeVarInstance, SelfTypeVarOrigin,
+        StaticClassLiteral, Type, UnionType,
         attribute_write::{DescriptorSetterDomain, descriptor_setter_domain},
     },
 };
@@ -20,6 +25,7 @@ impl<'db> StaticClassLiteral<'db> {
     ) -> Type<'db> {
         Type::TypeVar(BoundTypeVarInstance::synthetic_self(
             db,
+            SelfTypeVarOrigin::Class(self.into()),
             Type::instance(db, env, self.identity_specialization(db)),
             BindingContext::Definition(self.definition(db)),
         ))
@@ -82,22 +88,20 @@ impl<'db> MemberVariance<'db> {
 }
 
 impl<'db> VarianceInferable<'db> for MemberVariance<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         let write = match self.write_domain {
             DescriptorSetterDomain::Known(ty) => ty
                 .with_polarity(TypeVarVariance::Contravariant)
-                .variance_of(db, env, typevar),
+                .build_variance_term(context),
             // An unresolved write domain does not erase a known read requirement.
             DescriptorSetterDomain::Missing | DescriptorSetterDomain::Deferred => {
                 VarianceTerm::BIVARIANT
             }
         };
-        VarianceTerm::join(db, [self.read_ty.variance_of(db, env, typevar), write])
+        VarianceTerm::join(
+            context.db,
+            [self.read_ty.build_variance_term(context), write],
+        )
     }
 }
 
@@ -225,6 +229,77 @@ impl std::iter::FromIterator<Self> for TypeVarVariance {
     }
 }
 
+/// Inputs shared while constructing a symbolic variance term.
+pub(crate) struct VarianceContext<'env, 'db> {
+    pub(super) db: &'db dyn Db,
+    pub(super) env: &'env ProgramEnvironment<'db>,
+    pub(super) typevar: BoundTypeVarIdentity<'db>,
+    /// Within a tracked union query, reuse nested union terms locally so a
+    /// structural traversal only keeps one union query on the stack.
+    nested_unions: Option<&'env RefCell<FxHashMap<UnionType<'db>, VarianceTerm<'db>>>>,
+}
+
+impl<'env, 'db> VarianceContext<'env, 'db> {
+    pub(super) fn new(
+        db: &'db dyn Db,
+        env: &'env ProgramEnvironment<'db>,
+        typevar: BoundTypeVarIdentity<'db>,
+    ) -> Self {
+        Self {
+            db,
+            env,
+            typevar,
+            nested_unions: None,
+        }
+    }
+
+    pub(super) fn union_term(&self, union: UnionType<'db>) -> VarianceTerm<'db> {
+        let Some(nested) = self.nested_unions else {
+            return union_variance_term(self.db, union, self.env.program(self.db), self.typevar);
+        };
+        if let Some(term) = nested.borrow().get(&union) {
+            return *term;
+        }
+        let term = self.build_union_term(union);
+        nested.borrow_mut().insert(union, term);
+        term
+    }
+
+    fn build_union_term(&self, union: UnionType<'db>) -> VarianceTerm<'db> {
+        VarianceTerm::union(
+            self.db,
+            self.typevar,
+            union
+                .elements(self.db)
+                .iter()
+                .map(|ty| ty.build_variance_term(self)),
+        )
+    }
+}
+
+/// Each variant of a recursive schema can refer to the same union in one of its fields.
+/// Share the symbolic term across those fields. Nested unions within a term, such as
+/// the inner optional type in `tuple[T | None] | None`, share the enclosing query.
+#[salsa::tracked(
+    returns(copy),
+    cycle_initial=|_, _, _, _, _, _| VarianceTerm::BIVARIANT,
+    heap_size=ruff_memory_usage::heap_size
+)]
+fn union_variance_term<'db>(
+    db: &'db dyn Db,
+    union: UnionType<'db>,
+    program: Program<'db>,
+    typevar: BoundTypeVarIdentity<'db>,
+) -> VarianceTerm<'db> {
+    let context = VarianceContext {
+        db,
+        env: &ProgramEnvironment::from_program(program),
+        typevar,
+        nested_unions: Some(&RefCell::default()),
+    };
+    context.build_union_term(union)
+}
+
 pub(crate) trait VarianceInferable<'db>: Sized {
     /// Builds a variance expression without choosing how protocol declarations are evaluated.
     ///
@@ -236,7 +311,12 @@ pub(crate) trait VarianceInferable<'db>: Sized {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db>;
+    ) -> VarianceTerm<'db> {
+        self.build_variance_term(&VarianceContext::new(db, env, typevar))
+    }
+
+    /// Continue building the term for a structural member in the current traversal.
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db>;
 
     /// Creates a `VarianceInferable` that applies `polarity` (see
     /// `TypeVarVariance::compose`) to the result of variance inference on the
@@ -268,18 +348,14 @@ impl<'db, T> VarianceInferable<'db> for WithPolarity<T>
 where
     T: VarianceInferable<'db>,
 {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         let WithPolarity {
             variance_inferable,
             polarity,
         } = self;
 
-        VarianceTerm::from(polarity)
-            .compose_thunk(db, || variance_inferable.variance_of(db, env, typevar))
+        VarianceTerm::from(polarity).compose_thunk(context.db, || {
+            variance_inferable.build_variance_term(context)
+        })
     }
 }

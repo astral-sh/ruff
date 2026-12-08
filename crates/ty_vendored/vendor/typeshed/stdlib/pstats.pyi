@@ -1,7 +1,7 @@
 """Class for printing reports on profiled python code."""
 
 import sys
-from _typeshed import StrOrBytesPath
+from _typeshed import FloatInt, StrOrBytesPath
 from collections.abc import Iterable
 from cProfile import Profile as _cProfile
 from dataclasses import dataclass
@@ -51,10 +51,10 @@ class FunctionProfile:
     """FunctionProfile(ncalls: str, tottime: float, percall_tottime: float, cumtime: float, percall_cumtime: float, file_name: str, line_number: int)"""
 
     ncalls: str
-    tottime: float
-    percall_tottime: float
-    cumtime: float
-    percall_cumtime: float
+    tottime: FloatInt
+    percall_tottime: FloatInt
+    cumtime: FloatInt
+    percall_cumtime: FloatInt
     file_name: str
     line_number: int
 
@@ -62,7 +62,7 @@ class FunctionProfile:
 class StatsProfile:
     """Class for keeping track of an item in inventory."""
 
-    total_tt: float
+    total_tt: FloatInt
     func_profiles: dict[str, FunctionProfile]
 
 _SortArgDict: TypeAlias = dict[str, tuple[tuple[tuple[int, int], ...], str]]
@@ -103,15 +103,15 @@ class Stats:
     sort_arg_dict_default: _SortArgDict
     def __init__(
         self,
-        arg: None | str | Profile | _cProfile = None,
+        arg: str | Profile | _cProfile | None = None,
         /,
-        *args: None | str | Profile | _cProfile | Self,
+        *args: str | Profile | _cProfile | Self | None,
         stream: IO[Any] | None = None,
     ) -> None: ...
-    def init(self, arg: None | str | Profile | _cProfile) -> None: ...
-    def load_stats(self, arg: None | str | Profile | _cProfile) -> None: ...
+    def init(self, arg: str | Profile | _cProfile | None) -> None: ...
+    def load_stats(self, arg: str | Profile | _cProfile | None) -> None: ...
     def get_top_level_stats(self) -> None: ...
-    def add(self, *arg_list: None | str | Profile | _cProfile | Self) -> Self: ...
+    def add(self, *arg_list: str | Profile | _cProfile | Self | None) -> Self: ...
     def dump_stats(self, filename: StrOrBytesPath) -> None:
         """Write the profile data to a file we know how to load back."""
 

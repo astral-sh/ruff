@@ -91,6 +91,52 @@ fn exclude_scripts_only_applies_to_implicitly_discovered_files() -> anyhow::Resu
 }
 
 #[test]
+fn force_exclude_scripts() -> anyhow::Result<()> {
+    let case = CliTest::with_files([
+        ("main.py", "missing_main"),
+        (
+            "script.py",
+            r"
+            # /// script
+            # dependencies = []
+            # ///
+            missing_script
+            ",
+        ),
+    ])?;
+
+    let mut command = case.command();
+    command
+        .env("TY_OUTPUT_FORMAT", "concise")
+        .args(["--force-exclude", "main.py", "script.py"]);
+
+    assert_cmd_snapshot!(command, @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    main.py:1:1: error[unresolved-reference] Name `missing_main` used when not defined
+    script.py:5:1: error[unresolved-reference] Name `missing_script` used when not defined
+    Found 2 diagnostics
+
+    ----- stderr -----
+    ");
+
+    case.write_file("ty.toml", "[src]\nexclude-scripts = true\n")?;
+
+    assert_cmd_snapshot!(command, @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    main.py:1:1: error[unresolved-reference] Name `missing_main` used when not defined
+    Found 1 diagnostic
+
+    ----- stderr -----
+    ");
+
+    Ok(())
+}
+
+#[test]
 fn exclude_scripts_ignores_scripts_with_invalid_toml() -> anyhow::Result<()> {
     let case = CliTest::with_files([
         ("main.py", "value: int = 1"),
@@ -1241,6 +1287,38 @@ fn invalid_exclude_pattern() -> anyhow::Result<()> {
       |
     "#);
 
+    Ok(())
+}
+
+#[test]
+fn response_files_preserve_literal_at_paths() -> anyhow::Result<()> {
+    // Preserve existing @-prefixed paths so filenames from integrations cannot select unrelated files.
+    let case = CliTest::with_files([
+        ("@list.py", "value: int = 'literal'"),
+        ("list.py", "other.py\n"),
+        ("@package/main.py", "value: int = 'directory'"),
+        ("package", "other.py\n"),
+        ("other.py", ""),
+        ("outer.args", "@inner.args\n"),
+        ("inner.args", "@package\n"),
+    ])?;
+
+    assert_cmd_snapshot!(case.command().args([
+        "--output-format",
+        "concise",
+        "@list.py",
+        "--",
+        "@outer.args",
+    ]), @r#"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    @list.py:1:14: error[invalid-assignment] Object of type `Literal["literal"]` is not assignable to `int`
+    @package/main.py:1:14: error[invalid-assignment] Object of type `Literal["directory"]` is not assignable to `int`
+    Found 2 diagnostics
+
+    ----- stderr -----
+    "#);
     Ok(())
 }
 

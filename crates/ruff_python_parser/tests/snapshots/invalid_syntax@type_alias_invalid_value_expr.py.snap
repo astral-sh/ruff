@@ -155,7 +155,7 @@ Module(
   |
 1 | type x = *y
 2 | type x = yield y
-  |          ^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |          ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 3 | type x = yield from y
 4 | type x = x := 1
   |
@@ -165,7 +165,7 @@ Module(
 1 | type x = *y
 2 | type x = yield y
 3 | type x = yield from y
-  |          ^^^^^^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |          ^^^^^^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 4 | type x = x := 1
   |
 

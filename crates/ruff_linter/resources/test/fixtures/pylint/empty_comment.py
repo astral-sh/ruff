@@ -14,10 +14,6 @@
 # trailing `#` characters are not considered empty comments ###
 
 
-def foo():  # this comment is OK, the one below is not
-    pass  #
-
-
 # the lines below have no comments and are OK
 def bar():
     pass
@@ -51,8 +47,3 @@ x = 1
 #
 ##
 #
-
-# This should be removed.
-
-α = 1
-α#

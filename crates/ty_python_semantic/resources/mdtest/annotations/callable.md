@@ -366,6 +366,25 @@ def expects_str_return(c: Callable[[int | str], str]) -> None:
 expects_str_return(wide_return_converter)
 ```
 
+## Overloaded bound method assignability
+
+When both overloads accept any receiver, their parameter types together cover the callable's input
+union.
+
+```py
+from typing import Callable, overload
+
+class Parser:
+    @overload
+    def parse(self: object, x: int, /) -> int: ...
+    @overload
+    def parse(self: object, x: str, /) -> str: ...
+    def parse(self: object, x: int | str, /) -> int | str:
+        return x
+
+parse: Callable[[int | str], int | str] = Parser().parse  # ok
+```
+
 ## Union
 
 ```py
@@ -534,10 +553,10 @@ on function-like callables:
 
 ```py
 def f_wrong(c: Callable[[], None]):
-    # error: [unresolved-attribute] "Object of type `() -> None` has no attribute `__qualname__`"
+    # error: [missing-attribute] "Object of type `() -> None` has no attribute `__qualname__`"
     c.__qualname__
 
-    # error: [unresolved-attribute] "Unresolved attribute `__qualname__` on type `() -> None`"
+    # error: [missing-attribute] "Unresolved attribute `__qualname__` on type `() -> None`"
     c.__qualname__ = "my_callable"
 ```
 
@@ -572,7 +591,7 @@ def f_okay(c: Callable[[], None]):
         # into a writable attribute...? What would that look like? Something like this?
         if (
             hasattr(type(c), "__qualname__")
-            and isinstance(descriptor := type(c).__qualname__, property)
+            and isinstance(descriptor := vars(type(c)).get("__qualname__"), property)
             and descriptor.fset is not None
         ):
             c.__qualname__ = "my_callable"  # error: [invalid-assignment]
@@ -594,6 +613,89 @@ class A(Base):
 
 # revealed: () -> A
 reveal_type(into_regular_callable(A))
+```
+
+### Callable objects used as `__new__`
+
+In the example below, a callable object creates instances of `Product`. Passing the class as a
+callback accepts the same arguments as constructing it directly: the constructor supplies `cls`,
+leaving the integer argument for the caller.
+
+```py
+from typing import Callable
+
+class Factory:
+    def __call__(self, cls: "type[Product]", value: int) -> "Product":
+        return object.__new__(cls)
+
+class Product:
+    __new__ = Factory()
+
+def create(factory: Callable[[int], Product]) -> Product:
+    return factory(1)
+
+reveal_type(create(Product))  # revealed: Product
+```
+
+### Unions of callable objects used as `__new__`
+
+In the example below, the selected constructor either returns its string argument or its length.
+Both alternatives accept a string, and converting the class to a callback preserves both possible
+return types.
+
+```py
+from typing import Callable
+
+class Text:
+    def __call__(self, cls: type, value: str) -> str:
+        return value
+
+class Length:
+    def __call__(self, cls: type, value: str) -> int:
+        return len(value)
+
+def check(use_text: bool):
+    class Convert:
+        __new__ = Text() if use_text else Length()
+
+    converter: Callable[[str], str | int] = Convert
+    reveal_type(converter("abc"))  # revealed: str | int
+```
+
+### Callable objects used as metaclass `__call__`
+
+In the example below, the metaclass delegates construction to a callable object that returns a
+string. Converting the class to a callback uses this object's signature. Since the object is not a
+descriptor, the class is not passed as an additional argument.
+
+```py
+from typing import Callable
+
+class Convert:
+    def __call__(self, value: int) -> str:
+        return str(value)
+
+class Meta(type):
+    __call__ = Convert()
+
+class Product(metaclass=Meta): ...
+
+def convert(callback: Callable[[int], str]) -> str:
+    return callback(1)
+
+reveal_type(convert(Product))  # revealed: str
+```
+
+### Classes with unknown bases
+
+In the example below, the unknown base class may provide a constructor that accepts an argument. We
+therefore allow the subclass to be passed to `map` as a callback.
+
+```py
+def example(base):
+    class ImportItem(base): ...
+
+    map(ImportItem, [])
 ```
 
 ## Nested callable relations still reach the leaf mismatch

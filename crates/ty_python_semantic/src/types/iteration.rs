@@ -7,13 +7,128 @@ use crate::types::{
     call::CallErrorKind,
     context::InferContext,
     diagnostic::NOT_ITERABLE,
+    function::function_has_stub_body,
+    infer::infer_expression_types,
     todo_type,
     tuple::{TupleSpec, TupleSpecBuilder},
 };
 use compact_str::ToCompactString;
+use ruff_db::diagnostic::{Annotation, Span};
+use ruff_db::parsed::parsed_module;
+use ruff_db::source::source_text;
 use ruff_python_ast as ast;
+use ruff_python_ast::name::Name;
+use ruff_python_trivia::first_non_trivia_token;
+use ruff_text_size::{Ranged, TextRange};
 use std::borrow::Cow;
-use ty_python_core::EvaluationMode;
+use ty_module_resolver::{SearchPath, file_to_module};
+use ty_python_core::definition::{Definition, DefinitionKind};
+use ty_python_core::{EvaluationMode, semantic_index};
+
+/// Points to a coroutine declaration that may have been intended to describe an async generator.
+pub(super) fn add_async_generator_stub_help<'db>(
+    db: &'db dyn Db,
+    diagnostic: &mut LintDiagnosticGuard<'_, '_>,
+    definition: Definition<'db>,
+) {
+    let Some((span, name)) = async_generator_stub_declaration(db, definition) else {
+        return;
+    };
+    let is_first_party = diagnostic
+        .primary_span()
+        .is_some_and(|primary| primary.file() == span.file())
+        || file_to_module(db, definition.program_file(db).resolver_file(db))
+            .and_then(|module| module.search_path(db))
+            .is_some_and(SearchPath::is_first_party);
+
+    diagnostic.annotate(
+        Annotation::secondary(span.clone())
+            .message("Without `yield` in the function body this function returns a coroutine"),
+    );
+    if is_first_party {
+        diagnostic.help(format_args!(
+            "To declare `{name}` as an async generator, use `def` rather than `async def` or add `yield` to the body"
+        ));
+    } else {
+        diagnostic.help(
+            "If an async generator was intended, report this stub to the library maintainers",
+        );
+    }
+}
+
+/// Only stub-like bodies warrant advice about changing the declaration. A coroutine with an
+/// implementation can intentionally return an async iterator, which its caller must await.
+#[salsa::tracked]
+fn async_generator_stub_declaration<'db>(
+    db: &'db dyn Db,
+    definition: Definition<'db>,
+) -> Option<(Span, Name)> {
+    let DefinitionKind::Function(function) = definition.kind(db) else {
+        return None;
+    };
+    let module = parsed_module(db, definition.program_file(db).python_file(db)).load(db);
+    let node = function.node(&module);
+    if !node.is_async || !function_has_stub_body(node) {
+        return None;
+    }
+    // The function starts at `async` unless it has decorators. Skip the trivia after
+    // the last decorator without requesting the entire token stream of an imported stub.
+    let start = if let Some(decorator) = node.decorator_list.last() {
+        first_non_trivia_token(decorator.end(), &source_text(db, definition.file(db)))?.start()
+    } else {
+        node.start()
+    };
+    let end = node
+        .returns
+        .as_ref()
+        .map_or(node.parameters.end(), |returns| returns.end());
+    Some((
+        Span::from(definition.file(db)).with_range(TextRange::new(start, end)),
+        node.name.id.clone(),
+    ))
+}
+
+/// Finds the declaration for a directly called, non-overloaded iterable factory.
+///
+/// The iterable has already been inferred as a standalone expression. Reuse that result rather
+/// than inferring its enclosing scope while that scope's diagnostics are still being collected.
+fn iterable_factory_definition<'db>(
+    context: &InferContext<'db, '_>,
+    iterable_node: ast::AnyNodeRef,
+) -> Option<Definition<'db>> {
+    let call = *iterable_node.as_expr_call()?;
+    let db = context.db();
+    let expression = semantic_index(db, context.program_file()).try_expression(call)?;
+    let inference = infer_expression_types(db, expression, TypeContext::default());
+    let bindings = inference
+        .expression_type(call.func.as_ref())
+        .bindings(db, context.program_environment());
+    let [overload] = bindings.single_element()?.overloads() else {
+        return None;
+    };
+    overload.signature.definition()
+}
+
+/// Extract precise element types for membership in an immediately consumed list or set display.
+///
+/// The ordinary inferred container type remains unchanged. Set construction can remove duplicates,
+/// so these elements do not describe an iteration order or an exact length.
+pub(super) fn extract_literal_container_element_types<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    expression: &ast::Expr,
+    expression_type: impl FnMut(&ast::Expr) -> Type<'db>,
+) -> Option<Box<[Type<'db>]>> {
+    match expression {
+        ast::Expr::List(_) => {
+            extract_fixed_length_iterable_element_types(db, env, expression, expression_type)
+        }
+        ast::Expr::Set(set) if !set.elts.iter().any(ast::Expr::is_starred_expr) => {
+            Some(set.elts.iter().map(expression_type).collect())
+        }
+        _ => None,
+    }
+}
 
 /// Extract the element types from an expression with a statically known fixed-length iteration.
 ///
@@ -68,6 +183,31 @@ pub(crate) fn extract_fixed_length_iterable_element_types<'db>(
 }
 
 impl<'db> Type<'db> {
+    /// Recognizes coroutines whose results can be iterated over asynchronously.
+    ///
+    /// These can arise from async generator stubs that omit `yield`, or from
+    /// coroutine functions whose results need to be awaited before iteration.
+    pub(super) fn coroutine_returning_async_iterable(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Option<Type<'db>> {
+        let Type::NominalInstance(instance) = self else {
+            return None;
+        };
+        if !instance.has_known_class(db, KnownClass::CoroutineType) {
+            return None;
+        }
+        let result = self.try_await(db, env).ok()?;
+        if result.is_dynamic() || result.is_never() {
+            return None;
+        }
+        result
+            .try_iterate_with_mode(db, env, EvaluationMode::Async)
+            .ok()?;
+        Some(result)
+    }
+
     /// Returns a tuple spec describing the elements that are produced when iterating over `self`.
     ///
     /// This method should only be used outside of type checking because it omits any errors.
@@ -168,12 +308,9 @@ impl<'db> Type<'db> {
                     Some(Cow::Owned(TupleSpec::homogeneous(Type::unknown())))
                 }
                 Type::TypeAlias(alias) => non_async_special_case(db, env, alias.value_type(db)),
-                Type::Recursive(recursive) => recursive.map_or_else(
-                    db,
-                    env,
-                    || None,
-                    |unfolded| non_async_special_case(db, env, unfolded),
-                ),
+                Type::Recursive(recursive) => {
+                    non_async_special_case(db, env, recursive.unfold(db, env).into_unfolded()?)
+                }
                 Type::TypeVar(tvar) => match tvar.typevar(db).bound_or_constraints(db, env)? {
                     TypeVarBoundOrConstraints::UpperBound(bound) => {
                         non_async_special_case(db, env, bound)
@@ -368,6 +505,37 @@ impl<'db> Type<'db> {
             return Ok(special_case);
         }
 
+        // Keep the element type for repeated iteration over the same type. Failures
+        // need the full method bindings for diagnostics, which we don't want to retain.
+        #[salsa::tracked(
+            returns(copy),
+            cycle_result=|_, _, _, _| None,
+            heap_size=ruff_memory_usage::heap_size
+        )]
+        fn iteration_element_type<'db>(
+            db: &'db dyn Db,
+            program: ty_python_core::Program<'db>,
+            iterable: Type<'db>,
+        ) -> Option<Type<'db>> {
+            iterable
+                .try_iteration_element_type(db, &ProgramEnvironment::from_program(program))
+                .ok()
+        }
+
+        let element = match iteration_element_type(db, env.program(db), self) {
+            Some(element) => element,
+            None => self.try_iteration_element_type(db, env)?,
+        };
+        Ok(Cow::Owned(TupleSpec::homogeneous(element)))
+    }
+
+    /// Resolve synchronous iteration, including the fallback to `__getitem__`.
+    fn try_iteration_element_type(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Result<Type<'db>, IterationError<'db>> {
+        let mode = EvaluationMode::Sync;
         let try_call_dunder_getitem = || {
             self.try_call_dunder(
                 db,
@@ -405,15 +573,13 @@ impl<'db> Type<'db> {
             Ok(iterator) => {
                 // `__iter__` is definitely bound and calling it succeeds.
                 // See what calling `__next__` on the object returned by `__iter__` gives us...
-                try_call_dunder_next_on_iterator(iterator)
-                    .map(|ty| Cow::Owned(TupleSpec::homogeneous(ty)))
-                    .map_err(
-                        |dunder_next_error| IterationError::IterReturnsInvalidIterator {
-                            iterator,
-                            dunder_error: dunder_next_error,
-                            mode,
-                        },
-                    )
+                try_call_dunder_next_on_iterator(iterator).map_err(|dunder_next_error| {
+                    IterationError::IterReturnsInvalidIterator {
+                        iterator,
+                        dunder_error: dunder_next_error,
+                        mode,
+                    }
+                })
             }
 
             // `__iter__` is possibly unbound...
@@ -434,12 +600,12 @@ impl<'db> Type<'db> {
                                 // and the type returned by the `__getitem__` method.
                                 //
                                 // No diagnostic is emitted; iteration will always succeed!
-                                Cow::Owned(TupleSpec::homogeneous(UnionType::from_two_elements(
+                                UnionType::from_two_elements(
                                     db,
                                     env,
                                     dunder_next_return,
                                     dunder_getitem_return_type,
-                                )))
+                                )
                             })
                             .map_err(|dunder_getitem_error| {
                                 IterationError::PossiblyUnboundIterAndGetitemError {
@@ -468,13 +634,13 @@ impl<'db> Type<'db> {
             }
 
             // There's no `__iter__` method. Try `__getitem__` instead...
-            Err(CallDunderError::MethodNotAvailable) => try_call_dunder_getitem()
-                .map(|ty| Cow::Owned(TupleSpec::homogeneous(ty)))
-                .map_err(
-                    |dunder_getitem_error| IterationError::UnboundIterAndGetitemError {
+            Err(CallDunderError::MethodNotAvailable) => {
+                try_call_dunder_getitem().map_err(|dunder_getitem_error| {
+                    IterationError::UnboundIterAndGetitemError {
                         dunder_getitem_error,
-                    },
-                ),
+                    }
+                })
+            }
         }
     }
 }
@@ -1070,7 +1236,17 @@ impl<'db> IterationError<'db> {
             },
 
             IterationError::UnboundAiterError => {
-                reporter.is_not("It has no `__aiter__` method", ErrorContext::Disabled);
+                let mut diagnostic =
+                    reporter.is_not("It has no `__aiter__` method", ErrorContext::Disabled);
+                if iterable_type
+                    .coroutine_returning_async_iterable(db, env)
+                    .is_some()
+                {
+                    diagnostic.help("`await` the coroutine before iterating over its result");
+                    if let Some(definition) = iterable_factory_definition(context, iterable_node) {
+                        add_async_generator_stub_help(db, &mut diagnostic, definition);
+                    }
+                }
             }
         }
     }
