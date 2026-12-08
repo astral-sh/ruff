@@ -1029,6 +1029,55 @@ mod tests {
     }
 
     #[test]
+    fn new_directory_respects_sparse_includes_and_incremental_paths() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let fs = system.memory_file_system().clone();
+        let root = SystemPathBuf::from("/project");
+        fs.write_files_all([
+            (
+                "/project/ty.toml",
+                r#"
+                [src]
+                include = ["packages/*/src/**", "packages/*/dist/**"]
+                exclude = ["!packages/*/dist/", "packages/*/src/generated/"]
+            "#,
+            ),
+            ("/project/packages/old/src/main.py", ""),
+            ("/project/packages/old/docs/ignored.py", ""),
+        ])?;
+        let metadata = ProjectMetadata::discover(&root, &system)?;
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        let project = db.project();
+        assert_eq!(project.files(&db).len(), 1);
+
+        fs.write_files_all([
+            ("/project/packages/new/src/main.py", ""),
+            ("/project/packages/new/src/generated/code.py", ""),
+            ("/project/packages/new/docs/ignored.py", ""),
+            ("/project/packages/new/dist/reincluded.py", ""),
+            // No event for this sibling yet. The incremental walk must not index it.
+            ("/project/packages/other/src/main.py", ""),
+        ])?;
+        // Match the walker's native separators in the simulated directory event.
+        db.apply_changes(&[ChangeEvent::Created {
+            path: fs.canonicalize(root.join("packages/new"))?,
+            kind: crate::watch::CreatedKind::Directory,
+        }]);
+        let files = project.files(&db);
+        assert_eq!(files.len(), 3);
+        for relative in [
+            "packages/old/src/main.py",
+            "packages/new/src/main.py",
+            "packages/new/dist/reincluded.py",
+        ] {
+            let path = fs.canonicalize(root.join(relative))?;
+            assert!(files.contains(system_path_to_file(&db, path)?));
+        }
+
+        Ok(())
+    }
+
+    #[test]
     fn unrelated_file_change_does_not_advance_revision() -> anyhow::Result<()> {
         let system = TestSystem::default();
         let fs = system.memory_file_system().clone();
