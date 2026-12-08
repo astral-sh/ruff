@@ -1,3 +1,15 @@
+/**
+ * For schema validation and hovers, we translate the parsed TOML into a
+ * JSON AST that VS Code's JSON language service can use directly.
+ *
+ * For example, the dotted key in `rules.all = "wat"` creates nested objects
+ * like those in `{"rules":{"all":"wat"}}`. The string node keeps its TOML
+ * range `12..17`, so Monaco underlines `"wat"` without remapping offsets.
+ *
+ * An unfinished assignment like `rules.all =` may be missing from the tree.
+ * To suggest values, we use the path at the cursor to build just the JSON
+ * prefix `{"rules":{"all":`.
+ */
 import init, {
   completionContext,
   parse,
@@ -8,6 +20,7 @@ import {
   type ASTNode,
   getLanguageService,
   type JSONSchema,
+  type MatchingSchema,
 } from "vscode-json-languageservice";
 import { TextDocument } from "vscode-languageserver-textdocument";
 import { DiagnosticSeverity } from "vscode-languageserver-types";
@@ -17,6 +30,7 @@ const schemaUri = "inmemory://playground/settings.schema.json";
 let settingsSchema: JSONSchema;
 
 export async function configure(schema: JSONSchema) {
+  cached = undefined;
   settingsSchema = { ...schema, id: schemaUri };
   service.configure({
     schemas: [
@@ -38,7 +52,23 @@ function schemaDocument(text: string, root?: ASTNode) {
   const ast = root
     ? service.newJSONDocument(root)
     : service.parseJSONDocument(doc);
-  return { doc, ast, schema };
+  let matches: PromiseLike<MatchingSchema[]> | undefined;
+  function matchingSchemas() {
+    return (matches ??= service.getMatchingSchemas(doc, ast, schema));
+  }
+  async function schemaFor(
+    node: ASTNode | undefined,
+    field: "properties" | "description",
+  ) {
+    // For an invalid value the service can return every branch of a oneOf.
+    return (await matchingSchemas()).find(
+      (m) =>
+        m.node === node &&
+        m.schema[field] &&
+        (m.schema.const === undefined || m.schema.const === node.value),
+    )?.schema;
+  }
+  return { doc, ast, schema, schemaFor, matchingSchemas };
 }
 
 function location(span: Span) {
@@ -122,12 +152,45 @@ function tomlDocument(text: string) {
     });
   }
   return {
+    text,
     tokens,
     dates,
     errors,
     hasError,
     ...schemaDocument(text, build(root)),
   };
+}
+
+let cached: ReturnType<typeof tomlDocument> | undefined;
+function load(text: string) {
+  if (cached?.text !== text) cached = tomlDocument(text);
+  return cached;
+}
+
+export async function hover(text: string, offset: number) {
+  const { tokens, schemaFor } = load(text);
+  // A TOML table's entries can be spread across the file. Only individual
+  // keys and scalar values have reliable, non-overlapping ranges.
+  let node = tokens.find(
+    (n) => n.offset <= offset && offset < n.offset + n.length,
+  );
+  if (!node) return null;
+  const range = { start: node.offset, end: node.offset + node.length };
+  // On a key, prefer the setting's description over the selected enum value.
+  if (node.parent?.type === "property" && node.parent.keyNode === node) {
+    const table = await schemaFor(node.parent.parent, "properties");
+    const setting = table?.properties?.[node.value];
+    if (typeof setting === "object" && setting.description) {
+      return { range, documentation: setting.description };
+    }
+    node = node.parent.valueNode;
+  }
+  const schema = await schemaFor(node, "description");
+  if (!schema) return null;
+  const documentation = [schema.title, schema.description]
+    .filter(Boolean)
+    .join("\n\n");
+  return { range, documentation };
 }
 
 // An optional setting like Ruff's line-length matches the null branch of
@@ -151,8 +214,8 @@ function dateMessage(kind: string, types: Set<string>) {
 }
 
 export async function validate(text: string) {
-  const { errors, hasError, doc, ast, schema, tokens, dates } =
-    tomlDocument(text);
+  const { errors, hasError, doc, ast, schema, tokens, dates, matchingSchemas } =
+    load(text);
   const diagnostics = errors.map(({ message, range }) => {
     // A missing value has an empty span after the '='. Underline the
     // preceding token instead of the first word on the following line.
@@ -165,8 +228,7 @@ export async function validate(text: string) {
 
   if (dates.size) {
     const types = new Map<number, Set<string>>();
-    const matches = await service.getMatchingSchemas(doc, ast, schema);
-    for (const { node, schema } of matches) {
+    for (const { node, schema } of await matchingSchemas()) {
       if (node.type !== "null" || !dates.has(node.offset)) continue;
       const expected = types.get(node.offset) ?? new Set<string>();
       for (const type of schemaTypes(schema)) expected.add(type);
@@ -234,15 +296,13 @@ export async function complete(text: string, offset: number) {
   if (!context) return null;
 
   const { path, kind, existing, range, prefix, quote, suffix } = context;
-  // An unfinished key can be absent from the tree. For `rules.all =`,
-  // VS Code needs only `{"rules":{"all":` to suggest values.
   let jsonPrefix = "";
   for (const [key, array] of path) {
     jsonPrefix += "{" + JSON.stringify(key) + ":";
     if (array) jsonPrefix += "[";
   }
   if (kind !== "value") jsonPrefix += "{";
-  const { doc, ast } = schemaDocument(jsonPrefix);
+  const { doc, ast, schemaFor } = schemaDocument(jsonPrefix);
   const items = [];
   function suggestion(
     label: string,
@@ -280,12 +340,9 @@ export async function complete(text: string, offset: number) {
     }
   } else {
     const node = ast.getNodeFromOffset(jsonPrefix.length, true);
-    const matches = await service.getMatchingSchemas(doc, ast);
-    const properties = matches.find(
-      (m) => m.node === node && m.schema.properties,
-    )?.schema.properties;
+    const options = (await schemaFor(node, "properties"))?.properties;
     const configured = new Set(existing);
-    for (const [label, schema] of Object.entries(properties ?? {})) {
+    for (const [label, schema] of Object.entries(options ?? {})) {
       if (kind !== "arrayTable" && configured.has(label)) continue;
       if (kind !== "key" && !isTable(schema, kind === "arrayTable")) continue;
       const property = typeof schema === "object" ? schema : undefined;
