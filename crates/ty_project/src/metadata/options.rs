@@ -1221,8 +1221,8 @@ pub struct SrcOptions {
     /// - A bracket expression matches one byte from a set or range. For example, `[abc]` matches
     ///   `a`, `b`, or `c`, and `[0-9]` matches an ASCII digit. An unclosed bracket is invalid.
     ///
-    /// All paths are anchored relative to the project root (`src` only
-    /// matches `<project_root>/src` and not `<project_root>/test/src`).
+    /// Relative patterns start at the project root. `src` matches only `<project_root>/src`,
+    /// while `**/src` matches at any depth. A leading `/`, as in `/src`, denotes an absolute path.
     ///
     /// `exclude` takes precedence over `include`.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1256,9 +1256,8 @@ pub struct SrcOptions {
     ///   `a`, `b`, or `c`, and `[0-9]` matches an ASCII digit. An unclosed bracket is invalid.
     /// - `!pattern` negates a pattern (undoes the exclusion of files that would otherwise be excluded)
     ///
-    /// All paths are anchored relative to the project root (`src` only
-    /// matches `<project_root>/src` and not `<project_root>/test/src`).
-    /// To exclude any directory or file named `src`, use `**/src` instead.
+    /// Relative patterns start at the project root. `src` matches only `<project_root>/src`,
+    /// while `**/src` matches at any depth. A leading `/`, as in `/src`, denotes an absolute path.
     ///
     /// By default, ty excludes commonly ignored directories:
     ///

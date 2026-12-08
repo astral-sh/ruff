@@ -124,3 +124,75 @@ error[W505]: Doc line too long (61 > 50)
 19 | "This is also considered a ß9💣2ℝing, and is over theß9💣2ℝ."
    |                                                   ^^^^^^^^^^^
 ```
+
+## Closing delimiters
+
+The doc-line limit applies to interior lines. A closing delimiter on the same line counts toward
+the line length.
+
+```py
+def f2():
+    # snapshot: doc-line-too-long
+    """Here's a multi-line docstring.
+
+    It's over the limit on this line, which isn't the first line in the docstring.
+    """
+
+
+def f3():
+    # snapshot: doc-line-too-long
+    """Here's a multi-line docstring.
+
+    It's over the limit on this line, which isn't the first line in the docstring."""
+```
+
+```snapshot
+error[W505]: Doc line too long (82 > 50)
+ --> src/mdtest_snippet.py:5:51
+  |
+5 |     It's over the limit on this line, which isn't the first line in the docstring.
+  |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[W505]: Doc line too long (85 > 50)
+  --> src/mdtest_snippet.py:13:51
+   |
+13 |     It's over the limit on this line, which isn't the first line in the docstring."""
+   |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+## Non-ASCII display width
+
+The highlighted range starts at the configured display width when a docstring contains multibyte
+and wide characters, including when the closing delimiter shares the overlong line.
+
+```py
+def f2():
+    # snapshot: doc-line-too-long
+    """Here's a multi-line ß9💣2ℝing.
+
+    It's over theß9💣2ℝ on this line, which isn't the first line in the ß9💣2ℝing.
+    """
+
+
+def f3():
+    # snapshot: doc-line-too-long
+    """Here's a multi-line ß9💣2ℝing.
+
+    It's over theß9💣2ℝ on this line, which isn't the first line in the ß9💣2ℝing."""
+```
+
+```snapshot
+error[W505]: Doc line too long (82 > 50)
+ --> src/mdtest_snippet.py:5:50
+  |
+5 |     It's over theß9💣2ℝ on this line, which isn't the first line in the ß9💣2ℝing.
+  |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[W505]: Doc line too long (85 > 50)
+  --> src/mdtest_snippet.py:13:50
+   |
+13 |     It's over theß9💣2ℝ on this line, which isn't the first line in the ß9💣2ℝing."""
+   |                                                   ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```

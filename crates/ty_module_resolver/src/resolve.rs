@@ -1733,6 +1733,24 @@ fn has_legacy_namespace_declaration(db: &dyn Db, init: PythonFile<'_>) -> bool {
     })
 }
 
+/// Match `__import__("module")` with a literal module name.
+fn is_import_of(expr: &ast::Expr, module: &str) -> bool {
+    let ast::Expr::Call(call) = expr else {
+        return false;
+    };
+    let ast::Expr::Name(func) = call.func.as_ref() else {
+        return false;
+    };
+    if func.id() != "__import__" {
+        return false;
+    }
+    let Some(ast::Expr::StringLiteral(name)) = call.arguments.find_argument_value("name", 0) else {
+        return false;
+    };
+
+    name.value.to_str() == module
+}
+
 /// Checks for `__path__ = pkgutil.extend_path(__path__, __name__)` or
 /// `__path__ = __import__("pkgutil").extend_path(__path__, __name__)`.
 /// The initializer can also import `extend_path` directly or alias either import.
@@ -1762,28 +1780,7 @@ fn is_pkgutil_module(expr: &ast::Expr, preceding: &[ast::Stmt]) -> bool {
                 || pkgutil_import(name.id(), preceding) == Some(PkgutilImport::Module)
         }
         // __import__("pkgutil").extend_path(__path__, __name__)
-        ast::Expr::Call(ruff_python_ast::ExprCall {
-            func: maybe_import,
-            arguments: import_arguments,
-            ..
-        }) => {
-            let ast::Expr::Name(maybe_import) = &**maybe_import else {
-                return false;
-            };
-
-            if maybe_import.id() != "__import__" {
-                return false;
-            }
-
-            let Some(ast::Expr::StringLiteral(name)) =
-                import_arguments.find_argument_value("name", 0)
-            else {
-                return false;
-            };
-
-            name.value.to_str() == "pkgutil"
-        }
-        _ => false,
+        _ => is_import_of(expr, "pkgutil"),
     }
 }
 
@@ -1861,61 +1858,22 @@ fn pkgutil_import(local: &str, preceding: &[ast::Stmt]) -> Option<PkgutilImport>
 
 /// Check for `__import__('pkg_resources').declare_namespace(__name__)`
 fn is_pkg_resources_declare_namespace(value: &ast::Expr) -> bool {
-    let ast::Expr::Call(ast::ExprCall {
-        func,
-        arguments: declare_arguments,
-        ..
-    }) = value
-    else {
+    let ast::Expr::Call(call) = value else {
+        return false;
+    };
+    let ast::Expr::Attribute(method) = call.func.as_ref() else {
         return false;
     };
 
-    let ast::Expr::Attribute(ast::ExprAttribute {
-        value: maybe_pkg_resources,
-        attr: maybe_declare_namespace,
-        ..
-    }) = &**func
-    else {
-        return false;
-    };
-
-    if maybe_declare_namespace != "declare_namespace" {
+    if method.attr.id() != "declare_namespace" || !is_import_of(&method.value, "pkg_resources") {
         return false;
     }
 
-    // Match `__import__("pkg_resources")`
-    let ast::Expr::Call(ast::ExprCall {
-        func: maybe_import,
-        arguments: import_arguments,
-        ..
-    }) = &**maybe_pkg_resources
-    else {
+    let Some(ast::Expr::Name(name)) = call.arguments.find_argument_value("name", 0) else {
         return false;
     };
 
-    let ast::Expr::Name(maybe_import) = &**maybe_import else {
-        return false;
-    };
-
-    if maybe_import.id() != "__import__" {
-        return false;
-    }
-
-    let Some(ast::Expr::StringLiteral(name)) = import_arguments.find_argument_value("name", 0)
-    else {
-        return false;
-    };
-
-    if name.value.to_str() != "pkg_resources" {
-        return false;
-    }
-
-    // Check that the argument is `__name__`
-    let Some(ast::Expr::Name(name_arg)) = declare_arguments.find_argument_value("name", 0) else {
-        return false;
-    };
-
-    name_arg.id() == "__name__"
+    name.id() == "__name__"
 }
 
 /// Info about the `py.typed` file for this package

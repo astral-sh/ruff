@@ -34,10 +34,6 @@ mod tests {
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E40.py"))]
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_0.py"))]
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_1.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_2.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_3.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_4.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_5.py"))]
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402.ipynb"))]
     #[test_case(Rule::MultipleImportsOnOneLine, Path::new("E40.py"))]
     #[test_case(Rule::MultipleStatementsOnOneLineColon, Path::new("E70.py"))]
@@ -55,23 +51,9 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::NoneComparison, Path::new("pycodestyle/E711.py"))]
-    #[test_case(Rule::TypeComparison, Path::new("pycodestyle/E721.py"))]
-    #[test_case(Rule::TrueFalseComparison, Path::new("pycodestyle/E712.py"))]
-    #[test_case(Rule::NotInTest, Path::new("pycodestyle/E713.py"))]
-    fn shared_negatives(rule: Rule, path: &Path) -> Result<()> {
-        let diagnostics = test_path(path, &settings::LinterSettings::for_rule(rule))?;
-        assert!(diagnostics.is_empty());
-        Ok(())
-    }
-
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E40.py"))]
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_0.py"))]
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_1.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_2.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_3.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_4.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_5.py"))]
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402.ipynb"))]
     #[test_case(Rule::RedundantBackslash, Path::new("E502.py"))]
     #[test_case(Rule::TooManyNewlinesAtEndOfFile, Path::new("W391_0.py"))]
@@ -340,38 +322,6 @@ mod tests {
             },
         )?;
         assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn max_doc_length() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pycodestyle/W505.py"),
-            &settings::LinterSettings {
-                pycodestyle: Settings {
-                    max_doc_length: Some(LineLength::try_from(50).unwrap()),
-                    ..Settings::default()
-                },
-                ..settings::LinterSettings::for_rule(Rule::DocLineTooLong)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn max_doc_length_with_utf_8() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pycodestyle/W505_utf_8.py"),
-            &settings::LinterSettings {
-                pycodestyle: Settings {
-                    max_doc_length: Some(LineLength::try_from(50).unwrap()),
-                    ..Settings::default()
-                },
-                ..settings::LinterSettings::for_rule(Rule::DocLineTooLong)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
         Ok(())
     }
 

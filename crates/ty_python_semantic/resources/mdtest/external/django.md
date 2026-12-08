@@ -1,6 +1,6 @@
 # Django
 
-Django support in ty currently relies on the stubs from [django-types]:
+Django support in ty currently relies on the stubs from [django-stubs]:
 
 ```toml
 [environment]
@@ -8,7 +8,7 @@ python-version = "3.13"
 python-platform = "linux"
 
 [project]
-dependencies = ["django-types==0.24.0"]
+dependencies = ["django-stubs==6.1.3"]
 ```
 
 ## Basic model
@@ -51,8 +51,7 @@ Attribute assignments are checked against the field's *input* type:
 book.title = "The Restaurant at the End of the Universe"
 book.pages = 208
 
-# TODO: django-types should allow ISO-formatted date strings as input.
-book.published = "1980-10-12"  # error: [invalid-assignment]
+book.published = "1980-10-12"
 
 book.pages = models.F("pages") + 1
 
@@ -155,7 +154,8 @@ def _(book: Book):
     reveal_type(book.pk)  # revealed: int
 
     book.pk = models.F("id")
-    book.pk = "invalid"  # error: [invalid-assignment]
+    book.pk = "42"
+    book.pk = b"invalid"  # error: [invalid-assignment]
     book.id = object()  # error: [invalid-assignment]
 ```
 
@@ -163,8 +163,7 @@ To save a copy of a model instance, Django lets you clear its automatic primary 
 
 ```py
 def copy_book(book: Book):
-    # TODO: Allow clearing the automatic primary key. See https://github.com/astral-sh/ty/issues/4932
-    book.pk = None  # error: [invalid-assignment]
+    book.pk = None
     book._state.adding = True
     book.save()
 
@@ -172,9 +171,8 @@ def copy_book(book: Book):
     reveal_type(book.id)  # revealed: int
 
 def _(book: Book, key: int | None):
-    # TODO: Allow clearing the key through `id` and assigning an optional integer.
-    book.id = None  # error: [invalid-assignment]
-    book.pk = key  # error: [invalid-assignment]
+    book.id = None
+    book.pk = key
 ```
 
 A subclass inherits the primary key behavior of its parent.
@@ -585,6 +583,18 @@ def _(not_abstract: NotAbstract, abstract: Abstract):
     abstract.id  # error: [missing-attribute]
 ```
 
+A model can replace the inherited `Meta` with a new nested class, but an incompatible attribute
+still triggers an override error.
+
+```py
+class Book(AbstractBook):
+    class Meta:  # ok
+        ordering = ["id"]
+
+class InvalidBook(AbstractBook):
+    Meta: int = 0  # error: [incompatible-attribute-override]
+```
+
 Configuration inherited from an ordinary class retains its `abstract` setting.
 
 ```py
@@ -636,6 +646,46 @@ def _(book1: Book1, book2: Book2):
     reveal_type(book2.title)  # revealed: str
 ```
 
+## Model forms
+
+A model form is configured through a nested `Meta` class. Like a model's `Meta`, it does not have to
+inherit from the `Meta` of a base form.
+
+```py
+from django import forms
+from django.contrib.auth.forms import UserCreationForm
+from django.contrib.auth.models import User
+from django.db import models
+
+class Book(models.Model):
+    title = models.CharField(max_length=200)
+
+class BookForm(forms.ModelForm[Book]):
+    class Meta:
+        model = Book
+        fields = ["title"]
+
+class ChildForm(BookForm):
+    class Meta:  # ok
+        model = Book
+        fields = ["title"]
+
+class SignUpForm(UserCreationForm[User]):
+    class Meta:  # ok
+        model = User
+        fields = ["username"]
+```
+
+The `Meta` class of other forms has no special meaning.
+
+```py
+class PlainForm(forms.Form):
+    class Meta: ...
+
+class ChildPlainForm(PlainForm):
+    class Meta: ...  # error: [incompatible-attribute-override]
+```
+
 ## Completions for generated members
 
 Completions on a model and its instances include the attributes and methods Django generates,
@@ -682,4 +732,4 @@ def _(article: NewsArticle):
     static_assert(not has_member(Author, "id"))
 ```
 
-[django-types]: https://github.com/sbdchd/django-types
+[django-stubs]: https://github.com/typeddjango/django-stubs

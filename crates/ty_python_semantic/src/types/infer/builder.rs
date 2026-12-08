@@ -71,9 +71,8 @@ use crate::types::diagnostic::{
     self, ABSTRACT_CLASS_INSTANTIATION, AssignmentDeclaration, CONFLICTING_DECLARATIONS,
     CYCLIC_TYPE_ALIAS_DEFINITION, DYNAMIC_FUNCTION_DECORATOR_RETURN, GeneratorMismatchKind,
     INEFFECTIVE_FINAL, INVALID_ARGUMENT_TYPE, INVALID_ASSIGNMENT, INVALID_ATTRIBUTE_ACCESS,
-    INVALID_DECLARATION, INVALID_ENUM_MEMBER_ANNOTATION, INVALID_LEGACY_TYPE_VARIABLE,
-    INVALID_NEWTYPE, INVALID_PARAMSPEC, INVALID_TYPE_ALIAS_TYPE, INVALID_TYPE_FORM,
-    INVALID_TYPE_VARIABLE_BOUND, INVALID_TYPE_VARIABLE_CONSTRAINTS, INVALID_TYPE_VARIABLE_DEFAULT,
+    INVALID_DECLARATION, INVALID_ENUM_MEMBER_ANNOTATION, INVALID_NEWTYPE, INVALID_PARAMSPEC,
+    INVALID_TYPE_ALIAS_TYPE, INVALID_TYPE_FORM, INVALID_TYPE_VARIABLE_DEFAULT,
     MISMATCHED_NEWTYPE_NAME, MISMATCHED_SENTINEL_NAME, MISMATCHED_TYPE_ALIAS_NAME,
     MISSING_ATTRIBUTE, MISSING_UNION_ATTRIBUTE, NOT_CALLABLE, POSSIBLY_MISSING_IMPLICIT_CALL,
     POSSIBLY_MISSING_SUBMODULE, UNRESOLVED_GLOBAL, UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT,
@@ -108,6 +107,7 @@ use crate::types::infer::builder::binary_expressions::{
     BinaryInferenceState, LiteralResultBound, has_in_place_operator,
 };
 use crate::types::infer::builder::expression_map::ExpressionMap;
+use crate::types::infer::builder::legacy_typevar::{LegacyTypeVarConstructor, LegacyTypeVarKind};
 use crate::types::infer::builder::named_tuple::NamedTupleKind;
 use crate::types::infer::builder::paramspec_validation::validate_paramspec_components;
 use crate::types::infer::{
@@ -134,9 +134,7 @@ use crate::types::type_alias::{
     ManualPEP695TypeAliasType, PEP695TypeAliasType, type_alias_arguments,
 };
 use crate::types::typed_dict::{TypedDictAssignmentKind, TypedDictKeyAssignment};
-use crate::types::typevar::{
-    BoundTypeVarIdentity, TypeVarConstraints, TypeVarIdentity, TypeVarInstance, TypeVarSet,
-};
+use crate::types::typevar::{BoundTypeVarIdentity, TypeVarIdentity, TypeVarInstance, TypeVarSet};
 use crate::types::unpacker::{
     UnpackResult, fixed_sequence_elements, sequence_from_literal_elements,
     tuple_literal_needs_promotion,
@@ -189,6 +187,7 @@ mod expression_map;
 mod final_attribute;
 mod function;
 mod imports;
+mod legacy_typevar;
 mod named_tuple;
 mod new_class;
 mod paramspec_validation;
@@ -666,8 +665,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             db,
             env,
             InferenceRegion::Definition(definition),
-            program_file.file(db),
-            program_file,
             semantic_index(db, program_file),
             module,
         )
@@ -678,14 +675,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         db: &'db dyn Db,
         env: &'ast ProgramEnvironment<'db>,
         region: InferenceRegion<'db>,
-        file: File,
-        program_file: ProgramFile<'db>,
         index: &'db SemanticIndex<'db>,
         module: &'ast ParsedModuleRef,
     ) -> Self {
         let scope = region.scope(db);
         Self {
-            context: InferContext::new(db, env, scope, file, program_file, module),
+            context: InferContext::new(db, env, scope, index.file, index.program_file, module),
             index,
             region,
             scope,
@@ -3800,33 +3795,17 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             .as_class_literal()
                             .and_then(|cls| cls.known(self.db()))
                         {
-                            Some(
-                                typevar_class @ (KnownClass::TypeVar
-                                | KnownClass::ExtensionsTypeVar),
-                            ) => self.infer_legacy_typevar(
-                                target,
-                                call_expr,
-                                definition,
-                                typevar_class,
-                            ),
-                            Some(
-                                paramspec_class @ (KnownClass::ParamSpec
-                                | KnownClass::ExtensionsParamSpec),
-                            ) => self.infer_legacy_paramspec(
-                                target,
-                                call_expr,
-                                definition,
-                                paramspec_class,
-                            ),
-                            Some(
-                                typevartuple_class @ (KnownClass::TypeVarTuple
-                                | KnownClass::ExtensionsTypeVarTuple),
-                            ) => self.infer_legacy_typevartuple(
-                                target,
-                                call_expr,
-                                definition,
-                                typevartuple_class,
-                            ),
+                            Some(class)
+                                if let Some(constructor) =
+                                    LegacyTypeVarConstructor::from_known_class(class) =>
+                            {
+                                self.infer_legacy_typevar(
+                                    target,
+                                    call_expr,
+                                    definition,
+                                    constructor,
+                                )
+                            }
                             Some(KnownClass::NewType) => {
                                 self.infer_newtype_expression(target, call_expr, definition)
                             }
@@ -4142,8 +4121,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     fn infer_assignment_deferred(&mut self, target: &ast::Expr, value: &'ast ast::Expr) {
         let db = self.db();
         let env = self.program_environment();
-        // Infer deferred bounds/constraints/defaults of a legacy TypeVar / ParamSpec / NewType,
-        // and field types for functional TypedDict.
         let ast::Expr::Call(ast::ExprCall {
             func, arguments, ..
         }) = value
@@ -4212,76 +4189,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             self.infer_new_class_deferred(definition, value);
             return;
         }
-        let mut constraint_tys = Vec::new();
-        for arg in arguments.args.iter().skip(1) {
-            let constraint = self.infer_type_expression(arg);
-            constraint_tys.push(constraint);
 
-            if constraint.has_typevar_or_typevar_instance(db, env)
-                && let Some(builder) = self
-                    .context
-                    .report_lint(&INVALID_TYPE_VARIABLE_CONSTRAINTS, arg)
-            {
-                builder.into_diagnostic("TypeVar constraint cannot be generic");
-            }
-        }
-        let mut bound_or_constraints = if !constraint_tys.is_empty() {
-            Some(TypeVarBoundOrConstraints::Constraints(
-                TypeVarConstraints::new(self.db(), constraint_tys.into_boxed_slice()),
-            ))
-        } else {
-            None
-        };
-        if let Some(bound) = arguments.find_keyword("bound") {
-            let bound_type = self.infer_type_expression(&bound.value);
-            bound_or_constraints = Some(TypeVarBoundOrConstraints::UpperBound(bound_type));
-
-            if bound_type.has_typevar_or_typevar_instance(db, env)
-                && let Some(builder) = self
-                    .context
-                    .report_lint(&INVALID_TYPE_VARIABLE_BOUND, bound)
-            {
-                builder.into_diagnostic("TypeVar upper bound cannot be generic");
-            }
-        }
-        if let Some(default) = arguments.find_keyword("default") {
-            if matches!(
-                known_class,
-                Some(KnownClass::TypeVarTuple | KnownClass::ExtensionsTypeVarTuple)
-            ) {
-                self.infer_typevartuple_default(&default.value, None);
-            } else if matches!(
-                known_class,
-                Some(KnownClass::ParamSpec | KnownClass::ExtensionsParamSpec)
-            ) {
-                // Pass `None` for the name: the outer-scope typevar check inside
-                // `infer_paramspec_default` is only relevant for PEP 695 type parameter
-                // scopes. Legacy ParamSpec definitions live at module/class-body scope,
-                // so the check would be a no-op here. Out-of-scope defaults for legacy
-                // typevars are instead validated by `check_legacy_typevar_defaults`
-                // (for functions) and `report_invalid_typevar_default_reference`
-                // (for classes).
-                self.infer_paramspec_default(&default.value, None);
-            } else {
-                let default_ty = self.infer_type_expression(&default.value);
-                let bound_or_constraints_node = arguments
-                    .find_keyword("bound")
-                    .map(|kw| BoundOrConstraintsNodes::Bound(&kw.value))
-                    .or_else(|| {
-                        if arguments.args.len() < 3 {
-                            return None;
-                        }
-                        Some(BoundOrConstraintsNodes::Constraints(&arguments.args[1..]))
-                    });
-                self.validate_typevar_default(
-                    target.as_name_expr().map(|name| &*name.id),
-                    bound_or_constraints,
-                    default_ty,
-                    &default.value,
-                    bound_or_constraints_node,
-                );
-            }
-        }
+        // Deferred inference resolves the callee again. If we can't identify it here,
+        // infer the default as an ordinary type expression, as we do for `TypeVar`.
+        let kind = known_class
+            .and_then(LegacyTypeVarConstructor::from_known_class)
+            .map_or(LegacyTypeVarKind::TypeVar, |constructor| constructor.kind);
+        self.infer_legacy_typevar_deferred(target, arguments, kind);
     }
 
     // Infer the deferred base type of a NewType.
@@ -10626,42 +10540,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 }
             }
 
-            // Inference of correctly-placed `TypeVar`, `ParamSpec`, `NewType`, and
-            // `TypeAliasType` definitions is done in `infer_legacy_typevar`,
-            // `infer_paramspec`, `infer_newtype_expression`, and
-            // `infer_typealiastype_call`, and doesn't use the full call-binding
-            // machinery. If we reach here, it means that someone is trying to
-            // instantiate one of these in an invalid context.
+            // Simple assignments of legacy type variables, NewType, and TypeAliasType
+            // bypass regular call binding. Reaching one here means the assignment is invalid.
             match class.known(self.db()) {
-                Some(KnownClass::TypeVar | KnownClass::ExtensionsTypeVar) => {
-                    if let Some(builder) = self
-                        .context
-                        .report_lint(&INVALID_LEGACY_TYPE_VARIABLE, call_expression)
-                    {
-                        builder.into_diagnostic(
-                            "A `TypeVar` definition must be a simple variable assignment",
-                        );
-                    }
-                }
-                Some(KnownClass::ParamSpec | KnownClass::ExtensionsParamSpec) => {
-                    if let Some(builder) = self
-                        .context
-                        .report_lint(&INVALID_PARAMSPEC, call_expression)
-                    {
-                        builder.into_diagnostic(
-                            "A `ParamSpec` definition must be a simple variable assignment",
-                        );
-                    }
-                }
-                Some(KnownClass::TypeVarTuple | KnownClass::ExtensionsTypeVarTuple) => {
-                    if let Some(builder) = self
-                        .context
-                        .report_lint(&INVALID_LEGACY_TYPE_VARIABLE, call_expression)
-                    {
-                        builder.into_diagnostic(
-                            "A `TypeVarTuple` definition must be a simple variable assignment",
-                        );
-                    }
+                Some(class)
+                    if let Some(constructor) =
+                        LegacyTypeVarConstructor::from_known_class(class) =>
+                {
+                    constructor
+                        .kind
+                        .report_invalid_assignment(&self.context, call_expression);
                 }
                 Some(KnownClass::NewType) => {
                     if let Some(builder) =
@@ -13332,15 +13220,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             type_expression_flags: _,
         } = *self;
 
-        let mut builder = TypeInferenceBuilder::new(
-            db,
-            self.program_environment(),
-            region,
-            self.file(),
-            self.program_file(),
-            index,
-            self.module(),
-        );
+        let mut builder =
+            TypeInferenceBuilder::new(db, self.program_environment(), region, index, self.module());
 
         // Speculated builders are often discarded immediately.
         builder.context.defuse();
@@ -14344,10 +14225,4 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
                         .is_some_and(|(l, r)| l == r)
             })
     }
-}
-
-#[derive(Copy, Clone, Debug)]
-enum BoundOrConstraintsNodes<'ast> {
-    Bound(&'ast ast::Expr),
-    Constraints(&'ast [ast::Expr]),
 }

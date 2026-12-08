@@ -1,4 +1,5 @@
 use std::backtrace::BacktraceStatus;
+use std::collections::{BTreeMap, btree_map::Entry};
 use std::fmt::{Display, Write};
 
 use camino::Utf8Path;
@@ -13,7 +14,7 @@ use ruff_db::panic::{PanicError, catch_unwind};
 use ruff_db::source::line_index;
 use ruff_diagnostics::Applicability;
 use ruff_source_file::{LineIndex, OneIndexed};
-use ruff_text_size::{Ranged, TextRange};
+use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::matcher::Failure;
 use crate::parser::{BacktickOffsets, EmbeddedFileSourceMap, MarkdownTest};
@@ -41,6 +42,10 @@ pub mod parser;
 pub struct RunOptions {
     /// The rule expected by an otherwise unqualified `# error` assertion.
     pub default_error_rule: Option<&'static str>,
+    /// Name used to qualify assertions for this run.
+    pub qualifier: Option<&'static str>,
+    /// Names of all runs when the section is checked more than once.
+    pub qualifiers: Option<&'static [&'static str]>,
 }
 
 /// Run `path` as a markdown test suite with given `title`.
@@ -57,11 +62,11 @@ pub fn run<C>(
         &parser::MarkdownTest<'_, '_, C>,
         &mut String,
         OutputFormat,
-    ) -> Result<(TestOutcome, Vec<MarkdownEdit>), Failures>,
+    ) -> Result<(TestOutcome, MarkdownEdits), Failures>,
 ) -> anyhow::Result<()> {
     let output_format = output_format();
 
-    let mut markdown_edits = vec![];
+    let mut markdown_edits = MarkdownEdits::default();
 
     let filter = std::env::var(MDTEST_TEST_FILTER).ok();
     let mut any_failures = false;
@@ -87,7 +92,16 @@ pub fn run<C>(
 
         match result {
             Ok((_, edits)) => markdown_edits.extend(edits),
-            Err(failures) => {
+            Err(Failures::Markdown { offset, failure }) => {
+                output_format.write_error(
+                    &mut assertion,
+                    relative_fixture_path.as_str(),
+                    LineIndex::from_source_text(source).line_index(offset),
+                    None,
+                    &failure,
+                );
+            }
+            Err(Failures::Files(failures)) => {
                 let md_index = LineIndex::from_source_text(source);
 
                 for test_failures in failures {
@@ -105,6 +119,7 @@ pub fn run<C>(
                                         &mut assertion,
                                         file,
                                         last_line_number,
+                                        test_failures.qualifier,
                                         &Failure::new(
                                             "Found a trailing assertion comment \
                                             (e.g., `# revealed:` or `# error:`) \
@@ -121,6 +136,7 @@ pub fn run<C>(
                                 &mut assertion,
                                 file,
                                 absolute_line_number,
+                                test_failures.qualifier,
                                 failure,
                             );
                         }
@@ -148,9 +164,7 @@ pub fn run<C>(
         }
     }
 
-    if !markdown_edits.is_empty() {
-        try_apply_markdown_edits(absolute_fixture_path, source, markdown_edits);
-    }
+    markdown_edits.apply(absolute_fixture_path, source);
 
     assert!(!any_failures, "{}", &assertion);
 
@@ -188,11 +202,15 @@ impl OutputFormat {
         assertion_buf: &mut String,
         file: &str,
         line: OneIndexed,
+        qualifier: Option<&str>,
         failure: &Failure,
     ) {
+        let prefix = qualifier
+            .map(|name| format!("[{name}] "))
+            .unwrap_or_default();
         let _ = writeln!(
             assertion_buf,
-            "{file_line} {message}",
+            "{file_line} {prefix}{message}",
             file_line = format!("{file}:{line}").cyan(),
             message = Indented(failure.message()),
         );
@@ -201,7 +219,7 @@ impl OutputFormat {
         }
         if matches!(self, Self::GitHub) {
             println!(
-                "::error file={file},line={line}::{message}",
+                "::error file={file},line={line}::{prefix}{message}",
                 message = failure.message()
             );
         }
@@ -271,15 +289,23 @@ impl Write for IndentingWriter<'_, '_> {
     }
 }
 
-pub type Failures = Vec<FileFailures>;
+pub enum Failures {
+    /// A failure at an offset in the Markdown fixture itself.
+    Markdown { offset: TextSize, failure: Failure },
+    /// Failures reported while checking the section's embedded files.
+    Files(Vec<FileFailures>),
+}
 
 /// The failures for a single file in a test by line number.
 pub struct FileFailures {
+    /// Qualifier of the run that produced these failures.
+    qualifier: Option<&'static str>,
+
     /// Positional information about the code block(s) to reconstruct absolute line numbers.
-    pub backtick_offsets: Vec<BacktickOffsets>,
+    backtick_offsets: Vec<BacktickOffsets>,
 
     /// The failures by lines in the file.
-    pub by_line: matcher::FailuresByLine,
+    by_line: matcher::FailuresByLine,
 }
 
 /// File in a test.
@@ -291,11 +317,21 @@ pub struct TestFile<'a> {
 }
 
 impl TestFile<'_> {
-    pub fn to_code_block_backtick_offsets(&self) -> Vec<BacktickOffsets> {
-        self.code_blocks
-            .iter()
-            .map(parser::CodeBlock::backtick_offsets)
-            .collect()
+    /// Associate failures in this run with the file's code blocks for reporting in Markdown.
+    pub fn failures(
+        &self,
+        by_line: matcher::FailuresByLine,
+        qualifier: Option<&'static str>,
+    ) -> FileFailures {
+        FileFailures {
+            qualifier,
+            backtick_offsets: self
+                .code_blocks
+                .iter()
+                .map(parser::CodeBlock::backtick_offsets)
+                .collect(),
+            by_line,
+        }
     }
 }
 
@@ -397,14 +433,14 @@ pub fn validate_inline_snapshot(
     db: &dyn Db,
     tool_name: &'static str,
     test_file: &TestFile<'_>,
-    inline_diagnostics: &[Diagnostic],
-    markdown_edits: &mut Vec<MarkdownEdit>,
+    snapshots: &matcher::InlineSnapshots,
+    markdown_edits: &mut MarkdownEdits,
     snapshot_filter: impl Fn(&str) -> String,
 ) -> Result<(), matcher::FailuresByLine> {
     let update_snapshots = is_update_inline_snapshots_enabled();
     let line_index = line_index(db, test_file.file);
     let mut failures = matcher::FailuresByLine::default();
-    let mut inline_diagnostics = inline_diagnostics;
+    let mut inline_diagnostics = snapshots.diagnostics.as_slice();
 
     // Group the inline diagnostics by code block. We do this by using the code blocks
     // start offsets. All diagnostics between the current's and next code blocks offset belong to the current code block.
@@ -412,7 +448,7 @@ pub fn validate_inline_snapshot(
         let next_block_start_offset = test_file
             .code_blocks
             .get(index + 1)
-            .map_or(ruff_text_size::TextSize::new(u32::MAX), |next_code_block| {
+            .map_or(TextSize::new(u32::MAX), |next_code_block| {
                 next_code_block.embedded_start_offset()
             });
 
@@ -435,14 +471,23 @@ pub fn validate_inline_snapshot(
         let failure_line = line_index.line_index(code_block.embedded_start_offset());
 
         let Some(first_diagnostic) = block_diagnostics.first() else {
-            // If there are no inline diagnostics (no usages of `# snapshot`) but the code block has a
-            // diagnostics section, mark it as unnecessary or remove it.
+            // If the code block has a diagnostics section but no usages of `# snapshot`,
+            // mark the section as unnecessary or remove it.
             if let Some(snapshot_code_block) = code_block.inline_snapshot_block() {
+                // A block with only `# snapshot(preview)` assertions has no diagnostics to
+                // snapshot in stable mode. The preview run checks its diagnostics section.
+                let block = code_block.embedded_start_offset()..next_block_start_offset;
+                if snapshots.inactive.range(block).next().is_some() {
+                    continue;
+                }
+
                 if update_snapshots {
-                    markdown_edits.push(MarkdownEdit {
+                    let edit = MarkdownEdit {
                         range: snapshot_code_block.range(),
                         replacement: String::new(),
-                    });
+                        needs_update: true,
+                    };
+                    markdown_edits.propose(edit, &mut failures, failure_line);
                 } else {
                     failures.push(
                         failure_line,
@@ -463,10 +508,12 @@ pub fn validate_inline_snapshot(
 
         let Some(snapshot_code_block) = code_block.inline_snapshot_block() else {
             if update_snapshots {
-                markdown_edits.push(MarkdownEdit {
+                let edit = MarkdownEdit {
                     range: TextRange::empty(code_block.backtick_offsets().end()),
                     replacement: format!("\n\n```snapshot\n{actual}\n```"),
-                });
+                    needs_update: true,
+                };
+                markdown_edits.propose(edit, &mut failures, failure_line);
             } else {
                 let first_range = first_diagnostic.primary_span().unwrap().range().unwrap();
                 let line = line_index.line_index(first_range.start());
@@ -481,16 +528,16 @@ pub fn validate_inline_snapshot(
             continue;
         };
 
-        if snapshot_code_block.expected == actual {
-            continue;
-        }
-
         if update_snapshots {
-            markdown_edits.push(MarkdownEdit {
+            // Record matching renderings too: another run may render this shared
+            // snapshot differently and must not be allowed to overwrite it.
+            let edit = MarkdownEdit {
                 range: snapshot_code_block.range(),
                 replacement: format!("```snapshot\n{actual}\n```"),
-            });
-        } else {
+                needs_update: snapshot_code_block.expected != actual,
+            };
+            markdown_edits.propose(edit, &mut failures, failure_line);
+        } else if snapshot_code_block.expected != actual {
             failures.push(
                 failure_line,
                 vec![
@@ -540,24 +587,71 @@ fn render_diff(f: &mut dyn std::fmt::Write, expected: &str, actual: &str) -> std
     Ok(())
 }
 
-fn try_apply_markdown_edits(
-    absolute_fixture_path: &Utf8Path,
-    source: &str,
-    mut edits: Vec<MarkdownEdit>,
-) {
-    edits.sort_unstable_by_key(|edit| edit.range.start());
+/// Proposed inline snapshot updates, ordered by their position in the Markdown fixture.
+#[derive(Debug, Default)]
+pub struct MarkdownEdits {
+    by_start: BTreeMap<TextSize, MarkdownEdit>,
+}
 
-    let mut updated = source.to_string();
-    for edit in edits.into_iter().rev() {
-        updated.replace_range(
-            edit.range.start().to_usize()..edit.range.end().to_usize(),
-            &edit.replacement,
-        );
+impl MarkdownEdits {
+    fn propose(
+        &mut self,
+        edit: MarkdownEdit,
+        failures: &mut matcher::FailuresByLine,
+        failure_line: OneIndexed,
+    ) {
+        match self.by_start.entry(edit.range.start()) {
+            Entry::Vacant(entry) => {
+                entry.insert(edit);
+            }
+            Entry::Occupied(entry) if entry.get() != &edit => failures.push(
+                failure_line,
+                vec![Failure::new(
+                    "Test runs proposed different updates for this snapshot. \
+                     Configure this section to run in a single mode.",
+                )],
+            ),
+            Entry::Occupied(_) => {}
+        }
     }
 
-    if let Err(err) = std::fs::write(absolute_fixture_path, updated) {
-        tracing::error!("Failed to write updated inline snapshots in: {err}");
+    /// Collect the edits from a passing section, whose ranges are disjoint from other sections.
+    fn extend(&mut self, section: Self) {
+        self.by_start.extend(section.by_start);
     }
+
+    fn apply(self, absolute_fixture_path: &Utf8Path, source: &str) {
+        if self.by_start.is_empty() {
+            return;
+        }
+
+        let mut updated = None;
+        for edit in self.by_start.into_values().rev() {
+            if !edit.needs_update {
+                continue;
+            }
+            updated
+                .get_or_insert_with(|| source.to_string())
+                .replace_range(
+                    edit.range.start().to_usize()..edit.range.end().to_usize(),
+                    &edit.replacement,
+                );
+        }
+
+        if let Some(updated) = updated
+            && let Err(err) = std::fs::write(absolute_fixture_path, updated)
+        {
+            tracing::error!("Failed to write updated inline snapshots in: {err}");
+        }
+    }
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct MarkdownEdit {
+    range: TextRange,
+    replacement: String,
+    /// Whether the rendered snapshot differs from the existing snapshot content.
+    needs_update: bool,
 }
 
 fn create_diagnostic_snapshot<'d, C>(
@@ -622,12 +716,6 @@ fn create_diagnostic_snapshot<'d, C>(
     snapshot
 }
 
-#[derive(Debug, Clone)]
-pub struct MarkdownEdit {
-    range: TextRange,
-    replacement: String,
-}
-
 /// Run a function over an embedded test file, catching any panics that occur in the process.
 ///
 /// If no panic occurs, the result of the function is returned as an `Ok()` variant.
@@ -655,6 +743,7 @@ impl AttemptTestError<'_> {
         db: &dyn Db,
         action: &str,
         clarification: Option<&str>,
+        qualifier: Option<&'static str>,
     ) -> FileFailures {
         let info = self.info;
 
@@ -697,10 +786,7 @@ impl AttemptTestError<'_> {
 
         by_line.push(OneIndexed::from_zero_indexed(0), messages);
 
-        FileFailures {
-            backtick_offsets: self.test_file.to_code_block_backtick_offsets(),
-            by_line,
-        }
+        self.test_file.failures(by_line, qualifier)
     }
 }
 
@@ -750,7 +836,7 @@ pub fn snapshot_diagnostics<C>(
     diagnostics: &[Diagnostic],
     mut snapshot_filter: impl FnMut(&Diagnostic) -> bool,
 ) {
-    if test.should_snapshot_diagnostics() {
+    if test.snapshot_diagnostics_offset().is_some() {
         assert!(
             !diagnostics.is_empty(),
             "Test `{}` requested snapshotting diagnostics but it didn't produce any.",

@@ -29,7 +29,7 @@ T = TypeVar("T", name="T")
 ```
 
 ```snapshot
-error[invalid-legacy-type-variable]: The `name` parameter of `TypeVar` can only be provided once.
+error[invalid-legacy-type-variable]: The `name` parameter of `TypeVar` can only be provided once
  --> src/mdtest_snippet.py:4:18
   |
 4 | T = TypeVar("T", name="T")

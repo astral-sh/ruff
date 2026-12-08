@@ -122,28 +122,31 @@ note: This is an unsafe fix and may change runtime behavior
 
 ```toml
 [lint]
-preview = true
 select = ["ANN201", "RUF101"]
 ```
 
+Preview recognizes the old rule name and suggests its replacement. In stable mode the name
+doesn't suppress the missing return annotation.
+
 ```py
-# snapshot: renamed-rule-in-suppression-comment
+# error(stable): [missing-return-annotation-for-public-function]
+# snapshot(preview): renamed-rule-in-suppression-comment
 def f():  # ruff: ignore[missing-return-type-undocumented-public-function]
     pass
 ```
 
 ```snapshot
 error[RUF101]: `missing-return-type-undocumented-public-function` is a redirect to `missing-return-annotation-for-public-function`
- --> src/mdtest_snippet.py:2:26
+ --> src/mdtest_snippet.py:3:26
   |
-2 | def f():  # ruff: ignore[missing-return-type-undocumented-public-function]
+3 | def f():  # ruff: ignore[missing-return-type-undocumented-public-function]
   |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Replace with `missing-return-annotation-for-public-function`
   |
-1 | # snapshot: renamed-rule-in-suppression-comment
+2 | # snapshot(preview): renamed-rule-in-suppression-comment
   - def f():  # ruff: ignore[missing-return-type-undocumented-public-function]
-2 + def f():  # ruff: ignore[missing-return-annotation-for-public-function]
-3 |     pass
+3 + def f():  # ruff: ignore[missing-return-annotation-for-public-function]
+4 |     pass
   |
 ```
 

@@ -75,3 +75,43 @@ import torch.nn as nn  # ok
 from tensorflow.keras import backend  # ok
 
 ```
+
+## Stable and preview banned aliases
+
+```toml
+target-version = "py315"
+lint.select = ["ICN002"]
+```
+
+Stable accepts `gpd` for GeoPandas; preview bans that alias.
+
+```py
+# error(preview): [banned-import-alias] "`geopandas` should not be imported as `gpd`"
+import geopandas as gpd
+```
+
+## Additional banned aliases in preview
+
+```toml
+target-version = "py315"
+lint.select = ["ICN001", "ICN002"]
+lint.preview = true
+```
+
+Preview bans `gpd` as an alias for GeoPandas.
+
+```py
+# ICN002: geopandas should not be imported as gpd
+# snapshot: banned-import-alias
+import geopandas as gpd  # banned
+import geopandas  # ok
+import geopandas as gdf  # ok
+```
+
+```snapshot
+error[ICN002]: `geopandas` should not be imported as `gpd`
+ --> src/mdtest_snippet.py:3:1
+  |
+3 | import geopandas as gpd  # banned
+  | ^^^^^^^^^^^^^^^^^^^^^^^
+```

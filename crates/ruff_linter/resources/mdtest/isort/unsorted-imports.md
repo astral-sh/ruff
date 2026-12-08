@@ -3940,3 +3940,56 @@ help: Organize imports
 ```
 
 <!-- fmt:on -->
+
+## Comments within and between import sections
+
+Ruff inserts a blank line before a comment between imports in the same section. A comment that
+starts the next section stays attached to that section.
+
+```toml
+target-version = "py315"
+src = []
+lint.select = ["I001"]
+lint.isort.known-first-party = ["leading_prefix"]
+```
+
+<!-- fmt:off -->
+
+```py
+# snapshot: unsorted-imports
+import os
+# This is a comment in the same section, so we need to add one newline.
+import sys
+import numpy as np
+# This is a comment, but it starts a new section, so we don't need to add a newline
+# before it.
+import leading_prefix
+
+```
+
+```snapshot
+error[I001]: Import block is un-sorted or un-formatted
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | / import os
+3 | | # This is a comment in the same section, so we need to add one newline.
+4 | | import sys
+5 | | import numpy as np
+6 | | # This is a comment, but it starts a new section, so we don't need to add a newline
+7 | | # before it.
+8 | | import leading_prefix
+  | |_____________________^
+help: Organize imports
+  |
+2 | import os
+3 +
+4 | # This is a comment in the same section, so we need to add one newline.
+5 | import sys
+6 +
+7 | import numpy as np
+8 +
+9 | # This is a comment, but it starts a new section, so we don't need to add a newline
+  |
+```
+
+<!-- fmt:on -->

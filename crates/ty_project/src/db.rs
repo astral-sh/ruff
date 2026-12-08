@@ -631,6 +631,10 @@ impl SemanticDb for ProjectDatabase {
         program_file(self, file)
     }
 
+    fn project_root(&self, _file: File) -> &SystemPath {
+        self.project().root(self)
+    }
+
     fn python_version_with_source(&self, file: File) -> &PythonVersionWithSource {
         match Script::for_file(self, file) {
             None => &self.project().program_settings(self).python_version,
@@ -754,7 +758,7 @@ pub(crate) mod testing {
     use ruff_db::Db as SourceDb;
     use ruff_db::diagnostic::Diagnostic;
     use ruff_db::files::{File, FileRootKind, Files};
-    use ruff_db::system::{DbWithTestSystem, System, TestSystem};
+    use ruff_db::system::{DbWithTestSystem, System, SystemPath, TestSystem};
     use ruff_db::vendored::VendoredFileSystem;
     #[cfg(feature = "testing")]
     use ruff_python_ast::PythonVersion;
@@ -899,6 +903,10 @@ pub(crate) mod testing {
     impl ty_python_semantic::Db for TestDb {
         fn program_file(&self, file: File) -> ProgramFile<'_> {
             super::program_file(self, file)
+        }
+
+        fn project_root(&self, _file: File) -> &SystemPath {
+            self.project().root(self)
         }
 
         fn python_version_with_source(&self, file: File) -> &PythonVersionWithSource {

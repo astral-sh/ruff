@@ -19,12 +19,9 @@ mod tests {
     use crate::settings::LinterSettings;
     use crate::settings::types::{CompiledPerFileIgnoreList, PerFileIgnore, PreviewMode};
     use crate::source_kind::SourceKind;
-    use crate::test::{test_contents, test_path, test_resource_path};
+    use crate::test::{test_contents, test_path, test_resource_path, test_snippet};
     use crate::{UnresolvedRuleSelector, assert_diagnostics, assert_diagnostics_diff, settings};
 
-    #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008.py"))]
-    #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008_attrs.py"))]
-    #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008_deferred.py"))]
     #[test_case(Rule::ImplicitOptional, Path::new("RUF013_0.py"))]
     #[test_case(Rule::ImplicitOptional, Path::new("RUF013_1.py"))]
     #[test_case(Rule::ImplicitOptional, Path::new("RUF013_2.py"))]
@@ -259,6 +256,32 @@ mod tests {
         Ok(())
     }
 
+    // mdtest can't cover these: its assertion comments take a line above the delimiter, so the
+    // flagged delimiter can never be on the first line.
+    #[test_case("# %%\n\n# %% A\n# coding: latin-1\n", &[true]; "second line after the deletion")]
+    #[test_case("# %%\n# %% A\n# %%\n# %% coding: latin-1\n", &[false, true]; "earlier fix in same pass")]
+    #[test_case("# %%\n# %% A\n# B\n# %%\n# %% coding: latin-1\n", &[false, false]; "kept line in between")]
+    fn empty_percent_format_cell_encoding_fix_safety(source: &str, expected_unsafe: &[bool]) {
+        let diagnostics = test_snippet(
+            source,
+            &LinterSettings {
+                preview: PreviewMode::Enabled,
+                ..LinterSettings::for_rule(Rule::EmptyPercentFormatCell)
+            },
+        );
+        let is_unsafe: Vec<bool> = diagnostics
+            .iter()
+            .map(|diagnostic| {
+                diagnostic
+                    .fix()
+                    .expect("every diagnostic has a fix")
+                    .applicability()
+                    == crate::Applicability::Unsafe
+            })
+            .collect();
+        assert_eq!(is_unsafe, expected_unsafe);
+    }
+
     #[test]
     fn access_annotations_from_class_dict_py310() -> Result<()> {
         let diagnostics = test_path(
@@ -406,41 +429,6 @@ mod tests {
     }
 
     #[test]
-    fn ruf100_1() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/RUF100_1.py"),
-            &settings::LinterSettings::for_rules(vec![
-                Rule::UnusedSuppressionComment,
-                Rule::UnusedImport,
-            ]),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn ruf100_2() -> Result<()> {
-        let mut settings = settings::LinterSettings::for_rules(vec![
-            Rule::UnusedSuppressionComment,
-            Rule::UnusedImport,
-        ]);
-
-        settings.per_file_ignores = CompiledPerFileIgnoreList::resolve(
-            vec![PerFileIgnore::new(
-                "RUF100_2.py".to_string(),
-                vec![UnresolvedRuleSelector::cli("F401")],
-                None,
-            )],
-            PreviewMode::Disabled,
-        )
-        .unwrap();
-
-        let diagnostics = test_path(Path::new("ruff/RUF100_2.py"), &settings)?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
     fn ruf100_3() -> Result<()> {
         let diagnostics = test_path(
             Path::new("ruff/RUF100_3.py"),
@@ -546,48 +534,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn flake8_noqa() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/flake8_noqa.py"),
-            &settings::LinterSettings::for_rules(vec![Rule::UnusedImport, Rule::UnusedVariable]),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn ruff_noqa_all() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/ruff_noqa_all.py"),
-            &settings::LinterSettings::for_rules(vec![Rule::UnusedImport, Rule::UnusedVariable]),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn ruff_noqa_invalid() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/ruff_noqa_invalid.py"),
-            &settings::LinterSettings::for_rules(vec![Rule::UnusedImport, Rule::UnusedVariable]),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn redirects() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("ruff/redirects.py"),
-            &settings::LinterSettings::for_rule(Rule::NonPEP604AnnotationUnion),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008.py"))]
-    #[test_case(Rule::MutableDataclassFieldDefault, Path::new("RUF008_attrs.py"))]
     #[test_case(Rule::UselessFinally, Path::new("RUF072.py"))]
     fn preview_rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("preview__{}_{}", rule_code.name(), path.to_string_lossy());
