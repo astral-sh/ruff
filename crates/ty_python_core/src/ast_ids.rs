@@ -185,20 +185,30 @@ impl<'db> AstIdsBuilder<'db> {
                 u32::try_from(definitions.len()).expect("more definitions than node indices");
             let mut use_mask = 0;
             let mut definition_mask = 0;
-            for (offset, row) in (0_u32..).zip(rows) {
-                if let Some(id) = row.definition {
-                    definition_mask |= 1_u64 << offset;
-                    definitions.push(self.definitions[id]);
-                }
-                if let Some(scope) = row.scope {
-                    let node = ast::NodeIndex::from(first_node + offset);
-                    ScopeRange::record(&mut scopes, node, scope);
-                }
-                if let Some(use_id) = row.use_id {
-                    use_mask |= 1_u64 << offset;
-                    use_ids.push(use_id);
-                    places_plus_one.push(row.place_plus_one);
-                }
+            let mut scope_mask = 0;
+            // Build the masks from the last node to the first so bit zero describes rows[0].
+            // Packing then visits just the populated rows for each field.
+            for row in rows.iter().rev() {
+                definition_mask = (definition_mask << 1) | u64::from(row.definition.is_some());
+                scope_mask = (scope_mask << 1) | u64::from(row.scope.is_some());
+                use_mask = (use_mask << 1) | u64::from(row.use_id.is_some());
+            }
+
+            for offset in populated_offsets(definition_mask) {
+                let id = rows[offset as usize].definition.expect("definition mask");
+                definitions.push(self.definitions[id]);
+            }
+            for offset in populated_offsets(scope_mask) {
+                let node = ast::NodeIndex::from(first_node + offset);
+                ScopeRange::record(
+                    &mut scopes,
+                    node,
+                    rows[offset as usize].scope.expect("scope mask"),
+                );
+            }
+            for offset in populated_offsets(use_mask) {
+                use_ids.push(rows[offset as usize].use_id.expect("use mask"));
+                places_plus_one.push(rows[offset as usize].place_plus_one);
             }
             pages.push(NodePage {
                 first_use,
@@ -218,6 +228,17 @@ impl<'db> AstIdsBuilder<'db> {
             scopes: scopes.into_boxed_slice(),
         }
     }
+}
+
+fn populated_offsets(mut mask: u64) -> impl Iterator<Item = u32> {
+    std::iter::from_fn(move || {
+        if mask == 0 {
+            return None;
+        }
+        let offset = mask.trailing_zeros();
+        mask &= mask - 1;
+        Some(offset)
+    })
 }
 
 /// Number of nodes in a full [`NodePage`], one per bit in each mask.
