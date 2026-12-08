@@ -28,6 +28,7 @@ use ty_module_resolver::{ModuleName, resolve_module};
 use ty_python_core::ast_ids::HasScopedUseId;
 use ty_python_core::statement::StatementInner;
 
+use super::collections::{collection_constructor_class, collection_literal_class};
 use super::{
     CollectionUseConstraints, DeferredAndUndecorated, DefinitionInference,
     DefinitionInferenceExtra, DefinitionTypes, ExpressionInference, ExpressionInferenceExtra,
@@ -10193,13 +10194,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 .and_then(|expression| expression.assigned_to(self.db()))
                 .is_some()
             && let Some(name) = func.as_name_expr()
-            && let Some(known_class) = callable_type
+            && let Some(known_class) = collection_constructor_class(name)
+            && callable_type
                 .as_class_literal()
-                .and_then(|class| class.known(self.db()))
-            && matches!(
-                (name.id.as_str(), known_class),
-                ("list", KnownClass::List) | ("set", KnownClass::Set) | ("dict", KnownClass::Dict)
-            ) {
+                .is_some_and(|class| class.is_known(self.db(), known_class))
+        {
             Some(known_class)
         } else {
             None
@@ -13692,10 +13691,7 @@ enum MatchingArgumentTypeContext<'db> {
 }
 
 fn is_collection_literal(expression: &ast::Expr) -> bool {
-    matches!(
-        expression,
-        ast::Expr::List(_) | ast::Expr::Set(_) | ast::Expr::Dict(_)
-    )
+    collection_literal_class(expression).is_some()
 }
 
 // An empty literal cannot provide element types for the other branch. Infer the

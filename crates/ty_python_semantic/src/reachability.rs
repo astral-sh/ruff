@@ -202,12 +202,12 @@ use crate::{
     place::{DefinedPlace, Definedness, Place, RequiresExplicitReExport, imported_symbol},
     types::{
         CallableType, ComparisonSoundnessPolicy, EnumClassLiteral, IntersectionType,
-        KnownInstanceType, NarrowingConstraint, SpecialFormType, Type, TypeContext, UnionType,
-        class_pattern_coverage_target, definite_match_pattern_type,
+        KnownInstanceType, NarrowingConstraint, Signature, SpecialFormType, Type, TypeContext,
+        UnionType, class_pattern_coverage_target, definite_match_pattern_type,
         definite_match_pattern_type_for_subject, equality_truthiness, expand_type,
         infer_narrowing_constraints, infer_predicate_truthiness, infer_same_file_expression_type,
         mapping_pattern_type, pattern_binding_fallthrough_type, same_enum_or_pattern_type,
-        sequence_pattern_type_builder, singleton_pattern_type,
+        sequence_pattern_type_builder, singleton_pattern_type, unspecialized_method_signatures,
     },
 };
 use ruff_index::{Idx, IndexSlice};
@@ -2039,15 +2039,20 @@ fn analyze_single_pattern_predicate_kind<'db>(
 fn analyze_non_terminal_call<'db>(db: &'db dyn Db, call: CallableAndCallExpr<'db>) -> Truthiness {
     let callable = call.callable(db);
     let env = ProgramEnvironment::from_scope(callable.scope(db));
-    // We first infer just the type of the callable. In the most likely case that the function is
-    // not marked with `NoReturn`, or that it always returns `NoReturn`, doing so allows us to avoid
-    // the more expensive work of inferring the entire call expression (which could involve
-    // inferring argument types to possibly run the overload selection algorithm). Avoiding this on
-    // the happy path is important because these constraints can be very large in number, since we
-    // add them on all statement-level function calls.
-    let ty = infer_same_file_expression_type(db, callable, TypeContext::default());
+    let is_await = call.is_await(db);
 
-    is_non_terminal_call(db, &env, ty, call.is_await(db), || {
+    // If all overloads agree for every specialization, we can skip inferring
+    // the receiver's type arguments, which may depend on a large collection.
+    if call.is_subscript_method(db)
+        && let Some(signatures) = unspecialized_method_signatures(db, &env, callable)
+        && let Some(result) = non_terminal_from_signatures(db, &env, signatures.iter(), is_await)
+    {
+        return result;
+    }
+
+    // Inferring just the callable usually avoids checking the call arguments.
+    let ty = infer_same_file_expression_type(db, callable, TypeContext::default());
+    is_non_terminal_call(db, &env, ty, is_await, || {
         infer_same_file_expression_type(db, call.call_expr(db), TypeContext::default())
     })
 }
@@ -2074,11 +2079,22 @@ pub(crate) fn is_non_terminal_call<'db>(
         return Truthiness::AlwaysTrue;
     };
 
+    non_terminal_from_signatures(db, env, callables.signatures(db), is_await)
+        .unwrap_or_else(|| Truthiness::from(!call_type().is_equivalent_to(db, env, Type::Never)))
+}
+
+/// Return `None` when specialization, overload selection or awaiting can affect reachability.
+fn non_terminal_from_signatures<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    signatures: impl Iterator<Item = &'db Signature<'db>>,
+    is_await: bool,
+) -> Option<Truthiness> {
     let mut no_overloads_return_never = true;
     let mut all_overloads_return_never = true;
     let mut any_overload_is_generic = false;
 
-    for overload in callables.signatures(db) {
+    for overload in signatures {
         let returns_never = overload.return_ty.is_equivalent_to(db, env, Type::Never);
         no_overloads_return_never &= !returns_never;
         all_overloads_return_never &= returns_never;
@@ -2086,11 +2102,11 @@ pub(crate) fn is_non_terminal_call<'db>(
     }
 
     if no_overloads_return_never && !any_overload_is_generic && !is_await {
-        Truthiness::AlwaysTrue
-    } else if all_overloads_return_never || call_type().is_equivalent_to(db, env, Type::Never) {
-        Truthiness::AlwaysFalse
+        Some(Truthiness::AlwaysTrue)
+    } else if all_overloads_return_never {
+        Some(Truthiness::AlwaysFalse)
     } else {
-        Truthiness::AlwaysTrue
+        None
     }
 }
 

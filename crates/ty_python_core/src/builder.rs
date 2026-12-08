@@ -5537,7 +5537,13 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                         let predicate = Predicate {
                             node: PredicateNode::IsNonTerminalCall(CallableAndCallExpr::new(
-                                self.db, callable, call_expr, is_await,
+                                self.db,
+                                callable,
+                                call_expr,
+                                is_await,
+                                func.as_attribute_expr()
+                                    .and_then(|attribute| attribute.value.as_subscript_expr())
+                                    .is_some_and(|subscript| subscript.value.is_name_expr()),
                             )),
                             is_positive: true,
                         };
