@@ -265,7 +265,29 @@ help: Replace with `.hexdigest()`
    - ).hex()
 84 +     .hexdigest()
 85 + )
-86 | hashed = (
+86 | # snapshot: hashlib-digest-hex
+   |
+```
+
+Parentheses around the `.hex` attribute are kept as well.
+
+```py
+# snapshot: hashlib-digest-hex
+(sha256().digest().hex)()
+```
+
+```snapshot
+error[FURB181]: Use of hashlib's `.digest().hex()`
+  --> src/mdtest_snippet.py:87:1
+   |
+87 | (sha256().digest().hex)()
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `.hexdigest()`
+   |
+86 | # snapshot: hashlib-digest-hex
+   - (sha256().digest().hex)()
+87 + (sha256().hexdigest())
+88 | hashed = (
    |
 ```
 
@@ -283,21 +305,21 @@ hashed = (
 
 ```snapshot
 error[FURB181]: Use of hashlib's `.digest().hex()`
-  --> src/mdtest_snippet.py:88:5
+  --> src/mdtest_snippet.py:90:5
    |
-88 | /     sha512(b"some data")
-89 | |     .digest()
-90 | |     # text
-91 | |     .hex()
+90 | /     sha512(b"some data")
+91 | |     .digest()
+92 | |     # text
+93 | |     .hex()
    | |__________^
 help: Replace with `.hexdigest()`
    |
-88 |     sha512(b"some data")
+90 |     sha512(b"some data")
    -     .digest()
    -     # text
    -     .hex()
-89 +     .hexdigest()
-90 | )
+91 +     .hexdigest()
+92 | )
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

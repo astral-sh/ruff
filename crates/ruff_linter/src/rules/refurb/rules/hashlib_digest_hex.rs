@@ -123,8 +123,9 @@ pub(crate) fn hashlib_digest_hex(checker: &Checker, call: &ExprCall) {
     {
         let mut diagnostic = checker.report_diagnostic(HashlibDigestHex, call.range());
         if arguments.is_empty() {
-            // Rename `digest` to `hexdigest` and delete the trailing `.hex()`, leaving any
-            // parentheses around the `.digest()` call in place.
+            // Rename `digest` to `hexdigest`, then delete `.hex` and the `()` of its call
+            // separately, leaving any parentheses around the `.digest()` call or the `.hex`
+            // attribute in place.
             let Expr::Attribute(hex_attr) = call.func.as_ref() else {
                 return;
             };
@@ -135,17 +136,29 @@ pub(crate) fn hashlib_digest_hex(checker: &Checker, call: &ExprCall) {
             )
             .unwrap_or(hex_attr.value.range())
             .end();
-            let deletion_range = TextRange::new(digest_call_end, call.end());
+            let hex_range = TextRange::new(digest_call_end, hex_attr.end());
+            let arguments_range = call.arguments.range();
 
-            let applicability = if checker.comment_ranges().intersects(deletion_range) {
+            let applicability = if checker.comment_ranges().intersects(hex_range)
+                || checker.comment_ranges().intersects(arguments_range)
+            {
                 Applicability::Unsafe
             } else {
                 Applicability::Safe
             };
 
+            let deletions = if hex_range.end() == arguments_range.start() {
+                vec![Edit::range_deletion(hex_range.cover(arguments_range))]
+            } else {
+                vec![
+                    Edit::range_deletion(hex_range),
+                    Edit::range_deletion(arguments_range),
+                ]
+            };
+
             diagnostic.set_fix(Fix::applicable_edits(
                 Edit::range_replacement("hexdigest".to_string(), digest_attr.range()),
-                [Edit::range_deletion(deletion_range)],
+                deletions,
                 applicability,
             ));
         }
