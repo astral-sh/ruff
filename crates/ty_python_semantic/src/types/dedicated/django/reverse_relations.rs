@@ -88,20 +88,22 @@ fn project_relations<'db>(db: &'db dyn Db, program: Program<'db>) -> ReverseRela
     relations
 }
 
-/// Include models imported into `models.py`, which can be defined in sibling modules.
 /// A field on an abstract model contributes a relation for each concrete subclass.
 #[salsa::tracked(returns(ref), cycle_initial=|_, _, _, _| ReverseRelations::default(), heap_size=ruff_memory_usage::heap_size)]
 fn module_relations<'db>(db: &'db dyn Db, file: ProgramFile<'db>) -> ReverseRelations<'db> {
     let mut relations = ReverseRelations::default();
+    // An app's `models.py` or `models/__init__.py` can expose models defined elsewhere.
+    // We already scan each submodule for classes, so avoid inferring all of its imports.
+    let include_imports = file_to_module(db, file.resolver_file(db))
+        .is_some_and(|module| module.name(db).last_component() == "models");
     let definitions = use_def_map(db, global_scope(db, file))
         .all_end_of_scope_symbol_bindings()
         .flat_map(|(_, bindings)| bindings.filter_map(|binding| binding.binding.definition()));
     for definition in definitions {
-        if !matches!(
-            definition.kind(db),
-            DefinitionKind::Class(_) | DefinitionKind::ImportFrom(_)
-        ) {
-            continue;
+        match definition.kind(db) {
+            DefinitionKind::Class(_) => {}
+            DefinitionKind::ImportFrom(_) if include_imports => {}
+            _ => continue,
         }
         let Some(model) = binding_type(db, definition)
             .as_class_literal()
