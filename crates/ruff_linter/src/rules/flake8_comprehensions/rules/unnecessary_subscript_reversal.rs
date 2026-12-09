@@ -10,9 +10,10 @@ use crate::codes::Category;
 /// Checks for unnecessary subscript reversal of iterable.
 ///
 /// ## Why is this bad?
-/// It's unnecessary to reverse the order of an iterable when passing it
+/// It's usually unnecessary to reverse the order of an iterable when passing it
 /// into `reversed()`, `set()` or `sorted()` functions as they will change
-/// the order of the elements again.
+/// the order of the elements again. Slicing a list also creates a full
+/// copy.
 ///
 /// ## Example
 /// ```python
@@ -28,7 +29,7 @@ use crate::codes::Category;
 /// iterable
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.64", category = Category::Complexity)]
+#[violation_metadata(stable_since = "v0.0.64", category = Category::Performance)]
 pub(crate) struct UnnecessarySubscriptReversal {
     func: String,
 }
