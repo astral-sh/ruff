@@ -152,7 +152,7 @@ impl<'a> Importer<'a> {
         let mut symbol_text: Box<str> = request.member.unwrap_or(request.module).into();
         let response = match &members.import_index {
             Some(index) => index
-                .get_or_init(|| self.index_imports(members.at))
+                .get_or_init(|| ImportIndex::new(self, members.at))
                 .find(&request),
             None => self.find(importing_file, &request, members.at),
         };
@@ -182,8 +182,8 @@ impl<'a> Importer<'a> {
                 symbol_text,
             };
         };
-        match response.kind {
-            ImportResponseKind::Unqualified { alias } => {
+        match response {
+            ImportResponse::Unqualified { alias } => {
                 let member = alias.asname.as_ref().unwrap_or(&alias.name).as_str();
                 // As long as it's not a wildcard import, we use whatever name
                 // the member is imported as when inserting the symbol.
@@ -195,20 +195,20 @@ impl<'a> Importer<'a> {
                     symbol_text,
                 }
             }
-            ImportResponseKind::Qualified { alias } => {
+            ImportResponse::Qualified { alias } => {
                 let module = alias.asname.as_ref().unwrap_or(&alias.name).as_str();
                 ImportAction {
                     import: None,
                     symbol_text: format!("{module}.{symbol_text}").into(),
                 }
             }
-            ImportResponseKind::Partial => {
+            ImportResponse::Partial { stmt } => {
                 let import = if let Some(insertion) =
-                    Insertion::existing_import(response.stmt, self.parsed.tokens(self.db))
+                    Insertion::existing_import(stmt, self.parsed.tokens(self.db))
                 {
                     insertion.into_edit(member)
                 } else {
-                    Insertion::end_of_statement(response.stmt, &self.source, self.stylist)
+                    Insertion::end_of_statement(stmt, &self.source, self.stylist)
                         .into_edit(&format!("from {} import {member}", request.module))
                 };
                 ImportAction {
@@ -381,24 +381,25 @@ impl<'a> Importer<'a> {
                 if bindings.next().is_some() {
                     return false;
                 }
-                let import = match binding.kind(self.db) {
-                    DefinitionKind::Import(kind) => AstImportKind::Import(kind.import(self.parsed)),
-                    DefinitionKind::ImportFrom(kind) => {
-                        AstImportKind::ImportFrom(kind.import(self.parsed))
-                    }
+                let start = match binding.kind(self.db) {
+                    DefinitionKind::Import(kind) => kind.import(self.parsed).start(),
+                    DefinitionKind::ImportFrom(kind) => kind.import(self.parsed).start(),
                     _ => return false,
                 };
-                existing_import = import.start() < at
-                    && self
-                        .imports()
-                        .any(|top_level| top_level.stmt.start() == import.start())
-                    && match import.satisfies(self.db, importing_file, &request) {
-                        Some(ImportResponseKind::Qualified { .. }) => true,
-                        Some(ImportResponseKind::Unqualified { alias }) => {
-                            Some(alias.name.as_str()) == request.member
-                        }
-                        _ => false,
-                    };
+                if start >= at {
+                    return false;
+                }
+                let response = self
+                    .imports()
+                    .find(|import| import.stmt.start() == start)
+                    .and_then(|import| import.satisfies(self.db, importing_file, &request));
+                existing_import = match response {
+                    Some(ImportResponse::Qualified { .. }) => true,
+                    Some(ImportResponse::Unqualified { alias }) => {
+                        Some(alias.name.as_str()) == request.member
+                    }
+                    _ => false,
+                };
                 existing_import
             });
             if available && (existing_import || action.import().is_some()) {
@@ -430,7 +431,7 @@ impl<'a> Importer<'a> {
     ) -> Option<ImportResponse<'a>> {
         let candidates = self.available_imports(available_at).filter_map(|import| {
             let response = import.satisfies(self.db, importing_file, request)?;
-            if matches!(response.kind, ImportResponseKind::Partial)
+            if matches!(response, ImportResponse::Partial { .. })
                 && !self.can_edit(import, available_at)
             {
                 return None;
@@ -440,56 +441,9 @@ impl<'a> Importer<'a> {
         ImportResponse::best(candidates)
     }
 
-    /// Completion can request thousands of imports at one position. Resolve each
-    /// statement once and record the first available import of each kind.
-    fn index_imports(&self, at: TextSize) -> ImportIndex<'a> {
-        let importing_file = self.file.as_importing_file(self.db);
-        let mut modules = FxHashMap::<Name, ModuleImports>::default();
-        for import in self.available_imports(at) {
-            match import.kind {
-                AstImportKind::Import(stmt) => {
-                    for alias in &stmt.names {
-                        let module = modules.entry(alias.name.id.clone()).or_default();
-                        module.qualified.get_or_insert(ImportResponse {
-                            stmt: import.stmt,
-                            kind: ImportResponseKind::Qualified { alias },
-                        });
-                    }
-                }
-                AstImportKind::ImportFrom(stmt) => {
-                    let Ok(name) = ModuleName::from_import_statement(self.db, importing_file, stmt)
-                    else {
-                        continue;
-                    };
-                    let module = modules.entry(Name::new(name.as_str())).or_default();
-                    if self.can_edit(import, at) {
-                        module.partial.get_or_insert(ImportResponse {
-                            stmt: import.stmt,
-                            kind: ImportResponseKind::Partial,
-                        });
-                    }
-                    for alias in &stmt.names {
-                        // The first direct match wins. A wildcard therefore covers
-                        // every name that hasn't already been imported explicitly.
-                        if module.unqualified.contains_key("*") {
-                            break;
-                        }
-                        module
-                            .unqualified
-                            .entry(alias.name.as_str())
-                            .or_insert(ImportResponse {
-                                stmt: import.stmt,
-                                kind: ImportResponseKind::Unqualified { alias },
-                            });
-                    }
-                }
-            }
-        }
-        ImportIndex { modules }
-    }
-
     /// Conservatively ignore later imports, even inside a function that might
-    /// only be called after the import executes.
+    /// only be called after the import executes. At worst, this means we
+    /// suggest a redundant import.
     fn available_imports(&self, at: TextSize) -> impl Iterator<Item = AstImport<'a>> {
         self.imports()
             .take_while(move |import| import.stmt.start() < at)
@@ -563,7 +517,8 @@ fn top_level_imports(db: &dyn Db, file: PythonFile<'_>) -> Box<[AstNodeRef<ast::
 pub struct MembersInScope<'ast> {
     at: TextSize,
     map: FxHashMap<Name, MemberInScope<'ast>>,
-    /// Single-import callers scan directly. Completions share an index across candidates.
+    /// An index of existing imports shared across candidates in one completion or quick-fix request.
+    /// Single-import callers scan directly and leave this unset.
     import_index: Option<OnceCell<ImportIndex<'ast>>>,
     /// Only needed when a request requires a new import statement.
     insertion: OnceCell<Insertion<'static>>,
@@ -663,12 +618,14 @@ impl MemberInScope<'_> {
         let MemberImportKind::Imported(ref ast_import) = self.kind else {
             return false;
         };
-        // Even a partial match counts here. Avoid searching a potentially long list
-        // of aliases for every already-imported completion.
-        if let AstImportKind::ImportFrom(stmt) = ast_import {
-            return request.matching_member(db, importing_file, stmt).is_some();
+        match ast_import {
+            AstImportKind::Import(stmt) => request.matching_alias(stmt).is_some(),
+            // Even a partial match counts here. Avoid searching a potentially long list
+            // of aliases for every already-imported completion.
+            AstImportKind::ImportFrom(stmt) => {
+                request.matching_member(db, importing_file, stmt).is_some()
+            }
         }
-        ast_import.satisfies(db, importing_file, request).is_some()
     }
 }
 
@@ -737,12 +694,22 @@ impl<'ast> AstImport<'ast> {
         importing_file: ImportingFile<'_>,
         request: &ImportRequest<'_>,
     ) -> Option<ImportResponse<'ast>> {
-        self.kind
-            .satisfies(db, importing_file, request)
-            .map(|kind| ImportResponse {
-                stmt: self.stmt,
-                kind,
-            })
+        match self.kind {
+            AstImportKind::Import(stmt) => {
+                let alias = request.matching_alias(stmt)?;
+                Some(ImportResponse::Qualified { alias })
+            }
+            AstImportKind::ImportFrom(stmt) => {
+                let member = request.matching_member(db, importing_file, stmt)?;
+                let response = stmt
+                    .names
+                    .iter()
+                    .find(|alias| alias.name.as_str() == "*" || alias.name.as_str() == member)
+                    .map(|alias| ImportResponse::Unqualified { alias })
+                    .unwrap_or(ImportResponse::Partial { stmt: self.stmt });
+                Some(response)
+            }
+        }
     }
 }
 
@@ -753,45 +720,11 @@ enum AstImportKind<'ast> {
     ImportFrom(&'ast ast::StmtImportFrom),
 }
 
-impl<'ast> AstImportKind<'ast> {
+impl AstImportKind<'_> {
     fn start(&self) -> TextSize {
         match self {
             AstImportKind::Import(ast) => ast.start(),
             AstImportKind::ImportFrom(ast) => ast.start(),
-        }
-    }
-
-    /// Returns whether this import satisfies the given request.
-    ///
-    /// If it does, then this returns *how* the import satisfies
-    /// the request.
-    fn satisfies<'importer>(
-        &'importer self,
-        db: &'_ dyn Db,
-        importing_file: ImportingFile<'_>,
-        request: &ImportRequest<'_>,
-    ) -> Option<ImportResponseKind<'ast>> {
-        match *self {
-            AstImportKind::Import(ast) => {
-                if !request.allows(ImportStyle::Import) {
-                    return None;
-                }
-                let alias = ast
-                    .names
-                    .iter()
-                    .find(|alias| alias.name.as_str() == request.module)?;
-                Some(ImportResponseKind::Qualified { alias })
-            }
-            AstImportKind::ImportFrom(ast) => {
-                let member = request.matching_member(db, importing_file, ast)?;
-                let kind = ast
-                    .names
-                    .iter()
-                    .find(|alias| alias.name.as_str() == "*" || alias.name.as_str() == member)
-                    .map(|alias| ImportResponseKind::Unqualified { alias })
-                    .unwrap_or(ImportResponseKind::Partial);
-                Some(kind)
-            }
         }
     }
 }
@@ -829,6 +762,15 @@ impl<'a> ImportRequest<'a> {
     /// needs a qualified import, even if `from collections import abc` exists.
     fn member_for_from_import(&self) -> Option<&'a str> {
         self.member.filter(|_| self.allows(ImportStyle::ImportFrom))
+    }
+
+    fn matching_alias<'ast>(&self, stmt: &'ast ast::StmtImport) -> Option<&'ast ast::Alias> {
+        if !self.allows(ImportStyle::Import) {
+            return None;
+        }
+        stmt.names
+            .iter()
+            .find(|alias| alias.name.as_str() == self.module)
     }
 
     fn matching_member(
@@ -987,11 +929,52 @@ struct ImportIndex<'ast> {
 }
 
 impl<'ast> ImportIndex<'ast> {
+    /// Indexes the imports available at `at`, resolving each statement once and
+    /// keeping the first match of each kind in source order.
+    fn new(importer: &Importer<'ast>, at: TextSize) -> Self {
+        let importing_file = importer.file.as_importing_file(importer.db);
+        let mut modules = FxHashMap::<Name, ModuleImports>::default();
+        for import in importer.available_imports(at) {
+            match import.kind {
+                AstImportKind::Import(stmt) => {
+                    for alias in &stmt.names {
+                        let module = modules.entry(alias.name.id.clone()).or_default();
+                        module.qualified.get_or_insert(alias);
+                    }
+                }
+                AstImportKind::ImportFrom(stmt) => {
+                    let Ok(name) =
+                        ModuleName::from_import_statement(importer.db, importing_file, stmt)
+                    else {
+                        continue;
+                    };
+                    let module = modules.entry(Name::new(name.as_str())).or_default();
+                    if importer.can_edit(import, at) {
+                        module.partial.get_or_insert(import.stmt);
+                    }
+                    for alias in &stmt.names {
+                        // The first direct match wins. A wildcard therefore covers
+                        // every name that hasn't already been imported explicitly.
+                        if module.unqualified.contains_key("*") {
+                            break;
+                        }
+                        module
+                            .unqualified
+                            .entry(alias.name.as_str())
+                            .or_insert(alias);
+                    }
+                }
+            }
+        }
+        Self { modules }
+    }
+
     fn find(&self, request: &ImportRequest<'_>) -> Option<ImportResponse<'ast>> {
         let module = self.modules.get(request.module)?;
         let qualified = module
             .qualified
-            .filter(|_| request.allows(ImportStyle::Import));
+            .filter(|_| request.allows(ImportStyle::Import))
+            .map(|alias| ImportResponse::Qualified { alias });
         let Some(member) = request.member_for_from_import() else {
             return qualified;
         };
@@ -999,54 +982,22 @@ impl<'ast> ImportIndex<'ast> {
             .unqualified
             .get(member)
             .or_else(|| module.unqualified.get("*"))
-            .copied();
-        ImportResponse::best(
-            [unqualified, module.partial, qualified]
-                .into_iter()
-                .flatten(),
-        )
+            .map(|&alias| ImportResponse::Unqualified { alias });
+        let partial = module.partial.map(|stmt| ImportResponse::Partial { stmt });
+        ImportResponse::best([unqualified, partial, qualified].into_iter().flatten())
     }
 }
 
 #[derive(Debug, Default)]
 struct ModuleImports<'ast> {
-    qualified: Option<ImportResponse<'ast>>,
-    partial: Option<ImportResponse<'ast>>,
-    unqualified: FxHashMap<&'ast str, ImportResponse<'ast>>,
+    qualified: Option<&'ast ast::Alias>,
+    partial: Option<&'ast ast::Stmt>,
+    unqualified: FxHashMap<&'ast str, &'ast ast::Alias>,
 }
 
-#[derive(Debug, Clone, Copy)]
-struct ImportResponse<'ast> {
-    stmt: &'ast ast::Stmt,
-    kind: ImportResponseKind<'ast>,
-}
-
-impl ImportResponse<'_> {
-    /// Keep the earliest match at each priority. A direct import always wins.
-    fn best(candidates: impl Iterator<Item = Self>) -> Option<Self> {
-        let mut choice: Option<Self> = None;
-        for response in candidates {
-            if matches!(response.kind, ImportResponseKind::Unqualified { .. }) {
-                return Some(response);
-            }
-            if choice
-                .as_ref()
-                .is_none_or(|current| response.kind.priority() < current.kind.priority())
-            {
-                choice = Some(response);
-            }
-        }
-        choice
-    }
-}
-
-/// The kind of response to an import request.
-///
-/// This encodes the answer to the question: how does a given import
-/// statement satisfy an [`ImportRequest`]? This encodes the different
-/// degrees to the request is satisfied.
-#[derive(Debug, Clone, Copy)]
-enum ImportResponseKind<'ast> {
+/// How an existing import satisfies an [`ImportRequest`].
+#[derive(Debug)]
+enum ImportResponse<'ast> {
     /// The import satisfies the request as-is. The symbol is already
     /// imported directly and may be used unqualified.
     ///
@@ -1072,20 +1023,40 @@ enum ImportResponseKind<'ast> {
     /// This always corresponds to a `from <...> import <...>`
     /// statement.
     ///
-    /// It is guaranteed that this never contains a wildcard import.
-    /// (otherwise, this import wouldn't be partial).
-    Partial,
+    /// A wildcard import satisfies the request directly, so lookup never
+    /// returns it as a partial match.
+    Partial {
+        /// The statement to extend with the requested member.
+        stmt: &'ast ast::Stmt,
+    },
 }
 
-impl ImportResponseKind<'_> {
+impl ImportResponse<'_> {
+    /// Keep the earliest match at each priority. A direct import always wins.
+    fn best(candidates: impl Iterator<Item = Self>) -> Option<Self> {
+        let mut choice: Option<Self> = None;
+        for response in candidates {
+            if matches!(response, ImportResponse::Unqualified { .. }) {
+                return Some(response);
+            }
+            if choice
+                .as_ref()
+                .is_none_or(|current| response.priority() < current.priority())
+            {
+                choice = Some(response);
+            }
+        }
+        choice
+    }
+
     /// Returns an integer reflecting the "priority" of this
     /// import kind relative to other import statements.
     ///
     /// Lower values indicate higher priority.
     fn priority(&self) -> usize {
         match *self {
-            ImportResponseKind::Unqualified { .. } => 0,
-            ImportResponseKind::Partial => 1,
+            ImportResponse::Unqualified { .. } => 0,
+            ImportResponse::Partial { .. } => 1,
             // N.B. When given the choice between adding a
             // name to an existing `from ... import ...`
             // statement and using an existing `import ...`
@@ -1095,7 +1066,7 @@ impl ImportResponseKind<'_> {
             // expectations.
             //
             // Ref: https://github.com/astral-sh/ty/issues/1274#issuecomment-3352233790
-            ImportResponseKind::Qualified { .. } => 2,
+            ImportResponse::Qualified { .. } => 2,
         }
     }
 }

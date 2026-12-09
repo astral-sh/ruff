@@ -2412,7 +2412,7 @@ fn add_unimported_completions<'db>(
             }
 
             let action = importer.import(request, &members);
-            // `all_symbols` already matched the query.
+            // We use `add_skip_query` because `all_symbols` has already matched the query.
             target.add_skip_query(
                 Completion::builder(member.unwrap_or(module))
                     .qualified(symbol.qualified())
