@@ -863,12 +863,12 @@ mod tests {
     fn outdated_uv_reports_project_metadata_failure() -> anyhow::Result<()> {
         let error = UvMetadataError::UnsupportedVersion {
             executable: "uv".to_owned(),
-            version: Version::new([0, 12, 2]),
+            version: Version::new([0, 13, 1]),
         };
         let diagnostic = UvWorkspace::from_metadata_result(Err(error))
             .error
             .context("expected a project metadata warning")?;
-        insta::assert_snapshot!(diagnostic.headline_message(), @"Failed to load project metadata from uv: Found uv 0.12.2, but uv 0.12.3 or newer is required");
+        insta::assert_snapshot!(diagnostic.headline_message(), @"Failed to load project metadata from uv: Found uv 0.13.1, but uv 0.13.2 or newer is required");
         Ok(())
     }
 
