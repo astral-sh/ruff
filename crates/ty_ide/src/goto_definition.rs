@@ -34,7 +34,7 @@ pub fn goto_definition(
 #[cfg(test)]
 pub(super) mod test {
 
-    use crate::tests::{CursorTest, IntoDiagnostic, SitePackagesCursorTestBuilder, cursor_test};
+    use crate::tests::{CursorTest, IntoDiagnostic, cursor_test, pytest_cursor_test_builder};
     use crate::{NavigationTargets, RangedValue, goto_definition};
     use insta::assert_snapshot;
     use ruff_db::diagnostic::{
@@ -131,35 +131,6 @@ def f(items):
         3 |     [[(last := item) for item in items] for _ in [1]]
           |        ----
         ");
-    }
-
-    fn pytest_cursor_test_builder() -> SitePackagesCursorTestBuilder {
-        let mut builder = CursorTest::builder().with_site_packages();
-        builder
-            .site_packages(
-                "_pytest/__init__.pyi",
-                r#"
-                "#,
-            )
-            .site_packages(
-                "_pytest/fixtures.pyi",
-                r#"
-                from typing import Any, Callable
-
-                def fixture(
-                    function: Callable[..., Any] | None = ...,
-                    *,
-                    name: str | None = ...,
-                ) -> Any: ...
-                "#,
-            )
-            .site_packages(
-                "pytest/__init__.pyi",
-                r#"
-                from _pytest.fixtures import fixture as fixture
-                "#,
-            );
-        builder
     }
 
     #[test]
