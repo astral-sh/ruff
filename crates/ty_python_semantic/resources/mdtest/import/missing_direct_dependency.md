@@ -474,6 +474,8 @@ ns = ["storage", "other"]
 shared = ["storage", "other"]
 shared_namespace = ["indirect"]
 "shared_namespace.external" = ["indirect"]
+"shared_namespace.nested" = ["indirect"]
+"shared_namespace.nested.inner" = ["indirect"]
 typed = ["runtime"]
 ```
 
@@ -544,6 +546,57 @@ from shared_namespace import local  # ok
 import shared_namespace.local  # ok
 
 from shared_namespace import external  # error: [missing-direct-dependency] "direct dependency on `indirect-distribution`"
+import shared_namespace.external  # error: [missing-direct-dependency] "direct dependency on `indirect-distribution`"
+```
+
+#### Namespaces shared with editable installations
+
+A wheel provides `shared_namespace.external` and `shared_namespace/nested/inner.py`. uv lists the
+wheel as the only owner of both `shared_namespace` and `shared_namespace.nested`.
+
+`/.venv/<path-to-site-packages>/shared_namespace/external.py`:
+
+```py
+```
+
+`/.venv/<path-to-site-packages>/shared_namespace/nested/inner.py`:
+
+```py
+```
+
+An editable install adds `plugin.py` and `nested.py` to the namespace through a `.pth` file.
+`import shared_namespace.nested` resolves to that `nested.py`. Neither import requires the wheel.
+
+`/.venv/<path-to-site-packages>/editable.pth`:
+
+```pth
+/editable/src
+```
+
+`/editable/src/shared_namespace/plugin.py`:
+
+```py
+```
+
+`/editable/src/shared_namespace/nested.py`:
+
+```py
+```
+
+The same goes for `legacy_child.py`, which is in `site-packages` but absent from the wheel's
+`RECORD`.
+
+`/.venv/<path-to-site-packages>/shared_namespace/legacy_child.py`:
+
+```py
+```
+
+`main.py`:
+
+```py
+import shared_namespace.plugin  # no diagnostic
+import shared_namespace.nested  # no diagnostic
+import shared_namespace.legacy_child  # no diagnostic
 import shared_namespace.external  # error: [missing-direct-dependency] "direct dependency on `indirect-distribution`"
 ```
 
