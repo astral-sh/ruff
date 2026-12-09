@@ -1033,6 +1033,7 @@ mod tests {
         	swap-with-temporary-variable (PLR1712),
         	unnecessary-lambda (PLW0108),
         	redefined-slots-in-subclass (PLW0244),
+        	unspecified-encoding (PLW1514),
         	redundant-open-modes (UP015),
         	manual-str-enum (UP042),
         	while-one (UP048),

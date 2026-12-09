@@ -1,7 +1,7 @@
 use std::fmt::{Display, Formatter};
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{self as ast, Expr, name::QualifiedName};
+use ruff_python_ast::{self as ast, Expr, PythonVersion, name::QualifiedName};
 use ruff_python_semantic::SemanticModel;
 use ruff_python_semantic::analyze::typing;
 use ruff_text_size::{Ranged, TextRange};
@@ -13,19 +13,19 @@ use crate::{AlwaysFixableViolation, Fix};
 
 /// ## What it does
 /// Checks for uses of `open` and related calls without an explicit `encoding`
-/// argument.
+/// argument when targeting Python versions before 3.15.
 ///
 /// ## Why is this bad?
 /// Using `open` in text mode without an explicit encoding can lead to
 /// non-portable code, with differing behavior across platforms. While readers
 /// may assume that UTF-8 is the default encoding, in reality, the default
-/// is locale-specific.
+/// is locale-specific before Python 3.15.
 ///
 /// Instead, consider using the `encoding` parameter to enforce a specific
 /// encoding. [PEP 597] recommends the use of `encoding="utf-8"` as a default,
-/// and suggests that it may become the default in future versions of Python.
+/// and this became the default in Python 3.15 ([PEP 686]).
 ///
-/// If a locale-specific encoding is intended, use `encoding="locale"`  on
+/// If a locale-specific encoding is intended, use `encoding="locale"` on
 /// Python 3.10 and later, or `locale.getpreferredencoding()` on earlier versions,
 /// to make the encoding explicit.
 ///
@@ -50,12 +50,16 @@ use crate::{AlwaysFixableViolation, Fix};
 /// open("file.txt", encoding="utf-8")
 /// ```
 ///
+/// ## Options
+/// - `target-version`
+///
 /// ## References
 /// - [Python documentation: `open`](https://docs.python.org/3/library/functions.html#open)
 ///
 /// [PEP 597]: https://peps.python.org/pep-0597/
+/// [PEP 686]: https://peps.python.org/pep-0686/
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "v0.1.1", category = Category::Pedantic)]
+#[violation_metadata(preview_since = "v0.1.1", category = Category::Suspicious)]
 pub(crate) struct UnspecifiedEncoding {
     function_name: String,
     mode: ModeArgument,
@@ -86,6 +90,10 @@ impl AlwaysFixableViolation for UnspecifiedEncoding {
 
 /// PLW1514
 pub(crate) fn unspecified_encoding(checker: &Checker, call: &ast::ExprCall) {
+    if checker.target_version() >= PythonVersion::PY315 {
+        return;
+    }
+
     let Some((function_name, mode)) = Callee::try_from_call_expression(call, checker.semantic())
         .filter(|segments| is_violation(call, segments))
         .map(|segments| (segments.to_string(), segments.mode_argument()))

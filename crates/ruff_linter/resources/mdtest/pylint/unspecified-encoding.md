@@ -47,11 +47,27 @@ builtins.open("data.bin", "rb")
 builtin_open("data.bin", mode="wb")
 ```
 
+## Python 3.15 and later
+
+Python 3.15 enables UTF-8 mode by default, so an implicit encoding no longer triggers this rule.
+
+```toml
+target-version = "py315"
+lint.select = ["PLW1514"]
+```
+
+```py
+from pathlib import Path
+
+open("data.txt")
+Path("data.txt").read_text()
+```
+
 ## Text file APIs
 
 ```toml
 lint.preview = false
-target-version = "py315"
+target-version = "py314"
 lint.select = ["PLW1514"]
 ```
 
