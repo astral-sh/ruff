@@ -1020,32 +1020,69 @@ mod tests {
 
     #[test]
     fn dependency_metadata_changes_recheck_unchanged_imports() -> anyhow::Result<()> {
-        let root = SystemPath::new(if cfg!(windows) {
+        let root = dependency_project_root();
+        let path = root.join("script.py");
+        let mut db = dependency_test_db(root)?;
+        let indirect = dependency_script("['parent']");
+        db.write_dedented(path.as_str(), &indirect)?;
+        let file = system_path_to_file(&db, &path)?;
+        let indirect_metadata = dependency_metadata(root, &path, &["parent"]);
+        apply_dependency_metadata(&mut db, file, &indirect_metadata)?;
+        assert_missing_leaf(&db, file);
+
+        // Before synchronization, dependency checks keep using the previous declarations.
+        db.write_dedented(
+            path.as_str(),
+            &dependency_script("['parent', 'leaf-distribution']"),
+        )?;
+        assert_missing_leaf(&db, file);
+        let declared_metadata = dependency_metadata(root, &path, &["parent", "leaf"]);
+        apply_dependency_metadata(&mut db, file, &declared_metadata)?;
+        assert!(db.check_file(file).is_empty());
+
+        db.write_dedented(path.as_str(), &indirect)?;
+        assert!(db.check_file(file).is_empty());
+        let program = db.program_file(file).program(&db).as_id();
+
+        // Only the synchronization result changes after the preceding check. Its dependency
+        // declarations must invalidate the cached diagnostic even though `Program` is unchanged.
+        apply_dependency_metadata(&mut db, file, &indirect_metadata)?;
+        assert_eq!(db.program_file(file).program(&db).as_id(), program);
+        assert_missing_leaf(&db, file);
+        Ok(())
+    }
+
+    #[track_caller]
+    fn assert_missing_leaf(db: &TestDb, file: File) {
+        let diagnostics = db.check_file(file);
+        assert_eq!(diagnostics.len(), 1);
+        assert!(
+            diagnostics[0]
+                .id()
+                .is_lint_named("missing-direct-dependency")
+        );
+        assert!(
+            diagnostics[0]
+                .headline_message()
+                .contains("direct dependency on `leaf-distribution`")
+        );
+    }
+
+    fn dependency_project_root() -> &'static SystemPath {
+        SystemPath::new(if cfg!(windows) {
             "C:/project"
         } else {
             "/project"
-        });
-        let path = root.join("script.py");
+        })
+    }
+
+    fn dependency_test_db(root: &SystemPath) -> anyhow::Result<TestDb> {
         let environment = root.join(".venv");
         let site_packages = environment.join(if cfg!(windows) {
             "Lib/site-packages"
         } else {
             "lib/python3.13/site-packages"
         });
-        let indirect = r#"
-            # /// script
-            # dependencies = ['parent']
-            #
-            # [tool.ty]
-            # project-manager.script = 'uv'
-            #
-            # [tool.ty.rules]
-            # missing-direct-dependency = 'error'
-            # ///
-
-            import leaf
-            "#;
-        let declared = indirect.replace("['parent']", "['parent', 'leaf']");
         let metadata = ProjectMetadata::new("test", root.to_path_buf());
         let mut db = TestDb::new(metadata);
         db.write_dedented(
@@ -1059,44 +1096,25 @@ mod tests {
             ),
         )?;
         db.write_file(site_packages.join("leaf.py"), "")?;
-        db.write_dedented(path.as_str(), indirect)?;
-        let file = system_path_to_file(&db, &path)?;
+        Ok(db)
+    }
 
-        let indirect_metadata = dependency_metadata(root, &path, &["parent"]);
-        apply_dependency_metadata(&mut db, file, &indirect_metadata)?;
-        let diagnostics = db.check_file(file);
-        assert_eq!(diagnostics.len(), 1);
-        assert!(
-            diagnostics[0]
-                .id()
-                .is_lint_named("missing-direct-dependency")
-        );
+    fn dependency_script(dependencies: &str) -> String {
+        format!(
+            r#"
+            # /// script
+            # dependencies = {dependencies}
+            #
+            # [tool.ty]
+            # project-manager.script = 'uv'
+            #
+            # [tool.ty.rules]
+            # missing-direct-dependency = 'error'
+            # ///
 
-        // Before synchronization, dependency checks keep using the previous declarations.
-        db.write_dedented(path.as_str(), &declared)?;
-        assert_eq!(db.check_file(file).len(), 1);
-
-        let declared_metadata = dependency_metadata(root, &path, &["parent", "leaf"]);
-        apply_dependency_metadata(&mut db, file, &declared_metadata)?;
-        assert!(db.check_file(file).is_empty());
-
-        db.write_dedented(path.as_str(), indirect)?;
-        assert!(db.check_file(file).is_empty());
-        let program = db.program_file(file).program(&db).as_id();
-
-        // Only the synchronization result changes after the preceding check. Its dependency
-        // declarations must invalidate the cached diagnostic even though `Program` is unchanged.
-        apply_dependency_metadata(&mut db, file, &indirect_metadata)?;
-        assert_eq!(db.program_file(file).program(&db).as_id(), program);
-        let diagnostics = db.check_file(file);
-        assert_eq!(diagnostics.len(), 1);
-        assert!(
-            diagnostics[0]
-                .id()
-                .is_lint_named("missing-direct-dependency")
-        );
-
-        Ok(())
+            import leaf
+            "#
+        )
     }
 
     fn dependency_metadata(root: &SystemPath, path: &SystemPath, dependencies: &[&str]) -> Value {
@@ -1113,7 +1131,7 @@ mod tests {
                 "parent": {
                     "kind": "package", "name": "parent", "dependencies": [{"id": "leaf"}]
                 },
-                "leaf": {"kind": "package", "name": "leaf", "dependencies": []}
+                "leaf": {"kind": "package", "name": "leaf-distribution", "dependencies": []}
             },
             "modules": {
                 "leaf": {"owners": [{"package_id": "leaf"}]}
