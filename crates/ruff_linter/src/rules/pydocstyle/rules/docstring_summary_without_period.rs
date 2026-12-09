@@ -51,7 +51,7 @@ use crate::rules::pydocstyle::helpers::logical_line;
 ///
 /// [PEP 257]: https://peps.python.org/pep-0257/
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.68", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.68", category = Category::Restriction)]
 pub(crate) struct DocstringSummaryWithoutPeriod;
 
 impl Violation for DocstringSummaryWithoutPeriod {
