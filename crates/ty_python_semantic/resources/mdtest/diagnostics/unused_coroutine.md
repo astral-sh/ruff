@@ -224,9 +224,9 @@ help: Did you mean to `await` this expression?
 note: This is an unsafe fix and may change runtime behavior
 ```
 
-## Union of awaitables
+## Union of coroutines
 
-When every element of a union is awaitable, the lint should fire.
+When every element of a union is a coroutine, the lint should fire.
 
 ```py
 from types import CoroutineType
@@ -239,9 +239,9 @@ async def main():
     get_coroutine()  # error: [unused-coroutine]
 ```
 
-## Union with non-awaitable
+## Union with non-coroutine
 
-When a union contains a non-awaitable element, the lint should not fire.
+When a union contains a non-coroutine element, the lint should not fire.
 
 ```py
 from types import CoroutineType
@@ -254,9 +254,9 @@ async def main():
     get_maybe_coroutine()
 ```
 
-## Intersection with awaitable
+## Intersection with coroutine
 
-When an intersection type contains an awaitable element, the lint should fire.
+When an intersection type contains an coroutine element, the lint should fire.
 
 ```py
 from collections.abc import Coroutine
@@ -276,7 +276,7 @@ async def main():
 ## `reveal_type` and `assert_type` are not flagged
 
 Calls to `reveal_type` and `assert_type` should not trigger this lint, even when their argument is
-an awaitable.
+a coroutine.
 
 ```py
 from typing_extensions import assert_type
@@ -291,9 +291,9 @@ async def main():
     assert_type(fetch(), CoroutineType[Any, Any, int])
 ```
 
-## Non-awaitable expression statement
+## Non-coroutine expression statement
 
-Regular non-awaitable expression statements should not trigger this lint.
+Regular non-coroutine expression statements should not trigger this lint.
 
 ```py
 def compute() -> int:
