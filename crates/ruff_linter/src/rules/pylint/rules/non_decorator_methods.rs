@@ -34,7 +34,7 @@ use crate::{AlwaysFixableViolation, Edit, Fix};
 ///     def bar(cls): ...
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "v0.1.7", category = Category::Style)]
+#[violation_metadata(preview_since = "v0.1.7", category = Category::Complexity)]
 pub(crate) struct NonDecoratorClassmethod;
 
 impl AlwaysFixableViolation for NonDecoratorClassmethod {
@@ -71,7 +71,7 @@ impl AlwaysFixableViolation for NonDecoratorClassmethod {
 ///     def bar(arg1, arg2): ...
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "v0.1.7", category = Category::Style)]
+#[violation_metadata(preview_since = "v0.1.7", category = Category::Complexity)]
 pub(crate) struct NonDecoratorStaticmethod;
 
 impl AlwaysFixableViolation for NonDecoratorStaticmethod {
