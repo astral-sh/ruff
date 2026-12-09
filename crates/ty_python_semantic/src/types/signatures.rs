@@ -2316,7 +2316,7 @@ impl<'db> Signature<'db> {
     }
 
     /// Requires the caller to supply an override for a keyword bound by a partial.
-    pub(super) fn requiring_keyword(self, name: &str, expected: Type<'db>) -> Option<Self> {
+    pub(super) fn requiring_keyword(self, name: &str) -> Option<Self> {
         let mut parameters = self.parameters.as_slice().to_vec();
         let default = parameters
             .iter_mut()
@@ -2335,7 +2335,7 @@ impl<'db> Signature<'db> {
             *default = None;
         } else if let Some((index, kwargs)) = self.parameters.keyword_variadic() {
             let keyword = Parameter::keyword_only(Name::new(name))
-                .with_annotated_type(expected)
+                .with_annotated_type(kwargs.annotated_type())
                 .with_definition(kwargs.definition())
                 .with_source_parameter_index(kwargs.source_parameter_index());
             parameters.insert(index, keyword);

@@ -2339,3 +2339,89 @@ def check(cb: Consumer[[int]] | Consumer[[str]]):
     reveal_type(p)  # revealed: partial[() -> str]
     p(None)  # error: [too-many-positional-arguments]
 ```
+
+### Keyword overrides preserve each positional union member's return type
+
+The generic overload returns the type of the stored positional argument when the caller overrides
+`enabled`. The order of the union members does not affect the inferred return type.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from functools import partial
+from typing import Literal, assert_type, overload
+
+@overload
+def keep(x: int, *, enabled: Literal[False]) -> None: ...
+@overload
+def keep(x: str, *, enabled: Literal[False]) -> None: ...
+@overload
+def keep[T](x: T, *, enabled: Literal[True]) -> T: ...
+def keep(x, *, enabled):
+    return x if enabled else None
+
+def check(x: int | str, y: str | int):
+    assert_type(partial(keep, x, enabled=False)(enabled=True), int | str)
+    assert_type(partial(keep, y, enabled=False)(enabled=True), int | str)
+```
+
+## Keyword overrides with generic overloads
+
+### Unpacked keyword defaults are checked independently
+
+The string overload requires overrides for both stored integers, including when they come from the
+same dictionary.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from functools import partial
+from typing import overload, reveal_type
+
+@overload
+def at_least[T: str](*, value: T, minimum: str) -> T: ...
+@overload
+def at_least(*, value: int, minimum: int) -> int: ...
+def at_least(*, value, minimum):
+    if value < minimum:
+        raise ValueError
+    return value
+
+direct = partial(at_least, value=2, minimum=1)
+unpacked = partial(at_least, **{"value": 2, "minimum": 1})
+direct(value="b")  # error: [invalid-argument-type]
+unpacked(value="b")  # error: [invalid-argument-type]
+reveal_type(direct(value="b", minimum="a"))  # revealed: Literal["b"]
+reveal_type(unpacked(value="b", minimum="a"))  # revealed: Literal["b"]
+```
+
+### An override captured by variadic keywords retains its type variable
+
+The caller's override still participates in inference for the generic overload.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from functools import partial
+from typing import overload, reveal_type
+
+@overload
+def lookup[T: str](**items: list[T]) -> list[T]: ...
+@overload
+def lookup(*, k: int) -> int: ...
+def lookup(**items):
+    return items.get("k", [])
+
+p = partial(lookup, k=1)
+reveal_type(p(k=["s"]))  # revealed: list[str]
+p(k=[1])  # error: [no-matching-overload]
+```
