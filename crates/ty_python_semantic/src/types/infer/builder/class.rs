@@ -285,10 +285,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     // We only model the metadata of this application, but its selected overload
                     // can still be deprecated. Avoid resolving the call when no overload is
                     // deprecated: the decorator's annotations may depend on this class.
-                    if self.context.is_lint_enabled(&DEPRECATED)
-                        && f.iter_overloads_and_implementation(db).any(|overload| {
-                            overload.is_overload(db) && overload.deprecated(db).is_some()
-                        })
+                    if f.iter_overloads_and_implementation(db).any(|overload| {
+                        overload.is_overload(db) && overload.deprecated(db).is_some()
+                    }) && self.context.is_lint_enabled(&DEPRECATED)
                     {
                         decorators_to_apply.push((
                             decorator_ty,
