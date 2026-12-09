@@ -6599,6 +6599,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let env = self.program_environment();
         let requires_overload_evaluation = requires_overload_evaluation(candidates);
         let mut arguments_tcx = self.collect_call_arguments_type_context(
+            ast_arguments.clone(),
             argument_types,
             bindings,
             requires_overload_evaluation.then_some(candidates),
@@ -6723,6 +6724,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let requires_overload_evaluation = requires_overload_evaluation(candidates);
 
         let mut arguments_tcx = self.collect_call_arguments_type_context(
+            ast_arguments.clone(),
             argument_types,
             bindings,
             Some(candidates),
@@ -6786,6 +6788,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
             // Collect the argument constraints based on the newly inferred types.
             let next_arguments_tcx = self.collect_call_arguments_type_context(
+                ast_arguments.clone(),
                 &next_argument_types,
                 &next_bindings,
                 Some(candidates),
@@ -6850,6 +6853,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         checked_argument_types: &CallArguments<'_, 'db>,
     ) {
         let mut arguments_tcx = self.collect_call_arguments_type_context(
+            ast_arguments.clone(),
             checked_argument_types,
             bindings,
             None,
@@ -6869,6 +6873,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// Collects the type contexts used to infer the arguments of a call expression.
     fn collect_call_arguments_type_context<'bindings>(
         &self,
+        ast_arguments: ArgumentsIter<'_>,
         argument_types: &CallArguments<'_, 'db>,
         bindings: &'bindings Bindings<'db>,
         candidates: Option<&'bindings OverloadSet>,
@@ -6904,11 +6909,21 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         // Collect the type context of each argument from each matching overload.
-        (0..argument_types.len())
-            .map(|argument_index| {
-                if argument_types.is_variadic(argument_index) {
+        ast_arguments
+            .enumerate()
+            .map(|(argument_index, argument)| {
+                if argument.is_variadic() {
                     return None;
                 }
+
+                // Names usually get their type from a binding. A use of an empty collection
+                // can also send constraints back to its initializer.
+                let value = argument.value();
+                let from_binding = is_dotted_name(value)
+                    && self
+                        .index
+                        .unannotated_collection_initializer(value)
+                        .is_none();
 
                 let contexts = overloads_with_binding
                     .iter()
@@ -6922,11 +6937,26 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             argument_index,
                             call_expression_tcx,
                             cache,
+                            |ty| !from_binding || can_contextualize_name(db, ty),
                         )
                     });
                 Some(match contexts.exactly_one() {
                     Ok(context) => MatchingArgumentTypeContext::Unique(context),
-                    Err(contexts) => MatchingArgumentTypeContext::Many(contexts.collect()),
+                    Err(contexts) => {
+                        let contexts: Vec<_> = contexts.collect();
+                        // With no expected type, a single inference supplies the fallback
+                        // type for every overload. In a mixed set, keep each lookup key.
+                        if !contexts.is_empty()
+                            && contexts
+                                .iter()
+                                .flatten()
+                                .all(|context| context.type_context() == TypeContext::default())
+                        {
+                            MatchingArgumentTypeContext::Unique(None)
+                        } else {
+                            MatchingArgumentTypeContext::Many(contexts)
+                        }
+                    }
                 })
             })
             .collect()
@@ -6997,6 +7027,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         self.context.clear_failed_call();
                     }
                     insert_argument_ty(argument_index, inferred_ty, argument_tcx, argument_types);
+
+                    // A shared context leaves nothing to infer when retrying deferred overloads.
+                    if direct.is_some() {
+                        arguments_tcx[argument_index] = None;
+                    }
                 }
 
                 MatchingArgumentTypeContext::Many(argument_tcx) => {
@@ -13755,6 +13790,29 @@ impl CallArgumentInferenceMode {
 enum MatchingArgumentTypeContext<'db> {
     Unique(Option<ArgumentTypeContext<'db>>),
     Many(Vec<Option<ArgumentTypeContext<'db>>>),
+}
+
+/// Returns whether a parameter type could affect the interpretation of a name.
+///
+/// Specializing `Sequence[T]` only changes its type arguments. A top-level `T`
+/// can become a `TypeForm`, a literal that prevents promotion, or a target
+/// like `type[list[str]]` that specializes a class object.
+fn can_contextualize_name<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+    #[salsa::tracked(returns(copy), cycle_result = |_, _, _| true, heap_size = ruff_memory_usage::heap_size)]
+    fn union_can_contextualize_name<'db>(db: &'db dyn Db, union: UnionType<'db>) -> bool {
+        union
+            .elements(db)
+            .iter()
+            .any(|&ty| can_contextualize_name(db, ty))
+    }
+
+    match ty.resolve_type_alias(db) {
+        Type::NominalInstance(_) | Type::ProtocolInstance(_) | Type::Dynamic(_) | Type::Never => {
+            false
+        }
+        Type::Union(union) => union_can_contextualize_name(db, union),
+        _ => true,
+    }
 }
 
 fn is_collection_literal(expression: &ast::Expr) -> bool {
