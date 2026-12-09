@@ -479,6 +479,74 @@ def _(author: Author):
     reveal_type(books.all())  # revealed: Unknown
 ```
 
+## String reference to a model in a nested app
+
+The default app label for `project.authors` is `authors`. Django resolves `"authors.Author"` to
+`project.authors.models.Author`, even though `library` also defines a model named `Author`.
+
+`project/__init__.py`:
+
+```py
+# empty
+```
+
+`project/authors/__init__.py`:
+
+```py
+# empty
+```
+
+`project/authors/models.py`:
+
+```py
+from django.db import models
+
+class Author(models.Model):
+    pass
+```
+
+`library/__init__.py`:
+
+```py
+# empty
+```
+
+`library/models.py`:
+
+```py
+from django.db import models
+
+# This Author should not get `book_set` because Book.author points to the Author in project.authors.
+class Author(models.Model):
+    pass
+
+class Book(models.Model):
+    author = models.ForeignKey("authors.Author", on_delete=models.CASCADE)
+```
+
+`project/authors/views.py`:
+
+```py
+from .models import Author
+
+def _(author: Author):
+    # TODO: Infer `RelatedManager[Book]` for `author.book_set` and `QuerySet[Book]` for `books.all()`.
+    books = author.book_set  # error: [missing-attribute]
+    reveal_type(books)  # revealed: Unknown
+    reveal_type(books.all())  # revealed: Unknown
+```
+
+The `library.Author` model is not affected and does not have a reverse relation to `Book`:
+
+`library/views.py`:
+
+```py
+from .models import Author
+
+def _(author: Author):
+    author.book_set  # error: [missing-attribute]
+```
+
 ## Custom reverse accessor with `related_name`
 
 Setting `related_name="books"` changes the reverse accessor from `book_set` to `books`.
