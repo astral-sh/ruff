@@ -3011,10 +3011,10 @@ impl<'db> Type<'db> {
     ///
     /// Checking the MRO catches explicit subclasses of `Coroutine`, such as the
     /// request context manager returned by `aiohttp.ClientSession.post()`.
+    /// Explicit inheritance signals that the author intends the object to be used
+    /// as a coroutine, though the ABC doesn't dictate when the work starts.
     /// Checking structural conformance on every expression statement slows down
     /// call-heavy code without finding more cases in the projects we checked.
-    /// Explicitly inheriting from `Coroutine` also gives us more confidence that
-    /// an object shares the usual coroutine behavior of doing nothing until awaited.
     fn is_coroutine(self, db: &'db dyn Db) -> bool {
         let is_coroutine_class = |class: ClassType<'db>| {
             // Type arguments don't affect which classes appear in the MRO.
