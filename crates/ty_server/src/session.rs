@@ -21,6 +21,7 @@ use ruff_db::Db;
 use ruff_db::files::{File, system_path_to_file, vendored_path_to_file};
 use ruff_db::system::{System, SystemPath, SystemPathBuf, SystemVirtualPath};
 use ruff_python_ast::PySourceType;
+use rustc_hash::FxHashSet;
 use salsa::Database as _;
 use ty_combine::Combine;
 use ty_project::metadata::Options;
@@ -1308,7 +1309,44 @@ impl Session {
             position_encoding: self.position_encoding,
             document,
             client_name: self.client_name,
+            open_files: None,
         })
+    }
+
+    /// Captures open Python files routed to the target's project when `capture` requests them.
+    pub(crate) fn snapshot_document_with_open_files(
+        &self,
+        uri: &Uri,
+        capture: impl FnOnce(&DocumentRequestTarget, bool) -> bool,
+    ) -> Result<DocumentSnapshot, DocumentError> {
+        let mut snapshot = self.snapshot_document(uri)?;
+        if let Some((root, project)) =
+            self.project_state_for_document(snapshot.document().notebook_or_file_path())
+            && capture(snapshot.document(), project.is_default_workspace)
+        {
+            snapshot.open_files = Some(
+                self.index()
+                    .file_documents()
+                    .filter(|document| {
+                        document
+                            .as_text()
+                            .is_none_or(|text| text.language_id() == LanguageId::Python)
+                    })
+                    .filter_map(|document| {
+                        let handle = OpenDocumentHandle::from_document(document);
+                        if self.projects.len() > 1
+                            && self
+                                .project_state_for_document(handle.notebook_or_file_path())
+                                .is_none_or(|(workspace_root, _)| workspace_root != root)
+                        {
+                            return None;
+                        }
+                        handle.notebook_or_file(&project.db)
+                    })
+                    .collect(),
+            );
+        }
+        Ok(snapshot)
     }
 
     /// Returns whether client settings permit import updates for a rename of `path`.
@@ -1613,6 +1651,7 @@ pub(crate) struct DocumentSnapshot {
     position_encoding: PositionEncoding,
     document: DocumentRequestTarget,
     client_name: ClientName,
+    open_files: Option<FxHashSet<File>>,
 }
 
 impl DocumentSnapshot {
@@ -1639,6 +1678,11 @@ impl DocumentSnapshot {
     /// Returns the document targeted by this snapshot.
     pub(crate) fn document(&self) -> &DocumentRequestTarget {
         &self.document
+    }
+
+    /// Returns the open files captured for a cross-file request in the target's project.
+    pub(crate) fn open_files(&self) -> Option<&FxHashSet<File>> {
+        self.open_files.as_ref()
     }
 
     pub(crate) fn client_name(&self) -> ClientName {

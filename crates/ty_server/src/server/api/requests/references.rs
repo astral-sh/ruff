@@ -2,15 +2,16 @@ use std::borrow::Cow;
 
 use lsp_types::ReferencesRequest;
 use lsp_types::{Location, ReferenceParams, Uri};
-use ty_ide::find_references;
+use ty_ide::{ReferenceSearchScope, find_references};
 use ty_project::{ProjectDatabase, SemanticDb as _};
 
 use crate::document::{PositionExt, ToLink};
 use crate::server::api::traits::{
     BackgroundDocumentRequestHandler, RequestHandler, RetriableRequestHandler,
 };
-use crate::session::DocumentSnapshot;
 use crate::session::client::Client;
+use crate::session::index::DocumentError;
+use crate::session::{DocumentSnapshot, Session};
 
 pub(crate) struct ReferencesRequestHandler;
 
@@ -21,6 +22,11 @@ impl RequestHandler for ReferencesRequestHandler {
 impl BackgroundDocumentRequestHandler for ReferencesRequestHandler {
     fn document_uri(params: &ReferenceParams) -> Cow<'_, Uri> {
         Cow::Borrowed(&params.text_document_position_params.text_document.uri)
+    }
+
+    fn snapshot_document(session: &Session, uri: &Uri) -> Result<DocumentSnapshot, DocumentError> {
+        session
+            .snapshot_document_with_open_files(uri, |_, is_default_workspace| is_default_workspace)
     }
 
     fn run_with_snapshot(
@@ -50,10 +56,18 @@ impl BackgroundDocumentRequestHandler for ReferencesRequestHandler {
         };
 
         let include_declaration = params.context.include_declaration;
+        let scope = snapshot
+            .open_files()
+            .map(ReferenceSearchScope::OpenFiles)
+            .unwrap_or(ReferenceSearchScope::Project);
 
-        let Some(references_result) =
-            find_references(db, db.program_file(file), offset, include_declaration)
-        else {
+        let Some(references_result) = find_references(
+            db,
+            db.program_file(file),
+            offset,
+            include_declaration,
+            scope,
+        ) else {
             return Ok(None);
         };
 

@@ -11,10 +11,11 @@
 //! * Parameters can also have cross-file references through keyword argument labels.
 
 use crate::goto::{Definitions, GotoTarget};
-use crate::{Db, ReferenceKind, ReferenceTarget};
+use crate::{Db, ReferenceKind, ReferenceSearchScope, ReferenceTarget};
+use itertools::Either;
 use rayon::prelude::*;
-use ruff_db::files::File;
-use ruff_db::parsed::parsed_module;
+use ruff_db::files::{File, FileRange};
+use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_python_ast::find_node::CoveringNode;
 use ruff_python_ast::{
     self as ast, AnyNodeRef,
@@ -43,20 +44,23 @@ const MAX_MIN_FILES_PER_PARALLEL_JOB: usize = 64;
 
 /// Mode for references search behavior
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum ReferencesMode {
-    /// Find all references including the declaration
-    References,
-    /// Find all references but skip the declaration
-    ReferencesSkipDeclaration,
-    /// Find references for rename operations, limited to current file only
+pub enum ReferencesMode<'a> {
+    /// Find references in the given scope.
+    References {
+        /// Whether to include the symbol's declaration.
+        include_declaration: bool,
+        /// The files to search for cross-file references.
+        scope: ReferenceSearchScope<'a>,
+    },
+    /// Find references for a rename within the current file.
     Rename,
-    /// Find references for multi-file rename operations (searches across all files)
+    /// Find references for a rename across indexed files.
     RenameMultiFile,
     /// Find references for document highlights (limits search to current file)
     DocumentHighlights,
 }
 
-impl ReferencesMode {
+impl ReferencesMode<'_> {
     pub(super) fn to_import_alias_resolution(self) -> ImportAliasResolution {
         match self {
             // Resolve import aliases for find references:
@@ -69,9 +73,7 @@ impl ReferencesMode {
             //
             // When finding references on `my_deprecated`, we want to find all usages of `deprecated` across the entire
             // project.
-            Self::References | Self::ReferencesSkipDeclaration => {
-                ImportAliasResolution::ResolveAliases
-            }
+            Self::References { .. } => ImportAliasResolution::ResolveAliases,
             // For rename, don't resolve import aliases.
             //
             // ```py
@@ -86,15 +88,24 @@ impl ReferencesMode {
             }
         }
     }
+
+    fn includes_declaration(self) -> bool {
+        matches!(
+            self,
+            Self::References {
+                include_declaration: true,
+                ..
+            }
+        )
+    }
 }
 
-/// Find all references to a symbol at the given position.
-/// Search for references across all files in the project.
+/// Finds references to a symbol in the scope specified by `mode`.
 pub(crate) fn references(
     db: &dyn Db,
     file: ProgramFile<'_>,
     goto_target: &GotoTarget,
-    mode: ReferencesMode,
+    mode: ReferencesMode<'_>,
 ) -> Option<Vec<ReferenceTarget>> {
     let model = SemanticModel::new(db, file);
     let target_text = goto_target.to_string()?;
@@ -105,12 +116,9 @@ pub(crate) fn references(
     let import_alias_resolution = mode.to_import_alias_resolution();
     // An identifier can have both ordinary Python references and pytest fixture references.
     // Keep its Python definitions alongside any fixture roots used for the same search.
-    let fixture_target = matches!(
-        mode,
-        ReferencesMode::References | ReferencesMode::ReferencesSkipDeclaration
-    )
-    .then(|| FixtureReferenceTarget::from_goto_target(&model, goto_target, &target_text))
-    .flatten();
+    let fixture_target = matches!(mode, ReferencesMode::References { .. })
+        .then(|| FixtureReferenceTarget::from_goto_target(&model, goto_target, &target_text))
+        .flatten();
     let fixture_resolution = fixture_target.map(|target| target.resolution);
 
     let is_externally_visible_symbol =
@@ -143,24 +151,33 @@ fn references_for_search(
     db: &dyn Db,
     file: ProgramFile<'_>,
     search: &LocalReferenceSearch<'_>,
-    mode: ReferencesMode,
+    mode: ReferencesMode<'_>,
     is_externally_visible_symbol: bool,
     is_parameter: bool,
 ) -> Option<Vec<ReferenceTarget>> {
     let source_file = file.file(db);
     let mut references = references_for_file(db, file, search, mode);
     let has_fixture_target = search.fixture_resolution.is_some();
-    let search_across_files = matches!(
-        mode,
-        ReferencesMode::References
-            | ReferencesMode::ReferencesSkipDeclaration
-            | ReferencesMode::RenameMultiFile
-    );
+    let scope = match mode {
+        ReferencesMode::References { scope, .. } => Some(scope),
+        ReferencesMode::RenameMultiFile => Some(ReferenceSearchScope::Project),
+        ReferencesMode::Rename | ReferencesMode::DocumentHighlights => None,
+    };
 
-    if search_across_files && (has_fixture_target || is_parameter || is_externally_visible_symbol) {
+    if let Some(scope) = scope
+        && (has_fixture_target || is_parameter || is_externally_visible_symbol)
+    {
         let program = file.program(db);
+        let indexed_files;
+        let files = match scope {
+            ReferenceSearchScope::OpenFiles(open_files) => Either::Left(open_files.iter().copied()),
+            ReferenceSearchScope::Project => {
+                indexed_files = db.project().files(db);
+                Either::Right(indexed_files.iter())
+            }
+        };
         let files: Vec<_> = if let Some(fixture_resolution) = &search.fixture_resolution {
-            let mut files: FxHashSet<File> = db.project().files(db).iter().collect();
+            let mut files: FxHashSet<File> = files.collect();
             files.extend(fixture_resolution.files.iter().copied());
             files.extend(
                 pytest_global_plugin_files(db, program)
@@ -177,12 +194,36 @@ fn references_for_search(
             files.remove(&source_file);
             files.into_iter().collect()
         } else {
-            db.project()
-                .files(db)
-                .iter()
-                .filter(|other| *other != source_file)
-                .collect()
+            files.filter(|other| *other != source_file).collect()
         };
+
+        if matches!(scope, ReferenceSearchScope::OpenFiles(_)) && mode.includes_declaration() {
+            // Resolved declarations outside the search scope can be reported directly.
+            // The regular search handles declarations in the files it visits.
+            let declarations: FxHashSet<_> = search
+                .target_definitions
+                .iter()
+                .filter_map(|resolved| {
+                    let file = match resolved {
+                        ResolvedDefinition::Definition(definition) => definition.file(db),
+                        ResolvedDefinition::FileWithRange(range) => range.file(),
+                        ResolvedDefinition::Module(_) => return None,
+                    };
+                    if file == source_file || files.contains(&file) {
+                        return None;
+                    }
+                    resolved_declaration_range(db, resolved)
+                })
+                .collect();
+            references.extend(declarations.into_iter().map(|declaration| {
+                ReferenceTarget::new(
+                    declaration.file(),
+                    declaration.range(),
+                    ReferenceKind::Other,
+                )
+            }));
+        }
+
         let minimum_job_len = minimum_parallel_job_len(files.len(), MAX_MIN_FILES_PER_PARALLEL_JOB);
         let other_references = files
             .into_par_iter()
@@ -216,7 +257,7 @@ fn references_for_search(
         references.extend(other_references);
     }
 
-    if matches!(mode, ReferencesMode::References)
+    if mode.includes_declaration()
         && let Some(fixture_resolution) = &search.fixture_resolution
     {
         let declarations: FxHashSet<_> = fixture_resolution
@@ -244,11 +285,51 @@ fn references_for_search(
     }
 }
 
+fn resolved_declaration_range(db: &dyn Db, resolved: &ResolvedDefinition<'_>) -> Option<FileRange> {
+    match *resolved {
+        ResolvedDefinition::Definition(definition) => {
+            let module = parsed_module(db, definition.python_file(db)).load(db);
+            is_definition_declaration(db, definition, &module)
+                .then(|| definition.focus_range(db, &module))
+        }
+        ResolvedDefinition::FileWithRange(range) => (!range.range().is_empty()).then_some(range),
+        ResolvedDefinition::Module(_) => None,
+    }
+}
+
+fn is_definition_declaration(
+    db: &dyn SemanticDb,
+    definition: Definition<'_>,
+    module: &ParsedModuleRef,
+) -> bool {
+    let kind = definition.kind(db);
+    if kind
+        .category(definition.file(db).is_stub(db), module)
+        .is_declaration()
+    {
+        return true;
+    }
+
+    let use_def = ty_python_core::use_def_map(db, definition.scope(db));
+    let has_explicit_declaration = use_def
+        .declarations_at_binding(definition)
+        .any(|declaration| declaration.declaration.definition().is_some());
+    !has_explicit_declaration
+        && use_def
+            .bindings_at_definition(definition)
+            .any(|prior_binding| {
+                matches!(
+                    prior_binding.binding,
+                    DefinitionState::Deleted | DefinitionState::Undefined
+                )
+            })
+}
+
 fn references_for_keyword_arguments_in_file(
     db: &dyn Db,
     file: ProgramFile<'_>,
     search: &LocalReferenceSearch<'_>,
-    mode: ReferencesMode,
+    mode: ReferencesMode<'_>,
 ) -> Vec<ReferenceTarget> {
     // This path is used for cross-file parameter keyword-label references.
     // DocumentHighlights is same-file-only and should never route through here.
@@ -309,7 +390,7 @@ fn references_for_file(
     db: &dyn Db,
     file: ProgramFile<'_>,
     search: &LocalReferenceSearch<'_>,
-    mode: ReferencesMode,
+    mode: ReferencesMode<'_>,
 ) -> Vec<ReferenceTarget> {
     let parsed = parsed_module(db, file.python_file(db));
     // Reference and rename searches can scan the whole project, so release closed files' ASTs
@@ -407,7 +488,7 @@ impl<'db> FixtureReferenceTarget<'db> {
         self,
         db: &dyn Db,
         file: ProgramFile<'_>,
-        mode: ReferencesMode,
+        mode: ReferencesMode<'_>,
     ) -> Option<Vec<ReferenceTarget>> {
         let search = LocalReferenceSearch {
             target_text: &self.name,
@@ -595,7 +676,7 @@ struct LocalReferencesFinder<'a> {
     model: &'a SemanticModel<'a>,
     search: &'a LocalReferenceSearch<'a>,
     references: &'a mut Vec<ReferenceTarget>,
-    mode: ReferencesMode,
+    mode: ReferencesMode<'a>,
     fixture_match_cache: FxHashMap<Definition<'a>, bool>,
     ancestors: Vec<AnyNodeRef<'a>>,
 }
@@ -810,7 +891,13 @@ impl<'a> LocalReferencesFinder<'a> {
             return;
         }
 
-        if matches!(self.mode, ReferencesMode::ReferencesSkipDeclaration) {
+        if matches!(
+            self.mode,
+            ReferencesMode::References {
+                include_declaration: false,
+                ..
+            }
+        ) {
             let is_declaration = match kind {
                 // A parameter declares a Python local but references the fixture it requests.
                 // Keep fixture requests even when the fixture declaration is excluded.
@@ -1024,41 +1111,8 @@ impl<'a> LocalReferencesFinder<'a> {
             return false;
         };
 
-        let file = local_definition.file(db);
         let module = ruff_db::parsed::parsed_module(db, local_definition.python_file(db)).load(db);
-        let kind = local_definition.kind(db);
-        let category = kind.category(file.is_stub(db), &module);
-
-        if category.is_declaration() {
-            return true;
-        }
-
-        if self.binding_has_reachable_explicit_declaration(local_definition) {
-            return false;
-        }
-
-        self.binding_is_first_assignment_on_some_path(local_definition)
-    }
-
-    fn binding_has_reachable_explicit_declaration(&self, binding: Definition<'a>) -> bool {
-        let db = self.model.db();
-        let use_def = ty_python_core::use_def_map(db, binding.scope(db));
-        use_def
-            .declarations_at_binding(binding)
-            .any(|declaration| declaration.declaration.definition().is_some())
-    }
-
-    fn binding_is_first_assignment_on_some_path(&self, binding: Definition<'a>) -> bool {
-        let db = self.model.db();
-        let use_def = ty_python_core::use_def_map(db, binding.scope(db));
-        use_def
-            .bindings_at_definition(binding)
-            .any(|prior_binding| {
-                matches!(
-                    prior_binding.binding,
-                    DefinitionState::Deleted | DefinitionState::Undefined
-                )
-            })
+        is_definition_declaration(db, local_definition, &module)
     }
 }
 
@@ -1073,10 +1127,7 @@ mod tests {
         let goto_target =
             find_goto_target(&model, &test.cursor.parsed, test.cursor.offset).unwrap();
         let definitions = goto_target
-            .definitions(
-                &model,
-                ReferencesMode::References.to_import_alias_resolution(),
-            )
+            .definitions(&model, ImportAliasResolution::ResolveAliases)
             .unwrap();
 
         has_any_external_visible_definitions(&test.db, &definitions)
