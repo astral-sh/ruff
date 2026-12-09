@@ -6,7 +6,7 @@ python-version = "3.13"
 python-platform = "linux"
 
 [project]
-dependencies = ["numpy==2.4.6"]
+dependencies = ["numpy==2.5.5"]
 ```
 
 ## Basic usage
@@ -15,11 +15,11 @@ dependencies = ["numpy==2.4.6"]
 import numpy as np
 
 xs = np.array([1, 2, 3])
-# TODO: should be `ndarray[tuple[Any, ...], dtype[Any]]`
-reveal_type(xs)  # revealed: ndarray[tuple[Any, ...], dtype[Unknown]]
+# TODO: should be `ndarray[_AnyShape, dtype[Any]]`
+reveal_type(xs)  # revealed: ndarray[_AnyShape, dtype[Unknown]]
 
 xs = np.array([1.0, 2.0, 3.0], dtype=np.float64)
-reveal_type(xs)  # revealed: ndarray[tuple[Any, ...], dtype[float64]]
+reveal_type(xs)  # revealed: ndarray[_AnyShape, dtype[float64]]
 ```
 
 Explicit dtypes remain distinct when checking an array against a parameter annotation. This is a
@@ -29,10 +29,10 @@ regression test for <https://github.com/astral-sh/ty/issues/3199>:
 def takes_float16(values: np.ndarray[tuple[int, ...], np.dtype[np.float16]]) -> None: ...
 
 float32_values = np.array([1, 2, 3], dtype=np.float32)
-reveal_type(float32_values)  # revealed: ndarray[tuple[Any, ...], dtype[floating[_32Bit]]]
+reveal_type(float32_values)  # revealed: ndarray[_AnyShape, dtype[floating[_32Bit]]]
 
 float16_values = np.array([1, 2, 3], dtype=np.float16)
-reveal_type(float16_values)  # revealed: ndarray[tuple[Any, ...], dtype[floating[_16Bit]]]
+reveal_type(float16_values)  # revealed: ndarray[_AnyShape, dtype[floating[_16Bit]]]
 
 takes_float16(float32_values)  # error: [invalid-argument-type]
 takes_float16(float16_values)
@@ -43,10 +43,10 @@ overload. This is a regression test for <https://github.com/astral-sh/ty/issues/
 
 ```py
 values = np.array([0, 1, 2], dtype=np.int64)
-reveal_type(values)  # revealed: ndarray[tuple[Any, ...], dtype[signedinteger[_64Bit]]]
+reveal_type(values)  # revealed: ndarray[_AnyShape, dtype[signedinteger[_64Bit]]]
 
 interpolated = np.interp(values, values, values)
-reveal_type(interpolated)  # revealed: ndarray[tuple[Any, ...], dtype[float64]]
+reveal_type(interpolated)  # revealed: ndarray[_AnyShape, dtype[float64]]
 ```
 
 ## Iterating over an array union
@@ -71,8 +71,7 @@ def process(padding):
 ## Phantom property inference
 
 An overloaded helper method can encode a type mapping for a property whose own receiver is a
-protocol. The nonempty-shape overload contributes the concrete array type alongside the generic
-fallback.
+protocol. For a nonempty shape, the property returns an array with the receiver's shape and dtype.
 
 ```pyi
 from typing import Generic, Protocol, TypeVar, overload, type_check_only
@@ -112,6 +111,5 @@ class Normal(
 
 def make_normal() -> Normal[tuple[int], np.float32]: ...
 
-# revealed: ndarray[ShapeT@phantom_parameter, dtype[ScalarT@phantom_parameter]] | ndarray[tuple[int], dtype[floating[_32Bit]]]
-reveal_type(make_normal().value)
+reveal_type(make_normal().value)  # revealed: ndarray[tuple[int], dtype[floating[_32Bit]]]
 ```

@@ -16,7 +16,7 @@ mdtest path: crates/ty_python_semantic/resources/mdtest/named_tuple.md
 1 | from typing import NamedTuple
 2 | from ty_extensions._internal import is_subtype_of
 3 | 
-4 | # error: [mismatched-type-name]
+4 | # error: [mismatched-namedtuple-name]
 5 | Mismatch = NamedTuple("WrongName", [("x", int)])
 6 | reveal_type(Mismatch)  # revealed: <class 'WrongName'>
 7 | reveal_type(is_subtype_of(Mismatch, tuple[int]))  # revealed: ConstraintSet[Literal[True]]
@@ -25,10 +25,18 @@ mdtest path: crates/ty_python_semantic/resources/mdtest/named_tuple.md
 # Diagnostics
 
 ```
-warning[mismatched-type-name]: The name passed to `NamedTuple` must match the variable it is assigned to
+info[mismatched-namedtuple-name]: The name passed to `NamedTuple` must match the variable it is assigned to
  --> src/mdtest_snippet.py:5:23
   |
 5 | Mismatch = NamedTuple("WrongName", [("x", int)])
   |                       ^^^^^^^^^^^ Expected "Mismatch", got "WrongName"
+help: Use `"Mismatch"` as the name
+  |
+4 | # error: [mismatched-namedtuple-name]
+  - Mismatch = NamedTuple("WrongName", [("x", int)])
+5 + Mismatch = NamedTuple("Mismatch", [("x", int)])
+6 | reveal_type(Mismatch)  # revealed: <class 'WrongName'>
+  |
+note: This is an unsafe fix and may change runtime behavior
 
 ```

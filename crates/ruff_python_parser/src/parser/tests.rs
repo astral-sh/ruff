@@ -1,7 +1,38 @@
+use ruff_python_ast::token::TokenKind;
 use ruff_python_ast::{Expr, InterpolatedStringElement, IpyEscapeKind, Number, Stmt};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
-use crate::{Mode, ParseOptions, parse, parse_cells_unchecked, parse_expression, parse_module};
+use crate::{
+    Mode, ParseError, ParseErrorType, ParseOptions, parse, parse_cells_unchecked, parse_expression,
+    parse_module, parse_unchecked,
+};
+
+#[test]
+fn yield_recovery_reports_errors_in_source_order() {
+    let source = "def f():\n    yield if flag\n";
+    let parsed = parse_unchecked(source, ParseOptions::from(Mode::Module));
+
+    assert!(
+        matches!(
+            parsed.errors(),
+            [
+                ParseError {
+                    error: ParseErrorType::UnparenthesizedYieldExpression,
+                    location: yield_range,
+                },
+                ParseError {
+                    error: ParseErrorType::ExpectedToken {
+                        expected: TokenKind::Else,
+                        ..
+                    },
+                    location: else_range,
+                },
+            ] if yield_range.start() < else_range.start()
+        ),
+        "{:?}",
+        parsed.errors()
+    );
+}
 
 #[test]
 fn test_modes() {
@@ -83,6 +114,19 @@ fn nfkc_normalizes_dotted_names() {
     };
 
     assert_eq!(alias.name.id.as_str(), "C.D");
+}
+
+#[test]
+fn postfix_operations_clear_parenthesized_flag() {
+    let is_parenthesized = |source| {
+        let mut parser = super::Parser::new(source, ParseOptions::from(Mode::Expression));
+        let parsed = parser.parse_conditional_expression_or_higher();
+        parsed.is_parenthesized
+    };
+
+    assert!(!is_parenthesized("(x).attr"));
+    assert!(!is_parenthesized("(x)[0]"));
+    assert!(!is_parenthesized("(x)()"));
 }
 
 #[test]

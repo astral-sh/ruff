@@ -5,26 +5,25 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 use smallvec::SmallVec;
 use std::borrow::Cow;
-use std::cell::{OnceCell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::iter;
 use std::rc::Rc;
-use std::time::Duration;
 
 use bitflags::bitflags;
-use call::{CallDunderError, CallError, CallErrorKind};
+use call::{CallDunderError, CallError, CallErrorKind, OperatorResult};
 use context::InferContext;
 pub use context::ProgramEnvironment;
-use ruff_db::Instant;
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span, UnifiedFile};
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
+use ruff_python_ast::str::TripleQuotes;
+use ruff_python_literal::escape::UnicodeEscape;
 use ruff_text_size::Ranged;
 use smallvec::smallvec_inline;
-use ty_module_resolver::{
-    ImportingFile, KnownModule, Module, ModuleName, file_to_module, resolve_module,
-};
+use ty_module_resolver::{KnownModule, Module, ModuleName, file_to_module, resolve_module};
 
+pub use self::annotation_target::is_valid_annotation_target;
 use self::callable::CallableTypeKind;
 pub(crate) use self::callable::UpcastPolicy;
 use self::class::ClassInstanceFlags;
@@ -33,26 +32,29 @@ pub(crate) use self::cyclic::TypeTransformer;
 use self::cyclic::{ActiveRecursionDetector, HasIdentity, TypeIdentity};
 pub use self::dedicated::pytest::{
     FixtureBinding, FixtureExposure, FixtureNameSource, PytestTest, fixture_bindings_for_parameter,
-    fixture_exposures_for_definition, pytest_global_plugin_files, pytest_tests_in_file,
+    fixture_exposures_for_definition, pytest_global_plugin_files, pytest_registered_plugin_files,
+    pytest_tests_in_file,
 };
 pub(crate) use self::diagnostic::TypeCheckDiagnostics;
 pub(crate) use self::diagnostic::register_lints;
 pub use self::diagnostic::{UNDEFINED_REVEAL, UNRESOLVED_REFERENCE};
 pub(crate) use self::infer::{
-    InferredDeclaration, TypeContext, infer_complete_scope_types, infer_deferred_types,
-    infer_definition_types, infer_expression_type, infer_expression_types,
-    infer_predicate_truthiness, infer_same_file_expression_type, infer_scope_types,
-    is_discarded_dict_key_assignment,
+    InferredDeclaration, TypeContext, infer_deferred_types, infer_definition_types,
+    infer_expression_type, infer_expression_types, infer_predicate_truthiness,
+    infer_same_file_expression_type, infer_scope_types, is_discarded_dict_key_assignment,
+    original_class_type,
 };
+pub use self::infer::{ScopeInference, infer_complete_scope_types};
 use self::infer::{
     infer_function_default_types, infer_legacy_type_alias, legacy_type_alias_parameters,
 };
 pub(crate) use self::iteration::extract_fixed_length_iterable_element_types;
 pub use self::known_instance::KnownInstanceType;
 pub(crate) use self::match_pattern::{
-    ClassPatternPositionalSource, class_pattern_positional_sources, definite_match_pattern_type,
-    definite_match_pattern_type_for_subject, exact_sequence_pattern_type, mapping_pattern_type,
-    pattern_binding_fallthrough_type, sequence_pattern_type_builder, singleton_pattern_type,
+    ClassPatternPositionalSource, class_pattern_coverage_target, class_pattern_positional_sources,
+    definite_match_pattern_type, definite_match_pattern_type_for_subject,
+    exact_sequence_pattern_type, mapping_pattern_type, pattern_binding_fallthrough_type,
+    same_enum_or_pattern_type, sequence_pattern_type_builder, singleton_pattern_type,
     starred_sequence_pattern_type, typed_dict_matches_class_pattern,
 };
 pub(crate) use self::relation_error::{ErrorContext, ErrorContextTree, ParameterDescription};
@@ -92,13 +94,13 @@ use crate::types::function::{
 };
 pub(crate) use crate::types::generics::GenericContext;
 use crate::types::generics::{ApplySpecialization, Specialization, bind_typevar};
-use crate::types::infer::InferenceFlags;
+use crate::types::infer::{InferenceFlags, MethodCall};
 use crate::types::known_instance::{InternedConstraintSet, InternedType, SentinelInstance};
 pub use crate::types::method::{BoundMethodType, KnownBoundMethodType, WrapperDescriptorKind};
 use crate::types::mro::{MroIterator, StaticMroError};
 pub(crate) use crate::types::narrow::{NarrowingConstraint, infer_narrowing_constraints};
 use crate::types::newtype::NewType;
-use crate::types::signatures::{ConcatenateTail, walk_signature};
+use crate::types::signatures::{CallableSignature, ConcatenateTail, walk_signature};
 pub(crate) use crate::types::signatures::{Parameter, Parameters};
 use crate::types::special_form::TypeQualifier;
 use crate::types::tuple::TupleSpec;
@@ -110,10 +112,10 @@ pub(crate) use crate::types::typevar::{
     TypeVarBoundOrConstraints, TypeVarNonce,
 };
 pub use crate::types::typevar::{BoundTypeVarInstance, TypeVarKind};
-use crate::types::typevar::{TypeVarDomain, TypeVarInstance, TypeVarSet};
+use crate::types::typevar::{TypeVarDomain, TypeVarFreshening, TypeVarInstance, TypeVarSet};
 use crate::types::union_type_instance::UnionTypeInstance;
 pub use crate::types::variance::TypeVarVariance;
-use crate::types::variance::{VarianceInferable, VarianceTerm};
+use crate::types::variance::{VarianceContext, VarianceInferable, VarianceTerm};
 use crate::types::visitor::{
     any_over_type, any_over_type_including_alias_arguments, dynamic_content,
 };
@@ -132,6 +134,7 @@ use ty_python_core::scope::ScopeId;
 use ty_python_core::{ProgramFile, Truthiness, place_table, semantic_index, use_def_map};
 
 mod abstract_methods;
+mod annotation_target;
 mod attribute_write;
 mod bool;
 mod bound_super;
@@ -142,6 +145,7 @@ mod class_base;
 mod constraints;
 mod context;
 mod context_manager;
+mod cycle_widen;
 mod cyclic;
 mod dedicated;
 mod diagnostic;
@@ -200,19 +204,13 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
     let _span = tracing::trace_span!("check_types", ?source_file).entered();
     tracing::debug!("Checking file '{path}'", path = source_file.path(db));
 
-    let start = Instant::now();
-
     let index = semantic_index(db, file);
     let mut diagnostics = TypeCheckDiagnostics::default();
     let mut legacy_aliases = Vec::new();
 
-    for scope_id in index.scope_ids() {
-        // Scopes that may require type context are inferred during the inference of
-        // their outer scope.
-        if scope_id.accepts_type_context(db) {
-            continue;
-        }
-
+    // Note that scopes that may require type context are inferred during the inference of
+    // their outer scope.
+    for scope_id in index.independent_scopes() {
         let result = infer_scope_types(db, scope_id, TypeContext::default());
 
         if let Some(scope_diagnostics) = result.diagnostics() {
@@ -264,17 +262,7 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
             .map(|error| Diagnostic::invalid_syntax(source_file, error, error)),
     );
 
-    let diagnostics = check_suppressions(db, file.python_file(db), diagnostics);
-
-    let elapsed = start.elapsed();
-    if elapsed >= Duration::from_millis(100) {
-        tracing::info!(
-            "Checking file `{path}` took more than 100ms ({elapsed:?})",
-            path = source_file.path(db)
-        );
-    }
-
-    diagnostics
+    check_suppressions(db, file.python_file(db), diagnostics)
 }
 
 /// Infer the type of a binding.
@@ -412,6 +400,34 @@ fn definition_expression_type<'db>(
     definition_expression_type_in_scope(db, definition, expression, scope)
 }
 
+/// Find a factory's `name` argument. If it is supplied twice, use the positional
+/// argument for error recovery.
+fn factory_name_argument(arguments: &ast::Arguments) -> Option<&ast::Expr> {
+    arguments
+        .find_positional(0)
+        .or_else(|| arguments.find_keyword("name").map(|keyword| &keyword.value))
+}
+
+/// Infer the literal name argument in a `TypeAliasType`, `TypeVar`, `ParamSpec`, or
+/// `TypeVarTuple` assignment. These factories use `name` for the keyword argument.
+///
+/// Inferring the argument can re-enter the object's `__name__` lookup. Start cycle recovery
+/// with no literal so the lookup can use `str`.
+#[salsa::tracked(
+    cycle_initial=|_, _, _, _| None,
+    heap_size=ruff_memory_usage::heap_size,
+)]
+fn factory_name_literal<'db>(
+    db: &'db dyn Db,
+    definition: Definition<'db>,
+) -> Option<StringLiteralType<'db>> {
+    let assignment = definition.kind(db).as_unannotated_assignment()?;
+    let module = parsed_module(db, definition.python_file(db)).load(db);
+    let call = assignment.value(&module).as_call_expr()?;
+    let name_arg = factory_name_argument(&call.arguments)?;
+    definition_expression_type(db, definition, name_arg).resolve_string_literal(db)
+}
+
 /// Infer a definition's expression using an explicitly supplied evaluation scope.
 ///
 /// [`definition_expression_type`] can look up the scope of a string literal used as an annotation,
@@ -510,10 +526,22 @@ type MaterializationEquivalenceVisitor<'db> =
 
 type MaterializationDependency<'db> = (Type<'db>, MaterializationKind);
 
+type FresheningCache<'db> =
+    CycleDetector<'db, ApplyTypeMappingTag, Type<'db>, Option<(Type<'db>, bool)>, 3>;
+
 struct DependentMaterialization<'db> {
     result: Type<'db>,
     dependencies: Box<[MaterializationDependency<'db>]>,
 }
+
+#[derive(Clone, Copy)]
+struct SpecializedSelf<'db> {
+    original: BoundTypeVarInstance<'db>,
+    specialization: Specialization<'db>,
+    result: BoundTypeVarInstance<'db>,
+}
+
+type ParamSpecChoices<'db> = Vec<Vec<(BoundTypeVarInstance<'db>, Type<'db>)>>;
 
 /// A [`TypeTransformer`] that is used in `apply_type_mapping` methods.
 ///
@@ -526,6 +554,15 @@ pub(crate) struct ApplyTypeMappingVisitor<'env, 'db> {
     /// Whether materialization also transforms type-variable bounds and defaults.
     materialize_typevar_bounds_and_defaults: bool,
     default: OnceCell<Box<TypeTransformer<'db, ApplyTypeMappingTag>>>,
+    /// A method's context, receiver, and return type often repeat the same `Self`.
+    specialized_self: Cell<Option<SpecializedSelf<'db>>>,
+    /// Transforms argument hints in contravariant positions, such as callback inputs.
+    /// If sibling inference leaves `T` unsolved, these positions can still use
+    /// the full call's binding for `T`. The default transformer caches by type
+    /// alone, so reusing it could give both positions the same substitution.
+    flipped_argument_transformer: OnceCell<Box<TypeTransformer<'db, ApplyTypeMappingTag>>>,
+    freshening: OnceCell<Box<FresheningCache<'db>>>,
+    freshening_expanded_alias: Cell<bool>,
     top_materialization: OnceCell<Box<TypeTransformer<'db, ApplyTypeMappingTag>>>,
     bottom_materialization: OnceCell<Box<TypeTransformer<'db, ApplyTypeMappingTag>>>,
     top_specialization_materialization: OnceCell<Box<TypeTransformer<'db, ApplyTypeMappingTag>>>,
@@ -545,6 +582,10 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
             recursion_context: None,
             materialize_typevar_bounds_and_defaults: true,
             default: OnceCell::default(),
+            specialized_self: Cell::default(),
+            flipped_argument_transformer: OnceCell::default(),
+            freshening: OnceCell::default(),
+            freshening_expanded_alias: Cell::default(),
             top_materialization: OnceCell::default(),
             bottom_materialization: OnceCell::default(),
             top_specialization_materialization: OnceCell::default(),
@@ -574,6 +615,16 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
             .get_or_init(|| Rc::new(CycleDetector::new(true)))
     }
 
+    /// Keep track of whether this part of a freshening exposed an alias body.
+    /// An enclosing union may need to simplify even when the alias was inside a tuple.
+    fn track_alias_expansion<T>(&self, f: impl FnOnce() -> T) -> (T, bool) {
+        let previous = self.freshening_expanded_alias.replace(false);
+        let result = f();
+        let expanded = self.freshening_expanded_alias.get();
+        self.freshening_expanded_alias.set(previous || expanded);
+        (result, expanded)
+    }
+
     fn visit(
         &self,
         db: &'db dyn Db,
@@ -581,7 +632,29 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
         type_mapping: &TypeMapping<'_, 'db>,
         func: impl FnOnce() -> Type<'db>,
     ) -> Type<'db> {
+        if matches!(type_mapping, TypeMapping::WidenRecursiveInference(_)) {
+            // This mapping caches by both type and remaining depth.
+            return func();
+        }
+        if matches!(type_mapping, TypeMapping::FreshenBoundTypeVars { .. }) {
+            // Cache the expansion flag with the type so reusing a mapped operand has
+            // the same effect on its enclosing union or intersection as visiting it.
+            let cache = self.freshening.get_or_init(Box::default);
+            let Some((mapped, expanded)) =
+                cache.visit(db, ty, || Some(self.track_alias_expansion(func)))
+            else {
+                return ty;
+            };
+            if expanded {
+                self.freshening_expanded_alias.set(true);
+            }
+            return mapped;
+        }
         let type_transformer = match type_mapping {
+            TypeMapping::ApplySpecialization(ApplySpecialization::ArgumentHint {
+                flipped: true,
+                ..
+            }) => &self.flipped_argument_transformer,
             TypeMapping::Materialize(MaterializationKind::Top) => &self.top_materialization,
             TypeMapping::Materialize(MaterializationKind::Bottom) => &self.bottom_materialization,
             TypeMapping::ApplySpecializationWithMaterialization {
@@ -613,10 +686,10 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
             ty,
             func,
             |active| {
-                // A recursive alias can expand to an active callable before its
-                // materialization is known. Let the alias's guard close the cycle:
-                // returning the unchanged callable would leave that alias gradual.
-                if matches!(ty, Type::Callable(_)) {
+                // A recursive alias can expand to an active callable or union before
+                // its materialization is known. Let the alias's guard close the
+                // cycle so the other parts of the expansion are materialized.
+                if matches!(ty, Type::Callable(_) | Type::Union(_)) {
                     None
                 } else {
                     self.materialization_dependencies
@@ -1202,6 +1275,20 @@ fn map_member_lookup_type<'db>(
     }
 }
 
+/// Callers pass each union alternative as `element`. If a receiver is provided, this function
+/// intersects it with `element` before looking up the member.
+fn lookup_member_on_union_element<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    element: Type<'db>,
+    name: &str,
+    policy: MemberLookupPolicy,
+    receiver: Option<Type<'db>>,
+) -> MemberLookupResult<'db> {
+    let receiver = receiver.map(|ty| IntersectionType::from_two_elements(db, env, ty, element));
+    element.member_lookup_with_policy_and_receiver(db, env, name, policy, receiver)
+}
+
 fn distribute_member_lookup_over_bound_or_constraints<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
@@ -1367,16 +1454,14 @@ bitflags! {
         /// Likewise, a divergent marker from cyclic inference does not establish a concrete member.
         const REQUIRE_CONCRETE = 1 << 5;
 
-        /// Do not add the class's generic context to inherited member signatures.
+        /// Add the class's type variables to constructor signatures so they can be inferred
+        /// from the arguments. A method bound to an existing instance already has a fixed
+        /// class specialization, including when it is accessed through `super()`.
         ///
-        /// Constructor methods reached through a fixed class-object value such as `type[T]` use
-        /// the class's type variables, but those variables are not inference targets for the call.
-        /// A method's own generic context remains inferable.
-          ///
         /// TODO: Arguably this does not deserve to be a member lookup policy; instead, we should
         /// track the owned and inherited generic contexts separately in `Signature` and not
         /// preemptively merge them.
-        const NO_INHERITED_GENERIC_CONTEXT = 1 << 6;
+        const INHERIT_GENERIC_CONTEXT = 1 << 6;
     }
 }
 
@@ -1417,9 +1502,9 @@ impl MemberLookupPolicy {
         self.contains(Self::REQUIRE_CONCRETE)
     }
 
-    /// Do not add the class's generic context to inherited member signatures.
-    const fn no_inherited_generic_context(self) -> bool {
-        self.contains(Self::NO_INHERITED_GENERIC_CONTEXT)
+    /// Include the class's type variables when inferring a constructor signature.
+    const fn inherit_generic_context(self) -> bool {
+        self.contains(Self::INHERIT_GENERIC_CONTEXT)
     }
 }
 
@@ -1782,6 +1867,37 @@ impl<'db> PropertyInstanceType<'db> {
         self.instance_class(db).to_instance(db, env)
     }
 
+    /// Resolves a built-in property read without binding the synthesized `property.__get__`
+    /// overloads. Returns `None` when we need the full descriptor call to resolve the
+    /// return type or report an error.
+    fn try_builtin_get(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        instance: Type<'db>,
+        owner: Type<'db>,
+    ) -> Option<Type<'db>> {
+        // Some non-nominal receivers, such as type variable objects, have their own
+        // return types in `property.__get__`.
+        if self.instance_class(db) != PropertyInstanceClass::Builtin
+            || !matches!(instance, Type::NominalInstance(_))
+            || !owner.is_assignable_to(db, env, KnownClass::Type.to_instance(db, env))
+        {
+            return None;
+        }
+
+        // Class access returns the property itself, even if it has no getter.
+        if instance.is_none(db) {
+            return Some(Type::PropertyInstance(self));
+        }
+
+        let getter = self.getter(db)?;
+        let bindings = getter
+            .try_call(db, env, &CallArguments::positional([instance]))
+            .ok()?;
+        Some(bindings.return_type(db, env))
+    }
+
     /// Returns the [`PropertyAccessorRole`] that `def` plays in this property, or `None` when
     /// `def` is not one of this property's accessors.
     ///
@@ -1932,6 +2048,7 @@ bitflags! {
         const KW_ONLY = 1 << 7;
         const SLOTS = 1 << 8   ;
         const WEAKREF_SLOT = 1 << 9;
+        const ATTRS = 1 << 10;
     }
 }
 
@@ -2329,8 +2446,7 @@ impl<T> InstanceProjection<T> {
     }
 }
 
-/// An ordered pair of types and their Python version shared by type-relation and set-theoretic
-/// queries.
+/// An ordered pair of types and the program in which they are interpreted.
 #[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
 struct TypePair<'db> {
     #[returns(copy)]
@@ -2418,6 +2534,44 @@ impl<'db> GeneratorTypes<'db> {
 
 fn object_type_form(db: &dyn Db) -> Type<'_> {
     TypeFormType::from_type_expression(db, Type::object())
+}
+
+/// Normalizes types for one cycle marker. Both arms of `list[U] | set[U]` visit
+/// `U` as a nested type. If `U` branches the same way, each layer doubles the
+/// work unless we reuse the result.
+///
+/// Share this state only through unions, tuples and generic arguments. Start
+/// fresh inside a function, where revisiting that function would trigger its
+/// recursion guard and could change the result for the same union.
+struct RecursiveTypeNormalizer<'env, 'db> {
+    env: &'env ProgramEnvironment<'db>,
+    div: Type<'db>,
+    nested_unions: FxHashMap<UnionType<'db>, Option<Type<'db>>>,
+}
+
+impl<'env, 'db> RecursiveTypeNormalizer<'env, 'db> {
+    fn new(env: &'env ProgramEnvironment<'db>, div: Type<'db>) -> Self {
+        Self {
+            env,
+            div,
+            nested_unions: FxHashMap::default(),
+        }
+    }
+
+    /// Propagate divergence through nested constructors and keep the outermost one.
+    fn normalize_argument(
+        &mut self,
+        db: &'db dyn Db,
+        ty: Type<'db>,
+        parent_is_nested: bool,
+    ) -> Option<Type<'db>> {
+        let result = ty.normalize_recursive(db, self, true);
+        if parent_is_nested {
+            result
+        } else {
+            Some(result.unwrap_or(self.div))
+        }
+    }
 }
 
 #[salsa::tracked]
@@ -2541,6 +2695,7 @@ impl<'db> Type<'db> {
             self,
             Type::Dynamic(
                 DynamicType::Unknown
+                    | DynamicType::Widened(_)
                     | DynamicType::UnknownGeneric(_)
                     | DynamicType::UnknownLambdaParameter
                     | DynamicType::AmbiguousOverload
@@ -2584,6 +2739,40 @@ impl<'db> Type<'db> {
             Type::Callable(callable) if callable.is_function_like(db) => false,
             _ => self.contains_self(db, env),
         }
+    }
+
+    /// Bind `Self` in this attribute type to `receiver`.
+    ///
+    /// Each class has its own `Self`. [`SelfBinding::should_bind`] checks whether the class
+    /// that introduced a `Self` appears in the MRO of `lookup_ty`. This lets us bind `Self`
+    /// in inherited annotations while leaving `Self` from unrelated classes unchanged.
+    ///
+    /// For example, a receiver of type `Child & P` has no MRO of its own. If we look up the
+    /// attribute on `Child` (`lookup_ty`), we replace `Self` from `Child` or its bases with `Child & P`.
+    fn bind_self_typevars_for_lookup(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        lookup_ty: Type<'db>,
+        receiver: Type<'db>,
+    ) -> Self {
+        // Property accessors are function literals, whose signatures are opaque to the ordinary
+        // `Self`-occurrence check. Their receiver and value annotations still need this binding.
+        if !self.is_property_instance() && !self.supports_self_binding(db, env) {
+            return self;
+        }
+        self.apply_type_mapping(
+            db,
+            env,
+            &TypeMapping::BindSelf(SelfBinding {
+                ty: receiver,
+                class_literal: lookup_ty
+                    .nominal_class(db, env)
+                    .map(|class| class.class_literal(db)),
+                binding_context: None,
+            }),
+            TypeContext::default(),
+        )
     }
 
     /// Bind `Self` type variables in this type to a concrete self type.
@@ -2680,9 +2869,10 @@ impl<'db> Type<'db> {
         // An inferred attribute updated with `self.items += (item,)` can settle on the
         // initializer plus a single update during the first few iterations. Widen new tuple
         // lengths during those iterations too, so repeated updates are represented.
-        UnionType::widen_growing_tuples(db, env, previous, result)
+        let result = UnionType::widen_growing_tuples(db, env, previous, result)
             .unwrap_or(result)
-            .recursive_type_normalized_impl_with_cycle(db, env, cycle)
+            .recursive_type_normalized_impl_with_cycle(db, env, cycle);
+        result.widen_growing_inference(db, env, previous)
     }
 
     pub fn is_none(&self, db: &'db dyn Db) -> bool {
@@ -2715,6 +2905,7 @@ impl<'db> Type<'db> {
         self.as_dynamic().is_some_and(|dynamic| match dynamic {
             DynamicType::Any
             | DynamicType::Unknown
+            | DynamicType::Widened(_)
             | DynamicType::InvalidConcatenateUnknown
             | DynamicType::UnknownGeneric(_)
             | DynamicType::UnspecializedTypeVar
@@ -2780,12 +2971,12 @@ impl<'db> Type<'db> {
         self.is_dynamic() && !self.is_divergent()
     }
 
-    /// Returns `true` if this type is an awaitable that should be awaited before being discarded.
+    /// Returns `true` if this type is an coroutine that should be awaited before being discarded.
     ///
     /// Currently checks for instances of `types.CoroutineType` (returned by `async def` calls).
-    /// Unions are considered awaitable only if every element is awaitable.
-    /// Intersections are considered awaitable if any positive element is awaitable.
-    fn is_awaitable(self, db: &'db dyn Db) -> bool {
+    /// Unions are considered coroutines only if *every* element is a coroutine.
+    /// Intersections are considered awaitable if any positive element is a coroutine.
+    fn is_coroutine(self, db: &'db dyn Db) -> bool {
         match self {
             Type::NominalInstance(instance) => {
                 matches!(instance.known_class(db), Some(KnownClass::CoroutineType))
@@ -2794,12 +2985,12 @@ impl<'db> Type<'db> {
                 let elements = union.elements(db);
                 // Guard against empty unions (`Never`), since `all()` on an empty
                 // iterator returns `true`.
-                !elements.is_empty() && elements.iter().all(|ty| ty.is_awaitable(db))
+                !elements.is_empty() && elements.iter().all(|ty| ty.is_coroutine(db))
             }
             Type::Intersection(intersection) => intersection
                 .positive(db)
                 .iter()
-                .any(|ty| ty.is_awaitable(db)),
+                .any(|ty| ty.is_coroutine(db)),
             _ => false,
         }
     }
@@ -2859,9 +3050,8 @@ impl<'db> Type<'db> {
             _ => self.nominal_class(db, env)?,
         };
 
-        class
-            .static_class_literal(db)
-            .and_then(|(class_literal, specialization)| Some((class_literal, specialization?)))
+        let alias = class.into_generic_alias()?;
+        Some((alias.origin(db), alias.specialization(db)))
     }
 
     /// If this type is a class instance, returns its class.
@@ -2951,7 +3141,7 @@ impl<'db> Type<'db> {
 
     #[salsa::tracked(
         returns(copy),
-        cycle_initial=|_, id, _, _, materialization_kind| {
+        cycle_initial=|_, id, _, _, _, materialization_kind| {
             Type::Divergent(DivergentType::new(id).materialized(materialization_kind))
         },
         cycle_fn=|db, cycle, previous: &Type<'db>, value: Type<'db>, _, program, _| {
@@ -3058,7 +3248,17 @@ impl<'db> Type<'db> {
     }
 
     /// Resolve aliases and recursive binders at the outermost level.
+    #[inline]
     fn resolve_type_alias(self, db: &'db dyn Db) -> Type<'db> {
+        match self {
+            Type::TypeAlias(_) | Type::Recursive(_) | Type::RecursiveVar(_) => {
+                self.resolve_type_alias_chain(db)
+            }
+            _ => self,
+        }
+    }
+
+    fn resolve_type_alias_chain(self, db: &'db dyn Db) -> Type<'db> {
         let mut ty = self;
         let mut seen = SmallVec::<[Type<'db>; 4]>::new();
         loop {
@@ -3288,6 +3488,11 @@ impl<'db> Type<'db> {
         }
     }
 
+    /// Return the string literal after resolving outermost type aliases.
+    fn resolve_string_literal(self, db: &'db dyn Db) -> Option<StringLiteralType<'db>> {
+        self.resolve_type_alias(db).as_string_literal()
+    }
+
     fn is_int_literal(&self) -> bool {
         self.as_literal_value()
             .is_some_and(LiteralValueType::is_int)
@@ -3317,6 +3522,15 @@ impl<'db> Type<'db> {
 
     const fn is_bool_literal(&self) -> bool {
         self.as_bool_literal().is_some()
+    }
+
+    /// Whether this type is a concrete built-in literal or `bool`, whose only values
+    /// are `Literal[True]` and `Literal[False]`. This does not expand aliases.
+    fn is_builtin_literal_or_bool(self, db: &'db dyn Db) -> bool {
+        match self {
+            Type::LiteralValue(literal) => literal.is_concrete_builtin(),
+            _ => self.is_bool(db),
+        }
     }
 
     pub(crate) fn as_enum_literal(self) -> Option<EnumLiteralType<'db>> {
@@ -3601,6 +3815,7 @@ impl<'db> Type<'db> {
             Type::Dynamic(dynamic) => match dynamic {
                 DynamicType::Any => true,
                 DynamicType::Unknown
+                | DynamicType::Widened(_)
                 | DynamicType::UnknownGeneric(_)
                 | DynamicType::UnspecializedTypeVar
                 | DynamicType::UnknownLambdaParameter
@@ -3653,10 +3868,11 @@ impl<'db> Type<'db> {
         target: Type<'db>,
         inferable: TypeVarSet<'db>,
     ) -> DiscardDisjointUnionElementsResult<'db> {
-        let constraints = ConstraintSetBuilder::new();
+        let builder = ConstraintSetBuilder::new();
+        let constraints = builder.unlimited();
         let filtered = self.filter_union(db, env, |elem| {
             !elem
-                .when_disjoint_from(db, env, target, &constraints, inferable)
+                .when_disjoint_from(db, env, target, constraints, inferable)
                 .is_always_satisfied(db, env, inferable)
         });
         if filtered.is_never() && !self.is_never() {
@@ -3920,6 +4136,18 @@ impl<'db> Type<'db> {
         div: Type<'db>,
         nested: bool,
     ) -> Option<Self> {
+        self.normalize_recursive(db, &mut RecursiveTypeNormalizer::new(env, div), nested)
+    }
+
+    /// Continue normalization under the same cycle marker and function recursion guards.
+    fn normalize_recursive(
+        self,
+        db: &'db dyn Db,
+        normalizer: &mut RecursiveTypeNormalizer<'_, 'db>,
+        nested: bool,
+    ) -> Option<Self> {
+        let env = normalizer.env;
+        let div = normalizer.div;
         if nested && (self.same_divergent_marker(div) || self.is_pending_narrowing()) {
             return None;
         }
@@ -3940,7 +4168,15 @@ impl<'db> Type<'db> {
             Type::RecursiveVar(_) => {
                 unreachable!("semantic operation on an unbound recursive variable")
             }
-            Type::Union(union) => union.recursive_type_normalized_impl(db, env, div, nested),
+            Type::Union(union) if nested => {
+                if let Some(result) = normalizer.nested_unions.get(&union) {
+                    return *result;
+                }
+                let result = union.normalize_recursive(db, normalizer, true);
+                normalizer.nested_unions.insert(union, result);
+                result
+            }
+            Type::Union(union) => union.normalize_recursive(db, normalizer, false),
             Type::Intersection(intersection) => intersection
                 .recursive_type_normalized_impl(db, env, div, nested)
                 .map(Type::Intersection),
@@ -3954,7 +4190,7 @@ impl<'db> Type<'db> {
                 .recursive_type_normalized_impl(db, env, div, nested)
                 .map(Type::ProtocolInstance),
             Type::NominalInstance(instance) => instance
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .normalize_recursive(db, normalizer, nested)
                 .map(Type::NominalInstance),
             Type::FunctionLiteral(function) => function
                 .recursive_type_normalized_impl(db, env, div, nested)
@@ -3987,7 +4223,7 @@ impl<'db> Type<'db> {
                 .recursive_type_normalized_impl(db, env, div, nested)
                 .map(Type::BoundSuper),
             Type::GenericAlias(generic) => generic
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .normalize_recursive(db, normalizer, nested)
                 .map(Type::GenericAlias),
             Type::Recursive(_) => Some(self),
             Type::ClassLiteral(class) => class
@@ -4420,7 +4656,7 @@ impl<'db> Type<'db> {
         env: &ProgramEnvironment<'db>,
         policy: MemberLookupPolicy,
     ) -> Option<PlaceAndQualifiers<'db>> {
-        #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+        #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
         fn lookup_dunder_new_inner<'db>(
             db: &'db dyn Db,
             program: Program<'db>,
@@ -4461,13 +4697,19 @@ impl<'db> Type<'db> {
     ) -> PlaceAndQualifiers<'db> {
         Self::class_member_with_policy_inner(
             db,
-            MemberLookupKey::new(db, env.program(db), self, name, policy),
+            MemberLookupKey::new(
+                db,
+                env.program(db),
+                self.literal_member_representative(name).unwrap_or(self),
+                name,
+                policy,
+            ),
         )
     }
 
     #[salsa::tracked(
         returns(copy),
-        cycle_initial=|_, id, _| Place::bound(Type::divergent(id)).into(),
+        cycle_initial=|_, id, _, _| Place::bound(Type::divergent(id)).into(),
         cycle_fn=|db, cycle, previous: &PlaceAndQualifiers<'db>, member: PlaceAndQualifiers<'db>, key: MemberLookupKey<'db>| {
             member.cycle_normalized(db, &ProgramEnvironment::from_program(key.program(db)), *previous, cycle)
         },
@@ -4486,6 +4728,17 @@ impl<'db> Type<'db> {
         tracing::trace!("class_member: {}.{}", ty.display(db, env), name);
         if let Some(fallback) = ty.materialized_divergent_fallback() {
             return fallback.class_member_with_policy(db, env, name, policy);
+        }
+        if name == "__hash__"
+            && let Type::ProtocolInstance(protocol) = ty
+            && let interface = protocol.interface(db)
+            && interface.includes_member(db, "__eq__")
+        {
+            return if interface.includes_member(db, name) {
+                interface.instance_member(db, env, name)
+            } else {
+                Self::unspecified_protocol_hash(db, env, policy)
+            };
         }
         if let Type::ProtocolInstance(protocol) = ty
             && let Some(origin) = protocol.materialized_origin(db)
@@ -4554,13 +4807,9 @@ impl<'db> Type<'db> {
                 }
             }
 
-            Type::NominalInstance(instance) => ty.to_meta_type(db, env).class_namespace_member(
-                db,
-                env,
-                instance.class(db, env),
-                name,
-                policy,
-            ),
+            _ if let Some(class) = ty.nominal_class(db, env) => ty
+                .to_meta_type(db, env)
+                .class_namespace_member(db, env, class, name, policy),
 
             Type::ClassLiteral(_) | Type::GenericAlias(_) | Type::SubclassOf(_) => ty
                 .to_meta_type(db, env)
@@ -4576,11 +4825,29 @@ impl<'db> Type<'db> {
         }
     }
 
+    /// Share the raw class member across ordinary literals. The descriptor
+    /// still binds to the original value, and `__len__` uses the literal's length.
+    fn literal_member_representative(self, name: &str) -> Option<Self> {
+        match self.as_literal_value()?.kind() {
+            LiteralValueTypeKind::String(_) if name != "__len__" => Some(Self::literal_string()),
+            LiteralValueTypeKind::Int(_) => Some(Self::int_literal(0)),
+            _ => None,
+        }
+    }
+
+    /// A protocol's implicit `__hash__ = None` belongs to the protocol class itself.
+    /// A structural implementation can provide a hash or disable hashing.
+    fn unspecified_protocol_hash(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        policy: MemberLookupPolicy,
+    ) -> PlaceAndQualifiers<'db> {
+        Type::object()
+            .class_member_with_policy(db, env, "__hash__", policy)
+            .map_type(|hash| UnionType::from_two_elements(db, env, hash, Type::none(db, env)))
+    }
+
     /// Look up the class member that participates in descriptor access through an instance.
-    ///
-    /// The meta-type of a type variable preserves method binding to that type variable, but it does
-    /// not carry attributes stored in a nominal upper-bound class's namespace by its metaclass.
-    /// Add those attributes using the same lookup as a concrete nominal instance.
     fn instance_lookup_class_member_with_policy(
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -4594,7 +4861,7 @@ impl<'db> Type<'db> {
         // `Self` and other type variables because their subclasses can introduce a dictionary.
         let key = if key.name(db) == "__dict__"
             && let Type::NominalInstance(instance) = receiver
-            && let Some((class, _)) = instance.class(db, env).static_class_literal(db)
+            && let Some(class) = instance.class(db, env).static_class_literal(db)
             && class.lacks_instance_storage(db, "__dict__")
         {
             MemberLookupKey::new(
@@ -4608,17 +4875,9 @@ impl<'db> Type<'db> {
             key
         };
 
-        if let Type::TypeVar(_) = ty {
-            if let Some(class) = ty.nominal_class(db, env) {
-                let name = key.name(db);
-                let policy = key.policy(db);
-
-                return ty
-                    .to_meta_type(db, env)
-                    .class_namespace_member(db, env, class, name, policy);
-            }
+        if let Some(literal) = ty.literal_member_representative(key.name(db)) {
+            return literal.class_member_with_policy(db, env, key.name(db), key.policy(db));
         }
-
         Self::class_member_with_policy_inner(db, key)
     }
 
@@ -4703,6 +4962,63 @@ impl<'db> Type<'db> {
         }
     }
 
+    /// The metaclass contributes the same instance storage to every class it creates.
+    /// Cache that contribution before mixing in the class's own or inherited bindings.
+    /// Keep the specialized metaclass in the key, since a declaration can use its type parameters.
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "Salsa supplies None when the metaclass member lookup encounters a cycle"
+    )]
+    fn metaclass_instance_member(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        name: &str,
+    ) -> PlaceAndQualifiers<'db> {
+        fn lookup<'db>(
+            db: &'db dyn Db,
+            env: &ProgramEnvironment<'db>,
+            metaclass: Type<'db>,
+            name: &str,
+        ) -> PlaceAndQualifiers<'db> {
+            metaclass
+                .to_instance_approximation(db, env)
+                .and_then(|instance| instance.nominal_class(db, env))
+                .map_or_else(PlaceAndQualifiers::unbound, |class| {
+                    class.instance_member(db, env, name)
+                })
+        }
+
+        // A dedicated key keeps Salsa's memo slot off ordinary member lookups.
+        #[salsa::interned(heap_size=ruff_memory_usage::heap_size)]
+        struct MetaclassMemberKey<'db> {
+            #[returns(copy)]
+            program: Program<'db>,
+            #[returns(copy)]
+            metaclass: Type<'db>,
+            #[returns(ref)]
+            name: Name,
+        }
+
+        #[salsa::tracked(
+            returns(copy),
+            cycle_initial=|_, _, _, _| None,
+            heap_size=ruff_memory_usage::heap_size
+        )]
+        fn cached<'db>(
+            db: &'db dyn Db,
+            key: MetaclassMemberKey<'db>,
+        ) -> Option<PlaceAndQualifiers<'db>> {
+            let env = ProgramEnvironment::from_program(key.program(db));
+            Some(lookup(db, &env, key.metaclass(db), key.name(db)))
+        }
+
+        // The raw storage lookup has no policy. Descriptor precedence is applied by the caller.
+        let key = MetaclassMemberKey::new(db, env.program(db), self, name);
+        // During a cycle, let the enclosing class-member query recover as it did without the cache.
+        cached(db, key).unwrap_or_else(|| lookup(db, env, self, name))
+    }
+
     /// Look up metaclass instance members in a constructed class's namespace.
     ///
     /// A class object is an instance of its metaclass, and its instance storage is also the class
@@ -4735,15 +5051,10 @@ impl<'db> Type<'db> {
         let class_attr = self
             .find_name_in_mro_with_policy(db, env, name, policy)
             .expect("The meta-type of an instance-like type should always have an MRO");
-        let Some(metaclass) = class
+        let metaclass_member = class
             .inferred_metaclass(db)
             .for_inheritance(db, env)
-            .to_instance_approximation(db, env)
-            .and_then(|metaclass| metaclass.nominal_class(db, env))
-        else {
-            return class_attr;
-        };
-        let metaclass_member = metaclass.instance_member(db, env, name);
+            .metaclass_instance_member(db, env, name);
         if metaclass_member.is_undefined() {
             return class_attr;
         }
@@ -4761,7 +5072,7 @@ impl<'db> Type<'db> {
         // A non-ClassVar declaration-only member describes instance storage but does not add a
         // value to the class namespace.
         let own_class_member = if !own_class_member.is_class_var()
-            && class.static_class_literal(db).is_some_and(|(class, _)| {
+            && class.static_class_literal(db).is_some_and(|class| {
                 let scope = class.body_scope(db);
                 place_table(db, scope)
                     .symbol_id(name)
@@ -5148,7 +5459,7 @@ impl<'db> Type<'db> {
         instance: Option<Type<'db>>,
         owner: Type<'db>,
     ) -> Result<Option<DescriptorGetResult<'db>>, DescriptorGetError<'db>> {
-        #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _| Ok(None), heap_size=ruff_memory_usage::heap_size)]
+        #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _, _| Ok(None), heap_size=ruff_memory_usage::heap_size)]
         fn try_call_dunder_get_inner<'db>(
             db: &'db dyn Db,
             program: Program<'db>,
@@ -5241,6 +5552,13 @@ impl<'db> Type<'db> {
             };
 
             let instance_ty = instance.unwrap_or_else(|| Type::none(db, env));
+
+            if let Type::PropertyInstance(property) = ty
+                && let Some(return_type) = property.try_builtin_get(db, env, instance_ty, owner)
+            {
+                return descriptor_get_result(return_type, AttributeKind::DataDescriptor, None);
+            }
+
             let kind = if ty.is_data_descriptor(db, env) {
                 AttributeKind::DataDescriptor
             } else {
@@ -5304,6 +5622,27 @@ impl<'db> Type<'db> {
         }
 
         try_call_dunder_get_inner(db, env.program(db), self, instance, owner)
+    }
+
+    /// Reads a value stored on a class, binding its descriptor to the given instance or class.
+    /// A descriptor that rejects this access cannot satisfy a read requirement.
+    fn class_variable_read_type(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        instance: Option<Type<'db>>,
+        owner: Type<'db>,
+    ) -> Option<Type<'db>> {
+        let (member, _, error) = Self::try_call_dunder_get_on_attribute(
+            db,
+            env,
+            Place::bound(self).into(),
+            instance,
+            owner,
+        );
+        member
+            .ignore_possibly_undefined()
+            .filter(|_| error.is_none())
     }
 
     /// Look up `__get__` on the meta-type of `attribute`, and call it with `attribute`, `instance`,
@@ -5498,6 +5837,17 @@ impl<'db> Type<'db> {
         (member, kind, error)
     }
 
+    /// Looks for a concrete `__set__` or `__delete__` method. A type such as `type[Any]`
+    /// can hold a data descriptor without declaring either method.
+    fn has_data_descriptor_method(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+        matches!(self, Type::PropertyInstance(_) | Type::SlotDescriptor(_))
+            || ["__set__", "__delete__"].into_iter().any(|name| {
+                !self
+                    .class_member_with_policy(db, env, name, MemberLookupPolicy::REQUIRE_CONCRETE)
+                    .is_undefined()
+            })
+    }
+
     /// Returns whether this type is a data descriptor, i.e. defines `__set__` or `__delete__`.
     /// If this type is a union, requires all elements of union to be data descriptors.
     /// A directly dynamic type is treated as a data descriptor because it could inhabit one.
@@ -5531,7 +5881,7 @@ impl<'db> Type<'db> {
     // Recursive aliases use `true`, the identity for the all-of classifications above.
     #[salsa::tracked(
         returns(copy),
-        cycle_initial=|_, _, _, _| true,
+        cycle_initial=|_, _, _, _, _| true,
         heap_size=ruff_memory_usage::heap_size
     )]
     fn is_definitely_non_data_descriptor_impl(
@@ -5567,7 +5917,7 @@ impl<'db> Type<'db> {
     // Seed recursive aliases with the corresponding identity value.
     #[salsa::tracked(
         returns(copy),
-        cycle_initial=|_, _, _, _, any_of_union: bool| !any_of_union,
+        cycle_initial=|_, _, _, _, _, any_of_union: bool| !any_of_union,
         heap_size=ruff_memory_usage::heap_size
     )]
     fn is_data_descriptor_impl(
@@ -5580,7 +5930,7 @@ impl<'db> Type<'db> {
         match self {
             Type::Dynamic(_) => !any_of_union,
             Type::SubclassOf(_) if self.dynamic_descriptor_type().is_some() => true,
-            Type::Never | Type::PropertyInstance(_) | Type::SlotDescriptor(_) => true,
+            Type::Never => true,
             Type::Union(union) if any_of_union => union
                 .elements(db)
                 .iter()
@@ -5601,26 +5951,7 @@ impl<'db> Type<'db> {
                 .unfold(db, env)
                 .map(|unfolded| unfolded.is_data_descriptor_impl(db, program, any_of_union))
                 .unwrap_or(!any_of_union),
-            _ => {
-                !self
-                    .class_member_with_policy(
-                        db,
-                        env,
-                        "__set__",
-                        MemberLookupPolicy::REQUIRE_CONCRETE,
-                    )
-                    .place
-                    .is_undefined()
-                    || !self
-                        .class_member_with_policy(
-                            db,
-                            env,
-                            "__delete__",
-                            MemberLookupPolicy::REQUIRE_CONCRETE,
-                        )
-                        .place
-                        .is_undefined()
-            }
+            _ => self.has_data_descriptor_method(db, env),
         }
     }
 
@@ -5681,6 +6012,23 @@ impl<'db> Type<'db> {
         let fallback_member = fallback.unwrap_or_else(|error| error.fallback_member(db));
         let fallback_properties = fallback_member.deprecated_properties(db);
         let fallback_member = fallback_member.member(db);
+
+        // We do explicitly allow instance attributes to shadow methods defined on the class.
+        // If we see a definitely-bound meta-attribute (the method), and if the fallback is
+        // an instance attribute (e.g. `self.method = ...`) with a compatible type, we pretend
+        // that there is no fallback, i.e. attribute lookup simply yields the meta-attribute
+        // (the actual method on the class).
+        let fallback_member = if meta_attr.is_definitely_bound()
+            && let Place::Defined(DefinedPlace { origin, ty, .. }) = fallback_member.place
+            && !origin.is_declared()
+            && let Some(contract) =
+                meta_attr_ty.and_then(|method| method.method_shadowing_contract(db, env, receiver))
+            && ty.is_assignable_to(db, env, contract)
+        {
+            PlaceAndQualifiers::unbound()
+        } else {
+            fallback_member
+        };
 
         // A slot stores the same instance attribute described by the receiver's declarations.
         // Unlike an arbitrary data descriptor, its inherited getter must not hide a more precise
@@ -5854,6 +6202,20 @@ impl<'db> Type<'db> {
         )
     }
 
+    /// Variance accounts for aliases without expanding recursive specializations and ignores
+    /// parameters used only in bivariant positions, such as unused type alias arguments.
+    fn depends_on_type_parameters(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        generic_context: GenericContext<'db>,
+    ) -> bool {
+        generic_context.variables(db).any(|typevar| {
+            self.variance_of(db, env, typevar.identity(db)).evaluate(db)
+                != TypeVarVariance::Bivariant
+        })
+    }
+
     /// Whether class access exposes an instance attribute whose type depends on the class's
     /// type parameters. Specializing a class does not give it separate attribute storage:
     /// `Box[int].value` and `Box[str].value` both refer to `Box.value` at runtime.
@@ -5925,12 +6287,7 @@ impl<'db> Type<'db> {
             // Descriptors define their own class-access behavior, but do not exempt other
             // alternatives in a union from the restriction on generic instance storage.
             ty.class_member(db, env, "__get__").is_undefined()
-                // Variance accounts for aliases without expanding recursive specializations,
-                // and ignores alias arguments that do not affect the resulting type.
-                && generic_context.variables(db).any(|typevar| {
-                    ty.variance_of(db, env, typevar.identity(db)).evaluate(db)
-                        != TypeVarVariance::Bivariant
-                })
+                && ty.depends_on_type_parameters(db, env, generic_context)
         })
     }
 
@@ -5963,7 +6320,7 @@ impl<'db> Type<'db> {
     ) -> MemberLookupResult<'db> {
         #[salsa::tracked(
             returns(copy),
-            cycle_initial=|_, id, _| Place::bound(Type::divergent(id)).into(),
+            cycle_initial=|_, id, _, _| Place::bound(Type::divergent(id)).into(),
             cycle_fn=|db, cycle, previous: &MemberLookupResult<'db>, member: MemberLookupResult<'db>, key: MemberLookupKey<'db>| {
                 cycle_normalized_member_lookup(db, &ProgramEnvironment::from_program(key.program(db)), member, *previous, cycle)
             },
@@ -5978,7 +6335,7 @@ impl<'db> Type<'db> {
 
         #[salsa::tracked(
             returns(copy),
-            cycle_initial=|_, id, _, _| Place::bound(Type::divergent(id)).into(),
+            cycle_initial=|_, id, _, _, _| Place::bound(Type::divergent(id)).into(),
             cycle_fn=|db, cycle, previous: &MemberLookupResult<'db>, member: MemberLookupResult<'db>, key: MemberLookupKey<'db>, _| {
                 cycle_normalized_member_lookup(db, &ProgramEnvironment::from_program(key.program(db)), member, *previous, cycle)
             },
@@ -5997,23 +6354,34 @@ impl<'db> Type<'db> {
             key: MemberLookupKey<'db>,
             receiver: Option<Type<'db>>,
         ) -> MemberLookupResult<'db> {
-            fn promote_inferred_attribute_class_literals<'db>(
+            /// Widen a class literal `<class 'C'>` to `type[C]` when this attribute read can
+            /// produce a different class.
+            fn promote_attribute_class_literals<'db>(
                 db: &'db dyn Db,
                 env: &ProgramEnvironment<'db>,
+                lookup_ty: Type<'db>,
                 result: MemberLookupResult<'db>,
             ) -> MemberLookupResult<'db> {
                 let member = result
                     .unwrap_or_else(|error| error.fallback_member(db))
                     .member(db);
-                let should_promote = matches!(
-                    member.place,
-                    Place::Defined(DefinedPlace {
-                        origin: TypeOrigin::Inferred,
-                        ..
-                    })
-                ) && !member.qualifiers.contains(TypeQualifiers::FINAL);
+                let should_promote = if member.qualifiers.contains(TypeQualifiers::NESTED_CLASS) {
+                    // A final class fixes which nested class its instances see. A final protocol
+                    // can still have structural implementations with different nested classes.
+                    !lookup_ty
+                        .nominal_class(db, env)
+                        .is_some_and(|class| class.is_final(db) && !class.is_protocol(db))
+                } else {
+                    matches!(
+                        member.place,
+                        Place::Defined(DefinedPlace {
+                            origin: TypeOrigin::Inferred,
+                            ..
+                        })
+                    )
+                };
 
-                if should_promote {
+                if should_promote && !member.qualifiers.contains(TypeQualifiers::FINAL) {
                     map_member_lookup_type(db, result, |ty| ty.promote_class_literals(db, env))
                 } else {
                     result
@@ -6030,32 +6398,40 @@ impl<'db> Type<'db> {
                 let name = key.name(db);
                 let name_str = name.as_str();
 
-                // Enum members can be accessed through enum instances and other enum members,
-                // e.g. `answer.YES` or `Answer.YES.NO`.
-                if let Some(enum_class) = match this {
+                let enum_class = match this {
                     Type::LiteralValue(literal) => literal
                         .as_enum()
                         .map(|enum_literal| enum_literal.enum_class_literal(db)),
                     _ => this
                         .nominal_class(db, env)
-                        .map(|class| class.class_literal(db))
-                        .and_then(|class| class.into_enum_class(db)),
-                } && let Some(resolved_name) = enum_class.resolve_member(db, name)
-                {
-                    return Place::bound(Type::enum_literal(EnumLiteralType::new(
-                        db,
-                        enum_class,
-                        resolved_name,
-                    )))
-                    .into();
-                }
-
+                        .and_then(|class| class.class_literal(db).into_enum_class(db)),
+                };
+                let class_member = match enum_class {
+                    Some(class) if matches!(name_str, "name" | "_name_" | "value" | "_value_") => {
+                        let Some(overridden) =
+                            enums::enum_attribute_override(db, env, class, name_str)
+                        else {
+                            let member = this.as_enum_literal().map(|literal| literal.name(db));
+                            let ty = class.instance_attribute_type(db, env, name_str, member);
+                            return ty
+                                .map(|ty| ty.bind_self_typevars_for_lookup(db, env, this, receiver))
+                                .map_or_default(Place::bound)
+                                .into();
+                        };
+                        overridden
+                    }
+                    // Enum members can be accessed through enum instances and other enum members,
+                    // e.g. `answer.YES` or `Answer.YES.NO`.
+                    Some(class) if let Some(member) = class.member_type(db, env, name) => {
+                        return Place::bound(member).into();
+                    }
+                    _ => Type::instance_lookup_class_member_with_policy(db, env, key, receiver),
+                };
                 let fallback = this.instance_member(db, env, name_str);
-
-                let result = Type::invoke_descriptor_protocol(
+                let result = Type::resolve_descriptor_access(
                     db,
                     env,
-                    key,
+                    class_member,
                     receiver,
                     fallback.into(),
                     InstanceFallbackShadowsNonDataDescriptor::No,
@@ -6073,12 +6449,10 @@ impl<'db> Type<'db> {
                 }
 
                 let result = this.fallback_to_getattr(db, env, name, result, key.policy(db));
-                // An inferred attribute accessed through an instance can resolve to an override
-                // on a subclass, so an exact class object is not a safe public type here.
                 let result = map_member_lookup_type(db, result, |ty| {
                     ty.bind_self_typevars(db, env, receiver)
                 });
-                promote_inferred_attribute_class_literals(db, env, result)
+                promote_attribute_class_literals(db, env, this, result)
             }
 
             let program = key.program(db);
@@ -6146,11 +6520,8 @@ impl<'db> Type<'db> {
                         // the original receiver (`T`). Here, we distribute lookup over the union
                         // and intersect each member with that receiver to obtain `T & E1`
                         // and `T & E2`, respectively.
-                        let receiver = receiver.map(|receiver| {
-                            IntersectionType::from_two_elements(db, env, receiver, *elem)
-                        });
-                        let result = elem.member_lookup_with_policy_and_receiver(
-                            db, env, name_str, policy, receiver,
+                        let result = lookup_member_on_union_element(
+                            db, env, *elem, name_str, policy, receiver,
                         );
                         error = error.or_else(|| result.err().map(|error| error.kind(db)));
                         let member = result.unwrap_or_else(|error| error.fallback_member(db));
@@ -6586,35 +6957,6 @@ impl<'db> Type<'db> {
                     })
                 }
 
-                Type::LiteralValue(literal)
-                    if matches!(name_str, "name" | "_name_" | "value" | "_value_")
-                        && let Some(enum_literal) = literal.as_enum()
-                        && !enums::class_defines_property(
-                            db,
-                            env,
-                            enum_literal.enum_class(db),
-                            name_str,
-                        ) =>
-                {
-                    let enum_class = enum_literal.enum_class_literal(db);
-                    let is_enum_subclass = Type::ClassLiteral(enum_class.class_literal(db))
-                        .is_subtype_of(db, env, KnownClass::Enum.to_subclass_of(db, env));
-
-                    let ty = match name_str {
-                        "name" if is_enum_subclass => {
-                            enum_class.name_type(db, enum_literal.name(db))
-                        }
-                        "_name_" => enum_class.name_type(db, enum_literal.name(db)),
-                        "value" if is_enum_subclass => {
-                            enum_class.value_type(db, enum_literal.name(db))
-                        }
-                        "_value_" => enum_class.value_type(db, enum_literal.name(db)),
-                        _ => None,
-                    };
-
-                    ty.map(Place::bound).unwrap_or_default().into()
-                }
-
                 Type::TypeVar(typevar)
                     if typevar.is_paramspec(db)
                         && let Some(attr) = ParamSpecAttrKind::from_name(name_str) =>
@@ -6625,27 +6967,12 @@ impl<'db> Type<'db> {
                     instance_like_member_lookup(db, env, key, receiver.unwrap_or(this))
                 }
 
-                Type::NominalInstance(instance)
-                    if matches!(name_str, "name" | "_name_" | "value" | "_value_")
-                        && let class_literal = instance.class_literal(db, env)
-                        && let Some(metadata) = enum_metadata(db, class_literal)
-                        && !enums::class_defines_property(db, env, class_literal, name_str) =>
+                // attrs defines the methods `validator`, `default`, and `converter` on field instances.
+                Type::KnownInstance(KnownInstanceType::Field(field))
+                    if matches!(name_str, "validator" | "default" | "converter")
+                        && field.kind(db).is_attrs() =>
                 {
-                    let is_enum_subclass = Type::ClassLiteral(class_literal).is_subtype_of(
-                        db,
-                        env,
-                        KnownClass::Enum.to_subclass_of(db, env),
-                    );
-
-                    let ty = match name_str {
-                        "name" if is_enum_subclass => metadata.instance_name_type(db, env),
-                        "_name_" => metadata.instance_name_type(db, env),
-                        "value" if is_enum_subclass => metadata.instance_value_type(db, env),
-                        "_value_" => metadata.instance_value_type(db, env),
-                        _ => None,
-                    };
-
-                    ty.map(Place::bound).unwrap_or_default().into()
+                    Place::bound(dedicated::attrs::generic_identity_function(db, env)).into()
                 }
 
                 Type::KnownInstance(KnownInstanceType::FunctoolsPartial(partial))
@@ -6733,14 +7060,9 @@ impl<'db> Type<'db> {
                         _ => None,
                     };
                     if let Some(enum_class) = enum_class
-                        && let Some(resolved_name) = enum_class.resolve_member(db, name)
+                        && let Some(member) = enum_class.member_type(db, env, name)
                     {
-                        return Place::bound(Type::enum_literal(EnumLiteralType::new(
-                            db,
-                            enum_class,
-                            resolved_name,
-                        )))
-                        .into();
+                        return Place::bound(member).into();
                     }
 
                     let class_attr_plain = this.class_object_member(db, env, name_str, policy);
@@ -6786,7 +7108,7 @@ impl<'db> Type<'db> {
                     let result = if let Type::SubclassOf(subclass_of) = this
                         && subclass_of.exact_typevar_upper_bound(db, env).is_none()
                     {
-                        promote_inferred_attribute_class_literals(db, env, result)
+                        promote_attribute_class_literals(db, env, this, result)
                     } else {
                         result
                     };
@@ -6914,19 +7236,41 @@ impl<'db> Type<'db> {
         }
     }
 
-    // Returns the value type of a `__getitem__` dunder call on this object.
-    //
-    // Returns `None` if `__getitem__` is undefined or results in a call error.
-    fn getitem_dunder_call(
+    /// Infer the value supplied by `**mapping` for a particular key, or for an unknown key.
+    /// Matching a call against overloads can request the same key once per overload.
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "Salsa supplies None during cycle recovery"
+    )]
+    fn unpacked_value_type(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         key: Option<&str>,
-    ) -> Option<Type<'db>> {
-        let key = key
-            .map(|key| Type::string_literal(db, key))
-            .unwrap_or(Type::unknown());
+    ) -> Type<'db> {
+        #[salsa::tracked(returns(copy), cycle_result=|_, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+        fn cached<'db>(db: &'db dyn Db, types: TypePair<'db>) -> Option<Type<'db>> {
+            let env = ProgramEnvironment::from_program(types.program(db));
+            Some(
+                types
+                    .first(db)
+                    .compute_unpacked_value_type(db, &env, types.second(db)),
+            )
+        }
 
+        let key = key.map_or_else(Type::unknown, |key| Type::string_literal(db, key));
+        // If `__getitem__` unpacks the same mapping in its body, let its return type
+        // inference recover the cycle as it would for a direct call.
+        cached(db, TypePair::new(db, env.program(db), self, key))
+            .unwrap_or_else(|| self.compute_unpacked_value_type(db, env, key))
+    }
+
+    fn compute_unpacked_value_type(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        key: Type<'db>,
+    ) -> Type<'db> {
         match self
             .member_lookup_with_policy(
                 db,
@@ -6942,10 +7286,12 @@ impl<'db> Type<'db> {
                 ..
             }) => getitem_method
                 .try_call(db, env, &CallArguments::positional([key]))
-                .ok()
-                .map(|bindings| bindings.return_type(db, env)),
+                .map_or_else(
+                    |_| Type::unknown(),
+                    |bindings| bindings.return_type(db, env),
+                ),
 
-            _ => None,
+            _ => Type::unknown(),
         }
     }
 
@@ -6980,11 +7326,7 @@ impl<'db> Type<'db> {
             _ => return None,
         };
 
-        let value_ty = self
-            .getitem_dunder_call(db, env, None)
-            .unwrap_or(Type::unknown());
-
-        Some((key_ty, value_ty))
+        Some((key_ty, self.unpacked_value_type(db, env, None)))
     }
 
     /// Returns a [`Bindings`] that can be used to analyze a call to this type. You must call
@@ -6998,7 +7340,65 @@ impl<'db> Type<'db> {
     /// elements. It's usually best to only worry about "callability" relative to a particular
     /// argument list, via [`try_call`][Self::try_call] and [`CallErrorKind::NotCallable`].
     fn bindings(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Bindings<'db> {
-        self.bindings_impl(db, env, &ActiveRecursionDetector::default())
+        self.bindings_for_method_call(db, env, None)
+    }
+
+    /// Allows synthesized methods to discard inapplicable overloads before cloning them.
+    fn bindings_for_method_call(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        call: Option<&MethodCall<'_>>,
+    ) -> Bindings<'db> {
+        if let Type::ClassLiteral(ClassLiteral::Static(class)) = self {
+            return Self::static_class_bindings(db, env, class);
+        }
+        self.bindings_inner(db, env, &ActiveRecursionDetector::default(), None, call)
+    }
+
+    /// Caches constructors for static classes in their own program.
+    /// Keeping this out of line leaves other call frames small.
+    #[inline(never)]
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "Salsa uses None if constructor preparation participates in a cycle"
+    )]
+    fn static_class_bindings(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        class: StaticClassLiteral<'db>,
+    ) -> Bindings<'db> {
+        #[salsa::tracked(returns(ref), no_eq, cycle_result=|_,_,_| None, heap_size=ruff_memory_usage::heap_size)]
+        fn prepared_class_bindings<'db>(
+            db: &'db dyn Db,
+            class: StaticClassLiteral<'db>,
+        ) -> Option<Box<Bindings<'db>>> {
+            let env = ProgramEnvironment::from_file(class.program_file(db));
+            let class = ClassLiteral::Static(class);
+            // Returning a pointer keeps query frames small when a field default
+            // constructs another class.
+            let mut bindings = Box::new(Type::class_literal_bindings(
+                db,
+                &env,
+                class,
+                &ActiveRecursionDetector::default(),
+            ));
+            bindings.shrink_to_fit();
+            Some(bindings)
+        }
+        // The class alone identifies the template only when the caller uses the class's program.
+        if class.program_file(db).program(db) == env.program(db)
+            && let Some(bindings) = prepared_class_bindings(db, class)
+        {
+            // Argument matching and generic freshening mutate the bindings for each call.
+            return bindings.as_ref().clone();
+        }
+        Self::class_literal_bindings(
+            db,
+            env,
+            ClassLiteral::Static(class),
+            &ActiveRecursionDetector::default(),
+        )
     }
 
     fn bindings_impl(
@@ -7016,6 +7416,17 @@ impl<'db> Type<'db> {
         env: &ProgramEnvironment<'db>,
         recursion_guard: &ActiveRecursionDetector<Type<'db>>,
         receiver: Option<Type<'db>>,
+    ) -> Bindings<'db> {
+        self.bindings_inner(db, env, recursion_guard, receiver, None)
+    }
+
+    fn bindings_inner(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        recursion_guard: &ActiveRecursionDetector<Type<'db>>,
+        receiver: Option<Type<'db>>,
+        call: Option<&MethodCall<'_>>,
     ) -> Bindings<'db> {
         if let Some(fallback) = self.materialized_divergent_fallback() {
             return fallback.bindings_with_receiver(db, env, recursion_guard, receiver);
@@ -7085,9 +7496,19 @@ impl<'db> Type<'db> {
                         .overloads
                         .iter()
                         .all(Signature::has_implicit_positional_receiver_annotation);
-                // Synthesized signatures can contain `Self` without a function's generic
-                // context, so substitute it when capturing the receiver.
-                if bound_method.function(db).is_none()
+                // TODO: Remove this fallback once generic decorators preserve method type
+                // variables: https://github.com/astral-sh/ty/issues/3186. A decorator can leave a
+                // type variable in the receiver without a generic context that can infer it.
+                // Declared aliases retain their definition, and generated `Self` methods have a
+                // generic context, so their receivers still participate in argument checking.
+                let receiver_needs_eager_binding = signature.overloads.iter().all(|overload| {
+                    overload.definition.is_none()
+                        && overload.generic_context.is_none()
+                        && overload.parameters().get(0).is_some_and(|parameter| {
+                            parameter.annotated_type().has_typevar(db, env)
+                        })
+                });
+                if receiver_needs_eager_binding
                     || protocol_receiver_is_specialized
                     || signature_receiver != self_instance
                 {
@@ -7097,9 +7518,16 @@ impl<'db> Type<'db> {
                     binding.bake_bound_type_into_overloads(db, env);
                     binding.into()
                 } else {
+                    let selection = call.and_then(|call| call.overloads(db, env, bound_method));
+                    let candidates = signature.iter().filter(|overload| {
+                        selection.is_none_or(|selection| selection.includes(overload))
+                    });
+
                     // Solve exact receiver constraints before checking the other arguments, but
                     // retain the receiver itself for call inference and receiver diagnostics.
-                    let overloads = signature.overloads.iter().flat_map(|overload| {
+                    let mut binding =
+                        CallableBinding::with_capacity(self, signature.overloads.len());
+                    for overload in candidates {
                         if overload.has_receiver_determined_method_typevar(db, env)
                             && let Some(specialized) = overload.specialize_for_bound_receiver(
                                 db,
@@ -7108,15 +7536,19 @@ impl<'db> Type<'db> {
                                 bound_method.typing_self_type(db),
                             )
                         {
-                            specialized.overloads
+                            for specialized in specialized.overloads {
+                                binding.push_overload(specialized);
+                            }
                         } else {
-                            smallvec_inline![overload.clone()]
+                            binding.push_overload(
+                                overload
+                                    .with_unused_self_upper_bound(db, env)
+                                    .unwrap_or_else(|| overload.clone()),
+                            );
                         }
-                    });
+                    }
 
-                    CallableBinding::from_overloads(self, overloads)
-                        .with_bound_type(self_instance)
-                        .into()
+                    binding.with_bound_type(self_instance).into()
                 }
             }
 
@@ -7305,17 +7737,9 @@ impl<'db> Type<'db> {
                 .into(),
             },
 
-            Type::ClassLiteral(class) => self
-                // TODO this should be called from `constructor_bindings` for better consistency
-                .known_class_literal_bindings(db, env, class)
-                .unwrap_or_else(|| {
-                    self.constructor_bindings(
-                        db,
-                        env,
-                        ClassType::NonGeneric(class),
-                        recursion_guard,
-                    )
-                }),
+            Type::ClassLiteral(class) => {
+                Self::class_literal_bindings(db, env, class, recursion_guard)
+            }
 
             Type::GenericAlias(alias) => {
                 self.constructor_bindings(db, env, ClassType::Generic(alias), recursion_guard)
@@ -7427,13 +7851,18 @@ impl<'db> Type<'db> {
                 Binding::single(self, Signature::dynamic(self)).into()
             }
 
-            // Note that this correctly returns `None` if none of the union elements are callable.
-            Type::Union(union) => Bindings::from_union(
-                self,
-                union.elements(db).iter().map(|element| {
-                    element.bindings_with_receiver(db, env, recursion_guard, receiver)
-                }),
-            ),
+            Type::Union(union) => {
+                let elements = union.elements(db);
+                // Limit early selection to calls where each alternative is a bound method.
+                let call =
+                    call.filter(|_| elements.iter().all(|ty| matches!(ty, Type::BoundMethod(_))));
+                Bindings::from_union(
+                    self,
+                    elements.iter().map(|element| {
+                        element.bindings_inner(db, env, recursion_guard, receiver, call)
+                    }),
+                )
+            }
 
             // A narrowed `type[T: Base] & type[Child]` still needs to construct `T & Child`,
             // but its constructor must come from `Child`, not from `Base` as an independent,
@@ -7565,6 +7994,21 @@ impl<'db> Type<'db> {
             | Type::TypeForm(_)
             | Type::TypedDict(_) => CallableBinding::not_callable(self).into(),
         }
+    }
+
+    /// Prepares the built-in or inferred constructor signature for a class literal.
+    fn class_literal_bindings(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        class: ClassLiteral<'db>,
+        recursion_guard: &ActiveRecursionDetector<Type<'db>>,
+    ) -> Bindings<'db> {
+        let ty = Type::ClassLiteral(class);
+        // TODO this should be called from `constructor_bindings` for better consistency
+        ty.known_class_literal_bindings(db, env, class)
+            .unwrap_or_else(|| {
+                ty.constructor_bindings(db, env, ClassType::NonGeneric(class), recursion_guard)
+            })
     }
 
     fn known_class_literal_bindings(
@@ -7979,12 +8423,11 @@ impl<'db> Type<'db> {
             } else {
                 None
             };
-        let constructor_member_policy =
-            if class_generic_context.is_some() && inferable_class_context.is_none() {
-                MemberLookupPolicy::NO_INHERITED_GENERIC_CONTEXT
-            } else {
-                MemberLookupPolicy::default()
-            };
+        let constructor_member_policy = if inferable_class_context.is_some() {
+            MemberLookupPolicy::INHERIT_GENERIC_CONTEXT
+        } else {
+            MemberLookupPolicy::default()
+        };
 
         // Keep bespoke constructor behavior for cases that don't map cleanly to `__new__`/`__init__`.
         let fallback_bindings = || {
@@ -8271,6 +8714,48 @@ impl<'db> Type<'db> {
             )
     }
 
+    /// Call a unary operator's dunder, retaining the original receiver when evaluating a bound.
+    fn try_call_unary_dunder(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        name: &str,
+        receiver: Option<Type<'db>>,
+    ) -> Result<OperatorResult<'db>, CallDunderError<'db>> {
+        let mut arguments = CallArguments::none();
+        let tcx = TypeContext::default();
+        let bindings = match (self, receiver) {
+            (Type::Union(union), Some(receiver)) => {
+                union.try_call_dunder(db, env, &mut arguments, tcx, |element| {
+                    lookup_member_on_union_element(
+                        db,
+                        env,
+                        element,
+                        name,
+                        MemberLookupPolicy::NO_INSTANCE_FALLBACK,
+                        Some(receiver),
+                    )
+                })
+            }
+            (Type::Intersection(intersection), _) => {
+                let bindings = intersection.try_call_dunder_with_policy(
+                    db,
+                    env,
+                    receiver.unwrap_or(self),
+                    name,
+                    &mut arguments,
+                    tcx,
+                    MemberLookupPolicy::default(),
+                )?;
+                return Ok(bindings.operator_result(db, env));
+            }
+            _ => receiver
+                .unwrap_or(self)
+                .try_call_dunder(db, env, name, arguments, tcx),
+        }?;
+        Ok(OperatorResult::from_bindings(db, env, &bindings))
+    }
+
     /// Look up a dunder method on the meta-type of `self` and call it.
     ///
     /// Returns an `Err` if the dunder method can't be called,
@@ -8311,26 +8796,23 @@ impl<'db> Type<'db> {
     ) -> Result<Bindings<'db>, CallDunderError<'db>> {
         if let Type::Intersection(intersection) = self {
             return intersection
-                .try_call_dunder_with_policy(db, env, name, argument_types, tcx, policy)
+                .try_call_dunder_with_policy(db, env, self, name, argument_types, tcx, policy)
                 .map(|bindings| bindings.into_bindings(self));
-        }
-
-        if let Type::Union(union) = self {
-            return union.try_call_dunder_with_policy(db, env, name, argument_types, tcx, policy);
         }
 
         // Implicit calls to dunder methods never access instance members, so we pass
         // `NO_INSTANCE_FALLBACK` here in addition to other policies.
+        let policy = policy | MemberLookupPolicy::NO_INSTANCE_FALLBACK;
+        if let Type::Union(union) = self {
+            return union.try_call_dunder(db, env, argument_types, tcx, |element| {
+                element.member_lookup_with_policy_and_receiver(db, env, name, policy, None)
+            });
+        }
+
         Self::try_call_dunder_member_impl(
             db,
             env,
-            self.member_lookup_with_policy_and_receiver(
-                db,
-                env,
-                name,
-                policy | MemberLookupPolicy::NO_INSTANCE_FALLBACK,
-                None,
-            ),
+            self.member_lookup_with_policy_and_receiver(db, env, name, policy, None),
             argument_types,
             tcx,
         )
@@ -8671,10 +9153,7 @@ impl<'db> Type<'db> {
 
         let from_class_base = |base: ClassBase<'db>| {
             let class = base.into_class()?;
-            let (_, Some(specialization)) = class.static_class_literal_specialized(db, None)?
-            else {
-                return None;
-            };
+            let specialization = class.specialization(db)?;
 
             if class.is_known(db, KnownClass::Generator)
                 && let [yield_ty, send_ty, return_ty] = specialization.types(db)
@@ -9506,6 +9985,73 @@ impl<'db> Type<'db> {
         }
     }
 
+    /// Freshens a member's method binders to avoid capturing typevars in incoming class arguments.
+    /// Constructor lookup must do this before adding the inherited class generic context.
+    fn freshen_member_for_owner_specialization(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        specialization: Option<Specialization<'db>>,
+    ) -> Self {
+        let Some(specialization) = specialization else {
+            return self;
+        };
+        let freshen = |signatures: &CallableSignature<'db>| {
+            signatures.freshen_for_owner_specialization(db, env, specialization)
+        };
+        match self {
+            Type::FunctionLiteral(function) => {
+                Type::FunctionLiteral(function.map_signatures(db, freshen))
+            }
+            Type::Callable(callable) => {
+                Type::Callable(callable.with_signatures(db, freshen(callable.signatures(db))))
+            }
+            Type::BoundMethod(method) => Type::BoundMethod(method.with_func(
+                db,
+                method.func(db).freshen_member_for_owner_specialization(
+                    db,
+                    env,
+                    Some(specialization),
+                ),
+            )),
+            Type::PropertyInstance(property) => {
+                let freshen = |ty: Type<'db>| {
+                    ty.freshen_member_for_owner_specialization(db, env, Some(specialization))
+                };
+                Type::PropertyInstance(PropertyInstanceType::new_internal(
+                    db,
+                    property.getter(db).map(freshen),
+                    property.setter(db).map(freshen),
+                    property.deleter(db).map(freshen),
+                    property.instance_class(db),
+                    property.accessor_definitions(db),
+                ))
+            }
+            Type::Union(union) => union.map(db, env, |ty| {
+                ty.freshen_member_for_owner_specialization(db, env, Some(specialization))
+            }),
+            Type::Intersection(intersection) => {
+                let mut builder = IntersectionBuilder::new(db, env).preserve_positive_aliases(true);
+                for ty in intersection.positive(db) {
+                    builder.add_positive_in_place(ty.freshen_member_for_owner_specialization(
+                        db,
+                        env,
+                        Some(specialization),
+                    ));
+                }
+                for ty in intersection.negative(db) {
+                    builder.add_negative_in_place(ty.freshen_member_for_owner_specialization(
+                        db,
+                        env,
+                        Some(specialization),
+                    ));
+                }
+                builder.build()
+            }
+            _ => self,
+        }
+    }
+
     /// Projects a member from its generic owner, applying the owner's specialization to both
     /// ordinary occurrences and the domain of any retained synthetic `Self` variable.
     ///
@@ -9521,6 +10067,31 @@ impl<'db> Type<'db> {
         } else {
             self
         }
+    }
+
+    /// Returns whether the result of [`Self::apply_specialization`] can depend on the supplied
+    /// type arguments, assuming ordinary substitution without materialization.
+    /// Even when this returns `false`, applying the specialization can still normalize the type.
+    ///
+    /// [`any_over_type`] recursively visits union members, tuple elements, and type arguments.
+    /// For `list[T]`, the visitor follows the instance's generic alias to its argument `T`.
+    /// Finding a type variable anywhere in the type suffices to return `true`, even if it
+    /// belongs to a different generic context. A false positive only prevents us from sharing
+    /// a specialization across expected return types.
+    ///
+    /// Dynamic types and class literals are leaves. We conservatively return `true` for other
+    /// forms, such as function literals whose lazily computed signatures can hide type variables.
+    fn may_depend_on_specialization(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
+        any_over_type(db, env, self, false, |ty| {
+            !matches!(
+                ty,
+                Type::Dynamic(_)
+                    | Type::ClassLiteral(_)
+                    | Type::Union(_)
+                    | Type::NominalInstance(_)
+                    | Type::GenericAlias(_)
+            )
+        })
     }
 
     /// Applies a specialization to this type, replacing any typevars with the types that they are
@@ -9621,7 +10192,7 @@ impl<'db> Type<'db> {
 
     #[salsa::tracked(
         returns(copy),
-        cycle_initial=|_, id, _, _, _| Type::divergent(id),
+        cycle_initial=|_, id, _, _, _, _| Type::divergent(id),
         cycle_fn=|db, cycle, previous: &Type<'db>, value: Type<'db>, _, specialization: Specialization<'db>, _| {
             let env = ProgramEnvironment::from_program(
                 specialization.generic_context(db).program(db),
@@ -9669,6 +10240,9 @@ impl<'db> Type<'db> {
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Type<'db> {
+        if let TypeMapping::WidenRecursiveInference(widening) = type_mapping {
+            return widening.project(db, self, visitor);
+        }
         // Each nested type is specialized independently of the parameter lists selected for
         // the enclosing callable (e.g., the return type of `Callable[P, Callable[P, None]]`).
         let underlying = type_mapping.without_bindings();
@@ -9750,64 +10324,9 @@ impl<'db> Type<'db> {
         | TypeMapping::ApplySpecializationWithMaterialization { specialization, .. } =
             type_mapping
         {
-            const MAX_PARAMSPEC_EXPANSION: usize = 64;
-
-            let function_signatures = |function: FunctionType<'db>| {
-                if specialization.preserves_lazy_signatures() {
-                    function.updated_signature(db)
-                } else {
-                    Some(function.signature(db))
-                }
+            let Some(choices) = self.paramspec_choices(db, visitor.env, specialization) else {
+                return Type::Callable(CallableType::unknown(db));
             };
-
-            let signatures = match self {
-                Type::FunctionLiteral(function) => function_signatures(function),
-                Type::BoundMethod(method)
-                | Type::KnownBoundMethod(KnownBoundMethodType::MethodTypeDunderGet(method)) => {
-                    match method.function(db) {
-                        Some(function) => function_signatures(function),
-                        None => method
-                            .func(db)
-                            .as_callable()
-                            .map(|callable| callable.signatures(db)),
-                    }
-                }
-                Type::Callable(callable) => Some(callable.signatures(db)),
-                _ => None,
-            };
-
-            let mut seen = FxHashSet::default();
-            let intersection_paramspecs = signatures
-                .into_iter()
-                .flat_map(|signatures| signatures.iter())
-                .filter_map(|signature| {
-                    let (_, typevar) = signature.parameters().as_paramspec_with_prefix()?;
-                    let value = specialization.get(db, typevar)?.as_paramspec_value(db)?;
-                    if matches!(value, ParamSpecValue::Intersection(_)) {
-                        Some((typevar, value))
-                    } else {
-                        None
-                    }
-                })
-                .filter(|(typevar, _)| seen.insert(typevar.identity(db)));
-
-            // Independent parameter lists produce a Cartesian product. Bound the number of
-            // combinations before specializing any of the callable's signatures.
-            let mut choices = Vec::new();
-            let mut expansion_size = 1usize;
-            for (paramspec, value) in intersection_paramspecs {
-                let mut members = Vec::new();
-                let collected = value.try_map(db, visitor.env, &mut |member| {
-                    let member = Type::from(member);
-                    members.push((paramspec, member));
-                    (members.len() <= MAX_PARAMSPEC_EXPANSION).then_some(member)
-                });
-                expansion_size = expansion_size.saturating_mul(members.len());
-                if collected.is_none() || expansion_size > MAX_PARAMSPEC_EXPANSION {
-                    return Type::Callable(CallableType::unknown(db));
-                }
-                choices.push(members);
-            }
 
             if !choices.is_empty() {
                 // All branches specialize the same input type, so cache the finished intersection.
@@ -9840,11 +10359,88 @@ impl<'db> Type<'db> {
         }
 
         let map = || self.map_type(db, type_mapping, tcx, visitor);
-        if matches!(self, Type::Callable(_) | Type::FunctionLiteral(_)) {
+        // Inferred types can share entire unions across multiple alternatives.
+        // Materialize each shared union once per direction.
+        if matches!(self, Type::Callable(_) | Type::FunctionLiteral(_))
+            || (self.is_union() && matches!(type_mapping, TypeMapping::Materialize(_)))
+        {
             visitor.visit(db, self, type_mapping, map)
         } else {
             map()
         }
+    }
+
+    /// Collect one set of alternatives per distinct intersection-valued parameter list.
+    /// An empty collection means ordinary substitution is enough. Return `None` if the
+    /// Cartesian product would exceed the expansion limit.
+    ///
+    /// Finish collecting before descending into nested callables, so that each level
+    /// can release the temporary iterators and set of parameter identities.
+    fn paramspec_choices(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        specialization: &ApplySpecialization<'_, 'db>,
+    ) -> Option<ParamSpecChoices<'db>> {
+        const MAX_PARAMSPEC_EXPANSION: usize = 64;
+
+        let function_signatures = |function: FunctionType<'db>| {
+            if specialization.preserves_lazy_signatures() {
+                function.updated_signature(db)
+            } else {
+                Some(function.signature(db))
+            }
+        };
+
+        let signatures = match self {
+            Type::FunctionLiteral(function) => function_signatures(function),
+            Type::BoundMethod(method)
+            | Type::KnownBoundMethod(KnownBoundMethodType::MethodTypeDunderGet(method)) => {
+                match method.function(db) {
+                    Some(function) => function_signatures(function),
+                    None => method
+                        .func(db)
+                        .as_callable()
+                        .map(|callable| callable.signatures(db)),
+                }
+            }
+            Type::Callable(callable) => Some(callable.signatures(db)),
+            _ => return Some(Vec::new()),
+        };
+
+        let mut seen = FxHashSet::default();
+        let intersection_paramspecs = signatures
+            .into_iter()
+            .flat_map(|signatures| signatures.iter())
+            .filter_map(|signature| {
+                let (_, typevar) = signature.parameters().as_paramspec_with_prefix()?;
+                let value = specialization.get(db, typevar)?.as_paramspec_value(db)?;
+                if matches!(value, ParamSpecValue::Intersection(_)) {
+                    Some((typevar, value))
+                } else {
+                    None
+                }
+            })
+            .filter(|(typevar, _)| seen.insert(typevar.identity(db)));
+
+        // Independent parameter lists produce a Cartesian product. Bound the number of
+        // combinations before specializing any of the callable's signatures.
+        let mut choices = Vec::new();
+        let mut expansion_size = 1usize;
+        for (paramspec, value) in intersection_paramspecs {
+            let mut members = Vec::new();
+            let collected = value.try_map(db, env, &mut |member| {
+                let member = Type::from(member);
+                members.push((paramspec, member));
+                (members.len() <= MAX_PARAMSPEC_EXPANSION).then_some(member)
+            });
+            expansion_size = expansion_size.saturating_mul(members.len());
+            if collected.is_none() || expansion_size > MAX_PARAMSPEC_EXPANSION {
+                return None;
+            }
+            choices.push(members);
+        }
+        Some(choices)
     }
 
     /// Maps the current node. The caller handles expansion and caching, so each branch of an
@@ -10058,6 +10654,7 @@ impl<'db> Type<'db> {
                 TypeMapping::ApplySpecialization(_)
                 | TypeMapping::ApplySpecializationWithMaterialization { .. }
                 | TypeMapping::ApplyRecursiveSubstitution(_)
+                | TypeMapping::WidenRecursiveInference(_)
                 | TypeMapping::BindLegacyTypevars(_)
                 | TypeMapping::FreshenBoundTypeVars { .. }
                 | TypeMapping::BindSelf { .. }
@@ -10081,6 +10678,7 @@ impl<'db> Type<'db> {
                 TypeMapping::ApplySpecialization(_)
                 | TypeMapping::ApplySpecializationWithMaterialization { .. }
                 | TypeMapping::ApplyRecursiveSubstitution(_)
+                | TypeMapping::WidenRecursiveInference(_)
                 | TypeMapping::BindLegacyTypevars(_)
                 | TypeMapping::FreshenBoundTypeVars { .. }
                 | TypeMapping::BindSelf(..)
@@ -10553,7 +11151,7 @@ impl<'db> Type<'db> {
 
     #[salsa::tracked(
         returns(copy),
-        cycle_initial=|_, id, _, _| Type::divergent(id),
+        cycle_initial=|_, id, _, _, _| Type::divergent(id),
         cycle_fn=|db, cycle, previous: &Type<'db>, value: Type<'db>, _, program| {
             value.cycle_normalized_impl(db, &ProgramEnvironment::from_program(program), *previous, cycle)
         },
@@ -10623,10 +11221,20 @@ impl<'db> Type<'db> {
                 }
                 LiteralValueTypeKind::Bool(true) => Type::string_literal(db, "True"),
                 LiteralValueTypeKind::Bool(false) => Type::string_literal(db, "False"),
-                LiteralValueTypeKind::String(literal) => Type::string_literal(
-                    db,
-                    compact_str::format_compact!("'{}'", literal.value(db).escape_default()),
-                ),
+                LiteralValueTypeKind::String(literal) => {
+                    let value = literal.value(db);
+                    // How `repr` escapes non-ASCII characters depends on the Python version's
+                    // Unicode database, so we only infer the exact value for ASCII strings.
+                    if value.is_ascii() {
+                        let escape = UnicodeEscape::new_repr(value);
+                        Type::string_literal(
+                            db,
+                            escape.str_repr(TripleQuotes::No).to_compact_string(),
+                        )
+                    } else {
+                        Type::literal_string()
+                    }
+                }
                 LiteralValueTypeKind::LiteralString => Type::literal_string(),
                 _ => KnownClass::Str.to_instance(db, env),
             },
@@ -10761,6 +11369,7 @@ impl<'db> Type<'db> {
             }
             Self::Dynamic(
                 DynamicType::Unknown
+                | DynamicType::Widened(_)
                 | DynamicType::UnknownGeneric(_)
                 | DynamicType::UnknownLambdaParameter
                 | DynamicType::AmbiguousOverload,
@@ -10909,6 +11518,8 @@ impl<'db> Type<'db> {
         }
 
         match self {
+            // The complement contains non-callable objects, which no callable can cover.
+            Type::Callable(_) if matches!(target, Type::Callable(_)) => false,
             Type::Intersection(intersection) => {
                 intersection.negation_is_subtype_of(db, env, target)
             }
@@ -10929,6 +11540,35 @@ enum DunderBindings<'db> {
 }
 
 impl<'db> DunderBindings<'db> {
+    fn operator_result(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> OperatorResult<'db> {
+        let components = match self {
+            Self::Single(bindings) => return OperatorResult::from_bindings(db, env, bindings),
+            Self::Intersection(components) => components,
+        };
+        let mut deprecated_functions = Vec::new();
+        // One non-deprecated component can supply the implementation for the whole intersection.
+        for component in components {
+            let start = deprecated_functions.len();
+            deprecated_functions.extend(
+                component
+                    .deprecated_functions(db)
+                    .map(|(_, function)| function),
+            );
+            if deprecated_functions.len() == start {
+                deprecated_functions.clear();
+                break;
+            }
+        }
+        OperatorResult {
+            return_type: self.return_type(db, env),
+            deprecated_functions: deprecated_functions.into_boxed_slice(),
+        }
+    }
+
     fn into_bindings(self, receiver: Type<'db>) -> Bindings<'db> {
         match self {
             Self::Single(bindings) => *bindings,
@@ -10982,10 +11622,12 @@ impl<'db> IntersectionType<'db> {
     //
     // TODO: we might be able to remove this after fixing
     // https://github.com/astral-sh/ty/issues/2428.
+    #[expect(clippy::too_many_arguments)]
     fn try_call_dunder_with_policy(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
+        receiver: Type<'db>,
         name: &str,
         argument_types: &mut CallArguments<'_, 'db>,
         tcx: TypeContext<'db>,
@@ -11001,7 +11643,6 @@ impl<'db> IntersectionType<'db> {
         // An inherited `object` method on an otherwise undefined component is only a fallback
         // for the whole intersection: `object.__eq__` must not restrict another component's
         // custom comparison result to `bool`.
-        let receiver = Type::Intersection(self);
         let policy = policy | MemberLookupPolicy::NO_INSTANCE_FALLBACK;
         let component_policy = policy | MemberLookupPolicy::MRO_NO_OBJECT_FALLBACK;
         let lookup = |element: Type<'db>, policy| {
@@ -11060,14 +11701,13 @@ impl<'db> UnionType<'db> {
     // This alternative to aggregating the dunder lookups with
     // `UnionType.map_with_boundness_and_qualifiers` preserves the information
     // necessary to emit more precise diagnostics for "possibly unbound" errors.
-    fn try_call_dunder_with_policy(
+    fn try_call_dunder(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        name: &str,
         argument_types: &mut CallArguments<'_, 'db>,
         tcx: TypeContext<'db>,
-        policy: MemberLookupPolicy,
+        lookup: impl Fn(Type<'db>) -> MemberLookupResult<'db>,
     ) -> Result<Bindings<'db>, CallDunderError<'db>> {
         let elements = self.elements(db);
         let mut builder = UnionBuilder::new(db, env);
@@ -11077,13 +11717,9 @@ impl<'db> UnionType<'db> {
         let mut provenance = Provenance::Unknown;
 
         for element in elements {
-            match element
-                .member_lookup_with_policy(
-                    db,
-                    env,
-                    name,
-                    policy | MemberLookupPolicy::NO_INSTANCE_FALLBACK,
-                )
+            match lookup(*element)
+                .unwrap_or_else(|error| error.fallback_member(db))
+                .member(db)
                 .place
             {
                 Place::Defined(DefinedPlace {
@@ -11148,12 +11784,10 @@ impl<'db> From<&Type<'db>> for Type<'db> {
 }
 
 impl<'db> VarianceInferable<'db> for Type<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        let VarianceContext {
+            db, env, typevar, ..
+        } = *context;
         tracing::trace!(
             "Checking variance of '{tvar}' in `{ty:?}`",
             tvar = typevar.identity.name(db),
@@ -11164,8 +11798,8 @@ impl<'db> VarianceInferable<'db> for Type<'db> {
             Type::RecursiveVar(_) => {
                 unreachable!("semantic operation on an unbound recursive variable")
             }
-            Type::ClassLiteral(class_literal) => class_literal.variance_of(db, env, typevar),
-            Type::Recursive(recursive) => recursive.variance_of(db, env, typevar),
+            Type::ClassLiteral(class_literal) => class_literal.build_variance_term(context),
+            Type::Recursive(recursive) => recursive.build_variance_term(context),
 
             Type::FunctionLiteral(function_type) => {
                 // TODO: do we need to replace self?
@@ -11180,26 +11814,26 @@ impl<'db> VarianceInferable<'db> for Type<'db> {
                     Type::FunctionLiteral(_) | Type::Callable(_)
                 ) && let Some(signatures) = method_type.bound_signatures(db)
                 {
-                    signatures.variance_of(db, env, typevar)
+                    signatures.build_variance_term(context)
                 } else {
                     // A callable object's type does not include the additional receiver bound
                     // by classmethod, which is also exposed through `__self__`.
                     VarianceTerm::join(
                         db,
                         [
-                            method_type.func(db).variance_of(db, env, typevar),
-                            method_type.self_instance(db).variance_of(db, env, typevar),
+                            method_type.func(db).build_variance_term(context),
+                            method_type.self_instance(db).build_variance_term(context),
                         ],
                     )
                 }
             }
 
             Type::NominalInstance(nominal_instance_type) => {
-                nominal_instance_type.variance_of(db, env, typevar)
+                nominal_instance_type.build_variance_term(context)
             }
-            Type::GenericAlias(generic_alias) => generic_alias.variance_of(db, env, typevar),
+            Type::GenericAlias(generic_alias) => generic_alias.build_variance_term(context),
             Type::Callable(callable_type) => {
-                callable_type.signatures(db).variance_of(db, env, typevar)
+                callable_type.signatures(db).build_variance_term(context)
             }
             // A type variable is always covariant in itself.
             Type::TypeVar(other_typevar) if other_typevar.identity(db) == typevar => {
@@ -11207,17 +11841,11 @@ impl<'db> VarianceInferable<'db> for Type<'db> {
                 TypeVarVariance::Covariant.into()
             }
             Type::ProtocolInstance(protocol_instance_type) => {
-                protocol_instance_type.variance_of(db, env, typevar)
+                protocol_instance_type.build_variance_term(context)
             }
-            Type::TypedDict(typed_dict) => typed_dict.variance_of(db, env, typevar),
+            Type::TypedDict(typed_dict) => typed_dict.build_variance_term(context),
             // unions are covariant in their disjuncts
-            Type::Union(union_type) => VarianceTerm::join(
-                db,
-                union_type
-                    .elements(db)
-                    .iter()
-                    .map(|ty| ty.variance_of(db, env, typevar)),
-            ),
+            Type::Union(union_type) => context.union_term(union_type),
 
             // Products are covariant in their conjuncts. For negative
             // conjuncts, they're contravariant. To see this, suppose we have
@@ -11230,15 +11858,15 @@ impl<'db> VarianceInferable<'db> for Type<'db> {
                 intersection_type
                     .positive(db)
                     .iter()
-                    .map(|ty| ty.variance_of(db, env, typevar))
+                    .map(|ty| ty.build_variance_term(context))
                     .chain(intersection_type.negative(db).iter().map(|ty| {
                         ty.with_polarity(TypeVarVariance::Contravariant)
-                            .variance_of(db, env, typevar)
+                            .build_variance_term(context)
                     })),
             ),
             Type::EnumComplement(complement) => complement
                 .to_intersection(db, env)
-                .variance_of(db, env, typevar),
+                .build_variance_term(context),
             Type::PropertyInstance(property_instance_type) => VarianceTerm::join(
                 db,
                 [
@@ -11249,7 +11877,7 @@ impl<'db> VarianceInferable<'db> for Type<'db> {
                 ]
                 .into_iter()
                 .flatten()
-                .map(|ty| ty.variance_of(db, env, typevar)),
+                .map(|ty| ty.build_variance_term(context)),
             ),
             // A generic class can store another class's slot descriptor directly:
             //
@@ -11260,13 +11888,13 @@ impl<'db> VarianceInferable<'db> for Type<'db> {
             Type::SlotDescriptor(descriptor) => descriptor
                 .value_type(db)
                 .with_polarity(TypeVarVariance::Invariant)
-                .variance_of(db, env, typevar),
-            Type::SubclassOf(subclass_of_type) => subclass_of_type.variance_of(db, env, typevar),
-            Type::TypeIs(type_is_type) => type_is_type.variance_of(db, env, typevar),
-            Type::TypeGuard(type_guard_type) => type_guard_type.variance_of(db, env, typevar),
-            Type::TypeForm(typeform_type) => typeform_type.variance_of(db, env, typevar),
-            Type::KnownInstance(known_instance) => known_instance.variance_of(db, env, typevar),
-            Type::TypeAlias(alias) => alias.variance_of(db, env, typevar),
+                .build_variance_term(context),
+            Type::SubclassOf(subclass_of_type) => subclass_of_type.build_variance_term(context),
+            Type::TypeIs(type_is_type) => type_is_type.build_variance_term(context),
+            Type::TypeGuard(type_guard_type) => type_guard_type.build_variance_term(context),
+            Type::TypeForm(typeform_type) => typeform_type.build_variance_term(context),
+            Type::KnownInstance(known_instance) => known_instance.build_variance_term(context),
+            Type::TypeAlias(alias) => alias.build_variance_term(context),
             Type::Dynamic(_)
             | Type::Divergent(_)
             | Type::Never
@@ -11400,7 +12028,7 @@ impl<'db> SelfBinding<'db> {
             return true;
         }
 
-        // Check that Self's originating class is in the receiver's MRO. Receiver placeholders
+        // Check that Self's originating class is in the lookup class's MRO. Receiver placeholders
         // and synthesized TypedDict schemas have no class to restrict matching.
         self.class_literal.is_some_and(|class_literal| {
             let class_mro = class_mro_literals(db, class_literal);
@@ -11428,17 +12056,19 @@ pub enum TypeMapping<'a, 'db> {
         materialization_kind: MaterializationKind,
     },
     /// A structural substitution constructed only by the recursive-type binder.
-    ApplyRecursiveSubstitution(RecursiveMapping<'db>),
+    ApplyRecursiveSubstitution(RecursiveMapping<'a, 'db>),
+    /// Bound the nesting of eagerly stored types during recursive inference.
+    WidenRecursiveInference(cycle_widen::CycleWidening<'a, 'db>),
     /// Replaces any literal types with their corresponding promoted type form (e.g. `Literal["string"]`
     /// to `str`, or `def _() -> int` to `Callable[[], int]`).
     Promote(PromotionMode, PromotionKind),
     /// Binds a legacy typevar with the generic context (class, function, type alias) that it is
     /// being used in.
     BindLegacyTypevars(BindingContext<'db>),
-    /// Freshens typevars bound by a generic context occurrence by adding a shared delta.
+    /// Freshens typevars bound by a generic context occurrence.
     FreshenBoundTypeVars {
         generic_context: GenericContext<'db>,
-        delta: u32,
+        freshening: TypeVarFreshening<'db>,
     },
     /// Binds any `typing.Self` typevar with a particular `self` class.
     BindSelf(SelfBinding<'db>),
@@ -11507,17 +12137,20 @@ impl<'db> TypeMapping<'_, 'db> {
     fn update_signature_generic_context(
         &self,
         db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
         context: GenericContext<'db>,
+        visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Option<GenericContext<'db>> {
+        let env = visitor.env;
         match self {
             TypeMapping::FreshenBoundTypeVars { .. } => {
+                // A default can refer back to this signature, so keep the enclosing
+                // traversal's recursion guard when mapping its generic context.
                 Some(GenericContext::from_typevar_instances(
                     db,
                     env,
                     context.variables(db).map(|bound_typevar| {
                         Type::TypeVar(bound_typevar)
-                            .apply_type_mapping(db, env, self, TypeContext::default())
+                            .apply_type_mapping_impl(db, self, TypeContext::default(), visitor)
                             .as_typevar()
                             .unwrap_or(bound_typevar)
                     }),
@@ -11542,11 +12175,11 @@ impl<'db> TypeMapping<'_, 'db> {
                 if specialization.specialize_self_domain() {
                     let kept = kept.filter_map(|bound_typevar| {
                         Type::TypeVar(bound_typevar)
-                            .apply_type_mapping(
+                            .apply_type_mapping_impl(
                                 db,
-                                env,
                                 &TypeMapping::ApplySpecialization(*specialization),
                                 TypeContext::default(),
+                                visitor,
                             )
                             .as_typevar()
                     });
@@ -11557,6 +12190,7 @@ impl<'db> TypeMapping<'_, 'db> {
             }
             TypeMapping::Promote(..)
             | TypeMapping::ApplyRecursiveSubstitution(_)
+            | TypeMapping::WidenRecursiveInference(_)
             | TypeMapping::BindLegacyTypevars(_)
             | TypeMapping::Materialize(_)
             | TypeMapping::ReplaceParameterDefaults
@@ -11605,9 +12239,16 @@ impl<'db> TypeMapping<'_, 'db> {
                 specialization: *specialization,
                 materialization_kind: materialization_kind.flip(),
             },
+            TypeMapping::ApplySpecialization(hint) => {
+                let mut hint = *hint;
+                if let ApplySpecialization::ArgumentHint { flipped, .. } = &mut hint {
+                    *flipped = !*flipped;
+                }
+                TypeMapping::ApplySpecialization(hint)
+            }
             TypeMapping::Promote(mode, kind) => TypeMapping::Promote(mode.flip(), *kind),
-            TypeMapping::ApplySpecialization(_)
-            | TypeMapping::ApplyRecursiveSubstitution(_)
+            TypeMapping::ApplyRecursiveSubstitution(_)
+            | TypeMapping::WidenRecursiveInference(_)
             | TypeMapping::BindLegacyTypevars(_)
             | TypeMapping::FreshenBoundTypeVars { .. }
             | TypeMapping::BindSelf(..)
@@ -11624,7 +12265,16 @@ impl<'db> TypeMapping<'_, 'db> {
     /// Binding and unfolding may traverse open recursive bodies, so neither inference queries
     /// nor semantic operations may run on the intermediate types.
     const fn is_structural(&self) -> bool {
-        matches!(self, TypeMapping::ApplyRecursiveSubstitution(_))
+        matches!(
+            self,
+            TypeMapping::ApplyRecursiveSubstitution(_) | TypeMapping::WidenRecursiveInference(_)
+        )
+    }
+
+    /// Renaming bound type variables preserves the relationships among union and intersection
+    /// elements. Rechecking them can re-enter the signature comparison that is freshening them.
+    const fn can_preserve_set_structure(&self) -> bool {
+        self.is_structural() || matches!(self, TypeMapping::FreshenBoundTypeVars { .. })
     }
 }
 
@@ -11655,7 +12305,6 @@ enum DivergentOrigin {
 /// reference a recursive type. Both must survive dynamic type reduction
 /// (e.g. `Divergent` is assignable to `@Todo`, but `@Todo | Divergent` must not be reduced to `@Todo`).
 /// Otherwise, type inference cannot converge properly.
-/// For detailed properties of this type, see the unit test at the end of the file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct DivergentType {
     origin: DivergentOrigin,
@@ -11693,12 +12342,26 @@ impl DivergentType {
     }
 }
 
+/// The structural limit reached while widening a recursively inferred type.
+#[derive(
+    Copy, Clone, Debug, Eq, Hash, Ord, PartialEq, PartialOrd, get_size2::GetSize, salsa::SalsaValue,
+)]
+pub enum WideningLimit {
+    /// Remember when several growing union elements required a tighter depth
+    /// bound. Projecting them can merge them into a single type.
+    Depth { branching_union: bool },
+    /// Absorbs further alternatives at this position, including an unknown from a depth cutoff.
+    UnionWidth,
+}
+
 #[derive(Copy, Clone, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub enum DynamicType<'db> {
     /// An explicitly annotated `typing.Any`
     Any,
     /// An unannotated value, or a dynamic type resulting from an error
     Unknown,
+    /// An inferred type that exceeded a structural limit during recursive inference.
+    Widened(WideningLimit),
     /// Similar to `Unknown`, this represents a dynamic type that has been explicitly specialized
     /// with legacy typevars, e.g. `UnknownClass[T]`, where `T` is a legacy typevar. We keep track
     /// of the type variables in the generic context in case this type is later specialized again.
@@ -11736,19 +12399,22 @@ pub enum DynamicType<'db> {
 }
 
 impl DynamicType<'_> {
+    /// Retain the strongest widening marker when combining two unknowns.
+    fn merge_widened(self, other: Self) -> Option<Self> {
+        match (self, other) {
+            (Self::Widened(left), Self::Widened(right)) => Some(Self::Widened(left.max(right))),
+            (widened @ Self::Widened(_), Self::Unknown)
+            | (Self::Unknown, widened @ Self::Widened(_)) => Some(widened),
+            _ => None,
+        }
+    }
+
     fn recursive_type_normalized(self) -> Self {
         self
     }
 
     fn is_todo(&self) -> bool {
         matches!(self, Self::Todo(_))
-    }
-
-    const fn is_provisional_marker(self) -> bool {
-        matches!(
-            self,
-            Self::UnspecializedTypeVar | Self::UnknownLambdaParameter
-        )
     }
 }
 
@@ -11757,6 +12423,7 @@ impl std::fmt::Display for DynamicType<'_> {
         match self {
             DynamicType::Any => f.write_str("Any"),
             DynamicType::Unknown
+            | DynamicType::Widened(_)
             | DynamicType::UnknownGeneric(_)
             | DynamicType::UnknownLambdaParameter
             | DynamicType::InvalidConcatenateUnknown
@@ -11772,7 +12439,7 @@ impl std::fmt::Display for DynamicType<'_> {
 bitflags! {
     /// Type qualifiers from annotations or synthesized member metadata.
     #[derive(Copy, Clone, Debug, Eq, PartialEq, Default, Hash)]
-    pub struct TypeQualifiers: u8 {
+    pub struct TypeQualifiers: u16 {
         /// `typing.ClassVar`
         const CLASS_VAR = 1 << 0;
         /// `typing.Final`
@@ -11793,6 +12460,11 @@ bitflags! {
         /// `__getattr__` function. We need this in order to implement precedence of submodules
         /// over module-level `__getattr__`, for compatibility with other type checkers.
         const FROM_MODULE_GETATTR = 1 << 7;
+        /// A read-only attribute introduced by a nested `class` statement. Subclasses can override
+        /// it covariantly. The class object has type `<class 'C'>` when read through the defining
+        /// class and `type[C]` when read through a receiver that includes subclasses and could see
+        /// an override.
+        const NESTED_CLASS = 1 << 8;
     }
 }
 
@@ -11825,8 +12497,9 @@ impl TypeQualifiers {
     /// Non-standard qualifiers are internal implementation details like
     /// `IMPLICIT_INSTANCE_ATTRIBUTE` and `FROM_MODULE_GETATTR`.
     pub fn is_non_standard(self) -> bool {
-        const NON_STANDARD: TypeQualifiers =
-            TypeQualifiers::IMPLICIT_INSTANCE_ATTRIBUTE.union(TypeQualifiers::FROM_MODULE_GETATTR);
+        const NON_STANDARD: TypeQualifiers = TypeQualifiers::IMPLICIT_INSTANCE_ATTRIBUTE
+            .union(TypeQualifiers::FROM_MODULE_GETATTR)
+            .union(TypeQualifiers::NESTED_CLASS);
         self.intersects(NON_STANDARD)
     }
 }
@@ -11839,28 +12512,22 @@ impl TypeQualifiers {
 /// Example: `Annotated[ClassVar[tuple[int]], "metadata"]` would have type `tuple[int]` and the
 /// qualifier `ClassVar`.
 #[derive(Clone, Debug, Copy, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
-pub(crate) struct TypeAndQualifiers<'db> {
-    inner: Type<'db>,
+pub(crate) struct TypeAndQualifiers<'db, T = Type<'db>> {
+    inner: T,
     origin: TypeOrigin,
     qualifiers: TypeQualifiers,
     provenance: Provenance<'db>,
 }
 
-impl<'db> TypeAndQualifiers<'db> {
-    pub(crate) fn new(inner: Type<'db>, origin: TypeOrigin, qualifiers: TypeQualifiers) -> Self {
+/// A bare qualifier such as `Final` can declare a name without specifying its type.
+pub(crate) type DeclaredType<'db> = TypeAndQualifiers<'db, Option<Type<'db>>>;
+
+impl<'db, T: Copy> TypeAndQualifiers<'db, T> {
+    pub(crate) fn new(inner: T, origin: TypeOrigin, qualifiers: TypeQualifiers) -> Self {
         Self {
             inner,
             origin,
             qualifiers,
-            provenance: Provenance::Unknown,
-        }
-    }
-
-    fn declared(inner: Type<'db>) -> Self {
-        Self {
-            inner,
-            origin: TypeOrigin::Declared,
-            qualifiers: TypeQualifiers::empty(),
             provenance: Provenance::Unknown,
         }
     }
@@ -11874,8 +12541,7 @@ impl<'db> TypeAndQualifiers<'db> {
         self.provenance
     }
 
-    /// Forget about type qualifiers and only return the inner type.
-    pub(crate) fn inner_type(&self) -> Type<'db> {
+    pub(crate) fn inner_type(&self) -> T {
         self.inner
     }
 
@@ -11893,14 +12559,31 @@ impl<'db> TypeAndQualifiers<'db> {
     pub(crate) fn qualifiers(&self) -> TypeQualifiers {
         self.qualifiers
     }
+}
 
-    fn map_type(&self, f: impl FnOnce(Type<'db>) -> Type<'db>) -> TypeAndQualifiers<'db> {
-        TypeAndQualifiers {
-            inner: f(self.inner),
-            origin: self.origin,
-            qualifiers: self.qualifiers,
-            provenance: self.provenance,
-        }
+impl<'db> TypeAndQualifiers<'db> {
+    fn map_type(mut self, f: impl FnOnce(Type<'db>) -> Type<'db>) -> Self {
+        self.inner = f(self.inner);
+        self
+    }
+}
+
+impl<'db> DeclaredType<'db> {
+    fn from_type(ty: Type<'db>) -> Self {
+        Self::new(Some(ty), TypeOrigin::Declared, TypeQualifiers::empty())
+    }
+
+    fn inner_type_or_unknown(self) -> Type<'db> {
+        self.inner.unwrap_or_else(Type::unknown)
+    }
+
+    fn is_bare_final(self) -> bool {
+        self.inner.is_none() && self.qualifiers.contains(TypeQualifiers::FINAL)
+    }
+
+    fn map_type(mut self, f: impl FnOnce(Type<'db>) -> Type<'db>) -> Self {
+        self.inner = self.inner.map(f);
+        self
     }
 }
 
@@ -12399,17 +13082,47 @@ impl<'db> ModuleLiteralType<'db> {
             .filter_map(|relative_submodule| relative_submodule.components().next().map(Name::from))
     }
 
+    fn static_member(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        name: &str,
+    ) -> MemberLookupResult<'db> {
+        self.member_lookup(db).static_member(db, env, name)
+    }
+
+    fn member_lookup(self, db: &'db dyn Db) -> ModuleMemberLookup<'db> {
+        ModuleMemberLookup {
+            module: self.module(db),
+            importing_file: self.importing_file(db),
+        }
+    }
+}
+
+/// The context for looking up a member without interning a module literal.
+///
+/// `importing_file` is only needed when an explicit submodule import can
+/// shadow a package attribute.
+#[derive(Clone, Copy)]
+struct ModuleMemberLookup<'db> {
+    module: Module<'db>,
+    importing_file: Option<ProgramFile<'db>>,
+}
+
+impl<'db> ModuleMemberLookup<'db> {
     fn resolve_submodule(self, db: &'db dyn Db, name: &str) -> Option<Type<'db>> {
-        let importing_file = self.importing_file(db)?;
-        let relative_submodule_name = ModuleName::new(name)?;
-        let mut absolute_submodule_name = self.module(db).name(db).clone();
-        absolute_submodule_name.extend(&relative_submodule_name);
+        let importing_file = self.importing_file?;
+        let relative_submodule_name = ModuleName::from_components([name])?;
+        let absolute_submodule_name = self.module.name(db).join(&relative_submodule_name);
+        if !semantic_index(db, importing_file)
+            .imported_modules()
+            .contains(&absolute_submodule_name)
+        {
+            return None;
+        }
         let submodule = resolve_module(
             db,
-            ImportingFile::File(
-                importing_file.file(db),
-                importing_file.resolver_environment(db),
-            ),
+            importing_file.as_importing_file(db),
             &absolute_submodule_name,
         )?;
         Some(Type::module_literal(db, importing_file, submodule))
@@ -12435,7 +13148,7 @@ impl<'db> ModuleLiteralType<'db> {
         name: &str,
     ) -> MemberLookupResult<'db> {
         if let Some(file) = self
-            .module(db)
+            .module
             .file(db)
             .map(|file| ProgramFile::new(db, file, env.program(db)))
             && let Place::Defined(place) =
@@ -12485,7 +13198,7 @@ impl<'db> ModuleLiteralType<'db> {
         env: &ProgramEnvironment<'db>,
         name: &str,
     ) -> MemberLookupResult<'db> {
-        let module = self.module(db);
+        let module = self.module;
         // `__dict__` is a very special member that is never overridden by module globals;
         // we should always look it up directly as an attribute on `types.ModuleType`,
         // never in the global scope of the module.
@@ -12505,9 +13218,7 @@ impl<'db> ModuleLiteralType<'db> {
         // the parent module's `__init__.py` file being evaluated. That said, we have
         // chosen to always have the submodule take priority. (This matches pyright's
         // current behavior, but is the opposite of mypy's current behavior.)
-        if self.available_submodule_attributes(db).contains(name)
-            && let Some(submodule) = self.resolve_submodule(db, name)
-        {
+        if let Some(submodule) = self.resolve_submodule(db, name) {
             return Place::bound(submodule).into();
         }
 
@@ -12527,7 +13238,7 @@ impl<'db> ModuleLiteralType<'db> {
         // import-path identity here while it's still observable.
         if let Place::Defined(defined) = place_and_qualifiers.place
             && let Type::SpecialForm(special) = defined.ty
-            && let Some(import_module) = self.module(db).known(db)
+            && let Some(import_module) = module.known(db)
         {
             let rewrapped = special.rewrap_for_import_module(name, import_module);
             if rewrapped != special {
@@ -12701,15 +13412,10 @@ impl<'db> TypeIsType<'db> {
 impl<'db> VarianceInferable<'db> for TypeIsType<'db> {
     // See the [typing spec] on why `TypeIs` is invariant in its type.
     // [typing spec]: https://typing.python.org/en/latest/spec/narrowing.html#typeis
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
-        self.type_argument(db)
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        self.type_argument(context.db)
             .with_polarity(TypeVarVariance::Invariant)
-            .variance_of(db, env, typevar)
+            .build_variance_term(context)
     }
 }
 
@@ -12773,13 +13479,8 @@ impl<'db> TypeGuardType<'db> {
 impl<'db> VarianceInferable<'db> for TypeGuardType<'db> {
     // `TypeGuard` is covariant in its type parameter. See the `TypeGuard`
     // section of mdtest/generics/pep695/variance.md for details.
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
-        self.return_type(db).variance_of(db, env, typevar)
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        self.return_type(context.db).build_variance_term(context)
     }
 }
 

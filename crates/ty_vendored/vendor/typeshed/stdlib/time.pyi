@@ -23,16 +23,15 @@ if it is -1, mktime() should guess based on the date and time.
 """
 
 import sys
-from _typeshed import structseq
+from _typeshed import FloatInt, structseq
 from typing import Any, Final, Literal, Protocol, SupportsFloat, SupportsIndex, TypeAlias, final, type_check_only
 
 _TimeTuple: TypeAlias = tuple[int, int, int, int, int, int, int, int, int]
 
 if sys.version_info >= (3, 15):
-    # anticipate on https://github.com/python/cpython/pull/139224
     _SupportsFloatOrIndex: TypeAlias = SupportsFloat | SupportsIndex
 else:
-    # before, time functions only accept (subclass of) float, *not* SupportsFloat
+    # time functions only accept float, *not* SupportsFloat
     _SupportsFloatOrIndex: TypeAlias = float | SupportsIndex
 
 altzone: int
@@ -128,7 +127,7 @@ class struct_time(structseq[Any | int], _TimeTuple):
         """offset from UTC in seconds"""
 
 def asctime(time_tuple: _TimeTuple | struct_time = ..., /) -> str:
-    """asctime([tuple]) -> string
+    """asctime([time_tuple]) -> string
 
     Convert a time tuple to a string, e.g. 'Sat Jun 06 16:26:11 1998'.
     When the time tuple is not present, current time as returned by localtime()
@@ -136,11 +135,11 @@ def asctime(time_tuple: _TimeTuple | struct_time = ..., /) -> str:
     """
 
 def ctime(seconds: _SupportsFloatOrIndex | None = None, /) -> str:
-    """ctime(seconds) -> string
+    """ctime([seconds]) -> string
 
     Convert a time in seconds since the Epoch to a string in local time.
-    This is equivalent to asctime(localtime(seconds)). When the time tuple is
-    not present, current time as returned by localtime() is used.
+    This is equivalent to asctime(localtime(seconds)). When 'seconds' is not
+    passed in, convert the current time instead.
     """
 
 def gmtime(seconds: _SupportsFloatOrIndex | None = None, /) -> struct_time:
@@ -163,7 +162,7 @@ def localtime(seconds: _SupportsFloatOrIndex | None = None, /) -> struct_time:
     """
 
 def mktime(time_tuple: _TimeTuple | struct_time, /) -> float:
-    """mktime(tuple) -> floating-point number
+    """mktime(time_tuple) -> floating-point number
 
     Convert a time tuple in local time to seconds since the Epoch.
     Note that mktime(gmtime(0)) will not generally return zero for most
@@ -179,7 +178,7 @@ def sleep(seconds: _SupportsFloatOrIndex, /) -> None:
     """
 
 def strftime(format: str, time_tuple: _TimeTuple | struct_time = ..., /) -> str:
-    """strftime(format[, tuple]) -> string
+    """strftime(format[, time_tuple]) -> string
 
     Convert a time tuple to a string according to a format specification.
     See the library reference manual for formatting codes. When the time tuple
@@ -207,7 +206,7 @@ def strftime(format: str, time_tuple: _TimeTuple | struct_time = ..., /) -> str:
     """
 
 def strptime(data_string: str, format: str = "%a %b %d %H:%M:%S %Y", /) -> struct_time:
-    """strptime(string, format) -> struct_time
+    """strptime(string[, format]) -> struct_time
 
     Parse a string to a time tuple according to a format specification.
     See the library reference manual for formatting codes (same as
@@ -261,7 +260,7 @@ class _ClockInfo(Protocol):
     adjustable: bool
     implementation: str
     monotonic: bool
-    resolution: float
+    resolution: FloatInt
 
 def get_clock_info(name: Literal["monotonic", "perf_counter", "process_time", "time", "thread_time"], /) -> _ClockInfo:
     """get_clock_info(name: str) -> dict
@@ -297,7 +296,7 @@ if sys.platform != "win32":
     def clock_gettime(clk_id: int, /) -> float:  # Unix only
         """Return the time of the specified clock clk_id as a float."""
 
-    def clock_settime(clk_id: int, time: float, /) -> None:  # Unix only
+    def clock_settime(clk_id: int, time: FloatInt, /) -> None:  # Unix only
         """clock_settime(clk_id, time)
 
         Set the time of the specified clock clk_id.

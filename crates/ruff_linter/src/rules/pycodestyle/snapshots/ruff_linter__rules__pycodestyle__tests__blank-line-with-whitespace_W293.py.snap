@@ -2,72 +2,37 @@
 source: crates/ruff_linter/src/rules/pycodestyle/mod.rs
 ---
 W293 [*] Blank line contains whitespace
- --> W293.py:4:1
+ --> W293.py:5:1
   |
-2 | class Chassis(RobotModuleTemplate):
-3 |     """底盘信息推送控制
-4 |     
+3 | """""" \
+4 |     \
+5 |     
   | ^^^^
-5 |     """\
-  |
 help: Remove whitespace from blank line
   |
-3 |     """底盘信息推送控制
-  -     
-4 +
-5 |     """\
-  |
-note: This is an unsafe fix and may change runtime behavior
-
-W293 [*] Blank line contains whitespace
-  --> W293.py:10:1
-   |
- 8 | """""" \
- 9 |     \
-10 |     
-   | ^^^^
-help: Remove whitespace from blank line
-  |
-7 |
+2 |
   - """""" \
   -     \
   -     
-8 + """""" 
-9 |
+3 + """""" 
+4 |
   |
 
 W293 [*] Blank line contains whitespace
-  --> W293.py:16:1
+  --> W293.py:11:1
    |
-14 |  " \
-15 |     \
-16 |     
+ 9 |  " \
+10 |     \
+11 |     
    | ^^^^
-17 | '''blank line with whitespace
+12 | pass
    |
 help: Remove whitespace from blank line
    |
-13 | "abc\
+8  | "abc\
    -  " \
    -     \
    -     
-14 +  " 
-15 | '''blank line with whitespace
+9  +  " 
+10 | pass
    |
-
-W293 [*] Blank line contains whitespace
-  --> W293.py:18:1
-   |
-17 | '''blank line with whitespace
-18 |  
-   | ^
-19 | inside a multiline string'''
-   |
-help: Remove whitespace from blank line
-   |
-17 | '''blank line with whitespace
-   -  
-18 +
-19 | inside a multiline string'''
-   |
-note: This is an unsafe fix and may change runtime behavior

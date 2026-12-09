@@ -129,6 +129,13 @@ impl<'src> Parser<'src> {
     ) -> Self {
         let tokens = TokenSource::from_source(source, options.mode, start_offset);
 
+        // Standalone expressions (such as quoted annotations) never contain statements
+        // and often don't need scratch storage for expression lists either.
+        let (expr_capacity, stmt_capacity) = match options.mode {
+            Mode::Module | Mode::Ipython => (16, 32),
+            Mode::Expression | Mode::ParenthesizedExpression => (0, 0),
+        };
+
         Parser {
             options,
             source,
@@ -143,10 +150,10 @@ impl<'src> Parser<'src> {
             #[cfg(feature = "stacker")]
             recursion_depth: 0,
             current_token_id: TokenId::default(),
-            expr_scratch: ScratchBuffer::with_capacity(16),
+            expr_scratch: ScratchBuffer::with_capacity(expr_capacity),
             keyword_scratch: ScratchBuffer::new(),
             parameter_scratch: ScratchBuffer::new(),
-            stmt_scratch: ScratchBuffer::with_capacity(32),
+            stmt_scratch: ScratchBuffer::with_capacity(stmt_capacity),
             alias_scratch: ScratchBuffer::new(),
             elif_else_scratch: ScratchBuffer::new(),
         }
@@ -229,19 +236,21 @@ impl<'src> Parser<'src> {
             "Parser should be at the end of the file."
         );
         // TODO consider re-integrating lexical error handling into the parser?
-        let parse_errors = self.errors;
+        let mut parse_errors = self.errors;
+        // Recovery can report errors at earlier positions than errors already collected.
+        parse_errors.sort_by_key(|error| error.location.start());
         let (tokens, lex_errors) = self.tokens.finish();
 
         // Fast path for when there are no lex errors.
         // There's no fast path for when there are no parse errors because a lex error
         // always results in a parse error.
         if lex_errors.is_empty() {
-            return Parsed {
+            return Parsed::new(
                 syntax,
-                tokens: Tokens::new(tokens),
-                errors: parse_errors,
-                unsupported_syntax_errors: self.unsupported_syntax_errors,
-            };
+                Tokens::new(tokens),
+                parse_errors,
+                self.unsupported_syntax_errors,
+            );
         }
 
         let mut merged = Vec::with_capacity(parse_errors.len().saturating_add(lex_errors.len()));
@@ -268,12 +277,12 @@ impl<'src> Parser<'src> {
         merged.extend(parse_errors);
         merged.extend(lex_errors.map(ParseError::from));
 
-        Parsed {
+        Parsed::new(
             syntax,
-            tokens: Tokens::new(tokens),
-            errors: merged,
-            unsupported_syntax_errors: self.unsupported_syntax_errors,
-        }
+            Tokens::new(tokens),
+            merged,
+            self.unsupported_syntax_errors,
+        )
     }
 
     /// Returns the start position for a node that starts at the current token.

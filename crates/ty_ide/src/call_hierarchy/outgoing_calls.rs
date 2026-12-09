@@ -1,11 +1,10 @@
 use std::collections::hash_map::Entry;
 
 use crate::call_hierarchy::CalleeLeaf;
-use crate::goto::find_goto_target;
+use crate::goto::find_hierarchy_target;
 use crate::{CallHierarchyItem, Db};
 use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
-use ruff_python_ast::token::Tokens;
 use ruff_python_ast::visitor::source_order::{
     walk_arguments, walk_decorator, walk_expr, walk_parameters, walk_type_params,
 };
@@ -33,7 +32,7 @@ use ty_python_semantic::{ImportAliasResolution, SemanticModel};
 pub fn outgoing_calls(db: &dyn Db, file: ProgramFile<'_>, offset: TextSize) -> Vec<OutgoingCall> {
     let module = parsed_module(db, file.python_file(db)).load(db);
     let model = SemanticModel::new(db, file);
-    let Some(goto_target) = find_goto_target(&model, &module, offset) else {
+    let Some(goto_target) = find_hierarchy_target(&model, &module, offset) else {
         return Vec::new();
     };
     let Some(definitions) = goto_target
@@ -52,13 +51,14 @@ pub fn outgoing_calls(db: &dyn Db, file: ProgramFile<'_>, offset: TextSize) -> V
         let Some(def) = resolved.definition() else {
             continue;
         };
-        let parsed = parsed_module(db, def.python_file(db)).load(db);
+        // Call-site ranges are relative to the prepared item's file.
+        if def.program_file(db) != file {
+            continue;
+        }
 
-        let model = SemanticModel::new(db, def.program_file(db));
         let mut finder = OutgoingCallsFinder {
             db,
             model: &model,
-            tokens: parsed.tokens(),
             by_callee: &mut groups,
             ancestors: Vec::new(),
         };
@@ -68,7 +68,7 @@ pub fn outgoing_calls(db: &dyn Db, file: ProgramFile<'_>, offset: TextSize) -> V
         // the visitor stops at nested callables — see `OutgoingCallsFinder`.
         match def.kind(db) {
             DefinitionKind::Function(fn_ref) => {
-                let func = fn_ref.node(&parsed);
+                let func = fn_ref.node(&module);
                 finder.walk_callable_signature(
                     &func.decorator_list,
                     func.type_params.as_deref(),
@@ -78,7 +78,7 @@ pub fn outgoing_calls(db: &dyn Db, file: ProgramFile<'_>, offset: TextSize) -> V
                 walk_body(&mut finder, &func.body);
             }
             DefinitionKind::Class(class_ref) => {
-                let class = class_ref.node(&parsed);
+                let class = class_ref.node(&module);
                 finder.walk_class_signature(
                     &class.decorator_list,
                     class.type_params.as_deref(),
@@ -119,7 +119,6 @@ pub struct OutgoingCall {
 struct OutgoingCallsFinder<'a, 'db> {
     db: &'db dyn Db,
     model: &'a SemanticModel<'db>,
-    tokens: &'a Tokens,
     /// Calls grouped by the callee. The value is the callee item alongside with all calls to it.
     by_callee: &'a mut FxHashMap<CalleeKey, (CallHierarchyItem, Vec<TextRange>)>,
     ancestors: Vec<AnyNodeRef<'a>>,
@@ -127,9 +126,7 @@ struct OutgoingCallsFinder<'a, 'db> {
 
 impl<'a> OutgoingCallsFinder<'a, '_> {
     fn record_callee(&mut self, leaf: CalleeLeaf<'a>) {
-        let Some((goto_target, call_site_range)) =
-            leaf.resolve(self.model, self.tokens, &self.ancestors)
-        else {
+        let Some((goto_target, call_site_range)) = leaf.resolve(&self.ancestors) else {
             return;
         };
 
@@ -757,6 +754,44 @@ mod tests {
            |
         LL | class super:
            |       ^^^^^
+        ");
+    }
+
+    #[test]
+    fn inherited_property_setter() {
+        let test = CursorTest::builder()
+            .source(
+                "base.py",
+                "
+class Record:
+    @property
+    def name(self):
+        return str(self)
+",
+            )
+            .source(
+                "main.py",
+                "
+from base import Record
+
+class Local(Record):
+    @Record.name.setter
+    def na<CURSOR>me(self, value):
+        self._name = value
+",
+            )
+            .build();
+        assert_snapshot!(test.outgoing_calls(), @"
+        info[outgoing-calls]: Outgoing calls from `name`
+          --> main.py:LL:18
+           |
+        LL |     @Record.name.setter
+           |                  ^^^^^^ Call site
+        info: Method: `setter` (`builtins`)
+          --> stdlib/builtins.pyi:LL:9
+           |
+        LL |     def setter(self, fset: Callable[[Any, Any], None], /) -> property:
+           |         ^^^^^^
         ");
     }
 

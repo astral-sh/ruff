@@ -94,6 +94,120 @@ class C:
 reveal_type(C().value)  # revealed: list[int] | list[Divergent]
 ```
 
+## Wrapping list elements in tuples
+
+The element type can contain arbitrarily nested tuples. The attribute is still a list both inside
+`update` and at the call site.
+
+```py
+class Items:
+    def update(self, values) -> None:
+        self.items = [*values]
+        self.items = [(x,) for x in self.items]
+        reveal_type(self.items.reverse())  # revealed: None
+
+def _(items: Items):
+    items.update(items.items)
+    items.items.missing  # error: [missing-attribute]
+```
+
+## Reading an attribute with a growing type argument
+
+Reading `value` before checking `advance` starts inference at the member lookup. Each update nests
+the type argument one level deeper, but every possible value is still a `Box`.
+
+```toml
+[environment]
+python-version = "3.14"
+```
+
+```py
+class Box[T]:
+    next: Box[tuple[T]]
+
+def read(c: C):
+    c.value.missing  # error: [missing-attribute]
+
+class C:
+    def __init__(self):
+        self.value = Box[int]()
+
+    def advance(self, other: C):
+        self.value = other.value.next
+```
+
+## A type argument that gets deeper only once
+
+Following `next` always gives a `Box[Deep]`. Even when we start inference by reading `x`, we retain
+the initial `Box[Shallow]` as a possible value.
+
+```toml
+[environment]
+python-version = "3.14"
+```
+
+```py
+Shallow = list[list[list[list[int] | None] | None] | None] | None
+Deep = list[Shallow] | None
+
+class Box[T]:
+    next: Box[Deep]
+
+def read(c: C):
+    only_deep: Box[Deep] = c.x  # error: [invalid-assignment]
+
+class C:
+    def __init__(self, start: Box[Shallow]):
+        self.x = start
+
+    def update(self, other: C):
+        self.x = other.y
+        self.y = other.x.next
+```
+
+## A fixed type beside a growing tuple element
+
+Each iteration wraps `values` in another list. When we store the result alongside `data`, widening
+preserves the integers inside the nested optional lists.
+
+```py
+Data = list[list[list[list[int] | None] | None] | None] | None
+
+class Row:
+    def __init__(self, n: int, data: Data):
+        values = (0,)
+        for _ in range(n):
+            values = (list(values),)
+        self.pair = values, data
+
+def read(row: Row):
+    reveal_type(row.pair[1])  # revealed: list[list[list[list[int] | None] | None] | None] | None
+```
+
+## Unwrapping a finite nest of tuples
+
+Each update removes one layer until indexing a string yields another string. The inferred type
+preserves enough information to report a missing attribute even after many updates.
+
+```toml
+[environment]
+python-version = "3.14"
+```
+
+```py
+type FiveLayers[T] = tuple[tuple[tuple[tuple[tuple[T]]]]]
+
+class C:
+    def __init__(self, value: FiveLayers[FiveLayers[FiveLayers[str]]]):
+        self.value = value
+
+    def advance(self):
+        self.value = self.value[0]
+
+def read(c: C):
+    c.value.missing  # error: [missing-attribute]
+```
+
 ## Concatenating recursively growing tuples
 
 Repeatedly appending or prepending elements to an inferred attribute can produce tuples of arbitrary
@@ -155,7 +269,7 @@ class Base:
         if not hasattr(self, "x"):
             self.x = self.__str__
         if not hasattr(self, "z"):
-            self.z = self.y  # error: [unresolved-attribute]
+            self.z = self.y  # error: [missing-attribute]
 
 reveal_type(Base().x())  # revealed: str
 
@@ -163,7 +277,7 @@ class Annotated:
     def __init__(self: "Annotated"):
         if not hasattr(self, "value"):
             self.value = self.__str__
-            self.missing  # error: [unresolved-attribute]
+            self.missing  # error: [missing-attribute]
 ```
 
 `child.py`:
@@ -209,7 +323,7 @@ class Base:
         if not hasattr(self, "x"):
             self.x = self.__str__
         if not hasattr(self, "z"):
-            self.z = self.y  # error: [unresolved-attribute]
+            self.z = self.y  # error: [missing-attribute]
 
 reveal_type(Base().x())  # revealed: str
 
@@ -217,7 +331,7 @@ class Annotated:
     def __init__(self: "Annotated"):
         if not hasattr(self, "value"):
             self.value = self.__str__
-            self.missing  # error: [unresolved-attribute]
+            self.missing  # error: [missing-attribute]
 ```
 
 ## Named protocol guards when the base is checked first
@@ -240,7 +354,7 @@ class Base:
     def __init__(self):
         if not isinstance(self, HasX):
             self.x = self.__str__
-            self.missing  # error: [unresolved-attribute]
+            self.missing  # error: [missing-attribute]
 
 def accepts_x(value: HasX) -> None: ...
 
@@ -284,7 +398,7 @@ class Base:
     def __init__(self):
         if not isinstance(self, HasX):
             self.x = self.__str__
-            self.missing  # error: [unresolved-attribute]
+            self.missing  # error: [missing-attribute]
 
 def accepts_x(value: HasX) -> None: ...
 
@@ -318,15 +432,15 @@ class Base:
         if self is not None:
             if not hasattr(self, "nonnull"):
                 self.nonnull = self.__str__
-                self.nonnull_missing  # error: [unresolved-attribute]
+                self.nonnull_missing  # error: [missing-attribute]
         if not hasattr(self, "other"):
             if not hasattr(self, "unrelated"):
                 self.unrelated = self.__str__
-                self.unrelated_missing  # error: [unresolved-attribute]
+                self.unrelated_missing  # error: [missing-attribute]
         if isinstance(self, Marker):
             if not hasattr(self, "narrowed"):
                 self.narrowed = self.__str__
-                self.narrowed_missing  # error: [unresolved-attribute]
+                self.narrowed_missing  # error: [missing-attribute]
 ```
 
 `child.py`:
@@ -383,15 +497,15 @@ class Base:
         if self is not None:
             if not hasattr(self, "nonnull"):
                 self.nonnull = self.__str__
-                self.nonnull_missing  # error: [unresolved-attribute]
+                self.nonnull_missing  # error: [missing-attribute]
         if not hasattr(self, "other"):
             if not hasattr(self, "unrelated"):
                 self.unrelated = self.__str__
-                self.unrelated_missing  # error: [unresolved-attribute]
+                self.unrelated_missing  # error: [missing-attribute]
         if isinstance(self, Marker):
             if not hasattr(self, "narrowed"):
                 self.narrowed = self.__str__
-                self.narrowed_missing  # error: [unresolved-attribute]
+                self.narrowed_missing  # error: [missing-attribute]
 ```
 
 ## Class attributes independently establish presence
@@ -503,7 +617,7 @@ class Base:
         if not hasattr(self, "x"):
             prepare()
             self.x = self.__str__
-            self.missing  # error: [unresolved-attribute]
+            self.missing  # error: [missing-attribute]
 ```
 
 `child.py`:
@@ -539,7 +653,7 @@ class Base:
         if not hasattr(self, "x"):
             prepare()
             self.x = self.__str__
-            self.missing  # error: [unresolved-attribute]
+            self.missing  # error: [missing-attribute]
 ```
 
 ## Non-returning initializers do not define instance attributes
@@ -557,7 +671,7 @@ class C:
         if not hasattr(self, "x"):
             self.x = fail()  # error: [invalid-assignment]
 
-C().x  # error: [unresolved-attribute]
+C().x  # error: [missing-attribute]
 ```
 
 ## Assignments in the opposite guard branch do not initialize an attribute
@@ -576,7 +690,7 @@ class C:
         else:
             self.y = self.missing
 
-C().y  # error: [unresolved-attribute]
+C().y  # error: [missing-attribute]
 ```
 
 ## Contradictory attribute guards do not initialize an attribute
@@ -590,7 +704,7 @@ class C:
             if not hasattr(self, "x"):
                 self.x = self.missing
 
-C().x  # error: [unresolved-attribute]
+C().x  # error: [missing-attribute]
 ```
 
 ## Lazy cached property behind `hasattr`
@@ -633,8 +747,8 @@ class ChildContext(Context):
     def get(cls):
         # TODO: This should include `None | Unknown`, not be `Never`.
         reveal_type(cls.current)  # revealed: Never
-        if not isinstance(cls.current, ChildContext):  # no diagnostic
-            cls.current = ChildContext()  # no diagnostic
+        if not isinstance(cls.current, ChildContext):  # ok
+            cls.current = ChildContext()  # ok
 ```
 
 ## Incompatible initialization in a classmethod
@@ -695,6 +809,6 @@ class Right: ...
 class Package(Left, Right, metaclass=Meta):
     @ClassProperty
     def name(cls):
-        if cls._name is None:  # no diagnostic
+        if cls._name is None:  # ok
             cls._name = module_name(cls.__module__)
 ```

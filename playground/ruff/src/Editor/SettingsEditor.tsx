@@ -116,7 +116,7 @@ export default function SettingsEditor({
       wrapperProps={visible ? {} : { style: { display: "none" } }}
       language="json"
       path="ruff.json"
-      value={source}
+      defaultValue={source}
       theme={theme === "light" ? "Ayu-Light" : "Ayu-Dark"}
       onChange={handleChange}
     />

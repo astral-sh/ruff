@@ -227,100 +227,6 @@ def chain_uts[U, T, S]() -> None:
     reveal_type(constraints.solutions_for(U, inferable=tuple[S, T, U]))
 ```
 
-## Non-inferable constraint source order and typevar orientation
-
-A non-inferable constraint can appear before or after inferable constraints, and a bare relationship
-can be encoded with either variable as its subject. Unrelated non-inferable variables are omitted,
-but a directly related non-inferable variable must be retained regardless of its orientation.
-
-```py
-from ty_extensions._internal import ConstraintSet
-
-def noninferable_constraint_first[I, J, N]() -> None:
-    constraints = ConstraintSet.range(int, N, int) & ConstraintSet.range(str, I, str) & ConstraintSet.range(bytes, J, bytes)
-    # revealed: tuple[Solution[I=str, J=bytes]]
-    reveal_type(constraints.solutions(inferable=tuple[I, J]))
-
-def noninferable_constraint_last[I, J, N]() -> None:
-    constraints = ConstraintSet.range(str, I, str) & ConstraintSet.range(bytes, J, bytes) & ConstraintSet.range(int, N, int)
-    # revealed: tuple[Solution[I=str, J=bytes]]
-    reveal_type(constraints.solutions(inferable=tuple[I, J]))
-
-def inferable_subject[I, N]() -> None:
-    constraints = ConstraintSet.range(N, I, N)
-    # TODO: sometimes: revealed tuple[Solution[I=N@inferable_subject, N=I@inferable_subject]]
-    # revealed: tuple[Solution[N=I@inferable_subject, I=N@inferable_subject]]
-    reveal_type(constraints.solutions(inferable=tuple[I]))
-
-def noninferable_subject[N, I]() -> None:
-    constraints = ConstraintSet.range(I, N, I)
-    # TODO: sometimes: revealed tuple[Solution[N=I@noninferable_subject, I=N@noninferable_subject]]
-    # revealed: tuple[Solution[I=N@noninferable_subject, N=I@noninferable_subject]]
-    reveal_type(constraints.solutions(inferable=tuple[I]))
-```
-
-## Non-inferable bound checks are ordering-independent
-
-Changing the internal constraint order must not allow a non-inferable type variable to violate its
-declared bound.
-
-```py
-from ty_extensions._internal import ConstraintSet
-
-def noninferable_declared_bound[T, U: str]() -> None:
-    constraints = ConstraintSet.equality(U, int) & ConstraintSet.equality(T, bytes)
-    # revealed: None
-    reveal_type(constraints.solutions(inferable=tuple[T]))
-
-    reversed_constraints = ConstraintSet.equality(T, bytes) & ConstraintSet.equality(U, int)
-    # revealed: None
-    reveal_type(reversed_constraints.solutions(inferable=tuple[T]))
-```
-
-## Abstraction and non-inferable typevars
-
-Irrelevant non-inferable typevars must not appear in reported solution bindings, and irrelevant
-positive decisions must not leak onto independent alternatives. Universal abstraction of an
-alternative must likewise leave only the unrelated branch.
-
-```py
-from ty_extensions import static_assert
-from ty_extensions._internal import ConstraintSet
-
-def noninferable_nested[T, U, V]() -> None:
-    constraints = (
-        ConstraintSet.upper_bound(T, list[U]) & ConstraintSet.upper_bound(U, int) & ConstraintSet.lower_bound(list[int], T)
-    ) | ConstraintSet.lower_bound(bytes, V)
-
-    # `U` is deliberately non-inferable here.
-    # TODO: sometimes: revealed tuple[Solution[T=list[int]], Solution[T=Never, V=bytes], Solution[V=bytes]]
-    # TODO: sometimes: revealed tuple[Solution[T=list[int]], Solution[T=list[int], V=bytes], Solution[V=bytes]]
-    # revealed: tuple[Solution[T=list[int]], Solution[V=bytes]]
-    reveal_type(constraints.solutions(inferable=tuple[T, V]))
-    # TODO: sometimes: revealed tuple[Solution[T=list[int]], Solution[T=Never], Solution[]]
-    # TODO: sometimes: revealed tuple[Solution[T=list[int]], Solution[T=list[int]], Solution[]]
-    # revealed: tuple[Solution[T=list[int]], Solution[]]
-    reveal_type(constraints.solutions_for(T, inferable=tuple[T, V]))
-    # TODO: sometimes: revealed tuple[Solution[], Solution[V=bytes], Solution[V=bytes]]
-    # revealed: tuple[Solution[], Solution[V=bytes]]
-    reveal_type(constraints.solutions_for(V, inferable=tuple[T, V]))
-
-    quantified = constraints.for_all(tuple[T, U])
-    expected = ConstraintSet.lower_bound(bytes, V)
-    static_assert(quantified == expected)
-    # revealed: tuple[Solution[V=bytes]]
-    reveal_type(quantified.solutions_for(V, inferable=tuple[V]))
-
-def noninferable_negated[T, U]() -> None:
-    constraints = ~(ConstraintSet.upper_bound(T, int) | ConstraintSet.upper_bound(T, str)) | ConstraintSet.lower_bound(bytes, U)
-
-    quantified = constraints.for_all(tuple[T])
-    expected = ConstraintSet.lower_bound(bytes, U)
-    static_assert(quantified == expected)
-    # revealed: tuple[Solution[U=bytes]]
-    reveal_type(quantified.solutions_for(U, inferable=tuple[U]))
-```
-
 ## Call-site upper bounds preserve intersection order
 
 Upper bounds inferred from contravariant callable parameters are intersected in call-site source
@@ -607,4 +513,45 @@ def bounded[A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R, X]() -> None:
     # Finding one witness for the choices alone does not require exploring every combination.
     # revealed: Literal[False]
     reveal_type(choices.is_never_satisfied(inferable=tuple[A, B, C, D, E, F, G, H, I, J, K, L, M, N, O, P, Q, R]))
+```
+
+## Inferring a callback return union from many literals
+
+Each letter must belong to `A` or `B`. Depending on the constraint order, inference can run out of
+budget exploring those choices before the lists fix `A` and `B`.
+
+```py
+from typing import Callable, Literal
+
+type Letters = Literal["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p"]
+
+def identity[T](x: T) -> T:
+    return x
+
+def infer[A, B](callback: Callable[[Letters], A | B], a: list[A], b: list[B]) -> tuple[A, B]:
+    raise NotImplementedError
+
+def check(ints: list[int], strs: list[str]):
+    # TODO: sometimes: revealed tuple[Unknown, Unknown]
+    # revealed: tuple[int, str]
+    reveal_type(infer(identity, ints, strs))
+```
+
+## Union order in an inferred constructor result
+
+The arguments fix `A` to `int` and `B` to `str | None`. The constraint order can affect the order in
+which we display the elements of `A | B`.
+
+```py
+class Box[T]:
+    value: T
+
+    def __init__[A, B](self: "Box[A | B]", left: "Box[A]", right: "Box[B]") -> None: ...
+
+def combine(left: Box[int], right: Box[str | None]):
+    # TODO: sometimes: revealed Box[int | str | None]
+    # TODO: sometimes: revealed Box[int | None | str]
+    # TODO: sometimes: revealed Box[str | None | int]
+    # revealed: Box[None | str | int]
+    reveal_type(Box(left, right))
 ```

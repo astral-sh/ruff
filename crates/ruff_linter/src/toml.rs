@@ -5,15 +5,18 @@ use toml::de::DeTable;
 
 use ruff_db::diagnostic::Diagnostic;
 use ruff_python_ast::TomlSourceType;
+use ruff_python_ast::script::ScriptTag;
 
 use crate::Locator;
 use crate::checkers::ast::LintContext;
 use crate::fix::{FixResult, fix_file};
 use crate::linter::{FixTable, MAX_ITERATIONS, report_failed_to_converge_error};
 use crate::registry::Rule;
-use crate::rules::ruff::rules::{invalid_pyproject_toml, rule_codes_in_selectors};
+use crate::rules::ruff::rules::invalid_pyproject_toml;
 use crate::settings::LinterSettings;
 use crate::settings::types::UnsafeFixes;
+
+mod rule_selectors;
 
 pub struct TomlFixerResult<'a> {
     pub diagnostics: Vec<Diagnostic>,
@@ -31,10 +34,15 @@ pub fn lint_toml(
 
     let document = DeTable::parse(contents);
 
-    if context.is_rule_enabled(Rule::RuleCodesInSelectors)
+    if context.any_rule_enabled(&[Rule::RuleCodesInSelectors, Rule::RenamedRule])
         && let Ok(document) = &document
     {
-        rule_codes_in_selectors(&context, document.get_ref(), source_type);
+        rule_selectors::check_rule_selectors(
+            &context,
+            document.get_ref(),
+            source_type,
+            rule_selectors::SelectorSource::Toml(contents),
+        );
     }
 
     if source_type.is_pyproject() && context.is_rule_enabled(Rule::InvalidPyprojectToml) {
@@ -42,6 +50,19 @@ pub fn lint_toml(
     }
 
     context.into_diagnostics()
+}
+
+pub(crate) fn lint_script_metadata(context: &LintContext, contents: &str) {
+    if let Some(tag) = ScriptTag::parse(contents)
+        && let Ok(document) = DeTable::parse(tag.metadata())
+    {
+        rule_selectors::check_rule_selectors(
+            context,
+            document.get_ref(),
+            TomlSourceType::Pyproject,
+            rule_selectors::SelectorSource::Script(&tag),
+        );
+    }
 }
 
 /// Generate [`Diagnostic`]s for a TOML configuration file, iteratively fixing until stable.
