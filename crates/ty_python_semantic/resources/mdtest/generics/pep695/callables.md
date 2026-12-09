@@ -10,7 +10,7 @@ python-version = "3.12"
 Many items that are callable can also be generic. Generic functions are the most obvious example:
 
 ```py
-from typing import Callable
+from typing import Callable, Never
 from ty_extensions._internal import generic_context
 
 def identity[T](t: T) -> T:
@@ -28,6 +28,12 @@ def identity2[**P, T](c: Callable[P, T]) -> Callable[P, T]:
 reveal_type(generic_context(identity2))
 # revealed: [T](t: T) -> T
 reveal_type(identity2(identity))
+
+def empty[U: Never]() -> list[U]:
+    return []
+
+reveal_type([identity, empty])  # revealed: list[([T](t: T) -> T) | ([U]() -> list[U])]
+reveal_type(identity2(empty)())  # revealed: list[Never]
 
 class CallableInstance:
     def __call__(self, value: int, /) -> str:

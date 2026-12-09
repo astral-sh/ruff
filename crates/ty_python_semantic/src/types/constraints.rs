@@ -4753,8 +4753,10 @@ impl<'db> CandidateSolutions<'db> {
 
     /// Solves a constraint set when it represents a _simple conjunction_: it can be expressed as a
     /// single conjunction of constraints, and the lower/upper bounds of those constraints do not
-    /// mention any other typevars. That lets us use a fast path that doesn't require constructing
-    /// a [`PathAssignments`] or its sequent map.
+    /// mention any other typevars (with one exception: if we're inferring simple typevars from
+    /// lower bounds alone, those bounds can mention typevars that we aren't inferring). That
+    /// lets us use a fast path that doesn't require constructing a [`PathAssignments`] or its
+    /// sequent map.
     ///
     /// We do still have to consider the declared upper bound/constraints of the typevars in the
     /// constraint set. To be eligible for this fast path, the solution cannot mention any
@@ -4775,11 +4777,16 @@ impl<'db> CandidateSolutions<'db> {
     ) -> ControlFlow<ProjectionError, Option<Self>> {
         let mentions_typevar =
             |bound| any_over_type_expanding_aliases(db, env, bound, Type::is_type_var);
-        let bound_is_eligible = |constraint: AtomicConstraint<'db>, bound| {
-            constraint.provides_candidate_bound(db, env, Some(bound), unspecialized_type_var_policy)
-                && !mentions_typevar(bound)
-        };
-
+        // Simple typevars have no declared bounds or constraints. This also excludes
+        // ParamSpecs, which can bring a generic callable's own typevars into scope.
+        // Only check whether all inferable typevars are simple if we encounter a bound
+        // that mentions a typevar.
+        let all_simple = LazyCell::new(|| {
+            inferable != TypeVarSet::All
+                && inferable.iter(db).all(|var| var.typevar(db).is_simple(db))
+        });
+        let mut has_upper_bound = false;
+        let mut has_external_typevar = false;
         let mut constraints = SmallVec::<[_; 1]>::new();
         let mut current = node;
         loop {
@@ -4812,8 +4819,35 @@ impl<'db> CandidateSolutions<'db> {
                         return ControlFlow::Continue(None);
                     };
 
-                    if !typevar.is_inferable(db, inferable) || !bound_is_eligible(constraint, bound)
+                    if !typevar.is_inferable(db, inferable)
+                        || !constraint.provides_candidate_bound(
+                            db,
+                            env,
+                            Some(bound),
+                            unspecialized_type_var_policy,
+                        )
                     {
+                        return ControlFlow::Continue(None);
+                    }
+
+                    // When inferring the element type of a list of generic functions, for
+                    // example, we can just union their types. Their own typevars are fixed
+                    // for this solve, but a reference to the element type itself isn't.
+                    if mentions_typevar(bound) {
+                        if !*all_simple
+                            || any_over_type_expanding_aliases(
+                                db,
+                                env,
+                                bound,
+                                |ty| matches!(ty, Type::TypeVar(var) if var.is_inferable(db, inferable)),
+                            )
+                        {
+                            return ControlFlow::Continue(None);
+                        }
+                        has_external_typevar = true;
+                    }
+                    has_upper_bound |= constraint.provides_upper();
+                    if has_upper_bound && has_external_typevar {
                         return ControlFlow::Continue(None);
                     }
 
@@ -4865,9 +4899,7 @@ impl<'db> CandidateSolutions<'db> {
                 None => continue,
             };
 
-            if mentions_typevar(bound) {
-                // If this declared upper bound mentions other typevars, we don't have a simple
-                // conjunction that's eligible for this fast path.
+            if has_external_typevar || mentions_typevar(bound) {
                 return ControlFlow::Continue(None);
             }
 
