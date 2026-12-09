@@ -763,7 +763,7 @@ impl<'db> DeferredArgumentContexts<'db> {
             Some(ArgumentTypeContext::Standard {
                 raw_parameter_type, ..
             }) => self.inference_only != Some(*raw_parameter_type),
-            _ => true,
+            Some(ArgumentTypeContext::ParamSpec { .. }) | None => true,
         }
     }
 }
