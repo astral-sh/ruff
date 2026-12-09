@@ -604,6 +604,32 @@ x3: list[A] | str = [reveal_type({"value": 1})]  # revealed: A
 reveal_type(x3)  # revealed: list[A]
 ```
 
+If no specialization fits, removing `None` can still leave a single list type to guide element
+inference. With two list types, neither supplies a preferred type for `default()`.
+
+```py
+def default[T]() -> T:
+    raise NotImplementedError
+
+# error: [invalid-assignment]
+single: list[int] | None = [1, "x", reveal_type(default())]  # revealed: int
+
+# error: [invalid-assignment]
+mixed: list[int] | list[str] | None = [1, "x", reveal_type(default())]  # revealed: Unknown
+```
+
+Even if multiple dictionary specializations remain, an unpacked mapping receives the union with
+unrelated members removed.
+
+```py
+# error: [invalid-assignment]
+merged: dict[int, int] | dict[str, str] | None = {
+    1: 1,
+    "a": "b",
+    **reveal_type(default()),  # revealed: dict[int, int] | dict[str, str]
+}
+```
+
 When a literal instead produces multiple valid specializations, diagnostics fall back to the types
 inferred without type context.
 
