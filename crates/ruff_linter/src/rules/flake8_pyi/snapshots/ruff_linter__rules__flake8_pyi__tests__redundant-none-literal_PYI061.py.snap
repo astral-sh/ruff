@@ -525,10 +525,29 @@ PYI061 [*] Use `Literal[...] | None` rather than `Literal[None, ...]`
 91 | # Rewriting this changes `typing.get_args(options)` at runtime, so the fix is unsafe.
 92 | options = Literal["foo", "bar", None]
    |                                 ^^^^
+93 |
+94 | # Preserve non-Literal subscript members (https://github.com/astral-sh/ruff/issues/27026)
+   |
 help: Replace with `Literal[...] | None`
    |
 91 | # Rewriting this changes `typing.get_args(options)` at runtime, so the fix is unsafe.
    - options = Literal["foo", "bar", None]
 92 + options = Literal["foo", "bar"] | None
+93 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+PYI061 [*] Use `Literal[...] | None` rather than `Literal[None, ...]`
+  --> PYI061.py:96:25
+   |
+94 | # Preserve non-Literal subscript members (https://github.com/astral-sh/ruff/issues/27026)
+95 | values = ["sentinel"]
+96 | with_subscript: Literal[None, values[0]]
+   |                         ^^^^
+help: Replace with `Literal[...] | None`
+   |
+95 | values = ["sentinel"]
+   - with_subscript: Literal[None, values[0]]
+96 + with_subscript: Literal[values[0]] | None
    |
 note: This is an unsafe fix and may change runtime behavior

@@ -196,3 +196,29 @@ z: Literal[{1, 3, 5}, "foobar", {1, 3, 5}]
 typing_extensions.Literal[1, 1, 1]
 n: Literal["No", "duplicates", "here", 1, "1"]
 ```
+
+## Non-literal subscript members
+
+Subscripted expressions inside `Literal[...]` are preserved when flattening nested `Literal`s.
+
+```py
+from typing import Literal
+
+values = ["sentinel"]
+# snapshot: unnecessary-nested-literal
+sub: Literal[Literal[1], values[0]]
+```
+
+```snapshot
+error[RUF041]: Unnecessary nested `Literal`
+ --> src/mdtest_snippet.py:5:6
+  |
+5 | sub: Literal[Literal[1], values[0]]
+  |      ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with flattened `Literal`
+  |
+4 | # snapshot: unnecessary-nested-literal
+  - sub: Literal[Literal[1], values[0]]
+5 + sub: Literal[1, values[0]]
+  |
+```
