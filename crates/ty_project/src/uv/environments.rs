@@ -1052,6 +1052,40 @@ mod tests {
         Ok(())
     }
 
+    #[test]
+    fn reports_import_of_removed_but_still_installed_dependency() -> anyhow::Result<()> {
+        let root = dependency_project_root();
+        let path = root.join("script.py");
+        let mut db = dependency_test_db(root)?;
+        db.write_dedented(
+            path.as_str(),
+            &dependency_script("['parent', 'leaf-distribution']"),
+        )?;
+        let file = system_path_to_file(&db, &path)?;
+        let declared_metadata = dependency_metadata(root, &path, &["parent", "leaf"]);
+        apply_dependency_metadata(&mut db, file, &declared_metadata)?;
+        assert!(db.check_file(file).is_empty());
+
+        db.write_dedented(path.as_str(), &dependency_script("[]"))?;
+        assert!(db.check_file(file).is_empty());
+        let program = db.program_file(file).program(&db).as_id();
+
+        // Nothing depends on `leaf-distribution` anymore, but `import leaf` still resolves.
+        // uv gives the installed package a new ID because it is now unmanaged.
+        let mut unmanaged_metadata = dependency_metadata(root, &path, &[]);
+        unmanaged_metadata["resolution"] = json!({
+            "script+test": {"kind": "script", "dependencies": []}
+        });
+        unmanaged_metadata["environment"]["packages"] = json!({
+            "unmanaged-id": {"name": "leaf-distribution", "editable": false}
+        });
+        unmanaged_metadata["modules"]["leaf"]["owners"] = json!([{"package_id": "unmanaged-id"}]);
+        apply_dependency_metadata(&mut db, file, &unmanaged_metadata)?;
+        assert_eq!(db.program_file(file).program(&db).as_id(), program);
+        assert_missing_leaf(&db, file);
+        Ok(())
+    }
+
     #[track_caller]
     fn assert_missing_leaf(db: &TestDb, file: File) {
         let diagnostics = db.check_file(file);

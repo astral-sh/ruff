@@ -214,6 +214,18 @@ impl UvMetadata {
             return Err(DependencyMetadataError::MissingProjects);
         }
 
+        // Packages may remain installed after their declarations are removed, or may have been
+        // installed outside uv. We still need to know which modules they provide so we can
+        // flag imports of packages the project doesn't declare.
+        for (id, package) in &self.installed_packages {
+            distributions
+                .entry(id.clone())
+                .or_insert_with(|| DependencyDistribution {
+                    name: package.name.clone(),
+                    editable_path: None,
+                });
+        }
+
         let mut module_owners: BTreeMap<ModuleName, Box<[CharStr]>> = BTreeMap::new();
         for (module, owners) in &self.module_owners {
             let Some(module) = ModuleName::new(module) else {
@@ -221,10 +233,7 @@ impl UvMetadata {
             };
             let owners = owners
                 .iter()
-                .filter(|owner| {
-                    distributions.contains_key(&owner.package_id)
-                        && self.installed_packages.contains_key(&owner.package_id)
-                })
+                .filter(|owner| self.installed_packages.contains_key(&owner.package_id))
                 .map(|owner| owner.package_id.clone())
                 .collect::<BTreeSet<_>>();
             // Keep an empty entry when all owners are unknown. Omitting the entry would allow a
