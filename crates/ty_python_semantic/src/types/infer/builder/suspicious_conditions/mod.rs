@@ -771,14 +771,15 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     ) -> Option<UnionType<'db>> {
         // Only check types that are unions with `None`:
         let union = expanded_type.as_union()?;
+        if !self.context.is_lint_enabled(&TRUTHINESS_TEST_OF_NONE_UNION) {
+            return None;
+        }
 
         let db = self.db();
         let env = self.program_environment();
 
         let elements = union.elements(db);
-        if !elements.iter().any(|element| element.is_none(db))
-            || !self.context.is_lint_enabled(&TRUTHINESS_TEST_OF_NONE_UNION)
-        {
+        if !elements.iter().any(|element| element.is_none(db)) {
             return None;
         }
 
