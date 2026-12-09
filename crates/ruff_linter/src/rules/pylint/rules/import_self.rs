@@ -1,6 +1,6 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::helpers::resolve_imported_module_path;
-use ruff_python_ast::{Alias, StmtImportFrom};
+use ruff_python_ast::{Alias, Identifier, StmtImportFrom};
 use ruff_text_size::Ranged;
 
 use crate::codes::Category;
@@ -37,15 +37,15 @@ impl Violation for ImportSelf {
 }
 
 /// PLW0406
-pub(crate) fn import_self(checker: &Checker, alias: &Alias, module_path: Option<&[String]>) {
+pub(crate) fn import_self(checker: &Checker, alias: Alias<'_>, module_path: Option<&[String]>) {
     let Some(module_path) = module_path else {
         return;
     };
 
-    if alias.name.split('.').eq(module_path) {
+    if alias.name().split('.').eq(module_path) {
         checker.report_diagnostic(
             ImportSelf {
-                name: alias.name.to_string(),
+                name: alias.name().to_string(),
             },
             alias.range(),
         );
@@ -53,20 +53,22 @@ pub(crate) fn import_self(checker: &Checker, alias: &Alias, module_path: Option<
 }
 
 /// PLW0406
-pub(crate) fn import_from_self(checker: &Checker, stmt: &StmtImportFrom) {
+pub(crate) fn import_from_self(checker: &Checker, stmt: StmtImportFrom<'_>) {
     let Some(module_path) = checker.module.qualified_name() else {
         return;
     };
     let Some((module_name, parent_path)) = module_path.split_last() else {
         return;
     };
-    let Some(imported_module_path) =
-        resolve_imported_module_path(stmt.level, stmt.module.as_deref(), Some(module_path))
-    else {
+    let Some(imported_module_path) = resolve_imported_module_path(
+        stmt.level(),
+        stmt.module().map(Identifier::as_str),
+        Some(module_path),
+    ) else {
         return;
     };
 
-    if let Some(module) = &stmt.module
+    if let Some(module) = stmt.module()
         && imported_module_path.split('.').eq(module_path)
     {
         checker.report_diagnostic(
@@ -76,11 +78,11 @@ pub(crate) fn import_from_self(checker: &Checker, stmt: &StmtImportFrom) {
             module.range(),
         );
     } else if imported_module_path.split('.').eq(parent_path) {
-        for alias in &stmt.names {
-            if alias.name == *module_name {
+        for alias in stmt.names() {
+            if alias.name().as_str() == module_name {
                 checker.report_diagnostic(
                     ImportSelf {
-                        name: format!("{imported_module_path}.{}", alias.name),
+                        name: format!("{imported_module_path}.{}", alias.name()),
                     },
                     alias.range(),
                 );

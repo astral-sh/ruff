@@ -75,12 +75,12 @@ pub(crate) fn non_imperative_docstring_summary(
         return;
     };
 
-    if is_test(&function.name) {
+    if is_test(function.name().as_str()) {
         return;
     }
 
     if is_property(
-        &function.decorator_list,
+        function.decorator_list(),
         settings.property_decorators(),
         checker.semantic(),
     ) {

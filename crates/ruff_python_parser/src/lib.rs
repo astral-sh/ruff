@@ -70,13 +70,12 @@ pub use crate::error::{
 pub use crate::parser::ParseOptions;
 pub use crate::string::escape_sequence_ranges;
 
-use crate::parser::Parser;
+use crate::parser::{Parser, ParserStorage};
+use ruff_python_ast::kind;
+use ruff_python_ast::{Ast, NodeType, Suite};
 
 use ruff_python_ast::token::{Token, TokenFlags, TokenKind, Tokens};
-use ruff_python_ast::{
-    AtomicNodeIndex, Expr, Mod, ModExpression, ModModule, PySourceType, StringFlags, StringLiteral,
-    Suite,
-};
+use ruff_python_ast::{Expr, NodeIndex, NodeIndexError, PySourceType, StringFlags, StringLiteral};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
 mod error;
@@ -110,7 +109,7 @@ pub mod typing;
 /// let module = parse_module(source);
 /// assert!(module.is_ok());
 /// ```
-pub fn parse_module(source: &str) -> Result<Parsed<ModModule>, ParseError> {
+pub fn parse_module(source: &str) -> Result<Parsed<kind::ModModule>, ParseError> {
     Parser::new(source, ParseOptions::from(Mode::Module))
         .parse()
         .try_into_module()
@@ -133,7 +132,7 @@ pub fn parse_module(source: &str) -> Result<Parsed<ModModule>, ParseError> {
 /// let expr = parse_expression("1 + 2");
 /// assert!(expr.is_ok());
 /// ```
-pub fn parse_expression(source: &str) -> Result<Parsed<ModExpression>, ParseError> {
+pub fn parse_expression(source: &str) -> Result<Parsed<kind::ModExpression>, ParseError> {
     Parser::new(source, ParseOptions::from(Mode::Expression))
         .parse()
         .try_into_expression()
@@ -160,7 +159,7 @@ pub fn parse_expression(source: &str) -> Result<Parsed<ModExpression>, ParseErro
 pub fn parse_expression_range(
     source: &str,
     range: TextRange,
-) -> Result<Parsed<ModExpression>, ParseError> {
+) -> Result<Parsed<kind::ModExpression>, ParseError> {
     let source = &source[..range.end().to_usize()];
     Parser::new_starts_at(source, range.start(), ParseOptions::from(Mode::Expression))
         .parse()
@@ -186,7 +185,7 @@ pub fn parse_expression_range(
 pub fn parse_parenthesized_expression_range(
     source: &str,
     range: TextRange,
-) -> Result<Parsed<ModExpression>, ParseError> {
+) -> Result<Parsed<kind::ModExpression>, ParseError> {
     let source = &source[..range.end().to_usize()];
     let parsed = Parser::new_starts_at(
         source,
@@ -204,29 +203,24 @@ pub fn parse_parenthesized_expression_range(
 /// Parsing a string annotation:
 ///
 /// ```
-/// use ruff_python_parser::parse_string_annotation;
-/// use ruff_python_ast::{StringLiteral, StringLiteralFlags, AtomicNodeIndex};
-/// use ruff_text_size::{TextRange, TextSize};
+/// use ruff_python_parser::{parse_expression, parse_string_annotation};
 ///
-/// let string = StringLiteral {
-///     value: "'''\n int | str'''".to_string().into_boxed_str(),
-///     flags: StringLiteralFlags::empty(),
-///     range: TextRange::new(TextSize::new(0), TextSize::new(16)),
-///     node_index: AtomicNodeIndex::NONE
-/// };
-/// let parsed = parse_string_annotation("'''\n int | str'''", &string);
-/// assert!(!parsed.is_ok());
+/// let source = "'''int | str'''";
+/// let parsed = parse_expression(source)?;
+/// let string = parsed.expr().as_string_literal_expr().unwrap().as_single_part_string().unwrap();
+/// assert!(parse_string_annotation(source, string).is_ok());
+/// # Ok::<(), ruff_python_parser::ParseError>(())
 /// ```
 pub fn parse_string_annotation(
     source: &str,
-    string: &StringLiteral,
-) -> Result<Parsed<ModExpression>, ParseError> {
+    string: StringLiteral<'_>,
+) -> Result<Parsed<kind::ModExpression>, ParseError> {
     let range = string
         .range()
-        .add_start(string.flags.opener_len())
-        .sub_end(string.flags.closer_len());
+        .add_start(string.flags().opener_len())
+        .sub_end(string.flags().closer_len());
     let source = &source[..range.end().to_usize()];
-    if string.flags.is_triple_quoted() {
+    if string.flags().is_triple_quoted() {
         parse_parenthesized_expression_range(source, range)
     } else {
         parse_expression_range(source, range)
@@ -279,7 +273,7 @@ pub fn parse_string_annotation(
 /// let parsed = parse(source, ParseOptions::from(Mode::Ipython));
 /// assert!(parsed.is_ok());
 /// ```
-pub fn parse(source: &str, options: ParseOptions) -> Result<Parsed<Mod>, ParseError> {
+pub fn parse(source: &str, options: ParseOptions) -> Result<Parsed<kind::Mod>, ParseError> {
     parse_unchecked(source, options).into_result()
 }
 
@@ -287,12 +281,12 @@ pub fn parse(source: &str, options: ParseOptions) -> Result<Parsed<Mod>, ParseEr
 ///
 /// This is same as the [`parse`] function except that it doesn't check for any [`ParseError`]
 /// and returns the [`Parsed`] as is.
-pub fn parse_unchecked(source: &str, options: ParseOptions) -> Parsed<Mod> {
+pub fn parse_unchecked(source: &str, options: ParseOptions) -> Parsed<kind::Mod> {
     Parser::new(source, options).parse()
 }
 
 /// Parse the given Python source code using the specified [`PySourceType`].
-pub fn parse_unchecked_source(source: &str, source_type: PySourceType) -> Parsed<ModModule> {
+pub fn parse_unchecked_source(source: &str, source_type: PySourceType) -> Parsed<kind::ModModule> {
     // SAFETY: Safe because `PySourceType` always parses to a `ModModule`
     Parser::new(source, ParseOptions::from(source_type))
         .parse()
@@ -301,7 +295,7 @@ pub fn parse_unchecked_source(source: &str, source_type: PySourceType) -> Parsed
 }
 
 /// Parses each `range` of `source` as an independent module and concatenates the results into a
-/// single [`Parsed<ModModule>`] whose nodes keep their offsets into `source`.
+/// single [`Parsed<kind::ModModule>`] whose nodes keep their offsets into `source`.
 ///
 /// As with [`parse_unchecked`], the returned module's range spans all of `source`, including any
 /// text after the last range (such as a notebook's trailing newline). Consumers can therefore look
@@ -320,7 +314,7 @@ pub fn parse_cells_unchecked(
     source: &str,
     ranges: impl IntoIterator<Item = TextRange>,
     options: &ParseOptions,
-) -> Parsed<ModModule> {
+) -> Parsed<kind::ModModule> {
     let mut ranges = ranges.into_iter().peekable();
     let first_range = ranges.peek();
     debug_assert!(
@@ -328,7 +322,8 @@ pub fn parse_cells_unchecked(
         "the first cell range must start at offset zero",
     );
 
-    let mut body = Suite::new();
+    let mut body = Vec::new();
+    let mut storage = ParserStorage::for_source(TextRange::up_to(source.text_len()));
     let mut tokens = Vec::new();
     let mut errors = Vec::new();
     let mut unsupported_syntax_errors = Vec::new();
@@ -342,17 +337,18 @@ pub fn parse_cells_unchecked(
         // The cell is lexed from `range.start()`, so the slice must keep the leading text to
         // preserve absolute offsets into the concatenated source.
         let cell_source = &source[TextRange::up_to(range.end())];
-        let (cell, cell_tokens) =
-            Parser::new_starts_at(cell_source, range.start(), options.clone())
-                .parse()
-                .try_into_module()
-                .expect("module options should parse into a module")
-                .into_parts();
-
-        body.extend(cell.syntax.body);
+        let ParsedDraft {
+            syntax: (),
+            storage: cell_storage,
+            tokens: cell_tokens,
+            errors: cell_errors,
+            unsupported_syntax_errors: cell_unsupported_syntax_errors,
+        } = Parser::with_storage(cell_source, range.start(), options.clone(), storage)
+            .parse_cell(&mut body);
+        storage = cell_storage;
         tokens.extend(cell_tokens);
-        errors.extend(cell.errors);
-        unsupported_syntax_errors.extend(cell.unsupported_syntax_errors);
+        errors.extend(cell_errors);
+        unsupported_syntax_errors.extend(cell_unsupported_syntax_errors);
 
         // Each range excludes its trailing `\n` separator (see the doc comment above), leaving a
         // one-byte gap in the token stream. Cover it with a `NonLogicalNewline` so token-based
@@ -371,35 +367,85 @@ pub fn parse_cells_unchecked(
         previous_end = Some(range.end());
     }
 
-    body.shrink_to_fit();
+    let body = storage.list(body);
     errors.shrink_to_fit();
     unsupported_syntax_errors.shrink_to_fit();
 
-    let module = ModModule {
-        node_index: AtomicNodeIndex::NONE,
-        range: TextRange::up_to(source.text_len()),
-        body,
-    };
-    Parsed::new(
-        module,
-        Tokens::new(tokens),
+    let root = ruff_python_ast::Emit::emit(
+        ruff_python_ast::build::ModModule {
+            range: TextRange::up_to(source.text_len()),
+            body,
+        },
+        &mut storage,
+    );
+    ParsedDraft {
+        storage,
+        syntax: root,
+        tokens: Tokens::new(tokens),
         errors,
         unsupported_syntax_errors,
-    )
+    }
+    .freeze()
 }
 
-/// The syntax tree and diagnostics from a parse, without the token stream.
-#[derive(Debug, PartialEq, Clone, get_size2::GetSize)]
-pub struct ParsedSyntax<T> {
-    syntax: T,
+/// Parser-owned construction storage. The published result owns its compact columns.
+struct ParsedDraft<R> {
+    syntax: R,
+    storage: ParserStorage,
+    tokens: Tokens,
     errors: Vec<ParseError>,
     unsupported_syntax_errors: Vec<UnsupportedSyntaxError>,
 }
 
+impl<T> ParsedDraft<ruff_python_ast::BuildId<T>> {
+    fn freeze(self) -> Parsed<T> {
+        Parsed {
+            parsed: ParsedSyntax {
+                tree: self.storage.finish_tree(self.syntax),
+                errors: self.errors,
+                unsupported_syntax_errors: self.unsupported_syntax_errors,
+            },
+            tokens: self.tokens,
+        }
+    }
+}
+
+/// The syntax tree and diagnostics from a parse, without the token stream.
+#[derive(Clone, Debug, get_size2::GetSize)]
+#[get_size(ignore(T))]
+pub struct ParsedSyntax<T> {
+    tree: ruff_python_ast::Tree<T>,
+    errors: Vec<ParseError>,
+    unsupported_syntax_errors: Vec<UnsupportedSyntaxError>,
+}
+
+impl<T: NodeType> PartialEq for ParsedSyntax<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.syntax() == other.syntax()
+            && self.errors == other.errors
+            && self.unsupported_syntax_errors == other.unsupported_syntax_errors
+    }
+}
+
 impl<T> ParsedSyntax<T> {
-    /// Returns the syntax tree.
-    pub fn syntax(&self) -> &T {
-        &self.syntax
+    /// Borrows the root and its module-local storage.
+    pub fn root(&self) -> T::Borrowed<'_>
+    where
+        T: NodeType,
+    {
+        self.tree.root()
+    }
+
+    pub fn ast(&self) -> &Ast {
+        self.tree.ast()
+    }
+
+    /// Borrows the syntax root and its module-local storage.
+    pub fn syntax(&self) -> T::Borrowed<'_>
+    where
+        T: NodeType,
+    {
+        self.root()
     }
 
     /// Returns the syntax errors found during parsing.
@@ -423,40 +469,54 @@ impl<T> ParsedSyntax<T> {
     }
 }
 
-impl ParsedSyntax<ModModule> {
-    /// Returns the module body.
-    pub fn suite(&self) -> &Suite {
-        &self.syntax.body
+impl ParsedSyntax<kind::ModModule> {
+    /// Borrows the module's top-level statements as a [`Suite`].
+    #[inline]
+    pub fn suite(&self) -> Suite<'_> {
+        self.root().body()
     }
 }
 
-/// Represents the parsed source code.
-#[derive(Debug, PartialEq, Clone, get_size2::GetSize)]
+/// Syntax, tokens, and diagnostics for one parse.
+#[derive(Clone, Debug, get_size2::GetSize)]
+#[get_size(ignore(T))]
 pub struct Parsed<T> {
     parsed: ParsedSyntax<T>,
     tokens: Tokens,
 }
 
+impl<T: NodeType> PartialEq for Parsed<T> {
+    fn eq(&self, other: &Self) -> bool {
+        self.parsed == other.parsed && self.tokens == other.tokens
+    }
+}
+
 impl<T> Parsed<T> {
-    fn new(
-        syntax: T,
-        tokens: Tokens,
-        errors: Vec<ParseError>,
-        unsupported_syntax_errors: Vec<UnsupportedSyntaxError>,
-    ) -> Self {
-        Self {
-            parsed: ParsedSyntax {
-                syntax,
-                errors,
-                unsupported_syntax_errors,
-            },
-            tokens,
-        }
+    /// Borrows the root and its module-local storage.
+    pub fn root(&self) -> T::Borrowed<'_>
+    where
+        T: NodeType,
+    {
+        self.parsed.root()
     }
 
-    /// Returns the syntax node represented by this parsed output.
-    pub fn syntax(&self) -> &T {
-        self.parsed.syntax()
+    pub fn ast(&self) -> &Ast {
+        self.parsed.ast()
+    }
+
+    /// Releases spare capacity in the syntax tree and diagnostics.
+    pub fn shrink_to_fit(&mut self) {
+        self.parsed.tree.shrink_to_fit();
+        self.parsed.errors.shrink_to_fit();
+        self.parsed.unsupported_syntax_errors.shrink_to_fit();
+    }
+
+    /// Borrows the syntax root and its module-local storage.
+    pub fn syntax(&self) -> T::Borrowed<'_>
+    where
+        T: NodeType,
+    {
+        self.root()
     }
 
     /// Returns all the tokens for the parsed output.
@@ -477,11 +537,6 @@ impl<T> Parsed<T> {
     /// Returns a list of version-related syntax errors found during parsing.
     pub fn unsupported_syntax_errors(&self) -> &[UnsupportedSyntaxError] {
         self.parsed.unsupported_syntax_errors()
-    }
-
-    /// Consumes the [`Parsed`] output and returns the contained syntax node.
-    pub fn into_syntax(self) -> T {
-        self.parsed.syntax
     }
 
     /// Consumes the [`Parsed`] output and returns a list of syntax errors found during parsing.
@@ -550,72 +605,55 @@ impl<T> Parsed<T> {
     }
 }
 
-impl Parsed<Mod> {
-    /// Attempts to convert the [`Parsed<Mod>`] into a [`Parsed<ModModule>`].
-    ///
-    /// This method checks if the `syntax` field of the output is a [`Mod::Module`]. If it is, the
-    /// method returns [`Some(Parsed<ModModule>)`] with the contained module. Otherwise, it
-    /// returns [`None`].
-    ///
-    /// [`Some(Parsed<ModModule>)`]: Some
-    pub fn try_into_module(self) -> Option<Parsed<ModModule>> {
-        match self.parsed.syntax {
-            Mod::Module(module) => Some(Parsed::new(
-                module,
-                self.tokens,
-                self.parsed.errors,
-                self.parsed.unsupported_syntax_errors,
-            )),
-            Mod::Expression(_) => None,
-        }
+impl Parsed<kind::Mod> {
+    /// Returns the parse result with a [`ruff_python_ast::ModModule`] root, or [`None`] if the root is a [`ruff_python_ast::ModExpression`].
+    pub fn try_into_module(self) -> Option<Parsed<kind::ModModule>> {
+        self.cast_root()
     }
 
-    /// Attempts to convert the [`Parsed<Mod>`] into a [`Parsed<ModExpression>`].
-    ///
-    /// This method checks if the `syntax` field of the output is a [`Mod::Expression`]. If it is,
-    /// the method returns [`Some(Parsed<ModExpression>)`] with the contained expression.
-    /// Otherwise, it returns [`None`].
-    ///
-    /// [`Some(Parsed<ModExpression>)`]: Some
-    fn try_into_expression(self) -> Option<Parsed<ModExpression>> {
-        match self.parsed.syntax {
-            Mod::Module(_) => None,
-            Mod::Expression(expression) => Some(Parsed::new(
-                expression,
-                self.tokens,
-                self.parsed.errors,
-                self.parsed.unsupported_syntax_errors,
-            )),
-        }
+    fn try_into_expression(self) -> Option<Parsed<kind::ModExpression>> {
+        self.cast_root()
+    }
+
+    fn cast_root<T: NodeType>(self) -> Option<Parsed<T>> {
+        Some(Parsed {
+            parsed: ParsedSyntax {
+                tree: self.parsed.tree.cast()?,
+                errors: self.parsed.errors,
+                unsupported_syntax_errors: self.parsed.unsupported_syntax_errors,
+            },
+            tokens: self.tokens,
+        })
     }
 }
 
-impl Parsed<ModModule> {
-    /// Returns the module body contained in this parsed output as a [`Suite`].
-    pub fn suite(&self) -> &Suite {
+impl Parsed<kind::ModModule> {
+    /// Uses each node's zero-based allocation index as its module-wide [`NodeIndex`].
+    pub fn index_module(&mut self) {
+        self.parsed.tree.index_module();
+    }
+
+    /// Borrows the module's top-level statements as a [`Suite`].
+    #[inline]
+    pub fn suite(&self) -> Suite<'_> {
         self.parsed.suite()
     }
-
-    /// Consumes the [`Parsed`] output and returns the module body as a [`Suite`].
-    pub fn into_suite(self) -> Suite {
-        self.into_syntax().body
-    }
 }
 
-impl Parsed<ModExpression> {
-    /// Returns the expression contained in this parsed output.
-    pub fn expr(&self) -> &Expr {
-        &self.syntax().body
+impl Parsed<kind::ModExpression> {
+    /// Uses the node indices reserved for the annotation's containing string literal.
+    pub fn index_string_annotation(&mut self, parent: NodeIndex) -> Result<(), NodeIndexError> {
+        self.parsed.tree.index_string_annotation(parent)
     }
 
-    /// Returns a mutable reference to the expression contained in this parsed output.
-    fn expr_mut(&mut self) -> &mut Expr {
-        &mut self.parsed.syntax.body
+    /// Borrows the parsed expression.
+    pub fn expr(&self) -> Expr<'_> {
+        self.root().body()
     }
 
-    /// Consumes the [`Parsed`] output and returns the contained [`Expr`].
-    pub fn into_expr(self) -> Expr {
-        *self.into_syntax().body
+    /// Relocates an expression parsed from a string annotation to the enclosing literal.
+    fn relocate_expression(&mut self, range: TextRange) {
+        self.parsed.tree.relocate_expression(range);
     }
 }
 
@@ -687,5 +725,369 @@ pub struct ModeParseError;
 impl std::fmt::Display for ModeParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         write!(f, r#"mode must be "exec", "eval", "ipython", or "single""#)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use ruff_python_ast::comparable::ComparableMod;
+    use ruff_python_ast::helpers::ReturnStatementVisitor;
+    use ruff_python_ast::kind;
+    use ruff_python_ast::{
+        Ast, AstNode, BuildId, Builder, CmpOp, Expr, NodeIndex, NodeKind, PySourceType, Rewriter,
+        StringLiteral, build,
+    };
+    use ruff_text_size::Ranged;
+
+    use super::{ParseError, parse_expression, parse_module, parse_unchecked_source};
+
+    #[test]
+    fn copying_relocated_call_arguments_preserves_source_order() -> Result<(), ParseError> {
+        let mut parsed = parse_expression("f(key=1, *xs)")?;
+        parsed.relocate_expression(ruff_text_size::TextRange::default());
+        let mut builder = Builder::default();
+        let copy = builder.copy_node(parsed.expr());
+        for expr in [parsed.expr(), builder.get(copy)] {
+            let call = expr.as_call_expr().expect("fixture is a call");
+            assert!(
+                call.arguments()
+                    .children()
+                    .map(AstNode::node_kind)
+                    .eq([NodeKind::Keyword, NodeKind::ExprStarred])
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn dictionary_entries_are_nodes_in_source_order() -> Result<(), ParseError> {
+        let source = "{(key): (value), **(rest)}";
+        let parsed = parse_expression(source)?;
+        let dict = parsed
+            .expr()
+            .as_dict_expr()
+            .expect("fixture is a dictionary");
+        let [pair, unpack] = dict.items().as_array().expect("fixture has two entries");
+
+        assert!(
+            dict.children()
+                .eq([pair.syntax_node(), unpack.syntax_node()])
+        );
+        assert!(
+            pair.children()
+                .map(|child| &source[child.range()])
+                .eq(["key", "value"])
+        );
+        assert!(unpack.key().is_none());
+        assert!(unpack.children().eq([unpack.value().syntax_node()]));
+        assert!(dict.descendants().map(AstNode::node_kind).eq([
+            NodeKind::ExprDict,
+            NodeKind::DictItem,
+            NodeKind::ExprName,
+            NodeKind::ExprName,
+            NodeKind::DictItem,
+            NodeKind::ExprName,
+        ]));
+        Ok(())
+    }
+
+    #[test]
+    fn parameter_count_includes_all_groups() {
+        for (source, count) in [
+            ("def f(): pass", 0),
+            ("def f(x, y=0): pass", 2),
+            ("def f(a, /, b, *args, c, **kw): pass", 5),
+            ("def f(*, x): pass", 1),
+            ("def f(**kw, x): pass", 2),
+        ] {
+            let parsed = parse_unchecked_source(source, PySourceType::Python);
+            let parameters = parsed
+                .root()
+                .descendants()
+                .find_map(AstNode::cast::<ruff_python_ast::Parameters>)
+                .expect("function has a parameter list");
+            assert_eq!(parameters.len(), count, "{source}");
+            assert_eq!(parameters.is_empty(), count == 0, "{source}");
+        }
+    }
+
+    #[test]
+    fn children_keep_interleaved_arguments_and_recovered_parameters_in_source_order() {
+        let cases: &[(&str, NodeKind, &[&str], bool)] = &[
+            (
+                "a if condition else b",
+                NodeKind::ExprIf,
+                &["a", "condition", "b"],
+                true,
+            ),
+            (
+                "f(key=1, *xs, value=2, *ys)",
+                NodeKind::Arguments,
+                &["key=1", "*xs", "value=2", "*ys"],
+                true,
+            ),
+            (
+                "match p:\n    case Point(x=1, 2): pass",
+                NodeKind::PatternArguments,
+                &["x=1", "2"],
+                false,
+            ),
+            (
+                "def f(a, /, b=1, *args, c, **kw): pass",
+                NodeKind::Parameters,
+                &["a", "b=1", "*args", "c", "**kw"],
+                true,
+            ),
+            (
+                "def f(**kw, x): pass",
+                NodeKind::Parameters,
+                &["**kw", "x"],
+                false,
+            ),
+            (
+                "def f(**kw, *args, x): pass",
+                NodeKind::Parameters,
+                &["**kw", "*args", "x"],
+                false,
+            ),
+        ];
+        for &(source, kind, expected, valid) in cases {
+            let parsed = parse_unchecked_source(source, PySourceType::Python);
+            assert_eq!(parsed.errors().is_empty(), valid, "{source}");
+            let node = parsed
+                .root()
+                .descendants()
+                .find(|node| node.node_kind() == kind)
+                .expect("fixture contains the target node");
+            assert!(
+                node.children()
+                    .map(|child| &source[child.range()])
+                    .eq(expected.iter().copied()),
+                "{source}"
+            );
+            if let Some(arguments) = node.cast::<ruff_python_ast::Arguments>() {
+                assert!(
+                    arguments
+                        .args()
+                        .iter()
+                        .map(|expr| &source[expr.range()])
+                        .eq(["*xs", "*ys"])
+                );
+                assert!(
+                    arguments
+                        .keywords()
+                        .iter()
+                        .map(|kw| &source[kw.range()])
+                        .eq(["key=1", "value=2"])
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn copied_parameters_keep_roles_when_children_share_a_range() {
+        let parsed = parse_unchecked_source("def f(x): pass", PySourceType::Python);
+        let parameters = parsed
+            .root()
+            .descendants()
+            .find_map(AstNode::cast::<ruff_python_ast::Parameters>)
+            .unwrap();
+        let mut builder = Builder::default();
+        let x = builder.copy_node(parameters.args().next().unwrap());
+        let items = builder.parameter_items([
+            ruff_python_ast::ParameterItem::KeywordOnly(x),
+            ruff_python_ast::ParameterItem::PositionalOnly(x),
+        ]);
+        let root = builder.add(build::Parameters {
+            range: parameters.range(),
+            items,
+        });
+        let swapped = builder.parameter_items([
+            ruff_python_ast::ParameterItem::PositionalOnly(x),
+            ruff_python_ast::ParameterItem::KeywordOnly(x),
+        ]);
+        let other = builder.add(build::Parameters {
+            range: parameters.range(),
+            items: swapped,
+        });
+        assert_ne!(builder.get(root).items(), builder.get(other).items());
+        let source = builder.finish_tree(root);
+        let mut builder = Builder::default();
+        let copy = builder.copy_node(source.root());
+        let copied = builder.finish_tree(copy);
+        for node in [source.root(), copied.root()] {
+            let mut items = node.items().iter();
+            assert!(
+                matches!(items.next(), Some(ruff_python_ast::ParameterItem::KeywordOnly(p)) if p.name() == "x")
+            );
+            assert!(
+                matches!(items.next(), Some(ruff_python_ast::ParameterItem::PositionalOnly(p)) if p.name() == "x")
+            );
+            assert!(items.next().is_none());
+        }
+    }
+
+    #[test]
+    fn copying_nested_debug_expressions_preserves_text_boundaries() -> Result<(), ParseError> {
+        let source = parse_module(r#"f"π {f'λ{ café = }'=}""#)?;
+        let mut builder = Builder::default();
+        // Give the copy different offsets in the destination's text and extra buffers.
+        builder.copy_node(parse_expression("'prefix'")?.expr());
+        let copy = builder.copy_node(source.root());
+        let tree = builder.finish_tree(copy);
+        assert_eq!(
+            ComparableMod::from(source.root()),
+            ComparableMod::from(tree.root())
+        );
+        for root in [source.root(), tree.root()] {
+            let parts = root
+                .descendants()
+                .filter_map(AstNode::cast::<ruff_python_ast::InterpolatedElement>)
+                .filter_map(ruff_python_ast::InterpolatedElement::debug_text)
+                .map(|text| (text.leading(), text.expression(), text.trailing()));
+            assert!(parts.eq([("", "f'λ{ café = }'", "="), (" ", "café", " = ")]));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rewrite_expressions_and_strings_in_copied_syntax() -> Result<(), ParseError> {
+        struct ReplaceTokens;
+
+        impl Rewriter for ReplaceTokens {
+            fn replace_expr(
+                &mut self,
+                builder: &mut Builder,
+                expr: Expr<'_>,
+            ) -> Option<BuildId<kind::Expr>> {
+                expr.as_attribute_expr()?;
+                Some(
+                    builder
+                        .add(build::ExprNoneLiteral {
+                            range: expr.range(),
+                        })
+                        .into(),
+                )
+            }
+
+            fn replace_string_literal(
+                &mut self,
+                builder: &mut Builder,
+                literal: StringLiteral<'_>,
+            ) -> Option<BuildId<kind::StringLiteral>> {
+                (literal.value() == "old").then(|| {
+                    builder.add(build::StringLiteral {
+                        range: literal.range(),
+                        value: "new",
+                        flags: literal.flags(),
+                    })
+                })
+            }
+        }
+
+        let source = parse_module(
+            "match value:\n    case {Keys.item: result}:\n        sink({'old': [Keys.item]}, 'old' f'{Keys.item}')\n",
+        )?;
+        let expected = parse_module(
+            "match value:\n    case {None: result}:\n        sink({'new': [None]}, 'new' f'{None}')\n",
+        )?;
+        let mut builder = Builder::default();
+        let root = builder.rewrite_node(source.root(), &mut ReplaceTokens);
+        assert_eq!(
+            ComparableMod::from(builder.get(root)),
+            ComparableMod::from(expected.root())
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn arena_queries_skip_the_reserved_slot() -> Result<(), ParseError> {
+        let empty = Ast::default();
+        assert!(empty.is_empty());
+        assert!(!empty.any_node(|_| true));
+
+        let parsed = parse_expression("x")?;
+        let ast = parsed.ast();
+        assert_eq!(ast.len(), 2);
+        assert!(ast.any_node(|node| node.node_kind() == NodeKind::ExprName));
+        // The reserved row has the module kind even when the actual root is an expression.
+        assert!(!ast.any_node(|node| node.node_kind() == NodeKind::ModModule));
+        Ok(())
+    }
+
+    #[test]
+    fn first_node_has_allocation_index_zero() -> Result<(), ParseError> {
+        let mut parsed = parse_module("pass")?;
+        let handle = parsed.suite().first().unwrap().syntax_node().node_id();
+        parsed.shrink_to_fit();
+        assert_eq!(
+            parsed.ast().view(handle).unwrap().node_index(),
+            NodeIndex::NONE
+        );
+        parsed.index_module();
+        parsed.shrink_to_fit();
+        let first = parsed.suite().first().unwrap().syntax_node();
+        let ast = parsed.ast();
+        assert_eq!(first.node_id().index(), 0);
+        assert_eq!(first.node_index().as_u32(), Some(0));
+        assert_eq!(ast.row(0), Some(first));
+        assert_eq!(ast.view(handle), Some(first));
+        assert_eq!(ast.len(), 2);
+        assert_eq!(ast.row(1), Some(parsed.root().syntax_node()));
+        assert_eq!(ast.row(2), None);
+        assert_eq!(ast.row(u32::MAX), None);
+        Ok(())
+    }
+
+    #[test]
+    fn single_and_chained_comparison_fields() -> Result<(), ParseError> {
+        let source = "left == right";
+        let parsed = parse_expression(source)?;
+        let comparison = parsed.expr().as_compare_expr().expect("comparison");
+        assert_eq!(
+            comparison
+                .as_single()
+                .map(|(left, op, right)| { (&source[left.range()], op, &source[right.range()]) }),
+            Some(("left", CmpOp::Eq, "right"))
+        );
+
+        let source = "a is not b < c";
+        let parsed = parse_expression(source)?;
+        let comparison = parsed.expr().as_compare_expr().expect("comparison");
+        assert!(comparison.as_single().is_none());
+        assert_eq!(comparison.ops().as_array(), Some([CmpOp::IsNot, CmpOp::Lt]));
+        assert_eq!(
+            comparison
+                .operands()
+                .as_array()
+                .map(|operands| { operands.map(|operand| &source[operand.range()]) }),
+            Some(["a", "b", "c"])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn collect_returns_in_source_order_with_and_without_yields() {
+        for tail in ["", "    yield from ()\n"] {
+            let source = format!(
+                "def f(x):\n    def nested():\n        return 0\n    if x:\n        return 1\n    try:\n        return 2\n    finally:\n        return 3\n{tail}"
+            );
+            let parsed = parse_module(&source).unwrap();
+            let function = parsed
+                .suite()
+                .first()
+                .unwrap()
+                .as_function_def_stmt()
+                .unwrap();
+            let result = ReturnStatementVisitor::for_function(function);
+            assert_eq!(
+                result
+                    .returns
+                    .iter()
+                    .map(|stmt| &source[stmt.range()])
+                    .collect::<Vec<_>>(),
+                ["return 1", "return 2", "return 3"]
+            );
+        }
     }
 }
