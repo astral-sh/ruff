@@ -2713,12 +2713,15 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             | ast::Pattern::MatchOr(ast::PatternMatchOr { patterns, .. }) => {
                 patterns.iter().any(Self::pattern_has_bindings)
             }
-            ast::Pattern::MatchMapping(pattern) => pattern.items.iter().any(|item| match item {
-                ast::MappingPatternItem::Entry { pattern, .. } => {
-                    Self::pattern_has_bindings(pattern)
-                }
-                ast::MappingPatternItem::Rest(_) => true,
-            }),
+            // A trailing `**name` binds even if none of the nested patterns do.
+            ast::Pattern::MatchMapping(pattern) => {
+                pattern.items.iter().rev().any(|item| match item {
+                    ast::MappingPatternItem::Entry { pattern, .. } => {
+                        Self::pattern_has_bindings(pattern)
+                    }
+                    ast::MappingPatternItem::Rest(_) => true,
+                })
+            }
             ast::Pattern::MatchClass(pattern) => pattern
                 .arguments
                 .patterns
@@ -2790,16 +2793,18 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 })
             }
             ast::Pattern::MatchMapping(pattern) => {
+                let mut entries = Vec::with_capacity(pattern.items.len());
+                let rest = pattern.visit_entries(|key, pattern| {
+                    entries.push(MappingPatternEntryPredicateKind {
+                        key: self.add_standalone_expression(key),
+                        pattern: self.predicate_kind(pattern),
+                    });
+                });
+
                 // Retain keyed entries for subject-aware exhaustiveness analysis.
                 PatternPredicateKind::Mapping(MappingPatternPredicateKind {
-                    entries: pattern
-                        .entries()
-                        .map(|(key, pattern)| MappingPatternEntryPredicateKind {
-                            key: self.add_standalone_expression(key),
-                            pattern: self.predicate_kind(pattern),
-                        })
-                        .collect(),
-                    rest: pattern.rest().map(|name| name.id.clone()),
+                    entries: entries.into_boxed_slice(),
+                    rest: rest.map(|name| name.id.clone()),
                 })
             }
             ast::Pattern::MatchSequence(pattern) => {

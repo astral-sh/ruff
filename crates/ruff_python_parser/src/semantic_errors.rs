@@ -2327,24 +2327,13 @@ impl<'a, Ctx: SemanticSyntaxContext> MatchPatternVisitor<'a, Ctx> {
                 }
             }
             Pattern::MatchMapping(mapping) => {
-                for (_, pattern) in mapping.entries() {
-                    self.visit_pattern(pattern);
-                }
-                if let Some(rest) = mapping.rest() {
-                    self.insert(rest);
-                }
-
                 let mut seen = FxHashSet::default();
-                for key in mapping
-                    .entries()
-                    .map(|(key, _)| key)
+                let rest = mapping.visit_entries(|key, pattern| {
                     // Signed and complex numbers are allowed as keys but are represented as unary
                     // or binary expressions rather than literals.
-                    .filter(|key| {
-                        key.is_literal_expr() || key.is_unary_op_expr() || key.is_bin_op_expr()
-                    })
-                {
-                    if !seen.insert(HashableExpr::from(key)) {
+                    if (key.is_literal_expr() || key.is_unary_op_expr() || key.is_bin_op_expr())
+                        && !seen.insert(HashableExpr::from(key))
+                    {
                         let key_range = key.range();
                         let duplicate_key = self.ctx.source()[key_range].to_string();
                         // test_ok duplicate_match_key_attr
@@ -2386,6 +2375,10 @@ impl<'a, Ctx: SemanticSyntaxContext> MatchPatternVisitor<'a, Ctx> {
                             key_range,
                         );
                     }
+                    self.visit_pattern(pattern);
+                });
+                if let Some(rest) = rest {
+                    self.insert(rest);
                 }
             }
             Pattern::MatchClass(ast::PatternMatchClass { arguments, .. }) => {

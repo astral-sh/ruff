@@ -3093,6 +3093,24 @@ impl crate::PatternMatchMapping {
         })
     }
 
+    /// Visits each key-pattern pair in source order and returns the last `**name` capture.
+    ///
+    /// This lets callers bind the capture after all nested patterns in a single pass,
+    /// even when the parser recovers misplaced or repeated captures.
+    pub fn visit_entries<'a>(
+        &'a self,
+        mut visit: impl FnMut(&'a Expr, &'a Pattern),
+    ) -> Option<&'a Identifier> {
+        let mut rest = None;
+        for item in &self.items {
+            match item {
+                MappingPatternItem::Entry { key, pattern } => visit(key, pattern),
+                MappingPatternItem::Rest(name) => rest = Some(name),
+            }
+        }
+        rest
+    }
+
     /// Returns the last `**name` capture. A valid pattern has at most one.
     pub fn rest(&self) -> Option<&Identifier> {
         self.items.iter().rev().find_map(|item| match item {
