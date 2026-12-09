@@ -37,7 +37,7 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 ///     print("Hello")
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.246", category = Category::Suspicious)]
+#[violation_metadata(stable_since = "v0.0.246", category = Category::Style)]
 pub(crate) struct IfWithIdenticalBranches;
 
 impl Violation for IfWithIdenticalBranches {
