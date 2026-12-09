@@ -1,4 +1,6 @@
-use crate::server::schedule::{Scheduler, Task};
+use std::panic::AssertUnwindSafe;
+
+use crate::server::schedule::{BackgroundSchedule, Scheduler, Task};
 use crate::server::{MAX_QUEUED_REQUESTS, Server, api};
 use crate::session::client::{Client, ClientResponseHandler};
 use crate::session::{ClientOptions, Session, SuspendedWorkspaceDiagnosticRequest};
@@ -8,6 +10,7 @@ use lsp_server::{ErrorCode, Message, Request, ResponseError};
 use lsp_types::Notification;
 use lsp_types::Uri;
 use ruff_db::system::SystemPathBuf;
+use ty_project::Db as _;
 
 pub(crate) type ConnectionSender = crossbeam::channel::Sender<Message>;
 pub(crate) type MainLoopSender = crossbeam::channel::Sender<Event>;
@@ -169,6 +172,25 @@ impl Server {
                         // paths into account.
                         // self.try_register_file_watcher(&client);
                     }
+
+                    Action::IndexProjects => {
+                        let task = index_projects_task();
+                        match scheduler.dispatch(task, &mut self.session, &client) {
+                            Ok(()) => {}
+                            Err(TrySendError::Full(())) => {
+                                tracing::warn!(
+                                    capacity = MAX_QUEUED_REQUESTS,
+                                    "Worker queue is full, cannot index the project files"
+                                );
+                                self.session.project_indexing_not_scheduled();
+                            }
+                            Err(TrySendError::Disconnected(())) => {
+                                anyhow::bail!("Worker pool disconnected")
+                            }
+                        }
+                    }
+
+                    Action::ProjectsIndexed => self.session.projects_indexed(&client),
                 },
                 Event::PollUvEnvironments { project_root } => {
                     self.session.poll_uv_sync(&client, &project_root);
@@ -279,6 +301,30 @@ enum RequestAttempt {
     Retry,
 }
 
+/// Creates a task that indexes the files of every project on a worker thread.
+///
+/// The worker queues [`Action::ProjectsIndexed`] when it's done, including when a database
+/// change or shutdown cancelled the indexing.
+fn index_projects_task() -> Task {
+    Task::background(BackgroundSchedule::Worker, None, |session| {
+        let snapshot = session.snapshot_session();
+        Box::new(move |client| {
+            let _span = tracing::debug_span!("index_projects").entered();
+            let result = salsa::Cancelled::catch(AssertUnwindSafe(|| {
+                for db in snapshot.projects() {
+                    db.project().files(db);
+                }
+            }));
+            if let Err(cancelled) = result {
+                tracing::debug!("Indexing the project files was cancelled: {cancelled}");
+            }
+            // Release the databases before the main loop resumes the work that needs the files.
+            drop(snapshot);
+            client.queue_action(Action::ProjectsIndexed);
+        })
+    })
+}
+
 /// An action that should be performed on the main loop.
 #[derive(Debug)]
 pub(crate) enum Action {
@@ -296,6 +342,12 @@ pub(crate) enum Action {
     /// Initialize the workspace after the server received
     /// the options from the client.
     InitializeWorkspaces(Vec<(Uri, ClientOptions)>),
+
+    /// Index the files of every project on a worker thread.
+    IndexProjects,
+
+    /// A worker finished indexing the project files, or the indexing was cancelled.
+    ProjectsIndexed,
 }
 
 #[derive(Debug)]

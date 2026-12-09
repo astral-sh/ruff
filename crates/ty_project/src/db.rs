@@ -979,11 +979,16 @@ pub(crate) mod testing {
 
 #[cfg(test)]
 mod tests {
+    use std::sync::mpsc;
+    use std::thread;
+    use std::time::{Duration, Instant};
+
     use ruff_db::Db as _;
     use ruff_db::files::{FileRootKind, system_path_to_file};
     use ruff_db::system::{DbWithWritableSystem as _, SystemPathBuf, TestSystem};
     use ruff_db::testing::assert_function_query_was_not_run_by_name;
     use ruff_python_trivia::textwrap::dedent;
+    use salsa::Database as _;
     use salsa::plumbing::current_revision;
     use ty_module_resolver::list_modules;
     use ty_python_semantic::Db as _;
@@ -1047,6 +1052,44 @@ mod tests {
         ))]);
 
         assert_eq!(current_revision(&db), revision);
+
+        Ok(())
+    }
+
+    /// `Project::files` holds the index lock while it walks the project, which can take
+    /// seconds for a large project. Applying changes cancels the walk instead of waiting for it.
+    #[test]
+    fn apply_changes_cancels_concurrent_indexing() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        system
+            .memory_file_system()
+            .write_file_all("/project/main.py", "")?;
+        let metadata = ProjectMetadata::new("test", SystemPathBuf::from("/project"));
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+
+        let snapshot = db.clone();
+        let (locked_sender, locked) = mpsc::channel();
+        let indexer = thread::spawn(move || {
+            // Hold the lock like an unfinished walk until the walk is cancelled.
+            let files = snapshot.project().file_set(&snapshot).get();
+            let _ = locked_sender.send(());
+            let deadline = Instant::now() + Duration::from_secs(5);
+            while salsa::Cancelled::catch(|| snapshot.unwind_if_revision_cancelled()).is_ok() {
+                assert!(Instant::now() < deadline, "the walk was not cancelled");
+                thread::sleep(Duration::from_millis(1));
+            }
+            drop(files);
+        });
+        locked.recv()?;
+
+        db.apply_changes(&[ChangeEvent::file_content_changed(SystemPathBuf::from(
+            "/project/main.py",
+        ))]);
+
+        indexer
+            .join()
+            .map_err(|_| anyhow::anyhow!("the walk was not cancelled"))?;
+        assert!(!db.project().is_indexed(&db));
 
         Ok(())
     }

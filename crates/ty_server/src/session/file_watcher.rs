@@ -332,6 +332,11 @@ impl FileWatcherUpdate {
                         return;
                     };
                     completion.apply(session, client);
+                    // Reconciling needs the project files. If they aren't indexed, the update
+                    // after indexing reconciles instead.
+                    if !session.projects_are_indexed(client) {
+                        return;
+                    }
                     // Refreshing a newly covered `site-packages` can reveal an edited
                     // `.pth` file with another search path that needs a watch.
                     if let Some(update) = session.file_watcher.as_mut().and_then(|watcher| {
