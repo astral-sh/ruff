@@ -1121,7 +1121,14 @@ mod tests {
         json!({
             "schema": {"version": "preview"},
             "workspace_root": root.as_str(),
-            "environment": {"root": root.join(".venv"), "python": {"version": "3.13.5"}},
+            "environment": {
+                "root": root.join(".venv"),
+                "python": {"version": "3.13.5"},
+                "packages": {
+                    "parent": {"name": "parent", "editable": false},
+                    "leaf": {"name": "leaf-distribution", "editable": false}
+                }
+            },
             "script": {"path": path.as_str(), "id": "script+test"},
             "resolution": {
                 "script+test": {

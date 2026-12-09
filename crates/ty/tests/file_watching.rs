@@ -4151,10 +4151,9 @@ mod uv_metadata {
         Ok(())
     }
 
-    /// Installing the dependency with `uv pip install` clears the import-not-found diagnostic
-    /// and uv metadata warning without changing the project's manifest or lockfile.
+    /// Installing the dependency clears the import error without changing the manifest or lockfile.
     #[test]
-    fn uv_pip_install_clears_import_and_metadata_errors() -> anyhow::Result<()> {
+    fn uv_pip_install_clears_import_not_found() -> anyhow::Result<()> {
         let mut case = setup_uv(
             UseUv::On,
             &[
@@ -4192,7 +4191,6 @@ mod uv_metadata {
         // The optional dependency is resolved but not installed by setup's `uv sync`.
         assert_snapshot!(case.render_diagnostics(&case.db().check()), @"
         main.py:1:8: error[import-not-found] Cannot resolve imported module `dependency`
-        pyproject.toml: warning[project-manager] Failed to load uv dependency metadata: uv metadata has no module ownership or editable source paths
         ");
 
         // Installing a local package changes the environment without editing the project's
@@ -4204,10 +4202,9 @@ mod uv_metadata {
         Ok(())
     }
 
-    /// Uninstalling the dependency with `uv pip uninstall` reports an import-not-found
-    /// diagnostic and uv metadata warning without changing the project's manifest or lockfile.
+    /// Uninstalling the dependency makes the import fail without changing the manifest or lockfile.
     #[test]
-    fn uv_pip_uninstall_reports_import_and_metadata_errors() -> anyhow::Result<()> {
+    fn uv_pip_uninstall_reports_import_not_found() -> anyhow::Result<()> {
         let mut case = setup_uv(
             UseUv::On,
             &[
@@ -4249,7 +4246,6 @@ mod uv_metadata {
         apply_changes_and_synchronize_project(&mut case, &deleted)?;
         assert_snapshot!(case.render_diagnostics(&case.db().check()), @"
         main.py:1:8: error[import-not-found] Cannot resolve imported module `dependency`
-        pyproject.toml: warning[project-manager] Failed to load uv dependency metadata: uv metadata has no module ownership or editable source paths
         ");
         Ok(())
     }
