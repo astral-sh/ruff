@@ -132,6 +132,52 @@ reveal_type(airflow_version)  # revealed: Literal["3.2.0"]
 reveal_type(amazon_provider_version)  # revealed: Literal["9.15.0"]
 ```
 
+## `from pkgutil import extend_path` with and without an alias
+
+```toml
+[environment]
+extra-paths = ["/first", "/second"]
+```
+
+`/first/namespace/__init__.py`:
+
+```py
+from pkgutil import extend_path
+
+__path__ = extend_path(__path__, __name__)
+```
+
+`/first/namespace/left.py`:
+
+```py
+value = 1
+```
+
+`/second/namespace/__init__.py`:
+
+```py
+from pkgutil import extend_path as _extend_path
+
+__version__ = "1.0"
+__path__ = _extend_path(__path__, __name__)
+```
+
+`/second/namespace/right.py`:
+
+```py
+value = 2
+```
+
+`test.py`:
+
+```py
+from namespace.left import value as left
+from namespace.right import value as right
+
+reveal_type(left)  # revealed: Literal[1]
+reveal_type(right)  # revealed: Literal[2]
+```
+
 ## Normalized module identifiers
 
 Python normalizes identifiers with NFKC, so a namespace declaration can refer to `pkgutil` without

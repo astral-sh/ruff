@@ -91,7 +91,7 @@ use salsa::Setter;
 use crate::script::{script_tag, use_uv_for_script};
 use crate::uv::{
     MetadataTarget, ScriptSyncRequest, ScriptSyncTask, Uv, UvMetadata, UvMetadataError,
-    UvMetadataResult, UvMetadataService, UvSyncTask, uv_executable_error,
+    UvMetadataResult, UvMetadataService, UvSyncTask,
 };
 use crate::{Db, ProjectReloadResult, ProjectSyncProgressFactory, UvSyncProgress};
 
@@ -153,6 +153,14 @@ impl UvEnvironments {
             cancellation,
             progress,
         );
+    }
+
+    /// Cancels queued workspace metadata and discards any result already in flight.
+    pub(crate) fn cancel_project_sync(&self) {
+        if let Some(sync) = self.inner.project.lock().as_mut() {
+            sync.next_request = None;
+            sync.cancellation.cancel();
+        }
     }
 
     /// Returns a receiver for background synchronization wakeups.
@@ -325,6 +333,17 @@ impl UvEnvironments {
             match task {
                 UvSyncTask::Workspace(path) => {
                     let mut project_sync = self.inner.project.lock();
+                    // Cancellation without a replacement means project integration was disabled.
+                    if project_sync.as_ref().is_some_and(|sync| {
+                        sync.next_request.is_none() && sync.cancellation.token().is_cancelled()
+                    }) {
+                        *project_sync = None;
+                        drop(project_sync);
+                        if let Some(progress) = progress {
+                            progress.completed();
+                        }
+                        continue;
+                    }
                     let next = project_sync
                         .as_mut()
                         .and_then(|sync| sync.next_request.take());
@@ -536,8 +555,7 @@ impl UvWorkspace {
     /// Failures are retained as diagnostics for the project to report.
     pub fn discover(path: &SystemPath, system: &dyn System) -> Self {
         let metadata = Uv::new(system)
-            .map_err(uv_executable_error)
-            .map_err(UvMetadataError::Invocation)
+            .map_err(UvMetadataError::Lookup)
             .and_then(|uv| uv.metadata(system, &MetadataTarget::Workspace(path)));
 
         Self::from_metadata_result(metadata)
@@ -549,10 +567,14 @@ impl UvWorkspace {
                 metadata: Some(metadata),
                 error: None,
             },
-            Err(error) => Self {
-                metadata: None,
-                error: Some(error.to_diagnostic(Severity::Warning)),
-            },
+            Err(error) => {
+                let diagnostic = error
+                    .to_diagnostic(Severity::Warning, "Failed to load project metadata from uv");
+                Self {
+                    metadata: None,
+                    error: Some(diagnostic),
+                }
+            }
         }
     }
 }
@@ -613,7 +635,14 @@ pub(crate) struct ScriptEnvironment {
     ///
     /// `None` if synchronization has not completed or completed successfully.
     #[returns(as_ref)]
-    pub(crate) initialization_error: Option<Diagnostic>,
+    pub(crate) initialization_error: Option<ScriptInitializationError>,
+}
+
+#[derive(Debug, PartialEq, Eq, get_size2::GetSize)]
+pub(crate) struct ScriptInitializationError {
+    pub(crate) diagnostic: Diagnostic,
+    /// The setting's source can move without another uv synchronization.
+    pub(crate) explain_uv_setting: bool,
 }
 
 struct UvEnvironmentsInner {
@@ -731,7 +760,21 @@ fn apply_sync_result(
 ) {
     let (uv_metadata, initialization_error) = match Uv::parse_metadata_output(db.system(), output) {
         Ok(metadata) => (Some(metadata), None),
-        Err(error) => (None, Some(error.to_diagnostic(Severity::Error))),
+        Err(error) => (
+            None,
+            Some(ScriptInitializationError {
+                diagnostic: error.to_diagnostic(
+                    Severity::Error,
+                    "Setting up the Python environment with uv failed",
+                ),
+                explain_uv_setting: matches!(
+                    error,
+                    UvMetadataError::Lookup(_)
+                        | UvMetadataError::Invocation { .. }
+                        | UvMetadataError::UnsupportedVersion { .. }
+                ),
+            }),
+        ),
     };
 
     if environment.uv_metadata(db) != uv_metadata.as_ref() {
@@ -795,6 +838,7 @@ mod tests {
     use std::io;
 
     use anyhow::Context;
+    use pep440_rs::Version;
     use ruff_db::Db as _;
     use ruff_db::files::{File, system_path_to_file};
     use ruff_db::system::{DbWithTestSystem, DbWithWritableSystem, SystemPath};
@@ -806,13 +850,27 @@ mod tests {
     use ty_static::EnvVars;
 
     use super::{
-        UvMetadata, UvMetadataError, apply_sync_result, script_environment, script_sync_task,
+        UvMetadata, UvMetadataError, UvWorkspace, apply_sync_result, script_environment,
+        script_sync_task,
     };
     use crate::db::testing::TestDb;
     use crate::metadata::Options;
     use crate::metadata::options::EnvironmentOptions;
     use crate::metadata::value::RelativePathBuf;
     use crate::{Db as _, ProjectMetadata};
+
+    #[test]
+    fn outdated_uv_reports_project_metadata_failure() -> anyhow::Result<()> {
+        let error = UvMetadataError::UnsupportedVersion {
+            executable: "uv".to_owned(),
+            version: Version::new([0, 12, 2]),
+        };
+        let diagnostic = UvWorkspace::from_metadata_result(Err(error))
+            .error
+            .context("expected a project metadata warning")?;
+        insta::assert_snapshot!(diagnostic.headline_message(), @"Failed to load project metadata from uv: Found uv 0.12.2, but uv 0.12.3 or newer is required");
+        Ok(())
+    }
 
     #[test]
     fn disabling_script_uv_discards_pending_synchronization() -> anyhow::Result<()> {
@@ -922,7 +980,7 @@ mod tests {
             &mut db,
             environment,
             &task.request,
-            Err(UvMetadataError::Invocation(io::Error::other("uv failed"))),
+            Err(io::Error::other("uv failed").into()),
         );
         assert!(!resolves_dependency(&db, script));
         Ok(())
@@ -1086,12 +1144,14 @@ mod tests {
             DbWithTestSystem, DbWithWritableSystem, OsSystem, System as _, SystemPath,
             SystemPathBuf,
         };
+        use ruff_ranged_value::ValueSource;
         use salsa::Database as _;
         use ty_python_semantic::Db as _;
         use ty_static::EnvVars;
 
         use super::super::{ScriptEnvironmentAvailability, UvSyncChanges, script_environment};
         use crate::db::testing::TestDb;
+        use crate::metadata::Options;
         use crate::{Db as _, ProjectMetadata, uv_test_env_vars};
 
         #[test]
@@ -1157,6 +1217,37 @@ mod tests {
                     .find(|member| member.name.as_ref() == "member")
                     .map(|member| member.path.as_path()),
                 Some(member_root.as_path())
+            );
+            Ok(())
+        }
+
+        #[test]
+        fn disabled_project_manager_discards_completed_refresh() -> anyhow::Result<()> {
+            let mut case = UvTestCase::project(
+                r#"
+                [project]
+                name = 'example'
+                version = '0.1.0'
+                requires-python = '>=3.8'
+                "#,
+            )?;
+            let root = case.db.project().root(&case.db).to_path_buf();
+            let environments = case.db.uv_environments().clone();
+            environments.request_project_sync(&case.db, &root, &|_, _| None);
+            environments
+                .sync_wakeups()
+                .recv_timeout(Duration::from_secs(30))?;
+
+            environments.cancel_project_sync();
+            let changes = environments.poll_sync(&mut case.db);
+            assert!(changes.project.is_none());
+            assert!(!environments.has_pending_synchronizations());
+            assert!(
+                case.db
+                    .project()
+                    .metadata(&case.db)
+                    .uv_workspace_metadata()
+                    .is_none()
             );
             Ok(())
         }
@@ -1485,18 +1576,19 @@ mod tests {
                 Ok(())
             }
 
-            fn new(
-                file_name: &str,
-                source: &str,
-                uv_workspace_discovery: bool,
-            ) -> anyhow::Result<Self> {
+            fn new(file_name: &str, source: &str, project_uses_uv: bool) -> anyhow::Result<Self> {
                 let temp_dir = tempfile::tempdir()?;
                 let root = SystemPath::from_std_path(temp_dir.path())
                     .context("temporary directory is not a valid UTF-8 path")?;
                 // uv resolves symlinks, including macOS's symlinked temporary directory.
                 let root = OsSystem::default().canonicalize_path(root)?;
-                let metadata = ProjectMetadata::new("test", root.clone())
-                    .with_uv_workspace_discovery(uv_workspace_discovery);
+                let mut metadata = ProjectMetadata::new("test", root.clone());
+                if project_uses_uv {
+                    metadata.set_override_options(Options::from_toml_str(
+                        "project-manager.project = 'uv'",
+                        ValueSource::Cli,
+                    )?);
+                }
                 let mut db = TestDb::new(metadata);
                 db.use_system(OsSystem::new(&root));
                 db.test_system().clear_env_vars();

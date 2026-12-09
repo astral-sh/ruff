@@ -522,8 +522,8 @@ If a version is not specified, ty will try the following techniques in order of 
 to determine a value:
 1. Check for the `project.requires-python` setting in a `pyproject.toml` file
    and use the minimum version from the specified range
-2. Check for an activated or configured Python environment
-   and attempt to infer the Python version of that environment
+2. Try to infer the version from the configured or automatically discovered Python environment.
+   This will often be either a project-local `.venv` or a system interpreter on `PATH`.
 3. Fall back to the default value (see below)
 
 A script uses its inline `environment.python-version` first, then `requires-python`.
@@ -641,7 +641,7 @@ For example, to relax enforcement of rules in test files:
 include = ["tests/**", "**/test_*.py"]
 
 [tool.ty.overrides.rules]
-possibly-unresolved-reference = "warn"
+missing-attribute = "warn"
 ```
 
 Or, to ignore a rule in generated files but retain enforcement in an important file:
@@ -652,7 +652,7 @@ include = ["generated/**"]
 exclude = ["generated/important.py"]
 
 [tool.ty.overrides.rules]
-possibly-unresolved-reference = "ignore"
+missing-attribute = "ignore"
 ```
 
 
@@ -1121,9 +1121,48 @@ Defaults to `false`.
 
 ## `project-manager`
 
+### `project`
+
+The project manager to use for discovering the project's workspace and Python environment.
+
+This setting is in preview and may change between ty releases.
+
+- With `"none"` (the default), ty discovers the project and Python environment itself.
+- With `"uv"`, ty uses [uv](https://docs.astral.sh/uv/) to discover the workspace root,
+  Python environment, and dependency metadata. The environment must already be synchronized;
+  ty does not install project dependencies. uv may update the lockfile. This requires
+  uv 0.12.3 or newer.
+
+An explicit `TY_UV` takes precedence over this setting. If your editor marks the workspace
+as untrusted, ty discovers the project without running uv.
+
+**Default value**: `"none"`
+
+**Type**: `"uv" | "none"`
+
+**Example usage**:
+
+=== "pyproject.toml"
+
+    ```toml
+    [tool.ty.project-manager]
+    project = "uv"
+    ```
+
+=== "ty.toml"
+
+    ```toml
+    [project-manager]
+    project = "uv"
+    ```
+
+---
+
 ### `script`
 
 The project manager to use for scripts with PEP 723 inline metadata.
+
+This setting is in preview and may change between ty releases.
 
 - With `"none"` (the default), ty looks for imported packages in your Python environment.
   Install any third-party packages the script needs in that environment.
@@ -1175,17 +1214,18 @@ Patterns follow a syntax similar to `.gitignore`:
 - `./src` matches both files and directories
 - `src` matches files or directories named `src`
 - `*` matches any (possibly empty) sequence of characters (except `/`).
-- `**` matches zero or more path components.
-  This sequence **must** form a single path component, so both `**a` and `b**` are invalid and will result in an error.
-  A sequence of more than two consecutive `*` characters is also invalid.
-- `?` matches any single character except `/`
-- `[abc]` matches any character inside the brackets. Character sequences can also specify ranges of characters, as ordered by Unicode,
-  so e.g. `[0-9]` specifies any character between `0` and `9` inclusive. An unclosed bracket is invalid.
+- `**` matches zero or more path components when it forms a whole component. For example,
+  `src/**/test.py` matches both `src/test.py` and `src/unit/test.py`. In `b**`, the stars
+  match only within one component. The `**` must end the component, so `**a` is invalid.
+  More than two consecutive stars are also invalid.
+- `?` matches one UTF-8 byte except `/`. For example, `?.py` matches `a.py`, and
+  `??.py` matches `é.py` because `é` takes two bytes.
+- A bracket expression matches one byte from a set or range. For example, `[abc]` matches
+  `a`, `b`, or `c`, and `[0-9]` matches an ASCII digit. An unclosed bracket is invalid.
 - `!pattern` negates a pattern (undoes the exclusion of files that would otherwise be excluded)
 
-All paths are anchored relative to the project root (`src` only
-matches `<project_root>/src` and not `<project_root>/test/src`).
-To exclude any directory or file named `src`, use `**/src` instead.
+Relative patterns start at the project root. `src` matches only `<project_root>/src`,
+while `**/src` matches at any depth. A leading `/`, as in `/src`, denotes an absolute path.
 
 By default, ty excludes commonly ignored directories:
 
@@ -1247,8 +1287,9 @@ to re-include `dist` use `exclude = ["!dist"]`
 
 ### `exclude-scripts`
 
-Whether to exclude files containing PEP 723 inline script metadata unless they are
-explicitly passed on the command line.
+Whether to exclude files containing PEP 723 inline script metadata.
+
+ty checks scripts passed explicitly on the command line unless you use `--force-exclude`.
 
 **Default value**: `false`
 
@@ -1283,15 +1324,17 @@ are type checked.
 - `./src` matches both files and directories
 - `src` matches a file or directory named `src`
 - `*` matches any (possibly empty) sequence of characters (except `/`).
-- `**` matches zero or more path components.
-  This sequence **must** form a single path component, so both `**a` and `b**` are invalid and will result in an error.
-  A sequence of more than two consecutive `*` characters is also invalid.
-- `?` matches any single character except `/`
-- `[abc]` matches any character inside the brackets. Character sequences can also specify ranges of characters, as ordered by Unicode,
-  so e.g. `[0-9]` specifies any character between `0` and `9` inclusive. An unclosed bracket is invalid.
+- `**` matches zero or more path components when it forms a whole component. For example,
+  `src/**/test.py` matches both `src/test.py` and `src/unit/test.py`. In `b**`, the stars
+  match only within one component. The `**` must end the component, so `**a` is invalid.
+  More than two consecutive stars are also invalid.
+- `?` matches one UTF-8 byte except `/`. For example, `?.py` matches `a.py`, and
+  `??.py` matches `é.py` because `é` takes two bytes.
+- A bracket expression matches one byte from a set or range. For example, `[abc]` matches
+  `a`, `b`, or `c`, and `[0-9]` matches an ASCII digit. An unclosed bracket is invalid.
 
-All paths are anchored relative to the project root (`src` only
-matches `<project_root>/src` and not `<project_root>/test/src`).
+Relative patterns start at the project root. `src` matches only `<project_root>/src`,
+while `**/src` matches at any depth. A leading `/`, as in `/src`, denotes an absolute path.
 
 `exclude` takes precedence over `include`.
 

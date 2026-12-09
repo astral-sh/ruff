@@ -37,8 +37,23 @@ fn lint_doc(fixture_path: &Utf8Path, content: String) -> datatest_stable::Result
         "./resources/lint_docs",
         ty_test::RunOptions {
             default_error_rule: Some(rule.name.as_str()),
+            ..ty_test::RunOptions::default()
         },
     )
+}
+
+#[expect(clippy::needless_pass_by_value)]
+fn ruff_pull_types(fixture_path: &Utf8Path, content: String) -> datatest_stable::Result<()> {
+    let resource_path = fixture_path.strip_prefix("../ruff_linter/resources/mdtest")?;
+    let absolute_path = Utf8Path::new(env!("CARGO_MANIFEST_DIR")).join(fixture_path);
+    let relative_path = Utf8Path::new("crates/ruff_linter/resources/mdtest").join(resource_path);
+    let test_name = format!("ruff_pull_types::{resource_path}");
+    RAYON_POOL.with(|pool| {
+        pool.install(|| {
+            ty_test::run_ruff_pull_types(&absolute_path, &relative_path, &content, &test_name)
+        })
+    })?;
+    Ok(())
 }
 
 fn run(
@@ -82,4 +97,5 @@ fn run(
 datatest_stable::harness! {
     { test = mdtest, root = "./resources/mdtest", pattern = r"\.md$" },
     { test = lint_doc, root = "./resources/lint_docs", pattern = r"\.md$" },
+    { test = ruff_pull_types, root = "../ruff_linter/resources/mdtest", pattern = r"\.md$" },
 }

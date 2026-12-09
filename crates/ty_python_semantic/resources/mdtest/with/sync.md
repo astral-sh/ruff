@@ -36,6 +36,23 @@ with suppress(ValueError):
 reveal_type(result)  # revealed: None | str
 ```
 
+If either conversion raises `ValueError`, `state.step` keeps its last assigned value. If both
+succeed, it reaches `2`.
+
+```py
+class State:
+    step: int
+
+def parse(state: State, first: str, second: str) -> None:
+    state.step = 0
+    with suppress(ValueError):
+        int(first)
+        state.step = 1
+        int(second)
+        state.step = 2
+    reveal_type(state.step)  # revealed: Literal[0, 1, 2]
+```
+
 A new name may remain undefined when an exception interrupts its assignment:
 
 ```py
@@ -249,6 +266,25 @@ def cleanup_before_suppression() -> None:
         finally:
             result = "cleaned"
     reveal_type(result)  # revealed: Literal["cleaned"]
+```
+
+The manager can suppress a failed lookup before, inside, or after the `try`. If the inner lookup
+fails, cleanup replaces `"busy"` before the exception reaches the manager.
+
+```py
+def cleanup_between_lookups(row: dict[str, int]) -> None:
+    state = "before"
+    with suppress(KeyError):
+        row["first"]
+        try:
+            state = "busy"
+            row[state]
+        finally:
+            state = "cleaned"
+        state = "after"
+        row["third"]
+        state = "done"
+    reveal_type(state)  # revealed: Literal["before", "cleaned", "after", "done"]
 ```
 
 ## Eager expressions inside a suppressing context manager

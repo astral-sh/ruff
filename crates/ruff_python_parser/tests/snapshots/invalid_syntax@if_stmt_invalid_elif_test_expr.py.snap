@@ -113,6 +113,6 @@ Module(
 3 | elif *x:
 4 |     pass
 5 | elif yield x:
-  |      ^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |      ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 6 |     pass
   |

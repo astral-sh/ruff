@@ -85,7 +85,7 @@ impl<'db> Type<'db> {
                 // whether the types came from the same class, even after decorators.
                 // Other TypedDicts can only match by exact equality, which we checked above.
                 matches!(
-                    (a.class_literal(db).as_static(), b.class_literal(db).as_static()),
+                    (a.static_class_literal(db), b.static_class_literal(db)),
                     (Some(a), Some(b)) if a.body_scope(db) == b.body_scope(db)
                 )
             }
@@ -271,13 +271,15 @@ impl<'db> RecursiveDefinition<'db> {
                 alias.specialization(db),
             ),
             Type::ProtocolInstance(protocol) => {
-                let (origin, specialization) =
-                    protocol.class_origin(db)?.static_class_literal(db)?;
+                let (origin, specialization) = protocol
+                    .class_origin(db)?
+                    .static_class_literal_and_specialization(db)?;
                 (Self::Protocol(origin), specialization)
             }
             Type::TypedDict(typed_dict) => {
-                let (origin, specialization) =
-                    typed_dict.defining_class()?.static_class_literal(db)?;
+                let (origin, specialization) = typed_dict
+                    .defining_class()?
+                    .static_class_literal_and_specialization(db)?;
                 (Self::TypedDict(origin), specialization)
             }
             _ => return None,
@@ -324,24 +326,12 @@ impl<'db> RecursiveDefinition<'db> {
         generic_context.default_specialization(db, known_class)
     }
 
-    fn parameter_identity(
-        db: &'db dyn Db,
-        parameter: BoundTypeVarInstance<'db>,
-    ) -> BoundTypeVarIdentity<'db> {
-        let identity = parameter.identity(db);
-        if identity.is_paramspec(db) {
-            identity.without_paramspec_attr(db)
-        } else {
-            identity
-        }
-    }
-
     /// The identities of this definition's formal parameters, in declaration order.
     fn parameters(self, db: &'db dyn Db) -> impl Iterator<Item = BoundTypeVarIdentity<'db>> {
         self.generic_context(db)
             .into_iter()
             .flat_map(|context| context.variables(db))
-            .map(move |parameter| Self::parameter_identity(db, parameter))
+            .map(move |parameter| parameter.identity(db).binder())
     }
 
     /// Returns `None` if two formal parameters share an identity, since their flows could not be
@@ -359,7 +349,7 @@ impl<'db> RecursiveDefinition<'db> {
     fn may_have_unbounded_specialization(self, db: &'db dyn Db) -> bool {
         #[salsa::tracked(
             returns(copy),
-            cycle_initial=|_, _, _, ()| true,
+            cycle_initial=|_, _, _, _, ()| true,
             heap_size=ruff_memory_usage::heap_size,
         )]
         fn may_have_unbounded_specialization_inner<'db>(
@@ -675,7 +665,7 @@ impl<'db> TypeVisitor<'db> for SpecializationFlowVisitor<'db> {
 
     fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
         if let Type::TypeVar(typevar) = ty {
-            let identity = RecursiveDefinition::parameter_identity(db, typevar);
+            let identity = typevar.identity(db).binder();
             if !self.source_parameters.contains(&identity) {
                 // Nested definitions can capture a type variable from an outer generic scope.
                 // Specialization does not yet retain the parent mapping needed to model it.
@@ -744,7 +734,7 @@ impl<'db> TypeVisitor<'db> for SourceParameterCollector<'_, 'db> {
 
     fn visit_type(&self, db: &'db dyn Db, ty: Type<'db>) {
         if let Type::TypeVar(typevar) = ty {
-            let identity = RecursiveDefinition::parameter_identity(db, typevar);
+            let identity = typevar.identity(db).binder();
             if self.source_parameters.contains(&identity) {
                 self.found
                     .borrow_mut()
@@ -804,14 +794,20 @@ impl<'db> TypeAliasType<'db> {
 
 impl<'db> ProtocolInstanceType<'db> {
     fn definition(self, db: &'db dyn Db) -> Option<Definition<'db>> {
-        let (origin, _) = self.class_origin(db)?.static_class_literal(db)?;
+        let origin = self.class_origin(db)?.static_class_literal(db)?;
         Some(origin.definition(db))
     }
 }
 
 /// An item that provides the identity used to detect active recursive cycles.
-pub trait HasIdentity<'db> {
+pub trait HasIdentity<'db>: PartialEq {
     type Id: PartialEq;
+
+    /// Returns whether revisiting this item should use the detector's recursion fallback.
+    /// Completed visits are cached using the full item.
+    fn is_same_active_visit(&self, other: &Self) -> bool {
+        self == other
+    }
 
     /// Returns `false` if `self` and `other` cannot have the same identity.
     ///
@@ -922,7 +918,8 @@ where
     /// Visits `item`, returning it in `Err` if another active item has the same identity.
     ///
     /// The caller must convert `Err(item)` into an operation-specific conservative result. An
-    /// exact recursive reentry uses the detector's configured fallback and is returned as `Ok`.
+    /// active visit matching [`HasIdentity::is_same_active_visit`] uses the detector's configured
+    /// fallback and is returned as `Ok`.
     ///
     /// Completed results are reused only when `reuse_cached` accepts them. Otherwise, the visit
     /// recomputes the result using the same active recursion guards, without replacing the cached
@@ -935,7 +932,21 @@ where
         reuse_cached: impl FnOnce(&R) -> bool,
         compute: impl FnOnce() -> R,
     ) -> Result<R, T> {
-        let cached_result = self.cache.borrow().get(&item).cloned();
+        self.try_visit_fallible(db, item, reuse_cached, || Ok(compute()), Err)
+    }
+
+    /// Like [`Self::try_visit`], but the computation may stop without producing
+    /// a value. Always release the recursion guard and only cache complete results.
+    #[inline]
+    pub(super) fn try_visit_fallible<E>(
+        &self,
+        db: &'db dyn Db,
+        item: T,
+        reuse_cached: impl FnOnce(&R) -> bool,
+        compute: impl FnOnce() -> Result<R, E>,
+        on_cycle: impl FnOnce(T) -> Result<R, E>,
+    ) -> Result<R, E> {
+        let cached_result = self.completed(&item);
         let was_cached = cached_result.is_some();
         if let Some(result) = cached_result
             && reuse_cached(&result)
@@ -945,22 +956,25 @@ where
 
         match self.begin_active_visit(db, item) {
             CycleDetectorVisit::Ready(result) => Ok(result),
-            CycleDetectorVisit::Cycle(item) => Err(item),
-            CycleDetectorVisit::Pending(item) => {
-                let result = compute();
-                if was_cached {
+            CycleDetectorVisit::Cycle(item) => on_cycle(item),
+            CycleDetectorVisit::Pending(item) => match compute() {
+                Ok(result) if !was_cached => Ok(self.finish_visit(item, result)),
+                result => {
                     self.finish_active_visit(&item);
-                    Ok(result)
-                } else {
-                    Ok(self.finish_visit(item, result))
+                    result
                 }
-            }
+            },
         }
     }
 
+    /// Returns a completed result without starting an active visit.
+    pub(super) fn completed(&self, item: &T) -> Option<R> {
+        self.cache.borrow().get(item).cloned()
+    }
+
     fn begin_visit(&self, db: &'db dyn Db, item: T) -> CycleDetectorVisit<T, R> {
-        if let Some(result) = self.cache.borrow().get(&item) {
-            return CycleDetectorVisit::Ready(result.clone());
+        if let Some(result) = self.completed(&item) {
+            return CycleDetectorVisit::Ready(result);
         }
 
         self.begin_active_visit(db, item)
@@ -968,7 +982,10 @@ where
 
     fn begin_active_visit(&self, db: &'db dyn Db, item: T) -> CycleDetectorVisit<T, R> {
         let seen = self.seen.borrow();
-        if seen.iter().any(|active| active.item == item) {
+        if seen
+            .iter()
+            .any(|active| item.is_same_active_visit(&active.item))
+        {
             return CycleDetectorVisit::Ready(self.fallback.clone());
         }
 

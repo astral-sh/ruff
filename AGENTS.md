@@ -26,6 +26,8 @@ If you have permission, apply the selected labels when creating the PR or afterw
 that the PR's actual labels include them and have the intended effect on each changelog. If the
 available labels or a Rooster configuration could not be inspected, say so when reporting the PR.
 
+In PR descriptions, don't list checks that CI already runs.
+
 ## Code Review Rules
 
 For security reviews of Ruff and ty runtime changes, use the
@@ -53,6 +55,10 @@ trust boundaries and calibrate severity.
 Write every mdtest paragraph, code comment, piece of documentation, PR description, and GitHub issue for its eventual reader, not for the current Codex conversation. Determine the reader's knowledge, purpose, and likely questions privately; do not add an audience-analysis section to the artifact.
 
 Base public-facing text on the final code, complete final diff, relevant issue, and verified evidence. Explain the observable behavior or problem before implementation details. Use established technical terminology and the actual names of types, functions, files, and invariants.
+
+Start a struct's doc comment by saying what the struct represents. Start a method's doc comment by saying what the method does. Explain the contract and key invariants so a new caller can use the struct or method without reading existing call sites.
+
+Use an inline comment at the call site to explain why a particular caller needs that behavior. Include that motivation in the doc comment only if it matters to every user. For example, a method's doc comment might guarantee that it returns definitions in source order. The reason a diagnostic highlights the first definition belongs with the code that builds the diagnostic.
 
 Do not mention discarded alternatives, intermediate edits, private instructions, tool usage, branch or draft status, local test commands, or session history unless the reader needs that information to understand the final result. Do not describe reverted changes as part of the final change.
 
@@ -120,6 +126,8 @@ When running tests with `INSTA_FORCE_PASS=1`, check for `.pending-snap` files if
 Never edit snapshot files or inline snapshot bodies manually. Regenerate them by running the relevant tests with the snapshot-update environment variables documented above, then review the generated diff.
 
 ## Writing mdtests
+
+- To check an inferred type, use `reveal_type` without an import, as in `reveal_type(1)  # revealed: Literal[1]`. The mdtest harness checks that ty displays exactly the type written after `# revealed:`. Reserve `assert_type` for tests of the directive itself or of type equivalence that the displayed type alone cannot establish.
 
 - Write mdtests as readable, literate specifications, and minimize the context a reader must hold in mind. Prefer short, focused code blocks, and define types, fixtures, and helpers close to the assertions that use them. Sections and subsections can be long when they develop a coherent topic through many short examples interspersed with prose. Do not split a subsection, or flag it in review, solely because of its length. Give independent scenarios separate sibling Markdown test headings at the same level; only introduce child headings if any existing code beneath their parent is first moved into child sections. When scenarios need shared setup, interleave short prose-and-code blocks under the same heading.
 

@@ -2646,6 +2646,25 @@ def constrained_typed_dict_pattern_is_exhaustive(value: U) -> int:
             return 1
 ```
 
+Even with `Any` in the union, a failed `Mapping()` pattern rules out all mappings, including
+`Movie`. After `dict()` fails, we exclude `Movie` separately because it isn't a subtype of `dict`.
+
+```py
+from typing import Any
+
+def after_mapping(value: Movie | Any) -> None:
+    match value:
+        case Mapping():
+            return
+    reveal_type(value)  # revealed: Any & ~Top[Mapping[Unknown, object]]
+
+def after_dict(value: Movie | Any) -> None:
+    match value:
+        case dict():
+            return
+    reveal_type(value)  # revealed: Any & ~Movie & ~Top[dict[Unknown, Unknown]]
+```
+
 ## Required `TypedDict` keys
 
 A mapping pattern is exhaustive for a `TypedDict` when every key in the pattern names a required
@@ -3649,7 +3668,7 @@ subject, so their patterns do not narrow that assignment.
 def reassign_capture(value: int | str, flag: bool) -> None:
     match value:
         case value if (value := "changed") and flag:
-            pass
+            return
         case int():
             reveal_type(value)  # revealed: Literal["changed"]
 ```
@@ -4021,6 +4040,22 @@ def test_match_value_sequence(value: object) -> None:
     match value:
         case [1]:
             reveal_type(value[0])  # revealed: object
+```
+
+## Ruling out a boolean with an integer pattern
+
+The pattern `0` matches both `0` and `False`. If both alternatives fail, the only remaining value is
+`True`.
+
+```py
+from typing import Literal
+
+def match_zero(value: bool | Literal[0, "stop"]) -> None:
+    match value:
+        case 0 | "stop":
+            pass
+        case other:
+            reveal_type(other)  # revealed: Literal[True]
 ```
 
 ## String-literal origin in value patterns

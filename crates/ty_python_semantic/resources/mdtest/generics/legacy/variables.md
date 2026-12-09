@@ -74,12 +74,41 @@ reveal_type(tuple_with_typevar[1])  # revealed: TypeVar
 ```py
 from typing import Generic, TypeVar
 
-# error: [mismatched-type-name]
+# error: [mismatched-typevar-name]
 T = TypeVar("Q")
+reveal_type(T.__name__)  # revealed: Literal["Q"]
 
 class Box(Generic[T]): ...
 
 reveal_type(Box[int]())  # revealed: Box[int]
+```
+
+### Name supplied at runtime
+
+When ty cannot verify the name match, it displays the `TypeVar` using the assignment target.
+
+```py
+from typing import TypeVar
+
+def runtime_name() -> str:
+    return "T"
+
+T = TypeVar(runtime_name())  # error: [mismatched-typevar-name]
+
+def as_text(value: T) -> str:
+    # snapshot: invalid-explicit-return
+    return value
+```
+
+```snapshot
+error[invalid-explicit-return]: Return type does not match returned value
+  --> src/mdtest_snippet.py:10:12
+   |
+ 8 | def as_text(value: T) -> str:
+   |                          --- Expected `str` because of return type
+ 9 |     # snapshot: invalid-explicit-return
+10 |     return value
+   |            ^^^^^ expected `str`, found `T@as_text`
 ```
 
 ### Shadowing checks use the binding name
@@ -93,7 +122,7 @@ S = TypeVar("S")
 T = TypeVar("T")
 
 # This recovers as the `Q` binding for source-level name resolution.
-# error: [mismatched-type-name]
+# error: [mismatched-typevar-name]
 Q = TypeVar("T")
 
 class Outer(Generic[Q]):
@@ -1593,6 +1622,35 @@ class Parent(Root["Child[P]"], Generic[P]): ...
 class Child(Parent[C]): ...
 
 reveal_type(Child[int]())  # revealed: Child[int]
+```
+
+### Exhaustive narrowing of an inherited default
+
+`Child.Other` supplies the default for `Root`. Every member of the union is an instance of `Root` or
+`int`, since `Child` inherits from `Root`.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Generic, TypeAlias, TypeVar
+
+T = TypeVar("T", default="Child.Other")
+U = TypeVar("U", default="Root")
+
+class Root(Generic[T]):
+    Item: TypeAlias = "Root[int] | int"
+    Other: TypeAlias = "Item | Child[str]"
+    value: T
+
+class Child(Root[U]): ...
+
+def f(x: Root) -> int:
+    reveal_type(x.value)  # revealed: Root[int] | int | Child[str]
+    if isinstance(x.value, (Root, int)):
+        return 1
 ```
 
 ### A generic default with an inherited type argument

@@ -267,6 +267,10 @@ class Path:
         raise NotImplementedError
 
 reveal_type(Path().parent)  # revealed: Path
+
+class RelativePath(Path): ...
+
+reveal_type(RelativePath().parent)  # revealed: RelativePath
 ```
 
 This also works when a setter is defined:
@@ -448,6 +452,8 @@ class C:
 c = C()
 c.attr = 1
 
+reveal_type(C.attr)  # revealed: property
+
 # error: [not-callable] "property has no getter"
 C.attr.__get__(c, C)
 # error: [not-callable] "property has no getter"
@@ -473,6 +479,18 @@ reveal_type(C.attr.__get__("wrong", C))  # revealed: int
 
 # error: [invalid-argument-type] "Argument to function `C.attr` is incorrect: Expected `C`"
 reveal_type(property.__get__(C.attr, "wrong", C))  # revealed: int
+```
+
+Reusing the property on another class preserves the descriptor on class access. Reading it on an
+instance still checks the original getter's receiver.
+
+```py
+class Other:
+    attr = C.attr
+
+reveal_type(Other.attr)  # revealed: property
+# error: [invalid-attribute-access] "Expected `C`, found `Other`"
+reveal_type(Other().attr)  # revealed: int
 ```
 
 ### Non-returning setter

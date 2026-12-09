@@ -1,7 +1,7 @@
 use crate::db::{Db, ProjectDatabase};
 use crate::script::script_tag;
 use crate::watch::{ChangeEvent, CreatedKind, DeletedKind};
-use crate::{GlobFilterCheckMode, ProjectMetadata, ProjectReloadResult};
+use crate::{GlobFilterCheckMode, ProjectMetadata, ProjectReloadResult, UvWorkspace};
 use std::collections::BTreeSet;
 
 use crate::walk::{ProjectFilesWalker, create_walker_builder};
@@ -100,7 +100,7 @@ impl ProjectDatabase {
         let metadata = project.metadata(self);
         let configuration_paths = ConfigurationPaths::from_metadata(metadata);
         // The initial uv metadata request may have failed before a workspace could be discovered.
-        let uv_workspace_discovery_enabled = metadata.uv_workspace_discovery_enabled();
+        let project_uses_uv = metadata.project_uses_uv();
         let resolved_environment = project
             .program_settings(self)
             .last_usable_python_environment()
@@ -167,7 +167,7 @@ impl ProjectDatabase {
 
             // Recreating an environment can change uv's reported interpreter and installed
             // module ownership without changing the lockfile.
-            if uv_workspace_discovery_enabled
+            if project_uses_uv
                 && !reload_project
                 && (environment_changed || affects_uv_metadata(self, change))
             {
@@ -267,9 +267,16 @@ impl ProjectDatabase {
                         };
 
                         if is_file {
-                            if !project
-                                .is_file_included(self, path)
-                                .should_index_file(self.system(), path)
+                            let inclusion = project.is_file_included(self, path);
+                            if !inclusion.is_included() {
+                                continue;
+                            }
+
+                            // `should_index_file` also checks the file type. Files named on the command
+                            // line can be extensionless, but must still pass the path filters when
+                            // `--force-exclude` is set.
+                            if !inclusion.should_index_file(self.system(), path)
+                                && !project.is_file_explicitly_included(self, path)
                             {
                                 continue;
                             }
@@ -280,10 +287,10 @@ impl ProjectDatabase {
                                 && let Ok(file) = system_path_to_file(self, path)
                             {
                                 let is_script = script_tag(self, file).is_some();
-                                // Explicitly included files are checked even when scripts are otherwise excluded.
                                 let exclude_script = is_script
                                     && project.settings(self).src().exclude_scripts
-                                    && !project.is_file_explicitly_included(self, file);
+                                    && (project.force_exclude(self)
+                                        || !project.is_file_explicitly_included(self, path));
 
                                 if exclude_script {
                                     project.remove_file(self, file);
@@ -371,15 +378,18 @@ impl ProjectDatabase {
                 .ancestors()
                 .find(|path| self.system().is_directory(path))
                 .unwrap_or(&project_root);
-            let metadata = project.metadata(self);
-            if metadata.uv_workspace_discovery_enabled() {
-                result.project_sync_path = Some(path.to_path_buf());
-            } else {
-                // We're not refreshing uv metadata, so use the existing workspace.
-                let workspace = metadata.uv_workspace().clone();
-                match project.rediscover(self, path, workspace) {
-                    Ok(ProjectReloadResult::Unchanged) => {}
-                    Ok(ProjectReloadResult::Changed { files_changed }) => {
+            match project
+                .metadata(self)
+                .rediscover(self.system(), path, UvWorkspace::default())
+            {
+                Ok(metadata) if metadata.project_uses_uv() => {
+                    result.project_sync_path = Some(path.to_path_buf());
+                }
+                Ok(metadata) => {
+                    self.uv_environments().cancel_project_sync();
+                    if let ProjectReloadResult::Changed { files_changed } =
+                        project.apply_rediscovered_metadata(self, metadata)
+                    {
                         result.project_changed = true;
                         result.changed_files.mark_unknown();
                         if files_changed {
@@ -388,16 +398,16 @@ impl ProjectDatabase {
                             return result;
                         }
                     }
-                    Err(error) => {
-                        let error = anyhow::Error::new(error);
-                        tracing::error!(
-                            "Failed to load project, keeping old project configuration: {error:#}"
-                        );
-                        if reload_project_files {
-                            project.reload_files(self);
-                            result.changed_files.mark_unknown();
-                            return result;
-                        }
+                }
+                Err(error) => {
+                    let error = anyhow::Error::new(error);
+                    tracing::error!(
+                        "Failed to load project, keeping old project configuration: {error:#}"
+                    );
+                    if reload_project_files {
+                        project.reload_files(self);
+                        result.changed_files.mark_unknown();
+                        return result;
                     }
                 }
             }

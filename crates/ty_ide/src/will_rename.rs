@@ -502,7 +502,7 @@ impl<'a, 'db> ImportStatementVisitor<'a, 'db> {
         if let Some(new_bound_name) = bound_name_replacement(alias, &new_imported_name) {
             let definition =
                 ty_python_core::semantic_index(self.model.db(), self.model.program_file())
-                    .expect_single_definition(alias);
+                    .expect_single_definition(self.model.db(), alias);
             self.changes
                 .bound_name_changes
                 .insert(definition, new_bound_name.to_owned());

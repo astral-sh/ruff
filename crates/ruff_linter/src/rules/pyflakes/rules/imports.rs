@@ -51,16 +51,17 @@ impl Violation for ImportShadowedByLoopVar {
 
 /// F402
 pub(crate) fn import_shadowed_by_loop_var(checker: &Checker, scope_id: ScopeId, scope: &Scope) {
+    let semantic = checker.semantic();
     for (name, binding_id) in scope.bindings() {
-        for shadow in checker.semantic().shadowed_bindings(scope_id, binding_id) {
+        for shadow in semantic.shadowed_bindings(scope_id, binding_id) {
             // If the shadowing binding isn't a loop variable, abort.
-            let binding = &checker.semantic().bindings[shadow.binding_id()];
+            let binding = &semantic.bindings[shadow.binding_id()];
             if !binding.kind.is_loop_var() {
                 continue;
             }
 
             // If the shadowed binding isn't an import, abort.
-            let shadowed = &checker.semantic().bindings[shadow.shadowed_id()];
+            let shadowed = &semantic.bindings[shadow.shadowed_id()];
             if !matches!(
                 shadowed.kind,
                 BindingKind::Import(..)
@@ -71,11 +72,19 @@ pub(crate) fn import_shadowed_by_loop_var(checker: &Checker, scope_id: ScopeId, 
                 continue;
             }
 
-            // If the bindings are in different forks, abort.
+            // Abort unless one binding's branch contains the other's. A loop variable nested
+            // in a branch below the import (or vice versa) still shadows it, as in:
+            // ```python
+            // from os import path
+            //
+            // if condition:
+            //     for path in paths:
+            //         ...
+            // ```
             if shadowed.source.is_none_or(|left| {
-                binding
-                    .source
-                    .is_none_or(|right| !checker.semantic().same_branch(left, right))
+                binding.source.is_none_or(|right| {
+                    !(semantic.dominates(left, right) || semantic.dominates(right, left))
+                })
             }) {
                 continue;
             }
@@ -120,14 +129,14 @@ pub(crate) fn import_shadowed_by_loop_var(checker: &Checker, scope_id: ScopeId, 
 /// [PEP 8]: https://peps.python.org/pep-0008/#imports
 #[derive(ViolationMetadata)]
 #[violation_metadata(stable_since = "v0.0.18", category = Category::Restriction)]
-pub(crate) struct UndefinedLocalWithImportStar {
+pub(crate) struct StarImport {
     pub(crate) name: String,
 }
 
-impl Violation for UndefinedLocalWithImportStar {
+impl Violation for StarImport {
     #[derive_message_formats]
     fn message(&self) -> String {
-        let UndefinedLocalWithImportStar { name } = self;
+        let StarImport { name } = self;
         format!("`from {name} import *` used; unable to detect undefined names")
     }
 }
@@ -204,14 +213,14 @@ impl Violation for LateFutureImport {
 /// ```
 #[derive(ViolationMetadata)]
 #[violation_metadata(stable_since = "v0.0.44", category = Category::Restriction)]
-pub(crate) struct UndefinedLocalWithImportStarUsage {
+pub(crate) struct PossiblyUndefinedNameWithStarImport {
     pub(crate) name: String,
 }
 
-impl Violation for UndefinedLocalWithImportStarUsage {
+impl Violation for PossiblyUndefinedNameWithStarImport {
     #[derive_message_formats]
     fn message(&self) -> String {
-        let UndefinedLocalWithImportStarUsage { name } = self;
+        let PossiblyUndefinedNameWithStarImport { name } = self;
         format!("`{name}` may be undefined, or defined from star imports")
     }
 }
@@ -246,14 +255,14 @@ impl Violation for UndefinedLocalWithImportStarUsage {
 /// [PEP 8]: https://peps.python.org/pep-0008/#imports
 #[derive(ViolationMetadata)]
 #[violation_metadata(stable_since = "v0.0.37", category = Category::Correctness)]
-pub(crate) struct UndefinedLocalWithNestedImportStarUsage {
+pub(crate) struct NonModuleLevelStarImport {
     pub(crate) name: String,
 }
 
-impl Violation for UndefinedLocalWithNestedImportStarUsage {
+impl Violation for NonModuleLevelStarImport {
     #[derive_message_formats]
     fn message(&self) -> String {
-        let UndefinedLocalWithNestedImportStarUsage { name } = self;
+        let NonModuleLevelStarImport { name } = self;
         format!("`from {name} import *` only allowed at module level")
     }
 }

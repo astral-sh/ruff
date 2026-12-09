@@ -63,6 +63,26 @@ reveal_type(f(True))  # revealed: Literal[True]
 reveal_type(f("string"))  # revealed: Literal["string"]
 ```
 
+## Inferring a type variable through an identity alias
+
+The expected callback return type `Id[R]` expands to `R`, so a callback returning the caller's type
+variable `T` lets us infer `T` for `R`.
+
+```py
+from typing import Callable, TypeVar
+from typing_extensions import TypeAliasType
+
+T = TypeVar("T")
+R = TypeVar("R")
+Id = TypeAliasType("Id", T, type_params=(T,))
+
+def run(callback: Callable[[], Id[R]]) -> R:
+    return callback()
+
+def check(callback: Callable[[], T]):
+    reveal_type(run(callback))  # revealed: T@check
+```
+
 ## Conditional imports of `Type`
 
 Either binding of `Type` lets ty infer `T` from the class passed to `make`.
@@ -513,6 +533,117 @@ def invalid_argument_with_context(value: Callable[[], S]) -> list[str]:
     return box_callable(value)  # error: [invalid-argument-type]
 ```
 
+`consume` expects to read a `str` from `source.value`. We can't assume a compatible specialization
+of `Source[T]`: a caller of `wrapper` could pass a `Source[object]` whose `value` is `42`.
+
+```py
+from typing import Protocol, TypeVar
+
+Element = TypeVar("Element")
+
+class Source(Protocol[Element]):
+    value: Element
+
+SourceT = TypeVar("SourceT", bound=Source[object])
+Text = TypeVar("Text", bound=str)
+
+def consume(source: Source[Text]) -> str:
+    return source.value
+
+def wrapper(source: SourceT) -> None:
+    consume(source)  # error: [invalid-argument-type]
+```
+
+## Preserving the caller's type variable with an aliased union bound
+
+The invariant list and the callback's input and output both require `T` to match `U`. Every
+specialization of `U` satisfies the shared `Scalar` bound.
+
+```py
+from collections.abc import Callable
+from typing import TypeVar
+from typing_extensions import TypeAliasType
+
+Scalar = TypeAliasType("Scalar", int | str)
+T = TypeVar("T", bound=Scalar)
+U = TypeVar("U", bound=Scalar)
+
+def first(items: list[T] | None) -> T | None:
+    return items[0] if items is not None and items else None
+
+def apply(fn: Callable[[T], T], value: T) -> T:
+    return fn(value)
+
+def forward(items: list[U], fn: Callable[[U], U], value: U) -> None:
+    reveal_type(first(items))  # revealed: U@forward | None
+    reveal_type(apply(fn, value))  # revealed: U@forward
+```
+
+## Preserving an argument through a gradual upper bound
+
+In the call on the last line of this example, we should infer `list[T]`, not substitute `Any` for
+`T` (due to the `list[Any]` upper bound) and infer `list[Any]`:
+
+```py
+from typing import Any, TypeVar
+
+L = TypeVar("L", bound=list[Any])
+T = TypeVar("T")
+
+def keep(items: L) -> L:
+    return items
+
+def forward(items: list[T]) -> list[T]:
+    return reveal_type(keep(items))  # revealed: list[T@forward]
+```
+
+## Matching a narrowed type variable against union arms
+
+After narrowing, `list[T]` fixes `T` to `Choices`, even with an extra type-variable arm. Testing for
+overlap with `Mixed[S, T]` can exhaust the budget by partitioning the literals between `S` and `T`.
+
+```py
+from typing import Literal, TypeVar
+from typing_extensions import assert_type
+
+Choices = Literal[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]
+S = TypeVar("S")
+T = TypeVar("T")
+U = TypeVar("U", bound=list[Choices] | None)
+V = TypeVar("V", bound=str)
+
+class Mixed(list[S | T]): ...
+
+def infer(x: list[T] | Mixed[S, T]) -> T:
+    raise NotImplementedError
+
+def infer_with_extra(x: list[T] | Mixed[S, T] | V) -> T:
+    raise NotImplementedError
+
+def infer_reversed(x: Mixed[S, T] | list[T] | V) -> T:
+    raise NotImplementedError
+
+def check(x: U):
+    if x is not None:
+        assert_type(infer(x), Choices)
+        assert_type(infer_with_extra(x), Choices)
+        assert_type(infer_reversed(x), Choices)
+```
+
+If no arm overlaps the narrowed argument, both bound violations should still be reported.
+
+```py
+W = TypeVar("W", bound=bytes)
+X = TypeVar("X", bound=Choices | None)
+
+def reject(x: V | W | None) -> None: ...
+def check_disjoint(x: X):
+    if x is not None:
+        # error: [invalid-argument-type] "does not satisfy upper bound `str`"
+        # error: [invalid-argument-type] "does not satisfy upper bound `bytes`"
+        reject(x)
+```
+
 ## Inferring a bound from a narrowed protocol
 
 Narrowing to `Text` supplies a `str` return type that satisfies the bound, even when the original
@@ -625,6 +756,31 @@ def extend(values: list[T], other: list[T]) -> None:
 
     # error: [invalid-argument-type] "Expected `Iterable[T@extend]`, found `list[int]`"
     values.extend([1])
+```
+
+## Passing bound methods with a specialized receiver
+
+A method restricted to `Box[int]` is a valid callback when the receiver has that specialization. A
+caller with a `Box[T]` cannot assume its element type is `int`.
+
+```py
+from collections.abc import Callable
+from typing import Generic, TypeVar
+
+T = TypeVar("T")
+
+class Box(Generic[T]):
+    value: T
+
+    def get_int(self: "Box[int]") -> int:
+        return self.value
+
+def invoke(callback: Callable[[], T]) -> T:
+    return callback()
+
+def forward(box: Box[T], ints: Box[int]) -> None:
+    invoke(box.get_int)  # error: [invalid-argument-type]
+    reveal_type(invoke(ints.get_int))  # revealed: int
 ```
 
 ## Generic callbacks in bound method calls
@@ -1357,6 +1513,54 @@ def f(value: T):
     reveal_type(value + value)  # revealed: Unknown
 ```
 
+## A bounded receiver implementing an operator protocol
+
+The bound defines the available operators. Their generic receiver is the caller's `R`, so the
+products and their sum retain that type.
+
+```py
+from operator import mul
+from typing import Protocol, TypeVar
+
+T = TypeVar("T")
+
+class Ring(Protocol):
+    def __mul__(self: T, other: T, /) -> T: ...
+    def __add__(self: T, other: T, /) -> T: ...
+
+R = TypeVar("R", bound=Ring)
+
+def dot(left: list[R], right: list[R], start: R) -> R:
+    reveal_type(mul(start, start))  # revealed: R@dot
+    result = sum(map(mul, left, right), start)
+    reveal_type(result)  # revealed: R@dot
+    return result
+```
+
+An alias for a nominal bound also preserves the receiver type, even when the protocol parameter is
+optional. The bound still restricts the other operand to `int`.
+
+```py
+from _typeshed import SupportsMul
+from typing_extensions import TypeAliasType
+
+class Scalable:
+    def __mul__(self: T, factor: int, /) -> T:
+        return self
+
+ScalableAlias = TypeAliasType("ScalableAlias", Scalable)
+S = TypeVar("S", bound=ScalableAlias)
+
+def twice(value: SupportsMul[int, T] | None) -> T:
+    assert value is not None
+    return value * 2
+
+def scale(value: S) -> S:
+    mul(value, "bad")  # error: [no-matching-overload]
+    reveal_type(twice(value))  # revealed: S@scale
+    return mul(value, 2)
+```
+
 ## Unary operators on bounded type variables
 
 When a unary method returns `Self`, the operator preserves the operand's type variable.
@@ -1705,6 +1909,179 @@ class B(Base): ...
 def check(receiver: A | B, ints: list[int]) -> None:
     receiver.run(0, 1, "ok")  # ok
     receiver.run(0, *ints)  # error: [invalid-argument-type]
+```
+
+## Overload resolution with a union upper bound
+
+If no overload accepts `T` directly, we try each member of its union bound. Every member must match.
+Here, the `bytearray` overload returns `bytes`, so the combined result is `str | bytes` and we can't
+promise to return `T`.
+
+`overloaded.pyi`:
+
+```pyi
+from typing import overload
+
+@overload
+def freeze(x: str) -> str: ...
+@overload
+def freeze(x: bytearray) -> bytes: ...
+```
+
+```py
+from typing import TypeVar
+from overloaded import freeze
+
+T = TypeVar("T", bound=str | bytearray)
+
+def good(x: T) -> tuple[T, str | bytes]:
+    reveal_type(freeze(x))  # revealed: str | bytes
+    return x, freeze(x)  # ok
+
+def bad(x: T) -> T:
+    # error: [invalid-explicit-return] "expected `T@bad`, found `str | bytes`"
+    return freeze(x)
+
+U = TypeVar("U", bound=str | int)
+
+def unsupported(x: U) -> None:
+    freeze(x)  # error: [no-matching-overload]
+```
+
+## Union bounds after alias expansion and narrowing
+
+A union alias inside a bound and a bounded type variable inside a union can both contribute
+alternatives. If the argument has been narrowed, only the remaining alternatives need to match.
+
+```py
+from typing import TypeVar, overload
+from typing_extensions import TypeAliasType
+
+@overload
+def size(x: str) -> int: ...
+@overload
+def size(x: bytes) -> int: ...
+@overload
+def size(x: None) -> int: ...
+def size(x):
+    return 0 if x is None else len(x)
+
+Text = TypeAliasType("Text", str | bytes)
+T = TypeVar("T", bound=Text | None)
+U = TypeVar("U", bound=Text)
+V = TypeVar("V", bound=str | bytes | int)
+
+def nested(x: T) -> None:
+    reveal_type(size(x))  # revealed: int
+
+def mixed(x: U | None) -> None:
+    reveal_type(size(x))  # revealed: int
+
+def narrowed(x: V) -> None:
+    size(x)  # error: [no-matching-overload]
+    if not isinstance(x, int):
+        reveal_type(size(x))  # revealed: int
+```
+
+## Preserving a type variable during overload argument expansion
+
+In `or_default(x, value)`, expanding `value` alone lets us keep the original type `T` for the
+default. In `or_default(None, value=x)`, we need to split `T` itself. The string case still returns
+`x`, so its type is `T & str`.
+
+`overloaded.pyi`:
+
+```pyi
+from typing import TypeVar, overload
+
+T = TypeVar("T")
+S = TypeVar("S", bound=str)
+
+@overload
+def or_default(default: T, value: None) -> T: ...
+@overload
+def or_default(default: object, value: S) -> S: ...
+```
+
+```py
+from typing import TypeVar
+from overloaded import or_default
+
+T = TypeVar("T", bound=str | None)
+
+def check(x: T, value: str | None) -> None:
+    reveal_type(or_default(x, None))  # revealed: T@check
+    reveal_type(or_default(x, value))  # revealed: str | T@check
+    reveal_type(or_default(None, value=x))  # revealed: (T@check & str) | None
+```
+
+## Preserving unrelated arguments when expanding a bound
+
+Only `key` determines which overload matches. Expanding it first lets us infer a single list type
+for the whole union in `value`. When `value` comes first, we split off `None` but can still keep `T`
+intact, whether the key is a union or a type variable with that bound.
+
+```py
+from typing import TypeVar, overload
+
+V = TypeVar("V")
+
+@overload
+def collect(key: str, value: V) -> list[V]: ...
+@overload
+def collect(key: bytes, value: V) -> list[V]: ...
+def collect(key, value):
+    return [value]
+
+K = TypeVar("K", bound=str | bytes)
+T = TypeVar("T", bound=str | bytes)
+
+def check(key: K, plain: str | bytes, value: T | None) -> None:
+    reveal_type(collect(key, value))  # revealed: list[T@check | None]
+    reveal_type(collect(value=value, key=plain))  # revealed: list[T@check] | list[None]
+    reveal_type(collect(value=value, key=key))  # revealed: list[T@check] | list[None]
+```
+
+If `None` has its own overload, each argument can match an overload independently. Once we split
+`value` into `T` and `None`, splitting `key` is enough. Splitting `T` as well would lose the
+`list[T]` result.
+
+```py
+S = TypeVar("S", bound=str | bytes)
+
+@overload
+def maybe_collect(value: S, key: str) -> list[S]: ...
+@overload
+def maybe_collect(value: S, key: bytes) -> list[S]: ...
+@overload
+def maybe_collect(value: None, key: str | bytes) -> None: ...
+def maybe_collect(value, key):
+    return None if value is None else [value]
+
+def optional(value: T | None, key: K) -> None:
+    reveal_type(maybe_collect(value, key))  # revealed: list[T@optional] | None
+```
+
+## Retrying with a union bound after reaching the expansion limit
+
+Expanding the two tuples would produce 1,024 argument lists. Splitting the bound of `key` resolves
+the call in just two cases, with both tuples left intact.
+
+```py
+from typing import TypeVar, overload
+
+@overload
+def lookup(key: str, a: object, b: object) -> str: ...
+@overload
+def lookup(key: bytes, a: object, b: object) -> bytes: ...
+def lookup(key, a, b):
+    return key
+
+Flags = tuple[bool, bool, bool, bool, bool]
+K = TypeVar("K", bound=str | bytes)
+
+def check(key: K, flags: Flags) -> None:
+    reveal_type(lookup(key, flags, flags))  # revealed: str | bytes
 ```
 
 ## Independent specializations during overload argument expansion
@@ -2383,6 +2760,17 @@ reveal_type(nested_unbox(Box[AnyBox]()))  # revealed: Any
 reveal_type(nested_unbox(WrappedBox()))  # revealed: Any
 ```
 
+The same holds when the parameter names the generic base through a type alias:
+
+```py
+OptionalBox = Box[T | None]
+
+def unbox_alias(value: OptionalBox[T] | int) -> T:
+    raise NotImplementedError
+
+reveal_type(unbox_alias(AnyBox()))  # revealed: Any
+```
+
 Recursively specialized bases still allow a finite result: extracting the element type does not
 require expanding that element's own bases indefinitely.
 
@@ -2586,6 +2974,30 @@ reveal_type(f(g("a")))  # revealed: tuple[Literal["a"] | None, int]
 reveal_type(g(f("a")))  # revealed: tuple[Literal["a"], int] | None
 ```
 
+Inside `find`, `wrap(value)` has type `list[T]` for any `T` the caller chooses. Calling `first` on
+that list gives `T | None`, which matches `find`'s return annotation.
+
+```py
+def wrap(value: T) -> list[T]:
+    return [value]
+
+def first(items: list[T]) -> T | None:
+    return next(iter(items), None)
+
+def find(value: T) -> T | None:
+    return first(wrap(value))  # ok
+```
+
+The two arguments to `next` contribute separately to its return type. `iter(items)` yields the
+caller's `T`, and the `None` default covers the empty-list case.
+
+```py
+I = TypeVar("I", bound=int)
+
+def first_int(items: list[I]) -> I | None:
+    return reveal_type(next(iter(items), None))  # revealed: I@first_int | None
+```
+
 ## List literals with ambiguous union parameters
 
 When a type variable appears at different nesting levels in a union parameter, an argument can
@@ -2603,10 +3015,8 @@ be `list[int] | list[list[int] | int]`. Matching that union against the paramete
 `T = list[list[int] | int] | list[int] | int`. Each pass would add another list layer until we hit
 the iteration limit.
 
-To avoid this, when we revisit `[1]`, we specialize the `list[T]` arm with the binding it
-contributed, `T = int`. That gives the literal just an expected element type of `int`, so its type
-stays `list[int]` and inference converges. Both bindings still contribute to the return type,
-`list[list[int] | int]`.
+We prefer matching `[1]` against `list[T]` when `T = int` works for the whole call. An expected
+return type of `list[list[int]]` requires the bare arm with `T = list[int]`.
 
 ```py
 from typing import TypeVar
@@ -2614,12 +3024,97 @@ from typing import TypeVar
 T = TypeVar("T")
 
 def as_list(value: T | list[T]) -> list[T]:
-    if isinstance(value, list):
-        return value
-    return [value]
+    raise NotImplementedError
 
 result = as_list(reveal_type([1]))  # revealed: list[int]
-reveal_type(result)  # revealed: list[list[int] | int]
+reveal_type(result)  # revealed: list[int]
+
+nested: list[list[int]] = reveal_type(as_list([1]))  # revealed: list[list[int]]
+```
+
+An empty sibling takes its element type from `[1]`. If the element types conflict, the whole second
+list can still match `T`. We keep both bindings, even for literals that could be widened together.
+
+```py
+def items(xs: list[T], x: T | list[T]) -> list[T]:
+    return xs
+
+reveal_type(items([], [1]))  # revealed: list[int]
+reveal_type(items([1, "x"], [1]))  # revealed: list[int | str | list[int]]
+
+def _(xs: list[int], value: int | list[int]):
+    items(["x"], xs)  # ok
+    items(["x"], value)  # ok
+```
+
+If the same list matches both `list[T]` and `list[U]`, its elements contribute to both bindings. The
+empty lists also contribute `Unknown`.
+
+```py
+U = TypeVar("U")
+
+def pair(x: T | U | list[T] | list[U], a: list[T], b: list[U]) -> tuple[T, U]:
+    return a[0], b[0]
+
+reveal_type(pair([1], [], []))  # revealed: tuple[int | Unknown, Unknown | int]
+```
+
+Preferring `list[T]` over `T` still lets the same list bind `U`, even if `U` has no bare arm.
+
+```py
+def both(x: T | list[T] | list[U]) -> tuple[T, U]:
+    raise NotImplementedError
+
+reveal_type(both([1]))  # revealed: tuple[int, int]
+```
+
+Conflicting element types for `T` don't affect the hint for `list[U]`.
+
+```py
+def collect(xs: list[U], ys: list[U], *values: T | list[T]) -> None: ...
+def _(xs: list[int | str], ints: list[int], strs: list[str]):
+    collect(xs, [1], ints, strs, [])  # ok
+```
+
+Narrowing `T` would make a returned callback accept fewer inputs, so we keep both bindings.
+
+```py
+from collections.abc import Callable
+
+def sink(x: T | list[T]) -> Callable[[T], None]:
+    raise NotImplementedError
+
+reveal_type(sink([1]))  # revealed: (list[int] | int, /) -> None
+```
+
+A callback passed to the function can use the element type. If it returns a different type, the
+whole list can match `T`.
+
+```py
+def transform(x: T | list[T], fn: Callable[[T], T]) -> T:
+    raise NotImplementedError
+
+reveal_type(transform([1], lambda x: x.bit_length()))  # revealed: int
+reveal_type(transform([1], lambda _: "x"))  # revealed: list[int] | Literal["x"]
+```
+
+When the ambiguous union is inside a tuple, both bindings contribute to the result. A callback in
+the tuple can also take either type as input.
+
+```py
+def unpack(arg: tuple[T | list[T]]) -> T:
+    raise NotImplementedError
+
+reveal_type(unpack(([1],)))  # revealed: list[int] | int
+
+def apply(args: tuple[T | list[T], Callable[[T], object]]) -> T:
+    raise NotImplementedError
+
+reveal_type(apply(([], lambda _: 0)))  # revealed: list[Unknown] | Unknown
+
+def _(value: int | str, values: list[int]):
+    apply((value, lambda x: reveal_type(x)))  # revealed: int | str
+    apply((values, lambda x: reveal_type(x)))  # revealed: list[int] | int
 ```
 
 The return annotation also constrains the nested `Sequence[T]` arm. Widening its element type to
@@ -2634,6 +3129,49 @@ def pick(items: T | Sequence[T]) -> T:
 
 red = ("red",)
 result: tuple[Literal["red"], ...] = pick([red])  # ok
+```
+
+## Incomplete match for a callable union arm
+
+The callback itself is a valid choice for `T`. Matching both arguments against `Callable[[T], None]`
+would give `T` the upper bound `(int | str) & (A | B | Callback)`. If solving that intersection
+exceeds the solver's budget, we keep the bare `T` match so we can still check calls to the result.
+
+```py
+from collections.abc import Callable
+from typing import TypeVar
+
+T = TypeVar("T")
+
+class A: ...
+class B: ...
+
+Callback = Callable[[int | str], None]
+
+def pick(x: T | Callable[[T], None], sink: Callable[[T], None]) -> T:
+    raise NotImplementedError
+
+def _(x: Callback, sink: Callable[[A | B | Callback], None]):
+    result = pick(x, sink)
+    reveal_type(result)  # revealed: (int | str, /) -> None
+    result(None)  # error: [invalid-argument-type]
+```
+
+## List literals with intersection parameters
+
+For `[1]`, invariance fixes `T` to `int`, but the list itself must also satisfy `T`.
+
+```py
+from typing import TypeVar
+from ty_extensions import Intersection
+
+T = TypeVar("T")
+
+def f(x: Intersection[T, list[T]]) -> T:
+    return x
+
+reveal_type(f([]))  # revealed: list[Unknown] | Unknown
+f([1])  # error: [invalid-argument-type]
 ```
 
 ## Nested calls with ambiguous union parameters
@@ -2651,6 +3189,13 @@ def choose(left: T | list[T], right: T | list[T]) -> list[T]:
 
 result: list[None] | list[int] = choose(choose(choose(None, None), None), None)
 reveal_type(result)  # revealed: list[None]
+```
+
+With `T = int`, `value` can use both arms and `[1]` can match `list[T]`.
+
+```py
+def _(value: int | list[int]):
+    reveal_type(choose([1], value))  # revealed: list[int]
 ```
 
 `collect` must return `list[U]` for any `U`. Both calls to `choose` can use `T = U`. The inner call
@@ -2674,7 +3219,7 @@ def first(value: T, alternatives: list[T]) -> T:
 
 def _(xs: list[int]):
     result = choose([["x"]], first(xs, []))  # ok
-    # TODO: Revisiting [["x"]] still adds extra list layers to the inferred return type.
+    # TODO: Matching [["x"]] against list[T] also adds list[str] to T.
     expected: list[list[list[str]] | list[int]] = result  # error: [invalid-assignment]
 ```
 
@@ -2688,10 +3233,88 @@ def store(values: T | Iterable[T | None], output: list[T]) -> T:
     return output[0]
 
 def _(xs: list[int]):
-    # TODO: Matching the union from `first(xs, [])` against `output: list[T]` skips the
-    # `list[int]` member that would give `T = int`. See https://github.com/astral-sh/ty/issues/4909
-    reveal_type(store(first(xs, []), first(xs, [])))  # revealed: Unknown
+    reveal_type(store(first(xs, []), first(xs, [])))  # revealed: int
+    # TODO: Infer int from the output argument. See https://github.com/astral-sh/ty/issues/4909
     reveal_type(store(list(), first(xs, [])))  # revealed: Unknown
+```
+
+## Nested constructors with recursive union parameters
+
+In `Tree(Tree(Branch()), value)`, we use `value` alone to get a hint for the inner `Tree`. When
+checking a child, we still allow it to match either `T` or `Tree[T]`.
+
+```py
+from typing import Any, Generic, Literal, TypeVar
+
+T = TypeVar("T", covariant=True)
+
+class Tree(Generic[T]):
+    def __init__(self, *children: "T | Tree[T]"): ...
+
+class Branch(Tree[T]): ...
+
+def build(value: int, other: str, flag: bool):
+    reveal_type(Tree(Branch(value)))  # revealed: Tree[int]
+    reveal_type(Tree(Tree(Branch()), value))  # revealed: Tree[int]
+    reveal_type(Tree(Branch(), value if flag else other))  # revealed: Tree[int | str]
+    leaf: Tree[Branch[int]] = Tree(Branch(value))  # ok
+    subtree: Tree[int] = Tree(Branch(value))  # ok
+```
+
+An invariant `list[U]` argument supplies a hint even when `Node` inherits its constructor and has an
+unused type parameter. `Any` inside `Branch[Any]` doesn't make arbitrary leaves valid.
+
+```py
+U = TypeVar("U")
+Unused = TypeVar("Unused")
+
+class Node(Tree[T], Generic[Unused, T]): ...
+
+def select(values: list[U], tree: Tree[U]) -> list[U]:
+    return values
+
+def nested(xs: list[int]):
+    reveal_type(select(xs, Tree(Branch())))  # revealed: list[int]
+
+def sibling(xs: list[Branch[Any] | int], ys: list[Branch[Any] | int | Any]):
+    values = select(xs, Tree(Node(Branch()), 1))
+    values.append("bad")  # error: [invalid-argument-type]
+    select(xs, Tree(Node(Branch()), "bad"))  # error: [invalid-argument-type]
+    select(ys, Tree(Node(Branch()), 1)).append("ok")  # ok
+```
+
+The expected return type can further constrain `U` or explicitly include a bare `Any`.
+
+```py
+def red(xs: list[Any | int]) -> list[Branch[Literal["red"]] | int]:
+    return select(xs, Tree(Branch("red")))  # ok
+
+def blue(xs: list[Any | int]) -> list[Branch[Literal["red"]] | int]:
+    return select(xs, Tree(Branch("blue")))  # error: [invalid-explicit-return]
+
+def gradual_leaf() -> Tree[Branch[Any] | int]:
+    return Tree(Tree(Branch()), 1)  # ok
+
+def any_leaf() -> Tree[Branch[Any] | Any]:
+    return Tree(reveal_type(Tree()))  # revealed: Tree[Branch[Any] | Any]
+```
+
+The expected leaf type supplies `Tag` even when `Tagged` also matches the subtree arm.
+
+```py
+from ty_extensions._internal import Unknown
+
+Tag = TypeVar("Tag", bound=Literal["red"])
+
+class Tagged(Tree[T], Generic[T, Tag]):
+    def __init__(self, tags: list[Tag]): ...
+
+def tagged() -> Tree[Tagged[Unknown, Literal["red"]] | Unknown]:
+    return Tree(Branch(Tagged(reveal_type(["red"]))))  # revealed: list[Literal["red"]]
+
+def with_sibling(values: list[U], child: U | Tree[U]) -> None: ...
+def _(values: list[Tagged[Unknown, Literal["red"]] | Unknown]):
+    with_sibling(values, Tagged(reveal_type(["red"])))  # revealed: list[Literal["red"]]
 ```
 
 ## Inferring a union parameter from other arguments
@@ -2758,6 +3381,30 @@ def _(handlers: list[Callable[[str], str]]):
     register(handlers, lambda s: reveal_type(s))  # revealed: str
 ```
 
+## Nested calls with fixed and generic parameter types
+
+The `chunks` parameter gives the empty list its `bytes` element type. The annotation on `pair`
+determines the first tuple element type for `cls`, taking precedence over the `str` default in
+`pair_type`.
+
+```py
+from typing_extensions import TypeVar
+
+T = TypeVar("T")
+U = TypeVar("U", default=str)
+
+def pair_type() -> type[tuple[U, object]]:
+    raise NotImplementedError
+
+def decode(chunks: list[bytes], cls: type[tuple[T, object]]) -> tuple[T, object]:
+    raise NotImplementedError
+
+pair: tuple[int, object] = decode(
+    reveal_type([]),  # revealed: list[bytes]
+    reveal_type(pair_type()),  # revealed: type[tuple[int, object]]
+)
+```
+
 ## Nested calls with optional return context
 
 When checking a nested call like `first(wrap(value))`, we use the expected return type to infer a
@@ -2820,6 +3467,9 @@ def read(value: T) -> T | None:
 
 ## Nested calls through a callable union
 
+Both callbacks accept the list with the caller's element type and return either an element or
+`None`.
+
 ```py
 from typing import TypeVar
 
@@ -2836,9 +3486,7 @@ def last(items: list[T]) -> T | None:
 
 def choose(value: T, reverse: bool) -> None:
     pick = last if reverse else first
-    # TODO: Reveal `T@choose | None` once failed-call information is preserved across callable
-    # union inference contexts. https://github.com/astral-sh/ruff/pull/27942
-    result: T | None = reveal_type(pick(wrap(value)))  # revealed: None
+    result: T | None = reveal_type(pick(wrap(value)))  # revealed: T@choose | None
 ```
 
 ## Failed calls in arguments unrelated to specialization
@@ -2911,6 +3559,30 @@ reveal_type(invoke(identity, 1))  # revealed: Literal[1]
 
 # TODO: this should be `Unknown | int`
 reveal_type(invoke(head, [1, 2, 3]))  # revealed: Unknown
+```
+
+## Generic decorators on methods returning `Self`
+
+A method returning `Self` can pass through a generic decorator. Calling the decorated method accepts
+the bound instance.
+
+```py
+from collections.abc import Callable
+from typing_extensions import Self, TypeVar
+
+T = TypeVar("T")
+R = TypeVar("R")
+
+def identity(callback: Callable[[T], R]) -> Callable[[T], R]:
+    return callback
+
+class Chart:
+    @identity
+    def mark_point(self) -> Self:
+        return self
+
+# TODO: Infer `Chart` (https://github.com/astral-sh/ty/issues/3186).
+reveal_type(Chart().mark_point())  # revealed: Unknown
 ```
 
 ## Opaque decorators don't affect typevar binding
@@ -3826,18 +4498,54 @@ def invalid(value: Callable[[], list[U] | list[U | str] | int]) -> None:
 
 ## Bounds and constraints with fixed outer union members
 
-In a union annotation like `T | int`, the concrete part (`int` here) can accept part of the caller's
-type variable. The remaining part must satisfy the callee's bound or constraints; requiring the
-entire caller variable to satisfy them would reject these valid calls:
+When the caller's type variable is constrained to `int` or `str`, the `int` arm of `T | int` covers
+the first choice. That leaves `str` for `T`.
+
+```py
+from typing import TypeVar
+
+T = TypeVar("T")
+ConstrainedToIntOrStr = TypeVar("ConstrainedToIntOrStr", int, str)
+
+def remove_int(value: T | int) -> T:
+    raise NotImplementedError
+
+def split_value(value: ConstrainedToIntOrStr) -> None:
+    reveal_type(remove_int(value))  # revealed: str
+```
+
+The return annotation on `collect` fixes `T` to the caller's type variable because `list` is
+invariant. With that specialization, `skip_int` accepts either choice as its argument.
+
+```py
+def skip_int(value: T | int) -> list[T]:
+    return [] if isinstance(value, int) else [value]
+
+def collect(value: ConstrainedToIntOrStr) -> list[ConstrainedToIntOrStr]:
+    reveal_type(skip_int(value))  # revealed: list[str]
+    return reveal_type(skip_int(value))  # revealed: list[ConstrainedToIntOrStr@collect]
+```
+
+The `bool` arm of `T | bool` covers only part of the `int` choice. Both choices still contribute
+values, so the return type preserves the caller's type variable with `bool` excluded.
+
+```py
+def remove_bool(value: T | bool) -> T:
+    assert not isinstance(value, bool)
+    return value
+
+def validate(value: ConstrainedToIntOrStr) -> ConstrainedToIntOrStr:
+    return reveal_type(remove_bool(value))  # revealed: ConstrainedToIntOrStr@validate & ~bool
+```
+
+If the callee's type variable has a bound or constraints of its own, only the part left over by the
+`int` arm needs to satisfy them.
 
 ```py
 from collections.abc import Callable
-from typing import TypeVar
 
 Bounded = TypeVar("Bounded", bound=str)
 Constrained = TypeVar("Constrained", str, bytes)
-UnionBound = TypeVar("UnionBound", bound=int | str)
-Constraints = TypeVar("Constraints", int, str)
 
 def bounded(value: Callable[[], Bounded | int]) -> Bounded:
     raise NotImplementedError
@@ -3845,15 +4553,18 @@ def bounded(value: Callable[[], Bounded | int]) -> Bounded:
 def constrained(value: Callable[[], Constrained | int]) -> Constrained:
     raise NotImplementedError
 
-def split_constraints(value: Callable[[], Constraints | str]) -> None:
+def split_constraints(value: Callable[[], ConstrainedToIntOrStr | str]) -> None:
     reveal_type(bounded(value))  # revealed: str
     reveal_type(constrained(value))  # revealed: str
 ```
 
-Without a separate `str` member, the inferred bound preserves the caller's variable while excluding
-its `int` part. A constrained callee instead selects the compatible declared constraint:
+A caller variable with the upper bound `int | str` can also specialize to a subtype of `str`.
+Inference preserves the part of that variable outside `int`. A constrained callee selects the
+compatible declared constraint.
 
 ```py
+UnionBound = TypeVar("UnionBound", bound=int | str)
+
 def only_bound(value: Callable[[], UnionBound]) -> None:
     reveal_type(bounded(value))  # revealed: UnionBound@only_bound & ~int
     reveal_type(constrained(value))  # revealed: str
@@ -3871,6 +4582,27 @@ def invalid_bound(value: Callable[[], Unrestricted | str]) -> None:
 
 def invalid_constraints(value: Callable[[], Incompatible | str]) -> None:
     constrained(value)  # error: [invalid-argument-type]
+```
+
+## Passing the same constrained argument to `T | None` and `T`
+
+The second argument in `collect(x, x)` supplies `U` as a lower bound on `T`. Choosing `T = U`
+satisfies both parameters for either choice of `U`.
+
+```py
+from typing import TypeVar
+
+T = TypeVar("T")
+U = TypeVar("U", None, str)
+
+def collect(first: T | None, second: T) -> list[T]:
+    return [second] if first is None else [first, second]
+
+def repeat(x: U) -> list[U]:
+    # TODO: Infer list[U] from the arguments alone.
+    result = collect(x, x)
+    reveal_type(result)  # revealed: list[str | U@repeat]
+    return result  # error: [invalid-explicit-return]
 ```
 
 ## Gradual types in union arms
@@ -4037,6 +4769,49 @@ def union_caller(value: UnionS) -> UnionS:
     return result  # ok
 ```
 
+Two caller variables can also contribute bounds. Every choice for `Lower` is assignable to every
+choice for `Upper`, so the two values together fit `Upper`. When the callback supplies only an upper
+bound, the value alone determines the result.
+
+```py
+from typing import Callable, TypeVar
+
+Result = TypeVar("Result", bool, int, object)
+Lower = TypeVar("Lower", bool, int)
+Upper = TypeVar("Upper", int, object)
+
+def combine(x: Result, y: Result) -> Result:
+    return x
+
+def apply(x: Result, accept: Callable[[Result], None]) -> Result:
+    accept(x)
+    return x
+
+def check_bounds(low: Lower, high: Upper, accept: Callable[[Upper], None]) -> None:
+    reveal_type(combine(low, high))  # revealed: Upper@check_bounds
+    reveal_type(combine(high, low))  # revealed: Upper@check_bounds
+    reveal_type(apply(low, accept))  # revealed: Lower@check_bounds
+```
+
+Both choices of `Upper` let the callback accept a `bool`, so we infer `bool` for `Result`.
+
+```py
+def check_bool(flag: bool, accept: Callable[[Upper], None]) -> bool:
+    result = apply(flag, accept)
+    reveal_type(result)  # revealed: bool
+    reveal_type(apply(True, accept))  # revealed: bool
+    return result
+```
+
+When `V` is bounded by `int`, the narrowest declared choice that covers every `V` is `int`.
+
+```py
+V = TypeVar("V", bound=int)
+
+def check_bounded(value: V, accept: Callable[[Upper], None]) -> None:
+    reveal_type(apply(value, accept))  # revealed: int
+```
+
 A fixed constrained typevar and a gradual argument can provide separate bounds for another
 constrained typevar. Both bounds are non-concrete, so we preserve their combined family solution
 rather than adding the individual constraints `A` and `B` to it.
@@ -4053,6 +4828,101 @@ def check(marker: S, value: Any) -> None:
     result = merge(marker, value)
     # revealed: S@check | Any
     reveal_type(result)
+```
+
+## Promoting constrained arguments to a declared choice
+
+`int` is the narrowest choice for `T` that accepts both `bool` and `int`. When `U` and `V` are both
+`bool`, even `U | V` excludes the plain `int` returned by `zero`.
+
+```py
+from typing import TypeVar
+
+T = TypeVar("T", int, object)
+U = TypeVar("U", bool, int)
+V = TypeVar("V", bool, int)
+
+def zero(x: T, *rest: T) -> T:
+    return 0
+
+def one(x: U) -> U:
+    result = zero(x)
+    reveal_type(result)  # revealed: int
+    return result  # error: [invalid-explicit-return]
+
+def two(x: U, y: V) -> U | V:
+    result = zero(x, y)
+    reveal_type(result)  # revealed: int
+    return result  # error: [invalid-explicit-return]
+```
+
+## Inferring a constrained type variable from a callback's union parameter
+
+Neither `str` nor `bytes` works for every specialization of `U`. Taking `T = U` lets us forward a
+callback that also accepts `None`.
+
+```py
+from typing import Callable, Literal, TypeVar
+
+T = TypeVar("T", str, bytes)
+U = TypeVar("U", str, bytes)
+
+def send(f: Callable[[T | None], None]) -> T:
+    raise NotImplementedError
+
+def forward(f: Callable[[U | None], None]):
+    reveal_type(send(f))  # revealed: U@forward
+```
+
+Accepting `""` in addition to `U` still doesn't guarantee the callback accepts every `str`. If it
+accepts every `int`, we prefer that declared choice over `U`.
+
+```py
+S = TypeVar("S", str, bytes, int)
+
+def choose(f: Callable[[S], None]) -> S:
+    raise NotImplementedError
+
+def check(f: Callable[[U | Literal[""]], None], g: Callable[[U | int], None]):
+    reveal_type(choose(f))  # revealed: U@check
+    reveal_type(choose(g))  # revealed: int
+```
+
+## Inferring a constrained type variable from a common subclass and a callback
+
+`Both` fits all three constraints on `T`. The callback may accept only `A` or only `B`, so no single
+declared choice works for every specialization of `U`. Taking `T = U` satisfies both arguments.
+
+```py
+from typing import Callable, TypeVar
+
+class A: ...
+class B: ...
+class Both(A, B): ...
+
+T = TypeVar("T", A, B, object)
+U = TypeVar("U", A, B)
+
+def apply(x: T, accept: Callable[[T], None]) -> T:
+    accept(x)
+    return x
+
+def check(x: Both, accept: Callable[[U], None]) -> U:
+    result = apply(x, accept)
+    reveal_type(result)  # revealed: U@check
+    return result
+```
+
+When `Wide` is either `A` or `object`, the callback always accepts an `A`. Choosing `B` or `object`
+for `T` would fail when `Wide` is `A`.
+
+```py
+Wide = TypeVar("Wide", A, object)
+
+def check_wide(x: Both, accept: Callable[[Wide], None]) -> A:
+    result = apply(x, accept)
+    reveal_type(result)  # revealed: A
+    return result
 ```
 
 ## Inferring a constrained typevar from a bounded typevar
@@ -5355,6 +6225,31 @@ def _(source: Intersection[Source[A], Source[B]]) -> None:
     reveal_type(collect(source, [consume_lists]))  # revealed: list[A] | list[B]
 ```
 
+### Return specializations in a collection literal
+
+Either list type in `Row` can hold `None`. Since `list` is invariant, `list[int | str | None]` would
+fit neither alternative. We use the type of `rows` to keep `row(None)` compatible with `Row`. When
+no specialization fits, as with `row(b"x")`, only the fresh list widens.
+
+```py
+from typing import TypeVar
+
+T = TypeVar("T")
+
+def row(value: T) -> tuple[list[T]]:
+    return ([value],)
+
+Row = tuple[list[int | None] | list[str | None]]
+
+def _(rows: list[Row], flag: bool):
+    compatible = [row(None)] if flag else rows
+    reveal_type(compatible)  # revealed: list[tuple[list[int | None] | list[str | None]]]
+
+    widened = [row(b"x")] if flag else rows
+    # revealed: list[tuple[list[int | None] | list[str | None]] | tuple[list[bytes]]] | list[tuple[list[int | None] | list[str | None]]]
+    reveal_type(widened)
+```
+
 ### Mutable components in inferred return types
 
 Invariant components also matter when the return annotation is just a type variable. Inferring
@@ -5524,7 +6419,8 @@ def forward(mapping: V | Invariant[V] | Covariant[V]) -> V:
 
 The comparison uses the complete return types after substituting the inferred type arguments. For
 `make_list`, the two choices produce `list[V]` and `list[V | Invariant[V]]`. Neither is a subtype of
-the other, because lists are invariant, so inference keeps the merged result below.
+the other, because lists are invariant, so inference keeps the merged result below. Both choices
+accept the caller's `Covariant[V]` through the covariant arm of the parameter.
 
 For `make_sink`, a callable accepting `V | Invariant[V]` is a subtype of one accepting only `V`: it
 accepts every input the latter accepts. The wider parameter type therefore produces the narrower
@@ -5538,9 +6434,9 @@ def make_sink(mapping: Callable[[], V | Invariant[V] | Covariant[V]]) -> Callabl
     return lambda value: None
 
 def wrapped_returns(mapping: V | Invariant[V] | Covariant[V]) -> None:
-    # revealed: list[Invariant[V@wrapped_returns] | V@wrapped_returns | Covariant[V@wrapped_returns]]
+    # revealed: list[V@wrapped_returns | Invariant[V@wrapped_returns]]
     reveal_type(make_list(lambda: mapping))
-    reveal_type(make_sink(lambda: mapping))  # revealed: (Invariant[V@wrapped_returns] | V@wrapped_returns, /) -> None
+    reveal_type(make_sink(lambda: mapping))  # revealed: (V@wrapped_returns | Invariant[V@wrapped_returns], /) -> None
 ```
 
 ### Inferred TypedDict return alternatives
@@ -5803,6 +6699,59 @@ def cast_leaf(entry: tuple[V, V]) -> V:
 def leaf(entry: tuple[V, V]) -> V:
     # error: [invalid-explicit-return] "expected `V@leaf`, found `Tree[V@leaf]`"
     return subtree(entry)
+```
+
+## Recursive alias in a generic return union
+
+Checking `g(x)` against the caller's return annotation used to
+[overflow the stack](https://github.com/astral-sh/ty/issues/5114). Passing a string to `g` is valid,
+but its result need not match the caller's `T | Tree[T]`.
+
+```py
+from typing import TypeVar, Union
+
+T = TypeVar("T")
+Tree = list[Union[list[list[T]], "Tree[T]"]]
+
+def g(x: T) -> T | Tree[T]:
+    return x
+
+def good(x: T) -> T | Tree[T]:
+    return g(x)  # ok
+
+def bad(x: T) -> T | Tree[T]:
+    # error: [invalid-explicit-return]
+    return g("s")
+```
+
+## Recursive protocol bound with a generic method
+
+`Node.label` accepts a `str` and returns another `Node` with its label. Matching `Tree.label`
+specializes its method variable `V` to `str` and checks `Tree` against `Node` again. `Twig.label`
+returns the wrong label type even though the recursive part matches.
+
+```py
+from typing import Protocol, TypeVar
+
+class Node(Protocol):
+    def label(self, value: str) -> tuple["Node", str]: ...
+
+V = TypeVar("V")
+T = TypeVar("T", bound=Node)
+
+class Tree:
+    def label(self, value: V) -> tuple["Tree", V]:
+        return self, value
+
+class Twig:
+    def label(self, value: V) -> tuple["Twig", bytes]:
+        return self, b""
+
+def keep(node: T) -> T:
+    return node
+
+reveal_type(keep(Tree()))  # revealed: Tree
+keep(Twig())  # error: [invalid-argument-type]
 ```
 
 ## Generic property setters implementing protocols

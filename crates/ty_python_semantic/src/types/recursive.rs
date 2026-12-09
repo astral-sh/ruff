@@ -72,7 +72,7 @@ use super::constraints::{ConstraintSet, IteratorConstraintsExtension};
 use super::generics::{ApplySpecialization, Specialization};
 use super::relation::{TypeRelation, TypeRelationChecker};
 use super::type_alias::AliasCycleSummary;
-use super::variance::{VarianceInferable, VarianceOrigin};
+use super::variance::{VarianceContext, VarianceInferable, VarianceOrigin};
 use super::visitor::any_over_type_including_alias_arguments;
 use super::{
     ApplyTypeMappingVisitor, BoundTypeVarIdentity, GenericContext, MaterializationKind, Type,
@@ -331,7 +331,7 @@ impl<'db> RecursiveType<'db> {
     pub(super) fn cycle_summary(self, db: &'db dyn Db) -> &'db AliasCycleSummary<'db> {
         #[salsa::tracked(
             returns(ref),
-            cycle_initial=|db, _, recursive: RecursiveType<'db>, ()| AliasCycleSummary::from_type(db, Type::divergent_alias(recursive.cycle(db).0), None),
+            cycle_initial=|db, _, _, recursive: RecursiveType<'db>, ()| AliasCycleSummary::from_type(db, Type::divergent_alias(recursive.cycle(db).0), None),
             heap_size=ruff_memory_usage::heap_size
         )]
         fn cycle_summary_impl<'db>(
@@ -556,7 +556,7 @@ impl<'db> RecursiveType<'db> {
     /// Share the closed, specialized body across mappings with different visitors.
     #[salsa::tracked(
         returns(copy),
-        cycle_initial=|_, _, recursive: RecursiveType<'db>| Type::Recursive(recursive),
+        cycle_initial=|_, _, _, recursive: RecursiveType<'db>| Type::Recursive(recursive),
         heap_size=ruff_memory_usage::heap_size
     )]
     fn unfolded_body(self, db: &'db dyn Db) -> Type<'db> {
@@ -601,7 +601,8 @@ impl<'db> RecursiveType<'db> {
                     ),
                 }
             }
-            TypeMapping::ApplySpecialization(_)
+            TypeMapping::WidenRecursiveInference(_)
+            | TypeMapping::ApplySpecialization(_)
             | TypeMapping::ApplySpecializationWithMaterialization { .. }
             | TypeMapping::BindLegacyTypevars(_)
             | TypeMapping::FreshenBoundTypeVars { .. }
@@ -874,7 +875,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 /// preserving the requested materialization polarity.
 #[salsa::tracked(
     returns(copy),
-    cycle_initial=|_, _, recursive: RecursiveType<'db>| Type::Recursive(recursive),
+    cycle_initial=|_, _, _, recursive: RecursiveType<'db>| Type::Recursive(recursive),
     heap_size=ruff_memory_usage::heap_size
 )]
 fn materialized_unfold<'db>(db: &'db dyn Db, recursive: RecursiveType<'db>) -> Type<'db> {
@@ -899,13 +900,8 @@ fn materialized_unfold<'db>(db: &'db dyn Db, recursive: RecursiveType<'db>) -> T
 }
 
 impl<'db> VarianceInferable<'db> for RecursiveType<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        _env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
-        VarianceTerm::variable(db, VarianceOrigin::Recursive(self), typevar)
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        VarianceTerm::variable(context.db, VarianceOrigin::Recursive(self), context.typevar)
     }
 }
 

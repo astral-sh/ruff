@@ -747,13 +747,13 @@ class C[T]:
     def __init__(self, value: T) -> None:
         reveal_type(C(value))  # revealed: C[T@C]
 
-        # error: [invalid-argument-type] "Expected `int`, found `T@C`"
+        # error: [invalid-assignment] "Object of type `C[T@C]` is not assignable to `C[int]`"
         invalid: C[int] = C(value)
 
     def from_union(self, value: T | list[T]) -> None:
         reveal_type(C(value))  # revealed: C[T@C | list[T@C]]
 
-        # error: [invalid-argument-type] "Expected `list[T@C]`, found `T@C | list[T@C]`"
+        # error: [invalid-assignment] "Object of type `C[T@C | list[T@C]]` is not assignable to `C[list[T@C]]`"
         invalid_union: C[list[T]] = C(value)
 ```
 
@@ -1227,6 +1227,51 @@ reveal_type(C(1, True))  # revealed: C[int]
 wrong_innards: C[int] = C("five", 1)
 ```
 
+### Inferring a union from the initializer's receiver
+
+The arguments fix `A` to `bool` and `B` to `int`. The initializer's `self` annotation then gives the
+new box the element type `int`, since `bool` is a subtype of `int`.
+
+```py
+class Box[T]:
+    value: T
+
+    def __init__[A, B](self: "Box[A | B]", left: "Box[A]", right: "Box[B]") -> None: ...
+
+def combine(left: Box[bool], right: Box[int]):
+    reveal_type(Box(left, right))  # revealed: Box[int]
+```
+
+The right box can contribute both `str` and `None` to the result without widening the left
+parameter.
+
+```py
+def combine_union(left: Box[int], right: Box[str | None]) -> Box[int | str | None]:
+    # revealed: Box[None | str | int]
+    result = reveal_type(Box(left, right))
+    return result
+```
+
+If the left box contains a union of string literals, each literal already belongs to `A`. We can
+infer `Box[str]` without exploring whether each literal also belongs to `B`.
+
+```py
+from typing import Literal
+
+Letters = Literal["a", "b", "c", "d", "e", "f", "g", "h", "i"]
+
+def combine_literals(left: Box[Letters], right: Box[str]):
+    # revealed: Box[str]
+    reveal_type(Box(left, right))
+```
+
+If the left box carries a caller's type variable, the result keeps it in the union.
+
+```py
+def forward[U](left: Box[U], right: Box[int]):
+    reveal_type(Box(left, right))  # revealed: Box[U@forward | int]
+```
+
 ### Calling a generic initializer on an existing instance
 
 An inherited initializer can infer its own type parameters from the arguments. Its explicit `self`
@@ -1260,7 +1305,7 @@ could be `str` alone, so the initializer cannot assume it accepts both types.
 class Child[T: str | int](Either[T]):
     def initialize(self, cls: type[T], default: T | Factory[T]) -> None:
         super().__init__(cls, cls, default)  # ok
-        super().__init__(str, int, default)  # error: [invalid-argument-type] "Expected `Either[str | int]`"
+        super().__init__(str, int, default)  # error: [invalid-argument-type] "found `Self@initialize`"
 ```
 
 For `Either[bytes]`, the receiver is incompatible whether it is bound implicitly or passed
@@ -1490,6 +1535,7 @@ reveal_type(D(1, "string"))  # revealed: D[Literal[1], Literal["string"]]
 
 ```py
 from dataclasses import dataclass
+from typing import Never
 from ty_extensions._internal import generic_context, into_regular_callable
 
 @dataclass
@@ -1506,6 +1552,28 @@ reveal_type(generic_context(A))
 reveal_type(generic_context(into_regular_callable(A)))
 
 reveal_type(A(x=1))  # revealed: A[int]
+A[Never](x=1)  # error: [invalid-argument-type]
+```
+
+### Self fields in generic dataclasses
+
+A dataclass constructor infers the class type parameter alongside the `Self` used in its fields.
+
+```py
+from dataclasses import dataclass
+from typing import Self
+
+@dataclass
+class Node[T]:
+    value: T
+    parent: Self | None = None
+
+class IntNode(Node[int]): ...
+
+reveal_type(Node(1, Node(2)))  # revealed: Node[int]
+reveal_type(IntNode(1, IntNode(2)))  # revealed: IntNode
+IntNode("wrong")  # error: [invalid-argument-type]
+reveal_type(IntNode(1, Node(2)))  # revealed: IntNode
 ```
 
 ### Inherited dataclass converters
@@ -1532,7 +1600,7 @@ class Base[T]:
 @model
 class Child(Base[str]): ...
 
-reveal_type(Child.__init__)  # revealed: (self: Child, value: str) -> None
+reveal_type(Child.__init__)  # revealed: (self: Child, /, value: str) -> None
 child = Child("a")
 reveal_type(child.value)  # revealed: str
 Child(1)  # error: [invalid-argument-type]
@@ -1540,7 +1608,7 @@ Child(1)  # error: [invalid-argument-type]
 child.value = "b"  # ok
 child.value = 1  # error: [invalid-assignment]
 
-reveal_type(Child.__replace__)  # revealed: (self: Child, *, value: str = ...) -> Child
+reveal_type(Child.__replace__)  # revealed: (self: Child, /, *, value: str = ...) -> Child
 child.__replace__(value="b")  # ok
 child.__replace__(value=1)  # error: [invalid-argument-type]
 ```
@@ -1554,7 +1622,7 @@ class Nested[U](Base[list[U]]): ...
 @model
 class Indirect(Nested[str]): ...
 
-reveal_type(Indirect.__init__)  # revealed: (self: Indirect, value: list[str]) -> None
+reveal_type(Indirect.__init__)  # revealed: (self: Indirect, /, value: list[str]) -> None
 indirect = Indirect(["a"])
 Indirect([1])  # error: [invalid-argument-type]
 indirect.value = ["b"]  # ok
@@ -1755,6 +1823,102 @@ class GenericChild[T](Gradual, Base[list[T]]): ...
 
 as_specialized: Base[list[int]] = GenericChild[int]()
 incompatible_specialization: Base[list[str]] = GenericChild[int]()  # error: [unsound-assignment]
+```
+
+Both `Child` and `Reversed` inherit `Base[int]`, so a value stored in either must be assignable to
+`int`.
+
+```py
+def store[T](value: T, box: Base[T]) -> None:
+    box.value = value
+
+def check[U](value: U, child: Child, reversed_child: Reversed, concrete: Concrete):
+    # TODO: error: [invalid-argument-type]
+    store("wrong", child)
+    # TODO: error: [invalid-argument-type]
+    store(value, child)
+
+    # TODO: error: [invalid-argument-type]
+    store("wrong", reversed_child)
+    # TODO: error: [invalid-argument-type]
+    store(value, reversed_child)
+
+    store("wrong", concrete)  # error: [invalid-argument-type]
+    store(value, concrete)  # error: [invalid-argument-type]
+```
+
+## Overriding a method that returns its receiver type
+
+The base method promises a `Base` at minimum. An override that can return `None` violates that
+promise even when the receiver satisfies the bound on `T`.
+
+```pyi
+class Base:
+    def clone[T: Base](self: T) -> T: ...
+
+class Child(Base):
+    def clone(self) -> Child: ...
+
+class OptionalChild(Base):
+    def clone(self) -> OptionalChild | None: ...  # error: [incompatible-method-override]
+
+class Sibling(Base):
+    # TODO: Reject this override. The bound permits a Child, but the receiver is a Sibling.
+    def clone(self) -> Child: ...
+```
+
+## Invariant parameter and return types with a bounded receiver type variable
+
+The override of `get` returns `list[int]` where the base method promises `list[T]`. The override of
+`put` accepts `list[T]` where the base method accepts `list[int]`. Since `list` is invariant, both
+overrides would require `T` to be `int`, which exceeds its bound of `bool`.
+
+```pyi
+class Buffer[K: bool]:
+    def get[T: bool](self: Buffer[T]) -> list[T]: ...
+    def put(self, values: list[int]) -> None: ...
+
+class Child[K: bool](Buffer[K]):
+    def get(self) -> list[int]: ...  # error: [incompatible-method-override]
+    # error: [incompatible-method-override]
+    def put[T: bool](self: Child[T], values: list[T]) -> None: ...
+```
+
+## Parameter and return types with a constrained receiver type variable
+
+The base methods restrict the receiver's key type to `bool` or `str`. Neither choice allows
+`first_key` to return an arbitrary `int` or `remove` to narrow its parameter from `int` to `T`.
+Returning `K` is valid for every receiver the base method accepts, even though `K` is unbounded.
+
+```pyi
+from typing import Any
+
+class Map[K, V]:
+    def first_key[T: (bool, str)](self: Map[T, Any]) -> T: ...
+    def remove[T: (bool, str)](self: Map[T, Any], key: int) -> None: ...
+
+class ChildMap[K, V](Map[K, V]):
+    def first_key(self) -> int: ...  # error: [incompatible-method-override]
+    # error: [incompatible-method-override]
+    def remove[T: (bool, str)](self: ChildMap[T, Any], key: T) -> None: ...
+
+class KeyMap[K, V](Map[K, V]):
+    def first_key(self) -> K: ...  # ok
+```
+
+## An override with the same receiver restriction as the base method
+
+Although `K` is unbounded, `Box.read` only accepts receivers whose element type satisfies the bound
+on `T`. The override accepts every `Child` for which the base method is defined.
+
+```pyi
+class Box[K]:
+    value: K
+
+    def read[T: int](self: Box[T]) -> T: ...
+
+class Child[K](Box[K]):
+    def read[T: int](self: Child[T]) -> T: ...  # ok
 ```
 
 ## Method overrides through gradual and concrete inheritance paths
@@ -2692,6 +2856,57 @@ class Sub(Base[Sub]): ...
 
 ```pyi
 class Derived[T](list[Derived[T]]): ...
+```
+
+### Related class objects in a recursive list base
+
+`Child[int]` inherits from `Parent[int]`, so the list element type simplifies to `type[Parent[int]]`
+even when the type parameter constraints refer to the same union.
+
+```py
+type Kind = type[Parent[int]] | type[Child[int]]
+
+class Parent[T: (int, Kind)](list["type[Parent[int]] | type[Child[int]]"]):
+    value: T
+
+class Child[T: (int, Kind)](Parent[T]): ...
+
+def check(cls: type[Parent[int]]):
+    items = cls([cls])
+    reveal_type(items[0])  # revealed: type[Parent[int]]
+    items.append(1)  # error: [invalid-argument-type]
+```
+
+### Inherited class methods in a recursive list base
+
+`bind` returns the same class method bound to different receivers. Since `B[int]` inherits from
+`A[int]`, the method bound to `type[A[int]]` covers both cases, even while resolving the recursive
+constraint on `T`.
+
+```py
+from __future__ import annotations
+from typing import cast
+from ty_extensions._internal import TypeOf
+
+class Base:
+    @classmethod
+    def hook(cls) -> None: ...
+
+def bind[U: Base](cls: type[U]) -> TypeOf[cast(type[U], Base).hook]:
+    return cls.hook
+
+class A[T: (int, TypeOf[bind(A[int])] | TypeOf[bind(B[int])])](
+    Base,
+    list["TypeOf[bind(A[int])] | TypeOf[bind(B[int])]"],
+):
+    value: T
+
+class B[T: (int, TypeOf[bind(A[int])] | TypeOf[bind(B[int])])](A[T]):
+    extra: T
+
+def check(items: A[int]):
+    reveal_type(items[0])  # revealed: bound method type[A[int]].hook() -> None
+    items.append(0)  # error: [invalid-argument-type]
 ```
 
 ### Direct cyclic inheritance

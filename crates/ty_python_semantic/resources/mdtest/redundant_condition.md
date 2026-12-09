@@ -2518,10 +2518,10 @@ error[redundant-condition-strict]: Condition is always truthy
 error[redundant-condition-strict]: Condition is always false
   --> src/mdtest_snippet.py:13:10
    |
-13 |     elif some_bytes[0] == b"/x1e":  # snapshot: redundant-condition-strict
+13 |     elif some_bytes[0] == b"\x1e":  # snapshot: redundant-condition-strict
    |          -------------^^^^-------
    |          |                |
-   |          |                Has type `Literal[b"/x1e"]`
+   |          |                Has type `Literal[b"\x1e"]`
    |          Has type `int`
 ```
 
@@ -4216,6 +4216,23 @@ help: Add an `else` branch that calls `assert_never`
 note: This is an unsafe fix and may change runtime behavior
 ```
 
+## Redundant comparison with a missing operand
+
+```py
+from typing import Literal
+
+class AlwaysEqual:
+    def __eq__(self, other: object) -> Literal[True]:
+        return True
+
+def check(value: AlwaysEqual, flag: bool):
+    if flag:
+        pass
+    # error: [invalid-syntax] "Expected an expression"
+    elif value == :  # error: [redundant-condition-strict]
+        pass
+```
+
 ## Exhaustiveness checks with imported aliases
 
 An existing runtime import of `assert_never` can be reused, including an alias:
@@ -5746,6 +5763,54 @@ if sys.platform == "win32":
 print(sys.platform)
 fixed = "ready"
 if fixed:  # error: [redundant-condition] "Nonempty string `fixed` is always truthy (has type `Literal["ready"]`)"
+    pass
+```
+
+## Environment-dependent constants in bundled stubs
+
+The default pickle protocol changed in Python 3.14, and the value of `os.SEEK_HOLE` varies by
+platform. Both constants have literal types for a given target, but conditions that depend on them
+remain exempt.
+
+### Python 3.14 on Linux
+
+```py
+import os
+import pickle
+
+reveal_type(pickle.DEFAULT_PROTOCOL)  # revealed: Literal[5]
+override = None if pickle.DEFAULT_PROTOCOL == 5 else 5  # ok
+reveal_type(override)  # revealed: None
+if override:  # ok
+    pass
+
+# The same stub defines HIGHEST_PROTOCOL unconditionally.
+if pickle.HIGHEST_PROTOCOL == 5:  # error: [redundant-condition-strict]
+    pass
+
+reveal_type(os.SEEK_HOLE)  # revealed: Literal[4]
+if os.SEEK_HOLE == 4:  # ok
+    pass
+```
+
+### Python 3.13 on macOS
+
+```toml
+[environment]
+python-version = "3.13"
+python-platform = "darwin"
+```
+
+```py
+import os
+import pickle
+
+reveal_type(pickle.DEFAULT_PROTOCOL)  # revealed: Literal[4]
+if pickle.DEFAULT_PROTOCOL == 5:  # ok
+    pass
+
+reveal_type(os.SEEK_HOLE)  # revealed: Literal[3]
+if os.SEEK_HOLE == 4:  # ok
     pass
 ```
 

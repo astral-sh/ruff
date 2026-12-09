@@ -1131,6 +1131,40 @@ def _(obj: GradualReader):
         reveal_type(obj.read())  # revealed: Any & int
 ```
 
+### Strict narrowing with a recursively inferred type argument
+
+The only assignment to `Box.value` reads the same attribute from another box, so ty cannot infer its
+type. Strict narrowing gives the tuple element type `object`. An `isinstance` check can then narrow
+the element to `str`.
+
+```toml
+[environment]
+python-version = "3.13"
+
+[analysis]
+strict-generic-narrowing = true
+```
+
+```py
+from typing import TypeIs
+
+class Box:
+    def copy_from(self, other: "Box"):
+        self.value = other.value
+
+def singleton_of[T](x: object, cls: type[T]) -> TypeIs[tuple[T]]:
+    return isinstance(x, tuple) and len(x) == 1 and isinstance(x[0], cls)
+
+def check(x: object, box: Box):
+    if singleton_of(x, type(box.value)):
+        item = x[0]
+        reveal_type(item)  # revealed: object
+        if isinstance(item, str):
+            reveal_type(item)  # revealed: str
+            item.upper()
+        item + 1  # error: [unsupported-operator]
+```
+
 ## Materialized `TypeIs` narrowing
 
 A `TypeIs[Any]` guard may materialize to any type, and so it narrows its argument to `Never` in the
@@ -1417,6 +1451,40 @@ def overwritten_target(value: object):
         reveal_type(value)  # revealed: TypeGuard[list[int] @ value] & ~AlwaysTruthy
 ```
 
+## Comparing exclusions that depend on the narrowed type
+
+To decide whether `~tuple[Child]` is redundant, we need to know whether `Child` implements
+`HasValue`. That depends on the type of `self.value`, which in turn depends on the narrowed type of
+`x`. We keep both exclusions.
+
+The integer check adds enough exclusions to exercise cycle recovery when we compare several
+exclusions together. Narrowing to `tuple` removes the integers from the revealed type.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Protocol, TypeIs, runtime_checkable
+
+@runtime_checkable
+class HasValue(Protocol):
+    value: object
+
+def singleton_of[T](x: object, cls: type[T]) -> TypeIs[tuple[T]]:
+    return isinstance(x, tuple) and len(x) == 1 and isinstance(x[0], cls)
+
+class Child:
+    def __init__(self, x: object):
+        if x in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16):
+            return
+        if not singleton_of(x, Child) and not singleton_of(x, HasValue):
+            self.value = x
+            if isinstance(x, tuple):
+                reveal_type(x)  # revealed: tuple[Unknown, ...] & ~tuple[HasValue] & ~tuple[Child]
+```
+
 ## Negative TypeIs narrowing with recursive unions
 
 Excluding a recursive union still exposes its literal exclusions. Removing `True` from `bool` leaves
@@ -1459,6 +1527,36 @@ def f(value: Color):
     if not is_recursive_color(value):
         assert_type(value.name, Literal["BLUE"])
         assert_type(value.value, Literal[2])
+```
+
+## Type guard definitions with recursive signatures
+
+This chain is long enough for ty to reach its cycle recovery limit and infer `Unknown` for the
+return types in the cached signatures. The annotations still tell us that `is_str` tries to narrow a
+function to `str` and that `guard` has no parameter to narrow.
+
+```pyi
+from typing_extensions import TypeGuard, TypeIs
+from ty_extensions._internal import TypeOf
+
+def f0() -> TypeOf[f1]: ...
+def f1() -> TypeOf[f2]: ...
+def f2() -> TypeOf[f3]: ...
+def f3() -> TypeOf[f4]: ...
+def f4() -> TypeOf[f5]: ...
+def f5() -> TypeOf[f6]: ...
+def f6() -> TypeOf[f7]: ...
+def f7() -> TypeOf[f8]: ...
+def f8() -> TypeOf[f9]: ...
+def f9() -> TypeOf[f10]: ...
+def f10() -> TypeOf[f11]: ...
+def f11() -> TypeOf[f12]: ...
+def f12() -> TypeOf[f13]: ...
+def f13() -> TypeOf[f14]: ...
+def f14() -> TypeOf[f15]: ...
+def f15() -> TypeOf[is_str]: ...
+def is_str(value: TypeOf[guard]) -> TypeIs[str]: ...  # error: [disjoint-type-is-narrowing]
+def guard() -> TypeGuard[TypeOf[f0]]: ...  # error: [invalid-type-guard-definition]
 ```
 
 ## Recursive TypeIs targets

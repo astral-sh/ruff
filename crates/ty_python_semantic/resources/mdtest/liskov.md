@@ -2207,6 +2207,50 @@ class InstanceChild(InstanceBase):
     def clone(self: Self) -> Self: ...
 ```
 
+## Overrides with a type variable shared by the receiver and an argument
+
+`Base.remove` accepts `3`. Both overrides use the receiver's key type for the `key` parameter, so a
+map with `bool` keys rejects that same call.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Any, Generic, TypeVar
+
+class Base:
+    def remove(self, key: int) -> None: ...
+
+V = TypeVar("V", covariant=True)
+K = TypeVar("K", bound=bool, covariant=True)
+T = TypeVar("T", bound=bool)
+
+class LegacyMap(Base, Generic[V, K]):
+    # error: [incompatible-method-override]
+    def remove(self: "LegacyMap[Any, T]", key: T) -> None: ...
+
+class Map[V, K: bool](Base):
+    # error: [incompatible-method-override]
+    def remove[T: bool](self: "Map[Any, T]", key: T) -> None: ...
+
+def check(legacy: LegacyMap[int, bool], modern: Map[int, bool]):
+    legacy.remove(3)  # error: [invalid-argument-type]
+    modern.remove(3)  # error: [invalid-argument-type]
+```
+
+The same receiver annotations permit every specialization of each subclass. The override is valid
+when its key parameter accepts every `int`.
+
+```py
+class LegacyIntMap(Base, Generic[V, K]):
+    def remove(self: "LegacyIntMap[Any, T]", key: int) -> None: ...  # ok
+
+class IntMap[V, K: bool](Base):
+    def remove[T: bool](self: "IntMap[Any, T]", key: int) -> None: ...  # ok
+```
+
 ## Generic methods on generic classes work as expected
 
 ```toml
@@ -2414,9 +2458,9 @@ error[incompatible-method-override]: Invalid override of method `__eq__`
   3 |     def __eq__(self, other: "Bad") -> bool:  # snapshot: incompatible-method-override
     |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Definition is incompatible with `object.__eq__`
     |
-   ::: stdlib/builtins.pyi:137:9
+   ::: stdlib/builtins.pyi:150:9
     |
-137 |     def __eq__(self, value: object, /) -> bool: ...
+150 |     def __eq__(self, value: object, /) -> bool: ...
     |         -------------------------------------- `object.__eq__` defined here
 info: parameter `value` has an incompatible type: `object` is not assignable to `Bad`
 info: This violates the Liskov Substitution Principle
@@ -4092,6 +4136,28 @@ class ReadOnly(Base):
         return 0
 ```
 
+## Property setter writing to a global of the same name
+
+The getter widens the inherited read type to `str | None`. We report the override once, on the
+setter that completes the property ([ty #5024](https://github.com/astral-sh/ty/issues/5024)).
+
+```py
+value: str | None = None
+
+class Base:
+    value: str
+
+class Child(Base):
+    @property
+    def value(self) -> str | None:
+        return value
+
+    @value.setter
+    def value(self, new_value: str | None) -> None:  # error: [incompatible-property-override]
+        global value  # ok
+        value = new_value
+```
+
 ## Removing attribute writes
 
 Replacing a mutable attribute with a read-only property or a final attribute removes an operation
@@ -4321,6 +4387,207 @@ class PropertyChild(Base):
     @property
     def value(self) -> str:  # error: [incompatible-property-override]
         return ""
+```
+
+## Property overrides without instance storage
+
+When an instance attribute replaces a writable property and no custom `__setattr__` handles writes,
+the subclass needs a matching slot or an instance dictionary. A matching read type is not
+sufficient.
+
+```py
+class Base:
+    __slots__ = ()
+
+    @property
+    def value(self) -> int:
+        return 0
+
+    @value.setter
+    def value(self, value: int) -> None: ...
+
+class Child(Base):
+    __slots__ = ()
+    value: int  # snapshot: incompatible-property-override
+```
+
+```snapshot
+error[incompatible-property-override]: Invalid override of attribute `value`
+  --> src/mdtest_snippet.py:13:5
+   |
+ 9 |     def value(self, value: int) -> None: ...
+   |         ----- `Base.value` declared here
+10 |
+11 | class Child(Base):
+12 |     __slots__ = ()
+13 |     value: int  # snapshot: incompatible-property-override
+   |     ^^^^^ Override does not accept writes of type `int`
+info: Attribute `value` is not included in `__slots__`, and the class has no instance dictionary
+```
+
+## Descriptor overrides without instance storage
+
+An instance attribute replacing a writable descriptor must preserve its write contract. Without a
+custom `__setattr__`, that requires a matching slot or an instance dictionary.
+
+```py
+class Descriptor:
+    def __get__(self, instance: object, owner: type | None = None) -> int:
+        return 0
+
+    def __set__(self, instance: object, value: int) -> None: ...
+
+class Base:
+    __slots__ = ()
+    value: Descriptor = Descriptor()
+
+class Child(Base):
+    __slots__ = ()
+    value: int  # snapshot: incompatible-mutable-override
+```
+
+```snapshot
+error[incompatible-mutable-override]: Invalid override of attribute `value`
+  --> src/mdtest_snippet.py:13:5
+   |
+ 9 |     value: Descriptor = Descriptor()
+   |     ----- `Base.value` declared here
+10 |
+11 | class Child(Base):
+12 |     __slots__ = ()
+13 |     value: int  # snapshot: incompatible-mutable-override
+   |     ^^^^^ Override does not accept writes of type `int`
+info: Attribute `value` is not included in `__slots__`, and the class has no instance dictionary
+```
+
+## Slotted property setters with incompatible write types
+
+A property setter does not require a slot for the property name. Narrowing its accepted type breaks
+its write contract, even when the subclass has no instance storage for that name.
+
+```py
+class Base:
+    __slots__ = ()
+
+    @property
+    def value(self) -> int:
+        return 0
+
+    @value.setter
+    def value(self, value: int) -> None: ...
+
+class Child(Base):
+    __slots__ = ()
+
+    @property
+    def value(self) -> int:
+        return 0
+
+    @value.setter
+    def value(self, value: bool) -> None: ...  # snapshot: incompatible-property-override
+```
+
+```snapshot
+error[incompatible-property-override]: Invalid override of attribute `value`
+  --> src/mdtest_snippet.py:19:9
+   |
+19 |     def value(self, value: bool) -> None: ...  # snapshot: incompatible-property-override
+   |         ^^^^^ Override does not accept writes of type `int`
+   |
+  ::: src/mdtest_snippet.py:9:9
+   |
+ 9 |     def value(self, value: int) -> None: ...
+   |         ----- `Base.value` declared here
+```
+
+## Slotted overrides with incompatible declared write types
+
+A custom `__setattr__` accepting the inherited write type does not make a narrower attribute
+declaration compatible. The diagnostic does not blame the custom setter for this incompatibility.
+
+```py
+class Base:
+    __slots__ = ()
+
+    @property
+    def value(self) -> int:
+        return 0
+
+    @value.setter
+    def value(self, value: int) -> None: ...
+
+class Child(Base):
+    __slots__ = ()
+    value: bool  # snapshot: incompatible-property-override
+
+    def __setattr__(self, name: str, value: int) -> None: ...
+```
+
+```snapshot
+error[incompatible-property-override]: Invalid override of attribute `value`
+  --> src/mdtest_snippet.py:13:5
+   |
+ 9 |     def value(self, value: int) -> None: ...
+   |         ----- `Base.value` declared here
+10 |
+11 | class Child(Base):
+12 |     __slots__ = ()
+13 |     value: bool  # snapshot: incompatible-property-override
+   |     ^^^^^ Override does not accept writes of type `int`
+```
+
+## Slotted overrides with incompatible `__setattr__`
+
+Without a matching slot or instance dictionary, the override relies on a custom `__setattr__` to
+accept writes. If the setter rejects the inherited write type, the diagnostic explains this and
+points to the setter, including when it is inherited from another module.
+
+`setters.py`:
+
+```py
+class Setter:
+    __slots__ = ()
+
+    def __setattr__(self, name: str, value: bool) -> None: ...
+```
+
+`main.py`:
+
+```py
+from setters import Setter
+
+class Base:
+    __slots__ = ()
+
+    @property
+    def value(self) -> int:
+        return 0
+
+    @value.setter
+    def value(self, value: int) -> None: ...
+
+class Child(Base, Setter):
+    __slots__ = ()
+    value: int  # snapshot: incompatible-property-override
+```
+
+```snapshot
+error[incompatible-property-override]: Invalid override of attribute `value`
+  --> src/main.py:15:5
+   |
+11 |     def value(self, value: int) -> None: ...
+   |         ----- `Base.value` declared here
+12 |
+13 | class Child(Base, Setter):
+14 |     __slots__ = ()
+15 |     value: int  # snapshot: incompatible-property-override
+   |     ^^^^^ Override does not accept writes of type `int`
+   |
+  ::: src/setters.py:4:9
+   |
+ 4 |     def __setattr__(self, name: str, value: bool) -> None: ...
+   |         ----------- This `__setattr__` does not accept writes of type `int`
+info: Attribute `value` is missing from `__slots__` and the class has no instance dictionary, so this override relies on `__setattr__` accepting writes
 ```
 
 ## Attribute contracts inherited from `object`

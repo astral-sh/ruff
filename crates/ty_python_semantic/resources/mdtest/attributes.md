@@ -935,7 +935,7 @@ reveal_type(c_instance.b2)  # revealed: int
 
 ```py
 class C:
-    # This might trigger a stylistic lint like `invalid-first-argument-name-for-method`, but
+    # This might trigger a stylistic lint like `instance-method-receiver-not-named-self`, but
     # it should be supported in general:
     def __init__(this) -> None:
         this.declared_and_bound: str | None = "a"
@@ -1363,6 +1363,40 @@ reveal_type(m.class_only)  # revealed: str
 reveal_type(m.augmented)  # revealed: str | Descriptor
 # error: [possibly-missing-attribute]
 reveal_type(m.conditional)  # revealed: str | Descriptor | bytes
+```
+
+#### A nested global write leaves the inherited annotation intact
+
+```py
+items = 1
+
+class Base:
+    items: list[int] = []
+
+class Child(Base):
+    def update(self):
+        global items
+        items = 2
+
+class Grandchild(Child):
+    items = []
+
+reveal_type(Child.items)  # revealed: list[int]
+reveal_type(Grandchild.items)  # revealed: list[int]
+```
+
+#### Deleting a class-level default
+
+An inherited annotation still guides the initializer if the subclass later deletes the name.
+
+```py
+class Base:
+    items: list[int]
+
+class Child(Base):
+    items = []
+    reveal_type(items)  # revealed: list[int]
+    del items
 ```
 
 #### Augmented assignments to overriding class-level defaults
@@ -2161,7 +2195,7 @@ class created with that metaclass. The attribute is therefore available through 
 classes:
 
 ```py
-from typing import TypeVar
+from typing import NewType, TypeVar
 
 class StoringMeta(type):
     generated: int
@@ -2176,6 +2210,9 @@ class GeneratedClass(metaclass=StoringMeta):
 
 reveal_type(GeneratedClass().generated)  # revealed: int
 
+Wrapped = NewType("Wrapped", GeneratedClass)
+reveal_type(Wrapped(GeneratedClass()).generated)  # revealed: int
+
 TGenerated = TypeVar("TGenerated", bound=GeneratedClass)
 
 def read_generated(value: TGenerated) -> None:
@@ -2185,7 +2222,7 @@ def read_generated(value: TGenerated) -> None:
 This also lets a generic metaclass method rely on a protocol describing the classes it accepts:
 
 ```py
-from typing import Iterator, Protocol, TypeVar
+from typing import Iterator, Protocol
 
 class EnumProtocol(Protocol):
     _member_map_: dict[str, int]
@@ -2704,6 +2741,46 @@ class InstalledBase:
 class OptionallyInstalled(InstalledBase, metaclass=InstallingMeta): ...
 
 reveal_type(OptionallyInstalled().installed)  # revealed: int | str
+```
+
+## Sharing a metaclass across unrelated classes
+
+A descriptor supplied by a metaclass binds to each instance separately. An explicit binding in one
+class also leaves the metaclass's declaration available to the other classes.
+
+```py
+from typing import ClassVar, Literal, TypeVar
+
+T = TypeVar("T")
+
+class Identity:
+    def __get__(self, instance: T, owner: type[T]) -> T:
+        return instance
+
+    def __set__(self, instance: object, value: int) -> None:
+        pass
+
+class BaseMeta(type):
+    field: Identity
+    tag: int
+
+class Meta(BaseMeta): ...
+class Left(metaclass=Meta): ...
+class Right(metaclass=Meta): ...
+
+class Explicit(metaclass=Meta):
+    tag: ClassVar[Literal[1]] = 1
+
+left = Left()
+right = Right()
+reveal_type(left.field)  # revealed: Left
+reveal_type(right.field)  # revealed: Right
+reveal_type(left.tag)  # revealed: int
+reveal_type(Explicit().tag)  # revealed: Literal[1]
+reveal_type(right.tag)  # revealed: int
+reveal_type(Left.field)  # revealed: Meta
+left.field = 1  # ok
+right.field = "wrong"  # error: [invalid-assignment]
 ```
 
 ## Precedence between class and metaclass attributes
@@ -5697,6 +5774,29 @@ class Answer(enum.Enum):
 reveal_type(Answer.NO)  # revealed: Literal[Answer.NO]
 reveal_type(Answer.NO.value)  # revealed: Literal[0]
 reveal_type(Answer.__members__)  # revealed: MappingProxyType[str, Answer]
+```
+
+## An implicit attribute inferred from a generic call
+
+An initializer can determine the type of an attribute and still have errors in its arguments.
+Subsequent writes must respect the inferred type.
+
+```py
+from typing import TypeVar
+
+T = TypeVar("T")
+
+def wrap(value: T, count: int) -> list[T]:
+    return [value] * count
+
+class Values:
+    def __init__(self, value: str):
+        self.items = wrap(value, "once")  # error: [invalid-argument-type]
+
+def update(values: Values):
+    reveal_type(values.items)  # revealed: list[str]
+    values.items = ["a"]
+    values.items = [1]  # error: [invalid-assignment]
 ```
 
 ## Divergent inferred implicit instance attribute types

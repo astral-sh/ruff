@@ -14,16 +14,15 @@ use crate::types::constraints::variables::{
     TypeVarRangeBound,
 };
 use crate::types::constraints::{
-    ALWAYS_FALSE, AtomicConstraintId, ConstraintSetBuilder, ConstraintSetStorage, Node,
-    OwnedConstraintSet,
+    ALWAYS_FALSE, ALWAYS_TRUE, Assignment, AtomicConstraintId, ConstraintId, ConstraintSetBuilder,
+    ConstraintSetStorage, OwnedConstraintSet,
 };
 use crate::types::generics::AliasPolicy;
+use crate::types::relation::TypeVarEvaluation;
 use crate::types::signatures::CallableSignature;
 use crate::types::typevar::TypeVarSet;
 use crate::types::variance::VarianceInferable;
-use crate::types::visitor::{
-    TypeCollector, TypeVisitor, any_over_type_expanding_aliases, walk_type_with_recursion_guard,
-};
+use crate::types::visitor::{TypeCollector, TypeVisitor, walk_type_with_recursion_guard};
 use crate::types::{
     ApplySpecialization, ApplyTypeMappingVisitor, BoundTypeVarInstance, IntersectionType, Type,
     TypeContext, TypeMapping, TypeVarVariance, UnionType,
@@ -69,11 +68,12 @@ pub(super) struct SequentMap<'db> {
 }
 
 struct SequentMapBuilder<'db> {
+    inferable: TypeVarSet<'db>,
     db: &'db dyn Db,
     sequents: Vec<SequentGroup<'db>>,
     /// Pending sequents that have not yet been added to [`sequents`][Self::sequents]. This is only
     /// used during construction, and will be empty in a finalized sequent map.
-    pending: Vec<Sequent<InternedSequentConstraint<'db>>>,
+    pending: Vec<CachedSequent<'db>>,
 }
 
 /// A batch of sequents, along with information about the order they need to be imported into a
@@ -94,7 +94,7 @@ struct SequentMapBuilder<'db> {
 /// to import first, based on its builder's local typevar ordering.
 #[derive(Clone, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) enum SequentGroup<'db> {
-    Ungrouped(Box<[Sequent<InternedSequentConstraint<'db>>]>),
+    Ungrouped(Box<[CachedSequent<'db>]>),
     // Grouped sequents are uncommon; keeping their extra metadata out of line makes the common
     // ungrouped entries smaller.
     Grouped(Box<GroupedSequents<'db>>),
@@ -103,14 +103,38 @@ pub(super) enum SequentGroup<'db> {
 #[derive(Clone, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) struct GroupedSequents<'db> {
     pub(super) equivalence: TypeVarEquivalenceBound<'db>,
-    pub(super) leftwards: Box<[Sequent<InternedSequentConstraint<'db>>]>,
-    pub(super) rightwards: Box<[Sequent<InternedSequentConstraint<'db>>]>,
+    pub(super) leftwards: Box<[CachedSequent<'db>]>,
+    pub(super) rightwards: Box<[CachedSequent<'db>]>,
 }
+
+#[derive(Clone, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+pub(super) struct CachedDiagram<'db> {
+    pub(super) constraints: OwnedConstraintSet<'db>,
+    pub(super) provenance: ConstraintProvenance,
+    pub(super) fuel_cost: u16,
+    /// Reachable atoms in source order, using IDs from the owned diagram.
+    atoms: Box<[AtomicConstraintId]>,
+    // TODO(#29027): Only projection needs this.
+    pub(super) is_conjunction: bool,
+}
+
+impl<'db> CachedDiagram<'db> {
+    pub(super) fn atom(&self, id: ConstraintId) -> AtomicConstraint<'db> {
+        self.constraints.atom(id).with_provenance(self.provenance)
+    }
+
+    pub(super) fn atoms(&self) -> impl Iterator<Item = AtomicConstraint<'db>> {
+        self.atoms.iter().map(|id| self.atom(id.into_inner()))
+    }
+}
+
+pub(super) type CachedSequent<'db> =
+    Sequent<InternedSequentConstraint<'db>, Box<CachedDiagram<'db>>>;
 
 /// Describes one rule for deriving new implicit constraints from existing constraints in a BDD
 /// path. Fuel costs are filled in when cached sequents are imported into a builder.
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
-pub(super) enum Sequent<C, FuelCost = ()> {
+pub(super) enum Sequent<C, Diagram, FuelCost = ()> {
     /// Sequent of the form `¬C → false`
     ///
     /// This indicates that `C` is always true. Any path that assumes it is false is impossible and
@@ -123,11 +147,9 @@ pub(super) enum Sequent<C, FuelCost = ()> {
     /// path that assumes both is impossible and can be pruned.
     PairImpossibility { ante1: C, ante2: C },
 
-    /// Sequent of the form `C₁ ∧ C₂ ∧ C₃ → false`
-    ///
-    /// This indicates that `C₁`, `C₂` and `C₃` are mutually disjoint: it is not possible for all
-    /// three to hold. Any path that assumes all three is impossible and can be pruned.
-    TripleImpossibility { ante1: C, ante2: C, ante3: C },
+    /// Both antecedents imply the entire diagram. Its alternatives must be explored
+    /// with the other assignments on the path that established the antecedents.
+    DiagramImplication { ante1: C, ante2: C, post: Diagram },
 
     /// Sequent of the form `C → D`
     ///
@@ -187,19 +209,16 @@ impl<'db> SequentMap<'db> {
                         )?;
                     }
 
-                    Sequent::TripleImpossibility {
-                        ante1,
-                        ante2,
-                        ante3,
-                    } => {
+                    Sequent::DiagramImplication { ante1, ante2, post } => {
                         maybe_write_prefix(f)?;
                         write!(
                             f,
-                            "{} ∧ {} ∧ {} → false",
+                            "{} ∧ {} → ",
                             ante1.constraint(db).display(db, env, Some(true)),
                             ante2.constraint(db).display(db, env, Some(true)),
-                            ante3.constraint(db).display(db, env, Some(true)),
                         )?;
+                        post.constraints
+                            .query(|_, set| write!(f, "{}", set.display(db, env)))?;
                     }
 
                     Sequent::PairImplication {
@@ -234,34 +253,32 @@ impl<'db> SequentMap<'db> {
         })
     }
 
-    fn all_sequents(&self) -> impl Iterator<Item = Sequent<InternedSequentConstraint<'db>>> + '_ {
+    fn all_sequents(&self) -> impl Iterator<Item = &CachedSequent<'db>> {
         self.sequents.iter().flat_map(|group| match group {
-            SequentGroup::Ungrouped(ungrouped) => Either::Left(ungrouped.iter().copied()),
+            SequentGroup::Ungrouped(ungrouped) => Either::Left(ungrouped.iter()),
             SequentGroup::Grouped(grouped) => {
                 let GroupedSequents {
                     leftwards,
                     rightwards,
                     ..
                 } = grouped.as_ref();
-                Either::Right(std::iter::chain(
-                    leftwards.iter().copied(),
-                    rightwards.iter().copied(),
-                ))
+                Either::Right(std::iter::chain(leftwards.iter(), rightwards.iter()))
             }
         })
     }
 }
 
 impl<'db> SequentMapBuilder<'db> {
-    fn new(db: &'db dyn Db) -> Self {
+    fn new(db: &'db dyn Db, inferable: TypeVarSet<'db>) -> Self {
         Self {
             db,
+            inferable,
             sequents: Vec::new(),
             pending: Vec::new(),
         }
     }
 
-    fn extract_pending(&mut self) -> Box<[Sequent<InternedSequentConstraint<'db>>]> {
+    fn extract_pending(&mut self) -> Box<[CachedSequent<'db>]> {
         self.pending.drain(..).collect()
     }
 
@@ -321,19 +338,6 @@ impl<'db> SequentMapBuilder<'db> {
         });
     }
 
-    fn add_triple_impossibility(
-        &mut self,
-        ante1: AtomicConstraint<'db>,
-        ante2: AtomicConstraint<'db>,
-        ante3: AtomicConstraint<'db>,
-    ) {
-        self.pending.push(Sequent::TripleImpossibility {
-            ante1: InternedSequentConstraint::new(self.db, ante1),
-            ante2: InternedSequentConstraint::new(self.db, ante2),
-            ante3: InternedSequentConstraint::new(self.db, ante3),
-        });
-    }
-
     fn add_pair_implication(
         &mut self,
         ante1: AtomicConstraint<'db>,
@@ -364,6 +368,17 @@ impl<'db> SequentMapBuilder<'db> {
         });
     }
 
+    fn check_direct_implication(
+        &mut self,
+        env: &ProgramEnvironment<'db>,
+        ante: AtomicConstraint<'db>,
+        post: AtomicConstraint<'db>,
+    ) {
+        if ante.directly_implies(self.db, env, post) {
+            self.add_single_implication(ante, post);
+        }
+    }
+
     fn add_single_implication(&mut self, ante: AtomicConstraint<'db>, post: AtomicConstraint<'db>) {
         self.pending.push(Sequent::SingleImplication {
             ante: InternedSequentConstraint::new(self.db, ante),
@@ -383,44 +398,43 @@ impl<'db> SequentMap<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         constraint: AtomicConstraint<'db>,
+        inferable: TypeVarSet<'db>,
     ) -> Option<&'db Self> {
         // Most individual constraints produce no sequents. Avoid interning the query arguments
         // and retaining an empty Salsa result for those cases. Keep the checks in sync with the
         // single-constraint `add_sequents` methods below.
-        let may_produce_sequents = match constraint {
-            AtomicConstraint::ConcreteLower(bound) => {
-                bound.bound == bound.typevar.domain(db).bottom(db)
-                    || bound.bound == bound.typevar.domain(db).top(db)
-            }
-            AtomicConstraint::ConcreteUpper(bound) => {
-                bound.bound == bound.typevar.domain(db).top(db)
-                    || bound.bound == bound.typevar.domain(db).bottom(db)
-                    || bound.bound.as_union().is_some_and(|union| {
-                        union
-                            .elements(db)
-                            .iter()
-                            .any(|element| element.is_type_var())
-                    })
-            }
-            AtomicConstraint::ConcreteEquivalence(_) => false,
-            AtomicConstraint::TypeVarRange(bound) => bound.left.is_same_typevar_as(db, bound.right),
-            AtomicConstraint::TypeVarEquivalence(bound) => {
-                bound.left.is_same_typevar_as(db, bound.right)
-            }
-        };
+        let may_produce_sequents = constraint.is_tautology(db)
+            || match constraint {
+                AtomicConstraint::ConcreteLower(bound) => {
+                    bound.bound == bound.typevar.domain(db).top(db)
+                }
+                AtomicConstraint::ConcreteUpper(bound) => {
+                    bound.bound == bound.typevar.domain(db).bottom(db)
+                        || bound.bound.as_union().is_some_and(|union| {
+                            union
+                                .elements(db)
+                                .iter()
+                                .any(|element| element.is_type_var())
+                        })
+                }
+                AtomicConstraint::ConcreteEquivalence(_)
+                | AtomicConstraint::TypeVarRange(_)
+                | AtomicConstraint::TypeVarEquivalence(_) => false,
+            };
         if !may_produce_sequents {
             return None;
         }
 
         #[salsa::tracked(
             returns(ref),
-            cycle_initial=|_, _, _, _| SequentMap::default(),
+            cycle_initial=|_, _, _, _, _, _| SequentMap::default(),
             heap_size=ruff_memory_usage::heap_size,
         )]
         fn for_constraint_inner<'db>(
             db: &'db dyn Db,
             program: Program<'db>,
             constraint: InternedSequentConstraint<'db>,
+            inferable: TypeVarSet<'db>,
         ) -> SequentMap<'db> {
             let env = &ProgramEnvironment::from_program(program);
             let constraint = constraint.constraint(db);
@@ -429,7 +443,7 @@ impl<'db> SequentMap<'db> {
                 constraint = %constraint.display(db, env, Some(true)),
                 "add sequents for constraint",
             );
-            let mut map = SequentMapBuilder::new(db);
+            let mut map = SequentMapBuilder::new(db, inferable);
             constraint.add_sequents(db, env, &mut map);
             map.finish()
         }
@@ -438,6 +452,7 @@ impl<'db> SequentMap<'db> {
             db,
             env.program(db),
             InternedSequentConstraint::new(db, constraint),
+            inferable,
         ))
     }
 
@@ -454,31 +469,49 @@ impl<'db> SequentMap<'db> {
         env: &ProgramEnvironment<'db>,
         left: AtomicConstraint<'db>,
         right: AtomicConstraint<'db>,
+        inferable: TypeVarSet<'db>,
     ) -> Option<&'db Self> {
-        // Currently, the only pattern we look for is when two concrete lower-bound constraints
-        // have disjoint bounds. Given `l₁ ≤ T ∧ l₂ ≤ T`, the only sequent we could theoretically
-        // produce is `(l₁ | l₂) ≤ T`. But we don't store that as a single constraint; we always
-        // break that apart into the two smaller constraints that we started with.
+        // Deriving one occurrence of a bound from another would let a validity check
+        // supply inference evidence from a different path. PathAssignments already checks
+        // that both occurrences agree.
+        if left.without_provenance() == right.without_provenance() {
+            return None;
+        }
+
+        // If neither lower bound can imply the other and their union cannot simplify,
+        // the pair contributes no sequent. The union itself would be split back into
+        // these two lower bounds.
         if let AtomicConstraint::ConcreteLower(left) = left
             && let AtomicConstraint::ConcreteLower(right) = right
             && left.typevar.is_same_typevar_as(db, right.typevar)
-            && left
-                .bound
-                .when_trivially_disjoint_from(
-                    db,
-                    env,
-                    right.bound,
-                    &ConstraintSetBuilder::new(),
-                    TypeVarSet::None,
-                )
-                .is_trivially_always_satisfied()
         {
-            return None;
+            let incomparable = match (left.bound, right.bound) {
+                (Type::LiteralValue(left), Type::LiteralValue(right)) => {
+                    left.is_disjoint_from(db, right)
+                }
+                // The cheap disjointness check never rules out a pair of callables.
+                // Their parameter lists can still rule out both subtype relations.
+                (Type::Callable(left), Type::Callable(right)) => left
+                    .signatures(db)
+                    .has_incomparable_parameters(right.signatures(db)),
+                (left, right) => left
+                    .when_trivially_disjoint_from(
+                        db,
+                        env,
+                        right,
+                        ConstraintSetBuilder::new().unlimited(),
+                        TypeVarSet::None,
+                    )
+                    .is_trivially_always_satisfied(),
+            };
+            if incomparable {
+                return None;
+            }
         }
 
         #[salsa::tracked(
             returns(ref),
-            cycle_initial=|_, _, _, _, _| SequentMap::default(),
+            cycle_initial=|_, _, _, _, _, _, _| SequentMap::default(),
             heap_size=ruff_memory_usage::heap_size,
         )]
         fn for_constraint_pair_inner<'db>(
@@ -486,6 +519,7 @@ impl<'db> SequentMap<'db> {
             program: Program<'db>,
             left: InternedSequentConstraint<'db>,
             right: InternedSequentConstraint<'db>,
+            inferable: TypeVarSet<'db>,
         ) -> SequentMap<'db> {
             let env = &ProgramEnvironment::from_program(program);
             let left = left.constraint(db);
@@ -496,7 +530,7 @@ impl<'db> SequentMap<'db> {
                 right = %right.display(db, env, Some(true)),
                 "add sequents for constraint pair",
             );
-            let mut map = SequentMapBuilder::new(db);
+            let mut map = SequentMapBuilder::new(db, inferable);
             left.add_sequents_with(db, env, &mut map, right);
             map.finish()
         }
@@ -506,6 +540,7 @@ impl<'db> SequentMap<'db> {
             env.program(db),
             InternedSequentConstraint::new(db, left),
             InternedSequentConstraint::new(db, right),
+            inferable,
         ))
     }
 }
@@ -533,18 +568,84 @@ impl ReplacementSource {
 }
 
 impl<'db> AtomicConstraint<'db> {
+    /// Tests a subset of the single implications we can derive between bounds on the same
+    /// typevar. This lets the walker prove a conclusion without adding either it or any
+    /// other consequences of the pair to the path.
+    pub(super) fn directly_implies(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        other: Self,
+    ) -> bool {
+        let (Some((left, _)), Some((right, _))) = (self.as_concrete(), other.as_concrete()) else {
+            return false;
+        };
+        if !left.is_same_typevar_as(db, right) {
+            return false;
+        }
+
+        match (self, other) {
+            // Compare materializations by subtyping. Although `int` and `Any` are mutually
+            // assignable, their bounds on T admit different specializations.
+            (Self::ConcreteLower(ante), Self::ConcreteLower(post)) => post
+                .bound
+                .bottom_materialization(db, env)
+                .is_constraint_set_subtype_of(db, env, ante.bound.bottom_materialization(db, env)),
+            (Self::ConcreteUpper(ante), Self::ConcreteUpper(post)) => ante
+                .bound
+                .top_materialization(db, env)
+                .is_constraint_set_subtype_of(db, env, post.bound.top_materialization(db, env)),
+
+            // This requires a static equivalence bound. `T = Any` permits `T = str`, so
+            // assignability of `int` to `Any` does not imply `int ≤ T`.
+            (Self::ConcreteEquivalence(ante), Self::ConcreteLower(post)) => {
+                ante.bound.is_static_sequent_eligible(db, env)
+                    && post
+                        .bound
+                        .is_constraint_set_assignable_to(db, env, ante.bound)
+            }
+            (Self::ConcreteEquivalence(ante), Self::ConcreteUpper(post)) => {
+                ante.bound.is_static_sequent_eligible(db, env)
+                    && ante
+                        .bound
+                        .is_constraint_set_assignable_to(db, env, post.bound)
+            }
+            _ => false,
+        }
+    }
+
+    /// Returns whether this atom produces a [`Sequent::SingleTautology`].
+    pub(super) fn is_tautology(self, db: &'db dyn Db) -> bool {
+        match self {
+            AtomicConstraint::ConcreteLower(bound) => {
+                bound.bound == bound.typevar.domain(db).bottom(db)
+            }
+            AtomicConstraint::ConcreteUpper(bound) => {
+                bound.bound == bound.typevar.domain(db).top(db)
+            }
+            AtomicConstraint::ConcreteEquivalence(_) => false,
+            AtomicConstraint::TypeVarRange(bound) => bound.left.is_same_typevar_as(db, bound.right),
+            AtomicConstraint::TypeVarEquivalence(bound) => {
+                bound.left.is_same_typevar_as(db, bound.right)
+            }
+        }
+    }
+
     fn add_sequents(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
     ) {
+        if self.is_tautology(db) {
+            map.add_single_tautology(self);
+        }
         match self {
             AtomicConstraint::ConcreteLower(this) => this.add_sequents(db, env, map),
             AtomicConstraint::ConcreteUpper(this) => this.add_sequents(db, env, map),
-            AtomicConstraint::ConcreteEquivalence(this) => this.add_sequents(db, env, map),
-            AtomicConstraint::TypeVarRange(this) => this.add_sequents(db, env, map),
-            AtomicConstraint::TypeVarEquivalence(this) => this.add_sequents(db, env, map),
+            AtomicConstraint::ConcreteEquivalence(_)
+            | AtomicConstraint::TypeVarRange(_)
+            | AtomicConstraint::TypeVarEquivalence(_) => {}
         }
     }
 
@@ -688,8 +789,7 @@ impl<'db> AtomicConstraint<'db> {
         upper: impl ProvidesConcreteUpperBound<'db>,
     ) {
         // Given constraints `α ≤ T` and `T ≤ β`, `α ≤ β` must also hold. If those bounds contain
-        // other typevars, we can infer additional constraints. (α and U won't be bare typevars,
-        // since those will be modeled by `TypeVarRange` bounds.)
+        // inferable typevars, we can infer additional constraints.
         //
         //   1. `(Covariant[S] ≤ T) ∧ (T ≤ Covariant[U]) → (S ≤ U)`
         //      `(Covariant[S] ≤ T) ∧ (T ≤ Covariant[τ]) → (S ≤ τ)`
@@ -723,11 +823,22 @@ impl<'db> AtomicConstraint<'db> {
             return;
         }
 
+        // TODO: Bound construction of cached solver relations during inference. Comparing
+        // these bounds can expand a large diagram before the caller budgets its import.
         let when = lower
             .bound()
-            .when_constraint_set_assignable_to_owned(db, env, upper.bound());
+            .when_constraint_set_assignable_to_owned_with_evaluation(
+                db,
+                env,
+                upper.bound(),
+                map.inferable,
+                TypeVarEvaluation::LazyForSolver,
+                ConstraintProvenance::INFERRED,
+            );
         let provenance = ConstraintProvenance::derived(lower.provenance(), upper.provenance());
         Self::add_constraint_set_implication(
+            db,
+            env,
             map,
             provenance,
             lower.into(),
@@ -748,12 +859,16 @@ impl<'db> AtomicConstraint<'db> {
         if lower.bound().is_static_sequent_eligible(db, env)
             && upper.bound().is_static_sequent_eligible(db, env)
         {
-            let when =
-                lower
-                    .bound()
-                    .when_constraint_set_equivalent_to_owned(db, env, upper.bound());
+            let when = lower.bound().when_constraint_set_equivalent_to_owned(
+                db,
+                env,
+                upper.bound(),
+                map.inferable,
+            );
             let provenance = ConstraintProvenance::derived(lower.provenance(), upper.provenance());
             Self::add_constraint_set_implication(
+                db,
+                env,
                 map,
                 provenance,
                 lower.into(),
@@ -764,87 +879,63 @@ impl<'db> AtomicConstraint<'db> {
     }
 
     fn add_constraint_set_implication(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
         provenance: ConstraintProvenance,
         lower_constraint: Self,
         upper_constraint: Self,
         when: &OwnedConstraintSet<'db>,
     ) {
-        when.query(|builder, when| {
-            // If the relation _never_ holds, these constraints are contradictory.
-            if when.is_trivially_never_satisfied() {
-                map.add_pair_impossibility(lower_constraint, upper_constraint);
-                return;
-            }
+        if when.node == ALWAYS_FALSE {
+            map.add_pair_impossibility(lower_constraint, upper_constraint);
+            return;
+        }
+        if when.node == ALWAYS_TRUE {
+            return;
+        }
 
-            // Fast path: If the relation _always_, there are no derived constraints
-            // that we can infer. This would be handled correctly by the logic below, but this is a
-            // useful early return. Since we only use this check as an early return happy path, we can
-            // accept false negatives. That lets us use the simpler and cheaper check against
-            // ALWAYS_TRUE, rather than a more expensive is_always_satisfiable call.
-            if when.is_trivially_always_satisfied() {
-                return;
-            }
-
-            // Technically, we've just calculated a _constraint set_ as the rhs of this implication.
-            // Unfortunately, our sequent map can currently only store implications where the rhs is a
-            // single constraint.
-            //
-            // If the constraint set that we get represents a single conjunction, we can still shoehorn
-            // it into this shape, since we can "break apart" a conjunction on the rhs of an
-            // implication:
-            //
-            //   a → b ∧ c ∧ d
-            //
-            // becomes
-            //
-            //   a → b
-            //   a → c
-            //   a → d
-            //
-            // That takes care of breaking apart the rhs conjunction: we can add each positive
-            // constraint as a separate single_implication.
-            //
-            // We can also handle _negative_ constraints, because those turn into impossibilities:
-            //
-            //   a → ¬b
-            //
-            // becomes
-            //
-            //   a ∧ b → false
-            //
-            // TODO: This should handle the most common cases. In the future, we could handle arbitrary
-            // rhs constraint sets by moving this logic into PathAssignments::walk_path, and performing
-            // it once for _every_ root→always path in the BDD. (That would require resetting the
-            // PathAssignments state for each of those paths, which is why the logic would have to
-            // move.)
+        // Split a conjunction of positive atoms once, in the cached query. Each walk
+        // can then propagate the atoms directly without importing and visiting a BDD.
+        when.query(|builder, _| {
             let mut storage = builder.storage.borrow_mut();
-            let mut node = when.node;
-            if !node.is_single_conjunction(&mut storage) {
-                return;
-            }
-
-            loop {
-                match node.node() {
-                    Node::AlwaysTrue | Node::AlwaysFalse => break,
-                    Node::Interior(interior) => {
-                        let interior = storage.interior_node_data(interior.node());
-                        let constraint = interior.constraint.expect_atomic(&storage);
-                        let constraint = storage.atomic_constraint_data(constraint);
-                        let derived = constraint.with_provenance(provenance);
-                        if interior.if_true != ALWAYS_FALSE {
-                            map.add_pair_implication(lower_constraint, upper_constraint, derived);
-                            node = interior.if_true;
-                        } else {
-                            map.add_triple_impossibility(
-                                lower_constraint,
-                                upper_constraint,
-                                derived,
-                            );
-                            node = interior.if_false;
-                        }
-                    }
+            let conjunction = when.node.single_conjunction(&storage);
+            if let Some(atoms) = &conjunction
+                && atoms
+                    .iter()
+                    .all(|atom| matches!(atom, Assignment::Positive(_)))
+            {
+                for atom in atoms {
+                    let atom = storage
+                        .atomic_constraint_data(atom.constraint())
+                        .with_provenance(provenance);
+                    map.add_pair_implication(lower_constraint, upper_constraint, atom);
                 }
+            } else {
+                let order = storage.calculate_source_orders(when.source_order);
+                let atoms: Box<[_]> = when.node.atoms_by_source_order(&storage, &order).collect();
+                // The whole conclusion is one derivation. Charge for its deepest
+                // atom so branching cannot restart a derivation with fresh fuel.
+                let depth = lower_constraint
+                    .bound_depth(db, env)
+                    .0
+                    .max(upper_constraint.bound_depth(db, env).0);
+                let fuel_cost = atoms
+                    .iter()
+                    .map(|&atom| storage.sequent_fuel_cost(db, env, atom, depth))
+                    .max()
+                    .unwrap_or(1);
+                map.pending.push(Sequent::DiagramImplication {
+                    ante1: InternedSequentConstraint::new(map.db, lower_constraint),
+                    ante2: InternedSequentConstraint::new(map.db, upper_constraint),
+                    post: Box::new(CachedDiagram {
+                        constraints: when.clone(),
+                        provenance,
+                        fuel_cost,
+                        atoms,
+                        is_conjunction: conjunction.is_some(),
+                    }),
+                });
             }
         });
     }
@@ -1434,11 +1525,6 @@ impl<'db> ConcreteLowerBound<'db> {
         _env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
     ) {
-        // `⊥ ≤ T` is always true
-        if self.bound == self.typevar.domain(db).bottom(db) {
-            map.add_single_tautology(self.into());
-        }
-
         // `⊤ ≤ T` implies `T = ⊤`
         if self.bound == self.typevar.domain(db).top(db) {
             // The implied upper bound comes from the type variable's domain, not inference evidence.
@@ -1469,20 +1555,11 @@ impl<'db> ConcreteLowerBound<'db> {
         // elements. (For instance, when processing `τ₁ & τ₂ ≤ T` and `τ₂ & τ₁ ≤ T`, these clauses
         // would add sequents for `(τ₁ & τ₂ ≤ T) → (τ₂ & τ₁ ≤ T)` and vice versa.)
 
-        // We use subtyping here, as a gradual range `Any <= T` permits materializations not implied
-        // by `int <= T`, despite `Any` and `int` being mutually assignable.
-        let lower = self.bound.bottom_materialization(db, env);
-        let other_lower = other.bound.bottom_materialization(db, env);
-
         // (β ≤ α) ⇒ ((α ≤ T) ⇒ (β ≤ T))
-        if other_lower.is_constraint_set_subtype_of(db, env, lower) {
-            map.add_single_implication(self.into(), other.into());
-        }
+        map.check_direct_implication(env, self.into(), other.into());
 
         // (α ≤ β) ⇒ ((β ≤ T) ⇒ (α ≤ T))
-        if lower.is_constraint_set_subtype_of(db, env, other_lower) {
-            map.add_single_implication(other.into(), self.into());
-        }
+        map.check_direct_implication(env, other.into(), self.into());
 
         // `(α ≤ T) ∧ (β ≤ T)` is equivalent to `(α | β) ≤ T`. We do not create lower bounds that
         // are unions, so only add sequents when the union simplifies away.
@@ -1594,15 +1671,7 @@ impl<'db> ConcreteLowerBound<'db> {
         }
 
         // (α ≤ β) ⇒ ((T = β) ⇒ (α ≤ T))
-        // This requires a static equivalence bound: `T = Any` permits `T = str`, so
-        // assignability of `int` to `Any` does not imply `int ≤ T`.
-        if other.bound.is_static_sequent_eligible(db, env)
-            && self
-                .bound
-                .is_constraint_set_assignable_to(db, env, other.bound)
-        {
-            map.add_single_implication(other.into(), self.into());
-        }
+        map.check_direct_implication(env, other.into(), self.into());
 
         // Given constraints `α ≤ T` and `T = β`, `α ≤ β` must also hold. If those bounds contain
         // other typevars, we can infer additional constraints.
@@ -1670,11 +1739,6 @@ impl<'db> ConcreteUpperBound<'db> {
         env: &ProgramEnvironment<'db>,
         map: &mut SequentMapBuilder<'db>,
     ) {
-        // `T ≤ ⊤` is always true
-        if self.bound == self.typevar.domain(db).top(db) {
-            map.add_single_tautology(self.into());
-        }
-
         // `T ≤ ⊥` implies `T = ⊥`
         if self.bound == self.typevar.domain(db).bottom(db) {
             // The implied lower bound comes from the type variable's domain, not inference evidence.
@@ -1683,41 +1747,20 @@ impl<'db> ConcreteUpperBound<'db> {
             map.add_single_implication(self.into(), derived.into());
         }
 
-        // `U ≤ T | A` implies `U & ~Top[A] ≤ T`. In particular, when U is fixed by the caller,
-        // the original upper bound cannot select a solution for T. The residual lower bound
-        // preserves U without requiring T to accept the part of U already covered by A.
-        // Subtracting A's top materialization excludes every materialization of a gradual arm, so
-        // a fully covered U contributes no inference evidence and does not override T's default.
-        let Type::Union(union) = self.bound else {
-            return;
-        };
-        for element in union.elements(db) {
-            let Type::TypeVar(typevar) = *element else {
-                continue;
-            };
-            let other_elements = union.elements(db).iter().filter(|other| *other != element);
-            // Wait for substitutions to resolve other type variables in the union. Otherwise,
-            // `U ≤ T | V` would produce mutually dependent lower bounds `U & ~V ≤ T` and
-            // `U & ~T ≤ V`, which cannot independently select solutions for T and V.
-            if other_elements
-                .clone()
-                .any(|other| any_over_type_expanding_aliases(db, env, *other, Type::is_type_var))
-            {
-                continue;
-            }
-            let residual = IntersectionType::bounded_from_elements(
+        // A fully covered source supplies no inference evidence and must not override T's default.
+        if let Type::Union(union) = self.bound
+            && let Some((typevar, residual)) =
+                union.residual_typevar_lower_bound(db, env, self.typevar, map.inferable)
+            && !residual.is_never()
+        {
+            for derived in AtomicConstraint::new_lower_bound(
                 db,
-                env,
-                std::iter::once(Type::TypeVar(self.typevar)).chain(
-                    other_elements.map(|other| other.top_materialization(db, env).negate(db, env)),
-                ),
-            );
-            // `Never ≤ T` supplies no inference evidence and must not override T's default.
-            let Some(residual) = residual.filter(|residual| !residual.is_never()) else {
-                continue;
-            };
-            for derived in AtomicConstraint::new_lower_bound(db, self.provenance, typevar, residual)
-                .filter_map(Result::ok)
+                self.provenance,
+                typevar,
+                residual,
+                map.inferable,
+            )
+            .filter_map(Result::ok)
             {
                 map.add_single_implication(self.into(), derived);
             }
@@ -1746,26 +1789,20 @@ impl<'db> ConcreteUpperBound<'db> {
         // `T ≤ τ₂ | τ₁`, these clauses would add sequents for `(T ≤ τ₁ | τ₂) → (T ≤ τ₂ | τ₁)` and
         // vice versa.)
 
-        // We use subtyping here, as a gradual range `T <= Any` permits materializations not implied
-        // by `T <= int`, despite `Any` and `int` being mutually assignable.
-        let upper = self.bound.top_materialization(db, env);
-        let other_upper = other.bound.top_materialization(db, env);
-
         // (α ≤ β) ⇒ ((T ≤ α) ⇒ (T ≤ β))
-        if upper.is_constraint_set_subtype_of(db, env, other_upper) {
-            map.add_single_implication(self.into(), other.into());
-        }
+        map.check_direct_implication(env, self.into(), other.into());
 
         // (β ≤ α) ⇒ ((T ≤ β) ⇒ (T ≤ α))
-        if other_upper.is_constraint_set_subtype_of(db, env, upper) {
-            map.add_single_implication(other.into(), self.into());
-        }
+        map.check_direct_implication(env, other.into(), self.into());
 
         // Keep unions as separate, factored upper bounds. Intersecting a union with another bound
         // can distribute the result into a union of intersections. That expanded type no longer
         // looks like an intersection, and repeatedly combining it with other upper bounds can
-        // produce a combinatorial number of equivalent constraints.
-        if self.bound.is_union() || other.bound.is_union() {
+        // produce a combinatorial number of equivalent constraints. Even a single expansion
+        // can obscure that a fixed U bounded by int | str satisfies (U & int) | (U & str).
+        if self.bound.resolve_type_alias(db).is_union()
+            || other.bound.resolve_type_alias(db).is_union()
+        {
             return;
         }
 
@@ -1820,15 +1857,7 @@ impl<'db> ConcreteUpperBound<'db> {
         }
 
         // (β ≤ α) ⇒ ((T = β) ⇒ (T ≤ α))
-        // This requires a static equivalence bound: `T = Any` permits `T = str`, so
-        // assignability of `Any` to `int` does not imply `T ≤ int`.
-        if other.bound.is_static_sequent_eligible(db, env)
-            && other
-                .bound
-                .is_constraint_set_assignable_to(db, env, self.bound)
-        {
-            map.add_single_implication(other.into(), self.into());
-        }
+        map.check_direct_implication(env, other.into(), self.into());
 
         // Given constraints `T ≤ α` and `T = β`, `β ≤ α` must also hold. If those bounds contain
         // other typevars, we can infer additional constraints.
@@ -1888,16 +1917,6 @@ impl<'db> ConcreteUpperBound<'db> {
 }
 
 impl<'db> ConcreteEquivalenceBound<'db> {
-    #[expect(clippy::unused_self)]
-    fn add_sequents(
-        self,
-        _db: &'db dyn Db,
-        _env: &ProgramEnvironment<'db>,
-        _map: &mut SequentMapBuilder<'db>,
-    ) {
-        // We cannot infer any sequents from `T = α` on its own.
-    }
-
     fn add_sequents_with_concrete_equivalence(
         self,
         db: &'db dyn Db,
@@ -2011,18 +2030,6 @@ impl<'db> ConcreteEquivalenceBound<'db> {
 }
 
 impl<'db> TypeVarRangeBound<'db> {
-    fn add_sequents(
-        self,
-        db: &'db dyn Db,
-        _env: &ProgramEnvironment<'db>,
-        map: &mut SequentMapBuilder<'db>,
-    ) {
-        // `T ≤ T` is always true
-        if self.left.is_same_typevar_as(db, self.right) {
-            map.add_single_tautology(self.into());
-        }
-    }
-
     fn add_sequents_with_typevar_range(
         self,
         db: &'db dyn Db,
@@ -2094,18 +2101,6 @@ impl<'db> TypeVarRangeBound<'db> {
 }
 
 impl<'db> TypeVarEquivalenceBound<'db> {
-    fn add_sequents(
-        self,
-        db: &'db dyn Db,
-        _env: &ProgramEnvironment<'db>,
-        map: &mut SequentMapBuilder<'db>,
-    ) {
-        // `T = T` is always true
-        if self.left.is_same_typevar_as(db, self.right) {
-            map.add_single_tautology(self.into());
-        }
-    }
-
     fn add_sequents_with_typevar_equivalence(
         self,
         db: &'db dyn Db,
@@ -2292,7 +2287,8 @@ mod tests {
                 AtomicConstraint::from(ConcreteUpperBound::new(provenance, t, int)),
                 AtomicConstraint::from(ConcreteEquivalenceBound::new(provenance, t, int)),
             ] {
-                let sequents = SequentMap::for_constraint_pair(db, &env, lower, replacement);
+                let sequents =
+                    SequentMap::for_constraint_pair(db, &env, lower, replacement, TypeVarSet::All);
                 if provenance == ConstraintProvenance::VALIDITY {
                     assert!(
                         sequents.is_none_or(|sequents| sequents.all_sequents().next().is_none()),
@@ -2362,7 +2358,7 @@ mod tests {
                 p,
                 expected_bound,
             ));
-            let sequents = SequentMap::for_constraint_pair(db, &env, lower, upper);
+            let sequents = SequentMap::for_constraint_pair(db, &env, lower, upper, TypeVarSet::All);
             assert!(sequents.is_some_and(|sequents| {
                 sequents.all_sequents().any(|sequent| {
                     matches!(sequent, Sequent::PairImplication { post, .. }
@@ -2420,7 +2416,8 @@ mod tests {
             p,
             captured.substitute_one_typevar(db, &env, q, overloads, AliasPolicy::Expand),
         ));
-        let sequents = SequentMap::for_constraint_pair(db, &env, lower, replacement);
+        let sequents =
+            SequentMap::for_constraint_pair(db, &env, lower, replacement, TypeVarSet::All);
         assert!(sequents.is_some_and(|sequents| {
             sequents.all_sequents().any(|sequent| {
                 matches!(sequent, Sequent::PairImplication { post, .. }
@@ -2446,10 +2443,12 @@ mod tests {
             Type::int_literal(1),
         ));
 
-        assert!(SequentMap::for_constraint(db, &env, left).is_none());
-        assert!(SequentMap::for_constraint(db, &env, right).is_none());
+        assert!(SequentMap::for_constraint(db, &env, left, TypeVarSet::All).is_none());
+        assert!(SequentMap::for_constraint(db, &env, right, TypeVarSet::All).is_none());
         for (left, right) in [(left, right), (right, left)] {
-            assert!(SequentMap::for_constraint_pair(db, &env, left, right).is_none());
+            assert!(
+                SequentMap::for_constraint_pair(db, &env, left, right, TypeVarSet::All).is_none()
+            );
         }
     }
 
@@ -2476,7 +2475,7 @@ mod tests {
         ));
 
         for (left, right) in [(left, right), (right, left)] {
-            let sequents = SequentMap::for_constraint_pair(db, &env, left, right);
+            let sequents = SequentMap::for_constraint_pair(db, &env, left, right, TypeVarSet::All);
 
             assert!(sequents.is_some_and(|sequents| {
                 sequents

@@ -3,10 +3,8 @@
 
 ### Seed {{ reproducer.seed }}
 
-{% if reproducer.failure_description %}
 {{ reproducer.failure_description }}
 
-{% endif %}
 {% if reproducer.bug.minimization_succeeded %}
 Minimized reproducer
 

@@ -176,12 +176,15 @@ impl Diagnostic {
     }
 
     /// Adds an "info" sub-diagnostic before any existing sub-diagnostics.
-    pub fn prepend_info<'a>(&mut self, message: impl IntoDiagnosticMessage + 'a) {
+    pub fn prepend_info<'a>(
+        &mut self,
+        message: impl IntoDiagnosticMessage + 'a,
+    ) -> &mut SubDiagnostic {
         let subs = &mut Arc::make_mut(&mut self.inner).subs;
         if subs.is_empty() {
             subs.reserve_exact(1);
         }
-        subs.insert(0, SubDiagnostic::new(SubDiagnosticSeverity::Info, message));
+        subs.insert_mut(0, SubDiagnostic::new(SubDiagnosticSeverity::Info, message))
     }
 
     /// Adds a "help" sub-diagnostic with the given message.
@@ -509,6 +512,39 @@ struct DiagnosticInner {
     noqa_offset: Option<TextSize>,
     secondary_code: Option<SecondaryCode>,
     header_offset: usize,
+}
+
+/// Sort project diagnostics in rendering order, resolving each primary file path up front.
+///
+/// Use [`Diagnostic::rendering_sort_key`] for single-file diagnostics, where comparisons
+/// typically need no path lookup.
+pub fn sort_project_diagnostics(
+    diagnostics: Vec<Diagnostic>,
+    resolver: &dyn FileResolver,
+) -> Vec<Diagnostic> {
+    if diagnostics.len() < 2 {
+        return diagnostics;
+    }
+
+    let mut located: Vec<_> = diagnostics
+        .iter()
+        .map(|diagnostic| {
+            let path = diagnostic
+                .primary_span_ref()
+                .map(|span| span.file().path(resolver));
+            (path, diagnostic)
+        })
+        .collect();
+    located.sort_by(|(left_path, left), (right_path, right)| {
+        left_path.cmp(right_path).then_with(|| {
+            left.rendering_sort_key(resolver)
+                .cmp(&right.rendering_sort_key(resolver))
+        })
+    });
+    located
+        .into_iter()
+        .map(|(_, diagnostic)| diagnostic.clone())
+        .collect()
 }
 
 struct RenderingSortKey<'a> {
@@ -970,8 +1006,8 @@ pub enum DiagnosticId {
     /// A PEP 723 script contains invalid metadata or configuration.
     InvalidScriptMetadata,
 
-    /// Metadata could not be loaded from uv.
-    UvMetadata,
+    /// The project manager could not provide the Python environment or dependency metadata.
+    ProjectManager,
 
     /// An `include` glob without any patterns.
     ///
@@ -1106,7 +1142,7 @@ impl DiagnosticId {
             DiagnosticId::RenamedRule => "renamed-rule",
             DiagnosticId::InvalidGlob => "invalid-glob",
             DiagnosticId::InvalidScriptMetadata => "invalid-script-metadata",
-            DiagnosticId::UvMetadata => "uv-metadata",
+            DiagnosticId::ProjectManager => "project-manager",
             DiagnosticId::EmptyInclude => "empty-include",
             DiagnosticId::UnnecessaryOverridesSection => "unnecessary-overrides-section",
             DiagnosticId::UselessOverridesSection => "useless-overrides-section",
