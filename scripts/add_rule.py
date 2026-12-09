@@ -237,7 +237,6 @@ if __name__ == "__main__":
             "complexity",
             "performance",
             "style",
-            "security",
             "formatting",
             "pedantic",
             "restriction",
