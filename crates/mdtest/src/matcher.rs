@@ -94,7 +94,7 @@ struct LineFailures {
 }
 
 #[derive(Debug)]
-pub struct InlineSnapshots {
+pub(super) struct InlineSnapshots {
     /// Diagnostics matched by `# snapshot` assertions in this run, in rendering order.
     pub(super) diagnostics: Vec<Diagnostic>,
     /// Start offsets of lines in the embedded file targeted by `# snapshot` assertions
@@ -102,7 +102,7 @@ pub struct InlineSnapshots {
     pub(super) inactive: BTreeSet<TextSize>,
 }
 
-pub fn match_file(
+pub(super) fn match_file(
     db: &dyn Db,
     file: File,
     python_version: PythonVersion,

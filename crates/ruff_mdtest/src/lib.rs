@@ -188,20 +188,16 @@ fn run_test(
                 .resolve_target_version(path.as_std_path())
                 .parser_version();
 
-            if let Err(by_line) =
-                matcher::match_file(db, test_file.file, python_version, &diagnostics, options)
-                    .and_then(|inline_diagnostics| {
-                        mdtest::validate_inline_snapshot(
-                            db,
-                            "ruff",
-                            test_file,
-                            &inline_diagnostics,
-                            &mut markdown_edits,
-                            str::to_owned,
-                        )
-                    })
-            {
-                failures.push(test_file.failures(by_line, options.qualifier));
+            if let Err(failure) = test_file.check_diagnostics(
+                db,
+                "ruff",
+                python_version,
+                &diagnostics,
+                options,
+                &mut markdown_edits,
+                str::to_owned,
+            ) {
+                failures.push(failure);
             }
             all_diagnostics.extend(diagnostics);
         }
