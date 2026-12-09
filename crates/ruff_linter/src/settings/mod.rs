@@ -997,15 +997,12 @@ mod tests {
         	pytest-patch-with-lambda (PT008),
         	pytest-raises-with-multiple-statements (PT012),
         	pytest-unnecessary-asyncio-mark-on-fixture (PT024),
-        	pytest-parameter-with-default-value (PT028),
         	reimplemented-builtin (SIM110),
         	lazy-import-immediately-resolved (TID255),
         	numpy-deprecated-type-alias (NPY001),
         	numpy-legacy-random (NPY002),
         	numpy-deprecated-function (NPY003),
         	numpy2-deprecation (NPY201),
-        	pandas-use-of-dot-is-null (PD003),
-        	pandas-use-of-dot-not-null (PD004),
         	pandas-use-of-dot-read-table (PD012),
         	pandas-use-of-pd-merge (PD015),
         	escape-sequence-in-docstring (D301),
@@ -1051,7 +1048,6 @@ mod tests {
         	non-octal-permissions (RUF064),
         	logging-eager-conversion (RUF065),
         	property-without-return (RUF066),
-        	float-equality-comparison (RUF069),
         	os-path-commonprefix (RUF071),
         	useless-finally (RUF072),
         	f-string-percent-format (RUF073),
@@ -1071,6 +1067,11 @@ mod tests {
         Removed in preview:
         [
         	exec (S102),
+        	in-dict-keys (SIM118),
+        	useless-import-alias (PLC0414),
+        	lru-cache-call-without-arguments (UP011),
+        	extraneous-parentheses (UP034),
+        	unnecessary-class-parentheses (UP039),
         ]
         ");
     }
