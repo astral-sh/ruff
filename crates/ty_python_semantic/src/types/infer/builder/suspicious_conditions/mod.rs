@@ -776,7 +776,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let env = self.program_environment();
 
         let elements = union.elements(db);
-        if !elements.iter().any(|element| element.is_none(db)) {
+        if !elements.iter().any(|element| element.is_none(db))
+            || !self.context.is_lint_enabled(&TRUTHINESS_TEST_OF_NONE_UNION)
+        {
             return None;
         }
 
