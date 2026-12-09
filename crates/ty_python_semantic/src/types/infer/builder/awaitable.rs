@@ -41,7 +41,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     pub(super) fn check_unused_coroutine(&self, expression: &ast::Expr) {
         let db = self.db();
         let ty = self.expression_type(expression);
-        if ty.is_awaitable(db)
+        if ty.is_coroutine(db)
             && !self.is_known_function_call(expression)
             && let Some(builder) = self.context.report_lint(&UNUSED_COROUTINE, expression)
         {
