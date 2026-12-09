@@ -6,7 +6,7 @@ use lsp_types::{
     DidOpenTextDocumentNotification, DidOpenTextDocumentParams, FileChangeType, FileEvent,
     LanguageKind, Message, Position, PublishDiagnosticsNotification, Range,
     TextDocumentContentChangePartial, TextDocumentContentChangeWholeDocument, TextDocumentItem,
-    Uri,
+    Uri, WorkspaceDocumentDiagnosticReport,
 };
 use ruff_db::system::{SystemPath, SystemVirtualPath};
 use ty_server::ClientOptions;
@@ -167,6 +167,49 @@ def foo() -> str:
 }
 
 #[test]
+fn workspace_mode_only_pushes_settings_diagnostics_without_pull_support() -> Result<()> {
+    let manifest = SystemPath::new("src/pyproject.toml");
+    let build = |pull| -> Result<TestServer> {
+        Ok(TestServerBuilder::new()?
+            .with_workspace(
+                SystemPath::new("src"),
+                Some(
+                    ClientOptions::default()
+                        .with_diagnostic_mode(ty_server::DiagnosticMode::Workspace),
+                ),
+            )?
+            .with_file(manifest, "[tool.ty.rules]\nunknown-rule = 'warn'\n")?
+            .enable_pull_diagnostics(pull)
+            .build()
+            .wait_until_workspaces_are_initialized())
+    };
+
+    let mut pull = build(true)?;
+    let response = pull.workspace_diagnostic_request(None, None);
+    let [WorkspaceDocumentDiagnosticReport::WorkspaceFullDocumentDiagnosticReport(report)] =
+        response.items.as_slice()
+    else {
+        anyhow::bail!("Expected one settings report: {response:?}");
+    };
+    assert_eq!(report.uri, pull.file_uri(manifest));
+    assert_eq!(report.full_document_diagnostic_report.items.len(), 1);
+    // A later workspace pull can't clear a diagnostic pushed during initialization.
+    pull.assert_no_pending_messages();
+
+    let mut push = build(false)?;
+    let initial = push.await_notification::<PublishDiagnosticsNotification>();
+    assert_eq!(initial.uri, push.file_uri(manifest));
+    assert_eq!(initial.diagnostics.len(), 1);
+
+    push.write_file(manifest, "[tool.ty.rules]\n")?;
+    push.did_change_watched_file(manifest, FileChangeType::Changed);
+    let cleared = push.await_notification::<PublishDiagnosticsNotification>();
+    assert_eq!(cleared.uri, initial.uri);
+    assert!(cleared.diagnostics.is_empty());
+    Ok(())
+}
+
+#[test]
 fn on_did_open_diagnostics_off() -> Result<()> {
     let workspace_root = SystemPath::new("src");
     let foo = SystemPath::new("src/foo.py");
@@ -179,6 +222,10 @@ def foo() -> str:
         .with_workspace(
             workspace_root,
             Some(ClientOptions::default().with_diagnostic_mode(ty_server::DiagnosticMode::Off)),
+        )?
+        .with_file(
+            "src/pyproject.toml",
+            "[tool.ty.rules]\nunknown-rule = 'warn'\n",
         )?
         .with_file(foo, foo_content)?
         .enable_pull_diagnostics(false)
