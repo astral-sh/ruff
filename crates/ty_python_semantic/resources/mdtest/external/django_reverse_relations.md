@@ -252,6 +252,16 @@ def _(author: Author):
 
 A first-party model can add a reverse accessor to Django's built-in `User` model.
 
+`settings.py`:
+
+```py
+INSTALLED_APPS = [
+    "django.contrib.contenttypes",
+    "django.contrib.auth",
+    "library",
+]
+```
+
 `library/__init__.py`:
 
 ```py
@@ -281,6 +291,14 @@ def _(user: User):
 ```
 
 ## Both models are in the same third-party module
+
+`settings.py`:
+
+```py
+INSTALLED_APPS = [
+    "library",
+]
+```
 
 `/.venv/<path-to-site-packages>/library/__init__.py`:
 
@@ -316,6 +334,15 @@ def _(author: Author):
 
 When both apps are installed, Django adds `book_set` to `Author` even though the `authors` package
 never imports `library`.
+
+`settings.py`:
+
+```py
+INSTALLED_APPS = [
+    "authors",
+    "library",
+]
+```
 
 `/.venv/<path-to-site-packages>/authors/__init__.py`:
 
@@ -367,6 +394,16 @@ def _(author: Author, book: Book):
 ## Reverse relations from multiple apps
 
 When models in different apps refer to `Author`, Django adds a reverse accessor for each relation.
+
+`settings.py`:
+
+```py
+INSTALLED_APPS = [
+    "authors",
+    "library",
+    "magazines",
+]
+```
 
 `authors/__init__.py`:
 
@@ -437,6 +474,15 @@ def _(author: Author):
 Django resolves a string of the form `"app_label.ModelName"` without requiring an import of the
 referenced model.
 
+`settings.py`:
+
+```py
+INSTALLED_APPS = [
+    "authors",
+    "library",
+]
+```
+
 `authors/__init__.py`:
 
 ```py
@@ -488,6 +534,15 @@ The default app label for `project.authors` is `authors`. Django resolves `"auth
 
 ```py
 # empty
+```
+
+`project/settings.py`:
+
+```py
+INSTALLED_APPS = [
+    "project.authors",
+    "library",
+]
 ```
 
 `project/authors/__init__.py`:
