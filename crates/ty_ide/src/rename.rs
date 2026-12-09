@@ -273,6 +273,21 @@ def f(items):
     }
 
     #[test]
+    fn rename_repeated_mapping_capture() {
+        let first = cursor_test("match x:\n    case {**fi<CURSOR>rst, **last}: print(last)");
+        assert_eq!(first.prepare_rename(), "Cannot rename");
+
+        let last = cursor_test("match x:\n    case {**first, **la<CURSOR>st}: print(last)");
+        assert_snapshot!(last.rename("tail"), @"
+        info[rename]: Rename symbol (found 2 locations)
+         --> main.py:2:22
+          |
+        2 |     case {**first, **last}: print(last)
+          |                      ^^^^         ----
+        ");
+    }
+
+    #[test]
     fn prepare_rename_parameter() {
         let test = cursor_test(
             "
