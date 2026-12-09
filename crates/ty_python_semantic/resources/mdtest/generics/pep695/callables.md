@@ -21,6 +21,12 @@ reveal_type(generic_context(identity))
 # revealed: Literal[1]
 reveal_type(identity(1))
 
+def zero() -> int:
+    return 0
+
+# Inferring the list element type keeps the type parameter bound by identity.
+reveal_type([identity, zero])  # revealed: list[([T](t: T) -> T) | (() -> int)]
+
 def identity2[**P, T](c: Callable[P, T]) -> Callable[P, T]:
     return c
 
