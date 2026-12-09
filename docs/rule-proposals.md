@@ -90,7 +90,7 @@ config:
     fontSize: 13px
 ---
 flowchart TD
-    A("Formatting or<br/>language restriction?")
+    A("Formatting or restriction?")
     A -->|Yes| B["Formatting · Restriction"]
     A -->|No| C("Too noisy or opinionated?")
 
@@ -111,8 +111,10 @@ The first question filters out special categories of rules: those that relate to
 presentation of code (`formatting`) and those that
 impose `restriction`s on certain features. "Restriction" here specifically means an arbitrary or
 severe restriction, not the broad way in which any lint rule could be considered to restrict usage.
-Examples of restriction lints are rules like `assert` (`S101`) and `print` (`T201`), which ban basic
-language features across the board.
+Clear examples of restriction lints are rules like `assert` (`S101`) and `print` (`T201`), which ban
+basic language features across the board, but `restriction` can also include rules like
+`invalid-todo-tag` (`TD001`) that enforce project-specific conventions beyond more widely accepted
+Python idioms.
 
 If none of these special categories is quite right, the next question asks you to judge whether the
 rule is too noisy or opinionated for general use. This is somewhat subjective, but an [ecosystem
@@ -120,6 +122,10 @@ report](https://docs.astral.sh/ruff/contributing/#ecosystem-report) can be helpf
 diagnostics are emitted in real projects.
 A large number of diagnostics doesn't immediately make a rule `pedantic`, but many false positives
 or diagnostics that reasonable Python users would disagree with do.
+
+For example, security checks that tolerate many false positives to avoid missing potential
+vulnerabilities belong in `pedantic`. More reliable security checks can fit into `correctness`
+or `suspicious`.
 
 If a rule is not overly pedantic, we next consider the intention of the rule. If the main goal is
 detecting code that is incorrect, the options narrow to `correctness` or `suspicious`. Rules in the
