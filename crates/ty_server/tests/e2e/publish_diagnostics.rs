@@ -169,6 +169,10 @@ def foo() -> str:
 #[test]
 fn workspace_publishes_settings_diagnostics_without_pull_support() -> Result<()> {
     let manifest = SystemPath::new("src/pyproject.toml");
+    let pyproject = "\
+[tool.ty.rules]
+unknown-rule = 'warn'
+";
     let mut server = TestServerBuilder::new()?
         .with_workspace(
             SystemPath::new("src"),
@@ -176,7 +180,7 @@ fn workspace_publishes_settings_diagnostics_without_pull_support() -> Result<()>
                 ClientOptions::default().with_diagnostic_mode(ty_server::DiagnosticMode::Workspace),
             ),
         )?
-        .with_file(manifest, "[tool.ty.rules]\nunknown-rule = 'warn'\n")?
+        .with_file(manifest, pyproject)?
         .enable_pull_diagnostics(false)
         .build()
         .wait_until_workspaces_are_initialized();
@@ -206,10 +210,35 @@ fn workspace_publishes_settings_diagnostics_without_pull_support() -> Result<()>
     }
     "#);
 
-    server.write_file(manifest, "[tool.ty.rules]\n")?;
+    // We used to push the unknown-rule warning at startup, then skip the notification
+    // that clears it once workspace mode took effect.
+    server.write_file(manifest, "[tool.ty.rules]")?;
     server.did_change_watched_file(manifest, FileChangeType::Changed);
     let cleared = server.await_notification::<PublishDiagnosticsNotification>();
     insta::assert_compact_json_snapshot!(cleared, @r#"{"uri": "file://<temp_dir>/src/pyproject.toml", "diagnostics": []}"#);
+
+    Ok(())
+}
+
+#[test]
+fn no_settings_diagnostics_at_startup_when_diagnostics_are_off() -> Result<()> {
+    let pyproject = "\
+[tool.ty.rules]
+unknown-rule = 'warn'
+";
+    let server = TestServerBuilder::new()?
+        .with_workspace(
+            SystemPath::new("src"),
+            Some(ClientOptions::default().with_diagnostic_mode(ty_server::DiagnosticMode::Off)),
+        )?
+        .with_file("src/pyproject.toml", pyproject)?
+        .enable_pull_diagnostics(false)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    // We used to push the unknown-rule warning for pyproject.toml before applying
+    // the diagnostic mode. Dropping the server checks for unexpected notifications.
+    drop(server);
 
     Ok(())
 }
@@ -227,10 +256,6 @@ def foo() -> str:
         .with_workspace(
             workspace_root,
             Some(ClientOptions::default().with_diagnostic_mode(ty_server::DiagnosticMode::Off)),
-        )?
-        .with_file(
-            "src/pyproject.toml",
-            "[tool.ty.rules]\nunknown-rule = 'warn'\n",
         )?
         .with_file(foo, foo_content)?
         .enable_pull_diagnostics(false)

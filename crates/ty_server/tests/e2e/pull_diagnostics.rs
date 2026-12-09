@@ -212,12 +212,16 @@ def foo():
 #[test]
 fn workspace_pulls_settings_diagnostics_without_a_startup_push() -> Result<()> {
     let manifest = SystemPath::new("src/pyproject.toml");
+    let pyproject = "\
+[tool.ty.rules]
+unknown-rule = 'warn'
+";
     let mut server = TestServerBuilder::new()?
         .with_workspace(
             SystemPath::new("src"),
             Some(ClientOptions::default().with_diagnostic_mode(DiagnosticMode::Workspace)),
         )?
-        .with_file(manifest, "[tool.ty.rules]\nunknown-rule = 'warn'\n")?
+        .with_file(manifest, pyproject)?
         .build()
         .wait_until_workspaces_are_initialized();
 
@@ -230,7 +234,7 @@ fn workspace_pulls_settings_diagnostics_without_a_startup_push() -> Result<()> {
     // A later workspace pull can't clear a diagnostic pushed during initialization.
     server.assert_no_pending_messages();
 
-    server.write_file(manifest, "[tool.ty.rules]\n")?;
+    server.write_file(manifest, "[tool.ty.rules]")?;
     server.did_change_watched_file(manifest, FileChangeType::Changed);
     let cleared = server.workspace_diagnostic_request(None, Some(previous_result_ids));
     insta::assert_snapshot!(condensed_workspace_diagnostic_snapshot(cleared), @"file://<temp_dir>/src/pyproject.toml");
