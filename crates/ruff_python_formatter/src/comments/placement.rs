@@ -166,6 +166,9 @@ fn handle_enclosed_comment<'a>(
         AnyNodeRef::Parameters(_) => handle_parameters_separator_comment(comment, context)
             .or_else(|comment| handle_bracketed_end_of_line_comment(comment, context)),
         AnyNodeRef::Parameter(parameter) => handle_parameter_comment(comment, parameter, context),
+        AnyNodeRef::ParameterWithDefault(item) => {
+            handle_parameter_with_default_comment(comment, item, context)
+        }
         AnyNodeRef::Arguments(_) | AnyNodeRef::TypeParams(_) | AnyNodeRef::PatternArguments(_) => {
             handle_bracketed_end_of_line_comment(comment, context)
         }
@@ -796,6 +799,26 @@ fn handle_parameter_comment<'a>(
         } else {
             CommentPlacement::leading(parameter, comment)
         }
+    } else {
+        CommentPlacement::Default(comment)
+    }
+}
+
+/// Attaches comments before `=` as trailing comments on the parameter.
+///
+/// An own-line comment before `=` would otherwise lead the default and
+/// print after any end-of-line comment on the `=`.
+fn handle_parameter_with_default_comment<'a>(
+    comment: DecoratedComment<'a>,
+    item: &'a ast::ParameterWithDefault,
+    context: &CommentPlacementContext,
+) -> CommentPlacement<'a> {
+    if context
+        .tokens_after(&comment)
+        .first()
+        .is_some_and(|token| token.kind() == TokenKind::Equal)
+    {
+        CommentPlacement::trailing(&item.parameter, comment)
     } else {
         CommentPlacement::Default(comment)
     }
