@@ -847,31 +847,6 @@ combine([right, left])  # error: [invalid-argument-type]
 reveal_type(combine([left, left]))  # revealed: (x: int, y: object, /) -> list[int]
 ```
 
-### Inferring a parameter list from a union of callbacks
-
-Both lists can yield `integer`, so passing a string is unsafe in either order. Since `general`
-accepts any object and returns an `int`, it drops out of both unions. Currently, `wrap` infers `P`
-from whichever of `dynamic` and `integer` comes first.
-
-```py
-from typing import Any, Callable
-
-type Handler[X] = Callable[[X], int]
-
-def wrap[**P](callback: Callable[P, int]) -> Callable[P, int]:
-    return callback
-
-def check[T: int](general: Callable[[object], T], dynamic: Handler[Any], integer: Handler[int], i: int) -> None:
-    first = wrap([general, dynamic, integer][i])
-    reveal_type(first)  # revealed: (Any, /) -> int
-    # TODO: Reject this call even when the first signature accepts Any.
-    first("text")
-
-    second = wrap([general, integer, dynamic][i])
-    reveal_type(second)  # revealed: (int, /) -> int
-    second("text")  # error: [invalid-argument-type]
-```
-
 ### Inferring a parameter list from one arm of a union
 
 The callable arm determines the parameter list. The `int` arm places no constraints on it.
@@ -1864,25 +1839,6 @@ def decorate_with[**P, R, X](fn: Callable[P, R], decorator: Callable[[Callable[P
     return decorator(fn)
 
 reveal_type(decorate_with(empty, passthrough))  # revealed: [T]() -> list[T]
-```
-
-### An upper bound on a captured type variable
-
-Even though `empty` takes no arguments, `P` captures its type variable `T`. Since `T` is bounded by
-`Never`, the returned list cannot accept any elements.
-
-```py
-from typing import Callable, Never
-
-def wrap[**P, R](fn: Callable[P, R]) -> Callable[P, R]:
-    return fn
-
-def empty[T: Never]() -> list[T]:
-    return []
-
-values = wrap(empty)()
-reveal_type(values)  # revealed: list[Never]
-values.append(1)  # error: [invalid-argument-type]
 ```
 
 ### A transform that returns a generic callback

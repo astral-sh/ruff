@@ -5,7 +5,7 @@
 Many items that are callable can also be generic. Generic functions are the most obvious example:
 
 ```py
-from typing import Callable, ParamSpec, TypeVar
+from typing import Callable, Never, ParamSpec, TypeVar
 from ty_extensions._internal import generic_context
 
 P = ParamSpec("P")
@@ -19,12 +19,6 @@ reveal_type(generic_context(identity))
 # revealed: Literal[1]
 reveal_type(identity(1))
 
-def zero() -> int:
-    return 0
-
-# Inferring the list element type keeps the type parameter bound by identity.
-reveal_type([identity, zero])  # revealed: list[([T](t: T) -> T) | (() -> int)]
-
 def identity2(c: Callable[P, T]) -> Callable[P, T]:
     return c
 
@@ -32,6 +26,14 @@ def identity2(c: Callable[P, T]) -> Callable[P, T]:
 reveal_type(generic_context(identity2))
 # revealed: [T](t: T) -> T
 reveal_type(identity2(identity))
+
+U = TypeVar("U", bound=Never)
+
+def empty() -> list[U]:
+    return []
+
+reveal_type([identity, empty])  # revealed: list[([T](t: T) -> T) | ([U]() -> list[U])]
+reveal_type(identity2(empty)())  # revealed: list[Never]
 
 class CallableInstance:
     def __call__(self, value: int, /) -> str:
