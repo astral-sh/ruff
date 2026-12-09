@@ -4751,9 +4751,19 @@ impl<'db> CandidateSolutions<'db> {
         Ok(walker.finish())
     }
 
-    /// Solves a single conjunction of independent bounds without constructing
-    /// [`PathAssignments`] or its sequent map. Bounds must be free of typevars unless
-    /// we're inferring simple typevars from lower bounds alone.
+    /// Solves a constraint set when it represents a _simple conjunction_: it can be expressed as a
+    /// single conjunction of constraints, and the lower/upper bounds of those constraints do not
+    /// mention any other typevars. That lets us use a fast path that doesn't require constructing
+    /// a [`PathAssignments`] or its sequent map.
+    ///
+    /// We do still have to consider the declared upper bound/constraints of the typevars in the
+    /// constraint set. To be eligible for this fast path, the solution cannot mention any
+    /// _constrained_ typevars, since those introduce a disjunction. And like the constraints in
+    /// the BDD itself, the declared upper bound of each type cannot mention any other typevars.
+    ///
+    /// We make one exception. If we only have lower bounds and all of the inferable typevars are
+    /// ordinary `TypeVar`s with no declared bound, constraints, or default, the lower bounds can
+    /// mention typevars that we aren't inferring, since those are fixed for this solve.
     #[expect(clippy::too_many_arguments)]
     fn compute_simple_bound_conjunction(
         db: &'db dyn Db,
@@ -4771,6 +4781,8 @@ impl<'db> CandidateSolutions<'db> {
             |bound| any_over_type_expanding_aliases(db, env, bound, Type::is_type_var);
         // Simple typevars have no declared bounds or constraints. This also excludes
         // ParamSpecs, which can bring a generic callable's own typevars into scope.
+        // Only check whether all inferable typevars are simple if we encounter a bound
+        // that mentions a typevar.
         let all_simple = LazyCell::new(|| {
             inferable != TypeVarSet::All
                 && inferable.iter(db).all(|var| var.typevar(db).is_simple(db))
