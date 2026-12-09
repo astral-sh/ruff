@@ -149,6 +149,13 @@ square = Square(4) # type: Optional[Square]
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"  # aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     ),
 ]
+
+# Regression test for https://github.com/psf/black/issues/5328.
+my_dict = {
+    "key": (
+        "A very very very very very very very very very very very very very very very very long string literal"
+    )  # type: ignore
+}
 ```
 
 ## Black Differences
@@ -279,6 +286,15 @@ square = Square(4) # type: Optional[Square]
      ),
  ]
  [
+@@ -162,7 +152,6 @@
+ # Regression test for https://github.com/psf/black/issues/5328.
+ my_dict = {
+     "key": (
+-        "A very very very very very very very very very very very very very very very"
+-        " very long string literal"
++        "A very very very very very very very very very very very very very very very very long string literal"
+     )  # type: ignore
+ }
 ```
 
 ## Ruff Output
@@ -434,6 +450,13 @@ square = Square(4)  # type: Optional[Square]
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"  # aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     ),
 ]
+
+# Regression test for https://github.com/psf/black/issues/5328.
+my_dict = {
+    "key": (
+        "A very very very very very very very very very very very very very very very very long string literal"
+    )  # type: ignore
+}
 ```
 
 ## Black Output
@@ -599,4 +622,12 @@ square = Square(4)  # type: Optional[Square]
         "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"  # aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     ),
 ]
+
+# Regression test for https://github.com/psf/black/issues/5328.
+my_dict = {
+    "key": (
+        "A very very very very very very very very very very very very very very very"
+        " very long string literal"
+    )  # type: ignore
+}
 ```

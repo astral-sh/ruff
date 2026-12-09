@@ -1,0 +1,149 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/fmtskip_after_multiline_call.py
+---
+## Input
+
+```python
+# `# fmt: skip` after the closing bracket of a multi-line call or subscript that
+# isn't the last element in brackets. Only that element is left alone.
+x = {
+    "a":  1,
+    "b": f(
+        a  ,  b
+    ),  # fmt: skip
+    "c":  [1,2],
+}
+
+y = [
+    a,
+    obj.method(
+        a  ,  b
+    ).other(  c  ),  # fmt: skip
+    d  +  e,
+]
+
+z = [
+    a  +  b[
+        c
+    ],  # fmt: skip
+    d,
+]
+
+result = f(
+    a,
+    g(
+        b  ,  c
+    ),  # fmt: skip
+    d  +  e,
+)
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -2,31 +2,23 @@
+ # isn't the last element in brackets. Only that element is left alone.
+ x = {
+     "a": 1,
+-    "b": f(
+-        a  ,  b
+-    ),  # fmt: skip
++    "b": f(a, b),  # fmt: skip
+     "c": [1, 2],
+ }
+ 
+ y = [
+     a,
+-    obj.method(
+-        a  ,  b
+-    ).other(  c  ),  # fmt: skip
++    obj.method(a, b).other(c),  # fmt: skip
+     d + e,
+ ]
+ 
+ z = [
+-    a  +  b[
+-        c
+-    ],  # fmt: skip
++    a + b[c],  # fmt: skip
+     d,
+ ]
+ 
+ result = f(
+     a,
+-    g(
+-        b  ,  c
+-    ),  # fmt: skip
++    g(b, c),  # fmt: skip
+     d + e,
+ )
+```
+
+## Ruff Output
+
+```python
+# `# fmt: skip` after the closing bracket of a multi-line call or subscript that
+# isn't the last element in brackets. Only that element is left alone.
+x = {
+    "a": 1,
+    "b": f(a, b),  # fmt: skip
+    "c": [1, 2],
+}
+
+y = [
+    a,
+    obj.method(a, b).other(c),  # fmt: skip
+    d + e,
+]
+
+z = [
+    a + b[c],  # fmt: skip
+    d,
+]
+
+result = f(
+    a,
+    g(b, c),  # fmt: skip
+    d + e,
+)
+```
+
+## Black Output
+
+```python
+# `# fmt: skip` after the closing bracket of a multi-line call or subscript that
+# isn't the last element in brackets. Only that element is left alone.
+x = {
+    "a": 1,
+    "b": f(
+        a  ,  b
+    ),  # fmt: skip
+    "c": [1, 2],
+}
+
+y = [
+    a,
+    obj.method(
+        a  ,  b
+    ).other(  c  ),  # fmt: skip
+    d + e,
+]
+
+z = [
+    a  +  b[
+        c
+    ],  # fmt: skip
+    d,
+]
+
+result = f(
+    a,
+    g(
+        b  ,  c
+    ),  # fmt: skip
+    d + e,
+)
+```

@@ -1,0 +1,463 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/docstring_doctest_tabs.py
+---
+## Input
+
+```python
+class Indent0Plain:
+    def output(self):
+        """Examples.
+
+        >>> print(chr(32) * 8 + "value")
+        	value
+        """
+
+    def source(self):
+        """Examples.
+
+        >>> text = '''first
+        ... 	second'''
+        >>> print(text.splitlines()[1] == chr(32) * 4 + 'second')
+        True
+        """
+
+
+class Indent0R:
+    def output(self):
+        r"""Examples.
+
+        >>> print(chr(32) * 8 + "value")
+        	value
+        """
+
+    def source(self):
+        r"""Examples.
+
+        >>> text = '''first
+        ... 	second'''
+        >>> print(text.splitlines()[1] == chr(32) * 4 + 'second')
+        True
+        """
+
+
+class Indent1Plain:
+	def output(self):
+		"""Examples.
+
+		>>> print(chr(32) * 8 + "value")
+			value
+		"""
+
+	def source(self):
+		"""Examples.
+
+		>>> text = '''first
+		... 	second'''
+		>>> print(text.splitlines()[1] == chr(32) * 4 + 'second')
+		True
+		"""
+
+
+class Indent1R:
+	def output(self):
+		r"""Examples.
+
+		>>> print(chr(32) * 8 + "value")
+			value
+		"""
+
+	def source(self):
+		r"""Examples.
+
+		>>> text = '''first
+		... 	second'''
+		>>> print(text.splitlines()[1] == chr(32) * 4 + 'second')
+		True
+		"""
+
+
+class Indent2Plain:
+   def output(self):
+      """Examples.
+
+      >>> print(chr(32) * 2 + "value")
+      	value
+      """
+
+   def source(self):
+      """Examples.
+
+      >>> text = '''first
+      ... 	second'''
+      >>> print(text.splitlines()[1] == chr(32) * 6 + 'second')
+      True
+      """
+
+
+class Indent2R:
+   def output(self):
+      r"""Examples.
+
+      >>> print(chr(32) * 2 + "value")
+      	value
+      """
+
+   def source(self):
+      r"""Examples.
+
+      >>> text = '''first
+      ... 	second'''
+      >>> print(text.splitlines()[1] == chr(32) * 6 + 'second')
+      True
+      """
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -3,7 +3,7 @@
+         """Examples.
+ 
+         >>> print(chr(32) * 8 + "value")
+-        	value
++                value
+         """
+ 
+     def source(self):
+@@ -21,7 +21,7 @@
+         r"""Examples.
+ 
+         >>> print(chr(32) * 8 + "value")
+-        	value
++                value
+         """
+ 
+     def source(self):
+@@ -38,69 +38,69 @@
+     def output(self):
+         """Examples.
+ 
+-		>>> print(chr(32) * 8 + "value")
+-			value
+-		"""
++        >>> print(chr(32) * 8 + "value")
++                value
++        """
+ 
+     def source(self):
+         """Examples.
+ 
+-		>>> text = '''first
+-		... 	second'''
+-		>>> print(text.splitlines()[1] == chr(32) * 4 + 'second')
+-		True
+-		"""
++        >>> text = '''first
++        ... 	second'''
++        >>> print(text.splitlines()[1] == chr(32) * 4 + 'second')
++        True
++        """
+ 
+ 
+ class Indent1R:
+     def output(self):
+         r"""Examples.
+ 
+-		>>> print(chr(32) * 8 + "value")
+-			value
+-		"""
++        >>> print(chr(32) * 8 + "value")
++                value
++        """
+ 
+     def source(self):
+         r"""Examples.
+ 
+-		>>> text = '''first
+-		... 	second'''
+-		>>> print(text.splitlines()[1] == chr(32) * 4 + 'second')
+-		True
+-		"""
++        >>> text = '''first
++        ... 	second'''
++        >>> print(text.splitlines()[1] == chr(32) * 4 + 'second')
++        True
++        """
+ 
+ 
+ class Indent2Plain:
+     def output(self):
+         """Examples.
+ 
+-      >>> print(chr(32) * 2 + "value")
+-      	value
+-      """
++        >>> print(chr(32) * 2 + "value")
++          value
++        """
+ 
+     def source(self):
+         """Examples.
+ 
+-      >>> text = '''first
+-      ... 	second'''
+-      >>> print(text.splitlines()[1] == chr(32) * 6 + 'second')
+-      True
+-      """
++        >>> text = '''first
++        ... 	second'''
++        >>> print(text.splitlines()[1] == chr(32) * 6 + 'second')
++        True
++        """
+ 
+ 
+ class Indent2R:
+     def output(self):
+         r"""Examples.
+ 
+-      >>> print(chr(32) * 2 + "value")
+-      	value
+-      """
++        >>> print(chr(32) * 2 + "value")
++          value
++        """
+ 
+     def source(self):
+         r"""Examples.
+ 
+-      >>> text = '''first
+-      ... 	second'''
+-      >>> print(text.splitlines()[1] == chr(32) * 6 + 'second')
+-      True
+-      """
++        >>> text = '''first
++        ... 	second'''
++        >>> print(text.splitlines()[1] == chr(32) * 6 + 'second')
++        True
++        """
+```
+
+## Ruff Output
+
+```python
+class Indent0Plain:
+    def output(self):
+        """Examples.
+
+        >>> print(chr(32) * 8 + "value")
+                value
+        """
+
+    def source(self):
+        """Examples.
+
+        >>> text = '''first
+        ... 	second'''
+        >>> print(text.splitlines()[1] == chr(32) * 4 + 'second')
+        True
+        """
+
+
+class Indent0R:
+    def output(self):
+        r"""Examples.
+
+        >>> print(chr(32) * 8 + "value")
+                value
+        """
+
+    def source(self):
+        r"""Examples.
+
+        >>> text = '''first
+        ... 	second'''
+        >>> print(text.splitlines()[1] == chr(32) * 4 + 'second')
+        True
+        """
+
+
+class Indent1Plain:
+    def output(self):
+        """Examples.
+
+        >>> print(chr(32) * 8 + "value")
+                value
+        """
+
+    def source(self):
+        """Examples.
+
+        >>> text = '''first
+        ... 	second'''
+        >>> print(text.splitlines()[1] == chr(32) * 4 + 'second')
+        True
+        """
+
+
+class Indent1R:
+    def output(self):
+        r"""Examples.
+
+        >>> print(chr(32) * 8 + "value")
+                value
+        """
+
+    def source(self):
+        r"""Examples.
+
+        >>> text = '''first
+        ... 	second'''
+        >>> print(text.splitlines()[1] == chr(32) * 4 + 'second')
+        True
+        """
+
+
+class Indent2Plain:
+    def output(self):
+        """Examples.
+
+        >>> print(chr(32) * 2 + "value")
+          value
+        """
+
+    def source(self):
+        """Examples.
+
+        >>> text = '''first
+        ... 	second'''
+        >>> print(text.splitlines()[1] == chr(32) * 6 + 'second')
+        True
+        """
+
+
+class Indent2R:
+    def output(self):
+        r"""Examples.
+
+        >>> print(chr(32) * 2 + "value")
+          value
+        """
+
+    def source(self):
+        r"""Examples.
+
+        >>> text = '''first
+        ... 	second'''
+        >>> print(text.splitlines()[1] == chr(32) * 6 + 'second')
+        True
+        """
+```
+
+## Black Output
+
+```python
+class Indent0Plain:
+    def output(self):
+        """Examples.
+
+        >>> print(chr(32) * 8 + "value")
+        	value
+        """
+
+    def source(self):
+        """Examples.
+
+        >>> text = '''first
+        ... 	second'''
+        >>> print(text.splitlines()[1] == chr(32) * 4 + 'second')
+        True
+        """
+
+
+class Indent0R:
+    def output(self):
+        r"""Examples.
+
+        >>> print(chr(32) * 8 + "value")
+        	value
+        """
+
+    def source(self):
+        r"""Examples.
+
+        >>> text = '''first
+        ... 	second'''
+        >>> print(text.splitlines()[1] == chr(32) * 4 + 'second')
+        True
+        """
+
+
+class Indent1Plain:
+    def output(self):
+        """Examples.
+
+		>>> print(chr(32) * 8 + "value")
+			value
+		"""
+
+    def source(self):
+        """Examples.
+
+		>>> text = '''first
+		... 	second'''
+		>>> print(text.splitlines()[1] == chr(32) * 4 + 'second')
+		True
+		"""
+
+
+class Indent1R:
+    def output(self):
+        r"""Examples.
+
+		>>> print(chr(32) * 8 + "value")
+			value
+		"""
+
+    def source(self):
+        r"""Examples.
+
+		>>> text = '''first
+		... 	second'''
+		>>> print(text.splitlines()[1] == chr(32) * 4 + 'second')
+		True
+		"""
+
+
+class Indent2Plain:
+    def output(self):
+        """Examples.
+
+      >>> print(chr(32) * 2 + "value")
+      	value
+      """
+
+    def source(self):
+        """Examples.
+
+      >>> text = '''first
+      ... 	second'''
+      >>> print(text.splitlines()[1] == chr(32) * 6 + 'second')
+      True
+      """
+
+
+class Indent2R:
+    def output(self):
+        r"""Examples.
+
+      >>> print(chr(32) * 2 + "value")
+      	value
+      """
+
+    def source(self):
+        r"""Examples.
+
+      >>> text = '''first
+      ... 	second'''
+      >>> print(text.splitlines()[1] == chr(32) * 6 + 'second')
+      True
+      """
+```
