@@ -25,14 +25,16 @@ use crate::codes::Category;
 /// ```python
 /// import os
 ///
-/// int(os.getenv("FOO", 1))
+/// timeout = os.getenv("TIMEOUT", 30)
+/// deadline = timeout + 5  # `TypeError` when `TIMEOUT` is set, as it is a `str`
 /// ```
 ///
 /// Use instead:
 /// ```python
 /// import os
 ///
-/// int(os.getenv("FOO", "1"))
+/// timeout = int(os.getenv("TIMEOUT", "30"))
+/// deadline = timeout + 5
 /// ```
 #[derive(ViolationMetadata)]
 #[violation_metadata(stable_since = "v0.0.255", category = Category::Suspicious)]
