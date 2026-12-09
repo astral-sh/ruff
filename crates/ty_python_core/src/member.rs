@@ -177,7 +177,7 @@ impl MemberExpr {
         if let ExprKind::Attribute(attribute) = expression
             && let Some(name) = attribute.value().as_name_expr()
         {
-            let name = name.id().as_str();
+            let name = name.id();
             let segment = SegmentInfo::new(SegmentKind::Attribute, name.text_len());
             let segments = if let Some(small) = SmallSegments::try_from_slice(&[segment]) {
                 Segments::Small(small)
@@ -185,7 +185,7 @@ impl MemberExpr {
                 Segments::Heap(Box::new([segment]))
             };
             return Some(Self {
-                path: CharStr::concat(&[name, attribute.attr().id().as_str()]),
+                path: CharStr::concat(&[name, attribute.attr().id()]),
                 segments,
             });
         }
@@ -247,7 +247,7 @@ impl MemberExprBuilder {
         };
         if let Some(name) = name {
             return Some(MemberExprBuilder {
-                path: CharStr::from(name.id().clone()),
+                path: CharStr::from(name.id()),
                 segments: SmallVec::new_const(),
             });
         }
@@ -271,7 +271,7 @@ impl MemberExprBuilder {
     ) -> Option<()> {
         match expr {
             ExprKind::Name(name) => {
-                let text = name.id().as_str();
+                let text = name.id();
                 *path_len += text.text_len();
                 parts.push(MemberPathPart::Borrowed(text));
                 Some(())
@@ -285,7 +285,7 @@ impl MemberExprBuilder {
                 Self::collect_expr(attribute.value().classify(), parts, segments, path_len)?;
 
                 let start_offset = *path_len;
-                let text = attribute.attr().id().as_str();
+                let text = attribute.attr().id();
                 *path_len += text.text_len();
                 parts.push(MemberPathPart::Borrowed(text));
                 segments.push(SegmentInfo::new(SegmentKind::Attribute, start_offset));
