@@ -1,5 +1,10 @@
 //! Models the semantic relationships that pytest creates between fixtures and parameters.
 //!
+//! We aim to support pytest 6.2.5 and later. [Pytest 6.2.5] was the first release
+//! to support Python 3.10, ty's oldest officially supported Python version.
+//!
+//! [Pytest 6.2.5]: https://github.com/pytest-dev/pytest/releases/tag/6.2.5
+//!
 //! Pytest injects fixture values by matching parameter names to fixtures available in a particular
 //! search scope. Ordinary Python name resolution does not represent that relationship: the
 //! parameter is a local definition, and the fixture function may be defined in another scope.
@@ -498,7 +503,9 @@ fn pytest_plugin_names_from_definition<'db>(
     }
 
     // A list display is inferred as `list[str]`, so read its elements from the assignment.
-    if let Some(names) = static_string_sequence_for_definition(db, definition) {
+    if let Some(names) =
+        static_string_sequence_for_definition(db, definition, InferredConditions::Ignore)
+    {
         return names;
     }
 
@@ -542,7 +549,7 @@ fn pytest_builtin_plugin_names<'db>(db: &'db dyn Db, program: Program<'db>) -> B
     };
     let mut names = FxIndexSet::default();
     names.extend(
-        static_string_sequence_for_module_symbol(db, config_file, "default_plugins")
+        pytest_default_plugin_names(db, config_file)
             .into_iter()
             .flatten(),
     );
@@ -555,9 +562,14 @@ fn pytest_builtin_plugin_names<'db>(db: &'db dyn Db, program: Program<'db>) -> B
         for element in &set.elts {
             match element {
                 ast::Expr::Starred(starred) => names.extend(
-                    static_string_sequence_from_expression(db, definition, &starred.value)
-                        .into_iter()
-                        .flatten(),
+                    static_string_sequence_from_expression(
+                        db,
+                        definition,
+                        &starred.value,
+                        InferredConditions::Ignore,
+                    )
+                    .into_iter()
+                    .flatten(),
                 ),
                 ast::Expr::StringLiteral(string) => {
                     names.insert(string.value.to_str().to_owned());
@@ -603,9 +615,7 @@ fn pytest_global_plugin_files_from_config<'db>(
     db: &'db dyn Db,
     config_file: ProgramFile<'db>,
 ) -> Box<[ProgramFile<'db>]> {
-    let Some(plugin_names) =
-        static_string_sequence_for_module_symbol(db, config_file, "default_plugins")
-    else {
+    let Some(plugin_names) = pytest_default_plugin_names(db, config_file) else {
         return Box::default();
     };
 
@@ -1776,29 +1786,25 @@ fn statically_known_parametrize_names<'db>(
     .collect()
 }
 
-/// Returns the statically known string sequence bound to a module symbol.
-///
-/// For example, given pytest-style plugin registration:
-///
-/// ```py
-/// essential_plugins = ("mark", "main")
-/// default_plugins = (*essential_plugins, "fixtures")
-/// ```
-///
-/// Looking up `default_plugins` returns `['mark', 'main', 'fixtures']`.
-fn static_string_sequence_for_module_symbol(
-    db: &dyn Db,
-    file: ProgramFile<'_>,
-    name: &str,
-) -> Option<Vec<String>> {
-    let definition = end_of_scope_definition(db, file, name)?;
-    static_string_sequence_for_definition(db, definition)
+/// Reads the installed pytest's default plugins in registration order.
+fn pytest_default_plugin_names(db: &dyn Db, config_file: ProgramFile<'_>) -> Option<Vec<String>> {
+    let definition = end_of_scope_definition(db, config_file, "default_plugins")?;
+    // Pytest 6 and 7 unpack a list selected by `sys.version_info`. Only follow
+    // inferred conditions here. In project code `TYPE_CHECKING` can differ at runtime.
+    static_string_sequence_for_definition(db, definition, InferredConditions::Follow)
+}
+
+#[derive(Clone, Copy)]
+enum InferredConditions {
+    Follow,
+    Ignore,
 }
 
 /// Returns the statically known string sequence assigned by `definition`.
 fn static_string_sequence_for_definition(
     db: &dyn Db,
     definition: Definition<'_>,
+    conditions: InferredConditions,
 ) -> Option<Vec<String>> {
     let module = parsed_module(db, definition.python_file(db)).load(db);
     let expression = match definition.kind(db) {
@@ -1806,54 +1812,54 @@ fn static_string_sequence_for_definition(
         DefinitionKind::AnnotatedAssignment(assignment) => assignment.value(&module),
         _ => None,
     }?;
-    static_string_sequence_from_expression(db, definition, expression)
+    static_string_sequence_from_expression(db, definition, expression, conditions)
 }
 
-/// Evaluates a static string sequence while preserving the order of tuple concatenation.
-///
-/// Some supported pytest releases use tuple concatenation to define their plugin registration
-/// order:
-///
-/// ```python
-/// essential_plugins = ("mark", "main")
-/// # Inferred: tuple[Literal["mark"], Literal["main"]]
-///
-/// default_plugins = essential_plugins + ("fixtures",)
-/// # Inferred through tuple.__add__: tuple[Literal["mark", "main", "fixtures"], ...]
-/// ```
-///
-/// The `tuple.__add__` return annotation produces a variable-length tuple whose element type is the
-/// union of these literals. Although ty currently displays the union members in first-occurrence
-/// order, the type neither (1) requires every member to occur nor (2) records their order.
-/// Evaluating the operands separately preserves the concrete sequence.
 fn static_string_sequence_from_expression<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
     expression: &ast::Expr,
+    conditions: InferredConditions,
 ) -> Option<Vec<String>> {
-    if let ast::Expr::BinOp(binary) = expression
-        && binary.op == ast::Operator::Add
+    let environment = ProgramEnvironment::from_definition(definition);
+    let expression_type = |expr: &ast::Expr| definition_expression_type(db, definition, expr);
+    let string = |ty: Type<'db>| Some(ty.as_string_literal()?.value(db).to_owned());
+    if let Some(elements) =
+        extract_fixed_length_iterable_element_types(db, &environment, expression, expression_type)
     {
-        let mut strings = static_string_sequence_from_expression(db, definition, &binary.left)?;
-        strings.extend(static_string_sequence_from_expression(
-            db,
-            definition,
-            &binary.right,
-        )?);
-        return Some(strings);
+        return elements.iter().copied().map(string).collect();
     }
 
-    let environment = ProgramEnvironment::from_definition(definition);
-    extract_fixed_length_iterable_element_types(db, &environment, expression, |element| {
-        definition_expression_type(db, definition, element)
-    })?
-    .iter()
-    .map(|element| {
-        element
-            .as_string_literal()
-            .map(|string| string.value(db).to_owned())
-    })
-    .collect()
+    // Unlike fixed tuples, lists lose their element types and length in concatenations
+    // and conditional expressions. Recover the literals from the operands when possible.
+    let sequence =
+        |expr: &ast::Expr| static_string_sequence_from_expression(db, definition, expr, conditions);
+    match expression {
+        ast::Expr::BinOp(binary) if binary.op == ast::Operator::Add => {
+            let mut names = sequence(&binary.left)?;
+            names.extend(sequence(&binary.right)?);
+            Some(names)
+        }
+        ast::Expr::If(conditional) if matches!(conditions, InferredConditions::Follow) => {
+            if expression_type(&conditional.test).as_bool_literal()? {
+                sequence(&conditional.body)
+            } else {
+                sequence(&conditional.orelse)
+            }
+        }
+        ast::Expr::Tuple(tuple) if matches!(conditions, InferredConditions::Follow) => {
+            let mut names = Vec::with_capacity(tuple.elts.len());
+            for element in &tuple.elts {
+                if let ast::Expr::Starred(starred) = element {
+                    names.extend(sequence(&starred.value)?);
+                } else {
+                    names.push(string(expression_type(element))?);
+                }
+            }
+            Some(names)
+        }
+        _ => None,
+    }
 }
 
 /// Returns the sole definition bound to a module symbol at the end of its scope.
@@ -3551,7 +3557,16 @@ def resource(): ...
                     def resource(): ...
                     "#,
                 ),
-                ("/src/test_example.py", "def test_use(resource): ..."),
+                (
+                    "/src/test_example.py",
+                    r#"
+                    from typing import TYPE_CHECKING
+
+                    pytest_plugins = ["custom_fixtures"] if TYPE_CHECKING else []
+
+                    def test_use(resource): ...
+                    "#,
+                ),
             ],
         );
 
@@ -4110,6 +4125,45 @@ def test_use(core_value, tmp_path, tmpdir, unused_fixture, request): ...
                 "/.venv/lib/python3.13/site-packages/_pytest/override.py",
             ]
         );
+    }
+
+    #[test]
+    fn resolves_tmpdir_fixtures_before_pytest_7() {
+        let plugin = "/.venv/lib/python3.13/site-packages/_pytest/tmpdir.py";
+        let test = PytestTestCase::with_config(
+            "/src/test_example.py",
+            &[
+                (
+                    "/src/test_example.py",
+                    "def test_use(tmpdir, tmpdir_factory): ...",
+                ),
+                (
+                    plugin,
+                    r#"
+                    import pytest
+
+                    @pytest.fixture
+                    def tmpdir(): ...
+
+                    @pytest.fixture
+                    def tmpdir_factory(): ...
+                    "#,
+                ),
+            ],
+            r#"
+            import sys
+
+            essential_plugins = ("baseplugin",)
+            default_plugins = essential_plugins + (
+                *(["tmpdir"] if sys.version_info >= (3, 8) else []),
+            )
+            "#,
+        );
+
+        let test_use = test.function("test_use");
+        for name in ["tmpdir", "tmpdir_factory"] {
+            test_use.assert_fixture(name, plugin, name);
+        }
     }
 
     #[test]
