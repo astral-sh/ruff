@@ -16,13 +16,16 @@ use ruff_benchmark::TestFile;
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId, Severity};
 use ruff_db::files::{File, system_path_to_file};
 use ruff_db::source::source_text;
-use ruff_db::system::{InMemorySystem, MemoryFileSystem, SystemPath, SystemPathBuf, TestSystem};
+use ruff_db::system::{
+    DbWithWritableSystem as _, InMemorySystem, MemoryFileSystem, SystemPath, SystemPathBuf,
+    TestSystem,
+};
 use ruff_ranged_value::RangedValue;
 use ty_project::metadata::options::{AnalysisOptions, EnvironmentOptions, Options, Rules};
 use ty_project::metadata::python_version::SupportedPythonVersion;
 use ty_project::metadata::value::RelativePathBuf;
 use ty_project::watch::{ChangeEvent, ChangedKind};
-use ty_project::{CheckMode, Db, ProjectDatabase, ProjectMetadata};
+use ty_project::{CheckMode, Db, ProjectDatabase, ProjectMetadata, SemanticDb as _};
 use ty_python_semantic::lint::Level;
 
 mod ty_shared;
@@ -3712,6 +3715,33 @@ fn benchmark_repeated_narrowed_assignments(criterion: &mut Criterion) {
     }
 }
 
+/// Benchmark folding a function with a long dictionary default, as in
+/// <https://github.com/psf/black/issues/3627>.
+/// The signature spans multiple lines so the folding visitor doesn't skip the entire
+/// statement. The visitor considers each string literal for folding. Since all the
+/// keys share a line, scanning back to its start for each key would take quadratic time.
+fn benchmark_folding_ranges_long_dict_default(criterion: &mut Criterion) {
+    setup_rayon();
+    criterion.bench_function("ty_micro[folding_ranges_long_dict_default]", |b| {
+        let mut source = String::from("def match_words(\n    ranks={'words': {");
+        for i in 0..4_000 {
+            write!(source, "'word{i}': {i}, ").unwrap();
+        }
+        source.push_str("}},\n): ...\n");
+
+        let metadata = ProjectMetadata::new("folding-benchmark", SystemPathBuf::from("/"));
+        let mut db = ProjectDatabase::fallible(metadata, TestSystem::default()).unwrap();
+        db.write_file("/main.py", source).unwrap();
+        let file = system_path_to_file(&db, "/main.py").unwrap();
+        let file = db.program_file(file).python_file(&db);
+
+        let folds = || ty_ide::folding_ranges(&db, file, None);
+        // Warm the parse cache. Only the function definition should fold.
+        assert_eq!(folds().len(), 1);
+        b.iter(folds);
+    });
+}
+
 struct PreparedProject<'a> {
     project: InstalledProject<'a>,
     fs: MemoryFileSystem,
@@ -3963,6 +3993,7 @@ criterion_group!(
     benchmark_diagnostic_range_reachability,
     benchmark_repeated_suppressing_context_managers,
     benchmark_repeated_narrowed_assignments,
+    benchmark_folding_ranges_long_dict_default,
 );
 criterion_group!(project, anyio, attrs, hydra, datetype);
 criterion_main!(check_file, micro, project);
