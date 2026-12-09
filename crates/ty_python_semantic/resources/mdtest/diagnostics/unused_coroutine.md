@@ -275,8 +275,8 @@ async def main():
 
 ## `reveal_type` and `assert_type` are not flagged
 
-Calls to `reveal_type` and `assert_type` should not trigger this lint, even when their argument is
-a coroutine.
+Calls to `reveal_type` and `assert_type` should not trigger this lint, even when their argument is a
+coroutine.
 
 ```py
 from typing_extensions import assert_type
