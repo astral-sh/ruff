@@ -2043,8 +2043,7 @@ fn analyze_non_terminal_call<'db>(db: &'db dyn Db, call: CallableAndCallExpr<'db
 
     // If all overloads agree for every specialization, we can skip inferring
     // the receiver's type arguments, which may depend on a large collection.
-    if call.is_subscript_method(db)
-        && let Some(signatures) = unspecialized_method_signatures(db, &env, callable)
+    if let Some(signatures) = unspecialized_method_signatures(db, &env, callable)
         && let Some(result) = non_terminal_from_signatures(db, &env, signatures.iter(), is_await)
     {
         return result;

@@ -5535,18 +5535,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             self.add_standalone_expression_impl(func, ExpressionKind::Callee, None);
                         let call_expr = self.add_standalone_expression(value);
 
-                        let is_subscript_method = func
-                            .as_attribute_expr()
-                            .and_then(|attribute| attribute.value.as_subscript_expr())
-                            .is_some_and(|subscript| subscript.value.is_name_expr());
-
                         let predicate = Predicate {
                             node: PredicateNode::IsNonTerminalCall(CallableAndCallExpr::new(
-                                self.db,
-                                callable,
-                                call_expr,
-                                is_await,
-                                is_subscript_method,
+                                self.db, callable, call_expr, is_await,
                             )),
                             is_positive: true,
                         };

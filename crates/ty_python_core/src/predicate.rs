@@ -118,10 +118,6 @@ pub struct CallableAndCallExpr<'db> {
     /// async functions that return `Never`.
     #[returns(copy)]
     pub is_await: bool,
-    /// Whether the callee has the form `name[key].method`. This lets reachability
-    /// reject other call sites without loading a possibly evicted module.
-    #[returns(copy)]
-    pub is_subscript_method: bool,
 }
 
 // The Salsa heap is tracked separately.
