@@ -19,8 +19,7 @@ use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_semantic::types::Type;
 use ty_python_semantic::types::ide_support::{
     call_signature_details, call_type_simplified_by_overloads, constructor_signature,
-    definitions_and_overloads_for_function, definitions_for_keyword_argument,
-    typed_dict_key_definition,
+    definitions_for_keyword_argument, function_definitions_rev, typed_dict_key_definition,
 };
 use ty_python_semantic::{Db as SemanticDb, ResolvedDefinition};
 use ty_python_semantic::{
@@ -329,11 +328,7 @@ impl<'db> Definitions<'db> {
             }
         }
 
-        if definitions.is_empty() {
-            None
-        } else {
-            Some(Self::new(definitions))
-        }
+        (!definitions.is_empty()).then_some(Self(definitions))
     }
 
     /// Get the "goto-definition" interpretation of this definition
@@ -659,7 +654,10 @@ impl GotoTarget<'_> {
             // For property setters/deleters, the getter is a co-definition of
             // the same logical symbol.
             GotoTarget::FunctionDef(function) => {
-                let mut defs = definitions_and_overloads_for_function(model, function);
+                let mut defs: Vec<_> = function_definitions_rev(model, function)
+                    .map(ResolvedDefinition::Definition)
+                    .collect();
+                defs.reverse();
                 defs.extend(
                     property_getter_definitions(function, model, alias_resolution)
                         .into_iter()
@@ -1411,7 +1409,7 @@ impl Ranged for GotoTarget<'_> {
 /// `@my_property.setter`), return the definitions for the property getter.
 /// This ensures that the setter/deleter function name is recognized as a
 /// co-definition of the same logical symbol as the getter.
-fn property_getter_definitions<'db>(
+pub(crate) fn property_getter_definitions<'db>(
     function: &ast::StmtFunctionDef,
     model: &SemanticModel<'db>,
     alias_resolution: ImportAliasResolution,
