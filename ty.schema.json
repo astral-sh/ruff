@@ -1919,6 +1919,16 @@
             }
           ]
         },
+        "unknown-sys-platform": {
+          "title": "detects unknown `python-platform` values in the configuration",
+          "description": "## What it does\n\nChecks for [`python-platform`] values that aren't `all` or one of the [`sys.platform`] values listed\nin the Python documentation.\n\n## Why is this bad?\n\nty evaluates `sys.platform` checks against the configured platform. A misspelled platform, such as\n`windows` instead of `win32` or `Linux` instead of `linux`, makes ty check the wrong branches of\nyour code without any other indication that something is wrong.\n\nAn unknown platform isn't necessarily wrong. For example, `sys.platform` is `sunos5` on some Unix\nsystems. If you intentionally target such a platform, disable this rule.\n\n## Examples\n\nWith `windows` instead of `win32`, ty treats every `sys.platform == \"win32\"` branch as unreachable:\n\n```toml\n[environment]\npython-platform = \"windows\"\n```\n\n```python\nimport sys\n\nreveal_type(sys.platform)  # revealed: Literal[\"windows\"]\n```\n\nUse `python-platform = \"win32\"` instead.\n\n[`python-platform`]: https://docs.astral.sh/ty/reference/configuration/#python-platform\n[`sys.platform`]: https://docs.python.org/3/library/sys.html#sys.platform",
+          "default": "warn",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/Level"
+            }
+          ]
+        },
         "unknown-typed-dict-constructor-key": {
           "title": "detects unknown keys when constructing a TypedDict",
           "description": "## What it does\n\nReports `TypedDict` constructions where an unknown key is or may be provided.\n\n## Why is this bad?\n\nAn unexpected key in a constructor often means a field name was misspelled. Even an implicitly open\n`TypedDict` rejects an explicitly supplied key it does not declare.\n\n## Examples\n\n```python\nfrom typing_extensions import TypedDict, NotRequired\n\n\nclass Person(TypedDict):\n    name: str\n    age: NotRequired[int]\n\n\n# error: \"Unknown key \"aeg\"\"\ncarol = Person(name=\"Carol\", aeg=25)  # typo!\n\n\n# error: \"Unknown key \"nickname\"\"\nbob: Person = {\"name\": \"Robert\", \"nickname\": \"Bob\", \"age\": 30}  # unknown key!\n```\n\nIf a `TypedDict` is declared with `closed=True`, this rule will also flag a string key being passed\nto the constructor, as this might introduce an illegal extra item:\n\n```py\nimport json\nfrom typing_extensions import TypedDict\n\n\nclass NotificationPatch(TypedDict, closed=True, total=False):\n    email: bool\n    sms: bool\n\n\ndef encode_patch(channel: str, enabled: bool) -> str:\n    # error: \"Non-literal string key may be unknown\"\n    payload: NotificationPatch = {channel: enabled}\n    return json.dumps(payload)\n```",

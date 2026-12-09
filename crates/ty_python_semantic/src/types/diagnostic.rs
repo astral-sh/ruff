@@ -205,6 +205,7 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
     registry.register_lint(&UNAVAILABLE_IMPLICIT_SUPER_ARGUMENTS);
     registry.register_lint(&UNDEFINED_REVEAL);
     registry.register_lint(&UNKNOWN_ARGUMENT);
+    registry.register_lint(&UNKNOWN_SYS_PLATFORM);
     registry.register_lint(&PYDANTIC_DISCARDED_EXTRA_ARGUMENT);
     registry.register_lint(&POSITIONAL_ONLY_PARAMETER_AS_KWARG);
     registry.register_lint(&MISSING_ATTRIBUTE);
@@ -1354,6 +1355,15 @@ declare_lint! {
         summary: "detects unknown keyword arguments in calls",
         status: LintStatus::stable("0.0.1-alpha.1"),
         default_level: Level::Error,
+    }
+}
+
+declare_lint! {
+    #[doc = include_str!("../../resources/lint_docs/unknown-sys-platform.md")]
+    pub static UNKNOWN_SYS_PLATFORM = {
+        summary: "detects unknown `python-platform` values in the configuration",
+        status: LintStatus::stable("1.3.0"),
+        default_level: Level::Warn,
     }
 }
 

@@ -41,7 +41,8 @@ use ty_module_resolver::{
 };
 use ty_python_core::platform::PythonPlatform;
 use ty_python_core::program::{MisconfigurationStrategy, ProgramSettings, PythonEnvironmentError};
-use ty_python_semantic::lint::{Level, LintRegistry, LintSource, RuleSelection};
+use ty_python_semantic::lint::{Level, LintId, LintRegistry, LintSource, RuleSelection};
+use ty_python_semantic::types::UNKNOWN_SYS_PLATFORM;
 use ty_python_semantic::{
     AnalysisSettings, PythonEnvironment, PythonVersionFileSource, PythonVersionSource,
     PythonVersionWithSource, ReturnTypeInference, SitePackagesDiscoveryError, SitePackagesPaths,
@@ -569,6 +570,8 @@ impl Options {
         let mut diagnostics = Vec::new();
         let rules = self.rules.or_default().to_rule_selection(db);
 
+        diagnostics.extend(self.unknown_sys_platform_diagnostic(db, &rules));
+
         let terminal_options = self.terminal.or_default();
         let terminal = TerminalSettings {
             output_format: terminal_options
@@ -631,6 +634,48 @@ impl Options {
         };
 
         Ok((settings, diagnostics))
+    }
+
+    /// Reports the [`UNKNOWN_SYS_PLATFORM`] lint if the configured `python-platform` is unknown.
+    ///
+    /// Only the top-level rule selection applies: the platform is a project-wide setting, so
+    /// per-file `overrides` don't affect this lint.
+    pub(crate) fn unknown_sys_platform_diagnostic(
+        &self,
+        db: &dyn Db,
+        rules: &RuleSelection,
+    ) -> Option<OptionDiagnostic> {
+        let python_platform = self.environment.as_ref()?.python_platform.as_ref()?;
+        if python_platform.is_known() {
+            return None;
+        }
+        let severity = rules.severity(LintId::of(&UNKNOWN_SYS_PLATFORM))?;
+
+        let diagnostic = OptionDiagnostic::new(
+            DiagnosticId::Lint(UNKNOWN_SYS_PLATFORM.name()),
+            format!("Unknown Python platform `{}`", **python_platform),
+            severity,
+        )
+        .with_documentation_url(UNKNOWN_SYS_PLATFORM.documentation_url())
+        .at(db, python_platform, None);
+
+        let sub = if let Some(suggestion) = python_platform.suggestion() {
+            SubDiagnostic::new(
+                SubDiagnosticSeverity::Help,
+                format!("Did you mean `{suggestion}`?"),
+            )
+        } else {
+            let known = PythonPlatform::known_values()
+                .map(|value| format!("`{value}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            SubDiagnostic::new(
+                SubDiagnosticSeverity::Info,
+                format!("Known platforms are {known}"),
+            )
+        };
+
+        Some(diagnostic.sub(sub))
     }
 
     /// Lint options from one source, such as `ty.toml`, `pyproject.toml`, CLI arguments, or editor settings.
@@ -2649,6 +2694,7 @@ pub struct OptionDiagnostic {
     severity: Severity,
     annotation: Option<Annotation>,
     sub: Vec<SubDiagnostic>,
+    documentation_url: Option<String>,
 }
 
 impl OptionDiagnostic {
@@ -2660,6 +2706,7 @@ impl OptionDiagnostic {
             severity,
             annotation: None,
             sub: Vec::new(),
+            documentation_url: None,
         }
     }
 
@@ -2690,6 +2737,14 @@ impl OptionDiagnostic {
     fn with_concise_message(self, message: impl Display) -> Self {
         OptionDiagnostic {
             concise_message: Some(message.to_string()),
+            ..self
+        }
+    }
+
+    #[must_use]
+    fn with_documentation_url(self, url: String) -> Self {
+        OptionDiagnostic {
+            documentation_url: Some(url),
             ..self
         }
     }
@@ -2777,6 +2832,8 @@ impl OptionDiagnostic {
         for sub in &self.sub {
             diag.sub(sub.clone());
         }
+
+        diag.set_documentation_url(self.documentation_url.clone());
 
         diag
     }

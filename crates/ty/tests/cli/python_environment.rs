@@ -114,6 +114,136 @@ fn config_override_python_platform() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// An unknown platform in the configuration file is reported, with a suggestion if it's likely
+/// a misspelling of a known platform.
+#[test]
+fn config_file_unknown_sys_platform() -> anyhow::Result<()> {
+    let case = CliTest::with_files([
+        (
+            "pyproject.toml",
+            r#"
+            [tool.ty.environment]
+            python-platform = "windows"
+            "#,
+        ),
+        ("test.py", ""),
+    ])?;
+
+    assert_cmd_snapshot!(case.command(), @r#"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    warning[unknown-sys-platform]: Unknown Python platform `windows`
+     --> pyproject.toml:3:19
+      |
+    3 | python-platform = "windows"
+      |                   ^^^^^^^^^
+    help: Did you mean `win32`?
+
+    Found 1 diagnostic
+
+    ----- stderr -----
+    "#);
+
+    Ok(())
+}
+
+/// An unknown platform on the CLI is reported.
+#[test]
+fn cli_unknown_sys_platform() -> anyhow::Result<()> {
+    let case = CliTest::with_file("test.py", "")?;
+
+    assert_cmd_snapshot!(case.command().arg("--python-platform").arg("Linux"), @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    warning[unknown-sys-platform]: Unknown Python platform `Linux`
+    help: Did you mean `linux`?
+
+    Found 1 diagnostic
+
+    ----- stderr -----
+    ");
+
+    assert_cmd_snapshot!(case.command().arg("--python-platform").arg("sunos5"), @"
+    success: false
+    exit_code: 1
+    ----- stdout -----
+    warning[unknown-sys-platform]: Unknown Python platform `sunos5`
+    info: Known platforms are `all`, `aix`, `android`, `cygwin`, `darwin`, `emscripten`, `freebsd`, `ios`, `linux`, `wasi`, `win32`
+
+    Found 1 diagnostic
+
+    ----- stderr -----
+    ");
+
+    Ok(())
+}
+
+/// Known platforms are not reported.
+#[test]
+fn known_sys_platform() -> anyhow::Result<()> {
+    let case = CliTest::with_file("test.py", "")?;
+
+    assert_cmd_snapshot!(case.command().arg("--python-platform").arg("all"), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    All checks passed!
+
+    ----- stderr -----
+    ");
+
+    assert_cmd_snapshot!(case.command().arg("--python-platform").arg("linux"), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    All checks passed!
+
+    ----- stderr -----
+    ");
+
+    assert_cmd_snapshot!(case.command().arg("--python-platform").arg("win32"), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    All checks passed!
+
+    ----- stderr -----
+    ");
+
+    Ok(())
+}
+
+/// Users who intentionally target an unknown platform can disable `unknown-sys-platform`.
+#[test]
+fn unknown_sys_platform_disabled() -> anyhow::Result<()> {
+    let case = CliTest::with_files([
+        (
+            "pyproject.toml",
+            r#"
+            [tool.ty.environment]
+            python-platform = "sunos5"
+
+            [tool.ty.rules]
+            unknown-sys-platform = "ignore"
+            "#,
+        ),
+        ("test.py", ""),
+    ])?;
+
+    assert_cmd_snapshot!(case.command(), @"
+    success: true
+    exit_code: 0
+    ----- stdout -----
+    All checks passed!
+
+    ----- stderr -----
+    ");
+
+    Ok(())
+}
+
 #[test]
 fn config_file_annotation_showing_where_python_version_set_typing_error() -> anyhow::Result<()> {
     let case = CliTest::with_files([

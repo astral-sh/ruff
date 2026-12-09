@@ -122,6 +122,26 @@ pub(crate) fn script(db: &dyn Db, file: File) -> Option<Script<'_>> {
                 .map(|diagnostic| diagnostic.to_diagnostic()),
         );
 
+        // The project reports its own `python-platform`. Report the script's platform here, but
+        // only if it isn't overridden (e.g. on the CLI), to avoid reporting the same value twice.
+        if options
+            .environment
+            .as_ref()
+            .and_then(|environment| environment.python_platform.as_ref())
+            .is_some_and(|platform| matches!(platform.source(), ValueSource::ScriptMetadata(_)))
+        {
+            let rules = options
+                .rules
+                .clone()
+                .unwrap_or_default()
+                .to_rule_selection(db);
+            diagnostics.extend(
+                options
+                    .unknown_sys_platform_diagnostic(db, &rules)
+                    .map(|diagnostic| diagnostic.to_diagnostic()),
+            );
+        }
+
         // Report diagnostics for other options that need resolving: e.g. invalid globs.
         if let Some(analysis) = &options.analysis {
             let mut errors = Vec::new();

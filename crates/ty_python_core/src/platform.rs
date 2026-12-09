@@ -30,6 +30,63 @@ impl From<String> for PythonPlatform {
     }
 }
 
+/// The `sys.platform` values listed in the Python documentation.
+///
+/// See <https://docs.python.org/3/library/sys.html#sys.platform>.
+const KNOWN_IDENTIFIERS: &[&str] = &[
+    "aix",
+    "android",
+    "cygwin",
+    "darwin",
+    "emscripten",
+    "freebsd",
+    "ios",
+    "linux",
+    "wasi",
+    "win32",
+];
+
+impl PythonPlatform {
+    /// Returns `true` if this is `all` or one of the `sys.platform` values listed in the
+    /// Python documentation.
+    ///
+    /// An unknown platform isn't necessarily wrong: on Unix systems not listed in the
+    /// documentation, `sys.platform` is the OS name with its major version, e.g. `sunos5`.
+    pub fn is_known(&self) -> bool {
+        match self {
+            PythonPlatform::All => true,
+            PythonPlatform::Identifier(name) => KNOWN_IDENTIFIERS.contains(&name.as_str()),
+        }
+    }
+
+    /// Returns the known platform that an unknown platform most likely refers to,
+    /// e.g. `linux` for `Linux` or `win32` for `windows`.
+    pub fn suggestion(&self) -> Option<&'static str> {
+        let PythonPlatform::Identifier(name) = self else {
+            return None;
+        };
+        if self.is_known() {
+            return None;
+        }
+
+        let name = name.to_ascii_lowercase();
+        match name.as_str() {
+            "all" => Some("all"),
+            "windows" => Some("win32"),
+            "macos" => Some("darwin"),
+            _ => KNOWN_IDENTIFIERS
+                .iter()
+                .copied()
+                .find(|known| *known == name),
+        }
+    }
+
+    /// Returns `all` and the `sys.platform` values listed in the Python documentation.
+    pub fn known_values() -> impl Iterator<Item = &'static str> {
+        std::iter::once("all").chain(KNOWN_IDENTIFIERS.iter().copied())
+    }
+}
+
 impl Display for PythonPlatform {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -102,6 +159,47 @@ mod schema {
             );
 
             schema
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::PythonPlatform;
+
+    fn platform(name: &str) -> PythonPlatform {
+        PythonPlatform::from(name.to_string())
+    }
+
+    #[test]
+    fn known_platforms() {
+        for name in PythonPlatform::known_values() {
+            assert!(platform(name).is_known(), "{name}");
+            assert_eq!(platform(name).suggestion(), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn unknown_platforms_without_suggestion() {
+        for name in ["sunos5", "freebsd14", "my-platform"] {
+            assert!(!platform(name).is_known(), "{name}");
+            assert_eq!(platform(name).suggestion(), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn unknown_platforms_with_suggestion() {
+        for (name, expected) in [
+            ("Linux", "linux"),
+            ("WIN32", "win32"),
+            ("All", "all"),
+            ("windows", "win32"),
+            ("Windows", "win32"),
+            ("macos", "darwin"),
+            ("macOS", "darwin"),
+        ] {
+            assert!(!platform(name).is_known(), "{name}");
+            assert_eq!(platform(name).suggestion(), Some(expected), "{name}");
         }
     }
 }
