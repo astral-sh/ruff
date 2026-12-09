@@ -642,6 +642,9 @@ pub struct MemberWithDefinition<'db> {
 /// now. Moreover, it is convenient to be able to sort collections of
 /// members, and a [`Type`] currently (as of 2025-07-09) has no way to do
 /// ordered comparisons.
+///
+/// The `name` and `ty` fields are deliberately public so that third-party
+/// users of this crate can read the members returned by [`all_members`].
 #[derive(Clone, Debug)]
 pub struct Member<'db> {
     pub name: Name,
@@ -850,6 +853,9 @@ pub(super) fn extract_underlying_functions<'db>(
 
 /// List all members of a given type: anything that would be valid when accessed
 /// as an attribute on an object of the given type.
+///
+/// This function is deliberately public so that third-party users of this crate
+/// can call it.
 pub fn all_members<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
