@@ -1,9 +1,56 @@
 use std::borrow::Cow;
 
+use ty_python_core::definition::Definition;
+
 use crate::place::TypeOrigin;
 use crate::types::generics::Specialization;
-use crate::types::{DynamicType, KnownClass, Type};
+use crate::types::{DynamicType, KnownClass, Type, UnionType};
 use crate::{Db, ProgramEnvironment};
+
+/// How an expression can use its expected type.
+#[derive(Clone, Copy)]
+pub(crate) enum ExpectedTypeUse<'db> {
+    /// Inference of the expression or its children may depend on the expected type.
+    InferExpression,
+    /// The binding supplies the type, but context can affect how we interpret the name.
+    InterpretName,
+    /// The expected type also constrains an earlier definition. For example, after
+    /// `xs = []`, the parameter type in `return f(xs)` can determine the element type of `xs`.
+    ConstrainCollection(Definition<'db>),
+}
+
+impl<'db> ExpectedTypeUse<'db> {
+    /// Can specializing the parameter type affect inference of this argument?
+    pub(crate) fn needs_parameter_type(self, db: &'db dyn Db, ty: Type<'db>) -> bool {
+        match self {
+            Self::InferExpression | Self::ConstrainCollection(_) => true,
+            Self::InterpretName => can_contextualize_name(db, ty),
+        }
+    }
+}
+
+/// Returns whether a parameter type could affect the interpretation of a name.
+///
+/// Specializing `Sequence[T]` only changes its type arguments. A top-level `T`
+/// can become a `TypeForm`, a literal that prevents promotion, or a target
+/// like `type[list[str]]` that specializes a class object.
+fn can_contextualize_name<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+    #[salsa::tracked(returns(copy), cycle_result = |_, _, _| true, heap_size = ruff_memory_usage::heap_size)]
+    fn union_can_contextualize_name<'db>(db: &'db dyn Db, union: UnionType<'db>) -> bool {
+        union
+            .elements(db)
+            .iter()
+            .any(|&ty| can_contextualize_name(db, ty))
+    }
+
+    match ty.resolve_type_alias(db) {
+        Type::NominalInstance(_) | Type::ProtocolInstance(_) | Type::Dynamic(_) | Type::Never => {
+            false
+        }
+        Type::Union(union) => union_can_contextualize_name(db, union),
+        _ => true,
+    }
+}
 
 /// The kind of type context constraint being provided.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
