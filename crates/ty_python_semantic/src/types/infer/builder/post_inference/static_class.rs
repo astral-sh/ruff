@@ -316,6 +316,8 @@ pub(crate) fn check_static_class_definitions<'db>(
     let expanded_base_entries =
         expanded_class_base_entries(db, class.known(db), class_node, class_definition);
     let check_explicit_base_variance = context.is_lint_enabled(&INVALID_GENERIC_CLASS);
+    let check_ordered_dataclass_bases = !expanded_base_entries.is_empty()
+        && context.is_lint_enabled(&SUBCLASS_OF_DATACLASS_WITH_ORDER);
     for (i, entry) in expanded_base_entries.iter().enumerate() {
         let source_node = entry.source_node();
         let base_class = entry.ty();
@@ -503,7 +505,9 @@ pub(crate) fn check_static_class_definitions<'db>(
             );
         }
 
-        if let Some(ordered_base_class) = ordered_dataclass_base_class(db, base_class) {
+        if check_ordered_dataclass_bases
+            && let Some(ordered_base_class) = ordered_dataclass_base_class(db, base_class)
+        {
             // Suppress the diagnostic if the child class manually overrides all comparison
             // methods, since the user has explicitly fixed the LSP violation.
             if !class.has_own_comparison_methods(db)
