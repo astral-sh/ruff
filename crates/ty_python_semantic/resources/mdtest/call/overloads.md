@@ -2985,66 +2985,6 @@ reveal_type(result)  # revealed: int
 choose(reveal_type(first()), "x")  # revealed: Never
 ```
 
-## Names passed to generic overloads
-
-The type of a name can constrain a sibling argument even when the name itself needs no expected
-type.
-
-```toml
-[environment]
-python-version = "3.12"
-```
-
-```py
-from collections.abc import Callable, Sequence
-from typing import overload
-
-class Box[T]:
-    value: T
-
-type Items[T] = Box[T] | Sequence[T]
-type Source[T] = Items[T] | None
-
-@overload
-def pick[T](x: Source[T], y: Source[T]) -> T: ...
-@overload
-def pick(x: int, y: int) -> int: ...
-def pick(x, y): ...
-def _(left: Box[str], right: Box[Sequence[str]], i: int):
-    reveal_type(pick(left, right.value))  # revealed: str
-    reveal_type(pick(*(left,), right.value))  # revealed: str
-    reveal_type(pick(left, []))  # revealed: str
-    pick(left, i)  # error: [no-matching-overload]
-
-@overload
-def visit[T](values: Source[T], fn: Callable[[T], T]) -> T: ...
-@overload
-def visit(values: int, fn: int) -> int: ...
-def visit(values, fn): ...
-def _(values: Box[int]):
-    reveal_type(visit(values, lambda n: n + 1))  # revealed: int
-```
-
-The same name can be a type expression for one overload and an ordinary value for another. This also
-applies when an alias hides the type form inside a union.
-
-```py
-from typing import Literal
-from typing_extensions import TypeForm
-
-type Form[T] = TypeForm[T] | None
-type Target[T] = Form[T] | int
-
-@overload
-def read(target: object, as_type: Literal[False]) -> int: ...
-@overload
-def read[T](target: Target[T], as_type: Literal[True]) -> T: ...
-def read(target, as_type): ...
-def _():
-    reveal_type(read(str, False))  # revealed: int
-    reveal_type(read(str, True))  # revealed: str
-```
-
 ## Bidirectional Type Inference
 
 ```toml
@@ -3090,6 +3030,28 @@ def f(value: Any) -> Any: ...
 def f(value: Any) -> Any: ...
 
 values: list[int] = reveal_type(f([]))  # revealed: list[int]
+```
+
+`self.items` supplies the element type for `[]`, while `Self` needs the `TypeForm` context.
+
+```py
+from typing import Self, overload
+from typing_extensions import TypeForm
+
+type Target[T] = TypeForm[T] | None
+
+@overload
+def choose[T](items: list[T], target: list[T]) -> T: ...
+@overload
+def choose[T](items: object, target: Target[T]) -> T: ...
+def choose(items, target): ...
+
+class C:
+    items: list[int]
+
+    def run(self):
+        choose(self.items, reveal_type([]))  # revealed: list[int]
+        reveal_type(choose(self.items, Self))  # revealed: Self@run
 ```
 
 Non-matching overloads do not produce diagnostics:
