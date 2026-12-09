@@ -310,6 +310,30 @@ foo.bar[0].baz[2].egg??
 }
 
 #[test]
+fn re_lexing_discards_stale_string_errors() {
+    let unclosed_string =
+        crate::ParseErrorType::Lexical(crate::LexicalErrorType::UnclosedStringError);
+    let count_unclosed_strings = |source: &str| {
+        let parsed = crate::parse_unchecked(source, ParseOptions::from(Mode::Module));
+        parsed
+            .errors()
+            .iter()
+            .filter(|error| error.error == unclosed_string)
+            .count()
+    };
+
+    // After recovery, `'abc` is part of the triple-quoted f-string.
+    let source = r#"f"""{x
+'abc
+""""#;
+    assert_eq!(count_unclosed_strings(source), 0);
+
+    // Here the f-string ends at the newline. The lexer sees `'abc` twice
+    // but should only report the unclosed string once.
+    assert_eq!(count_unclosed_strings("f\"{x\n'abc"), 1);
+}
+
+#[test]
 fn test_fstring_expr_inner_line_continuation_and_t_string() {
     let source = r#"f'{\t"i}'"#;
 
