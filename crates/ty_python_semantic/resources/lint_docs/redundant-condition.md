@@ -174,3 +174,9 @@ def find_duplicate_coordinates(coordinates: list[tuple[int, int]]):
     are tested for their truthiness
 - `truthiness-test-of-iterable` detects suspicious boolean tests where `Iterable`-typed variables
     are tested for their truthiness
+
+## Fix safety
+
+If the condition is an awaitable object that is always truthy, such as a coroutine that wasn't
+awaited, this rule's fix adds `await`. The fix is always marked as unsafe because awaiting the
+object runs it, which changes what the code does at runtime.

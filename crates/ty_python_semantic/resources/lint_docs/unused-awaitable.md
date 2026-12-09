@@ -20,3 +20,9 @@ async def main() -> None:
     fetch_data()  # error
     await fetch_data()  # OK
 ```
+
+## Fix safety
+
+This rule's fix adds `await` before the expression, adding parentheses where needed. The fix is
+always marked as unsafe because awaiting the object runs it, which changes what the code does at
+runtime.

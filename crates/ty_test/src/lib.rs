@@ -7,11 +7,12 @@ use mdtest::parser::{self};
 use mdtest::{Failures, MarkdownEdits, OutputFormat, TestFile, TestOutcome, attempt_test};
 use ruff_db::Db;
 use ruff_db::cancellation::CancellationTokenSource;
-use ruff_db::diagnostic::DiagnosticId;
+use ruff_db::diagnostic::{Diagnostic, DiagnosticId};
 use ruff_db::files::{FileRootKind, system_path_to_file};
+use ruff_db::source::line_index;
 use ruff_db::system::{DbWithWritableSystem as _, SystemPath, SystemPathBuf};
 use ruff_db::testing::{setup_logging, setup_logging_with_filter};
-use ruff_diagnostics::Applicability;
+use ruff_diagnostics::{Applicability, Fix};
 use ruff_python_ast::PythonVersion;
 use ruff_source_file::OneIndexed;
 use std::assert_matches;
@@ -22,6 +23,7 @@ use ty_module_resolver::{
 use ty_python_core::TestProgramDb as _;
 use ty_python_core::platform::PythonPlatform;
 use ty_python_core::program::{FallibleStrategy, ProgramSettings};
+use ty_python_semantic::lint::FixAvailability;
 use ty_python_semantic::pull_types::pull_types;
 use ty_python_semantic::types::UNDEFINED_REVEAL;
 use ty_python_semantic::{
@@ -316,6 +318,7 @@ fn run_test(
 
     let mut any_pull_types_failures = false;
     let mut panic_info = None;
+    let mut fix_availability_failures = vec![];
 
     let mut failures: Vec<_> = test_files
         .iter()
@@ -340,6 +343,10 @@ fn run_test(
                     ));
                 }
             };
+
+            if let Some(fix_failures) = check_fix_availability(db, test_file, &diagnostics) {
+                fix_availability_failures.push(fix_failures);
+            }
 
             let failure = match matcher::match_file(
                 db,
@@ -387,6 +394,8 @@ fn run_test(
             failure
         })
         .collect();
+
+    failures.extend(fix_availability_failures);
 
     mdtest::check_panic(test, panic_info);
 
@@ -473,6 +482,69 @@ fn run_test(
     } else {
         Err(Failures::Files(failures))
     }
+}
+
+/// Checks that each lint diagnostic's fix matches the [`FixAvailability`] declared by its lint.
+///
+/// This keeps the fix availability shown in the rules reference accurate.
+fn check_fix_availability(
+    db: &db::Db,
+    test_file: &TestFile,
+    diagnostics: &[Diagnostic],
+) -> Option<FileFailures> {
+    let line_index = line_index(db, test_file.file);
+    let mut by_line = matcher::FailuresByLine::default();
+    let mut has_failures = false;
+
+    for diagnostic in diagnostics {
+        let Some(name) = diagnostic.id().as_lint() else {
+            continue;
+        };
+        let Ok(lint) = db.lint_registry().get(name.as_str()) else {
+            continue;
+        };
+
+        // Display-only fixes are never applied, so they don't count as fixes.
+        let fix = diagnostic
+            .fix()
+            .map(Fix::applicability)
+            .filter(|applicability| !applicability.is_display_only());
+        let declared = lint.fix_availability();
+
+        let is_consistent = match declared {
+            FixAvailability::Never => fix.is_none(),
+            FixAvailability::Sometimes(safety) => fix.is_none_or(|fix| safety.allows(fix)),
+            FixAvailability::Always(safety) => fix.is_some_and(|fix| safety.allows(fix)),
+        };
+        if is_consistent {
+            continue;
+        }
+
+        let fix = match fix {
+            Some(applicability) => format!("a fix with `Applicability::{applicability:?}`"),
+            None => "no fix".to_string(),
+        };
+        let line = diagnostic
+            .primary_span()
+            .and_then(|span| span.range())
+            .map_or(OneIndexed::MIN, |range| {
+                line_index.line_index(range.start())
+            });
+        by_line.push(
+            line,
+            vec![Failure::new(format_args!(
+                "`{name}` declares `fix_availability: FixAvailability::{declared:?}`, \
+                but this diagnostic has {fix}. Update the lint's `fix_availability`.\n{}",
+                mdtest::render_diagnostic(db, "ty", diagnostic)
+            ))],
+        );
+        has_failures = true;
+    }
+
+    has_failures.then(|| FileFailures {
+        backtick_offsets: test_file.to_code_block_backtick_offsets(),
+        by_line,
+    })
 }
 
 /// Reports an inconsistency between "list modules" and "resolve module."
