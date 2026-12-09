@@ -146,16 +146,8 @@ impl<'db> Visitor<'db> for ExportFinder<'db> {
                     }
                 }
             }
-            ast::Pattern::MatchMapping(ast::PatternMatchMapping {
-                patterns,
-                rest,
-                keys: _,
-                range: _,
-                node_index: _,
-            }) => {
-                for pattern in patterns {
-                    self.visit_pattern(pattern);
-                }
+            ast::Pattern::MatchMapping(mapping) => {
+                let rest = mapping.visit_entries(|_, pattern| self.visit_pattern(pattern));
                 if let Some(rest) = rest {
                     self.possibly_add_export(&rest.id, PossibleExportKind::Normal);
                 }

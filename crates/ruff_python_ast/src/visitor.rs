@@ -762,11 +762,12 @@ pub fn walk_pattern<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, pattern: &'a P
                 visitor.visit_pattern(pattern);
             }
         }
-        Pattern::MatchMapping(ast::PatternMatchMapping { keys, patterns, .. }) => {
-            for expr in keys {
-                visitor.visit_expr(expr);
+        Pattern::MatchMapping(mapping) => {
+            // Python evaluates all mapping keys before matching any nested patterns.
+            for (key, _) in mapping.entries() {
+                visitor.visit_expr(key);
             }
-            for pattern in patterns {
+            for (_, pattern) in mapping.entries() {
                 visitor.visit_pattern(pattern);
             }
         }
