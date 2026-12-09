@@ -3009,16 +3009,33 @@ impl<'db> Type<'db> {
 
     /// Returns whether discarding a value of this type should trigger `unused-coroutine`.
     ///
-    /// Only the standard `types.CoroutineType` and `typing.Coroutine` types count.
-    /// Checking structural conformance for every expression statement would be expensive.
+    /// Checking the MRO catches explicit subclasses of `Coroutine`, such as the
+    /// request context manager returned by `aiohttp.ClientSession.post()`.
+    /// Checking structural conformance on every expression statement slows down
+    /// call-heavy code without finding more cases in the projects we checked.
+    /// Explicitly inheriting from `Coroutine` also gives us more confidence that
+    /// an object shares the usual coroutine behavior of doing nothing until awaited.
     fn is_coroutine(self, db: &'db dyn Db) -> bool {
+        let is_coroutine_class = |class: ClassType<'db>| {
+            // Type arguments don't affect which classes appear in the MRO.
+            let class = class.class_literal(db);
+            match class.known(db) {
+                // Avoid walking the MRO for common results like `str` and `None`.
+                Some(known) => matches!(known, KnownClass::CoroutineType | KnownClass::Coroutine),
+                None => class
+                    .iter_mro(db)
+                    .filter_map(ClassBase::into_class)
+                    .any(|base| base.is_known(db, KnownClass::Coroutine)),
+            }
+        };
+
         match self.resolve_type_alias(db) {
             Type::NominalInstance(instance) => {
-                instance.has_known_class(db, KnownClass::CoroutineType)
+                instance.ordinary_class(db).is_some_and(is_coroutine_class)
             }
             Type::ProtocolInstance(protocol) => protocol
                 .class_origin(db)
-                .is_some_and(|class| class.is_known(db, KnownClass::Coroutine)),
+                .is_some_and(|class| is_coroutine_class(*class)),
             Type::Union(union) => {
                 let elements = union.elements(db);
                 // Guard against empty unions (`Never`), since `all()` on an empty

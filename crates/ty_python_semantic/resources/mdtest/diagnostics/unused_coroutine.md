@@ -291,15 +291,42 @@ def check(a: Coroutine[Any, Any, int], b: typing.Coroutine[str, bytes, int], job
     job  # error: [unused-coroutine]
 ```
 
-## User-defined coroutines
+## Explicit subclasses of `Coroutine`
 
-The rule skips values whose static type is a user-defined class, even if the class inherits from
-`Coroutine` or implements the protocol structurally.
+The rule recognizes classes and protocols that inherit from `Coroutine`, directly or indirectly.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from collections.abc import Coroutine
+from typing import Protocol
+
+class Request[T](Coroutine[None, None, T]): ...
+class CachedRequest(Request[int]): ...
+class RequestProtocol(Coroutine[None, None, int], Protocol): ...
+
+type IntRequest = Request[int]
+
+def get() -> IntRequest:
+    raise NotImplementedError
+
+def check(request: Request[str], cached: CachedRequest, protocol: RequestProtocol):
+    request  # error: [unused-coroutine]
+    cached  # error: [unused-coroutine]
+    protocol  # error: [unused-coroutine]
+    get()  # error: [unused-coroutine]
+```
+
+## Structural implementations of `Coroutine`
+
+`Job` satisfies the `Coroutine` protocol without inheriting from it. The rule only flags the
+discarded job when the return annotation identifies it as a coroutine.
 
 ```py
 from collections.abc import Coroutine, Generator
-
-class Subclass(Coroutine[None, None, int]): ...
 
 class Job:
     def __await__(self) -> Generator[None, None, int]:
@@ -313,10 +340,8 @@ class Job:
 def start() -> Coroutine[None, None, int]:
     return Job()
 
-def check(value: Subclass):
-    value  # ok
-    Job()  # ok
-    start()  # error: [unused-coroutine]
+Job()  # ok
+start()  # error: [unused-coroutine]
 ```
 
 ## Other awaitables
