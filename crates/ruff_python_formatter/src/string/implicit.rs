@@ -20,7 +20,8 @@ use crate::other::interpolated_string_element::FormatInterpolatedElement;
 use crate::prelude::*;
 use crate::string::docstring::needs_chaperone_space;
 use crate::string::normalize::{
-    QuoteMetadata, is_fstring_with_quoted_debug_expression,
+    QuoteMetadata, is_fstring_nested_in_interpolation_with_string_in_expression,
+    is_fstring_with_quoted_debug_expression,
     is_fstring_with_triple_quoted_literal_expression_containing_quotes,
     is_interpolated_string_with_quoted_format_spec_and_debug,
 };
@@ -192,8 +193,12 @@ impl<'a> FormatImplicitConcatenatedStringFlat<'a> {
                         // Avoid invalid syntax for pre Python 312:
                         // * When joining parts that have debug expressions with quotes: `f"{10 + len('bar')=}" f'{10 + len("bar")=}'
                         // * When joining parts that contain triple quoted strings with quotes: `f"{'''test ' '''}" f'{"""other " """}'`
+                        // * When joining parts that are nested in an interpolation and contain a string in an expression: `f"""{f'b' f'{x["a"]}'}"""`
                         else if is_fstring_with_quoted_debug_expression(fstring, context)
                             || is_fstring_with_triple_quoted_literal_expression_containing_quotes(
+                                fstring, context,
+                            )
+                            || is_fstring_nested_in_interpolation_with_string_in_expression(
                                 fstring, context,
                             )
                         {

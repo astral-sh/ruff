@@ -108,6 +108,15 @@ impl<'a, 'src> StringNormalizer<'a, 'src> {
                     ) {
                         return QuoteStyle::Preserve;
                     }
+
+                    // Strings nested more than one level deep keep their quotes, so changing the
+                    // quotes of this f-string could reuse them inside its expressions.
+                    if is_fstring_nested_in_interpolation_with_string_in_expression(
+                        fstring,
+                        self.context,
+                    ) {
+                        return QuoteStyle::Preserve;
+                    }
                 }
 
                 // An f-string expression element contains a debug text and the corresponding
@@ -1020,6 +1029,63 @@ pub(super) fn is_fstring_with_triple_quoted_literal_expression_containing_quotes
 
     ruff_python_ast::visitor::source_order::walk_f_string(&mut visitor, fstring);
 
+    visitor.found
+}
+
+/// Tests if `fstring` is nested directly inside an interpolation of another f-string and has a
+/// string, bytes or f-string literal in any of its own expressions whose quote character differs
+/// from the quote character of `fstring`.
+///
+/// ```python
+/// f"""{f'{row.get("task_id")}'}"""
+/// ```
+///
+/// Before Python 3.12, we can't flip the quotes of the nested f-string to `"` because the
+/// string in its expression (`"task_id"`) is nested more than one level deep, so the formatter
+/// preserves its quotes. Flipping the quotes would result in invalid syntax:
+///
+/// ```python
+/// f"""{f"{row.get("task_id")}"}"""
+/// ```
+pub(super) fn is_fstring_nested_in_interpolation_with_string_in_expression(
+    fstring: &FString,
+    context: &PyFormatContext,
+) -> bool {
+    struct Visitor {
+        quote: Quote,
+        found: bool,
+    }
+
+    impl SourceOrderVisitor<'_> for Visitor {
+        fn visit_f_string(&mut self, f_string: &FString) {
+            if f_string.flags.quote_style() == self.quote {
+                ruff_python_ast::visitor::source_order::walk_f_string(self, f_string);
+            } else {
+                self.found = true;
+            }
+        }
+
+        fn visit_string_literal(&mut self, string_literal: &StringLiteral) {
+            self.found |= string_literal.flags.quote_style() != self.quote;
+        }
+
+        fn visit_bytes_literal(&mut self, bytes_literal: &BytesLiteral) {
+            self.found |= bytes_literal.flags.quote_style() != self.quote;
+        }
+    }
+
+    if !matches!(
+        context.interpolated_string_state(),
+        InterpolatedStringState::InsideInterpolatedElement(_)
+    ) {
+        return false;
+    }
+
+    let mut visitor = Visitor {
+        quote: fstring.flags.quote_style(),
+        found: false,
+    };
+    ruff_python_ast::visitor::source_order::walk_f_string(&mut visitor, fstring);
     visitor.found
 }
 

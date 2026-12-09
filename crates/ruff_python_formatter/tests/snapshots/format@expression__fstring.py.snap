@@ -758,6 +758,17 @@ print(f"{ {}, 1, }")
 
 # The inner quotes should not be changed to double quotes before Python 3.12
 f"{f'''{'nested'} inner'''} outer"
+
+# A nested f-string with a string in one of its expressions keeps its quotes before Python 3.12
+# because the string in the expression is nested too deeply to have its quotes changed.
+result = f"""{f'{task_label} ({row.get("task_id", "null")})'}"""
+result = f"""{f'{row.get("task_id")!r:>{width}}'}"""
+result = f"""{f'{task_label} ({row.get(b"task_id", "null")})'}"""
+result = f'''"""{f'{"""x"""}'}'''
+result = f"""{f'b' f'{row.get("a")}'}"""
+result = f"""{f'{d["a"]}' f"{d['b']}"}"""
+# No string in the expression, so the quotes can still be changed
+result = f"""{f'{task_label} ({row.get(task_id, 0)})'}"""
 ```
 
 ## Outputs
@@ -1578,6 +1589,17 @@ print(f"{ {}, 1 }")
 
 # The inner quotes should not be changed to double quotes before Python 3.12
 f"{f'''{'nested'} inner'''} outer"
+
+# A nested f-string with a string in one of its expressions keeps its quotes before Python 3.12
+# because the string in the expression is nested too deeply to have its quotes changed.
+result = f"""{f'{task_label} ({row.get("task_id", "null")})'}"""
+result = f"""{f'{row.get("task_id")!r:>{width}}'}"""
+result = f"""{f'{task_label} ({row.get(b"task_id", "null")})'}"""
+result = f'''"""{f'{"""x"""}'}'''
+result = f"""{f'b{row.get("a")}'}"""
+result = f"""{f'{d["a"]}' f"{d['b']}"}"""
+# No string in the expression, so the quotes can still be changed
+result = f"""{f"{task_label} ({row.get(task_id, 0)})"}"""
 ```
 
 
@@ -2398,6 +2420,17 @@ print(f"{ {}, 1 }")
 
 # The inner quotes should not be changed to double quotes before Python 3.12
 f"{f'''{'nested'} inner'''} outer"
+
+# A nested f-string with a string in one of its expressions keeps its quotes before Python 3.12
+# because the string in the expression is nested too deeply to have its quotes changed.
+result = f"""{f'{task_label} ({row.get("task_id", "null")})'}"""
+result = f"""{f'{row.get("task_id")!r:>{width}}'}"""
+result = f"""{f'{task_label} ({row.get(b"task_id", "null")})'}"""
+result = f'''"""{f'{"""x"""}'}'''
+result = f"""{f'b{row.get("a")}'}"""
+result = f"""{f'{d["a"]}' f"{d['b']}"}"""
+# No string in the expression, so the quotes can still be changed
+result = f"""{f"{task_label} ({row.get(task_id, 0)})"}"""
 ```
 
 
