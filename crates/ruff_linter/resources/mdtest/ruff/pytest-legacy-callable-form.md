@@ -222,6 +222,32 @@ help: Use `pytest.raises()` as a context-manager
    -     pytest.raises(ZeroDivisionError, lambda: 1 / 0)
 34 +     with pytest.raises(ZeroDivisionError):
 35 +         (lambda: 1 / 0)()
+36 | def test_error_mixed_argument_order(args):
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+The fix preserves the order of arguments passed to the callable, even when a keyword precedes
+a starred argument.
+
+```py
+def test_error_mixed_argument_order(args):
+    # snapshot: pytest-legacy-callable-form
+    pytest.raises(ZeroDivisionError, func, b=0, *args)
+```
+
+```snapshot
+error[RUF061]: Use context-manager form of `pytest.raises()`
+  --> src/mdtest_snippet.py:37:5
+   |
+37 |     pytest.raises(ZeroDivisionError, func, b=0, *args)
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Use `pytest.raises()` as a context-manager
+   |
+36 |     # snapshot: pytest-legacy-callable-form
+   -     pytest.raises(ZeroDivisionError, func, b=0, *args)
+37 +     with pytest.raises(ZeroDivisionError):
+38 +         func(b=0, *args)
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
