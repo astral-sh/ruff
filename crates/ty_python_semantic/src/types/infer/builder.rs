@@ -72,11 +72,11 @@ use crate::types::constraints::{CandidateSolutions, ConstraintSetBuilder, Soluti
 use crate::types::context::{InferContext, InferContextResult};
 use crate::types::dedicated::pydantic;
 use crate::types::diagnostic::{
-    self, ABSTRACT_CLASS_INSTANTIATION, AssignmentDeclaration, CONFLICTING_DECLARATIONS,
-    CYCLIC_TYPE_ALIAS_DEFINITION, DYNAMIC_FUNCTION_DECORATOR_RETURN, GeneratorMismatchKind,
-    INEFFECTIVE_FINAL, INVALID_ARGUMENT_TYPE, INVALID_ASSIGNMENT, INVALID_ATTRIBUTE_ACCESS,
-    INVALID_DECLARATION, INVALID_ENUM_MEMBER_ANNOTATION, INVALID_NEWTYPE, INVALID_PARAMSPEC,
-    INVALID_TYPE_ALIAS_TYPE, INVALID_TYPE_FORM, INVALID_TYPE_VARIABLE_DEFAULT,
+    self, ABSTRACT_CLASS_INSTANTIATION, ABSTRACT_METHOD_CALL, AssignmentDeclaration,
+    CONFLICTING_DECLARATIONS, CYCLIC_TYPE_ALIAS_DEFINITION, DYNAMIC_FUNCTION_DECORATOR_RETURN,
+    GeneratorMismatchKind, INEFFECTIVE_FINAL, INVALID_ARGUMENT_TYPE, INVALID_ASSIGNMENT,
+    INVALID_ATTRIBUTE_ACCESS, INVALID_DECLARATION, INVALID_ENUM_MEMBER_ANNOTATION, INVALID_NEWTYPE,
+    INVALID_PARAMSPEC, INVALID_TYPE_ALIAS_TYPE, INVALID_TYPE_FORM, INVALID_TYPE_VARIABLE_DEFAULT,
     MISMATCHED_NEWTYPE_NAME, MISMATCHED_SENTINEL_NAME, MISMATCHED_TYPE_ALIAS_NAME,
     MISSING_ATTRIBUTE, MISSING_UNION_ATTRIBUTE, NOT_CALLABLE, POSSIBLY_MISSING_IMPLICIT_CALL,
     POSSIBLY_MISSING_SUBMODULE, UNRESOLVED_GLOBAL, UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT,
@@ -10562,6 +10562,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 if let Some(function) = bound_method.function(self.db())
                     && let Some(class) = bound_method.self_instance(self.db()).to_class_type(db)
                     && bound_method.class_method(self.db())
+                    && self.context.is_lint_enabled(&ABSTRACT_METHOD_CALL)
                     && function.as_abstract_method(self.db(), class).is_some()
                     && function.has_trivial_body(self.db())
                 {
@@ -10574,20 +10575,18 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 }
             }
             Type::FunctionLiteral(function) if function.has_staticmethod_declaration(self.db()) => {
-                if let ast::Expr::Attribute(ast::ExprAttribute { value, .. }) = func.as_ref() {
-                    let value_type = self.expression_type(value);
-                    if let Some(class) = value_type.to_class_type(db) {
-                        if function.as_abstract_method(self.db(), class).is_some()
-                            && function.has_trivial_body(self.db())
-                        {
-                            report_call_to_abstract_method(
-                                &self.context,
-                                call_expression,
-                                function,
-                                "staticmethod",
-                            );
-                        }
-                    }
+                if let ast::Expr::Attribute(ast::ExprAttribute { value, .. }) = func.as_ref()
+                    && let Some(class) = self.expression_type(value).to_class_type(db)
+                    && self.context.is_lint_enabled(&ABSTRACT_METHOD_CALL)
+                    && function.as_abstract_method(self.db(), class).is_some()
+                    && function.has_trivial_body(self.db())
+                {
+                    report_call_to_abstract_method(
+                        &self.context,
+                        call_expression,
+                        function,
+                        "staticmethod",
+                    );
                 }
             }
             _ => {}
