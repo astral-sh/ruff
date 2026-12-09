@@ -72,7 +72,6 @@ use ty_python_core::{
 pub struct StaticClassHeader<'db> {
     pub(crate) known: Option<KnownClass>,
     pub(crate) dataclass_params: Option<DataclassParams<'db>>,
-    /// Syntactic keyword information, only used once we know this class is a `TypedDict`.
     pub(crate) typed_dict_params: TypedDictParams,
     pub(crate) has_explicit_bases: bool,
     pub(crate) has_explicit_metaclass: bool,
