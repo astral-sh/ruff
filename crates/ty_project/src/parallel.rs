@@ -1,5 +1,6 @@
 //! Helpers for parallel operations that need an independent Salsa database on each Rayon job.
 
+use std::panic::AssertUnwindSafe;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
 use rayon::iter::{IntoParallelIterator, ParallelIterator};
@@ -63,6 +64,9 @@ pub trait ParallelIteratorExt: ParallelIterator + Sized {
     /// indexed iterator can use [`rayon::iter::IndexedParallelIterator::with_min_len`] to reduce
     /// task and database-cloning overhead.
     ///
+    /// If `op` unwinds with a Salsa cancellation, the remaining items are skipped and the
+    /// cancellation resumes on the calling thread once the items already running have finished.
+    ///
     /// # Warning
     ///
     /// This method uses [`salsa::attach_allow_change`] and must never be called from within a Salsa
@@ -73,9 +77,18 @@ pub trait ParallelIteratorExt: ParallelIterator + Sized {
         db: &ProjectDatabase,
         op: impl Fn(&ProjectDatabase, Self::Item) + Send + Sync,
     ) {
-        self.for_each_with(db.clone(), move |db, item| {
-            salsa::attach_allow_change(db, || op(db, item));
+        // Stop scheduling items after a cancellation instead of letting every remaining item
+        // unwind. Idle workers otherwise keep stealing and splitting the unchecked items into
+        // single-item jobs, and unwinding each of them can delay a pending write for seconds.
+        let result = self.try_for_each_with(db.clone(), move |db, item| {
+            salsa::Cancelled::catch(AssertUnwindSafe(|| {
+                salsa::attach_allow_change(db, || op(db, item));
+            }))
         });
+
+        if let Err(cancelled) = result {
+            std::panic::resume_unwind(Box::new(cancelled));
+        }
     }
 }
 
@@ -87,5 +100,71 @@ struct ParallelDb(Box<dyn Db>);
 impl Clone for ParallelDb {
     fn clone(&self) -> Self {
         Self(Db::dyn_clone(&*self.0))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::panic::AssertUnwindSafe;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::mpsc;
+    use std::thread;
+
+    use rayon::iter::IntoParallelIterator;
+    use ruff_db::system::{SystemPathBuf, TestSystem};
+    use salsa::Database as _;
+
+    use super::ParallelIteratorExt;
+    use crate::{ProjectDatabase, ProjectMetadata};
+
+    /// A cancellation skips the items that haven't started. Unwinding each of them separately
+    /// can delay the pending write for seconds when checking a large project.
+    #[test]
+    fn for_each_with_project_db_skips_remaining_items_after_cancellation() -> anyhow::Result<()> {
+        const ITEMS: usize = 10_000;
+
+        let system = TestSystem::default();
+        system
+            .memory_file_system()
+            .create_directory_all("/project")?;
+        let metadata = ProjectMetadata::new("test", SystemPathBuf::from("/project"));
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        let snapshot = db.clone();
+        let (started_sender, started) = mpsc::channel();
+        let worker = thread::spawn(move || {
+            let visited = AtomicUsize::new(0);
+            let result = salsa::Cancelled::catch(AssertUnwindSafe(|| {
+                (0..ITEMS)
+                    .into_par_iter()
+                    .for_each_with_project_db(&snapshot, |db, _| {
+                        if visited.fetch_add(1, Ordering::Relaxed) == 0 {
+                            let _ = started_sender.send(());
+                        }
+                        // Run like a long query until the pending write cancels it.
+                        loop {
+                            db.unwind_if_revision_cancelled();
+                            thread::yield_now();
+                        }
+                    });
+            }));
+            (result.is_err(), visited.into_inner())
+        });
+        started.recv()?;
+
+        db.trigger_cancellation();
+
+        let (cancelled, visited) = worker
+            .join()
+            .map_err(|_| anyhow::anyhow!("the parallel loop panicked"))?;
+        assert!(
+            cancelled,
+            "the cancellation didn't resume on the calling thread"
+        );
+        assert!(
+            visited < ITEMS / 2,
+            "visited {visited} of {ITEMS} items despite the cancellation"
+        );
+
+        Ok(())
     }
 }
