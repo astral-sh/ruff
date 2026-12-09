@@ -334,9 +334,11 @@ impl FileWatcherUpdate {
                     completion.apply(session, client);
                     // Refreshing a newly covered `site-packages` can reveal an edited
                     // `.pth` file with another search path that needs a watch.
-                    if let Some(update) = session.file_watcher.as_mut().and_then(|watcher| {
-                        watcher.reconcile(session.projects.values().map(|state| &state.db))
-                    }) {
+                    if let Some(update) = session
+                        .file_watcher
+                        .as_mut()
+                        .and_then(|watcher| watcher.reconcile(session.projects.values()))
+                    {
                         update.apply(session, client);
                     }
                 }),
@@ -362,8 +364,8 @@ impl FileWatcherCompletion {
         // A client could respond before its watches are active, leaving a small
         // gap that the protocol does not let us close completely.
         if !self.newly_covered_paths.is_empty() {
-            for state in session.projects.values_mut() {
-                Files::sync_all_recursive(&mut state.db, &self.newly_covered_paths);
+            for db in session.projects_mut() {
+                Files::sync_all_recursive(db, &self.newly_covered_paths);
             }
 
             // A previous refresh may have run before these unwatched paths were scanned.

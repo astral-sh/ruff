@@ -87,7 +87,7 @@ pub(crate) struct Session {
     /// root of the associated project (because the project root is determined
     /// by a configuration discovery process that might settle on an ancestor
     /// of the workspace).
-    projects: BTreeMap<SystemPathBuf, ProjectState>,
+    projects: BTreeMap<SystemPathBuf, ProjectDatabase>,
 
     /// The last settings diagnostics pushed for each file, including closed files.
     pub(crate) pushed_settings_diagnostics:
@@ -138,11 +138,6 @@ pub(crate) struct Session {
 
     /// The name of the client (editor) that connected to this server.
     client_name: ClientName,
-}
-
-/// LSP State for a Project
-pub(crate) struct ProjectState {
-    pub(crate) db: ProjectDatabase,
 }
 
 impl Session {
@@ -259,19 +254,18 @@ impl Session {
     pub(crate) fn uv_sync_wakeups(&self) -> Vec<(SystemPathBuf, crossbeam::channel::Receiver<()>)> {
         self.projects
             .iter()
-            .map(|(root, state)| (root.clone(), state.db.uv_environments().sync_wakeups()))
+            .map(|(root, db)| (root.clone(), db.uv_environments().sync_wakeups()))
             .collect()
     }
 
     /// Gives one project's uv environments an opportunity to make progress.
     pub(crate) fn poll_uv_sync(&mut self, client: &Client, project_root: &SystemPath) {
-        let Some(project) = self.projects.get_mut(project_root) else {
+        let Some(db) = self.projects.get_mut(project_root) else {
             tracing::debug!(
                 "Ignored uv synchronization wakeup for removed project `{project_root}`"
             );
             return;
         };
-        let db = &mut project.db;
         let environments = db.uv_environments().clone();
         let changes = environments.poll_sync(db);
         if self.global_settings.diagnostic_mode().is_workspace()
@@ -312,9 +306,9 @@ impl Session {
             client.send_request::<lsp_types::DiagnosticRefreshRequest>(self, (), |_, ()| {});
         } else if changes.project.is_some() {
             publish_all_document_diagnostics(self, client);
-        } else if let Some(project) = self.projects.get(project_root) {
+        } else if let Some(db) = self.projects.get(project_root) {
             for file in changes.scripts {
-                if let Some(document) = project.db.document(file) {
+                if let Some(document) = db.document(file) {
                     let document = OpenDocumentHandle::from_document(document);
                     publish_diagnostics_if_needed(&document, self, client);
                 }
@@ -454,7 +448,9 @@ impl Session {
     ///
     /// If the path is a virtual path, it will return the first project database in the session.
     pub(crate) fn project_db(&self, path: &AnySystemPath) -> &ProjectDatabase {
-        &self.project_state(path).db
+        self.project_for_document(path)
+            .map(|(_, db)| db)
+            .expect("To always have at least one project")
     }
 
     /// Returns a mutable reference to the project's [`ProjectDatabase`] in which the given `path`
@@ -464,30 +460,7 @@ impl Session {
     ///
     /// [`project_db`]: Session::project_db
     fn project_db_mut(&mut self, path: &AnySystemPath) -> &mut ProjectDatabase {
-        &mut self.project_state_mut(path).db
-    }
-
-    /// Returns a reference to the project's [`ProjectState`] in which the given `path` belongs.
-    ///
-    /// If the path is a system path, it will return the project database that is closest to the
-    /// given path, then one whose search paths contain it, then the first project when sorted by
-    /// workspace folder path.
-    ///
-    /// If the path is a virtual path, it will return the first project database in the session.
-    fn project_state(&self, path: &AnySystemPath) -> &ProjectState {
-        self.project_state_for_document(path)
-            .map(|(_, project)| project)
-            .expect("To always have at least one project")
-    }
-
-    /// Returns a mutable reference to the project's [`ProjectState`] in which the given `path`
-    /// belongs.
-    ///
-    /// Refer to [`project_db`] for more details on how the project is selected.
-    ///
-    /// [`project_db`]: Session::project_db
-    pub(crate) fn project_state_mut(&mut self, path: &AnySystemPath) -> &mut ProjectState {
-        self.project_state_for_document(path)
+        self.project_for_document(path)
             .map(|(root, _)| root.to_path_buf())
             .and_then(|root| self.projects.get_mut(&root))
             .expect("To always have at least one project")
@@ -502,13 +475,13 @@ impl Session {
     /// we select the project associated with the workspace root path that sorts first lexicographically.
     ///
     /// Returns a tuple where the first element is the workspace root of the
-    /// selected project and the second element is the state object for the selected project.
+    /// selected project and the second element is its database.
     ///
     /// Returns None when no projects exist.
-    fn project_state_for_document(
+    fn project_for_document(
         &self,
         path: &AnySystemPath,
-    ) -> Option<(&SystemPath, &ProjectState)> {
+    ) -> Option<(&SystemPath, &ProjectDatabase)> {
         path.as_system()
             .and_then(|path| {
                 self.projects
@@ -517,7 +490,7 @@ impl Session {
                     .or_else(|| {
                         self.projects
                             .iter()
-                            .find(|(_, project)| project.db.program_for_dependency(path).is_some())
+                            .find(|(_, db)| db.program_for_dependency(path).is_some())
                     })
             })
             .or_else(|| self.projects.first_key_value())
@@ -562,16 +535,10 @@ impl Session {
     }
 
     pub(crate) fn projects(&self) -> impl Iterator<Item = &ProjectDatabase> {
-        self.projects.values().map(|project| &project.db)
+        self.projects.values()
     }
 
-    /// Returns a mutable iterator over all project databases.
-    pub(crate) fn projects_mut(&mut self) -> impl Iterator<Item = &'_ mut ProjectDatabase> + '_ {
-        self.project_states_mut().map(|project| &mut project.db)
-    }
-
-    /// Returns a mutable iterator over all projects.
-    fn project_states_mut(&mut self) -> impl Iterator<Item = &'_ mut ProjectState> + '_ {
+    pub(crate) fn projects_mut(&mut self) -> impl Iterator<Item = &mut ProjectDatabase> {
         self.projects.values_mut()
     }
 
@@ -660,8 +627,7 @@ impl Session {
 
         let diagnostic_mode = self.global_settings.diagnostic_mode();
         if let Some(check_mode) = diagnostic_mode.to_check_mode() {
-            for project in self.projects.values_mut() {
-                let db = &mut project.db;
+            for db in self.projects.values_mut() {
                 db.set_check_mode(check_mode);
                 // A new folder's settings can enable workspace diagnostics for existing projects.
                 if diagnostic_mode.is_workspace() {
@@ -842,7 +808,7 @@ impl Session {
             ProjectDatabase::use_defaults(metadata, system)
         });
 
-        self.projects.insert(root, ProjectState { db });
+        self.projects.insert(root, db);
     }
 
     /// Adds an uninitialized workspace to this session.
@@ -1147,7 +1113,7 @@ impl Session {
         let Some(file_watcher) = &mut self.file_watcher else {
             return;
         };
-        if let Some(update) = file_watcher.update(self.projects.values().map(|state| &state.db)) {
+        if let Some(update) = file_watcher.update(self.projects.values()) {
             update.apply(self, client);
         }
     }
@@ -1209,7 +1175,7 @@ impl Session {
             resolved_client_capabilities: self.resolved_client_capabilities,
             global_settings: self.global_settings.clone(),
             workspace_settings: self
-                .project_state_for_document(document.notebook_or_file_path())
+                .project_for_document(document.notebook_or_file_path())
                 .and_then(|(workspace_root, _)| self.workspaces.settings_for_path(workspace_root))
                 .unwrap_or_else(|| Arc::new(WorkspaceSettings::default())),
             position_encoding: self.position_encoding,
@@ -1263,12 +1229,7 @@ impl Session {
     /// Creates a snapshot of the current state of the [`Session`].
     pub(crate) fn snapshot_session(&self) -> SessionSnapshot {
         SessionSnapshot {
-            projects: self
-                .projects
-                .values()
-                .map(|project| &project.db)
-                .cloned()
-                .collect(),
+            projects: self.projects.values().cloned().collect(),
             index: self.index.clone().unwrap(),
             global_settings: self.global_settings.clone(),
             position_encoding: self.position_encoding,
