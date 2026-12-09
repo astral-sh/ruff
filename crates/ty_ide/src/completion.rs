@@ -7979,6 +7979,38 @@ func("<CURSOR>")
     }
 
     #[test]
+    fn string_literal_completions_follow_earlier_overload_arguments() {
+        for (call, expected) in [
+            (r#"func(0, "<CURSOR>")"#, "read"),
+            (r#"func(1, "<CURSOR>")"#, "write"),
+            (r#"func(1, "<CURSOR>"#, "write"),
+            (r#"func(1, "<CURSOR>read")"#, "write"),
+            (r#"func(2, "<CURSOR>")"#, "<No completions found>"),
+            (r#"func(3, "<CURSOR>")"#, "read\nwrite"),
+            (r#"func(key, "<CURSOR>")"#, "read\nwrite"),
+        ] {
+            let source = format!(
+                r#"
+from typing import Literal, overload
+
+@overload
+def func(key: Literal[0], mode: Literal["read"]) -> int: ...
+@overload
+def func(key: Literal[1], mode: Literal["write"]) -> str: ...
+@overload
+def func(key: Literal[2], mode: str) -> str: ...
+def func(key: int, mode: str) -> int | str: ...
+
+def example(key: Literal[0, 1]):
+    {call}
+"#
+            );
+            let builder = completion_test_builder(&source);
+            assert_eq!(builder.build().snapshot(), expected, "{call}");
+        }
+    }
+
+    #[test]
     fn string_literal_completions_overloaded_generic_function_argument() {
         let builder = completion_test_builder(
             r#"
