@@ -4442,7 +4442,7 @@ fn script_with_tool_ruff_uses_inline_rules() -> Result<()> {
             r"
                 # /// script
                 # [tool.ruff.lint]
-                # ignore = ['F821']
+                # ignore = ['undefined-name']
                 # ///
                 print(missing)
             ",

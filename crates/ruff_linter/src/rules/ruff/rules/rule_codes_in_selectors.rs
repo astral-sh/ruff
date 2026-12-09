@@ -30,7 +30,7 @@ use crate::codes::Category;
 /// select = ["unused-import"]
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "0.15.22", category = Category::Pedantic)]
+#[violation_metadata(preview_since = "0.15.22", category = Category::Style)]
 pub(crate) struct RuleCodesInSelectors {
     selector: &'static str,
     name: &'static str,
