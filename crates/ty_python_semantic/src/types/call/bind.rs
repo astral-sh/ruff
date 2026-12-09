@@ -9830,6 +9830,10 @@ impl<'db> Binding<'db> {
     /// Request the shared argument specialization only when this parameter needs it. Unmatched
     /// arguments and parameters that use their type variable's upper bound do not need one.
     ///
+    /// `needs_context` may reject an ordinary parameter type if no specialization of
+    /// that type can affect inference of the argument. Keep the original annotation as
+    /// the lookup key even when the argument needs no expected type.
+    ///
     /// This method also handles `ParamSpec` forwarding, where a wrapper argument receives context
     /// from the wrapped callable's parameter.
     ///
@@ -9849,6 +9853,7 @@ impl<'db> Binding<'db> {
         argument_index: usize,
         call_expression_tcx: TypeContext<'db>,
         cache: &ArgumentContextCache<'db>,
+        needs_context: impl FnOnce(Type<'db>) -> bool,
     ) -> Option<ArgumentTypeContext<'db>> {
         let argument_matches = self.matched_argument_for_call_argument(binding, argument_index)?;
         let [matched_parameter] = argument_matches.parameters.as_slice() else {
@@ -9891,6 +9896,13 @@ impl<'db> Binding<'db> {
             return Some(ArgumentTypeContext::standard(
                 original_parameter_type,
                 TypeContext::new(Some(bound), TypeContextKind::Validity),
+            ));
+        }
+
+        if !needs_context(parameter_type) {
+            return Some(ArgumentTypeContext::standard(
+                original_parameter_type,
+                TypeContext::default(),
             ));
         }
 
