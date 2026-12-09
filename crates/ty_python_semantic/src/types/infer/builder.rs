@@ -7029,7 +7029,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     // as inner expressions are repeatedly inferred with the same type context.
                     let teardown_expression_cache = self.setup_expression_cache();
 
-                    let (deferred, inference_only) = direct
+                    let deferred = direct
                         .as_ref()
                         .map(|direct| direct.defer_contexts(argument_index, argument_tcx))
                         .unwrap_or_default();
@@ -7069,16 +7069,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         );
 
                         inferred_by_cache_key.insert(inference_cache_key, inferred_ty);
-                        if !matches!(argument_tcx,
-                            Some(ArgumentTypeContext::Standard { raw_parameter_type, .. })
-                                if Some(*raw_parameter_type) == inference_only)
-                        {
+                        if deferred.allows_completions(argument_tcx.as_ref()) {
                             self.union_expected_types(&speculative_builder.expected_types);
                         }
                     }
 
                     if let Some(direct) = &mut direct {
-                        *argument_tcx = deferred;
+                        *argument_tcx = deferred.contexts;
                         let arg = argument_types.get(argument_index).unwrap();
                         direct.observe_argument(self.db(), argument_index, arg);
                     }
