@@ -35,7 +35,7 @@ use crate::{AlwaysFixableViolation, Edit, Fix};
 /// y = (d and e) or f
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "0.8.0", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "0.8.0", category = Category::Style)]
 pub(crate) struct UnclearBooleanPrecedence;
 
 impl AlwaysFixableViolation for UnclearBooleanPrecedence {
