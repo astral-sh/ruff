@@ -215,9 +215,10 @@ impl ProjectFilesWalker {
                                 GlobFilterCheckMode::TopDown
                             };
 
-                            // Skip excluded directories, including explicitly passed ones with `--force-exclude`.
+                            // Paths passed on the command line bypass the filters unless `--force-exclude` is set.
+                            let apply_filters = entry.depth() > 0 || force_exclude;
                             if entry.file_type().is_directory() {
-                                if entry.depth() > 0 || force_exclude {
+                                if apply_filters {
                                     let directory_included =
                                         filter.is_directory_included(entry.path(), match_mode);
                                     return match directory_included {
@@ -241,9 +242,7 @@ impl ProjectFilesWalker {
                                     };
                                 }
                             } else {
-                                // For all files, except the ones that were explicitly passed to the walker (CLI),
-                                // check if they're included in the project.
-                                if entry.depth() > 0 || force_exclude {
+                                if apply_filters {
                                     match filter.is_file_included(entry.path(), match_mode) {
                                         include_result @ IncludeResult::Included { .. } => {
                                             // Ignore any non python files to avoid creating too many entries in `Files`.
@@ -278,9 +277,9 @@ impl ProjectFilesWalker {
                                 // We can ignore this.
                                 if let Ok(file) = system_path_to_file(&*db, entry.path()) {
                                     let is_script = script_tag(&*db, file).is_some();
-                                    if entry.depth() > 0 && exclude_scripts && is_script {
+                                    if apply_filters && exclude_scripts && is_script {
                                         tracing::debug!(
-                                            "Ignoring implicitly discovered PEP 723 script `{path}` \
+                                            "Ignoring PEP 723 script `{path}` \
                                             because `exclude-scripts` is enabled.",
                                             path = entry.path()
                                         );

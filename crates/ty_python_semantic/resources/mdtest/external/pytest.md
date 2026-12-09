@@ -25,3 +25,36 @@ def test_something():
 
         no_error_here_this_is_unreachable
 ```
+
+## `pytest.importorskip`
+
+`pytest.importorskip` either returns the requested module or skips the test. When ty can resolve the
+module name, it checks attribute access just as it would for a regular import.
+
+```py
+import pytest
+
+def test_factorial():
+    math = pytest.importorskip("math")
+    reveal_type(math)  # revealed: <module 'math'>
+    assert math.factorial(5) == 120  # ok
+    assert math.factoral(5) == 120  # error: [missing-attribute]
+```
+
+A dotted name selects the submodule. Optional arguments don't change which module pytest returns.
+
+```py
+def test_collections_abc():
+    abc = pytest.importorskip(modname="collections.abc", reason="Requires collections.abc")
+    reveal_type(abc)  # revealed: <module 'collections.abc'>
+```
+
+If the module cannot be resolved, we fall back to `Any`:
+
+```py
+def test_missing_dependency():
+    reveal_type(pytest.importorskip("missing_dependency"))  # revealed: Any
+
+def load(name: str):
+    reveal_type(pytest.importorskip(name))  # revealed: Any
+```

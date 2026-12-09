@@ -989,7 +989,7 @@ mod tests {
     use ty_python_semantic::Db as _;
 
     use crate::db::testing::TestDb;
-    use crate::watch::ChangeEvent;
+    use crate::watch::{ChangeEvent, CreatedKind};
     use crate::{Db, ProjectDatabase, ProjectMetadata};
 
     #[test]
@@ -1047,6 +1047,59 @@ mod tests {
         ))]);
 
         assert_eq!(current_revision(&db), revision);
+
+        Ok(())
+    }
+
+    #[test]
+    fn force_exclude_respects_globs_for_recreated_files() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let fs = system.memory_file_system().clone();
+        let root = SystemPathBuf::from("/project");
+        let path = root.join("tool");
+        fs.write_file_all(root.join("ty.toml"), "[src]\nexclude = ['tool*']\n")?;
+        fs.write_file_all(&path, "")?;
+        let metadata = ProjectMetadata::discover(&root, &system)?;
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        let project = db.project();
+        project.set_included_paths(&mut db, vec![path.clone()]);
+        project.set_force_exclude(&mut db, true);
+        assert!(project.files(&db).is_empty());
+
+        fs.remove_file(&path)?;
+        fs.write_file_all(&path, "")?;
+        db.apply_changes(&[ChangeEvent::Created {
+            path,
+            kind: CreatedKind::File,
+        }]);
+        assert!(project.files(&db).is_empty());
+
+        Ok(())
+    }
+
+    #[test]
+    fn force_exclude_tracks_edits_to_explicit_extensionless_scripts() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let fs = system.memory_file_system().clone();
+        let root = SystemPathBuf::from("/project");
+        let path = root.join("script");
+        fs.write_file_all(root.join("ty.toml"), "[src]\nexclude-scripts = true\n")?;
+        fs.write_file_all(&path, "")?;
+        let metadata = ProjectMetadata::discover(&root, &system)?;
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        let project = db.project();
+        project.set_included_paths(&mut db, vec![path.clone()]);
+        project.set_force_exclude(&mut db, true);
+        let file = system_path_to_file(&db, &path)?;
+        assert!(project.files(&db).contains(file));
+
+        fs.write_file_all(&path, "# /// script\n# dependencies = []\n# ///\n")?;
+        db.apply_changes(&[ChangeEvent::file_content_changed(path.clone())]);
+        assert!(!project.files(&db).contains(file));
+
+        fs.write_file_all(&path, "")?;
+        db.apply_changes(&[ChangeEvent::file_content_changed(path)]);
+        assert!(project.files(&db).contains(file));
 
         Ok(())
     }

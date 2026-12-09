@@ -267,9 +267,16 @@ impl ProjectDatabase {
                         };
 
                         if is_file {
-                            if !project
-                                .is_file_included(self, path)
-                                .should_index_file(self.system(), path)
+                            let inclusion = project.is_file_included(self, path);
+                            if !inclusion.is_included() {
+                                continue;
+                            }
+
+                            // `should_index_file` also checks the file type. Files named on the command
+                            // line can be extensionless, but must still pass the path filters when
+                            // `--force-exclude` is set.
+                            if !inclusion.should_index_file(self.system(), path)
+                                && !project.is_file_explicitly_included(self, path)
                             {
                                 continue;
                             }
@@ -280,10 +287,10 @@ impl ProjectDatabase {
                                 && let Ok(file) = system_path_to_file(self, path)
                             {
                                 let is_script = script_tag(self, file).is_some();
-                                // Explicitly included files are checked even when scripts are otherwise excluded.
                                 let exclude_script = is_script
                                     && project.settings(self).src().exclude_scripts
-                                    && !project.is_file_explicitly_included(self, file);
+                                    && (project.force_exclude(self)
+                                        || !project.is_file_explicitly_included(self, path));
 
                                 if exclude_script {
                                     project.remove_file(self, file);

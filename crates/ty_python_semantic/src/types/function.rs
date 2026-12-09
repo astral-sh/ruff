@@ -2425,6 +2425,9 @@ pub enum KnownFunction {
     /// `_pytest.fixtures.fixture` and `pytest_asyncio.plugin.fixture`
     #[strum(serialize = "fixture")]
     PytestFixture,
+    /// `_pytest.outcomes.importorskip`, re-exported as `pytest.importorskip`.
+    #[strum(serialize = "importorskip")]
+    PytestImportOrSkip,
     /// `_pytest.fixtures.yield_fixture`
     #[strum(serialize = "yield_fixture")]
     PytestYieldFixture,
@@ -2558,6 +2561,7 @@ impl KnownFunction {
                     KnownModule::PytestFixtures | KnownModule::PytestAsyncioPlugin
                 )
             }
+            Self::PytestImportOrSkip => matches!(module, KnownModule::PytestOutcomes),
             Self::PytestYieldFixture => matches!(module, KnownModule::PytestFixtures),
             Self::TotalOrdering => module.is_functools(),
             Self::GetattrStatic => module.is_inspect(),
@@ -2654,6 +2658,7 @@ pub(crate) mod tests {
                 KnownFunction::PytestFixture | KnownFunction::PytestYieldFixture => {
                     KnownModule::PytestFixtures
                 }
+                KnownFunction::PytestImportOrSkip => KnownModule::PytestOutcomes,
 
                 KnownFunction::GetattrStatic => KnownModule::Inspect,
 

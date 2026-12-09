@@ -2768,7 +2768,8 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         source: &[Signature<'db>],
         target: &[Signature<'db>],
     ) -> ConstraintSet<'db, 'c> {
-        let Ok(result) = self.query_callable_signatures(db, source, target, CollectConstraints);
+        let Ok(result) =
+            self.query_callable_signatures(db, source, target, None, CollectConstraints);
         result
     }
 
@@ -2777,6 +2778,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         db: &'db dyn Db,
         source_overloads: &[Signature<'db>],
         target_overloads: &[Signature<'db>],
+        source_hint: Option<usize>,
         goal: G,
     ) -> Result<ConstraintSet<'db, 'c>, G::Break> {
         let has_bare_paramspec = || {
@@ -2819,6 +2821,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     db,
                     source.as_deref().unwrap_or(source_overloads),
                     target.as_deref().unwrap_or(target_overloads),
+                    None,
                     match_paramspecs,
                     CollectConstraints,
                 );
@@ -2844,6 +2847,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             db,
             source_overloads,
             target_overloads,
+            source_hint,
             match_paramspecs,
             goal,
         )
@@ -2854,6 +2858,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         db: &'db dyn Db,
         source_overloads: &[Signature<'db>],
         target_overloads: &[Signature<'db>],
+        source_hint: Option<usize>,
         match_paramspecs: bool,
         goal: G,
     ) -> Result<ConstraintSet<'db, 'c>, G::Break> {
@@ -2963,46 +2968,84 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 self.check_signature_pair(db, source_signature, target_signature)
             }
 
-            // source is possibly overloaded while target is definitely not overloaded.
             (_, [target_signature]) => {
-                if let Some(aggregate_relation) = self.try_unary_overload_aggregate_relation(
-                    db,
-                    source_overloads,
-                    target_signature,
-                ) {
-                    return Ok(aggregate_relation);
-                }
-
-                // TODO: Similar to how we do this for unions, we should collect error
-                // context for all elements and report it if *all* checks fail.
-                self.without_context_collection(|| {
-                    source_overloads
-                        .iter()
-                        .when_any(db, self.constraints, |self_signature| {
-                            self.check_callable_signature_pair_inner(
-                                db,
-                                std::slice::from_ref(self_signature),
-                                target_overloads,
-                            )
-                        })
-                })
+                self.check_overloaded_source(db, source_overloads, target_signature, source_hint)
             }
 
             // Each target overload must match at least one source signature.
             (_, _) => {
+                let same_length = source_overloads.len() == target_overloads.len();
                 return goal.when_all(
                     db,
                     self.constraints,
-                    target_overloads.iter(),
-                    |target_signature| {
-                        self.check_callable_signature_pair_inner(
+                    target_overloads.iter().enumerate(),
+                    |(index, target_signature)| {
+                        let Ok(when) = self.query_callable_signatures(
                             db,
                             source_overloads,
                             std::slice::from_ref(target_signature),
-                        )
+                            same_length.then_some(index),
+                            CollectConstraints,
+                        );
+                        when
                     },
                 );
             }
+        })
+    }
+
+    fn check_overloaded_source(
+        &self,
+        db: &'db dyn Db,
+        source_overloads: &[Signature<'db>],
+        target_signature: &Signature<'db>,
+        source_hint: Option<usize>,
+    ) -> ConstraintSet<'db, 'c> {
+        let target = std::slice::from_ref(target_signature);
+        // Substituting a type variable in a captured ParamSpec can change just one of its
+        // overloads. For each unchanged signature, try its counterpart first. An unconditional
+        // match satisfies the disjunction on its own.
+        let mut checked = None;
+        if let Some(index) = source_hint
+            && target_signature.is_paramspec_value()
+            && target_signature.parameters().as_paramspec().is_none()
+            && source_overloads[index] == *target_signature
+        {
+            let when = self.without_context_collection(|| {
+                self.check_callable_signature_pair_inner(db, target, target)
+            });
+            if when.is_trivially_always_satisfied() {
+                return when;
+            }
+            // Combine conditional matches in their original source order.
+            checked = Some((index, when));
+        }
+
+        if let Some(aggregate_relation) =
+            self.try_unary_overload_aggregate_relation(db, source_overloads, target_signature)
+        {
+            return aggregate_relation;
+        }
+
+        // TODO: Similar to how we do this for unions, we should collect error
+        // context for all elements and report it if *all* checks fail.
+        self.without_context_collection(|| {
+            source_overloads.iter().enumerate().when_any(
+                db,
+                self.constraints,
+                |(index, source_signature)| {
+                    if let Some((position, when)) = checked
+                        && index == position
+                    {
+                        return when;
+                    }
+                    self.check_callable_signature_pair_inner(
+                        db,
+                        std::slice::from_ref(source_signature),
+                        target,
+                    )
+                },
+            )
         })
     }
 

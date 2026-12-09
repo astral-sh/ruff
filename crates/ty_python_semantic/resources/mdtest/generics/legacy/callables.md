@@ -986,6 +986,104 @@ def _(a: A, b: B) -> None:
     reveal_type(infer_result_with_value(identity, consume, b))  # revealed: B
 ```
 
+## Inferring from a union in a callback's return type
+
+The `callback` parameter takes in a callable that can return a key and a value in either order.
+Because `list` is invariant, the argument provided for `keys` fixes a particular `K` and determines
+which order is possible.
+
+```py
+from typing import Callable, TypeVar
+
+K = TypeVar("K")
+V = TypeVar("V")
+T = TypeVar("T")
+
+def infer(callback: Callable[[tuple[int, str]], tuple[K, V] | tuple[V, K]], keys: list[K]) -> V:
+    raise NotImplementedError
+
+def keep_pair(pair: tuple[int, str]) -> tuple[int, str]:
+    return pair
+
+def check(ints: list[int], strs: list[str], other: list[bytes]):
+    # revealed: str
+    reveal_type(infer(keep_pair, ints))
+    # revealed: int
+    reveal_type(infer(keep_pair, strs))
+    infer(keep_pair, other)  # error: [invalid-argument-type]
+```
+
+The `identity` function returns its argument unchanged. When we use it as a callback for `infer`,
+that allows solutions that satisfy either `int ≤ K ∧ str ≤ V` or `str ≤ K ∧ int ≤ V`. We choose a
+specific solution based on the `keys` argument.
+
+```py
+def identity(value: T) -> T:
+    return value
+
+def check_generic(ints: list[int], strs: list[str], other: list[bytes]):
+    # revealed: str
+    reveal_type(infer(identity, ints))
+    # revealed: int
+    reveal_type(infer(identity, strs))
+    infer(identity, other)  # error: [invalid-argument-type]
+```
+
+The `Letters` type is a union with a large number of elements. The callback that `partition` takes
+has both a union parameter type and a union return type. Passing in `identity` as the callback links
+those two unions, producing a separate `P ≤ R` constraint for each combination of a parameter type
+element `P` and a return type element `R`. For each `P`, we need either `P ≤ K` or `P ≤ V`.
+Enumerating all combinations of those choices can exhaust our inference budget before we can infer
+specializations of `K` and `V` from the `keys` and `values` arguments.
+
+When we eliminate `identity`'s type variable `T`, we don't need to decide yet which of `K` or `V`
+each literal belongs to. We can preserve that choice for each literal independently. Once the other
+arguments fix `K` to `int` and `V` to `str`, the choice is straightforward for every literal.
+
+```py
+from typing import Literal
+
+Letters = Literal["a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m"]
+
+def partition(callback: Callable[[Letters], K | V], keys: list[K], values: list[V]) -> tuple[K, V]:
+    raise NotImplementedError
+
+def check_partition(ints: list[int], strs: list[str]):
+    # revealed: tuple[int, str]
+    reveal_type(partition(identity, ints, strs))
+    wrong: tuple[str, int] = partition(identity, ints, strs)  # error: [invalid-assignment]
+```
+
+## Projecting a callback's local type variable out of a union
+
+Passing `first` as the callback requires that `list[str]` be assignable to `list[A] | list[B]`.
+Because `list` is invariant, this gives us the constraint `A = str ∨ B = str`. The declared upper
+bound of `A` rules out the first alternative, so we should infer `B = str`.
+
+Unfortunately, `A` is local to the callback signature. When we eliminate it, we currently discard
+the entire disjunction, losing the information we need to infer `B`.
+
+```py
+from typing import Protocol, TypeVar
+
+A = TypeVar("A", bound=int)
+B = TypeVar("B")
+T = TypeVar("T")
+
+class Callback(Protocol[B]):
+    def __call__(self, x: list[str], y: A, /) -> list[A] | list[B]: ...
+
+def first(x: T, y: int) -> T:
+    return x
+
+def infer(f: Callback[B]) -> B:
+    raise NotImplementedError
+
+# TODO: revealed: str
+# revealed: Unknown
+reveal_type(infer(first))
+```
+
 ## Return type inference from partially annotated overloads
 
 The catch-all overload returns `object`, which is preserved when inferring a return type from the

@@ -1167,10 +1167,9 @@ pub fn call_signature_details<'db>(
 
         // Run type checking to resolve TypeVar bindings from argument types.
         // For example, calling `dict[str, int].get("a")` resolves the `_KT`
-        // TypeVar to `str`. We ignore errors since we still want signature
-        // details even if the call has type errors.
+        // TypeVar to `str`. Even calls with type errors provide signature details.
         let constraints = ConstraintSetBuilder::new();
-        let _ = bindings.check_types_impl(
+        bindings.check_types_impl(
             db,
             env,
             &constraints,

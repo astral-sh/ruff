@@ -1871,6 +1871,27 @@ def apply[F, R](transform: Callable[[F], F | R], fn: F) -> F | R:
 apply(run, lambda *args, **kwargs: 1)  # ok
 ```
 
+### Result types of captured overloads
+
+Although `log` accepts any `int`, the wrapped one-argument overload preserves the literal type of
+its argument.
+
+```pyi
+from collections.abc import Callable
+from typing import overload
+
+type Flag = bool
+
+def wrap[**P, R](f: Callable[P, R], observe: Callable[[R], object]) -> Callable[P, R]: ...
+@overload
+def echo[V: (int, bool)](value: V, flag: Flag) -> V: ...
+@overload
+def echo[U: int](value: U) -> U: ...
+def log(value: int) -> None: ...
+
+reveal_type(wrap(echo, log)(True))  # revealed: Literal[True]
+```
+
 ### A fixed type variable in the callback's parameter and return types
 
 The callback can return `None`, but it only accepts `T` as an argument. Capturing its parameter list
