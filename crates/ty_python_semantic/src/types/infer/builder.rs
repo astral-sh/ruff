@@ -33,10 +33,10 @@ use super::expected_types::{
 };
 use super::{
     CollectionUseConstraints, DeferredAndUndecorated, DefinitionInference,
-    DefinitionInferenceExtra, DefinitionTypes, ExpressionInference, ExpressionInferenceExtra,
-    FrozenMap, FrozenSet, FrozenValueMap, FunctionDecoratorInference, InferenceRegion,
-    OtherDefinitionInferenceExtra, ScopeInference, ScopeInferenceExtra, infer_deferred_types,
-    infer_definition_types, infer_expression_types, infer_unpack_types,
+    DefinitionInferenceExtra, DefinitionTypes, ExpectedTypeUse, ExpressionInference,
+    ExpressionInferenceExtra, FrozenMap, FrozenSet, FrozenValueMap, FunctionDecoratorInference,
+    InferenceRegion, OtherDefinitionInferenceExtra, ScopeInference, ScopeInferenceExtra,
+    infer_deferred_types, infer_definition_types, infer_expression_types, infer_unpack_types,
 };
 use crate::diagnostic::format_enumeration;
 use crate::place::{
@@ -6935,14 +6935,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     return None;
                 }
 
-                // Names usually get their type from a binding. A use of an empty collection
-                // can also send constraints back to its initializer.
-                let value = argument.value();
-                let from_binding = is_dotted_name(value)
-                    && self
-                        .index
-                        .unannotated_collection_initializer(value)
-                        .is_none();
+                let expected_type_use = self.expected_type_use(argument.value());
 
                 let contexts = overloads_with_binding
                     .iter()
@@ -6954,9 +6947,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             binding,
                             argument_types,
                             argument_index,
+                            expected_type_use,
                             call_expression_tcx,
                             cache,
-                            |ty| !from_binding || can_contextualize_name(db, ty),
                         )
                     });
                 Some(match contexts.exactly_one() {
@@ -7508,6 +7501,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         ty
     }
 
+    fn expected_type_use(&self, expression: &ast::Expr) -> ExpectedTypeUse<'db> {
+        if let Some(definition) = self.index.unannotated_collection_initializer(expression) {
+            ExpectedTypeUse::ConstrainCollection(definition)
+        } else if is_dotted_name(expression) {
+            ExpectedTypeUse::InterpretName
+        } else {
+            ExpectedTypeUse::InferExpression
+        }
+    }
+
     /// Applies the provided type context to an already inferred type.
     fn apply_type_context(
         &mut self,
@@ -7529,7 +7532,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         if let Some(tcx) = tcx.expected_type()
-            && let Some(collection_def) = self.index.unannotated_collection_initializer(expression)
+            && let ExpectedTypeUse::ConstrainCollection(collection_def) =
+                self.expected_type_use(expression)
         {
             self.collection_use_constraints
                 .entry(collection_def)
@@ -13808,29 +13812,6 @@ impl CallArgumentInferenceMode {
 enum MatchingArgumentTypeContext<'db> {
     Unique(Option<ArgumentTypeContext<'db>>),
     Many(Vec<Option<ArgumentTypeContext<'db>>>),
-}
-
-/// Returns whether a parameter type could affect the interpretation of a name.
-///
-/// Specializing `Sequence[T]` only changes its type arguments. A top-level `T`
-/// can become a `TypeForm`, a literal that prevents promotion, or a target
-/// like `type[list[str]]` that specializes a class object.
-fn can_contextualize_name<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
-    #[salsa::tracked(returns(copy), cycle_result = |_, _, _| true, heap_size = ruff_memory_usage::heap_size)]
-    fn union_can_contextualize_name<'db>(db: &'db dyn Db, union: UnionType<'db>) -> bool {
-        union
-            .elements(db)
-            .iter()
-            .any(|&ty| can_contextualize_name(db, ty))
-    }
-
-    match ty.resolve_type_alias(db) {
-        Type::NominalInstance(_) | Type::ProtocolInstance(_) | Type::Dynamic(_) | Type::Never => {
-            false
-        }
-        Type::Union(union) => union_can_contextualize_name(db, union),
-        _ => true,
-    }
 }
 
 fn is_collection_literal(expression: &ast::Expr) -> bool {
