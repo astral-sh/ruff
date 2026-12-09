@@ -9,7 +9,6 @@ use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
 use rustc_hash::FxHashMap;
 
-use crate::FxIndexMap;
 use crate::ProgramEnvironment;
 use crate::subscript::PyIndex;
 use crate::types::tuple::{TupleLength, TupleSpec};
@@ -17,7 +16,8 @@ use crate::types::type_expansion::expand_elements;
 use crate::types::typed_dict::{
     TypedDictOpenness, UnpackedTypedDictKey, extract_unpacked_typed_dict_from_value_type,
 };
-use crate::types::{Parameters, Type, TypeContext, UnionType, expand_type};
+use crate::types::{IntersectionType, Parameter, Type, TypeContext, UnionType, expand_type};
+use crate::{FxIndexMap, FxIndexSet};
 
 /// Maximum total number of expanded argument type combinations across all arguments
 /// in [`CallArgumentExpansions::iter`].
@@ -135,19 +135,32 @@ impl<'a, 'db> CallArgument<'a, 'db> {
         declared: impl Into<Option<Type<'db>>>,
         matched: Option<Type<'db>>,
     ) -> Option<Type<'db>> {
-        let declared = declared.into();
-        matched.or_else(|| match self {
-            Self::Synthetic(types) | Self::Positional(types) | Self::Keyword { types, .. } => {
-                declared.map_or_else(
-                    || types.get_default(),
-                    |declared| types.try_get_for_declared_type(declared),
-                )
-            }
-            Self::Variadic(_) | Self::Keywords(_) => None,
+        matched.or_else(|| {
+            self.ordinary_types()?
+                .try_get_for_declared_type(declared.into())
         })
     }
 
-    fn expand(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> ArgumentExpansion<'a, 'db> {
+    /// A splatted argument supplies the type of its matched element. For an ordinary argument,
+    /// if inference with one or more expected types gave the same result each time, use that
+    /// result. Otherwise, use the type inferred without an expected type, if available.
+    pub(super) fn default_matched_type(&self, matched: Option<Type<'db>>) -> Option<Type<'db>> {
+        matched.or_else(|| self.ordinary_types()?.get_default())
+    }
+
+    /// Returns the inferred types of a positional argument, a named keyword argument, or a
+    /// synthetic receiver. Returns `None` for `*args` and `**kwargs` because their stored types
+    /// describe the whole iterable or mapping. Matching supplies the type of each unpacked value.
+    fn ordinary_types(&self) -> Option<&CallArgumentTypes<'db>> {
+        match self {
+            Self::Synthetic(types) | Self::Positional(types) | Self::Keyword { types, .. } => {
+                Some(types)
+            }
+            Self::Variadic(_) | Self::Keywords(_) => None,
+        }
+    }
+
+    fn expand(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Vec<Self>> {
         Some(match self {
             Self::Variadic(argument) => argument
                 .expand(db, env)?
@@ -206,6 +219,43 @@ impl<'db> VariadicArgument<'db> {
             Self::Type(_) => self.source_type()?.iterate(db, env),
             Self::Sequence { sequence, .. } => Cow::Borrowed(sequence),
         })
+    }
+
+    /// Return the suffix of this positional unpack that a wrapper function forwards to its callback.
+    ///
+    /// `consumed` counts the leading elements of this unpack that bind to the wrapper's
+    /// prefix parameters. In `invoke(*(callback, x), y)`, `invoke` takes `callback`
+    /// (`consumed` is 1), leaving `*(x,)` for the forwarded call.
+    ///
+    /// Slice union members independently so overload resolution can distinguish their suffixes.
+    /// Returns `None` if any member has fewer than `consumed` fixed leading elements.
+    pub(super) fn without_prefix(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        consumed: usize,
+    ) -> Option<Self> {
+        let start = i32::try_from(consumed).ok()?;
+        let suffix = |sequence: &TupleSpec<'db>| match sequence.len() {
+            // Slicing into a variable segment can lose the types and positions of trailing elements.
+            TupleLength::Fixed(prefix) | TupleLength::Variable(prefix, _) if consumed <= prefix => {
+                sequence
+                    .py_slice_type(db, env, Some(start), None, None)
+                    .ok()
+            }
+            _ => None,
+        };
+        let ty = match self {
+            Self::Sequence { sequence, .. } => suffix(sequence)?,
+            Self::Type(types) => {
+                let suffix_for_type = |ty: &Type<'db>| suffix(&ty.iterate(db, env));
+                match types.get_default()?.expand_top_level_aliases(db, env) {
+                    Type::Union(union) => union.try_map(db, env, suffix_for_type)?,
+                    ty => suffix_for_type(&ty)?,
+                }
+            }
+        };
+        Some(Self::Type(CallArgumentTypes::new(Some(ty))))
     }
 
     fn is_fixed_sequence(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> bool {
@@ -428,12 +478,11 @@ impl<'db> KeywordArgument<'db> {
                 .find_map(|(key, value)| (Some(key.as_str()) == name).then_some(value.value_ty))
                 .unwrap_or(Type::unknown());
         }
-        self.source_type()
-            .and_then(|ty| {
-                ty.as_paramspec_typevar(db)
-                    .or_else(|| ty.getitem_dunder_call(db, env, name))
-            })
-            .unwrap_or(Type::unknown())
+        let Some(ty) = self.source_type() else {
+            return Type::unknown();
+        };
+        ty.as_paramspec_typevar(db)
+            .unwrap_or_else(|| ty.unpacked_value_type(db, env, name))
     }
 }
 
@@ -444,14 +493,25 @@ impl<'db> KeywordArgument<'db> {
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub(crate) struct CallArgumentTypes<'db> {
     fallback_type: Option<Type<'db>>,
-    types: FxHashMap<Type<'db>, Type<'db>>,
+    types: ContextualTypes<'db>,
+}
+
+/// Maps each declared parameter type to the argument type inferred against it.
+///
+/// Keep the first pair inline. Only a second distinct declared type requires a hash map.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+enum ContextualTypes<'db> {
+    #[default]
+    Empty,
+    One(Type<'db>, Type<'db>),
+    Many(FxHashMap<Type<'db>, Type<'db>>),
 }
 
 impl<'db> CallArgumentTypes<'db> {
     fn new(fallback_ty: Option<Type<'db>>) -> Self {
         Self {
             fallback_type: fallback_ty,
-            types: FxHashMap::default(),
+            types: ContextualTypes::Empty,
         }
     }
 
@@ -459,49 +519,67 @@ impl<'db> CallArgumentTypes<'db> {
     pub(crate) fn get_default(&self) -> Option<Type<'db>> {
         // If this type was inferred against exactly one declared type, or was inferred against
         // multiple, but resulted in a single inferred type, we have an exact type to return.
-        if let Ok(exact_ty) = self
-            .types
-            .values()
-            .exactly_one()
-            .or_else(|_| self.types.values().all_equal_value())
-        {
-            return Some(*exact_ty);
+        match &self.types {
+            ContextualTypes::Empty => self.fallback_type,
+            ContextualTypes::One(_, ty) => Some(*ty),
+            ContextualTypes::Many(types) => types
+                .values()
+                .all_equal_value()
+                .ok()
+                .copied()
+                .or(self.fallback_type),
         }
-
-        self.fallback_type
     }
 
     /// Returns the type of this argument when inferred against the provided declared type.
     ///
-    /// If the type was not inferred against the declared type directly, this method will fall back to
-    /// [`Self::get_default`].
-    fn try_get_for_declared_type(&self, tcx: Type<'db>) -> Option<Type<'db>> {
-        self.types.get(&tcx).copied().or_else(|| self.get_default())
+    /// An unannotated parameter supplies no expected type. Use the result inferred without
+    /// context for that overload, even if another overload provided an expected type.
+    fn try_get_for_declared_type(&self, declared: Option<Type<'db>>) -> Option<Type<'db>> {
+        match declared {
+            Some(ty) => match &self.types {
+                ContextualTypes::Empty => None,
+                ContextualTypes::One(key, value) => (*key == ty).then_some(*value),
+                ContextualTypes::Many(types) => types.get(&ty).copied(),
+            },
+            None => self.fallback_type,
+        }
+        .or_else(|| self.get_default())
     }
 
-    /// Returns the type of this argument when inferred against the provided declared type.
-    ///
-    /// If the type was not inferred against the declared type directly, this method will fall back to
-    /// [`Self::get_default`], or to `Unknown` if no fallback type exists.
-    pub(crate) fn get_for_declared_type(&self, tcx: Type<'db>) -> Type<'db> {
-        self.try_get_for_declared_type(tcx)
+    /// Returns the argument type inferred for this parameter, falling back to
+    /// [`Self::get_default`] or `Unknown` if that inference is unavailable.
+    pub(super) fn get_for_parameter(&self, parameter: &Parameter<'db>) -> Type<'db> {
+        self.try_get_for_declared_type(parameter.argument_context_type())
             .unwrap_or(Type::unknown())
     }
 
     /// Insert the type of this argument when inferred with the provided type context.
     fn insert(&mut self, tcx: impl Into<TypeContext<'db>>, ty: Type<'db>) {
-        match tcx.into().annotation {
+        match tcx.into().expected_type() {
             None => self.fallback_type = Some(ty),
-            Some(tcx) => {
-                self.types.insert(tcx, ty);
-            }
+            Some(tcx) => match &mut self.types {
+                ContextualTypes::Empty => self.types = ContextualTypes::One(tcx, ty),
+                ContextualTypes::One(key, value) if *key == tcx => *value = ty,
+                ContextualTypes::One(key, value) => {
+                    self.types =
+                        ContextualTypes::Many([(*key, *value), (tcx, ty)].into_iter().collect());
+                }
+                ContextualTypes::Many(types) => {
+                    types.insert(tcx, ty);
+                }
+            },
         }
     }
 
     fn iter(&self) -> impl Iterator<Item = (TypeContext<'db>, Type<'db>)> {
-        self.types
-            .iter()
-            .map(|(tcx, ty)| (TypeContext::declared(Some(*tcx)), *ty))
+        let entries = match &self.types {
+            ContextualTypes::Empty => Either::Left(None.into_iter()),
+            ContextualTypes::One(key, value) => Either::Left(Some((key, value)).into_iter()),
+            ContextualTypes::Many(types) => Either::Right(types.iter()),
+        };
+        entries
+            .map(|(tcx, ty)| (TypeContext::preference(Some(*tcx)), *ty))
             .chain(self.fallback_type.map(|ty| (TypeContext::default(), ty)))
     }
 }
@@ -686,8 +764,16 @@ impl<'a, 'db> CallArguments<'a, 'db> {
             .collect()
     }
 
+    pub(super) fn push(&mut self, argument: CallArgument<'a, 'db>) {
+        self.items.push(argument);
+    }
+
     pub(crate) fn len(&self) -> usize {
         self.items.len()
+    }
+
+    pub(super) fn is_empty(&self) -> bool {
+        self.items.is_empty()
     }
 
     pub(crate) fn is_variadic(&self, index: usize) -> bool {
@@ -761,47 +847,6 @@ impl<'a, 'db> CallArguments<'a, 'db> {
         }
     }
 
-    /// Select the arguments forwarded to a `ParamSpec` sub-call.
-    ///
-    /// The resulting argument list preserves the order of `indices`. Unlike [`Self::start_from`],
-    /// this can project a non-contiguous subset of the original call arguments. Known keyword
-    /// arguments retain only keys that were not consumed by the wrapper's prefix:
-    ///
-    /// ```py
-    /// def wrapper[**P, R](func: Callable[P, R], **kwargs: P.kwargs) -> R: ...
-    /// wrapper(TagSet=[...], func=f)  # select `TagSet=[...]`, but not the later `func=f`
-    /// ```
-    pub(crate) fn select_for_paramspec(
-        &self,
-        indices: &[usize],
-        parameters: &Parameters<'db>,
-        prefix_len: usize,
-    ) -> Self {
-        Self {
-            items: indices
-                .iter()
-                .map(|index| {
-                    let mut argument = self.items[*index].clone();
-                    if let CallArgument::Keywords(KeywordArgument::Known { keywords, .. }) =
-                        &mut argument
-                    {
-                        keywords.keys = keywords
-                            .keys
-                            .iter()
-                            .filter(|(name, _)| {
-                                parameters
-                                    .keyword_by_name(name.as_str())
-                                    .is_none_or(|(index, _)| index >= prefix_len)
-                            })
-                            .cloned()
-                            .collect();
-                    }
-                    argument
-                })
-                .collect(),
-        }
-    }
-
     /// Returns the `functools.partial(...)` bound-argument slice and whether it is concrete enough
     /// to synthesize a precise partial signature.
     pub(crate) fn functools_partial_bound_arguments(
@@ -866,7 +911,9 @@ impl<'a, 'db> CallArguments<'a, 'db> {
                 f.debug_map()
                     .entries(self.types.iter().map(|(tcx, ty)| {
                         (
-                            tcx.annotation.as_ref().map(|ty| ty.display(db, self.env)),
+                            tcx.expected_type()
+                                .as_ref()
+                                .map(|ty| ty.display(db, self.env)),
                             ty.display(db, self.env),
                         )
                     }))
@@ -907,7 +954,30 @@ impl<'a, 'db> CallArguments<'a, 'db> {
     }
 }
 
-type ArgumentExpansion<'a, 'db> = Option<Vec<CallArgument<'a, 'db>>>;
+/// Union bounds that can narrow this argument further after ordinary expansion.
+/// A narrowed argument such as `T & ~int` still carries the bound of `T`.
+fn union_bounds<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    ty: Type<'db>,
+) -> impl Iterator<Item = UnionType<'db>> {
+    let positive = match ty.resolve_type_alias(db) {
+        Type::Intersection(intersection) => Either::Left(intersection.iter_positive(db)),
+        ty => Either::Right(std::iter::once(ty)),
+    };
+    positive.filter_map(move |ty| {
+        ty.as_typevar()?
+            .typevar(db)
+            .upper_bound(db, env)?
+            .expand_top_level_aliases(db, env)
+            .as_union()
+    })
+}
+
+struct ArgumentExpansion<'a, 'db> {
+    ordinary: Option<Vec<CallArgument<'a, 'db>>>,
+    has_bounds: bool,
+}
 
 /// Shares each argument's type expansion between overload checks and argument list expansion.
 pub(super) struct CallArgumentExpansions<'s, 'a, 'db> {
@@ -918,8 +988,8 @@ pub(super) struct CallArgumentExpansions<'s, 'a, 'db> {
 }
 
 impl<'a, 'db> CallArgumentExpansions<'_, 'a, 'db> {
-    /// Returns the expanded alternatives of an argument, computing them at most once.
-    pub(super) fn argument_alternatives(&self, index: usize) -> Option<&[CallArgument<'a, 'db>]> {
+    /// Determines how to expand an argument, computing this at most once.
+    fn argument_expansion(&self, index: usize) -> &ArgumentExpansion<'a, 'db> {
         // TODO: For types inferred multiple times with distinct type context, we currently only
         // expand the default inference. Note that direct expansion of a type inferred against a
         // given declared type would not likely be assignable to other declared types without
@@ -927,117 +997,180 @@ impl<'a, 'db> CallArgumentExpansions<'_, 'a, 'db> {
         // argument type against the union a given subset of type contexts before expansion. However,
         // this only shows up in very convoluted instances of generic call inference across multiple
         // overloads, and is unlikely to happen in practice.
-        let argument = self.arguments.get(index)?;
+        let argument = &self.arguments.items[index];
         // Most calls need no expansion; allocate the cache only when a check asks for it.
         let types = self.types.get_or_init(|| {
             std::iter::repeat_with(OnceCell::new)
                 .take(self.arguments.len())
                 .collect()
         });
-        types[index]
-            .get_or_init(|| argument.expand(self.db, self.env))
-            .as_deref()
+        types[index].get_or_init(|| {
+            let ordinary = argument.expand(self.db, self.env);
+            let alternatives = ordinary
+                .as_deref()
+                .unwrap_or_else(|| std::slice::from_ref(argument));
+            let has_bounds = argument.ordinary_types().is_some()
+                && alternatives.iter().any(|alternative| {
+                    alternative
+                        .source_type()
+                        .is_some_and(|ty| union_bounds(self.db, self.env, ty).next().is_some())
+                });
+            ArgumentExpansion {
+                ordinary,
+                has_bounds,
+            }
+        })
+    }
+
+    /// Ordinary alternatives that can be refined further by splitting type variable bounds.
+    fn bound_inputs(&self, index: usize) -> Option<&[CallArgument<'a, 'db>]> {
+        let expansion = self.argument_expansion(index);
+        expansion.has_bounds.then(|| {
+            expansion
+                .ordinary
+                .as_deref()
+                .unwrap_or_else(|| std::slice::from_ref(&self.arguments.items[index]))
+        })
+    }
+
+    /// If each ordinary alternative already fits an overload, try to keep its type variables
+    /// intact. For example, one overload might accept `T` and another might accept `None`.
+    pub(super) fn can_defer_bounds(
+        &self,
+        index: usize,
+        matches: impl Fn(&CallArgument<'a, 'db>) -> bool,
+    ) -> bool {
+        self.bound_inputs(index).is_some_and(|alternatives| {
+            alternatives.len() <= MAX_TOTAL_EXPANSION && alternatives.iter().all(matches)
+        })
+    }
+
+    pub(super) fn is_expandable(&self, index: usize) -> bool {
+        let expansion = self.argument_expansion(index);
+        expansion.ordinary.is_some() || expansion.has_bounds
     }
 
     /// Whether a starred positional argument can expand into alternative types.
     pub(super) fn has_expandable_variadic(&self) -> bool {
         self.arguments.iter().enumerate().any(|(index, argument)| {
-            matches!(argument, CallArgument::Variadic(_))
-                && self.argument_alternatives(index).is_some()
+            matches!(argument, CallArgument::Variadic(_)) && self.is_expandable(index)
         })
     }
 
-    /// Iterates over argument lists with successively more argument types expanded.
-    ///
-    /// See [argument type expansion](https://typing.python.org/en/latest/spec/overload.html#argument-type-expansion).
-    pub(super) fn iter(&self) -> impl Iterator<Item = Expansion<'a, 'db>> + '_ {
-        /// Represents the state of the expansion process.
-        enum State<'a, 'db> {
-            LimitReached(usize),
-            Expanding(ExpandingState<'a, 'db>),
-        }
-
-        /// Represents the expanding state with either the initial types or the expanded types.
-        ///
-        /// This is useful to avoid cloning the initial types vector if none of the types can be
-        /// expanded.
-        enum ExpandingState<'a, 'db> {
-            Initial,
-            Expanded(Vec<CallArguments<'a, 'db>>),
-        }
-
-        impl<'a, 'db> ExpandingState<'a, 'db> {
-            fn len(&self) -> usize {
-                match self {
-                    ExpandingState::Initial => 1,
-                    ExpandingState::Expanded(expanded) => expanded.len(),
-                }
+    /// Refine each ordinary alternative by intersecting it with each possible choice
+    /// of bound members. Check the remaining call budget before building intersections.
+    fn expand_bounds(&self, index: usize, mut limit: usize) -> Option<Vec<CallArgument<'a, 'db>>> {
+        let alternatives = self.bound_inputs(index)?;
+        let mut expanded = Vec::new();
+        for alternative in alternatives {
+            let ty = alternative.source_type()?;
+            let bounds = union_bounds(self.db, self.env, ty)
+                .filter_map(|bound| expand_type(self.db, self.env, Type::Union(bound)))
+                .collect_vec();
+            let count = bounds
+                .iter()
+                .try_fold(1usize, |count, members| count.checked_mul(members.len()))?;
+            limit = limit.checked_sub(count)?;
+            if bounds.is_empty() {
+                expanded.push(alternative.clone());
+                continue;
             }
-
-            fn iter<'s>(
-                &'s self,
-                initial: &'s CallArguments<'a, 'db>,
-            ) -> impl Iterator<Item = &'s CallArguments<'a, 'db>> {
-                match self {
-                    ExpandingState::Initial => Either::Left(std::iter::once(initial)),
-                    ExpandingState::Expanded(expanded) => Either::Right(expanded.iter()),
+            for members in bounds.into_iter().multi_cartesian_product() {
+                let narrowed = IntersectionType::from_elements(
+                    self.db,
+                    self.env,
+                    std::iter::once(ty).chain(members),
+                );
+                if !narrowed.is_never() {
+                    expanded.push(CallArgument::new(alternative.kind(), Some(narrowed)));
                 }
             }
         }
+        Some(expanded)
+    }
 
-        let mut index = 0;
+    /// Try ordinary argument expansion first so a successful match can preserve a type
+    /// variable. On failure, restart with the original arguments. Splitting an early bound
+    /// may resolve the call without splitting a later, unrelated union.
+    pub(super) fn iter<'s>(
+        &'s self,
+        deferred: &'s FxIndexSet<usize>,
+    ) -> impl Iterator<Item = Expansion<'a, 'db>> + 's {
+        let has_bounds =
+            (0..self.arguments.len()).any(|index| self.argument_expansion(index).has_bounds);
+        // Hitting the limit on ordinary expansion still leaves a chance to resolve the
+        // call by splitting an earlier bound. Report the limit if the second pass hits it.
+        self.iter_pass(None)
+            .take_while(move |step| !has_bounds || !matches!(step, Expansion::LimitReached(_)))
+            .chain(
+                has_bounds
+                    .then_some(deferred)
+                    .into_iter()
+                    .flat_map(|deferred| self.iter_pass(Some(deferred))),
+            )
+    }
 
-        std::iter::successors(
-            Some(State::Expanding(ExpandingState::Initial)),
-            move |previous| {
-                let state = match previous {
-                    State::LimitReached(index) => return Some(State::LimitReached(*index)),
-                    State::Expanding(expanding_state) => expanding_state,
+    fn iter_pass<'s>(
+        &'s self,
+        deferred: Option<&'s FxIndexSet<usize>>,
+    ) -> impl Iterator<Item = Expansion<'a, 'db>> + 's {
+        // In the second pass, split bounds in source order unless ordinary expansion
+        // already covers that argument. Among deferred bounds, try bare variables before
+        // refining an ordinary alternative such as the `T` in `T | None` again.
+        let later = deferred
+            .into_iter()
+            .flatten()
+            .copied()
+            .sorted_by_key(|&index| self.argument_expansion(index).ordinary.is_some());
+        let steps = (0..self.arguments.len())
+            .map(move |index| (index, deferred.is_some_and(|later| !later.contains(&index))))
+            .chain(later.map(|index| (index, true)));
+
+        // Keep one set of choices per argument. Refining `T | None` replaces its ordinary
+        // alternatives, so we never multiply the alternatives of the same argument twice.
+        let mut choices: Vec<Cow<'_, [CallArgument<'a, 'db>]>> = self
+            .arguments
+            .iter()
+            .map(|arg| Cow::Borrowed(std::slice::from_ref(arg)))
+            .collect();
+        let mut split_bound = false;
+        steps.filter_map(move |(index, try_bounds)| {
+            let expansion = self.argument_expansion(index);
+            let split = try_bounds && expansion.has_bounds;
+            if !split && expansion.ordinary.is_none() {
+                return None;
+            }
+            let other_count = choices
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| *i != index)
+                .map(|(_, choices)| choices.len())
+                .product::<usize>();
+            let limit = MAX_TOTAL_EXPANSION.checked_div(other_count)?;
+            choices[index] = if split {
+                let Some(expanded) = self.expand_bounds(index, limit) else {
+                    return Some(Expansion::LimitReached(index));
                 };
-
-                // Find the next type that can be expanded.
-                let expanded_types = loop {
-                    self.arguments.get(index)?;
-                    if let Some(expanded_types) = self.argument_alternatives(index) {
-                        break expanded_types;
-                    }
-                    index += 1;
-                };
-
-                let expansion_size = expanded_types.len() * state.len();
-                if expansion_size > MAX_TOTAL_EXPANSION {
-                    tracing::debug!(
-                        "Skipping argument type expansion as it would exceed the \
-                            maximum number of expansions ({MAX_TOTAL_EXPANSION})"
-                    );
-                    return Some(State::LimitReached(index));
+                split_bound = true;
+                Cow::Owned(expanded)
+            } else {
+                let ordinary = expansion.ordinary.as_deref()?;
+                if ordinary.len() > limit {
+                    return Some(Expansion::LimitReached(index));
                 }
-
-                let mut expanded_arguments = Vec::with_capacity(expansion_size);
-
-                for pre_expanded_types in state.iter(self.arguments) {
-                    for alternative in expanded_types {
-                        let mut expanded_argument = pre_expanded_types.clone();
-                        expanded_argument.items[index] = alternative.clone();
-                        expanded_arguments.push(expanded_argument);
-                    }
-                }
-
-                // Increment the index to move to the next argument type for the next iteration.
-                index += 1;
-
-                Some(State::Expanding(ExpandingState::Expanded(
-                    expanded_arguments,
-                )))
-            },
-        )
-        .skip(1) // Skip the initial state, which has no expanded types.
-        .map(|state| match state {
-            State::LimitReached(index) => Expansion::LimitReached(index),
-            State::Expanding(ExpandingState::Initial) => {
-                unreachable!("initial state should be skipped")
+                Cow::Borrowed(ordinary)
+            };
+            // The first pass already tried this prefix.
+            if deferred.is_some() && !split_bound {
+                return None;
             }
-            State::Expanding(ExpandingState::Expanded(expanded)) => Expansion::Expanded(expanded),
+            let expanded = choices
+                .iter()
+                .map(|args| args.iter().cloned())
+                .multi_cartesian_product()
+                .map(|items| CallArguments { items })
+                .collect();
+            Some(Expansion::Expanded(expanded))
         })
     }
 }

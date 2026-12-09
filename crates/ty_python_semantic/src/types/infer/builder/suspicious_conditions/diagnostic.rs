@@ -22,7 +22,7 @@ use ty_python_core::{
     Truthiness,
     ast_ids::HasScopedUseId,
     definition::{Definition, DefinitionKind},
-    place::PlaceExpr,
+    place::{PlaceExpr, PlaceExprRef},
     predicate::{Predicate, PredicateNode},
     scope::FileScopeId,
     semantic_index,
@@ -31,8 +31,7 @@ use ty_python_core::{
 use crate::{
     SemanticModel,
     importer::ImportRequest,
-    place::{Place, PlaceAndQualifiers},
-    place_load::{PlaceLoadMode, PlaceLoadResolutionStep, resolve_place_load},
+    place_load::{PlaceLoadMode, PlaceLoadResolver},
     reachability::is_range_reachable,
     types::{
         KnownClass, KnownUnion, LintDiagnosticGuard, LintDiagnosticGuardBuilder,
@@ -49,6 +48,7 @@ use crate::{
                 SuiteExitKind, is_trivial_statement, suite_ends_with_exit,
             },
         },
+        inferred_declaration,
         narrow::{NarrowingConstraint, infer_narrowing_constraints},
         signatures::CallableSignature,
         tuple::{Tuple, TupleLength},
@@ -933,8 +933,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             DefinitionKind::Parameter(parameter) => parameter.annotation(module)?,
             _ => return None,
         };
-        (self.annotation_expression_type(definition, annotation)? == inferred_type)
-            .then_some(annotation)
+        let declared_type = inferred_declaration(db, definition)
+            .declared()?
+            .inner_type()?;
+        (declared_type == inferred_type).then_some(annotation)
     }
 
     fn annotation_expression_type(
@@ -1442,11 +1444,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             .unwrap_or_else(|| Cow::Owned(format!("{indentation}{}", importer.indentation())));
 
         let line_ending = find_newline(&source)
-            .map(|(_, ending)| ending)
-            .unwrap_or_default()
+            .map_or_default(|(_, ending)| ending)
             .as_str();
 
-        let mut end = logical_line_end(&source, self.module().tokens(), clause.end());
+        let mut end = logical_line_end(&source, self.module().tokens(db), clause.end());
 
         // Keep trailing body comments with the `elif`, including those after a nested statement.
         for line in UniversalNewlineIterator::with_offset(&source[usize::from(end)..], end) {
@@ -1509,15 +1510,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let places = self.index.place_table(self.scope().file_scope_id(db));
 
         let predicate = Predicate {
-            node: PredicateNode::Expression {
-                expression: self.index.expression(test),
-                truthiness_from_type: test.is_name_expr() || test.is_literal_expr(),
-            },
+            node: PredicateNode::Expression(self.index.expression(test)),
             is_positive: false,
         };
 
         candidates.into_iter().flatten().find_map(|candidate| {
-            let name = candidate.as_name_expr()?;
+            let name = candidate.as_name_expr().filter(|name| name.ctx.is_load())?;
             let ty = self.expression_type(candidate);
             if ty.is_never()
                 || !self
@@ -1541,28 +1539,25 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// This preserves earlier narrowing, including constraints on captured variables.
     fn type_before_if_chain(&self, name: &ast::ExprName) -> Option<Type<'db>> {
         let db = self.db();
-        let env = self.program_environment();
-        let use_def = self.index.use_def_map(self.scope().file_scope_id(db));
+        let use_def = self.index.use_def_map(db, self.scope().file_scope_id(db));
         let snapshot =
             use_def.if_chain_start_for_use(name.scoped_use_id(db, self.program_file()))?;
-        let mut resolution = resolve_place_load(
+        let place_expr = PlaceExpr::from_expr_name(name);
+        let resolver = PlaceLoadResolver::new(
             db,
+            self.program_environment(),
             self.index,
             self.scope(),
-            PlaceExpr::from_expr_name(name),
+            &place_expr,
             PlaceLoadMode::AtNameSnapshot(snapshot),
+            Some(self.reachability_cache()),
         );
-        let mut place = PlaceAndQualifiers::from(Place::Undefined);
-        while let Some(PlaceLoadResolutionStep::Source(source)) = resolution.next() {
-            let constraints = resolution.narrowing_constraints_for(&source);
-            place = place.or_fall_back_to(db, env, || {
-                self.infer_place_load_source(resolution.place_expr(), source, constraints)
-            });
-            if place.place.is_definitely_bound() {
-                break;
-            }
-        }
-        place.place.ignore_possibly_undefined()
+
+        let resolved = resolver.resolve(|source| {
+            self.narrow_place_load_source(PlaceExprRef::from(&place_expr), None, source);
+        });
+
+        resolved.place.ignore_possibly_undefined()
     }
 
     /// Replaces an always-true final `elif` with an `else` branch and a defensive assertion.
@@ -1581,7 +1576,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     ) -> Option<Fix> {
         let first_statement = clause.body.first()?;
         let source = source_text(self.db(), self.file());
-        let tokens = self.module().tokens();
+        let tokens = self.module().tokens(self.db());
         let first_statement_line_start = source.line_start(first_statement.start());
 
         if first_statement_line_start < logical_line_end(&source, tokens, clause.start()) {
@@ -1620,8 +1615,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             condition.to_string()
         };
         let line_ending = find_newline(&source)
-            .map(|(_, ending)| ending)
-            .unwrap_or_default()
+            .map_or_default(|(_, ending)| ending)
             .as_str();
 
         Some(Fix::unsafe_edits(

@@ -35,24 +35,13 @@ impl<'db> ScopeId<'db> {
         self.program_file(db).program(db)
     }
 
-    pub fn is_annotation(self, db: &'db dyn Db) -> bool {
-        self.node(db).scope_kind().is_annotation()
-    }
-
     pub fn node(self, db: &'db dyn Db) -> &'db NodeWithScopeKind {
         self.scope(db).node()
     }
 
     /// Returns `true` if this scope may require type context from its parent scope.
     pub fn accepts_type_context(self, db: &'db dyn Db) -> bool {
-        matches!(
-            self.node(db),
-            NodeWithScopeKind::Lambda(_)
-                | NodeWithScopeKind::ListComprehension(_)
-                | NodeWithScopeKind::SetComprehension(_)
-                | NodeWithScopeKind::DictComprehension(_)
-                | NodeWithScopeKind::GeneratorExpression(_)
-        )
+        self.scope(db).accepts_type_context()
     }
 
     pub fn scope(self, db: &'db dyn Db) -> &'db Scope {
@@ -61,7 +50,8 @@ impl<'db> ScopeId<'db> {
 
     /// Returns the class definition for the enclosing class if this scope is a method body.
     fn class_definition_of_method(self, db: &'db dyn Db) -> Option<Definition<'db>> {
-        semantic_index(db, self.program_file(db)).class_definition_of_method(self.file_scope_id(db))
+        semantic_index(db, self.program_file(db))
+            .class_definition_of_method(db, self.file_scope_id(db))
     }
 
     pub fn is_method_scope(self, db: &'db dyn Db) -> bool {
@@ -110,8 +100,7 @@ impl FileScopeId {
     }
 
     pub fn to_scope_id<'db>(self, db: &'db dyn Db, file: ProgramFile<'db>) -> ScopeId<'db> {
-        let index = semantic_index(db, file);
-        index.scope_ids_by_scope[self]
+        semantic_index(db, file).scope_id(self)
     }
 
     pub fn is_generator_function(self, index: &SemanticIndex) -> bool {
@@ -158,6 +147,18 @@ impl Scope {
 
     pub fn kind(&self) -> ScopeKind {
         self.node().scope_kind()
+    }
+
+    /// Returns `true` if this scope may require type context from its parent scope.
+    pub(super) fn accepts_type_context(&self) -> bool {
+        matches!(
+            self.node(),
+            NodeWithScopeKind::Lambda(_)
+                | NodeWithScopeKind::ListComprehension(_)
+                | NodeWithScopeKind::SetComprehension(_)
+                | NodeWithScopeKind::DictComprehension(_)
+                | NodeWithScopeKind::GeneratorExpression(_)
+        )
     }
 
     pub fn visibility(&self) -> ScopeVisibility {
@@ -433,17 +434,6 @@ impl NodeWithScopeKind {
 
     pub fn expect_function(&self) -> &AstNodeRef<ast::StmtFunctionDef> {
         self.as_function().expect("expected function")
-    }
-
-    fn as_type_alias(&self) -> Option<&AstNodeRef<ast::StmtTypeAlias>> {
-        match self {
-            Self::TypeAlias(type_alias) => Some(type_alias),
-            _ => None,
-        }
-    }
-
-    pub fn expect_type_alias(&self) -> &AstNodeRef<ast::StmtTypeAlias> {
-        self.as_type_alias().expect("expected type alias")
     }
 
     /// Returns the anchor node index for this scope, or `None` for the module scope.

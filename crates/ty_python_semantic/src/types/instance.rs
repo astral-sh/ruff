@@ -7,12 +7,20 @@ use std::cell::Cell;
 use std::debug_assert_matches;
 use std::marker::PhantomData;
 
+use itertools::Itertools;
+
+use super::GenericAlias;
+use super::class::{
+    ClassInstanceFlags, DynamicClassLiteral, DynamicEnumLiteral, DynamicNamedTupleLiteral,
+    DynamicTypedDictLiteral, StaticClassLiteral,
+};
 use super::protocol_class::{ProtocolInterface, ProtocolInterfaceView, StructuralMemberPriority};
 use super::{
-    BoundTypeVarIdentity, BoundTypeVarInstance, ClassType, DivergentType, KnownClass,
-    MaterializationKind, SubclassOfType, Type, TypeAliasType, TypeVarVariance,
+    BoundTypeVarInstance, ClassType, DivergentType, KnownClass, MaterializationKind,
+    SubclassOfType, Type, TypeAliasType, TypeVarVariance,
 };
 use crate::place::PlaceAndQualifiers;
+use crate::types::constraints::projection::ProjectionError;
 use crate::types::constraints::{
     ConstraintSet, ConstraintSetBuilder, IteratorConstraintsExtension, OwnedConstraintSet,
 };
@@ -24,10 +32,8 @@ use crate::types::protocol_class::{
     walk_protocol_interface,
 };
 use crate::types::relation::{
-    DisjointnessChecker, HasRelationToVisitor, IsDisjointVisitor, TypeRelation,
-    TypeRelationChecker, TypeVarEvaluation,
+    DisjointnessChecker, RelationVisitors, TypeRelation, TypeRelationChecker, try_constraint,
 };
-use crate::types::signatures::SignatureRelationVisitor;
 use crate::types::tuple::{TupleSpec, TupleType, walk_tuple_type};
 use crate::types::typevar::{TypeVarBoundOrConstraints, TypeVarSet};
 use crate::types::visitor::{
@@ -36,8 +42,8 @@ use crate::types::visitor::{
 };
 use crate::types::{
     ApplyTypeMappingVisitor, CallableType, ClassBase, ClassLiteral, ErrorContext,
-    FindLegacyTypeVarsVisitor, LiteralValueTypeKind, TypeContext, TypeMapping, VarianceInferable,
-    VarianceTerm,
+    FindLegacyTypeVarsVisitor, LiteralValueTypeKind, RecursiveTypeNormalizer, TypeContext,
+    TypeMapping, VarianceContext, VarianceInferable, VarianceTerm,
 };
 use crate::{Db, FxOrderSet};
 pub(super) use synthesized_protocol::SynthesizedProtocolType;
@@ -45,13 +51,13 @@ use ty_python_core::definition::Definition;
 
 impl<'db> Type<'db> {
     pub(crate) const fn object() -> Self {
-        Type::NominalInstance(NominalInstanceType(NominalInstanceInner::Object))
+        Type::NominalInstance(NominalInstanceType(NominalInstanceRepr::Object))
     }
 
     pub(crate) const fn is_object(&self) -> bool {
         matches!(
             self,
-            Type::NominalInstance(NominalInstanceType(NominalInstanceInner::Object))
+            Type::NominalInstance(NominalInstanceType(NominalInstanceRepr::Object))
                 | Type::Divergent(DivergentType {
                     materialization: Some(MaterializationKind::Top),
                     ..
@@ -64,47 +70,53 @@ impl<'db> Type<'db> {
         env: &ProgramEnvironment<'db>,
         class: ClassType<'db>,
     ) -> Self {
-        match class.class_literal(db) {
+        let literal = class.class_literal(db);
+        match literal {
             // Dynamic classes created via `type()` don't have special instance types.
             ClassLiteral::Dynamic(_)
             | ClassLiteral::DynamicNamedTuple(_)
-            | ClassLiteral::DynamicEnum(_) => {
-                Type::NominalInstance(NominalInstanceType::from_class(db, class))
-            }
+            | ClassLiteral::DynamicEnum(_) => Type::NominalInstance(
+                NominalInstanceType::from_class(db, class, literal.instance_flags(db)),
+            ),
             // Functional TypedDicts return a TypedDict instance type.
             ClassLiteral::DynamicTypedDict(_) => Type::typed_dict(class),
             ClassLiteral::Static(class_literal) => {
-                let specialization = class.into_generic_alias().map(|g| g.specialization(db));
-                match class_literal.known(db) {
-                    Some(KnownClass::Tuple) => Type::tuple(TupleType::new(
-                        db,
-                        env,
-                        specialization
-                            .and_then(|spec| Some(Cow::Borrowed(spec.tuple(db)?)))
-                            .unwrap_or_else(|| Cow::Owned(TupleSpec::homogeneous(Type::unknown())))
-                            .as_ref(),
-                    )),
+                let header = class_literal.header(db);
+                match header.known {
+                    Some(KnownClass::Tuple) => {
+                        Type::tuple(TupleType::new(db, env, &builtin_tuple_spec(db, class)))
+                    }
                     Some(KnownClass::Object) => Type::object(),
-                    _ => class_literal
-                        .is_typed_dict(db)
-                        .then(|| Type::typed_dict(class))
-                        .or_else(|| {
-                            class.into_protocol_class(db).map(|protocol_class| {
-                                Self::ProtocolInstance(ProtocolInstanceType::from_class(
-                                    protocol_class,
-                                ))
-                            })
-                        })
-                        .unwrap_or_else(|| {
-                            Type::NominalInstance(NominalInstanceType::from_class(db, class))
-                        }),
+                    // Known classes declare their classification, and classes without bases
+                    // cannot inherit from Any, Protocol or TypedDict.
+                    known
+                        if known.map_or(!header.has_explicit_bases, |known| {
+                            !known.is_protocol() && !known.is_typed_dict_subclass()
+                        }) =>
+                    {
+                        Type::NominalInstance(NominalInstanceType::from_class(
+                            db,
+                            class,
+                            ClassInstanceFlags::empty(),
+                        ))
+                    }
+                    _ => {
+                        let flags = class_literal.classification_flags(db, header);
+                        if flags.contains(ClassInstanceFlags::TYPED_DICT) {
+                            Type::typed_dict(class)
+                        } else if let Some(protocol_class) = class.into_protocol_class(db) {
+                            Self::ProtocolInstance(ProtocolInstanceType::from_class(protocol_class))
+                        } else {
+                            Type::NominalInstance(NominalInstanceType::from_class(db, class, flags))
+                        }
+                    }
                 }
             }
         }
     }
 
     pub(crate) fn tuple(tuple: TupleType<'db>) -> Self {
-        Type::NominalInstance(NominalInstanceType(NominalInstanceInner::ExactTuple(tuple)))
+        Type::NominalInstance(NominalInstanceType(NominalInstanceRepr::ExactTuple(tuple)))
     }
 
     pub fn homogeneous_tuple(
@@ -139,7 +151,7 @@ impl<'db> Type<'db> {
         // Keep construction query-free: resolving the backing typeshed class here is on the hot
         // path for projects with many version guards. Resolve it lazily when class behavior is
         // actually needed instead.
-        Type::NominalInstance(NominalInstanceType(NominalInstanceInner::SysVersionInfo))
+        Type::NominalInstance(NominalInstanceType(NominalInstanceRepr::SysVersionInfo))
     }
 
     pub(crate) const fn is_nominal_instance(self) -> bool {
@@ -211,7 +223,7 @@ impl<'db> Type<'db> {
 pub struct NominalInstanceType<'db>(
     // Keep this field private, so that the only way of constructing `NominalInstanceType` instances
     // is through the `Type::instance` constructor function.
-    NominalInstanceInner<'db>,
+    NominalInstanceRepr<'db>,
 );
 
 pub(super) fn walk_nominal_instance_type<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
@@ -219,7 +231,7 @@ pub(super) fn walk_nominal_instance_type<'db, V: super::visitor::TypeVisitor<'db
     nominal: NominalInstanceType<'db>,
     visitor: &V,
 ) {
-    match nominal.0 {
+    match nominal.0.kind() {
         NominalInstanceInner::ExactTuple(tuple) => {
             walk_tuple_type(db, tuple, visitor);
         }
@@ -232,22 +244,19 @@ pub(super) fn walk_nominal_instance_type<'db, V: super::visitor::TypeVisitor<'db
 }
 
 impl<'db> NominalInstanceType<'db> {
-    fn from_class(db: &'db dyn Db, class: ClassType<'db>) -> Self {
-        Self(NominalInstanceInner::NonTuple(
-            NominalInstanceClass::from_class(db, class),
+    fn from_class(db: &'db dyn Db, class: ClassType<'db>, flags: ClassInstanceFlags) -> Self {
+        Self(NominalInstanceRepr::non_tuple(
+            NominalInstanceClass::from_class(db, class, flags),
         ))
     }
 
     /// Return whether this instance's class inherits from an explicit `Any` base.
     pub(super) const fn inherits_from_explicit_any(self) -> bool {
-        match self.0 {
-            NominalInstanceInner::NonTuple(class) => class.inherits_from_explicit_any(),
-            _ => false,
-        }
+        matches!(self.0, NominalInstanceRepr::InheritsFromExplicitAny(_))
     }
 
     pub(super) fn class(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> ClassType<'db> {
-        match self.0 {
+        match self.0.kind() {
             NominalInstanceInner::ExactTuple(tuple) => tuple.to_class_type(db),
             NominalInstanceInner::NonTuple(class) => class.class(db),
             NominalInstanceInner::SysVersionInfo => {
@@ -255,6 +264,40 @@ impl<'db> NominalInstanceType<'db> {
             }
             NominalInstanceInner::Object => ClassType::object(db, env),
         }
+    }
+
+    /// The class whose ancestry determines redundancy for an ordinary nominal instance.
+    /// Object and tuples have dedicated relation rules.
+    pub(super) fn ordinary_class(self, db: &'db dyn Db) -> Option<ClassType<'db>> {
+        let NominalInstanceInner::NonTuple(class) = self.0.kind() else {
+            return None;
+        };
+        Some(class.class(db))
+    }
+
+    pub(super) fn class_for_redundancy(
+        self,
+        db: &'db dyn Db,
+    ) -> Option<super::StaticClassLiteral<'db>> {
+        self.ordinary_class(db)?.static_class_literal(db)
+    }
+
+    /// Can neither instance be redundant with the other in a union, regardless of
+    /// their type arguments? Only ordinary instances are decided by class ancestry.
+    ///
+    /// For a pair of ordinary nominal instances, [`TypeRelationChecker::check_class_pair`]
+    /// requires the target class to appear in the source MRO before it compares type
+    /// arguments or tries alternate inheritance paths. This is not an assignability
+    /// check: an unknown base does not make an instance redundant in a union.
+    /// Object and exact tuples have dedicated rules and are excluded here.
+    pub(super) fn has_unrelated_class(self, db: &'db dyn Db, other: Self) -> bool {
+        let (Some(left), Some(right)) = (
+            self.class_for_redundancy(db),
+            other.class_for_redundancy(db),
+        ) else {
+            return false;
+        };
+        left.is_unrelated_to(db, right)
     }
 
     /// Returns the class literal for this instance.
@@ -269,7 +312,7 @@ impl<'db> NominalInstanceType<'db> {
     /// Returns the [`KnownClass`] that this is a nominal instance of, or `None` if it is not an
     /// instance of a known class.
     pub(super) fn known_class(&self, db: &'db dyn Db) -> Option<KnownClass> {
-        match self.0 {
+        match self.0.kind() {
             NominalInstanceInner::ExactTuple(_) => Some(KnownClass::Tuple),
             NominalInstanceInner::NonTuple(class) => class.class(db).known(db),
             NominalInstanceInner::SysVersionInfo => Some(KnownClass::VersionInfo),
@@ -277,8 +320,12 @@ impl<'db> NominalInstanceType<'db> {
         }
     }
 
+    pub(super) const fn is_exact_tuple(self) -> bool {
+        matches!(self.0, NominalInstanceRepr::ExactTuple(_))
+    }
+
     pub(super) const fn is_sys_version_info(self) -> bool {
-        matches!(self.0, NominalInstanceInner::SysVersionInfo)
+        matches!(self.0, NominalInstanceRepr::SysVersionInfo)
     }
 
     /// Returns whether this is a nominal instance of a particular [`KnownClass`].
@@ -295,7 +342,7 @@ impl<'db> NominalInstanceType<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<Cow<'db, TupleSpec<'db>>> {
-        match self.0 {
+        match self.0.kind() {
             NominalInstanceInner::ExactTuple(tuple) => Some(Cow::Borrowed(tuple.tuple(db))),
             NominalInstanceInner::SysVersionInfo => {
                 Some(Cow::Owned(TupleSpec::version_info_spec(db, env)))
@@ -313,30 +360,19 @@ impl<'db> NominalInstanceType<'db> {
                 class
                     .iter_mro(db)
                     .filter_map(ClassBase::into_class)
-                    .find_map(|class| match class.known(db)? {
-                        KnownClass::Tuple => Some(
-                            class
-                                .into_generic_alias()
-                                .and_then(|alias| {
-                                    Some(Cow::Borrowed(alias.specialization(db).tuple(db)?))
-                                })
-                                .unwrap_or_else(|| {
-                                    Cow::Owned(TupleSpec::homogeneous(Type::unknown()))
-                                }),
-                        ),
-                        _ => None,
-                    })
+                    .find(|class| class.known(db) == Some(KnownClass::Tuple))
+                    .map(|class| builtin_tuple_spec(db, class))
             }
         }
     }
 
     /// Return `true` if this type represents instances of the class `builtins.object`.
     pub(super) const fn is_object(self) -> bool {
-        matches!(self.0, NominalInstanceInner::Object)
+        matches!(self.0, NominalInstanceRepr::Object)
     }
 
     pub(super) fn is_definition_generic(self, db: &'db dyn Db) -> bool {
-        match self.0 {
+        match self.0.kind() {
             NominalInstanceInner::ExactTuple(_) => true,
             NominalInstanceInner::SysVersionInfo | NominalInstanceInner::Object => false,
             NominalInstanceInner::NonTuple(class) => class.class(db).is_generic(),
@@ -354,7 +390,7 @@ impl<'db> NominalInstanceType<'db> {
     /// I.e., for the type `tuple[int, str]`, this will return the tuple spec `[int, str]`.
     /// But for a subclass of `tuple[int, str]`, it will return `None`.
     pub(super) fn own_tuple_spec(&self, db: &'db dyn Db) -> Option<Cow<'db, TupleSpec<'db>>> {
-        match self.0 {
+        match self.0.kind() {
             NominalInstanceInner::ExactTuple(tuple) => Some(Cow::Borrowed(tuple.tuple(db))),
             NominalInstanceInner::NonTuple(_)
             | NominalInstanceInner::SysVersionInfo
@@ -368,15 +404,14 @@ impl<'db> NominalInstanceType<'db> {
     /// The specialization must be one in which the typevars are solved as being statically known
     /// integers or `None`.
     pub(crate) fn slice_literal(self, db: &'db dyn Db) -> Option<SliceLiteral> {
-        let class = match self.0 {
+        let class = match self.0.kind() {
             NominalInstanceInner::NonTuple(class) => class.class(db),
             NominalInstanceInner::ExactTuple(_)
             | NominalInstanceInner::SysVersionInfo
             | NominalInstanceInner::Object => return None,
         };
-        let (class_literal, specialization) = class.static_class_literal(db)?;
-        let specialization = specialization?;
-        if !class_literal.is_known(db, KnownClass::Slice) {
+        let specialization = class.specialization(db)?;
+        if !class.is_known(db, KnownClass::Slice) {
             return None;
         }
         let [start, stop, step] = specialization.types(db) else {
@@ -403,28 +438,23 @@ impl<'db> NominalInstanceType<'db> {
         })
     }
 
-    pub(super) fn recursive_type_normalized_impl(
+    pub(super) fn normalize_recursive(
         self,
         db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        div: Type<'db>,
+        normalizer: &mut RecursiveTypeNormalizer<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
-        match self.0 {
-            NominalInstanceInner::ExactTuple(tuple) => {
-                Some(Self(NominalInstanceInner::ExactTuple(
-                    tuple.recursive_type_normalized_impl(db, env, div, nested)?,
-                )))
-            }
-            NominalInstanceInner::SysVersionInfo => {
-                Some(Self(NominalInstanceInner::SysVersionInfo))
-            }
-            NominalInstanceInner::Object => Some(Self(NominalInstanceInner::Object)),
+        match self.0.kind() {
+            NominalInstanceInner::ExactTuple(tuple) => Some(Self(NominalInstanceRepr::ExactTuple(
+                tuple.normalize_recursive(db, normalizer, nested)?,
+            ))),
+            NominalInstanceInner::SysVersionInfo => Some(Self(NominalInstanceRepr::SysVersionInfo)),
+            NominalInstanceInner::Object => Some(Self(NominalInstanceRepr::Object)),
             NominalInstanceInner::NonTuple(class) => {
                 let transformed = class
                     .class(db)
-                    .recursive_type_normalized_impl(db, env, div, nested)?;
-                Some(Self(NominalInstanceInner::NonTuple(
+                    .normalize_recursive(db, normalizer, nested)?;
+                Some(Self(NominalInstanceRepr::non_tuple(
                     class.with_class(db, transformed),
                 )))
             }
@@ -432,7 +462,7 @@ impl<'db> NominalInstanceType<'db> {
     }
 
     pub(super) fn is_singleton(self, db: &'db dyn Db) -> bool {
-        match self.0 {
+        match self.0.kind() {
             // The empty tuple is a singleton on CPython and PyPy, but not on other Python
             // implementations such as GraalPy. Its *use* as a singleton is discouraged and
             // should not be relied on for type narrowing, so we do not treat it as one.
@@ -459,7 +489,7 @@ impl<'db> NominalInstanceType<'db> {
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Type<'db> {
-        match self.0 {
+        match self.0.kind() {
             NominalInstanceInner::ExactTuple(tuple) => {
                 Type::tuple(tuple.apply_type_mapping_impl(db, type_mapping, tcx, visitor))
             }
@@ -470,7 +500,7 @@ impl<'db> NominalInstanceType<'db> {
                     class
                         .class(db)
                         .apply_type_mapping_impl(db, type_mapping, tcx, visitor);
-                Type::NominalInstance(Self(NominalInstanceInner::NonTuple(
+                Type::NominalInstance(Self(NominalInstanceRepr::non_tuple(
                     class.with_class(db, transformed),
                 )))
             }
@@ -485,7 +515,7 @@ impl<'db> NominalInstanceType<'db> {
         typevars: &mut FxOrderSet<BoundTypeVarInstance<'db>>,
         visitor: &FindLegacyTypeVarsVisitor<'db>,
     ) {
-        match self.0 {
+        match self.0.kind() {
             NominalInstanceInner::ExactTuple(tuple) => {
                 tuple.find_legacy_typevars_impl(db, env, binding_context, typevars, visitor);
             }
@@ -501,6 +531,22 @@ impl<'db> NominalInstanceType<'db> {
             }
         }
     }
+}
+
+/// Returns the tuple shape for a specialization of the built-in `tuple` class.
+fn builtin_tuple_spec<'db>(db: &'db dyn Db, class: ClassType<'db>) -> Cow<'db, TupleSpec<'db>> {
+    let specialization = class.specialization(db);
+    if let Some(tuple) = specialization.and_then(|spec| spec.tuple(db)) {
+        return Cow::Borrowed(tuple);
+    }
+
+    // Generic call inference can specialize the class's element type without constructing
+    // an explicit tuple shape, for example when `tuple` is passed as a callback.
+    Cow::Owned(match specialization.map(|spec| spec.types(db)) {
+        Some([Type::Never]) => TupleSpec::heterogeneous([]),
+        Some([element]) => TupleSpec::homogeneous(*element),
+        _ => TupleSpec::homogeneous(Type::unknown()),
+    })
 }
 
 impl<'db> From<NominalInstanceType<'db>> for Type<'db> {
@@ -669,7 +715,7 @@ fn protocol_materialization_is_noop_with_type_parameters<'db>(
                     };
                     if class.class_literal(db) != self.origin {
                         self.invalid.set(true);
-                    } else if let Some((_, Some(specialization))) = class.static_class_literal(db) {
+                    } else if let Some(specialization) = class.specialization(db) {
                         // Type variables in a recursive specialization are expected, but an
                         // embedded gradual or unresolved type can change under materialization.
                         self.invalid.set(
@@ -710,9 +756,7 @@ fn protocol_materialization_is_noop_with_type_parameters<'db>(
         }
     }
 
-    let Some((origin, specialization)) = class.static_class_literal(db) else {
-        return false;
-    };
+    let (origin, specialization) = class.class_literal_and_specialization(db);
     if specialization
         .is_some_and(|specialization| specialization.materialization_kind(db).is_some())
     {
@@ -763,7 +807,7 @@ fn protocol_materialization_is_noop_with_type_parameters<'db>(
     }
     let visitor = ParameterVisitor {
         env,
-        origin: origin.into(),
+        origin,
         class_context,
         invalid: Cell::new(false),
         recursion_guard: TypeCollector::default(),
@@ -773,12 +817,8 @@ fn protocol_materialization_is_noop_with_type_parameters<'db>(
     let mut has_explicit_receiver = false;
     for (member, template_member) in interface.members(db).zip(template_view.members(db)) {
         if member.name() != template_member.name()
-            || !member.supports_type_parameter_materialization_proof(db, env, origin.into())
-            || !template_member.supports_type_parameter_materialization_proof(
-                db,
-                env,
-                origin.into(),
-            )
+            || !member.supports_type_parameter_materialization_proof(db, env, origin)
+            || !template_member.supports_type_parameter_materialization_proof(db, env, origin)
         {
             return false;
         }
@@ -824,6 +864,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         &self,
         db: &'db dyn Db,
         ty: Type<'db>,
+        receiver: Type<'db>,
         protocol: ProtocolInstanceType<'db>,
     ) -> ConstraintSet<'db, 'c> {
         // Explicit protocol inheritance establishes subtyping even when a subclass overrides
@@ -832,8 +873,8 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         let source_protocol = ty.as_protocol_instance();
 
         // Every gradual type lies between its bottom and top materializations, and is assignable
-        // to and from either one. Comparing the exact same class specialization can therefore
-        // settle these directions without expanding a recursive protocol's members.
+        // to and from either one. Each materialization is a subtype of itself. For the same class
+        // specialization, we can check these relations without expanding recursive members.
         if let Some(source) = source_protocol
             && let (Some(source_origin), Some(target_origin)) =
                 (source.class_origin(db), protocol.class_origin(db))
@@ -842,8 +883,9 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 source.materialization_kind(db),
                 protocol.materialization_kind(db),
             ) {
-                (None | Some(MaterializationKind::Bottom), Some(MaterializationKind::Top))
-                | (Some(MaterializationKind::Bottom), None) => true,
+                (_, Some(MaterializationKind::Top)) | (Some(MaterializationKind::Bottom), _) => {
+                    true
+                }
                 (Some(MaterializationKind::Top), None)
                 | (None, Some(MaterializationKind::Bottom))
                     if self.relation.is_assignability() =>
@@ -854,11 +896,9 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     // `Bottom` protocol wrapper then has that top-materialized specialization
                     // as its origin, not the original gradual `P[Any]`.
                     source_origin
-                        .static_class_literal(db)
-                        .is_some_and(|(_, specialization)| {
-                            specialization.is_none_or(|specialization| {
-                                specialization.materialization_kind(db).is_none()
-                            })
+                        .specialization(db)
+                        .is_none_or(|specialization| {
+                            specialization.materialization_kind(db).is_none()
                         })
                 }
                 _ => false,
@@ -936,7 +976,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             // recursive protocol can expand its interface before structural member ordering gets
             // a chance to reject an incompatible finite member.
             let can_use_nominal_result_directly =
-                nominally_satisfied.is_never_satisfied(db, env, self.inferable)
+                try_constraint!(self.try_is_never_satisfied(db, nominally_satisfied))
                     || ((protocol.materialization_kind(db) == Some(MaterializationKind::Top)
                         || !protocol.materialization_changes_requirements(db, env, protocol))
                         && !source_protocol.is_some_and(|source| {
@@ -946,7 +986,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             if can_use_nominal_result_directly
                 && result
                     .union(db, self.constraints, nominally_satisfied)
-                    .is_trivially_always_satisfied()
+                    .short_circuits_or()
             {
                 return result;
             }
@@ -970,7 +1010,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             //
             // Eager finite checks can only reject. Lazy comparisons can also contribute
             // structural solutions, so try them before using the nominal fallback.
-            if (self.typevar_evaluation == TypeVarEvaluation::Lazy || !can_use_nominal_redundancy)
+            if (self.typevar_evaluation.is_lazy() || !can_use_nominal_redundancy)
                 && let Some(structurally_satisfied) = self.try_check_non_recursive_protocol_members(
                     db,
                     ty,
@@ -993,7 +1033,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         // below report per-member errors instead.
         let env = self.env;
         if !self.is_context_collection_enabled()
-            && !has_all_protocol_members_defined(db, env, ty, protocol)
+            && !has_all_protocol_members_defined(db, env, ty, receiver, protocol)
         {
             return result;
         }
@@ -1001,7 +1041,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         let structurally_satisfied = if let Type::ProtocolInstance(source_protocol) = ty {
             self.check_protocol_interface_pair(
                 db,
-                ty,
+                receiver,
                 source_protocol.interface(db),
                 protocol.interface(db),
             )
@@ -1010,11 +1050,14 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         {
             structurally_satisfied
         } else {
+            // A finite mismatch can reject the implementation before recursive receivers expand
+            // the protocol again, just as in protocol-to-protocol comparisons.
             protocol
                 .interface(db)
                 .members(db)
+                .sorted_by_cached_key(|member| member.structural_member_priority(db, env))
                 .when_all(db, self.constraints, |member| {
-                    self.type_satisfies_protocol_member(db, ty, &member)
+                    self.type_satisfies_protocol_member(db, receiver, &member)
                 })
         };
         if let Some(context) = self.report_context()
@@ -1075,7 +1118,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         protocol: ProtocolInstanceType<'db>,
         nominally_satisfied: ConstraintSet<'db, 'c>,
     ) -> Option<ConstraintSet<'db, 'c>> {
-        if self.typevar_evaluation != TypeVarEvaluation::Lazy
+        if !self.typevar_evaluation.is_lazy()
             || self.is_context_collection_enabled()
             || nominally_satisfied.is_trivially_never_satisfied()
         {
@@ -1088,13 +1131,14 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         let source_alias = source_class.into_generic_alias()?;
 
         let source_arguments = source_alias.specialization(db).types(db);
+        let nominal = try_constraint!(nominally_satisfied.diagram());
         // Nested variables, such as `T` in `Concrete[T | Iterable[T]]`, can also be
         // constrained by the nominal relation. Only variables absent from that relation
         // require structural inference that the nominal proof cannot account for.
         if source_arguments.iter().any(|argument| {
             any_over_type_expanding_aliases(db, env, *argument, |nested| {
                 matches!(nested, Type::TypeVar(typevar)
-                    if !nominally_satisfied.mentions_typevar(typevar))
+                    if !nominal.mentions_typevar(typevar))
             })
         }) {
             return None;
@@ -1140,10 +1184,10 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     self.type_satisfies_protocol_member(db, ty, member)
                 });
         for (_, member) in recursive_members {
-            if structurally_satisfied
-                .implies(db, self.constraints, || nominally_satisfied)
-                .is_always_satisfied(db, env, self.inferable)
-            {
+            if try_constraint!(self.try_is_always_satisfied(
+                db,
+                structurally_satisfied.implies(db, self.constraints, || nominally_satisfied)
+            )) {
                 break;
             }
             structurally_satisfied = structurally_satisfied.and(db, self.constraints, || {
@@ -1242,7 +1286,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             {
                 return None;
             }
-            _ if self.typevar_evaluation == TypeVarEvaluation::Lazy
+            _ if self.typevar_evaluation.is_lazy()
                 && (self.relation.is_assignability() || self.relation.is_subtyping()) =>
             {
                 true
@@ -1284,6 +1328,8 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             ),
         );
 
+        let structural = try_constraint!(structurally_satisfied.diagram());
+
         // A skipped member can be the only source of information about a type variable. In this
         // example, `marker: Any` ensures materialization changes the interface for static arguments:
         //
@@ -1322,12 +1368,13 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 .any(|argument| {
                     any_over_type_expanding_aliases(db, env, *argument, |nested| {
                         matches!(nested, Type::TypeVar(typevar)
-                            if !structurally_satisfied.mentions_typevar(typevar))
+                            if !structural.mentions_typevar(typevar))
                     })
                 })
-                || !structurally_satisfied
-                    .implies(db, self.constraints, || nominally_satisfied)
-                    .is_always_satisfied(db, env, self.inferable))
+                || !try_constraint!(self.try_is_always_satisfied(
+                    db,
+                    structurally_satisfied.implies(db, self.constraints, || nominally_satisfied)
+                )))
         {
             return None;
         }
@@ -1335,8 +1382,8 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         // We run the eager comparison to reject incompatible finite requirements before
         // expanding recursive members. If it cannot reject, the caller checks the full
         // interface instead.
-        (self.typevar_evaluation == TypeVarEvaluation::Lazy
-            || structurally_satisfied.is_never_satisfied(db, env, self.inferable))
+        (self.typevar_evaluation.is_lazy()
+            || try_constraint!(self.try_is_never_satisfied(db, structurally_satisfied)))
         .then_some(structurally_satisfied)
     }
 
@@ -1374,12 +1421,23 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         source: NominalInstanceType<'db>,
         target: NominalInstanceType<'db>,
     ) -> ConstraintSet<'db, 'c> {
-        match (source.0, target.0) {
+        match (source.0.kind(), target.0.kind()) {
             (_, NominalInstanceInner::Object) => self.always(),
             (
                 NominalInstanceInner::ExactTuple(source_tuple),
                 NominalInstanceInner::ExactTuple(target_tuple),
             ) => self.check_tuple_type_pair(db, source_tuple, target_tuple),
+            (NominalInstanceInner::ExactTuple(tuple), NominalInstanceInner::NonTuple(class))
+                if let Some(target) = class.class(db).static_class_literal(db)
+                    && let Some(source) = KnownClass::Tuple.try_to_class_literal(
+                        db,
+                        &ProgramEnvironment::from_program(tuple.program(db)),
+                    )
+                    && source != target
+                    && source.excludes_ancestor(db, target) =>
+            {
+                self.never()
+            }
             _ => {
                 let env = self.env;
                 self.check_class_pair(db, source.class(db, env), target.class(db, env))
@@ -1471,27 +1529,23 @@ fn non_recursive_protocol_interface<'db>(
 /// checked separately after generic inference.
 #[salsa::tracked(
     returns(ref),
-    cycle_initial = |_, _, _, _| OwnedConstraintSet::always(),
+    cycle_initial = |_, _, _, _, _, _| Some(OwnedConstraintSet::always()),
     heap_size = ruff_memory_usage::heap_size,
 )]
 fn non_recursive_protocol_constraints<'db>(
     db: &'db dyn Db,
     source: ProtocolInstanceType<'db>,
     target: ProtocolInterfaceView<'db>,
-) -> OwnedConstraintSet<'db> {
+    inferable: TypeVarSet<'db>,
+) -> Option<OwnedConstraintSet<'db>> {
     let env = ProgramEnvironment::from_program(target.base().program(db));
     let constraints = ConstraintSetBuilder::new();
-    constraints.into_owned(|constraints| {
-        let relation_visitor = HasRelationToVisitor::default(constraints);
-        let disjointness_visitor = IsDisjointVisitor::default(constraints);
-        let signature_relation_visitor = SignatureRelationVisitor::default();
+    constraints.try_into_owned(|constraints| {
+        let visitors = RelationVisitors::new(constraints);
         let materialization_visitor = ApplyTypeMappingVisitor::new(&env);
         let checker = TypeRelationChecker::constraint_set_assignability(
-            &env,
-            constraints,
-            &relation_visitor,
-            &disjointness_visitor,
-            &signature_relation_visitor,
+            inferable,
+            &visitors,
             &materialization_visitor,
         );
         checker.check_protocol_interface_pair(
@@ -1534,24 +1588,17 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
             let compatible = self.check_tuple_spec_pair(db, &left_spec, &right_spec);
             if result
                 .union(db, self.constraints, compatible)
-                .is_trivially_always_satisfied()
+                .short_circuits_or()
             {
                 return result;
             }
         }
 
         result.or(db, self.constraints, || {
-            ConstraintSet::from_bool(
-                self.constraints,
-                !left
-                    .class(db, env)
-                    .could_coexist_in_mro_with_disjointness_checker(
-                        db,
-                        env,
-                        right.class(db, env),
-                        self,
-                    ),
-            )
+            self.when(!try_constraint!(
+                left.class(db, env)
+                    .try_could_coexist_in_mro_with(db, right.class(db, env), self)
+            ))
         })
     }
 }
@@ -1566,29 +1613,105 @@ struct ExplicitAnyInstanceClass<'db> {
 // The Salsa heap is tracked separately.
 impl get_size2::GetSize for ExplicitAnyInstanceClass<'_> {}
 
+/// Store the instance kind and the concrete class kind in one discriminant.
+/// A single discriminant and a naturally aligned Salsa handle fit in twelve
+/// bytes, leaving room for the enclosing [`Type`] to have its own discriminant.
+#[derive(Copy, Clone, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+enum NominalInstanceRepr<'db> {
+    Object,
+    SysVersionInfo,
+    ExactTuple(TupleType<'db>),
+    Generic(GenericAlias<'db>),
+    Static(StaticClassLiteral<'db>),
+    Dynamic(DynamicClassLiteral<'db>),
+    DynamicNamedTuple(DynamicNamedTupleLiteral<'db>),
+    DynamicTypedDict(DynamicTypedDictLiteral<'db>),
+    DynamicEnum(DynamicEnumLiteral<'db>),
+    InheritsFromExplicitAny(ExplicitAnyInstanceClass<'db>),
+}
+
+impl<'db> NominalInstanceRepr<'db> {
+    #[inline]
+    fn non_tuple(class: NominalInstanceClass<'db>) -> Self {
+        let class = match class {
+            NominalInstanceClass::Plain(class) => class,
+            NominalInstanceClass::InheritsFromExplicitAny(class) => {
+                return Self::InheritsFromExplicitAny(class);
+            }
+        };
+        match class {
+            ClassType::Generic(class) => Self::Generic(class),
+            ClassType::NonGeneric(class) => match class {
+                ClassLiteral::Static(class) => Self::Static(class),
+                ClassLiteral::Dynamic(class) => Self::Dynamic(class),
+                ClassLiteral::DynamicNamedTuple(class) => Self::DynamicNamedTuple(class),
+                ClassLiteral::DynamicTypedDict(class) => Self::DynamicTypedDict(class),
+                ClassLiteral::DynamicEnum(class) => Self::DynamicEnum(class),
+            },
+        }
+    }
+
+    #[inline]
+    fn kind(self) -> NominalInstanceInner<'db> {
+        let class = match self {
+            Self::Object => return NominalInstanceInner::Object,
+            Self::SysVersionInfo => return NominalInstanceInner::SysVersionInfo,
+            Self::ExactTuple(tuple) => return NominalInstanceInner::ExactTuple(tuple),
+            Self::InheritsFromExplicitAny(class) => {
+                return NominalInstanceInner::NonTuple(
+                    NominalInstanceClass::InheritsFromExplicitAny(class),
+                );
+            }
+            Self::Generic(class) => ClassType::Generic(class),
+            Self::Static(class) => ClassType::NonGeneric(ClassLiteral::Static(class)),
+            Self::Dynamic(class) => ClassType::NonGeneric(ClassLiteral::Dynamic(class)),
+            Self::DynamicNamedTuple(class) => {
+                ClassType::NonGeneric(ClassLiteral::DynamicNamedTuple(class))
+            }
+            Self::DynamicTypedDict(class) => {
+                ClassType::NonGeneric(ClassLiteral::DynamicTypedDict(class))
+            }
+            Self::DynamicEnum(class) => ClassType::NonGeneric(ClassLiteral::DynamicEnum(class)),
+        };
+        NominalInstanceInner::NonTuple(NominalInstanceClass::Plain(class))
+    }
+}
+
+impl std::hash::Hash for NominalInstanceRepr<'_> {
+    #[inline]
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        // Type relations order operands by their structural hash.
+        self.kind().hash(state);
+    }
+}
+
+impl std::fmt::Debug for NominalInstanceRepr<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        self.kind().fmt(f)
+    }
+}
+
 /// The class stored by a non-tuple nominal instance.
 ///
 /// Interning the uncommon explicit-`Any` case lets this type store the additional semantic bit
 /// without increasing the size of [`Type`].
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+#[derive(Debug, Copy, Clone, Hash)]
 enum NominalInstanceClass<'db> {
     Plain(ClassType<'db>),
     InheritsFromExplicitAny(ExplicitAnyInstanceClass<'db>),
 }
 
 impl<'db> NominalInstanceClass<'db> {
-    fn from_class(db: &'db dyn Db, class: ClassType<'db>) -> Self {
-        if class.class_literal(db).inherits_from_explicit_any(db) {
+    fn from_class(db: &'db dyn Db, class: ClassType<'db>, flags: ClassInstanceFlags) -> Self {
+        if flags.contains(ClassInstanceFlags::INHERITS_FROM_EXPLICIT_ANY) {
             Self::InheritsFromExplicitAny(ExplicitAnyInstanceClass::new(db, class))
         } else {
             Self::Plain(class)
         }
     }
 
-    const fn inherits_from_explicit_any(self) -> bool {
-        matches!(self, Self::InheritsFromExplicitAny(_))
-    }
-
+    // Most protocol member annotations take the plain-class path when checking for `Self`.
+    #[inline]
     fn class(self, db: &'db dyn Db) -> ClassType<'db> {
         match self {
             Self::Plain(class) => class,
@@ -1609,7 +1732,7 @@ impl<'db> NominalInstanceClass<'db> {
 /// [`NominalInstanceType`] is split into several variants internally as a pure optimization to
 /// avoid having to materialize the [`ClassType`] for tuple instances where it would be unnecessary
 /// (this is somewhat expensive!).
-#[derive(Debug, Copy, Clone, Eq, PartialEq, Hash, get_size2::GetSize, salsa::SalsaValue)]
+#[derive(Debug, Copy, Clone, Hash)]
 enum NominalInstanceInner<'db> {
     /// An instance of `object`.
     ///
@@ -1648,13 +1771,9 @@ pub(crate) struct SliceLiteral {
 }
 
 impl<'db> VarianceInferable<'db> for NominalInstanceType<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
-        self.class(db, env).variance_of(db, env, typevar)
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        self.class(context.db, context.env)
+            .build_variance_term(context)
     }
 }
 
@@ -1681,9 +1800,9 @@ pub(super) fn walk_protocol_instance_type<'db, V: super::visitor::TypeVisitor<'d
         match protocol.inner {
             Protocol::FromClass(_) | Protocol::Materialized(_) => {
                 visitor.notify_skipped_lazy_type_attributes();
-                if let Some((_, Some(specialization))) = protocol
+                if let Some(specialization) = protocol
                     .class_origin(db)
-                    .and_then(|class| class.static_class_literal(db))
+                    .and_then(|class| class.specialization(db))
                 {
                     walk_specialization(db, specialization, visitor);
                 }
@@ -1748,7 +1867,7 @@ impl<'db> ProtocolInstanceType<'db> {
         db: &'db dyn Db,
     ) -> Option<NominalInstanceType<'db>> {
         self.class_origin(db).map(|origin| {
-            NominalInstanceType(NominalInstanceInner::NonTuple(NominalInstanceClass::Plain(
+            NominalInstanceType(NominalInstanceRepr::non_tuple(NominalInstanceClass::Plain(
                 *origin,
             )))
         })
@@ -1823,8 +1942,7 @@ impl<'db> ProtocolInstanceType<'db> {
         };
         let origin = materialized.origin(db);
         if origin
-            .static_class_literal(db)
-            .and_then(|(_, specialization)| specialization)
+            .specialization(db)
             .and_then(|specialization| specialization.materialization_kind(db))
             .is_some()
         {
@@ -1880,7 +1998,7 @@ impl<'db> ProtocolInstanceType<'db> {
     /// Such a protocol is therefore an equivalent type to `object`, which would in fact be
     /// normalised to `object`.
     pub(super) fn is_equivalent_to_object(self, db: &'db dyn Db) -> bool {
-        #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, ()| true, heap_size=ruff_memory_usage::heap_size)]
+        #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, ()| true, heap_size=ruff_memory_usage::heap_size)]
         fn is_equivalent_to_object_inner<'db>(
             db: &'db dyn Db,
             protocol: ProtocolInstanceType<'db>,
@@ -1909,21 +2027,16 @@ impl<'db> ProtocolInstanceType<'db> {
                 TypeVarVariance::Invariant,
             ));
             let constraints = ConstraintSetBuilder::new();
-            let relation_visitor = HasRelationToVisitor::default(&constraints);
-            let disjointness_visitor = IsDisjointVisitor::default(&constraints);
-            let signature_relation_visitor = SignatureRelationVisitor::default();
+            let visitors = RelationVisitors::new(constraints.unlimited());
             let materialization_visitor = ApplyTypeMappingVisitor::new(&env);
-            let checker = TypeRelationChecker::subtyping(
-                &env,
-                &constraints,
+            let checker = TypeRelationChecker::new(
+                TypeRelation::Subtyping,
                 TypeVarSet::None,
-                &relation_visitor,
-                &disjointness_visitor,
-                &signature_relation_visitor,
+                &visitors,
                 &materialization_visitor,
             );
             checker
-                .check_type_satisfies_protocol(db, receiver, protocol)
+                .check_type_satisfies_protocol(db, receiver, receiver, protocol)
                 .is_always_satisfied(db, &env, TypeVarSet::None)
         }
 
@@ -2053,8 +2166,11 @@ impl<'db> ProtocolInstanceType<'db> {
         self,
         db: &'db dyn Db,
         target: Self,
-    ) -> Option<&'db OwnedConstraintSet<'db>> {
-        let origin = target.class_origin(db)?;
+        inferable: TypeVarSet<'db>,
+    ) -> Result<Option<&'db OwnedConstraintSet<'db>>, ProjectionError> {
+        let Some(origin) = target.class_origin(db) else {
+            return Ok(None);
+        };
         let interface = target.interface(db);
         let non_recursive = non_recursive_protocol_interface(
             db,
@@ -2064,21 +2180,19 @@ impl<'db> ProtocolInstanceType<'db> {
         );
         let target = ProtocolInterfaceView::new(non_recursive, interface.materialization_kind());
         if target.member_count(db) == 0 {
-            return None;
+            return Ok(None);
         }
 
-        Some(non_recursive_protocol_constraints(db, self, target))
+        non_recursive_protocol_constraints(db, self, target, inferable)
+            .as_ref()
+            .map(Some)
+            .ok_or(ProjectionError::ConstructionBudgetExceeded)
     }
 }
 
 impl<'db> VarianceInferable<'db> for ProtocolInstanceType<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
-        self.inner.variance_of(db, env, typevar)
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        self.inner.build_variance_term(context)
     }
 }
 
@@ -2145,19 +2259,14 @@ impl<'db> Protocol<'db> {
 }
 
 impl<'db> VarianceInferable<'db> for Protocol<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         match self {
-            Protocol::FromClass(class_type) => class_type.variance_of(db, env, typevar),
+            Protocol::FromClass(class_type) => class_type.build_variance_term(context),
             Protocol::Synthesized(synthesized_protocol_type) => {
-                synthesized_protocol_type.variance_of(db, env, typevar)
+                synthesized_protocol_type.build_variance_term(context)
             }
             Protocol::Materialized(materialized) => {
-                materialized.origin(db).variance_of(db, env, typevar)
+                materialized.origin(context.db).build_variance_term(context)
             }
         }
     }
@@ -2167,8 +2276,8 @@ mod synthesized_protocol {
 
     use crate::types::protocol_class::ProtocolInterface;
     use crate::types::{
-        ApplyTypeMappingVisitor, BoundTypeVarIdentity, BoundTypeVarInstance,
-        FindLegacyTypeVarsVisitor, Type, TypeContext, TypeMapping, VarianceInferable, VarianceTerm,
+        ApplyTypeMappingVisitor, BoundTypeVarInstance, FindLegacyTypeVarsVisitor, Type,
+        TypeContext, TypeMapping, VarianceContext, VarianceInferable, VarianceTerm,
     };
     use crate::{Db, FxOrderSet, ProgramEnvironment};
     use ty_python_core::definition::Definition;
@@ -2226,13 +2335,8 @@ mod synthesized_protocol {
     }
 
     impl<'db> VarianceInferable<'db> for SynthesizedProtocolType<'db> {
-        fn variance_of(
-            self,
-            db: &'db dyn Db,
-            env: &ProgramEnvironment<'db>,
-            typevar: BoundTypeVarIdentity<'db>,
-        ) -> VarianceTerm<'db> {
-            self.0.variance_of(db, env, typevar)
+        fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+            self.0.build_variance_term(context)
         }
     }
 }

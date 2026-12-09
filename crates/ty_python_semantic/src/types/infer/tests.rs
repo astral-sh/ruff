@@ -6,11 +6,19 @@ use crate::db::tests::{TestDb, TestDbBuilder, setup_db};
 use crate::lint::{LintSource, RuleSelection};
 use crate::place::symbol;
 use crate::place::{ConsideredDefinitions, Place, PlaceAndQualifiers};
-use crate::types::{KnownClass, KnownInstanceType, check_types};
+use crate::types::{KnownClass, KnownInstanceType, TypeAndQualifiers, check_types};
+use crate::{FixAllResult, fix_all_diagnostics};
+use ruff_db::Db as _;
+use ruff_db::cancellation::CancellationTokenSource;
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId, Severity};
 use ruff_db::files::{File, system_path_to_file};
+use ruff_db::source::source_text;
 use ruff_db::system::DbWithWritableSystem as _;
-use ruff_db::testing::{assert_function_query_was_not_run, assert_function_query_was_run};
+use ruff_db::testing::{
+    assert_function_query_was_not_run, assert_function_query_was_not_run_by_name,
+    assert_function_query_was_run, find_will_execute_event_by_name,
+};
+use ruff_diagnostics::Applicability;
 use ruff_python_ast::PythonVersion;
 use salsa::Database as _;
 use salsa::plumbing::AsId;
@@ -92,6 +100,25 @@ fn assert_revealed_type(db: &TestDb, filename: &str, expected: &str) {
 }
 
 #[test]
+fn final_without_value_tracks_imported_qualifier() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_file("src/qual.py", "from builtins import int as Q")?;
+    db.write_file("src/main.py", "from qual import Q\nx: Q")?;
+    assert_file_diagnostics(&db, "src/main.py", &[]);
+
+    db.write_file("src/qual.py", "from typing import Final as Q")?;
+    assert_file_diagnostics(
+        &db,
+        "src/main.py",
+        &["`Final` symbol `x` is not assigned a value"],
+    );
+
+    db.write_file("src/qual.py", "from builtins import int as Q")?;
+    assert_file_diagnostics(&db, "src/main.py", &[]);
+    Ok(())
+}
+
+#[test]
 fn same_file_at_different_python_versions() -> anyhow::Result<()> {
     let mut db = TestDbBuilder::new()
         .with_python_version(PythonVersion::PY311)
@@ -123,7 +150,7 @@ fn same_file_at_different_python_versions() -> anyhow::Result<()> {
     settings.python_version.version = PythonVersion::PY312;
     let py312 = Program::from_settings(&db, &settings).program_file(&db, file);
 
-    let check = |file, expected_type, expect_invalid_syntax, expect_unresolved_import| {
+    let check = |file, expected_type, expect_invalid_syntax, expect_import_not_found| {
         let diagnostics = crate::check_file_unwrap(&db, file);
 
         assert_eq!(
@@ -137,7 +164,7 @@ fn same_file_at_different_python_versions() -> anyhow::Result<()> {
             diagnostics
                 .iter()
                 .any(|diagnostic| diagnostic.headline_message().contains("zipfile._path")),
-            expect_unresolved_import,
+            expect_import_not_found,
             "{diagnostics:#?}"
         );
 
@@ -149,7 +176,7 @@ fn same_file_at_different_python_versions() -> anyhow::Result<()> {
         assert_eq!(revealed, Some(expected_type), "{diagnostics:#?}");
         assert_eq!(
             diagnostics.len(),
-            1 + usize::from(expect_invalid_syntax) + usize::from(expect_unresolved_import),
+            1 + usize::from(expect_invalid_syntax) + usize::from(expect_import_not_found),
             "{diagnostics:#?}"
         );
     };
@@ -234,6 +261,41 @@ fn expected_types_are_collected_only_for_open_files() -> anyhow::Result<()> {
 }
 
 #[test]
+fn functional_class_fields_track_edits_to_their_definitions() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_dedented(
+        "/src/main.py",
+        r#"
+        from typing import reveal_type
+        from fields import Record, Row
+
+        def read(record: Record, row: Row):
+            reveal_type((record["field"], row.field))
+        "#,
+    )?;
+
+    for value_type in ["int", "str"] {
+        db.write_dedented(
+            "/src/fields.py",
+            &format!(
+                r#"
+                from typing import NamedTuple, TypedDict
+
+                Record = TypedDict("Record", {{"field": {value_type}}})
+                Row = NamedTuple("Row", [("field", {value_type})])
+                "#
+            ),
+        )?;
+        assert_revealed_type(
+            &db,
+            "/src/main.py",
+            &format!("tuple[{value_type}, {value_type}]"),
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn compact_definition_types_omit_owner() -> anyhow::Result<()> {
     assert!(
         std::mem::size_of::<DefinitionTypes>()
@@ -254,9 +316,9 @@ fn compact_definition_types_omit_owner() -> anyhow::Result<()> {
     let first_assignment = module.syntax().body[0].as_assign_stmt().unwrap();
     let second_assignment = module.syntax().body[1].as_assign_stmt().unwrap();
     let first = semantic_index(&db, program_file(&db, file))
-        .expect_single_definition(first_assignment.targets[0].as_name_expr().unwrap());
+        .expect_single_definition(&db, first_assignment.targets[0].as_name_expr().unwrap());
     let second = semantic_index(&db, program_file(&db, file))
-        .expect_single_definition(second_assignment.targets[0].as_name_expr().unwrap());
+        .expect_single_definition(&db, second_assignment.targets[0].as_name_expr().unwrap());
 
     let owner_type = Type::unknown();
     let owner = DefinitionTypes::from_parts(first, vec![(first, owner_type)], vec![]);
@@ -302,6 +364,48 @@ fn not_literal_string() -> anyhow::Result<()> {
         ],
     );
 
+    Ok(())
+}
+
+/// Fixing a mismatched `TypeVar` name clears the diagnostic in one edit even when both
+/// the original and replacement literals are long enough to infer `LiteralString`. Since that
+/// type doesn't encode the exact string, ty infers `str` for the type variable's `__name__`.
+#[test]
+fn fix_mismatched_typevar_name_above_literal_size_limit() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let target = "T".repeat(TypeInferenceBuilder::MAX_STRING_LITERAL_SIZE + 1);
+    let wrong_name = format!("{target}_");
+    let source = format!(
+        r#"from typing import TypeVar
+{target} = TypeVar("{wrong_name}")"#
+    );
+    db.write_file("src/main.py", &source)?;
+    let file = system_path_to_file(&db, "src/main.py")?;
+    let diagnostics = db.check_file(file);
+    assert_matches!(
+        diagnostics.as_slice(),
+        [diagnostic] if diagnostic.id().is_lint_named("mismatched-typevar-name")
+    );
+
+    let result = fix_all_diagnostics(
+        &mut db,
+        diagnostics,
+        Applicability::Safe,
+        &CancellationTokenSource::new().token(),
+        None,
+    )
+    .unwrap();
+    assert!(matches!(result, FixAllResult::Fixed { count: 1, errors } if errors.is_empty()));
+    assert_eq!(
+        &*source_text(&db, file),
+        source.replace(&wrong_name, &target)
+    );
+    assert_matches!(db.check_file(file).as_slice(), []);
+
+    let env = db.program_environment();
+    let typevar = global_symbol(&db, file, &target).place.expect_type();
+    let name_ty = typevar.member(&db, &env, "__name__").place.expect_type();
+    assert_eq!(name_ty, KnownClass::Str.to_instance(&db, &env));
     Ok(())
 }
 
@@ -353,14 +457,42 @@ fn multiplied_literal_string() -> anyhow::Result<()> {
 }
 
 #[test]
+fn concatenated_bytes_literal_size_limit() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let limit = TypeInferenceBuilder::MAX_STRING_LITERAL_SIZE;
+    let content = format!(
+        r#"
+            from typing_extensions import Literal, assert_type
+
+            value = b"{prefix}" + b"x"
+            assert_type(len(value), Literal[{limit}])
+            value += b"x"
+            assert_type(value, bytes)
+
+            def concatenate(left: Literal[b"{prefix}", b"a"], right: Literal[b"xx", b"y"]):
+                assert_type(left + right, bytes)
+            "#,
+        prefix = "x".repeat(limit - 1),
+    );
+    db.write_dedented("src/a.py", &content)?;
+
+    assert_file_diagnostics(&db, "src/a.py", &[]);
+
+    Ok(())
+}
+
+#[test]
 fn truncated_string_literals_become_literal_string() -> anyhow::Result<()> {
     let mut db = setup_db();
     let content = format!(
         r#"
-            from typing_extensions import LiteralString, assert_type
+            from typing_extensions import Literal, LiteralString, assert_type
 
             assert_type("{y}", LiteralString)
             assert_type("a" + "{z}", LiteralString)
+
+            def concatenate(left: Literal["{z}", "a"], right: Literal["x", "y"]):
+                assert_type(left + right, LiteralString)
             "#,
         y = "a".repeat(TypeInferenceBuilder::MAX_STRING_LITERAL_SIZE + 1),
         z = "a".repeat(TypeInferenceBuilder::MAX_STRING_LITERAL_SIZE),
@@ -545,6 +677,279 @@ fn loop_variable_types_are_independent_of_file_order() -> anyhow::Result<()> {
             }
         }
     }
+    Ok(())
+}
+
+/// Reading an attribute through an alias for `self` can make the inferred property
+/// type depend on which side of a circular import is checked first.
+#[test]
+fn aliased_receiver_type_is_independent_of_file_order() -> anyhow::Result<()> {
+    for order in [["src/c.py", "src/a.py"], ["src/a.py", "src/c.py"]] {
+        let mut db = TestDbBuilder::new()
+            .with_python_version(PythonVersion::PY314)
+            .build()?;
+        db.write_dedented(
+            "src/a.py",
+            "
+            from typing import TYPE_CHECKING, assert_type
+            from c import C
+
+            class A[T](C[T]): pass
+
+            if TYPE_CHECKING:
+                x: A[str] = A[str]()
+                assert_type(x.two, A[str])
+            ",
+        )?;
+        db.write_dedented(
+            "src/c.py",
+            "
+            from __future__ import annotations
+            from typing import TYPE_CHECKING
+
+            if TYPE_CHECKING:
+                from a import A
+
+            class C[T]:
+                def set_v(self, arg: A[T]) -> None:
+                    self.v = arg
+
+                @property
+                def two(self) -> A[T]:
+                    return self.one
+
+                @property
+                def one(self) -> A[T]:
+                    me = self
+                    return me.v
+            ",
+        )?;
+
+        for file in order {
+            assert_file_diagnostics(&db, file, &[]);
+        }
+    }
+
+    Ok(())
+}
+
+#[test]
+fn loop_predicate_tracks_changes_to_bool_method() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_dedented(
+        "/src/main.py",
+        r#"
+        from typing import reveal_type
+        from flags import Flag
+
+        def f(flag: Flag, running: bool) -> None:
+            while running:
+                if flag:  # ty: ignore[redundant-condition]
+                    result = 1
+                else:
+                    result = 2
+                reveal_type(result)
+                break
+        "#,
+    )?;
+
+    for (boolean, expected) in [("True", "Literal[1]"), ("False", "Literal[2]")] {
+        db.write_dedented(
+            "/src/flags.pyi",
+            &format!(
+                r#"
+                from typing import Literal
+
+                class Flag:
+                    def __bool__(self) -> Literal[{boolean}]: ...
+                "#
+            ),
+        )?;
+        assert_revealed_type(&db, "/src/main.py", expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn loop_with_growing_union_of_classes() -> anyhow::Result<()> {
+    // Each iteration discovers one more class without adding any constructor nesting.
+    let mut source = String::from("from typing import reveal_type\n");
+    for index in 0..206 {
+        let next = (index + 1).min(205);
+        writeln!(source, "class C{index}:\n    next: C{next}")?;
+    }
+    source.push_str(
+        r#"
+def run(more: bool):
+    item = C0()
+    while more:
+        item = item.next
+    reveal_type(item)
+"#,
+    );
+    let db = TestDbBuilder::new()
+        .with_python_version(PythonVersion::PY314)
+        .with_file("src/chain.py", &source)
+        .build()?;
+    assert_revealed_type(&db, "src/chain.py", "C0 | Unknown");
+    Ok(())
+}
+
+/// Compare diagnostics from fresh databases with either `C.x` or `C.y` read first.
+fn check_attribute_read_orders(
+    model: &str,
+    read_x: &str,
+) -> anyhow::Result<Vec<(&'static str, String)>> {
+    let check = |order: [&str; 2]| -> anyhow::Result<_> {
+        let mut db = TestDbBuilder::new()
+            .with_python_version(PythonVersion::PY314)
+            .with_file(
+                "src/y.py",
+                "from model import C\ndef read(c: C): return c.y\n",
+            )
+            .build()?;
+        db.write_dedented("src/model.py", model)?;
+        db.write_dedented("src/x.py", read_x)?;
+        let mut diagnostics = Vec::new();
+        for path in order {
+            let file = system_path_to_file(&db, path)?;
+            for diagnostic in check_types(&db, program_file(&db, file)) {
+                diagnostics.push((
+                    diagnostic.id().as_str(),
+                    diagnostic.concise_message().to_string(),
+                ));
+            }
+        }
+        Ok(diagnostics)
+    };
+
+    let diagnostics = check(["src/x.py", "src/y.py"])?;
+    assert_eq!(diagnostics, check(["src/y.py", "src/x.py"])?);
+    Ok(diagnostics)
+}
+
+#[test]
+fn nested_records_are_independent_of_file_order() -> anyhow::Result<()> {
+    // Staging a report adds templates once. The original cells stay numeric.
+    let diagnostics = check_attribute_read_orders(
+        r#"
+        ROW = {"name": "Units", "cells": [42], "prior": (42,)}
+        TABLE = {"name": "Totals", "rows": [ROW], "prior": (ROW,)}
+        DEFAULT = {"name": "Sales", "tables": [TABLE], "prior": (TABLE,)}
+
+        class C:
+            def __init__(self):
+                self.x = DEFAULT
+                self.y = self.x
+
+            def stage(self):
+                self.y = self.x | {"templates": [DEFAULT]}
+
+            def commit(self):
+                self.x = self.y
+        "#,
+        r#"
+        from model import C
+
+        def read(report: C):
+            match report.x:
+                case {"tables": [{"rows": [{"cells": [value]}]}]}:
+                    return value.strip()
+        "#,
+    )?;
+    assert_matches!(
+        diagnostics.as_slice(),
+        [("missing-attribute", message)] if message.contains("strip")
+    );
+    Ok(())
+}
+
+#[test]
+fn branching_specializations_are_independent_of_file_order() -> anyhow::Result<()> {
+    // Each specialization has two successors. The depth limit can hide the
+    // difference between them, but subsequent updates still branch in two.
+    let diagnostics = check_attribute_read_orders(
+        r#"
+        from typing import TypeVar
+
+        U = TypeVar("U")
+        Wrap = tuple[tuple[tuple[U] | None] | None] | None
+
+        class Box[T]:
+            next: Box[Wrap[tuple[T] | None]] | Box[Wrap[list[T] | None]]
+
+        class C:
+            def __init__(self):
+                self.x = Box[bytes]()
+
+            def update(self, other: C):
+                self.x = other.y.next
+                self.y = other.x.next
+        "#,
+        "from model import C\ndef read(c: C): c.x.missing\n",
+    )?;
+    assert_matches!(diagnostics.as_slice(), [("missing-attribute", _)]);
+    Ok(())
+}
+
+#[test]
+fn finite_attribute_cycle_preserves_deep_arguments() -> anyhow::Result<()> {
+    let diagnostics = check_attribute_read_orders(
+        r#"
+        class A[T]:
+            next: B[T]
+        class B[T]:
+            next: B[T]
+
+        class C:
+            def __init__(self, value: A[list[list[list[list[list[int] | bytes] | bytes] | bytes] | bytes]]):
+                self.x = value
+            def update(self, other: C):
+                self.x = other.y.next
+                self.y = other.x.next
+        "#,
+        r#"
+        from typing import assert_type
+        from model import A, B, C
+
+        type Deep = list[list[list[list[list[int] | bytes] | bytes] | bytes] | bytes]
+
+        def read(c: C):
+            assert_type(c.x, A[Deep] | B[Deep])
+            assert_type(c.y, B[Deep])
+        "#,
+    )?;
+    assert!(diagnostics.is_empty(), "{diagnostics:?}");
+    Ok(())
+}
+
+#[test]
+fn growing_attribute_types_are_independent_of_file_order() -> anyhow::Result<()> {
+    let diagnostics = check_attribute_read_orders(
+        r#"
+        class Box[T]:
+            next: Box[tuple[T]]
+
+        class C:
+            def __init__(self):
+                self.x = Box[int]()
+            def update(self, other: C):
+                self.x = other.y.next
+                self.y = other.x.next
+        "#,
+        r#"
+        from typing import reveal_type
+        from model import C
+
+        def read(c: C):
+            reveal_type((c.x, c.y))
+            c.x.missing
+        "#,
+    )?;
+    assert_matches!(
+        diagnostics.as_slice(),
+        [("revealed-type", _), ("missing-attribute", _)]
+    );
     Ok(())
 }
 
@@ -1044,6 +1449,32 @@ value.bit_count()
 }
 
 #[test]
+fn suppressed_call_error_skips_callable_description() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let path = "/src/main.py";
+    let source = "def f() -> int: return 1\nf(1)";
+    let query = "CallableDescription < 'db >::from_overload_";
+
+    db.write_file(
+        path,
+        format!("{source}  # ty: ignore[too-many-positional-arguments]"),
+    )?;
+    assert_file_diagnostics(&db, path, &[]);
+    let events = db.take_salsa_events();
+    assert_function_query_was_not_run_by_name(&db, query, None, &events);
+
+    db.write_file(path, source)?;
+    assert_file_diagnostics(
+        &db,
+        path,
+        &["Too many positional arguments to function `f`: expected 0, got 1"],
+    );
+    let events = db.take_salsa_events();
+    assert!(find_will_execute_event_by_name(&db, query, None, &events).is_some());
+    Ok(())
+}
+
+#[test]
 fn redundant_cast_without_closing_parenthesis() -> anyhow::Result<()> {
     let mut db = setup_db();
 
@@ -1066,6 +1497,137 @@ fn first_public_binding<'db>(db: &'db TestDb, file: File, name: &str) -> Definit
         .end_of_scope_symbol_bindings(place_table(db, scope).symbol_id(name).unwrap())
         .find_map(|b| b.binding.definition())
         .expect("no binding found")
+}
+
+#[test]
+fn star_import_infers_unused_bindings_on_demand() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_files([
+        ("/src/main.py", "from dependency import *"),
+        ("/src/dependency.py", "value: int = 1"),
+    ])?;
+
+    let main = system_path_to_file(&db, "/src/main.py")?;
+    db.clear_salsa_events();
+    assert_file_diagnostics(&db, "/src/main.py", &[]);
+    let check_events = db.take_salsa_events();
+
+    let ty = global_symbol(&db, main, "value").place.expect_type();
+    assert_eq!(
+        ty.display(&db, &db.program_environment()).to_string(),
+        "int"
+    );
+    let lookup_events = db.take_salsa_events();
+
+    let binding = first_public_binding(&db, main, "value");
+    assert_function_query_was_not_run(&db, infer_definition_types, binding, &check_events);
+    assert_function_query_was_run(&db, infer_definition_types, binding, &lookup_events);
+    Ok(())
+}
+
+#[test]
+fn changing_a_name_use_keeps_imported_places_cached() -> anyhow::Result<()> {
+    for (binding, expected) in [("x: int = 1", "int"), ("x = 1", "Literal[1]")] {
+        assert_imported_place_stays_cached(binding, expected)?;
+    }
+    Ok(())
+}
+
+fn assert_imported_place_stays_cached(binding: &str, expected: &str) -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_files([
+        ("/src/main.py", "from dependency import x"),
+        (
+            "/src/dependency.py",
+            &format!("{binding}\nlist\ndict\nlist"),
+        ),
+    ])?;
+
+    let main = system_path_to_file(&db, "/src/main.py")?;
+    let assert_imported_type = |db: &TestDb| {
+        let ty = global_symbol(db, main, "x").place.expect_type();
+        assert_eq!(
+            ty.display(db, &db.program_environment()).to_string(),
+            expected
+        );
+    };
+    let query_name = "place_by_id";
+    db.clear_salsa_events();
+    assert_imported_type(&db);
+    let events = db.take_salsa_events();
+    assert!(
+        find_will_execute_event_by_name(&db, query_name, None, &events).is_some(),
+        "Expected the first lookup to run {query_name}"
+    );
+
+    db.write_file("/src/dependency.py", format!("{binding}\nlist\ndict\ndict"))?;
+    db.clear_salsa_events();
+    assert_imported_type(&db);
+    let events = db.take_salsa_events();
+    assert_function_query_was_not_run_by_name(&db, query_name, None, &events);
+    Ok(())
+}
+
+#[test]
+fn project_builtins_follow_file_creation_and_removal() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let main = "/src/main.py";
+    let builtins = "/src/__builtins__.pyi";
+    db.write_file(main, "value = project_value")?;
+
+    let missing = &["Name `project_value` used when not defined"];
+    assert_file_diagnostics(&db, main, missing);
+    db.write_file(builtins, "project_value: int")?;
+    assert_file_diagnostics(&db, main, &[]);
+    db.remove_file(builtins)?;
+    assert_file_diagnostics(&db, main, missing);
+    Ok(())
+}
+
+#[test]
+fn editing_synthetic_bindings_updates_importers() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_file("/src/main.py", "from dependency import value")?;
+    let main = system_path_to_file(&db, "/src/main.py")?;
+    for (source, expected) in [
+        ("value = 1", "Literal[1]"),
+        ("value = 1\nfor i in [1, 2]:\n    value += i", "int"),
+        ("value = 1", "Literal[1]"),
+        (
+            "value = 1\ndef update():\n    global value\n    value = 2",
+            "Literal[1, 2]",
+        ),
+        (
+            "value = 1\ndef update():\n    global value\n    value = 3",
+            "Literal[1, 3]",
+        ),
+        ("value = 1", "Literal[1]"),
+    ] {
+        db.write_file("/src/dependency.py", source)?;
+        let ty = global_symbol(&db, main, "value").place.expect_type();
+        assert_eq!(
+            ty.display(&db, &db.program_environment()).to_string(),
+            expected
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn editing_a_deletion_in_a_loop_updates_boundness() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let path = "/src/main.py";
+    let binding = "value = 1\nwhile True:\n    value = 2\n    break\nvalue";
+    db.write_file(path, binding)?;
+    assert_file_diagnostics(&db, path, &[]);
+    db.write_file(
+        path,
+        "value = 1\nwhile True:\n    del value\n    break\nvalue",
+    )?;
+    assert_file_diagnostics(&db, path, &["Name `value` used when not defined"]);
+    db.write_file(path, binding)?;
+    assert_file_diagnostics(&db, path, &[]);
+    Ok(())
 }
 
 #[test]
@@ -1220,6 +1782,95 @@ fn redundant_elif_fix_preserves_line_endings_and_checks_cleanly() -> anyhow::Res
 }
 
 #[test]
+fn inserting_a_binding_before_a_function_preserves_importer_inference() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let function = "def callback() -> int: return 1\n";
+    db.write_file("/src/api.py", function)?;
+    db.write_dedented(
+        "/src/main.py",
+        "
+        from api import callback
+
+        def get_callback():
+            return callback
+        ",
+    )?;
+    assert_file_diagnostics(&db, "/src/main.py", &[]);
+
+    // The new binding changes the callback's place ID, but not its body scope.
+    db.write_file("/src/api.py", format!("import os\n{function}"))?;
+    db.clear_salsa_events();
+    assert_file_diagnostics(&db, "/src/main.py", &[]);
+    let events = db.take_salsa_events();
+    assert_function_query_was_not_run_by_name(&db, "infer_scope_types_impl", None, &events);
+    Ok(())
+}
+
+#[test]
+fn overload_signatures_track_imported_annotations() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_dedented(
+        "/src/api.pyi",
+        r#"
+        from typing import overload
+        from payload import Result
+
+        @overload
+        def parse(value: int) -> Result: ...
+        @overload
+        def parse(value: bytes) -> bytes: ...
+        "#,
+    )?;
+    db.write_dedented(
+        "/src/main.py",
+        r#"
+        from typing import reveal_type
+        from api import parse
+
+        reveal_type((parse(1), parse(b"x")))
+        "#,
+    )?;
+
+    for (payload, expected) in [
+        ("int", "tuple[int, bytes]"),
+        ("str", "tuple[str, bytes]"),
+        ("int", "tuple[int, bytes]"),
+    ] {
+        db.write_file("/src/payload.py", format!("Result = {payload}"))?;
+        assert_revealed_type(&db, "/src/main.py", expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn parameter_lookup_does_not_infer_unrelated_definitions() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_dedented(
+        "/src/main.py",
+        "
+        unrelated = 42
+        def f(x: int = 1): y = x
+        ",
+    )?;
+    let file = system_path_to_file(&db, "/src/main.py")?;
+    db.clear_salsa_events();
+    let place = get_symbol(&db, "/src/main.py", &["f"], "x");
+    let ty = place.expect_type();
+    assert_eq!(
+        ty.display(&db, &db.program_environment()).to_string(),
+        "int"
+    );
+    let events = db.take_salsa_events();
+    assert_function_query_was_not_run(
+        &db,
+        infer_definition_types,
+        first_public_binding(&db, file, "unrelated"),
+        &events,
+    );
+    Ok(())
+}
+
+#[test]
 fn function_inference_regions_are_disjoint() -> anyhow::Result<()> {
     let mut db = setup_db();
     db.write_dedented(
@@ -1360,6 +2011,76 @@ fn parameter_default_presence_invalidates_caller() -> anyhow::Result<()> {
 }
 
 #[test]
+fn instance_classification_tracks_ancestor_edits() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let main = "/src/main.py";
+    db.write_file(main, "from other import C\ndef f(value: C): pass\n")?;
+    for base in ["object", "Any", "TypedDict", "object"] {
+        db.write_file(
+            "/src/other.pyi",
+            format!(
+                "from typing import Any, TypedDict\nclass Base({base}): ...\nclass C(Base): ...\n"
+            ),
+        )?;
+        let value = get_symbol(&db, main, &["f"], "value").expect_type();
+        if base == "TypedDict" {
+            assert_matches!(value, Type::TypedDict(_));
+        } else {
+            assert_matches!(value, Type::NominalInstance(instance)
+                if instance.inherits_from_explicit_any() == (base == "Any"));
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn inherited_writes_follow_changes_to_frozen_bases() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let path = "/src/main.py";
+    db.write_file(
+        path,
+        "\
+from base import Base
+
+class Child[T](Base[T]): ...
+
+def update(a: Child[int], b: Child[str]):
+    a.value = 42
+    del b.value
+",
+    )?;
+
+    for frozen in [false, true, false] {
+        let flag = if frozen { "True" } else { "False" };
+        db.write_file(
+            "/src/base.py",
+            format!(
+                "\
+from dataclasses import dataclass
+
+@dataclass(frozen={flag})
+class Base[T]:
+    value: T
+"
+            ),
+        )?;
+        if frozen {
+            assert_file_diagnostics(
+                &db,
+                path,
+                &[
+                    "Property `value` defined in `Child[int]` is read-only",
+                    "Cannot delete attribute `value` on type `Child[str]` whose `__delattr__` method returns `Never`/`NoReturn`",
+                ],
+            );
+        } else {
+            assert_file_diagnostics(&db, path, &[]);
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn dynamic_class_metaclass_updates_after_base_change() -> anyhow::Result<()> {
     let mut db = setup_db();
     let base = "\
@@ -1390,6 +2111,47 @@ reveal_type(type(C))
 
     db.write_file("/src/base.py", base)?;
     assert_revealed_type(&db, "/src/main.py", "<class 'Meta1'>");
+    Ok(())
+}
+
+#[test]
+fn collection_type_follows_edits_to_its_receiver() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    for (statement, expected) in [
+        ("items.append(1)", "list[int]"),
+        ("consume(items)", "list[Unknown]"),
+        ("items.append('x')", "list[str]"),
+    ] {
+        db.write_file(
+            "/src/main.py",
+            format!("from typing_extensions import reveal_type\ndef consume(x: list[int]): ...\nitems = []\n{statement}\nreveal_type(items)"),
+        )?;
+        assert_revealed_type(&db, "/src/main.py", expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn iteration_follows_changes_to_the_iterator() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_file(
+        "/src/main.py",
+        "\
+from typing_extensions import reveal_type
+from source import Items
+
+def use(items: Items):
+    for item in items:
+        reveal_type(item)
+",
+    )?;
+    for element in ["int", "str", "int"] {
+        db.write_file(
+            "/src/source.pyi",
+            format!("class Items:\n    def __iter__(self) -> Items: ...\n    def __next__(self) -> {element}: ..."),
+        )?;
+        assert_revealed_type(&db, "/src/main.py", element);
+    }
     Ok(())
 }
 
@@ -1489,6 +2251,28 @@ fn recursive_protocol_materialization_tracks_member_type_changes() -> anyhow::Re
 }
 
 #[test]
+fn abstract_methods_track_changes_to_identity_decorators() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let module = "/src/main.py";
+    db.write_file(
+        module,
+        "from decorate import decorate\nclass Base:\n    @decorate\n    def method(self) -> int: return 1\nBase()",
+    )?;
+    let decorator = "/src/decorate.py";
+    let identity = "from typing import Callable, TypeVar\nF = TypeVar('F', bound=Callable)\ndef decorate(f: F) -> F: return f";
+
+    db.write_file(decorator, identity)?;
+    assert_file_diagnostics(&db, module, &[]);
+
+    db.write_file(decorator, "from abc import abstractmethod as decorate")?;
+    assert_file_diagnostics(&db, module, &["Cannot instantiate abstract class `Base`"]);
+
+    db.write_file(decorator, identity)?;
+    assert_file_diagnostics(&db, module, &[]);
+    Ok(())
+}
+
+#[test]
 fn dependency_internal_symbol_change() -> anyhow::Result<()> {
     let mut db = setup_db();
 
@@ -1568,6 +2352,383 @@ fn dependency_unrelated_symbol() -> anyhow::Result<()> {
         first_public_binding(&db, a, "x"),
         &events,
     );
+    Ok(())
+}
+
+#[test]
+fn specialized_alias_values_track_imported_types() -> anyhow::Result<()> {
+    let mut db = TestDbBuilder::new()
+        .with_python_version(PythonVersion::PY312)
+        .build()?;
+    db.write_dedented(
+        "/src/aliases.py",
+        r#"
+        from typing import TypeAliasType, TypeVar
+        from payload import Payload
+
+        type Declared[T] = tuple[T, Payload]
+        T = TypeVar("T")
+        Manual = TypeAliasType("Manual", tuple[T, Payload], type_params=(T,))
+        "#,
+    )?;
+    db.write_dedented(
+        "/src/main.py",
+        r#"
+        from typing import reveal_type
+        from aliases import Declared, Manual
+
+        def check(declared: Declared[int], manual: Manual[bytes]):
+            reveal_type((declared[1], manual[1]))
+        "#,
+    )?;
+
+    for (payload, expected) in [
+        ("int", "tuple[int, int]"),
+        ("str", "tuple[str, str]"),
+        ("int", "tuple[int, int]"),
+    ] {
+        db.write_file("/src/payload.py", format!("Payload = {payload}"))?;
+        assert_revealed_type(&db, "/src/main.py", expected);
+    }
+    Ok(())
+}
+
+#[test]
+fn dependency_implicit_alias_definition() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_file(
+        "/src/main.py",
+        "from aliases import Alias\nvalue: Alias = []",
+    )?;
+    let main = system_path_to_file(&db, "/src/main.py")?;
+
+    for (alias, unrelated, should_run) in [
+        ("list[int]", 1, true),
+        // The alias's meaning is unchanged by edits elsewhere in its defining module.
+        ("list[int]", 2, false),
+        ("list[str]", 2, true),
+    ] {
+        let source = format!("Alias = {alias}\ndef unrelated(): return {unrelated}");
+        db.write_file("/src/aliases.py", source)?;
+        db.clear_salsa_events();
+
+        let value = global_symbol(&db, main, "value").place.expect_type();
+        assert_eq!(
+            value.display(&db, &db.program_environment()).to_string(),
+            alias
+        );
+
+        let events = db.take_salsa_events();
+        let definition = first_public_binding(&db, main, "value");
+        if should_run {
+            assert_function_query_was_run(&db, infer_definition_types, definition, &events);
+        } else {
+            assert_function_query_was_not_run(&db, infer_definition_types, definition, &events);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn statement_call_index_survives_unrelated_revisions() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    // Project files have LOW durability, unlike setup_db's search paths.
+    db.files().try_add_root(
+        &db,
+        ruff_db::system::SystemPath::new("/src/project"),
+        ruff_db::files::FileRootKind::Project,
+    );
+    let source = "def run(callback):\n    callback()\n";
+    db.write_file("/src/project/target.py", source)?;
+    let file = system_path_to_file(&db, "/src/project/target.py")?;
+    semantic_index(&db, program_file(&db, file));
+
+    db.synthetic_write(salsa::Durability::LOW);
+    db.clear_salsa_events();
+    semantic_index(&db, program_file(&db, file));
+    let events = db.take_salsa_events();
+    assert_function_query_was_not_run(&db, semantic_index, program_file(&db, file), &events);
+    assert!(
+        !events.iter().any(|event| matches!(
+            event.kind,
+            salsa::EventKind::DidValidateInternedValue { key, .. }
+                if db.ingredient_debug_name(key.ingredient_index()) == "CallableAndCallExpr"
+        )),
+        "validating the semantic index depended on an interned call key"
+    );
+
+    db.write_file("/src/project/target.py", format!("{source}changed = 1\n"))?;
+    semantic_index(&db, program_file(&db, file));
+    let events = db.take_salsa_events();
+    assert_function_query_was_run(&db, semantic_index, program_file(&db, file), &events);
+    Ok(())
+}
+
+#[test]
+fn declared_instance_attribute_avoids_inferring_method_assignments() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_file("/src/dependency.py", "value = 42")?;
+    db.write_dedented(
+        "/src/model.py",
+        r#"
+        class Model:
+            value: int
+
+            def reset(self):
+                from dependency import value
+                self.value = value
+        "#,
+    )?;
+    db.write_dedented(
+        "/src/main.py",
+        r#"
+        from model import Model
+
+        def read(model: Model):
+            return model.value
+        "#,
+    )?;
+
+    let dependency = system_path_to_file(&db, "/src/dependency.py")?;
+    db.clear_salsa_events();
+    assert_file_diagnostics(&db, "/src/main.py", &[]);
+    let events = db.take_salsa_events();
+
+    // The declaration determines the result. Looking up `Model.value` should not even
+    // index modules that are only used by assignments to it in method bodies.
+    assert_function_query_was_not_run(&db, semantic_index, program_file(&db, dependency), &events);
+
+    Ok(())
+}
+
+#[test]
+fn inherited_annotation_added_and_removed() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_file(
+        "/src/child.py",
+        "from parent import Parent\nclass Child(Parent):\n    items = []\nitems = Child.items",
+    )?;
+
+    for (body, expected) in [
+        ("pass", "list[Unknown]"),
+        ("items: list[int]", "list[int]"),
+        ("items: list[str]", "list[str]"),
+        ("pass", "list[Unknown]"),
+    ] {
+        db.write_file("/src/parent.py", format!("class Parent: {body}"))?;
+        let child = system_path_to_file(&db, "/src/child.py").unwrap();
+        let items = global_symbol(&db, child, "items").place.expect_type();
+        assert_eq!(
+            items.display(&db, &db.program_environment()).to_string(),
+            expected
+        );
+    }
+    Ok(())
+}
+
+fn infer_class_body(db: &TestDb, path: &str, name: &str) {
+    let file = program_file(db, system_path_to_file(db, path).unwrap());
+    let module = parsed_module(db, file.python_file(db)).load(db);
+    let scope = semantic_index(db, file)
+        .scope_ids()
+        .find(|scope| scope.name(db, &module) == name)
+        .unwrap();
+    infer_complete_scope_types(db, scope);
+}
+
+#[test]
+fn recursive_inherited_annotation_after_looking_up_subclass_attribute() -> anyhow::Result<()> {
+    let mut db = TestDbBuilder::new()
+        .with_python_version(PythonVersion::PY312)
+        .build()?;
+    let path = "/src/main.py";
+    db.write_dedented(
+        path,
+        r#"
+        from typing import NamedTuple, Protocol, overload, reveal_type
+
+        class Result:
+            type Item = int
+
+        class HasStrKind(Protocol):
+            kind: type[str] | None
+
+        class Base:
+            kind: type["Selected.Item"] | None
+
+        class Record(NamedTuple):
+            item: "Selected.Item"
+
+        @overload
+        def choose[T: HasStrKind](cls: type[T]) -> type[T]: ...
+        @overload
+        def choose(cls: type[Base]) -> type[Result]: ...
+        def choose(cls):
+            return Result if issubclass(cls, Base) else cls
+
+        class Child(Base, Record):
+            kind = int
+            Item = kind
+
+        Selected = choose(Child)
+        reveal_type(Selected)
+        "#,
+    )?;
+
+    // Hovering over `kind` can start inference here, before we check the call to `choose`.
+    infer_class_body(&db, path, "Child");
+    assert_revealed_type(&db, path, "type[Result]");
+    Ok(())
+}
+
+fn setup_recursive_inheritance() -> anyhow::Result<TestDb> {
+    let mut db = TestDbBuilder::new()
+        .with_python_version(PythonVersion::PY312)
+        .build()?;
+    db.write_dedented(
+        "/src/choose.py",
+        r#"
+        from typing import Protocol, overload
+
+        class Fallback:
+            type Item = int
+
+        class HasStr(Protocol):
+            x: type[str]
+
+        @overload
+        def choose[T: HasStr](cls: type[T]) -> type[T]: ...
+        @overload
+        def choose(cls: type) -> type[Fallback]: ...
+        def choose(cls):
+            return cls if cls.x is str else Fallback
+        "#,
+    )?;
+    Ok(db)
+}
+
+#[test]
+fn recursive_inherited_annotation_after_editing_generic_base() -> anyhow::Result<()> {
+    let mut db = setup_recursive_inheritance()?;
+    let parent = "class Base[T]:\n    x: type[T]\n";
+    let child = "/src/child.py";
+    db.write_file("/src/parent.py", parent)?;
+    db.write_dedented(
+        child,
+        r#"
+        from typing import TypeAlias
+        from choose import choose
+        from parent import Base
+
+        @choose
+        class Child(Base["Selected.Item"]):
+            y = 1
+            x = str
+
+        class Other(Child):
+            x = str
+            y = 1
+            Item: TypeAlias = x
+
+        Selected = choose(Other)
+        "#,
+    )?;
+
+    // Hover over Child.x, edit the base, then hover over Other.y.
+    infer_class_body(&db, child, "Child");
+    db.write_file("/src/parent.py", format!("{parent}\n"))?;
+    infer_class_body(&db, child, "Other");
+    assert_file_diagnostics(&db, child, &[]);
+    Ok(())
+}
+
+#[test]
+fn recursive_inherited_annotation_with_multiple_assignments() -> anyhow::Result<()> {
+    let mut db = setup_recursive_inheritance()?;
+    let parent = indoc::indoc! {r#"
+        from typing import TYPE_CHECKING
+        if TYPE_CHECKING:
+            from child import Selected
+
+        class Base[T]: pass
+        class OtherBase:
+            x: "Selected.Item"
+    "#};
+    let child = "/src/child.py";
+    db.write_file("/src/parent.py", parent)?;
+    db.write_dedented(
+        child,
+        r#"
+        from choose import choose
+        from parent import Base, OtherBase
+
+        class Child(Base["SelectedOther.Item"]):
+            x = 0
+            x = 1
+
+        Selected = choose(Child)
+
+        class Other(OtherBase):
+            x = 1
+
+        SelectedOther = choose(Other)
+        attr = Child.x
+        "#,
+    )?;
+
+    // Looking up `Child.x` uses the last assignment. Hovering in `Child` infers both.
+    let file = system_path_to_file(&db, child)?;
+    let attr = global_symbol(&db, file, "attr").place.expect_type();
+    assert_eq!(
+        attr.display(&db, &db.program_environment()).to_string(),
+        "int"
+    );
+    db.write_file("/src/parent.py", format!("{parent}\n"))?;
+    infer_class_body(&db, child, "Child");
+    db.write_file(
+        "/src/parent.py",
+        parent.replace("x: \"Selected.Item\"", "pass"),
+    )?;
+    assert_file_diagnostics(&db, child, &[]);
+    Ok(())
+}
+
+#[test]
+fn inherited_class_defaults_avoid_inferring_instance_assignments() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_file("/src/dependency.py", "value = 'updated'")?;
+    db.write_dedented(
+        "/src/bases.py",
+        r#"
+        class First:
+            value: int = 0
+
+        class Second:
+            value: str = ""
+
+            def reset(self):
+                from dependency import value
+                self.value = value
+        "#,
+    )?;
+    db.write_dedented(
+        "/src/main.py",
+        r#"
+        from bases import First, Second
+
+        class Child(First, Second): ...
+        "#,
+    )?;
+
+    let dependency = system_path_to_file(&db, "/src/dependency.py")?;
+    db.clear_salsa_events();
+    assert_file_diagnostics(
+        &db,
+        "/src/main.py",
+        &["Incompatible inherited attribute `value`"],
+    );
+    let events = db.take_salsa_events();
+    assert_function_query_was_not_run(&db, semantic_index, program_file(&db, dependency), &events);
     Ok(())
 }
 

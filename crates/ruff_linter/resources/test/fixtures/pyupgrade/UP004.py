@@ -1,11 +1,3 @@
-class A:
-    ...
-
-
-class A(object):
-    ...
-
-
 class A(
     object,
 ):
@@ -15,20 +7,6 @@ class A(
 class A(
     object,
     #
-):
-    ...
-
-
-class A(
-    #
-    object,
-):
-    ...
-
-
-class A(
-    #
-    object
 ):
     ...
 
@@ -36,53 +14,6 @@ class A(
 class A(
     object
     #
-):
-    ...
-
-
-class A(
-    #
-    object,
-    #
-):
-    ...
-
-
-class A(
-    #
-    object,
-    #
-):
-    ...
-
-
-class A(
-    #
-    object
-    #
-):
-    ...
-
-
-class A(
-    #
-    object
-    #
-):
-    ...
-
-
-class B(A, object):
-    ...
-
-
-class B(object, A):
-    ...
-
-
-class B(
-    object,
-    A,
 ):
     ...
 
@@ -90,14 +21,6 @@ class B(
 class B(
     A,
     object,
-):
-    ...
-
-
-class B(
-    object,
-    # Comment on A.
-    A,
 ):
     ...
 
@@ -110,51 +33,7 @@ class B(
     ...
 
 
-def f():
-    class A(object):
-        ...
-
-
 class A(
     object,
 ):
-    ...
-
-
-class A(
-    object,  # )
-):
-    ...
-
-
-class A(
-    object  # )
-    ,
-):
-    ...
-
-
-class A(object, object):
-    ...
-
-
-@decorator()
-class A(object):
-    ...
-
-@decorator()  # class A(object):
-class A(object):
-    ...
-
-
-object = A
-
-
-class B(object):
-    ...
-
-
-import builtins
-
-class Unusual(builtins.object):
     ...

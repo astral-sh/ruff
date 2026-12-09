@@ -100,6 +100,30 @@ kind = "constant"
 level = "expect"
 reason = "public cursor documentation links to this end-of-file sentinel"
 
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::list_members::all_members"
+kind = "function"
+level = "expect"
+reason = "lets third-party library users list the members of an arbitrary type"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::list_members::Member::name"
+kind = "field"
+level = "expect"
+reason = "third-party library users read the names of members returned by `all_members`"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::list_members::Member::ty"
+kind = "field"
+level = "expect"
+reason = "third-party library users read the types of members returned by `all_members`"
+
 # Keep APIs referenced by public documentation or paired with sibling APIs.
 
 [[override]]
@@ -513,7 +537,7 @@ reason = "the public semantic model exposes its file identity and source locatio
 [[override]]
 lint = "hawk::dead_public"
 crate = "ruff_formatter"
-item = "formatter::Formatter::<'_, Context>::state_snapshot"
+item = "formatter::Formatter::<'_, '_, Context>::state_snapshot"
 kind = "inherent_method"
 level = "expect"
 reason = "formatter clients use snapshots to restore state after speculative formatting"
@@ -521,7 +545,7 @@ reason = "formatter clients use snapshots to restore state after speculative for
 [[override]]
 lint = "hawk::dead_public"
 crate = "ruff_formatter"
-item = "formatter::Formatter::<'_, Context>::restore_state_snapshot"
+item = "formatter::Formatter::<'_, '_, Context>::restore_state_snapshot"
 kind = "inherent_method"
 level = "expect"
 reason = "formatter clients use snapshots to restore state after speculative formatting"
@@ -570,14 +594,6 @@ reason = "one-indexed arithmetic intentionally provides checked and saturating o
 lint = "hawk::dead_public"
 crate = "ruff_text_size"
 item = "size::TextSize::saturating_add"
-kind = "inherent_method"
-level = "expect"
-reason = "TextSize intentionally provides both checked and saturating arithmetic"
-
-[[override]]
-lint = "hawk::dead_public"
-crate = "ruff_text_size"
-item = "size::TextSize::saturating_sub"
 kind = "inherent_method"
 level = "expect"
 reason = "TextSize intentionally provides both checked and saturating arithmetic"
@@ -671,7 +687,7 @@ level = "expect"
 reason = "lint level predicates intentionally cover every severity"
 
 [[override]]
-lint = "hawk::dead_public"
+lint = "hawk::unnecessary_public"
 crate = "ty_python_semantic"
 item = "lint::Level::is_ignore"
 kind = "inherent_method"
@@ -685,30 +701,6 @@ item = "lint::LintStatus::deprecated"
 kind = "inherent_method"
 level = "expect"
 reason = "lint status constructors intentionally cover every lifecycle state"
-
-[[override]]
-lint = "hawk::dead_public"
-crate = "ty_python_semantic"
-item = "lint::LintRegistryBuilder::register_alias"
-kind = "inherent_method"
-level = "expect"
-reason = "the lint registry intentionally supports aliases before the first alias is added"
-
-[[override]]
-lint = "hawk::dead_public"
-crate = "ty_python_semantic"
-item = "lint::LintRegistry::aliases"
-kind = "inherent_method"
-level = "expect"
-reason = "lint registry queries intentionally cover aliases and removed rules"
-
-[[override]]
-lint = "hawk::dead_public"
-crate = "ty_python_semantic"
-item = "lint::LintRegistry::removed"
-kind = "inherent_method"
-level = "expect"
-reason = "lint registry queries intentionally cover aliases and removed rules"
 
 [[override]]
 lint = "hawk::dead_public"
@@ -911,6 +903,14 @@ level = "expect"
 reason = "command environment methods mirror the standard library Command API"
 
 [[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_core"
+item = "expression::Expression::<'db>::new"
+kind = "inherent_method"
+level = "expect"
+reason = "preserve the public constructor that Salsa generated for Expression"
+
+[[override]]
 lint = "hawk::dead_public"
 crate = "ty_python_core"
 item = "expression::Expression::<'db>::program"
@@ -1020,7 +1020,7 @@ reason = "group mode predicates intentionally expose a consistent public interfa
 [[override]]
 lint = "hawk::unnecessary_public"
 crate = "ruff_formatter"
-item = "formatter::Formatter::<'buf, Context>::intern_vec"
+item = "formatter::Formatter::<'buf, 'state, Context>::intern_vec"
 kind = "inherent_method"
 level = "expect"
 reason = "the public formatter API supports interning prebuilt format elements"

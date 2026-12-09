@@ -36,6 +36,23 @@ with suppress(ValueError):
 reveal_type(result)  # revealed: None | str
 ```
 
+If either conversion raises `ValueError`, `state.step` keeps its last assigned value. If both
+succeed, it reaches `2`.
+
+```py
+class State:
+    step: int
+
+def parse(state: State, first: str, second: str) -> None:
+    state.step = 0
+    with suppress(ValueError):
+        int(first)
+        state.step = 1
+        int(second)
+        state.step = 2
+    reveal_type(state.step)  # revealed: Literal[0, 1, 2]
+```
+
 A new name may remain undefined when an exception interrupts its assignment:
 
 ```py
@@ -196,7 +213,7 @@ continue without returning a value:
 def may_raise() -> int:
     raise ValueError
 
-# error: [invalid-return-type] "Function can implicitly return `None`, which is not assignable to return type `int`"
+# error: [invalid-implicit-return] "Function can implicitly return `None`, which is not assignable to return type `int`"
 def interrupted_return() -> int:
     with suppress(ValueError):
         return may_raise()
@@ -251,6 +268,25 @@ def cleanup_before_suppression() -> None:
     reveal_type(result)  # revealed: Literal["cleaned"]
 ```
 
+The manager can suppress a failed lookup before, inside, or after the `try`. If the inner lookup
+fails, cleanup replaces `"busy"` before the exception reaches the manager.
+
+```py
+def cleanup_between_lookups(row: dict[str, int]) -> None:
+    state = "before"
+    with suppress(KeyError):
+        row["first"]
+        try:
+            state = "busy"
+            row[state]
+        finally:
+            state = "cleaned"
+        state = "after"
+        row["third"]
+        state = "done"
+    reveal_type(state)  # revealed: Literal["before", "cleaned", "after", "done"]
+```
+
 ## Eager expressions inside a suppressing context manager
 
 A list comprehension evaluates its body eagerly, so a context manager can suppress an exception
@@ -262,7 +298,7 @@ from contextlib import suppress
 def may_raise() -> int:
     raise ValueError
 
-# error: [invalid-return-type] "Function can implicitly return `None`, which is not assignable to return type `int`"
+# error: [invalid-implicit-return] "Function can implicitly return `None`, which is not assignable to return type `int`"
 def eager_comprehension() -> int:
     with suppress(ValueError):
         [may_raise() for _ in [0]]
@@ -272,7 +308,7 @@ def eager_comprehension() -> int:
 Generator expressions are also assumed to run eagerly, so their exceptions can be suppressed:
 
 ```py
-# error: [invalid-return-type] "Function can implicitly return `None`, which is not assignable to return type `int`"
+# error: [invalid-implicit-return] "Function can implicitly return `None`, which is not assignable to return type `int`"
 def eager_generator() -> int:
     with suppress(ValueError):
         (may_raise() for _ in [0])

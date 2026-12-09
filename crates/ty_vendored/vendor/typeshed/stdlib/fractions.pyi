@@ -1,13 +1,14 @@
 """Fraction, infinite-precision, rational numbers."""
 
 import sys
+from _typeshed import FloatInt
 from collections.abc import Callable
 from decimal import Decimal
 from numbers import Rational, Real
 from typing import Any, Literal, Protocol, SupportsIndex, TypeAlias, overload, type_check_only
 from typing_extensions import Self
 
-_ComparableNum: TypeAlias = int | float | Decimal | Real
+_ComparableNum: TypeAlias = float | int | Decimal | Real
 
 __all__ = ["Fraction"]
 
@@ -71,7 +72,7 @@ class Fraction(Rational):
 
         """
     @overload
-    def __new__(cls, numerator: float | Decimal | str) -> Self: ...
+    def __new__(cls, numerator: FloatInt | Decimal | str) -> Self: ...
     if sys.version_info >= (3, 14):
         @overload
         def __new__(cls, numerator: _ConvertibleToIntegerRatio) -> Self:
@@ -107,7 +108,7 @@ class Fraction(Rational):
             """
 
     @classmethod
-    def from_float(cls, f: float) -> Self:
+    def from_float(cls, f: FloatInt) -> Self:
         """Converts a finite float to a rational number, exactly.
 
         Beware that Fraction.from_float(0.3) != Fraction(3, 10).
@@ -276,13 +277,13 @@ class Fraction(Rational):
 
     if sys.version_info >= (3, 14):
         @overload
-        def __rpow__(b, a: float | Fraction, modulo: None = None) -> float:
+        def __rpow__(b, a: FloatInt | Fraction, modulo: None = None) -> float:
             """a ** b"""
         @overload
         def __rpow__(b, a: complex, modulo: None = None) -> complex: ...
     else:
         @overload
-        def __rpow__(b, a: float | Fraction) -> float:
+        def __rpow__(b, a: FloatInt | Fraction) -> float:
             """a ** b"""
         @overload
         def __rpow__(b, a: complex) -> complex: ...
@@ -356,7 +357,7 @@ class Fraction(Rational):
 
     if sys.version_info >= (3, 14):
         @classmethod
-        def from_number(cls, number: float | Rational | _ConvertibleToIntegerRatio) -> Self:
+        def from_number(cls, number: FloatInt | Rational | _ConvertibleToIntegerRatio) -> Self:
             """Converts a finite real number to a rational number, exactly.
 
             Beware that Fraction.from_number(0.3) != Fraction(3, 10).

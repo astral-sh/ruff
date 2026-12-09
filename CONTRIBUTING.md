@@ -335,6 +335,19 @@ max-line-length = 100
 
 Mdtests are run as part of a normal `cargo test` invocation as part of the `ruff_mdtest` crate.
 
+#### Testing preview behavior
+
+Ruff runs each mdtest in both stable and preview mode unless its TOML configuration sets
+`preview` or `lint.preview`. When testing new preview behavior, prefer a dedicated section
+with `preview = true` so you can use plain `# error` and `# snapshot` assertions throughout.
+
+When one example illustrates how the modes differ, use `# error(preview)` or `# snapshot(preview)`
+for assertions that apply only in preview. Use `(stable)` for assertions that apply only in stable mode.
+
+If both modes need snapshots and the output differs, use separate sections with `preview = false`
+and `preview = true`. Section-level `<!-- snapshot-diagnostics -->` snapshots always require an
+explicit `preview` or `lint.preview` setting.
+
 ### Example: Adding an auto-fix
 
 Sometimes a lint violation has a natural fix in the form of an edit to the
@@ -403,7 +416,7 @@ Finally, regenerate the documentation and generated code with `cargo dev generat
 ### Opening a PR
 
 After you finish your changes, the next step is to open a PR. By default, two
-sections will be filled into the PR body: the summary and the test plan.
+sections will be filled into the PR body: the summary and optional notes to reviewers.
 
 #### The summary
 
@@ -422,12 +435,17 @@ You can find examples of excellent issues and PRs by searching for the
 [`great writeup`](https://github.com/astral-sh/ruff/issues?q=label%3A%22great%20writeup%22)
 label.
 
-#### The test plan
+#### Notes to reviewers (optional)
 
-The test plan is likely to be shorter than the summary and can be as simple as
-"Added new snapshot tests for `RUF123`," at least for rule bugs. For LSP or some
-types of CLI changes, in particular, it can also be helpful to include
-screenshots or recordings of your change in action.
+Omit this section if you have nothing to add to the summary. You can use it to
+explain how your PR fits into a larger effort.
+
+If you tested something manually that CI doesn't cover, describe what you found
+and why the check couldn't be automated. For LSP or CLI changes, screenshots or
+recordings can help reviewers see the change in action.
+
+Reviewers can see the CI results on the PR, so don't list checks that CI
+already runs.
 
 #### Ecosystem report
 
@@ -528,9 +546,9 @@ review and remaining preparation steps below. To prepare the release locally, st
 
 1. Merge the PR
 
-1. Run the [release workflow](https://github.com/astral-sh/ruff/actions/workflows/release.yml) with:
-
-    - The new version number (without starting `v`)
+1. Run the [release workflow](https://github.com/astral-sh/ruff/actions/workflows/release.yml) from
+    `main`. The workflow reads the version from `crates/ruff/Cargo.toml` and rejects versions that
+    already have a GitHub release. Enable **dry-run** to build release artifacts without publishing.
 
 1. Request a deployment approval from another team member
 
@@ -542,7 +560,7 @@ review and remaining preparation steps below. To prepare the release locally, st
         jobs](https://docs.github.com/en/actions/managing-workflow-runs/re-running-workflows-and-jobs#re-running-failed-jobs-in-a-workflow) and not just a single failed job.
     1. Wait for aforementioned approval
     1. Upload to PyPI.
-    1. Create and push the Git tag (as extracted from `pyproject.toml`). We create the Git tag only
+    1. Create and push the Git tag for the resolved version. We create the Git tag only
         after building the wheels and uploading to PyPI, since we can't delete or modify the tag ([#4468](https://github.com/astral-sh/ruff/issues/4468)).
     1. Attach artifacts to draft GitHub release
     1. Trigger downstream repositories. This can fail non-catastrophically, as we can run any
@@ -559,8 +577,10 @@ review and remaining preparation steps below. To prepare the release locally, st
     1. Run `uv run scripts/update_schemastore.py --proto <https|ssh>`
     1. Once run successfully, you should follow the link in the output to create a PR.
 
-1. Update the [`ruff-vscode`](https://github.com/astral-sh/ruff-vscode) repository by following
-    the [release instructions](https://github.com/astral-sh/ruff-vscode/blob/main/CONTRIBUTING.md#release) there.
+1. A stable Ruff release starts the [VS Code extension preparation workflow](https://github.com/astral-sh/ruff-vscode/actions/workflows/release-prepare.yml)
+    with the released Ruff version. After the extension builds succeed, approve its `release-gate` to
+    publish to VS Code Marketplace and Open VSX. See the [extension release instructions](https://github.com/astral-sh/ruff-vscode/blob/main/CONTRIBUTING.md#release)
+    to start the workflow manually if needed.
 
 ## Ecosystem CI
 

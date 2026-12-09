@@ -1,5 +1,6 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast as ast;
+use ruff_python_ast::name::QualifiedName;
 
 use crate::Violation;
 use crate::checkers::ast::Checker;
@@ -54,10 +55,9 @@ use crate::rules::flake8_pytest_style::rules::is_pytest_raises;
 ///
 /// ```python
 /// import pytest
-/// import re
 ///
 ///
-/// with pytest.raises(Exception, "A full sentence\\."):
+/// with pytest.raises(Exception, match="A full sentence\\."):
 ///     do_thing_that_raises()
 /// ```
 ///
@@ -81,8 +81,12 @@ impl Violation for PytestRaisesAmbiguousPattern {
 }
 
 /// RUF043
-pub(crate) fn pytest_raises_ambiguous_pattern(checker: &Checker, call: &ast::ExprCall) {
-    if !is_pytest_raises(&call.func, checker.semantic()) {
+pub(crate) fn pytest_raises_ambiguous_pattern(
+    checker: &Checker,
+    call: &ast::ExprCall,
+    qualified_name: &QualifiedName,
+) {
+    if !is_pytest_raises(qualified_name) {
         return;
     }
 

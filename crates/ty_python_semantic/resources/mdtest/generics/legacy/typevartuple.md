@@ -64,10 +64,53 @@ from typing import Generic, TypeVarTuple
 
 Ts1 = TypeVarTuple("Ts1")
 
-# error: [mismatched-type-name]
+# snapshot: mismatched-typevartuple-name
 Ts2 = TypeVarTuple("Ts3")
 
 class Array(Generic[*Ts2]): ...
+```
+
+```snapshot
+warning[mismatched-typevartuple-name]: The name passed to `TypeVarTuple` must match the variable it is assigned to
+ --> src/mdtest_snippet.py:6:20
+  |
+6 | Ts2 = TypeVarTuple("Ts3")
+  |                    ^^^^^ Expected "Ts2", got "Ts3"
+help: Use `"Ts2"` as the name
+  |
+5 | # snapshot: mismatched-typevartuple-name
+  - Ts2 = TypeVarTuple("Ts3")
+6 + Ts2 = TypeVarTuple("Ts2")
+7 |
+  |
+```
+
+### Name supplied at runtime
+
+When ty cannot verify the name match, it displays the `TypeVarTuple` using the assignment target.
+
+```py
+from typing_extensions import TypeVarTuple
+
+def runtime_name() -> str:
+    return "Ts"
+
+Ts = TypeVarTuple(runtime_name())  # error: [mismatched-typevartuple-name]
+
+def as_ints(values: tuple[*Ts]) -> tuple[int, ...]:
+    # snapshot: invalid-explicit-return
+    return values
+```
+
+```snapshot
+error[invalid-explicit-return]: Return type does not match returned value
+  --> src/mdtest_snippet.py:10:12
+   |
+ 8 | def as_ints(values: tuple[*Ts]) -> tuple[int, ...]:
+   |                                    --------------- Expected `tuple[int, ...]` because of return type
+ 9 |     # snapshot: invalid-explicit-return
+10 |     return values
+   |            ^^^^^^ expected `tuple[int, ...]`, found `tuple[*Ts@as_ints]`
 ```
 
 ### Bounds and constraints
@@ -505,6 +548,22 @@ reveal_type(Between().attr)  # revealed: tuple[Unknown, *tuple[Unknown, ...], Un
 reveal_type(Between[int]().attr)  # revealed: tuple[Unknown, *tuple[Unknown, ...], Unknown]
 ```
 
+### Inherited methods on variadic tuple subclasses
+
+A tuple subclass inherits `__reversed__` from `Sequence`. Its type arguments still apply when
+looking up a method on one of the returned elements.
+
+```py
+from typing import Generic, TypeVarTuple, Unpack
+
+Ts = TypeVarTuple("Ts")
+
+class Parts(tuple[Unpack[Ts]], Generic[Unpack[Ts]]): ...
+
+def count_matches(parts: Parts[str, str]) -> int:
+    return next(parts.__reversed__()).count("x")  # no diagnostic
+```
+
 ### Inherited specializations containing `Never`
 
 A `Never` argument in a variadic generic must retain its position when a subclass forwards its type
@@ -552,7 +611,7 @@ def _(result: Result[str]) -> None:
 ### `TypeVarTuple` with `ParamSpec`
 
 ```py
-from typing import Callable, Generic, TypeVarTuple, ParamSpec
+from typing import Callable, Generic, ParamSpec, TypeVar, TypeVarTuple, Unpack
 
 P = ParamSpec("P")
 Ts = TypeVarTuple("Ts")
@@ -569,6 +628,64 @@ reveal_type(TypeVarTupleWithParamSpec[str, int]().fn)  # revealed: (...) -> tupl
 
 reveal_type(TypeVarTupleWithParamSpec[str, int, []]().fn)  # revealed: () -> tuple[str, int]
 reveal_type(TypeVarTupleWithParamSpec[str, int, ...]().fn)  # revealed: (...) -> tuple[str, int]
+```
+
+An empty tuple unpack leaves the preceding arguments in their original slots.
+
+```py
+T = TypeVar("T")
+
+class WithSuffix(Generic[*Ts, P, T]):
+    fn: Callable[P, tuple[*Ts, T]]
+
+def shifted(x: WithSuffix[int, [str], bytes, Unpack[tuple[()]]]) -> None:
+    reveal_type(x.fn)  # revealed: (str, /) -> tuple[int, bytes]
+```
+
+### Defaulted `ParamSpec` after a `TypeVarTuple`
+
+Ordinary type arguments go into the pack. An explicit parameter list overrides the `ParamSpec`
+default.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Any, Callable, Concatenate, Generic, ParamSpec, TypeVarTuple
+
+Ts = TypeVarTuple("Ts")
+P = ParamSpec("P", default=[bool])
+
+class Callback(Generic[*Ts, P]):
+    fn: Callable[P, tuple[*Ts]]
+
+reveal_type(Callback[int, str]().fn)  # revealed: (bool, /) -> tuple[int, str]
+reveal_type(Callback[list[int]]().fn)  # revealed: (bool, /) -> tuple[list[int]]
+reveal_type(Callback[int, [str]]().fn)  # revealed: (str, /) -> tuple[int]
+reveal_type(Callback[int, [str], *tuple[()]]().fn)  # revealed: (str, /) -> tuple[int]
+reveal_type(Callback[...]().fn)  # revealed: (...) -> tuple[()]
+
+Q = ParamSpec("Q")
+
+def forward(a: Callback[int, Q], b: Callback[str, Concatenate[int, Q]]) -> None:
+    reveal_type(a.fn)  # revealed: (**Q@forward) -> tuple[int]
+    reveal_type(b.fn)  # revealed: (int, /, *args: Q@forward.args, **kwargs: Q@forward.kwargs) -> tuple[str]
+```
+
+After an explicit parameter list, `Any` supplies a gradual signature for the next `ParamSpec`.
+
+```py
+R = ParamSpec("R", default=[bytes])
+
+class Callbacks(Generic[*Ts, P, R]):
+    first: Callable[P, tuple[*Ts]]
+    second: Callable[R, None]
+
+def gradual(x: Callbacks[[str], Any]) -> None:
+    reveal_type(x.first)  # revealed: (str, /) -> tuple[()]
+    reveal_type(x.second)  # revealed: (...) -> None
 ```
 
 ### Inferred specialization from construction
@@ -590,10 +707,12 @@ class Variadic(Generic[*Ts]):
         self.shape = shape
 
 reveal_type(Positional(()))  # revealed: Positional[()]
-reveal_type(Positional((1, "a")))  # revealed: Positional[int, str]
+# TODO: We should promote to `Positional[int, str]` here.
+reveal_type(Positional((1, "a")))  # revealed: Positional[Literal[1], Literal["a"]]
 
 reveal_type(Variadic())  # revealed: Variadic[()]
-reveal_type(Variadic(1, "a"))  # revealed: Variadic[int, str]
+# TODO: We should promote to `Variadic[int, str]` here.
+reveal_type(Variadic(1, "a"))  # revealed: Variadic[Literal[1], Literal["a"]]
 
 def _(i: int, s: str) -> None:
     reveal_type(Positional((i, s)))  # revealed: Positional[int, str]
@@ -645,6 +764,14 @@ reveal_type(WithDefault().attr)  # revealed: tuple[int, str]
 reveal_type(WithDefault[bool, bytes]().attr)  # revealed: tuple[bool, bytes]
 ```
 
+A legacy pack can also use another unpacked pack as its default. Neither pack has to be bound to a
+class or function when it is declared.
+
+```py
+OtherTs = TypeVarTuple("OtherTs")
+CopiedTs = TypeVarTuple("CopiedTs", default=Unpack[OtherTs])  # ok
+```
+
 ### Backported default type arguments
 
 `typing_extensions.TypeVarTuple` backports the `default` parameter to older Python versions.
@@ -687,10 +814,10 @@ class Array(Generic[*Ts]):
         return self
 
     def erase_shape_bottom(self) -> "Bottom[Array[*tuple[Any, ...]]]":
-        return self  # error: [invalid-return-type]
+        return self  # error: [invalid-explicit-return]
 
     def fixed_shape(self) -> "Top[Array[Any]]":
-        return self  # error: [invalid-return-type]
+        return self  # error: [invalid-explicit-return]
 ```
 
 ## Functions
@@ -711,6 +838,151 @@ def tail(head: int, *args: Unpack[Ts]) -> tuple[Unpack[Ts]]:
 reveal_type(tail(*[1, "two", b"three"]))  # revealed: tuple[Literal["two"], Literal[b"three"]]
 reveal_type(tail(*[1], *["two", b"three"]))  # revealed: tuple[Literal["two"], Literal[b"three"]]
 reveal_type(tail(*[1]))  # revealed: tuple[()]
+```
+
+### Contextual arguments in recursive variadic calls
+
+```py
+from functools import partial
+from typing import TypedDict, TypeVarTuple
+
+Ts = TypeVarTuple("Ts")
+
+class Item(TypedDict):
+    value: int
+
+class Boundary(TypedDict):
+    key: str
+
+def collect(*args: *tuple[*Ts]) -> tuple[*Ts]:
+    items: tuple[Item] = collect({"value": 1})  # ok
+    raise NotImplementedError
+
+def check(flag: bool) -> None:
+    f = partial(collect) if flag else collect
+    items: tuple[Item] = f({"value": 1})  # ok
+
+def bounded(*args: *tuple[Boundary, *Ts, Boundary]) -> tuple[int, *Ts, str]:
+    items: tuple[int, Item, str] = bounded({"key": "first"}, {"value": 1}, {"key": "last"})  # ok
+    raise NotImplementedError
+```
+
+### Fixed boundaries in starred variadic parameters
+
+A fixed trailing type in a starred parameter is excluded from the inferred pack, including when the
+arguments come from an unpacked tuple.
+
+```py
+from typing import TypeVarTuple
+
+Ts = TypeVarTuple("Ts")
+
+def bounded(head: int, *rest: *tuple[*Ts, str]) -> tuple[*Ts]:
+    suffix: tuple[bool, str] = (True, "ok")
+    # revealed: tuple[Literal[True]]
+    reveal_type(bounded(1, *suffix))
+    raise NotImplementedError
+```
+
+### Argument context from a type variable tuple
+
+Each argument gets context from its own element of `Ts`. Using the whole tuple for `identity(x)`
+would add an extra tuple layer.
+
+```py
+from typing import Any, Callable, Generic, TypeVar, TypeVarTuple, Unpack, overload
+
+T = TypeVar("T")
+Ts = TypeVarTuple("Ts")
+
+def identity(x: T) -> T:
+    return x
+
+def tail(head: object, *args: Unpack[Ts]) -> tuple[Unpack[Ts]]:
+    return args
+
+def bounded(head: object, *args: *tuple[*Ts, str]) -> tuple[*Ts]:
+    raise NotImplementedError
+
+def check(x: Any, flag: bool, strings: list[str], end: tuple[*tuple[int, ...], str]):
+    reveal_type(tail(None, identity(x)))  # revealed: tuple[Any]
+    reveal_type(tail(None, identity(1 if flag else x)))  # revealed: tuple[Literal[1] | Any]
+    reveal_type(tail(None, *strings, identity(x)))  # revealed: tuple[*tuple[str, ...], Any]
+    # The fixed suffix can come from a splat or from a value between splats.
+    reveal_type(bounded(None, identity(x), *end))  # revealed: tuple[Any, *tuple[int, ...]]
+    reveal_type(bounded(None, identity(x), *strings, "", *strings))  # revealed: tuple[Any, *tuple[str, ...]]
+
+# A pack bound by the outer function has no specialization at the inner call.
+def outer(x: Any, *args: *Ts):
+    def inner(*items: *tuple[*Ts]) -> None: ...
+    inner(reveal_type(identity(x)))  # revealed: Any
+```
+
+The splat fills `head` but has unknown length. The middle callable cannot supply context for the
+final lambda.
+
+```py
+Callbacks = tuple[int, Callable[[int], str], Callable[[str], str]]
+
+def check_open(xs: tuple[*tuple[Any, ...], Any]):
+    a: Callbacks = tail(*xs, lambda s: s.lower())
+    b: Callbacks = bounded(*xs, lambda s: s.lower(), "")
+```
+
+A fixed splat supplies the first element of `Ts`, so the lambda gets context from the second.
+
+```py
+def invoke(fn: Callable[[*Ts], None], *args: *tuple[bytes, *Ts, str]) -> None: ...
+def target(n: int, transform: Callable[[str], str]) -> None: ...
+
+invoke(*(target, b"", 1), lambda s: reveal_type(s).upper(), "")  # revealed: str
+```
+
+Both overloads stay viable when a dynamic argument passes through `identity`
+([ty#5186](https://github.com/astral-sh/ty/issues/5186)).
+
+```py
+A = TypeVar("A")
+B = TypeVar("B")
+
+class F(Generic[A, B]):
+    @overload
+    def __call__(self: "F[Any, tuple[*Ts]]", *args: *Ts) -> int: ...
+    @overload
+    def __call__(self: "F[tuple[*Ts], Any]", *args: *Ts) -> str: ...
+    def __call__(self, *args: Any) -> Any: ...
+
+def check_overloads(f: F[tuple[bytes], tuple[int]], x: Any, y):
+    reveal_type(f(identity(x)))  # revealed: Unknown
+    reveal_type(f(identity(y)))  # revealed: Unknown
+    reveal_type(f(identity(b"")))  # revealed: str
+    f(identity("invalid"))  # error: [no-matching-overload]
+```
+
+### Starred variadic methods on specialized classes
+
+TODO: Specializing a class currently loses fixed suffix boundaries in its methods' starred
+parameters. Both unpacked tuples and direct arguments can then infer the wrong pack.
+
+```py
+from typing import Generic, TypeVar, TypeVarTuple
+
+T = TypeVar("T")
+Ts = TypeVarTuple("Ts")
+
+class C(Generic[T]):
+    def f(self, marker: T, *rest: *tuple[*Ts, str]) -> tuple[*Ts]:
+        raise NotImplementedError
+
+def check(c: C[int], suffix: tuple[bool, str]) -> None:
+    # TODO: Should reveal `tuple[bool]`.
+    # revealed: tuple[bool, str]
+    reveal_type(c.f(1, *suffix))
+
+    # TODO: Should reveal `tuple[bool, bool]` without an argument error.
+    # error: [invalid-argument-type]
+    # revealed: tuple[bool, str]
+    reveal_type(c.f(1, suffix[0], suffix[0], suffix[1]))
 ```
 
 ### Union splatted arguments

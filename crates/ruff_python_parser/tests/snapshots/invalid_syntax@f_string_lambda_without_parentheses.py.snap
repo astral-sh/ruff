@@ -103,12 +103,12 @@ Module(
 
   |
 1 | f"{lambda x: x}"
-  |             ^^ Syntax Error: Expected an expression
+  |    ^^^^^^^^^ Syntax Error: f-string: lambda expressions are not allowed without parentheses
 
 
   |
 1 | f"{lambda x: x}"
-  |    ^^^^^^^^^ Syntax Error: f-string: lambda expressions are not allowed without parentheses
+  |             ^^ Syntax Error: Expected an expression
 
 
   |

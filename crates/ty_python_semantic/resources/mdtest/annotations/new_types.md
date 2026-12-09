@@ -175,16 +175,73 @@ def g(x: RegularCallableTypeOf[j]):
     reveal_type(x)  # revealed: (a: str) -> bytes
 ```
 
-## The name must be a string literal
+When `__call__` returns `Self`, the `NewType` satisfies a callback protocol that also returns
+`Self`. It is also assignable to a `Callable` that returns the `NewType`.
+
+```py
+from typing import Protocol
+from typing_extensions import Self
+
+class SelfCallback(Protocol):
+    def __call__(self) -> Self: ...
+
+class Cloner:
+    def __call__(self) -> Self:
+        return self
+
+NewCloner = NewType("NewCloner", Cloner)
+
+def _(clone: NewCloner):
+    reveal_type(clone())  # revealed: NewCloner
+    callback: SelfCallback = clone  # ok
+    func: Callable[[], NewCloner] = clone  # ok
+```
+
+If the base class explicitly inherits from `Any`, its instances remain assignable to any `Callable`,
+even when the declared `__call__` signature differs.
+
+```py
+class Dynamic(Any):
+    def __call__(self) -> int:
+        return 1
+
+NewDynamic = NewType("NewDynamic", Dynamic)
+
+def _(callback: NewDynamic):
+    func: Callable[[], str] = callback  # ok
+```
+
+## Names passed through a variable
+
+When the name argument has type `str`, `mismatched-newtype-name` reports that ty cannot verify that
+it matches the assignment target. The assigned variable still defines a new type, and diagnostics
+display it using the assigned name.
 
 ```py
 from typing_extensions import NewType
 
 def _(name: str) -> None:
-    _ = NewType(name, int)  # error: [invalid-newtype] "The first argument to `NewType` must be a string literal"
+    UserId = NewType(name, int)  # error: [mismatched-newtype-name]
+    reveal_type(UserId(1))  # revealed: UserId
+
+    def as_user_id(value: int) -> UserId:
+        # snapshot: invalid-explicit-return
+        return value
 ```
 
-However, the literal doesn't necessarily need to be inline, as long as we infer it:
+```snapshot
+error[invalid-explicit-return]: Return type does not match returned value
+ --> src/mdtest_snippet.py:9:16
+  |
+7 |     def as_user_id(value: int) -> UserId:
+  |                                   ------ Expected `UserId` because of return type
+8 |         # snapshot: invalid-explicit-return
+9 |         return value
+  |                ^^^^^ expected `UserId`, found `int`
+```
+
+If ty infers a string literal type for the name argument, it can compare the value with the assigned
+variable:
 
 ```py
 name = "Foo"
@@ -198,33 +255,47 @@ reveal_type(Foo)  # revealed: <NewType pseudo-class 'Foo'>
 from typing_extensions import NewType
 from ty_extensions._internal import is_subtype_of
 
-# snapshot: mismatched-type-name
+# snapshot: mismatched-newtype-name
 UserId = NewType("Id", int)
 reveal_type(UserId)  # revealed: <NewType pseudo-class 'Id'>
 reveal_type(is_subtype_of(UserId, int))  # revealed: ConstraintSet[Literal[True]]
 ```
 
 ```snapshot
-warning[mismatched-type-name]: The name passed to `NewType` must match the variable it is assigned to
+warning[mismatched-newtype-name]: The name passed to `NewType` must match the variable it is assigned to
  --> src/mdtest_snippet.py:5:18
   |
 5 | UserId = NewType("Id", int)
   |                  ^^^^ Expected "UserId", got "Id"
+help: Use `"UserId"` as the name
+  |
+4 | # snapshot: mismatched-newtype-name
+  - UserId = NewType("Id", int)
+5 + UserId = NewType("UserId", int)
+6 | reveal_type(UserId)  # revealed: <NewType pseudo-class 'Id'>
+  |
 ```
 
 ```py
 Id = int
-# snapshot: mismatched-type-name
+# snapshot: mismatched-newtype-name
 UsesExistingId = NewType("Id", "Id")
 UsesExistingId(1)
 ```
 
 ```snapshot
-warning[mismatched-type-name]: The name passed to `NewType` must match the variable it is assigned to
+warning[mismatched-newtype-name]: The name passed to `NewType` must match the variable it is assigned to
   --> src/mdtest_snippet.py:10:26
    |
 10 | UsesExistingId = NewType("Id", "Id")
    |                          ^^^^ Expected "UsesExistingId", got "Id"
+help: Use `"UsesExistingId"` as the name
+   |
+9  | # snapshot: mismatched-newtype-name
+   - UsesExistingId = NewType("Id", "Id")
+10 + UsesExistingId = NewType("UsesExistingId", "Id")
+11 | UsesExistingId(1)
+   |
 ```
 
 ## The base must be a class type or another newtype
@@ -438,7 +509,7 @@ Bing() < 3.14  # error: [unsupported-operator]
 
 ```py
 from typing import NewType
-from doesnotexist import unknown  # error: [unresolved-import]
+from doesnotexist import unknown  # error: [import-not-found]
 
 MyFloat = NewType("MyFloat", float)
 
@@ -653,7 +724,7 @@ info: Perhaps you were looking for: `Foo = NewType('Foo', X)`
 info: Definition of class `Foo` will raise `TypeError` at runtime
 ```
 
-## `NewType`-wrapped enums match their members
+## `NewType`-wrapped enums
 
 A `NewType` constructor returns its argument unchanged at runtime, and an ordinary literal does not
 restrict `NewType` tags. An enum member can therefore inhabit both its literal type and a `NewType`
@@ -670,6 +741,7 @@ class Foo(Enum):
 N = NewType("N", Foo)
 
 def f(x: N):
+    reveal_type(x.value)  # revealed: Literal[0, 1]
     match x:
         case Foo.X:
             reveal_type(x)  # revealed: N & Literal[Foo.X]
@@ -677,6 +749,40 @@ def f(x: N):
             reveal_type(x)  # revealed: N & Literal[Foo.Y]
         case _:
             reveal_type(x)  # revealed: Never
+```
+
+If the enum annotates `_value_` with `Self`, both `value` and `_value_` bind it to the receiver.
+
+```py
+from typing_extensions import Self
+
+class Link(Enum):
+    _value_: Self | str
+    START = "start"
+    END = "end"
+
+Node = NewType("Node", Link)
+
+def _(node: Node):
+    reveal_type(node.value)  # revealed: Node | str
+    reveal_type(node._value_)  # revealed: Node | str
+    if node is Link.END:
+        reveal_type(node.value)  # revealed: (Node & Literal[Link.END]) | str
+```
+
+If an enum overrides `value` with a method, the method remains callable through a `NewType`.
+
+```py
+class Labeled(Enum):
+    ITEM = 1
+
+    def value(self) -> str:
+        return "label"
+
+Item = NewType("Item", Labeled)
+
+reveal_type(Labeled.ITEM.value())  # revealed: str
+reveal_type(Item(Labeled.ITEM).value())  # revealed: str
 ```
 
 ## The base of a `NewType` can't be a protocol class or a `TypedDict`
@@ -786,6 +892,90 @@ NT = NewType("NT", C)
 
 x = NT(C())
 reveal_type(x.copy())  # revealed: NT
+```
+
+## Assignability to protocols
+
+A `NewType` satisfies the protocols that its base type satisfies:
+
+```py
+from typing import NewType, SupportsFloat, SupportsIndex
+
+UserId = NewType("UserId", int)
+
+def _(user_id: UserId):
+    index: SupportsIndex = user_id  # ok
+```
+
+A `NewType` of `float` has the base type `int | float`, so it only satisfies a protocol that both
+`int` and `float` satisfy. `float` has no `__index__` method:
+
+```py
+Ratio = NewType("Ratio", float)
+
+def _(ratio: Ratio):
+    as_float: SupportsFloat = ratio  # ok
+    as_index: SupportsIndex = ratio  # error: [invalid-assignment]
+```
+
+When a method of the base type returns `Self`, the method seen through the protocol returns the
+`NewType`, not the base type:
+
+```py
+from typing import Protocol, TypeVar
+from typing_extensions import Self
+
+T_co = TypeVar("T_co", covariant=True)
+
+class SupportsCopy(Protocol[T_co]):
+    def copy(self) -> T_co: ...
+
+class Document:
+    def copy(self) -> Self:
+        return self
+
+Draft = NewType("Draft", Document)
+
+def copy(value: SupportsCopy[T_co]) -> T_co:
+    return value.copy()
+
+def _(draft: Draft):
+    reveal_type(copy(draft))  # revealed: Draft
+    copyable: SupportsCopy[Draft] = draft  # ok
+```
+
+A method that names the base type in its return annotation still returns the base type:
+
+```py
+class SupportsNeg(Protocol[T_co]):
+    def __neg__(self) -> T_co: ...
+
+def negate(value: SupportsNeg[T_co]) -> T_co:
+    return -value
+
+def _(user_id: UserId):
+    reveal_type(negate(user_id))  # revealed: int
+```
+
+The same applies to context managers from the standard library, whose `__enter__` method usually
+returns `Self`:
+
+```py
+from contextlib import AbstractContextManager, ExitStack
+
+class Connection:
+    def __enter__(self) -> Self:
+        return self
+
+    def __exit__(self, *args: object) -> None: ...
+
+Primary = NewType("Primary", Connection)
+
+def _(primary: Primary):
+    with ExitStack() as stack:
+        reveal_type(stack.enter_context(primary))  # revealed: Primary
+
+    manager: AbstractContextManager[Primary] = primary  # ok
 ```
 
 ## TypeVar solving for `NewType`s in combination with generic `Protocol`s

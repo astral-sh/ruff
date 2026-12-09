@@ -85,7 +85,7 @@ A suppression remains unused when the `else` body does work.
 ```py
 if condition:
     run()
-# error: [unused-noqa]
+# error: [unused-suppression-comment]
 else:  # noqa: RUF047
     recover()
 ```

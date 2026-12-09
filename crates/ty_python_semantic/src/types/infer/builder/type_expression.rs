@@ -1,18 +1,16 @@
-use itertools::Either;
-use ruff_db::diagnostic::Annotation;
-use ruff_db::parsed::parsed_module;
+use itertools::{Either, Itertools};
+use ruff_db::diagnostic::{Annotation, Diagnostic, SubDiagnostic, SubDiagnosticSeverity};
 use ruff_db::source::source_text;
 use ruff_diagnostics::{Edit, Fix};
 use ruff_python_ast::helpers::is_dotted_name;
-use ruff_python_ast::name::Name;
+use ruff_python_ast::name::{Name, UnqualifiedName};
 use ruff_python_ast::token::parenthesized_range;
 use ruff_python_ast::{self as ast, PythonVersion};
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextRange};
 
-use super::{DeferredExpressionState, TypeInferenceBuilder};
+use super::{DeferredExpressionState, InferenceRegion, TypeInferenceBuilder};
 use crate::types::call::CallArguments;
-use crate::types::definition_resolution::{ImportAliasResolution, resolve_definition};
 use crate::types::diagnostic::{
     self, CYCLIC_TYPE_ALIAS_DEFINITION, EXPERIMENTAL_SYNTAX, INVALID_INIT_TYPE_VARIABLE,
     INVALID_TYPE_FORM, NOT_SUBSCRIPTABLE, UNBOUND_TYPE_VARIABLE, UNSUPPORTED_OPERATOR,
@@ -20,119 +18,147 @@ use crate::types::diagnostic::{
     report_invalid_concatenate_last_arg, report_missing_type_arguments,
     report_unsupported_binary_operation,
 };
-use crate::types::infer::builder::subscript::AnnotatedExprContext;
+use crate::types::infer::legacy_type_alias::{
+    TypeExpressionAssignment, non_alias_assignment, type_expression_assignment,
+};
 use crate::types::infer::{
-    CyclicTypeAliasError, ImplicitAliasInference, InferenceFlags, TypeExpressionFlags,
-    implicit_alias_parameters, infer_implicit_alias_type,
+    CyclicTypeAliasError, InferenceFlags, LegacyTypeAliasInference, TypeExpressionFlags,
+    infer_legacy_type_alias, legacy_type_alias_parameters, non_alias_type_expression_diagnostics,
 };
 use crate::types::signatures::{ConcatenateTail, Signature};
 use crate::types::special_form::{AliasSpec, LegacyStdlibAlias};
 use crate::types::string_annotation::parse_string_annotation;
 use crate::types::tuple::{TupleSpec, TupleSpecBuilder, TupleType};
 use ty_python_core::definition::{Definition, DefinitionKind};
-use ty_python_core::place_table;
 use ty_python_core::scope::ScopeKind;
 
 use crate::types::{
     BindingContext, CallableType, DynamicType, GenericContext, IntersectionBuilder,
     IntersectionType, InvalidTypeExpression, KnownClass, KnownInstanceType, LintDiagnosticGuard,
-    Parameter, Parameters, SpecialFormType, SubclassOfType, Type, TypeContext, TypeFormType,
-    TypeGuardType, TypeIsType, TypeMapping, TypeVarKind, UnionBuilder, UnionType, any_over_type,
-    binding_type, todo_type,
+    Parameter, Parameters, SpecialFormType, SubclassOfType, Type, TypeCheckDiagnostics,
+    TypeContext, TypeFormType, TypeGuardType, TypeIsType, TypeMapping, TypeVarKind, UnionBuilder,
+    UnionType, any_over_type, binding_type, todo_type,
 };
 use crate::{FxOrderSet, SemanticModel, add_inferred_python_version_hint_to_diagnostic};
 
+/// The type an annotation denotes and, when valid in the enclosing `|`'s context, its runtime value.
+/// For example, `bool | int` denotes `int` but evaluates to a union object.
+struct InferredUnionOperand<'db> {
+    annotation: Type<'db>,
+    runtime_value: Option<Type<'db>>,
+}
+
+enum LegacyTypeAliasReference<'db> {
+    Alias(Type<'db>, Option<GenericContext<'db>>),
+    /// The definition is invalid as a type alias, and its use has been rejected.
+    Invalid,
+    /// Use ordinary value-to-type conversion, including recovery for invalid type arguments.
+    ValueFallback,
+}
+
 /// Type expressions
 impl<'db> TypeInferenceBuilder<'db, '_> {
-    fn recursive_implicit_alias_reference(
+    fn legacy_type_alias_reference(
         &mut self,
         value_ty: Type<'db>,
-        definition: Option<Definition<'db>>,
-    ) -> Option<(Type<'db>, Option<GenericContext<'db>>)> {
+        assignment: Option<TypeExpressionAssignment<'db>>,
+        reference: &ast::Expr,
+    ) -> LegacyTypeAliasReference<'db> {
         let db = self.db();
-        let mut definition = definition?;
-        // A resolved non-recursive value already describes the alias. Gradual types, unions,
-        // and quoted aliases can hide recursive references, so they still need inference.
-        // Even a valid union can have lost a cyclic member during value inference.
-        if !any_over_type(db, self.program_environment(), value_ty, false, |ty| {
-            matches!(
-                ty,
-                Type::Dynamic(_)
-                    | Type::Divergent(_)
-                    | Type::Recursive(_)
-                    | Type::TypeAlias(_)
-                    | Type::KnownInstance(
-                        KnownInstanceType::UnionType(_) | KnownInstanceType::LiteralStringAlias(_)
-                    )
-            )
-        }) {
-            return None;
-        }
-        if definition.kind(db).is_import() {
-            // Imports bind names without declaring their types, so resolve their definitions directly.
-            let table = place_table(db, definition.scope(db));
-            let symbol = table.symbol(definition.place(db).as_symbol()?);
-            let definitions = resolve_definition(
-                db,
-                self.program_environment(),
-                definition,
-                Some(symbol.name().as_str()),
-                ImportAliasResolution::ResolveAliases,
-            );
-            let [resolved] = definitions.as_slice() else {
-                return None;
-            };
-            definition = resolved.definition()?;
-        }
-        let module = parsed_module(db, definition.program_file(db).python_file(db)).load(db);
-        let value = definition.kind(db).value(&module)?;
-        if !matches!(
-            value,
-            ast::Expr::Name(_)
-                | ast::Expr::Attribute(_)
-                | ast::Expr::Subscript(_)
-                | ast::Expr::BinOp(_)
-                | ast::Expr::StringLiteral(_)
-        ) {
-            return None;
-        }
-        match definition.kind(db) {
-            DefinitionKind::Assignment(_) if !value.is_string_literal_expr() => {}
-            DefinitionKind::AnnotatedAssignment(assignment)
-                if crate::types::definition_expression_type(
-                    db,
-                    definition,
-                    assignment.annotation(&module),
-                )
-                .is_typealias_special_form() => {}
-            _ => return None,
-        }
-        let parameters = implicit_alias_parameters(db, definition);
-        let result = infer_implicit_alias_type(db, definition, parameters).ty;
+        let Some(alias_definition) = assignment.and_then(|assignment| assignment.alias) else {
+            return LegacyTypeAliasReference::ValueFallback;
+        };
+        let definition = alias_definition.definition;
+        let parameters = legacy_type_alias_parameters(db, definition);
+        let inference = infer_legacy_type_alias(db, definition, parameters);
         // Preserve cycle errors even when recovery removes every recursive reference. Both
         // runtime-value inference and enclosing aliases need the fallback type to converge.
-        let ty = result.unwrap_or_else(|error| error.fallback_type);
-        let is_recursive = any_over_type(db, self.program_environment(), ty, false, |ty| {
-            matches!(ty, Type::Recursive(_))
-        });
-        if result.is_ok() && !is_recursive {
-            return None;
+        let ty = inference.ty.unwrap_or_else(|error| error.fallback_type);
+
+        // An ordinary assignment whose value is not a valid type expression remains a
+        // variable. Keep recursive recovery types, which can preserve useful structure even
+        // when part of an alias is invalid, and validate PEP 613 aliases at their definitions.
+        if alias_definition.is_implicit
+            && inference.ty.is_ok()
+            && inference.context.has_invalid_type_form
+            && !any_over_type(db, self.program_environment(), ty, false, |ty| {
+                matches!(ty, Type::Recursive(_))
+            })
+        {
+            // Reject an invalid definition before converting its runtime value to a type.
+            // For example, `Number = 1 + 2` is invalid because of its right-hand side,
+            // independently of the resulting `Literal[3]` value. Generic subscriptions with
+            // invalid arguments, such as `list[1]`, can still recover as `list[Unknown]`.
+            return if self.reject_non_alias_reference(value_ty, Some(definition), reference) {
+                LegacyTypeAliasReference::Invalid
+            } else {
+                LegacyTypeAliasReference::ValueFallback
+            };
+        }
+        if inference.context.has_invalid_type_form {
+            self.context.mark_invalid_type_form();
         }
 
         // Diagnostics and suppression usage belong to the file defining the alias.
         if definition.program_file(db) == self.program_file()
             && self.context.should_collect_diagnostics()
         {
-            self.implicit_aliases.insert(definition);
+            self.legacy_aliases.insert(definition);
         }
-        Some((ty, parameters))
+        LegacyTypeAliasReference::Alias(ty, parameters)
     }
 
-    pub(in crate::types::infer) fn finish_implicit_alias_type(
+    /// Infer the value type and optional source definition for an assignment such as
+    /// `Forwarded = Items` or `Forwarded = module.Items`. The caller uses the definition to
+    /// preserve the referenced alias's type parameters.
+    ///
+    /// `legacy_type_alias_definition` first tries `forwarding_alias_definition`. For a simple name,
+    /// that lookup follows bindings without inferring their values, avoiding recursive alias
+    /// cycles. When it cannot identify an alias, this method uses normal expression inference
+    /// to account for conditional bindings, fallback scopes, and locally narrowed attributes.
+    ///
+    /// The returned type describes the referenced value, without conversion to the type it denotes
+    /// or default specialization. Diagnostics are reported by ordinary assignment checking.
+    pub(in crate::types::infer) fn finish_implicit_alias_reference(
         mut self,
         definition: Definition<'db>,
         value: &ast::Expr,
-    ) -> ImplicitAliasInference<'db> {
+    ) -> (Type<'db>, Option<Definition<'db>>) {
+        self.typevar_binding_context = Some(definition);
+        self.context.inference_flags |=
+            InferenceFlags::IN_TYPE_ALIAS | InferenceFlags::IN_TYPE_EXPRESSION;
+        self.context.suppress_diagnostics();
+        if self.in_stub() {
+            self.replace_deferred_state(DeferredExpressionState::Deferred);
+        }
+        let reference = self.infer_type_expression_reference(value);
+        self.context.defuse();
+        reference
+    }
+
+    /// Infer an ordinary assignment's right-hand side as a type expression to explain
+    /// why its value cannot be used as a type.
+    ///
+    /// For example, `Number = type(1)` is valid at runtime, but using `Number` as a type
+    /// is invalid because the right-hand side is a call. The caller attaches the returned
+    /// `invalid-type-form` diagnostics as subdiagnostics at that reference. Collect them
+    /// even when the defining file is unchecked or suppresses diagnostics.
+    pub(in crate::types::infer) fn finish_non_alias_type_expression_diagnostics(
+        mut self,
+        definition: Definition<'db>,
+        value: &ast::Expr,
+    ) -> TypeCheckDiagnostics {
+        self.context.collect_type_expression_diagnostics();
+        self.finish_legacy_type_alias(definition, value)
+            .context
+            .diagnostics
+    }
+
+    pub(in crate::types::infer) fn finish_legacy_type_alias(
+        mut self,
+        definition: Definition<'db>,
+        value: &ast::Expr,
+    ) -> LegacyTypeAliasInference<'db> {
         self.typevar_binding_context = Some(definition);
         self.context.inference_flags |= InferenceFlags::IN_TYPE_ALIAS;
         let ty = self.infer_type_expression(value);
@@ -159,10 +185,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         } else {
             Ok(ty)
         };
-        ImplicitAliasInference {
+        LegacyTypeAliasInference {
             ty,
-            diagnostics: self.context.finish(),
-            implicit_aliases: self.implicit_aliases.into_iter().collect(),
+            context: self.context.finish(),
+            legacy_aliases: self.legacy_aliases.into_iter().collect(),
         }
     }
 
@@ -172,6 +198,14 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
     /// Infer the type of a type expression.
     pub(super) fn infer_type_expression(&mut self, expression: &ast::Expr) -> Type<'db> {
+        let ty = self.with_type_expression_context(|builder| {
+            builder.infer_type_expression_no_store(expression)
+        });
+        self.store_expression_type(expression, ty);
+        ty
+    }
+
+    fn with_type_expression_context<R>(&mut self, infer: impl FnOnce(&mut Self) -> R) -> R {
         let previous_deferred_state = self.deferred_state;
         let was_in_type_expression = self
             .inference_flags()
@@ -193,7 +227,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             self.replace_deferred_state(DeferredExpressionState::Deferred);
         }
 
-        let ty = self.infer_type_expression_no_store(expression);
+        let result = infer(self);
         self.deferred_state = previous_deferred_state;
         self.context.inference_flags.set(
             InferenceFlags::IN_NESTED_TYPE_EXPRESSION,
@@ -203,8 +237,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             InferenceFlags::IN_TYPE_EXPRESSION,
             previously_in_type_expression,
         );
-        self.store_expression_type(expression, ty);
-        ty
+        result
     }
 
     /// Similar to [`infer_type_expression`], but accepts a [`DeferredExpressionState`].
@@ -261,13 +294,17 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     ) -> Type<'db> {
         let db = self.db();
         let env = self.program_environment();
-        if let Some((alias, parameters)) = self.recursive_implicit_alias_reference(ty, definition) {
-            return match parameters {
-                Some(parameters) => {
-                    alias.apply_specialization(db, parameters.default_specialization(db, None))
-                }
-                None => alias,
-            };
+        let assignment =
+            definition.and_then(|definition| type_expression_assignment(db, definition));
+        match self.legacy_type_alias_reference(ty, assignment, annotation) {
+            LegacyTypeAliasReference::Alias(alias, parameters) => {
+                let specialization =
+                    parameters.map(|params| params.default_specialization(db, None));
+                let ty = alias.apply_optional_specialization(db, specialization);
+                return self.check_type_variable_scope(annotation, ty);
+            }
+            LegacyTypeAliasReference::Invalid => return Type::unknown(),
+            LegacyTypeAliasReference::ValueFallback => {}
         }
         if annotation.is_attribute_expr()
             && let Type::TypeVar(tvar) = ty
@@ -275,40 +312,146 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         {
             return ty;
         }
+        let result = ty.default_specialize(db, env).in_type_expression(
+            db,
+            self.scope(),
+            self.typevar_binding_context,
+            self.inference_flags(),
+        );
+        let definition = assignment.map(|assignment| assignment.definition);
+        // Do not add alias diagnostics when value-to-type conversion is still incomplete.
+        if result.as_ref().is_ok_and(|result| !result.is_todo())
+            && self.reject_non_alias_reference(ty, definition, annotation)
+        {
+            return Type::unknown();
+        }
         report_missing_type_arguments(&self.context, ty, annotation);
-        let result_ty = ty
-            .default_specialize(db, env)
-            .in_type_expression(
-                db,
-                self.scope(),
-                self.typevar_binding_context,
-                self.inference_flags(),
-            )
-            .unwrap_or_else(|error| {
-                if error.invalid_expressions.iter().any(|invalid| {
-                    matches!(invalid, InvalidTypeExpression::InvalidBareTypeVarTuple(_))
-                }) {
+        let result_ty = result.unwrap_or_else(|error| {
+            let causes = self.find_non_alias_diagnostics(ty, definition);
+            for invalid in error.invalid_expressions {
+                if matches!(invalid, InvalidTypeExpression::InvalidBareTypeVarTuple(_)) {
                     self.store_type_expression_flags(
                         annotation,
                         TypeExpressionFlags::INVALID_BARE_TYPE_VAR_TUPLE,
                     );
                 }
-                error.into_fallback_type(&self.context, annotation, self.inference_flags())
-            });
+                let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, annotation) else {
+                    continue;
+                };
+                let reason = invalid.reason(db, env, self.inference_flags());
+                let diagnostic = if let Some(causes) = causes {
+                    let mut diagnostic = builder
+                        .with_message_override(
+                            Self::invalid_variable_type_expression_message(annotation),
+                            &Self::invalid_type_alias_message(annotation),
+                        )
+                        .into_diagnostic(reason);
+                    Self::add_non_alias_diagnostics(&mut diagnostic, causes);
+                    diagnostic::add_type_expression_reference_link(diagnostic)
+                } else {
+                    builder.into_diagnostic(reason)
+                };
+                invalid.add_subdiagnostics(db, env, diagnostic, annotation);
+            }
+            error.fallback_type
+        });
         self.check_type_variable_scope(annotation, result_ty)
+    }
+
+    fn reject_non_alias_reference(
+        &mut self,
+        ty: Type<'db>,
+        definition: Option<Definition<'db>>,
+        reference: &ast::Expr,
+    ) -> bool {
+        // Unknown and provisional cycle types may come from incomplete inference or an error.
+        if !ty.is_unknown()
+            && !ty.is_divergent()
+            && definition
+                .is_some_and(|definition| non_alias_assignment(self.db(), definition, ty).is_some())
+        {
+            if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, reference) {
+                let causes = self.find_non_alias_diagnostics(ty, definition);
+                let mut diagnostic = builder
+                    .into_diagnostic(Self::invalid_variable_type_expression_message(reference));
+                if let Some(causes) = causes {
+                    diagnostic.info(Self::invalid_type_alias_message(reference));
+                    Self::add_non_alias_diagnostics(&mut diagnostic, causes);
+                }
+                diagnostic::add_type_expression_reference_link(diagnostic);
+            }
+            return true;
+        }
+        false
+    }
+
+    fn invalid_variable_type_expression_message(reference: &ast::Expr) -> String {
+        UnqualifiedName::from_expr(reference).map_or_else(
+            || "Variable cannot be used as a type".to_owned(),
+            |name| format!("Variable `{name}` cannot be used as a type"),
+        )
+    }
+
+    fn invalid_type_alias_message(reference: &ast::Expr) -> String {
+        UnqualifiedName::from_expr(reference).map_or_else(
+            || "This variable is not a valid type alias".to_owned(),
+            |name| format!("`{name}` is not a valid type alias"),
+        )
+    }
+
+    /// Find diagnostics explaining why the referenced assignment is not a valid type alias.
+    fn find_non_alias_diagnostics(
+        &self,
+        ty: Type<'db>,
+        definition: Option<Definition<'db>>,
+    ) -> Option<&'db TypeCheckDiagnostics> {
+        // Explain the original definition once, without recursively expanding errors from
+        // other variables mentioned in its right-hand side.
+        if self.context.is_type_expression_explanation()
+            || !self.context.is_lint_enabled(&INVALID_TYPE_FORM)
+        {
+            return None;
+        }
+        let definition = non_alias_assignment(self.db(), definition?, ty)?;
+        let causes = non_alias_type_expression_diagnostics(self.db(), definition);
+        (!causes.is_empty()).then_some(causes)
+    }
+
+    /// Attach the errors from the invalid definition as notes at the use site.
+    fn add_non_alias_diagnostics(diagnostic: &mut Diagnostic, causes: &TypeCheckDiagnostics) {
+        for cause in causes {
+            let mut sub = SubDiagnostic::new(SubDiagnosticSeverity::Info, cause.headline_message());
+            for annotation in cause.annotations() {
+                sub.annotate(annotation.clone());
+            }
+            diagnostic.sub(sub);
+        }
+    }
+
+    /// Can we replace a collection literal with a subscription like `list[int]`?
+    fn can_fix_collection_literal(&self, expression: &ast::Expr, builtin: &str) -> bool {
+        let db = self.db();
+        // Alias explanations discard fixes, so skip loading tokens for the edit.
+        !self.context.is_type_expression_explanation()
+            && !self.in_string_annotation()
+            && self.program_environment().python_version(db) >= PythonVersion::PY39
+            && !source_text(db, self.file()).contains_line_break(expression.range())
+            && SemanticModel::new(db, self.program_file())
+                .definitely_has_builtin_binding(builtin, expression.into())
+    }
+
+    fn should_check_runtime_errors(&self, expression: impl Ranged) -> bool {
+        !self.deferred_state.is_deferred()
+            && !self.in_stub()
+            && !self.is_in_type_checking_block(self.scope(), expression)
     }
 
     /// Infer the type of a type expression without storing the result.
     pub(super) fn infer_type_expression_no_store(&mut self, expression: &ast::Expr) -> Type<'db> {
         let db = self.db();
         let env = self.program_environment();
-        let ignore_runtime_errors = |builder: &Self| {
-            builder.deferred_state.is_deferred()
-                || builder.in_stub()
-                || builder.is_in_type_checking_block(builder.scope(), expression)
-        };
         let ignore_experimental_runtime_errors = |builder: &Self| {
-            ignore_runtime_errors(builder)
+            !builder.should_check_runtime_errors(expression)
                 || matches!(builder.scope.scope(db).kind(), ScopeKind::TypeAlias)
         };
 
@@ -414,148 +557,14 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             ast::Expr::BinOp(binary) => {
                 match binary.op {
                     // PEP-604 unions are okay, e.g., `int | str`
+                    ast::Operator::BitOr if self.should_check_runtime_errors(binary) => {
+                        self.infer_eager_union_type_expression(binary, false)
+                            .annotation
+                    }
                     ast::Operator::BitOr => {
-                        let left_ty = self.infer_type_expression(&binary.left);
-                        let right_ty = self.infer_type_expression(&binary.right);
-
-                        // Detect runtime errors from e.g. `int | "bytes"` on Python <3.14 without `__future__` annotations.
-                        if !ignore_runtime_errors(self) {
-                            let mut speculative_builder = self.speculate_without_diagnostics();
-                            // If the left-hand side of the union is itself a PEP-604 union,
-                            // we'll already have checked whether it can be used with `|` in a previous inference step
-                            // and emitted a diagnostic if it was appropriate. We should skip inferring it here to
-                            // avoid duplicate diagnostics; just assume that the l.h.s. is a `UnionType` instance
-                            // in that case.
-                            let left_type_value = speculative_builder
-                                .infer_expression(&binary.left, TypeContext::default());
-                            let right_type_value = speculative_builder
-                                .infer_expression(&binary.right, TypeContext::default());
-
-                            let dunder_fails = Type::try_call_bin_op(
-                                db,
-                                env,
-                                left_type_value,
-                                ast::Operator::BitOr,
-                                right_type_value,
-                            )
-                            .is_err();
-
-                            // As well as trying the normal dunder lookup,
-                            // we also check for the case where one of the operands is a class-literal type
-                            // or generic-alias type and the other is a string literal. The normal dunder lookup
-                            // fails to catch this error, since typeshed annotates `type.__(r)or__` as accepting `Any`.
-                            // ABCMeta and _ProtocolMeta inherit these operators unchanged. The typeshed
-                            // protocol fallback does not establish a custom operator either.
-                            let should_emit_error = if dunder_fails {
-                                true
-                            } else {
-                                let literal = match (left_type_value, right_type_value) {
-                                    (Type::ClassLiteral(class), Type::LiteralValue(literal))
-                                    | (Type::LiteralValue(literal), Type::ClassLiteral(class))
-                                        if matches!(
-                                            class
-                                                .inferred_metaclass(db)
-                                                .for_inheritance(db, env)
-                                                .to_class_type(db)
-                                                .and_then(|metaclass| metaclass.known(db)),
-                                            Some(
-                                                KnownClass::Type
-                                                    | KnownClass::ABCMeta
-                                                    | KnownClass::ProtocolMeta
-                                            )
-                                        ) =>
-                                    {
-                                        Some(literal)
-                                    }
-                                    (Type::GenericAlias(_), Type::LiteralValue(literal))
-                                    | (Type::LiteralValue(literal), Type::GenericAlias(_)) => {
-                                        Some(literal)
-                                    }
-                                    _ => None,
-                                };
-                                literal.is_some_and(|literal| !literal.is_enum())
-                            };
-
-                            if should_emit_error
-                                && let Some(builder) =
-                                    self.context.report_lint(&UNSUPPORTED_OPERATOR, binary)
-                            {
-                                let mut diagnostic =
-                                    builder.into_diagnostic("Unsupported `|` operation");
-
-                                if left_type_value.is_equivalent_to(db, env, right_type_value) {
-                                    diagnostic.set_primary_annotation_message(format_args!(
-                                        "Both operands have type `{}`",
-                                        left_type_value.display(db, env)
-                                    ));
-                                    diagnostic.set_concise_message(format_args!(
-                                        "Operator `|` is unsupported between \
-                                        two objects of type `{}`",
-                                        left_type_value.display(db, env)
-                                    ));
-                                } else {
-                                    for (operand, ty) in [
-                                        (&*binary.left, left_type_value),
-                                        (&*binary.right, right_type_value),
-                                    ] {
-                                        diagnostic.annotate(
-                                            self.context.secondary(operand).message(format_args!(
-                                                "Has type `{}`",
-                                                ty.display(db, env)
-                                            )),
-                                        );
-                                    }
-                                    diagnostic.set_concise_message(format_args!(
-                                        "Operator `|` is unsupported between \
-                                        objects of type `{}` and `{}`",
-                                        left_type_value.display(db, env),
-                                        right_type_value.display(db, env)
-                                    ));
-                                }
-
-                                match self.scope.scope(self.db()).kind() {
-                                    ScopeKind::TypeAlias => diagnostic.info(
-                                        "A type alias scope is lazy but will be \
-                                        executed at runtime if the `__value__` property is \
-                                        accessed",
-                                    ),
-                                    ScopeKind::TypeParams => diagnostic.info(
-                                        "Type parameter scopes are lazy but may be \
-                                        executed at runtime if the `__bound__`, `__value__`
-                                        or `__constraints__` property of a type parameter is \
-                                        accessed",
-                                    ),
-                                    _ => {
-                                        let python_version =
-                                            self.program_environment().python_version(db);
-
-                                        if python_version < PythonVersion::PY314 {
-                                            diagnostic.info(format_args!(
-                                                "All {}s are evaluated at \
-                                                runtime by default on Python <3.14",
-                                                self.type_expression_context()
-                                            ));
-                                            add_inferred_python_version_hint_to_diagnostic(
-                                                db,
-                                                self.file(),
-                                                &mut diagnostic,
-                                                "inferring types",
-                                            );
-                                            if binary.left.is_string_literal_expr()
-                                                || binary.right.is_string_literal_expr()
-                                            {
-                                                diagnostic.help(
-                                                    "Put quotes around the whole union \
-                                                    rather than just certain elements",
-                                                );
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-                        }
-
-                        UnionType::from_elements_leave_aliases(db, env, [left_ty, right_ty])
+                        let left = self.infer_type_expression(&binary.left);
+                        let right = self.infer_type_expression(&binary.right);
+                        UnionType::from_two_elements_leave_aliases(db, env, left, right)
                     }
                     ast::Operator::BitAnd => {
                         if let Some(builder) =
@@ -607,8 +616,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         self.report_invalid_type_expression(
                             expression,
                             format_args!(
-                                "Invalid binary operator `{}` in type annotation",
-                                op.as_str()
+                                "Invalid binary operator `{}` in a {}",
+                                op.as_str(),
+                                self.type_expression_context()
                             ),
                         );
                         Type::unknown()
@@ -742,12 +752,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         ));
                     }
 
-                    if !self.in_string_annotation()
-                        && env.python_version(db) >= PythonVersion::PY39
-                        && !single_element.is_starred_expr()
-                        && !source_text(db, self.file()).contains_line_break(list.range())
-                        && SemanticModel::new(db, self.program_file())
-                            .definitely_has_builtin_binding("list", expression.into())
+                    if !single_element.is_starred_expr()
+                        && self.can_fix_collection_literal(expression, "list")
                     {
                         diagnostic.help("Replace with `list[...]`");
                         diagnostic.set_fix(Fix::unsafe_edit(Edit::insertion(
@@ -789,29 +795,20 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                             ));
                         }
 
-                        if !self.in_string_annotation()
-                            && !source_text(db, self.file()).contains_line_break(tuple.range())
-                            && env.python_version(db) >= PythonVersion::PY39
-                            && !tuple.elts.iter().any(ast::Expr::is_starred_expr)
-                            && SemanticModel::new(db, self.program_file())
-                                .definitely_has_builtin_binding("tuple", tuple.into())
+                        if !tuple.elts.iter().any(ast::Expr::is_starred_expr)
+                            && self.can_fix_collection_literal(expression, "tuple")
                         {
                             diagnostic.help("Replace with `tuple[...]`");
                             if let (Some(first_elt), Some(last_elt)) =
                                 (tuple.elts.first(), tuple.elts.last())
                             {
-                                let first_range = parenthesized_range(
-                                    first_elt.into(),
-                                    tuple.into(),
-                                    self.module().tokens(),
-                                )
-                                .unwrap_or(first_elt.range());
-                                let last_range = parenthesized_range(
-                                    last_elt.into(),
-                                    tuple.into(),
-                                    self.module().tokens(),
-                                )
-                                .unwrap_or(last_elt.range());
+                                let tokens = self.module().tokens(db);
+                                let first_range =
+                                    parenthesized_range(first_elt.into(), tuple.into(), tokens)
+                                        .unwrap_or(first_elt.range());
+                                let last_range =
+                                    parenthesized_range(last_elt.into(), tuple.into(), tokens)
+                                        .unwrap_or(last_elt.range());
                                 diagnostic.set_fix(Fix::unsafe_edits(
                                     Edit::range_replacement(
                                         "tuple[".to_string(),
@@ -977,18 +974,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                             hinted_type.display(db, env),
                         ));
                     }
-                    if !self.in_string_annotation()
-                        && env.python_version(db) >= PythonVersion::PY39
-                        && !source_text(db, self.file()).contains_line_break(dict.range())
-                        && SemanticModel::new(db, self.program_file())
-                            .definitely_has_builtin_binding("dict", dict.into())
-                    {
-                        let key_range =
-                            parenthesized_range(key.into(), dict.into(), self.module().tokens())
-                                .unwrap_or(key.range());
-                        let value_range =
-                            parenthesized_range(value.into(), dict.into(), self.module().tokens())
-                                .unwrap_or(value.range());
+                    if self.can_fix_collection_literal(expression, "dict") {
+                        let tokens = self.module().tokens(db);
+                        let key_range = parenthesized_range(key.into(), dict.into(), tokens)
+                            .unwrap_or(key.range());
+                        let value_range = parenthesized_range(value.into(), dict.into(), tokens)
+                            .unwrap_or(value.range());
                         diagnostic.help("Replace with `dict[...]`");
                         diagnostic.set_fix(Fix::unsafe_edits(
                             Edit::range_replacement(
@@ -1036,17 +1027,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         ));
                     }
 
-                    if !self.in_string_annotation()
-                        && env.python_version(db) >= PythonVersion::PY39
-                        && !single_element.is_starred_expr()
-                        && !source_text(db, self.file()).contains_line_break(set.range())
-                        && SemanticModel::new(db, self.program_file())
-                            .definitely_has_builtin_binding("set", set.into())
+                    if !single_element.is_starred_expr()
+                        && self.can_fix_collection_literal(expression, "set")
                     {
                         let element_range = parenthesized_range(
                             single_element.into(),
                             set.into(),
-                            self.module().tokens(),
+                            self.module().tokens(db),
                         )
                         .unwrap_or(single_element.range());
                         diagnostic.help("Replace with `set[...]`");
@@ -1233,15 +1220,16 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 Type::unknown()
             }
 
-            // =================================================================================
-            // Branches where we probably should emit diagnostics in some context, but don't yet
-            // =================================================================================
-            // TODO: When this case is implemented and the `todo!` usage
-            // is removed, consider adding `todo = "warn"` to the Clippy
-            // lint configuration in `Cargo.toml`. At time of writing,
-            // 2025-08-22, this was the only usage of `todo!` in ruff/ty.
-            // ---AG
-            ast::Expr::IpyEscapeCommand(_) => todo!("Implement Ipy escape command support"),
+            ast::Expr::IpyEscapeCommand(_) => {
+                self.report_invalid_type_expression(
+                    expression,
+                    format_args!(
+                        "IPython escape commands are not allowed in {}s",
+                        self.type_expression_context()
+                    ),
+                );
+                Type::unknown()
+            }
 
             ast::Expr::EllipsisLiteral(_) => {
                 self.report_invalid_type_expression(
@@ -1255,6 +1243,210 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             }
 
             ast::Expr::Starred(starred) => self.infer_starred_type_expression(starred),
+        }
+    }
+
+    fn infer_eager_union_operand(&mut self, expr: &ast::Expr) -> InferredUnionOperand<'db> {
+        // Overload resolution can share expression inference that also needs diagnostics.
+        if self.expression_cache.is_some() || self.cycle_recovery.is_some() {
+            return InferredUnionOperand {
+                annotation: self.infer_type_expression(expr),
+                runtime_value: None,
+            };
+        }
+
+        let parent_flags = self.inference_flags();
+        let operand = self.with_type_expression_context(|builder| match expr {
+            ast::Expr::BinOp(binary) if binary.op == ast::Operator::BitOr => {
+                // Entering a nested type expression can change how type arguments are interpreted.
+                builder.infer_eager_union_type_expression(
+                    binary,
+                    builder.inference_flags() == parent_flags,
+                )
+            }
+            ast::Expr::Name(name) if name.ctx.is_load() => {
+                // A bare name has the same runtime value under either set of flags.
+                let (value, definition) = builder.infer_type_expression_reference(expr);
+                InferredUnionOperand {
+                    annotation: builder
+                        .infer_name_or_attribute_type_expression(value, definition, expr),
+                    runtime_value: Some(value),
+                }
+            }
+            _ => {
+                let annotation = builder.infer_type_expression_no_store(expr);
+                InferredUnionOperand {
+                    annotation,
+                    runtime_value: expr.is_none_literal_expr().then_some(annotation),
+                }
+            }
+        });
+        self.store_expression_type(expr, operand.annotation);
+        operand
+    }
+
+    fn infer_eager_union_type_expression(
+        &mut self,
+        binary: &ast::ExprBinOp,
+        need_runtime_value: bool,
+    ) -> InferredUnionOperand<'db> {
+        let db = self.db();
+        let env = self.program_environment();
+        let left = self.infer_eager_union_operand(&binary.left);
+        let right = self.infer_eager_union_operand(&binary.right);
+        let mut speculative = self.speculate_without_diagnostics();
+        let mut operand_value = |expr: &ast::Expr, value: Option<Type<'db>>| {
+            value
+                .filter(|_| speculative.cycle_recovery.is_none())
+                .unwrap_or_else(|| speculative.infer_expression(expr, TypeContext::default()))
+        };
+        let left_value = operand_value(&binary.left, left.runtime_value);
+        let right_value = operand_value(&binary.right, right.runtime_value);
+        self.check_union_operator(binary, left_value, right_value);
+
+        // Ordinary value inference can use the TypedDict on one side of `|` to infer
+        // a dictionary literal on the other, even when the annotation is invalid.
+        let runtime_value = if need_runtime_value
+            && speculative.cycle_recovery.is_none()
+            && !binary.left.is_dict_expr()
+            && !binary.right.is_dict_expr()
+        {
+            let value =
+                speculative.infer_binary_expression_from_types(binary, left_value, right_value);
+            speculative.cycle_recovery.is_none().then_some(value)
+        } else {
+            None
+        };
+        InferredUnionOperand {
+            annotation: UnionType::from_two_elements_leave_aliases(
+                db,
+                env,
+                left.annotation,
+                right.annotation,
+            ),
+            runtime_value,
+        }
+    }
+
+    fn check_union_operator(
+        &self,
+        binary: &ast::ExprBinOp,
+        left_type_value: Type<'db>,
+        right_type_value: Type<'db>,
+    ) {
+        let db = self.db();
+        let env = self.program_environment();
+        let dunder_fails = Type::try_call_bin_op(
+            db,
+            env,
+            left_type_value,
+            ast::Operator::BitOr,
+            right_type_value,
+        )
+        .is_err();
+
+        // As well as trying the normal dunder lookup,
+        // we also check for the case where one of the operands is a class-literal type
+        // or generic-alias type and the other is a string literal. The normal dunder lookup
+        // fails to catch this error, since typeshed annotates `type.__(r)or__` as accepting `Any`.
+        // ABCMeta and _ProtocolMeta inherit these operators unchanged. The typeshed
+        // protocol fallback does not establish a custom operator either.
+        let should_emit_error = if dunder_fails {
+            true
+        } else {
+            let literal = match (left_type_value, right_type_value) {
+                (Type::ClassLiteral(class), Type::LiteralValue(literal))
+                | (Type::LiteralValue(literal), Type::ClassLiteral(class))
+                    if matches!(
+                        class
+                            .inferred_metaclass(db)
+                            .for_inheritance(db, env)
+                            .to_class_type(db)
+                            .and_then(|metaclass| metaclass.known(db)),
+                        Some(KnownClass::Type | KnownClass::ABCMeta | KnownClass::ProtocolMeta)
+                    ) =>
+                {
+                    Some(literal)
+                }
+                (Type::GenericAlias(_), Type::LiteralValue(literal))
+                | (Type::LiteralValue(literal), Type::GenericAlias(_)) => Some(literal),
+                _ => None,
+            };
+            literal.is_some_and(|literal| !literal.is_enum())
+        };
+
+        if should_emit_error
+            && let Some(builder) = self.context.report_lint(&UNSUPPORTED_OPERATOR, binary)
+        {
+            let mut diagnostic = builder.into_diagnostic("Unsupported `|` operation");
+
+            if left_type_value.is_equivalent_to(db, env, right_type_value) {
+                diagnostic.set_primary_annotation_message(format_args!(
+                    "Both operands have type `{}`",
+                    left_type_value.display(db, env)
+                ));
+                diagnostic.set_concise_message(format_args!(
+                    "Operator `|` is unsupported between \
+                    two objects of type `{}`",
+                    left_type_value.display(db, env)
+                ));
+            } else {
+                for (operand, ty) in [
+                    (&*binary.left, left_type_value),
+                    (&*binary.right, right_type_value),
+                ] {
+                    diagnostic.annotate(
+                        self.context
+                            .secondary(operand)
+                            .message(format_args!("Has type `{}`", ty.display(db, env))),
+                    );
+                }
+                diagnostic.set_concise_message(format_args!(
+                    "Operator `|` is unsupported between \
+                    objects of type `{}` and `{}`",
+                    left_type_value.display(db, env),
+                    right_type_value.display(db, env)
+                ));
+            }
+
+            match self.scope.scope(self.db()).kind() {
+                ScopeKind::TypeAlias => diagnostic.info(
+                    "A type alias scope is lazy but will be \
+                    executed at runtime if the `__value__` property is \
+                    accessed",
+                ),
+                ScopeKind::TypeParams => diagnostic.info(
+                    "Type parameter scopes are lazy but may be \
+                    executed at runtime if the `__bound__`, `__value__`
+                    or `__constraints__` property of a type parameter is \
+                    accessed",
+                ),
+                _ => {
+                    let python_version = self.program_environment().python_version(db);
+
+                    if python_version < PythonVersion::PY314 {
+                        diagnostic.info(format_args!(
+                            "All {}s are evaluated at \
+                            runtime by default on Python <3.14",
+                            self.type_expression_context()
+                        ));
+                        add_inferred_python_version_hint_to_diagnostic(
+                            db,
+                            self.file(),
+                            &mut diagnostic,
+                            "inferring types",
+                        );
+                        if binary.left.is_string_literal_expr()
+                            || binary.right.is_string_literal_expr()
+                        {
+                            diagnostic.help(
+                                "Put quotes around the whole union \
+                                rather than just certain elements",
+                            );
+                        }
+                    }
+                }
+            }
         }
     }
 
@@ -1309,29 +1501,56 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         value_ty: Type<'db>,
         definition: Option<Definition<'db>>,
     ) -> Type<'db> {
-        if let Some((alias, Some(parameters))) =
-            self.recursive_implicit_alias_reference(value_ty, definition)
+        let db = self.db();
+        let assignment =
+            definition.and_then(|definition| type_expression_assignment(db, definition));
+        let alias_reference =
+            self.legacy_type_alias_reference(value_ty, assignment, &subscript.value);
+        if let LegacyTypeAliasReference::Alias(alias, parameters) = alias_reference
+            && (parameters.is_some() || !alias.is_dynamic())
         {
-            let db = self.db();
             return self.infer_explicit_callable_specialization(
                 subscript,
                 alias,
-                Some(parameters),
+                parameters,
                 &|arguments| {
-                    alias.apply_specialization(
-                        db,
-                        parameters.specialize_partial(db, arguments.iter().copied()),
-                    )
+                    let specialization = parameters
+                        .map(|params| params.specialize_partial(db, arguments.iter().copied()));
+                    alias.apply_optional_specialization(db, specialization)
                 },
             );
         }
+        let definition = assignment.map(|assignment| assignment.definition);
+        if matches!(alias_reference, LegacyTypeAliasReference::Invalid)
+            || self.reject_non_alias_reference(value_ty, definition, &subscript.value)
+        {
+            if !self.in_string_annotation() {
+                self.infer_expression(slice, TypeContext::default());
+            }
+            return Type::unknown();
+        }
+        // In annotations, the builtin classes `type` and `tuple` share their subscript
+        // handlers with `typing.Type` and `typing.Tuple`. Use the special forms as
+        // dispatch keys so each equivalent pair of bindings is checked once.
+        let annotation_operand =
+            |ty: Type<'db>| match ty.as_class_literal().and_then(|class| class.known(db)) {
+                Some(KnownClass::Type) => Type::SpecialForm(SpecialFormType::Type),
+                Some(KnownClass::Tuple) => Type::SpecialForm(SpecialFormType::Tuple),
+                _ => ty,
+            };
         match value_ty {
-            Type::ClassLiteral(class_literal) => match class_literal.known(self.db()) {
-                Some(KnownClass::Tuple) => Type::tuple(self.infer_tuple_type_expression(subscript)),
-                Some(KnownClass::Type) => self.infer_subclass_of_type_expression(slice),
-                _ => self.infer_subscript_type_expression(subscript, value_ty),
-            },
-            _ => self.infer_subscript_type_expression(subscript, value_ty),
+            Type::Union(union) => {
+                // Deduplicate by dispatch key. Rebuilding the union could discard a valid
+                // operand based on the runtime type of its special form.
+                let operands = union
+                    .elements(db)
+                    .iter()
+                    .copied()
+                    .map(annotation_operand)
+                    .unique();
+                self.infer_union_subscript_type_expression(subscript, union, operands)
+            }
+            _ => self.infer_subscript_type_expression(subscript, annotation_operand(value_ty)),
         }
     }
 
@@ -1745,7 +1964,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         }
     }
 
-    /// Infer the type of an explicitly specialized generic type alias (implicit or PEP 613).
+    /// Infer the type of an explicitly specialized generic legacy type alias.
     pub(crate) fn infer_explicit_type_alias_specialization(
         &mut self,
         subscript: &ast::ExprSubscript,
@@ -1817,6 +2036,16 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             ctx: _,
         } = subscript;
 
+        let mut report_invalid_type_form = |error: InvalidTypeExpression<'db>| {
+            if !self.in_string_annotation() {
+                self.infer_expression(slice, TypeContext::default());
+            }
+            if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
+                builder.into_diagnostic(error.reason(db, env, self.inference_flags()));
+            }
+            Type::unknown()
+        };
+
         match value_ty {
             Type::Never => {
                 // This case can be entered when we use a type annotation like `Literal[1]`
@@ -1834,121 +2063,39 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             }
             Type::KnownInstance(known_instance) => match known_instance {
                 KnownInstanceType::SubscriptedProtocol(_) => {
-                    if !self.in_string_annotation() {
-                        self.infer_expression(slice, TypeContext::default());
-                    }
-                    if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
-                        builder.into_diagnostic(format_args!(
-                            "`typing.Protocol` is not allowed in {}s",
-                            self.type_expression_context(),
-                        ));
-                    }
-                    Type::unknown()
+                    report_invalid_type_form(InvalidTypeExpression::Protocol)
                 }
                 KnownInstanceType::SubscriptedGeneric(_) => {
-                    if !self.in_string_annotation() {
-                        self.infer_expression(slice, TypeContext::default());
-                    }
-                    if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
-                        builder.into_diagnostic(format_args!(
-                            "`typing.Generic` is not allowed in {}s",
-                            self.type_expression_context(),
-                        ));
-                    }
-                    Type::unknown()
+                    report_invalid_type_form(InvalidTypeExpression::Generic)
                 }
                 KnownInstanceType::Deprecated(_) => {
-                    if !self.in_string_annotation() {
-                        self.infer_expression(slice, TypeContext::default());
-                    }
-                    if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
-                        builder.into_diagnostic(format_args!(
-                            "`warnings.deprecated` is not allowed in {}s",
-                            self.type_expression_context(),
-                        ));
-                    }
-                    Type::unknown()
+                    report_invalid_type_form(InvalidTypeExpression::Deprecated)
                 }
                 KnownInstanceType::Field(_) => {
-                    if !self.in_string_annotation() {
-                        self.infer_expression(slice, TypeContext::default());
-                    }
-                    if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
-                        builder.into_diagnostic(format_args!(
-                            "`dataclasses.Field` is not allowed in {}s",
-                            self.type_expression_context(),
-                        ));
-                    }
-                    Type::unknown()
+                    report_invalid_type_form(InvalidTypeExpression::Field)
                 }
                 KnownInstanceType::ConstraintSet(_) => {
-                    if !self.in_string_annotation() {
-                        self.infer_expression(slice, TypeContext::default());
-                    }
-                    if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
-                        builder.into_diagnostic(format_args!(
-                            "`ty_extensions._internal.ConstraintSet` is not allowed in {}s",
-                            self.type_expression_context(),
-                        ));
-                    }
-                    Type::unknown()
+                    report_invalid_type_form(InvalidTypeExpression::ConstraintSet)
                 }
                 KnownInstanceType::ConstraintSetSolution(_) => {
-                    if !self.in_string_annotation() {
-                        self.infer_expression(slice, TypeContext::default());
-                    }
-                    if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
-                        builder.into_diagnostic(format_args!(
-                            "`ty_extensions._internal.ConstraintSetSolution` is not allowed in {}s",
-                            self.type_expression_context(),
-                        ));
-                    }
-                    Type::unknown()
+                    report_invalid_type_form(InvalidTypeExpression::ConstraintSetSolution)
                 }
                 KnownInstanceType::GenericContext(_) => {
-                    if !self.in_string_annotation() {
-                        self.infer_expression(slice, TypeContext::default());
-                    }
-                    if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
-                        builder.into_diagnostic(format_args!(
-                            "`ty_extensions._internal.GenericContext` is not allowed in {}s",
-                            self.type_expression_context(),
-                        ));
-                    }
-                    Type::unknown()
+                    report_invalid_type_form(InvalidTypeExpression::GenericContext)
                 }
                 KnownInstanceType::Specialization(_) => {
-                    if !self.in_string_annotation() {
-                        self.infer_expression(slice, TypeContext::default());
-                    }
-                    if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
-                        builder.into_diagnostic(format_args!(
-                            "`ty_extensions._internal.Specialization` is not allowed in {}s",
-                            self.type_expression_context(),
-                        ));
-                    }
-                    Type::unknown()
+                    report_invalid_type_form(InvalidTypeExpression::Specialization)
                 }
                 KnownInstanceType::TypeAliasType(type_alias) => {
                     match type_alias.generic_context(self.db()) {
-                        Some(generic_context) => {
-                            let specialized_type_alias = self
-                                .infer_explicit_type_alias_type_specialization(
-                                    subscript,
-                                    value_ty,
-                                    type_alias,
-                                    generic_context,
-                                );
-
-                            specialized_type_alias
-                                .in_type_expression(
-                                    db,
-                                    self.scope(),
-                                    self.typevar_binding_context,
-                                    self.inference_flags(),
-                                )
-                                .unwrap_or(Type::unknown())
-                        }
+                        Some(generic_context) => self
+                            .infer_explicit_type_alias_type_specialization(
+                                subscript,
+                                value_ty,
+                                type_alias,
+                                generic_context,
+                                Type::TypeAlias,
+                            ),
                         None => {
                             if !self.in_string_annotation() {
                                 self.infer_expression(slice, TypeContext::default());
@@ -2105,23 +2252,14 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             }
             Type::ClassLiteral(class) => {
                 match (class.generic_context(self.db()), class.as_static()) {
-                    (Some(generic_context), Some(static_class)) => {
-                        let specialized_class = self.infer_explicit_class_specialization(
+                    (Some(generic_context), Some(static_class)) => self
+                        .infer_explicit_class_specialization(
                             subscript,
                             value_ty,
                             static_class,
                             generic_context,
-                        );
-
-                        specialized_class
-                            .in_type_expression(
-                                db,
-                                self.scope(),
-                                self.typevar_binding_context,
-                                self.inference_flags(),
-                            )
-                            .unwrap_or(Type::unknown())
-                    }
+                            |class| Type::instance(db, env, class),
+                        ),
                     _ => {
                         if !self.in_string_annotation() {
                             self.infer_expression(slice, TypeContext::default());
@@ -2145,25 +2283,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 // For stringified TypeAlias; remove once properly supported
                 todo_type!("string literal subscripted in type expression")
             }
-            Type::Union(union) => {
-                let db = self.db();
-                let mut union_builder = UnionBuilder::new(db, env)
-                    .or_recursively_defined(union.recursively_defined(db));
-
-                for (index, element) in union.elements(db).iter().enumerate() {
-                    let mut speculative_builder = self.speculate();
-                    let subscript_ty =
-                        speculative_builder.infer_subscript_type_expression(subscript, *element);
-                    if index == 0 {
-                        self.extend(speculative_builder);
-                    } else {
-                        self.context.extend(&speculative_builder.context.finish());
-                    }
-                    union_builder = union_builder.add(subscript_ty);
-                }
-
-                union_builder.build()
-            }
+            Type::Union(union) => self.infer_union_subscript_type_expression(
+                subscript,
+                union,
+                union.elements(db).iter().copied(),
+            ),
             _ => {
                 if !self.in_string_annotation() {
                     self.infer_expression(slice, TypeContext::default());
@@ -2178,6 +2302,31 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 Type::unknown()
             }
         }
+    }
+
+    fn infer_union_subscript_type_expression(
+        &mut self,
+        subscript: &ast::ExprSubscript,
+        union: UnionType<'db>,
+        operands: impl Iterator<Item = Type<'db>>,
+    ) -> Type<'db> {
+        let db = self.db();
+        let mut union_builder = UnionBuilder::new(db, self.program_environment())
+            .or_recursively_defined(union.recursively_defined(db));
+
+        for (index, operand) in operands.enumerate() {
+            let mut speculative_builder = self.speculate();
+            let subscript_ty =
+                speculative_builder.infer_subscript_type_expression(subscript, operand);
+            if index == 0 {
+                self.extend(speculative_builder);
+            } else {
+                self.context.extend(&speculative_builder.context.finish());
+            }
+            union_builder = union_builder.add(subscript_ty);
+        }
+
+        union_builder.build()
     }
 
     fn infer_parameterized_legacy_typing_alias(
@@ -2345,6 +2494,35 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         result
     }
 
+    /// Return the single argument of a subscripted special form, e.g. `T` from `Not[T]`.
+    /// Report a diagnostic if the subscript does not contain exactly one argument.
+    fn expect_single_argument<'a>(
+        &mut self,
+        subscript: &'a ast::ExprSubscript,
+        special_form: SpecialFormType,
+    ) -> Option<&'a ast::Expr> {
+        let ast::Expr::Tuple(tuple) = &*subscript.slice else {
+            return Some(&subscript.slice);
+        };
+        if let [argument] = tuple.elts.as_slice() {
+            return Some(argument);
+        }
+
+        if !self.in_string_annotation() {
+            for argument in &tuple.elts {
+                self.infer_expression(argument, TypeContext::default());
+            }
+        }
+        report_invalid_argument_number_to_special_form(
+            &self.context,
+            subscript,
+            special_form,
+            tuple.elts.len(),
+            1,
+        );
+        None
+    }
+
     fn infer_parameterized_special_form_type_expression(
         &mut self,
         subscript: &ast::ExprSubscript,
@@ -2357,13 +2535,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             SpecialFormType::Annotated => self
                 .parse_subscription_of_annotated_special_form(
                     subscript,
-                    AnnotatedExprContext::TypeExpression,
+                    Self::infer_type_expression,
                 )
-                .inner_type()
-                .in_type_expression(db, self.scope(), None, self.inference_flags())
-                .unwrap_or_else(|err| {
-                    err.into_fallback_type(&self.context, subscript, self.inference_flags())
-                }),
+                .unwrap_or_else(Type::unknown),
             SpecialFormType::Literal => match self.infer_literal_parameter_type(arguments_slice) {
                 Ok(ty) => ty,
                 Err(nodes) => {
@@ -2382,7 +2556,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             },
             SpecialFormType::Optional => {
                 let param_type = self.infer_type_expression(arguments_slice);
-                UnionType::from_elements_leave_aliases(db, env, [param_type, Type::none(db, env)])
+                UnionType::from_two_elements_leave_aliases(db, env, param_type, Type::none(db, env))
             }
             SpecialFormType::Union => {
                 // TODO: Support the union of a `TypeVarTuple`'s elements. Until then, reject
@@ -2449,29 +2623,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
             // `ty_extensions` special forms
             SpecialFormType::Not => {
-                let arguments = if let ast::Expr::Tuple(tuple) = arguments_slice {
-                    &*tuple.elts
-                } else {
-                    std::slice::from_ref(arguments_slice)
-                };
-                let num_arguments = arguments.len();
-                let negated_type = if num_arguments == 1 {
-                    self.infer_type_expression(&arguments[0]).negate(db, env)
-                } else {
-                    if !self.in_string_annotation() {
-                        for argument in arguments {
-                            self.infer_expression(argument, TypeContext::default());
-                        }
-                    }
-                    report_invalid_argument_number_to_special_form(
-                        &self.context,
-                        subscript,
-                        special_form,
-                        num_arguments,
-                        1,
-                    );
-                    Type::unknown()
-                };
+                let negated_type = self
+                    .expect_single_argument(subscript, special_form)
+                    .map_or_else(Type::unknown, |argument| {
+                        self.infer_type_expression(argument).negate(db, env)
+                    });
                 if arguments_slice.is_tuple_expr() {
                     self.store_expression_type(arguments_slice, negated_type);
                 }
@@ -2495,113 +2651,38 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 ty
             }
             SpecialFormType::Top => {
-                let arguments = if let ast::Expr::Tuple(tuple) = arguments_slice {
-                    &*tuple.elts
-                } else {
-                    std::slice::from_ref(arguments_slice)
-                };
-                let num_arguments = arguments.len();
-                let arg = if num_arguments == 1 {
-                    self.infer_type_expression(&arguments[0])
-                } else {
-                    if !self.in_string_annotation() {
-                        for argument in arguments {
-                            self.infer_expression(argument, TypeContext::default());
-                        }
-                    }
-                    report_invalid_argument_number_to_special_form(
-                        &self.context,
-                        subscript,
-                        special_form,
-                        num_arguments,
-                        1,
-                    );
-                    Type::unknown()
-                };
+                let arg = self
+                    .expect_single_argument(subscript, special_form)
+                    .map_or_else(Type::unknown, |argument| {
+                        self.infer_type_expression(argument)
+                    });
                 arg.top_materialization(db, env)
             }
             SpecialFormType::Bottom => {
-                let arguments = if let ast::Expr::Tuple(tuple) = arguments_slice {
-                    &*tuple.elts
-                } else {
-                    std::slice::from_ref(arguments_slice)
-                };
-                let num_arguments = arguments.len();
-                let arg = if num_arguments == 1 {
-                    self.infer_type_expression(&arguments[0])
-                } else {
-                    if !self.in_string_annotation() {
-                        for argument in arguments {
-                            self.infer_expression(argument, TypeContext::default());
-                        }
-                    }
-                    report_invalid_argument_number_to_special_form(
-                        &self.context,
-                        subscript,
-                        special_form,
-                        num_arguments,
-                        1,
-                    );
-                    Type::unknown()
-                };
+                let arg = self
+                    .expect_single_argument(subscript, special_form)
+                    .map_or_else(Type::unknown, |argument| {
+                        self.infer_type_expression(argument)
+                    });
                 arg.bottom_materialization(db, env)
             }
             SpecialFormType::TypeOf => {
-                let arguments = if let ast::Expr::Tuple(tuple) = arguments_slice {
-                    &*tuple.elts
-                } else {
-                    std::slice::from_ref(arguments_slice)
-                };
-                let num_arguments = arguments.len();
-                let type_of_type = if num_arguments == 1 {
-                    // N.B. This uses `infer_expression` rather than `infer_type_expression`
-                    self.infer_expression(&arguments[0], TypeContext::default())
-                } else {
-                    if !self.in_string_annotation() {
-                        for argument in arguments {
-                            self.infer_expression(argument, TypeContext::default());
-                        }
-                    }
-                    report_invalid_argument_number_to_special_form(
-                        &self.context,
-                        subscript,
-                        special_form,
-                        num_arguments,
-                        1,
-                    );
-                    Type::unknown()
-                };
+                let type_of_type = self
+                    .expect_single_argument(subscript, special_form)
+                    .map_or_else(Type::unknown, |argument| {
+                        self.infer_expression(argument, TypeContext::default())
+                    });
                 if arguments_slice.is_tuple_expr() {
                     self.store_expression_type(arguments_slice, type_of_type);
                 }
                 type_of_type
             }
             SpecialFormType::TypeForm => {
-                let arguments = if let ast::Expr::Tuple(tuple) = arguments_slice {
-                    &*tuple.elts
-                } else {
-                    std::slice::from_ref(arguments_slice)
-                };
-                let type_argument = if let [argument] = arguments {
-                    self.infer_type_expression(argument)
-                } else {
-                    let num_arguments = arguments.len();
-
-                    if !self.in_string_annotation() {
-                        for argument in arguments {
-                            self.infer_expression(argument, TypeContext::default());
-                        }
-                    }
-                    report_invalid_argument_number_to_special_form(
-                        &self.context,
-                        subscript,
-                        special_form,
-                        num_arguments,
-                        1,
-                    );
-
-                    Type::unknown()
-                };
+                let type_argument = self
+                    .expect_single_argument(subscript, special_form)
+                    .map_or_else(Type::unknown, |argument| {
+                        self.infer_type_expression(argument)
+                    });
                 if arguments_slice.is_tuple_expr() {
                     self.store_expression_type(arguments_slice, type_argument);
                 }
@@ -2609,33 +2690,14 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             }
 
             SpecialFormType::CallableTypeOf | SpecialFormType::RegularCallableTypeOf => {
-                let arguments = if let ast::Expr::Tuple(tuple) = arguments_slice {
-                    &*tuple.elts
-                } else {
-                    std::slice::from_ref(arguments_slice)
-                };
-                let num_arguments = arguments.len();
-
-                if num_arguments != 1 {
-                    if !self.in_string_annotation() {
-                        for argument in arguments {
-                            self.infer_expression(argument, TypeContext::default());
-                        }
-                    }
-                    report_invalid_argument_number_to_special_form(
-                        &self.context,
-                        subscript,
-                        special_form,
-                        num_arguments,
-                        1,
-                    );
+                let Some(argument) = self.expect_single_argument(subscript, special_form) else {
                     if arguments_slice.is_tuple_expr() {
                         self.store_expression_type(arguments_slice, Type::unknown());
                     }
                     return Type::unknown();
-                }
+                };
 
-                let argument_type = self.infer_expression(&arguments[0], TypeContext::default());
+                let argument_type = self.infer_expression(argument, TypeContext::default());
                 let Some(callable_type) = argument_type
                     .try_upcast_to_callable_with_recursive_fallback(
                         db,
@@ -2875,11 +2937,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
                 // Preserve valid unpack targets so that `Unpack[...]` follows the same
                 // argument-binding path as an equivalent starred annotation.
-                if inner_ty.exact_tuple_instance_spec(self.db()).is_some()
-                    || matches!(
-                        inner_ty,
-                        Type::TypeVar(typevar) if typevar.is_typevartuple(self.db())
-                    )
+                if inner_ty.exact_tuple_instance_spec(db).is_some()
+                    || inner_ty.is_typevartuple_or_instance(db)
                 {
                     inner_ty
                 } else {
@@ -3469,22 +3528,34 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             return ty;
         }
 
-        if !self
-            .inference_flags()
-            .contains(InferenceFlags::CHECK_UNBOUND_TYPEVARS)
+        let Type::KnownInstance(KnownInstanceType::TypeVar(typevar)) = ty else {
+            return ty;
+        };
+        // In a PEP 695 pack default, an earlier parameter of the same generic can still
+        // appear as its declaration object. A parameter declared elsewhere is out of scope.
+        let unbound_in_pack_default = match self.region {
+            InferenceRegion::Deferred(default)
+                if matches!(default.kind(db), DefinitionKind::TypeVarTuple(_)) =>
+            {
+                typevar
+                    .definition(db)
+                    .is_some_and(|definition| definition.scope(db) != self.scope())
+            }
+            _ => false,
+        };
+        if !unbound_in_pack_default
+            && !self
+                .inference_flags()
+                .contains(InferenceFlags::CHECK_UNBOUND_TYPEVARS)
         {
             return ty;
         }
-        if let Type::KnownInstance(KnownInstanceType::TypeVar(typevar)) = ty {
-            if let Some(builder) = self.context.report_lint(&UNBOUND_TYPE_VARIABLE, expression) {
-                builder.into_diagnostic(format_args!(
-                    "Type variable `{name}` is not bound to any outer generic context",
-                    name = typevar.name(self.db())
-                ));
-            }
-            Type::unknown()
-        } else {
-            ty
+        if let Some(builder) = self.context.report_lint(&UNBOUND_TYPE_VARIABLE, expression) {
+            builder.into_diagnostic(format_args!(
+                "Type variable `{name}` is not bound to any outer generic context",
+                name = typevar.name(db)
+            ));
         }
+        Type::unknown()
     }
 }

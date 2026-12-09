@@ -2,275 +2,189 @@
 source: crates/ruff_linter/src/rules/pycodestyle/mod.rs
 ---
 E502 [*] Redundant backslash
-  --> E502.py:9:9
-   |
- 7 |     + 4
- 8 |
- 9 | a = (3 -\
-   |         ^
-10 |     2 +   \
-11 |     7)
-   |
+ --> E502.py:1:9
+  |
+1 | a = (3 -\
+  |         ^
+2 |     2 +   \
+3 |     7)
+  |
 help: Remove redundant backslash
-   |
-8  |
-   - a = (3 -\
-9  + a = (3 -
-10 |     2 +   \
-   |
+  |
+  - a = (3 -\
+1 + a = (3 -
+2 |     2 +   \
+  |
 
 E502 [*] Redundant backslash
-  --> E502.py:10:11
-   |
- 9 | a = (3 -\
-10 |     2 +   \
-   |           ^
-11 |     7)
-   |
+ --> E502.py:2:11
+  |
+1 | a = (3 -\
+2 |     2 +   \
+  |           ^
+3 |     7)
+  |
 help: Remove redundant backslash
-   |
-9  | a = (3 -\
-   -     2 +   \
-10 +     2 +   
-11 |     7)
-   |
+  |
+1 | a = (3 -\
+  -     2 +   \
+2 +     2 +   
+3 |     7)
+  |
 
 E502 [*] Redundant backslash
-  --> E502.py:14:9
-   |
-13 | z = 5 + \
-14 |     (3 -\
-   |         ^
-15 |     2 +   \
-16 |     7) + \
-   |
+ --> E502.py:6:9
+  |
+5 | z = 5 + \
+6 |     (3 -\
+  |         ^
+7 |     2 +   \
+8 |     7) + \
+  |
 help: Remove redundant backslash
-   |
-13 | z = 5 + \
-   -     (3 -\
-14 +     (3 -
-15 |     2 +   \
-   |
+  |
+5 | z = 5 + \
+  -     (3 -\
+6 +     (3 -
+7 |     2 +   \
+  |
 
 E502 [*] Redundant backslash
-  --> E502.py:15:11
-   |
-13 | z = 5 + \
-14 |     (3 -\
-15 |     2 +   \
-   |           ^
-16 |     7) + \
-17 |     4
-   |
+ --> E502.py:7:11
+  |
+5 | z = 5 + \
+6 |     (3 -\
+7 |     2 +   \
+  |           ^
+8 |     7) + \
+9 |     4
+  |
 help: Remove redundant backslash
-   |
-14 |     (3 -\
-   -     2 +   \
-15 +     2 +   
-16 |     7) + \
-   |
+  |
+6 |     (3 -\
+  -     2 +   \
+7 +     2 +   
+8 |     7) + \
+  |
 
 E502 [*] Redundant backslash
-  --> E502.py:23:17
+  --> E502.py:12:17
    |
-22 | b = [
-23 |     2 + 4 + 5 + \
+11 | b = [
+12 |     2 + 4 + 5 + \
    |                 ^
-24 |     44 \
-25 |     - 5
+13 |     44 \
+14 |     - 5
    |
 help: Remove redundant backslash
    |
-22 | b = [
+11 | b = [
    -     2 + 4 + 5 + \
-23 +     2 + 4 + 5 + 
-24 |     44 \
+12 +     2 + 4 + 5 + 
+13 |     44 \
    |
 
 E502 [*] Redundant backslash
-  --> E502.py:24:8
+  --> E502.py:13:8
    |
-22 | b = [
-23 |     2 + 4 + 5 + \
-24 |     44 \
+11 | b = [
+12 |     2 + 4 + 5 + \
+13 |     44 \
    |        ^
-25 |     - 5
-26 | ]
+14 |     - 5
+15 | ]
    |
 help: Remove redundant backslash
    |
-23 |     2 + 4 + 5 + \
+12 |     2 + 4 + 5 + \
    -     44 \
-24 +     44 
-25 |     - 5
+13 +     44 
+14 |     - 5
    |
 
 E502 [*] Redundant backslash
-  --> E502.py:29:11
+  --> E502.py:18:11
    |
-28 | c = (True and
-29 |     False \
+17 | c = (True and
+18 |     False \
    |           ^
-30 |     or False \
-31 |     and True \
+19 |     or False \
+20 |     and True \
    |
 help: Remove redundant backslash
    |
-28 | c = (True and
+17 | c = (True and
    -     False \
-29 +     False 
-30 |     or False \
+18 +     False 
+19 |     or False \
    |
 
 E502 [*] Redundant backslash
-  --> E502.py:30:14
+  --> E502.py:19:14
    |
-28 | c = (True and
-29 |     False \
-30 |     or False \
+17 | c = (True and
+18 |     False \
+19 |     or False \
    |              ^
-31 |     and True \
-32 | )
+20 |     and True \
+21 | )
    |
 help: Remove redundant backslash
    |
-29 |     False \
+18 |     False \
    -     or False \
-30 +     or False 
-31 |     and True \
+19 +     or False 
+20 |     and True \
    |
 
 E502 [*] Redundant backslash
-  --> E502.py:31:14
+  --> E502.py:20:14
    |
-29 |     False \
-30 |     or False \
-31 |     and True \
+18 |     False \
+19 |     or False \
+20 |     and True \
    |              ^
-32 | )
+21 | )
    |
 help: Remove redundant backslash
    |
-30 |     or False \
+19 |     or False \
    -     and True \
-31 +     and True 
-32 | )
+20 +     and True 
+21 | )
    |
 
 E502 [*] Redundant backslash
-  --> E502.py:44:14
+  --> E502.py:24:11
    |
-43 | s = {
-44 |     'x': 2 + \
-   |              ^
-45 |     2
-46 | }
-   |
-help: Remove redundant backslash
-   |
-43 | s = {
-   -     'x': 2 + \
-44 +     'x': 2 + 
-45 |     2
-   |
-
-E502 [*] Redundant backslash
-  --> E502.py:55:12
-   |
-55 | x = {2 + 4 \
-   |            ^
-56 |   + 3}
-   |
-help: Remove redundant backslash
-   |
-54 |
-   - x = {2 + 4 \
-55 + x = {2 + 4 
-56 |   + 3}
-   |
-
-E502 [*] Redundant backslash
-  --> E502.py:61:9
-   |
-59 |     2 + 2  # \
-60 |     + 3  # \
-61 |     + 4 \
-   |         ^
-62 |     + 3
-63 | )
-   |
-help: Remove redundant backslash
-   |
-60 |     + 3  # \
-   -     + 4 \
-61 +     + 4 
-62 |     + 3
-   |
-
-E502 [*] Redundant backslash
-  --> E502.py:82:12
-   |
-80 |     "xyz"
-81 |
-82 | x = ("abc" \
-   |            ^
-83 |     "xyz")
-   |
-help: Remove redundant backslash
-   |
-81 |
-   - x = ("abc" \
-82 + x = ("abc" 
-83 |     "xyz")
-   |
-
-E502 [*] Redundant backslash
-  --> E502.py:86:11
-   |
-85 | x = [
-86 |     "a" + \
+23 | x = [
+24 |     "a" + \
    |           ^
-87 | f"""
-88 | b
+25 | f"""
+26 | b
    |
 help: Remove redundant backslash
    |
-85 | x = [
+23 | x = [
    -     "a" + \
-86 +     "a" + 
-87 | f"""
+24 +     "a" + 
+25 | f"""
    |
 
 E502 [*] Redundant backslash
-  --> E502.py:89:7
+  --> E502.py:27:7
    |
-87 | f"""
-88 | b
-89 | """ + \
+25 | f"""
+26 | b
+27 | """ + \
    |       ^
-90 |     "c"
-91 | ]
+28 |     "c"
+29 | ]
    |
 help: Remove redundant backslash
    |
-88 | b
+26 | b
    - """ + \
-89 + """ + 
-90 |     "c"
-   |
-
-E502 [*] Redundant backslash
-  --> E502.py:95:14
-   |
-94 | def foo():
-95 |     x = (a + \
-   |              ^
-96 |         2)
-   |
-help: Remove redundant backslash
-   |
-94 | def foo():
-   -     x = (a + \
-95 +     x = (a + 
-96 |         2)
+27 + """ + 
+28 |     "c"
    |
