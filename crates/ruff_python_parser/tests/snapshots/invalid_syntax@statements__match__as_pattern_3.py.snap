@@ -113,7 +113,7 @@ Module(
 2 |     #     Not in the mapping start token set, so the list parsing bails
 3 |     #     v
 4 |     case {(x as y): 1}:
-  |           ^ Syntax Error: Expected `}`, found `(`
+  |          ^ Syntax Error: Invalid value for a class pattern
 5 |         pass
   |
 
@@ -122,7 +122,7 @@ Module(
 2 |     #     Not in the mapping start token set, so the list parsing bails
 3 |     #     v
 4 |     case {(x as y): 1}:
-  |          ^ Syntax Error: Invalid value for a class pattern
+  |           ^ Syntax Error: Expected `}`, found `(`
 5 |         pass
   |
 

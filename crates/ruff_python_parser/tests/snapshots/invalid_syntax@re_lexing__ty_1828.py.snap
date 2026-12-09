@@ -208,16 +208,6 @@ Module(
 
 
   |
-1 |   # Regression test for https://github.com/astral-sh/ty/issues/1828
-2 |   (c: int = 1,f"""{d=[
-3 |   def a(
-  |  _______^
-4 | | class A:
-5 | |     pass
-  | |_________^ Syntax Error: Expected a statement
-
-
-  |
 4 | class A:
 5 |     pass
   |         ^ Syntax Error: unexpected EOF while parsing
