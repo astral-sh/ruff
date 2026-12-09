@@ -293,8 +293,9 @@ pub(crate) fn publish_settings_diagnostics(
     client: &Client,
     path: SystemPathBuf,
 ) {
-    // Workspace pulls include settings diagnostics. In open-files mode, even clients
-    // that support pulls typically won't request diagnostics for TOML files from ty.
+    // ty's language server doesn't support TOML documents, so clients typically won't
+    // send `textDocument/diagnostic` for `pyproject.toml` or `ty.toml`. We therefore push
+    // settings diagnostics in open-files mode. `workspace/diagnostic` already includes them.
     let mode = session.global_settings().diagnostic_mode();
     let client_capabilities = session.client_capabilities();
     if mode.is_off() || (mode.is_workspace() && client_capabilities.supports_pull_diagnostics()) {
