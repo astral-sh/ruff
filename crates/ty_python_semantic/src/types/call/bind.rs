@@ -6985,8 +6985,15 @@ impl<'db> CallInference<'_, 'db> {
         {
             return (specialize_return_ty(merged_specialization), false);
         }
+        // TODO: Check forwarded arguments against each overload before refining the return.
+        // An overload can match the callback type but require an argument the caller omitted.
         if generic_context_has_paramspec(db, generic_context)
-            && !matches!(self.return_ty.resolve_type_alias(db), Type::Callable(_))
+            && (self
+                .signature
+                .parameters()
+                .as_paramspec_with_prefix()
+                .is_some()
+                || !matches!(self.return_ty.resolve_type_alias(db), Type::Callable(_)))
         {
             return (specialize_return_ty(merged_specialization), false);
         }
