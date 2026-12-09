@@ -1262,11 +1262,14 @@ impl<'src> Lexer<'src> {
         // Here, the parser would request to re-lex the token when it's at `)` and can recover
         // from an unclosed `[`. This method will move the lexer back to the newline character
         // after `c` which means it goes back into parenthesized context.
-        if matches!(
-            self.current_kind,
-            TokenKind::Rpar | TokenKind::Rsqb | TokenKind::Rbrace
-        ) {
-            self.nesting += 1;
+        match self.current_kind {
+            TokenKind::Rpar | TokenKind::Rsqb | TokenKind::Rbrace => self.nesting += 1,
+            // Lexing the opener pushed a string context. Undo that push before
+            // re-lexing the newline, which may now be part of the enclosing string.
+            TokenKind::FStringStart | TokenKind::TStringStart => {
+                self.interpolated_strings.pop();
+            }
+            _ => {}
         }
 
         self.cursor = Cursor::new(self.source);

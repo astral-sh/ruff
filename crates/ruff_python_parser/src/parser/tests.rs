@@ -364,6 +364,20 @@ t"i}'"#;
 }
 
 #[test]
+fn re_lexing_restores_the_enclosing_fstring() {
+    for middle in ["\nf'abc'\n", "\nt'abc'\n"] {
+        // After recovery from the missing `}`, the next line is literal text.
+        let source = format!("f'''{{x{middle}'''");
+        let parsed = parse_unchecked(&source, ParseOptions::from(Mode::Module));
+        let literal = parsed
+            .tokens()
+            .iter()
+            .find(|token| token.kind() == TokenKind::FStringMiddle);
+        assert_eq!(literal.map(|token| &source[token.range()]), Some(middle));
+    }
+}
+
+#[test]
 fn test_tstring_fstring_middle() {
     let source = "t'{:{F'{\0}F";
     let parsed = parse_expression(source);
