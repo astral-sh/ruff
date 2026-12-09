@@ -1,3 +1,4 @@
+import { editor, Uri } from "monaco-editor";
 import ruffSchema from "../../../../ruff.schema.json";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Header, useTheme, setupMonaco, downloadZip } from "shared";
@@ -13,6 +14,19 @@ import { default as Editor, Source } from "./Editor";
 import { loader } from "@monaco-editor/react";
 import { DEFAULT_PYTHON_SOURCE } from "../constants";
 import { default as initRuff, LogLevel, Workspace } from "ruff_wasm";
+
+// Apply Reset as a single undoable edit to each open model.
+function resetModel(path: string, text: string) {
+  const model = editor.getModel(Uri.parse(path));
+  if (!model || model.getValue() === text) return;
+  model.pushStackElement();
+  model.pushEditOperations(
+    null,
+    [{ range: model.getFullModelRange(), text }],
+    () => null,
+  );
+  model.pushStackElement();
+}
 
 export default function Chrome() {
   const initPromise = useRef<null | Promise<void>>(null);
@@ -65,8 +79,8 @@ export default function Chrome() {
   if (initPromise.current == null) {
     initPromise.current = startPlayground()
       .then(({ sourceCode, settings, ruffVersion }) => {
-        setPythonSource(sourceCode);
-        setSettings(settings);
+        setPythonSource((current) => current ?? sourceCode);
+        setSettings((current) => current ?? settings);
         setRuffVersion(ruffVersion);
         setRevision(1);
       })
@@ -104,6 +118,8 @@ export default function Chrome() {
     const pythonSource = DEFAULT_PYTHON_SOURCE;
     const settings = stringify(Workspace.defaultSettings());
 
+    resetModel("main.py", pythonSource);
+    resetModel("ruff.json", settings);
     persistLocal({ pythonSource, settingsSource: settings });
     setPythonSource(pythonSource);
     setSettings(settings);
