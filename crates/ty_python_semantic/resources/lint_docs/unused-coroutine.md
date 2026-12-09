@@ -20,3 +20,9 @@ async def main() -> None:
     fetch_data()  # error
     await fetch_data()  # OK
 ```
+
+## Rule history
+
+- v1.4.0: Renamed from `unused-awaitable` to `unused-coroutine`.
+
+    `unused-awaitable` remains as a compatibility alias for this rule.

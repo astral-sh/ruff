@@ -218,7 +218,8 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
     registry.register_lint(&UNSUPPORTED_BASE);
     registry.register_lint(&UNSUPPORTED_DYNAMIC_BASE);
     registry.register_lint(&UNSUPPORTED_OPERATOR);
-    registry.register_lint(&UNUSED_AWAITABLE);
+    registry.register_lint(&UNUSED_COROUTINE);
+    registry.register_alias(LintName::of("unused-awaitable"), &UNUSED_COROUTINE);
     registry.register_lint(&ZERO_STEPSIZE_IN_SLICE);
     registry.register_lint(&STATIC_ASSERT_ERROR);
     registry.register_lint(&INVALID_ATTRIBUTE_ACCESS);
@@ -1447,9 +1448,9 @@ declare_lint! {
 }
 
 declare_lint! {
-    #[doc = include_str!("../../resources/lint_docs/unused-awaitable.md")]
-    pub(crate) static UNUSED_AWAITABLE = {
-        summary: "detects awaitable objects that are used as expression statements without being awaited",
+    #[doc = include_str!("../../resources/lint_docs/unused-coroutine.md")]
+    pub(crate) static UNUSED_COROUTINE = {
+        summary: "detects coroutines that are used as expression statements without being awaited",
         status: LintStatus::stable("0.0.21"),
         default_level: Level::Warn,
     }

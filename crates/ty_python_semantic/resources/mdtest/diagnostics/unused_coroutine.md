@@ -1,9 +1,9 @@
-# Unused awaitable
+# Unused coroutine
 
 ## Basic coroutine not awaited
 
 Calling an `async def` function produces a coroutine. If that coroutine is discarded without being
-awaited, ty reports an `unused-awaitable` diagnostic. Inside an asynchronous function, this
+awaited, ty reports an `unused-coroutine` diagnostic. Inside an asynchronous function, this
 diagnostic includes an autofix that adds `await`. The fix is marked unsafe because awaiting the
 coroutine executes its body and can suspend the calling function.
 
@@ -15,22 +15,22 @@ async def fetch_complex(x) -> int:
     return 42
 
 async def main():
-    fetch()  # snapshot: unused-awaitable
-    fetch_complex(lambda: None)  # error: [unused-awaitable]
+    fetch()  # snapshot: unused-coroutine
+    fetch_complex(lambda: None)  # error: [unused-coroutine]
 ```
 
 ```snapshot
-warning[unused-awaitable]: Object of type `CoroutineType[Any, Any, int]` is not awaited
+warning[unused-coroutine]: Object of type `CoroutineType[Any, Any, int]` is not awaited
  --> src/mdtest_snippet.py:8:5
   |
-8 |     fetch()  # snapshot: unused-awaitable
+8 |     fetch()  # snapshot: unused-coroutine
   |     ^^^^^^^
 help: Did you mean to `await` this expression?
   |
 7 | async def main():
-  -     fetch()  # snapshot: unused-awaitable
-8 +     await fetch()  # snapshot: unused-awaitable
-9 |     fetch_complex(lambda: None)  # error: [unused-awaitable]
+  -     fetch()  # snapshot: unused-coroutine
+8 +     await fetch()  # snapshot: unused-coroutine
+9 |     fetch_complex(lambda: None)  # error: [unused-coroutine]
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -78,14 +78,14 @@ offered because Python modules do not allow top-level `await`.
 async def fetch() -> int:
     return 42
 
-fetch()  # snapshot: unused-awaitable
+fetch()  # snapshot: unused-coroutine
 ```
 
 ```snapshot
-warning[unused-awaitable]: Object of type `CoroutineType[Any, Any, int]` is not awaited
+warning[unused-coroutine]: Object of type `CoroutineType[Any, Any, int]` is not awaited
  --> src/mdtest_snippet.py:4:1
   |
-4 | fetch()  # snapshot: unused-awaitable
+4 | fetch()  # snapshot: unused-coroutine
   | ^^^^^^^
 ```
 
@@ -100,14 +100,14 @@ async def fetch() -> int:
 
 async def main():
     def inner():
-        fetch()  # snapshot: unused-awaitable
+        fetch()  # snapshot: unused-coroutine
 ```
 
 ```snapshot
-warning[unused-awaitable]: Object of type `CoroutineType[Any, Any, int]` is not awaited
+warning[unused-coroutine]: Object of type `CoroutineType[Any, Any, int]` is not awaited
  --> src/mdtest_snippet.py:6:9
   |
-6 |         fetch()  # snapshot: unused-awaitable
+6 |         fetch()  # snapshot: unused-coroutine
   |         ^^^^^^^
 ```
 
@@ -122,14 +122,14 @@ async def fetch() -> int:
 
 async def main():
     class Inner:
-        fetch()  # snapshot: unused-awaitable
+        fetch()  # snapshot: unused-coroutine
 ```
 
 ```snapshot
-warning[unused-awaitable]: Object of type `CoroutineType[Any, Any, int]` is not awaited
+warning[unused-coroutine]: Object of type `CoroutineType[Any, Any, int]` is not awaited
  --> src/mdtest_snippet.py:6:9
   |
-6 |         fetch()  # snapshot: unused-awaitable
+6 |         fetch()  # snapshot: unused-coroutine
   |         ^^^^^^^
 ```
 
@@ -142,20 +142,20 @@ from types import CoroutineType
 from typing import Any
 
 async def main(value: CoroutineType[Any, Any, int]):
-    value  # snapshot: unused-awaitable
+    value  # snapshot: unused-coroutine
 ```
 
 ```snapshot
-warning[unused-awaitable]: Object of type `CoroutineType[Any, Any, int]` is not awaited
+warning[unused-coroutine]: Object of type `CoroutineType[Any, Any, int]` is not awaited
  --> src/mdtest_snippet.py:5:5
   |
-5 |     value  # snapshot: unused-awaitable
+5 |     value  # snapshot: unused-coroutine
   |     ^^^^^
 help: Did you mean to `await` this expression?
   |
 4 | async def main(value: CoroutineType[Any, Any, int]):
-  -     value  # snapshot: unused-awaitable
-5 +     await value  # snapshot: unused-awaitable
+  -     value  # snapshot: unused-coroutine
+5 +     await value  # snapshot: unused-coroutine
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -172,21 +172,21 @@ async def fetch() -> int:
 
 async def main(flag: bool):
     (  # Keep the expression on multiple lines.
-        fetch() if flag else fetch()  # snapshot: unused-awaitable
+        fetch() if flag else fetch()  # snapshot: unused-coroutine
     )
 ```
 
 ```snapshot
-warning[unused-awaitable]: Object of type `CoroutineType[Any, Any, int]` is not awaited
+warning[unused-coroutine]: Object of type `CoroutineType[Any, Any, int]` is not awaited
  --> src/mdtest_snippet.py:6:9
   |
-6 |         fetch() if flag else fetch()  # snapshot: unused-awaitable
+6 |         fetch() if flag else fetch()  # snapshot: unused-coroutine
   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Did you mean to `await` this expression?
   |
 5 |     (  # Keep the expression on multiple lines.
-  -         fetch() if flag else fetch()  # snapshot: unused-awaitable
-6 +         await (fetch() if flag else fetch())  # snapshot: unused-awaitable
+  -         fetch() if flag else fetch()  # snapshot: unused-coroutine
+6 +         await (fetch() if flag else fetch())  # snapshot: unused-coroutine
 7 |     )
   |
 note: This is an unsafe fix and may change runtime behavior
@@ -195,7 +195,7 @@ note: This is an unsafe fix and may change runtime behavior
 ## Already-awaited expressions
 
 Awaiting a coroutine can return another coroutine that is then discarded. In this case, ty reports
-`unused-awaitable` and offers an autofix that awaits the returned coroutine. The fix parenthesizes
+`unused-coroutine` and offers an autofix that awaits the returned coroutine. The fix parenthesizes
 the existing `await` expression before adding the second `await`.
 
 ```py
@@ -206,27 +206,27 @@ async def fetch() -> CoroutineType[Any, Any, int]:
     raise NotImplementedError
 
 async def main():
-    await fetch()  # snapshot: unused-awaitable
+    await fetch()  # snapshot: unused-coroutine
 ```
 
 ```snapshot
-warning[unused-awaitable]: Object of type `CoroutineType[Any, Any, int]` is not awaited
+warning[unused-coroutine]: Object of type `CoroutineType[Any, Any, int]` is not awaited
  --> src/mdtest_snippet.py:8:5
   |
-8 |     await fetch()  # snapshot: unused-awaitable
+8 |     await fetch()  # snapshot: unused-coroutine
   |     ^^^^^^^^^^^^^
 help: Did you mean to `await` this expression?
   |
 7 | async def main():
-  -     await fetch()  # snapshot: unused-awaitable
-8 +     await (await fetch())  # snapshot: unused-awaitable
+  -     await fetch()  # snapshot: unused-coroutine
+8 +     await (await fetch())  # snapshot: unused-coroutine
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
-## Union of awaitables
+## Union of coroutines
 
-When every element of a union is awaitable, the lint should fire.
+When every element of a union is a coroutine, the lint should fire.
 
 ```py
 from types import CoroutineType
@@ -236,12 +236,12 @@ def get_coroutine() -> CoroutineType[Any, Any, int] | CoroutineType[Any, Any, st
     raise NotImplementedError
 
 async def main():
-    get_coroutine()  # error: [unused-awaitable]
+    get_coroutine()  # error: [unused-coroutine]
 ```
 
-## Union with non-awaitable
+## Union with non-coroutine
 
-When a union contains a non-awaitable element, the lint should not fire.
+When a union contains a non-coroutine element, the lint should not fire.
 
 ```py
 from types import CoroutineType
@@ -254,9 +254,9 @@ async def main():
     get_maybe_coroutine()
 ```
 
-## Intersection with awaitable
+## Intersection with coroutine
 
-When an intersection type contains an awaitable element, the lint should fire.
+When an intersection type contains an coroutine element, the lint should fire.
 
 ```py
 from collections.abc import Coroutine
@@ -270,13 +270,13 @@ def get_coroutine() -> Intersection[Coroutine[Foo, Foo, Foo], CoroutineType[Bar,
     raise NotImplementedError
 
 async def main():
-    get_coroutine()  # error: [unused-awaitable]
+    get_coroutine()  # error: [unused-coroutine]
 ```
 
 ## `reveal_type` and `assert_type` are not flagged
 
-Calls to `reveal_type` and `assert_type` should not trigger this lint, even when their argument is
-an awaitable.
+Calls to `reveal_type` and `assert_type` should not trigger this lint, even when their argument is a
+coroutine.
 
 ```py
 from typing_extensions import assert_type
@@ -291,9 +291,9 @@ async def main():
     assert_type(fetch(), CoroutineType[Any, Any, int])
 ```
 
-## Non-awaitable expression statement
+## Non-coroutine expression statement
 
-Regular non-awaitable expression statements should not trigger this lint.
+Regular non-coroutine expression statements should not trigger this lint.
 
 ```py
 def compute() -> int:
@@ -334,7 +334,7 @@ module scope.
         "async def fetch() -> int:\n",
         "    return 42\n",
         "\n",
-        "fetch()  # snapshot: unused-awaitable\n"
+        "fetch()  # snapshot: unused-coroutine\n"
       ]
     }
   ],
@@ -345,17 +345,17 @@ module scope.
 ```
 
 ```snapshot
-warning[unused-awaitable]: Object of type `CoroutineType[Any, Any, int]` is not awaited
+warning[unused-coroutine]: Object of type `CoroutineType[Any, Any, int]` is not awaited
  --> src/mdtest_snippet.ipynb:cell 1:4:1
   |
-4 | fetch()  # snapshot: unused-awaitable
+4 | fetch()  # snapshot: unused-coroutine
   | ^^^^^^^
 help: Did you mean to `await` this expression?
  ::: cell 1
   |
 3 |
-  - fetch()  # snapshot: unused-awaitable
-4 + await fetch()  # snapshot: unused-awaitable
+  - fetch()  # snapshot: unused-coroutine
+4 + await fetch()  # snapshot: unused-coroutine
 5 |
   |
 note: This is an unsafe fix and may change runtime behavior
