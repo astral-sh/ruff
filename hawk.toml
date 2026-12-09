@@ -100,6 +100,30 @@ kind = "constant"
 level = "expect"
 reason = "public cursor documentation links to this end-of-file sentinel"
 
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::list_members::all_members"
+kind = "function"
+level = "expect"
+reason = "lets third-party library users list the members of an arbitrary type"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::list_members::Member::name"
+kind = "field"
+level = "expect"
+reason = "third-party library users read the names of members returned by `all_members`"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::list_members::Member::ty"
+kind = "field"
+level = "expect"
+reason = "third-party library users read the types of members returned by `all_members`"
+
 # Keep APIs referenced by public documentation or paired with sibling APIs.
 
 [[override]]
