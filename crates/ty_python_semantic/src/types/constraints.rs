@@ -4753,17 +4753,15 @@ impl<'db> CandidateSolutions<'db> {
 
     /// Solves a constraint set when it represents a _simple conjunction_: it can be expressed as a
     /// single conjunction of constraints, and the lower/upper bounds of those constraints do not
-    /// mention any other typevars. That lets us use a fast path that doesn't require constructing
-    /// a [`PathAssignments`] or its sequent map.
+    /// mention any other typevars (with one exception: if we're inferring simple typevars from
+    /// lower bounds alone, those bounds can mention typevars that we aren't inferring). That
+    /// lets us use a fast path that doesn't require constructing a [`PathAssignments`] or its
+    /// sequent map.
     ///
     /// We do still have to consider the declared upper bound/constraints of the typevars in the
     /// constraint set. To be eligible for this fast path, the solution cannot mention any
     /// _constrained_ typevars, since those introduce a disjunction. And like the constraints in
     /// the BDD itself, the declared upper bound of each type cannot mention any other typevars.
-    ///
-    /// We make one exception. If we only have lower bounds and all of the inferable typevars are
-    /// ordinary `TypeVar`s with no declared bound, constraints, or default, the lower bounds can
-    /// mention typevars that we aren't inferring, since those are fixed for this solve.
     #[expect(clippy::too_many_arguments)]
     fn compute_simple_bound_conjunction(
         db: &'db dyn Db,
