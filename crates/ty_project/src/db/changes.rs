@@ -90,6 +90,14 @@ impl ChangedFiles {
 }
 
 impl ProjectDatabase {
+    /// Returns whether this file can affect the project's settings diagnostics.
+    pub fn is_settings_file(&self, path: &SystemPath) -> bool {
+        let project = self.project();
+        project.settings(self).baseline() == Some(path)
+            || ConfigurationPaths::from_metadata(project.metadata(self))
+                .is_configuration(path, project.root(self))
+    }
+
     /// Applies file changes to the database.
     ///
     /// Any required uv synchronization is returned in [`ChangeResult`] for the caller to schedule.
@@ -378,10 +386,7 @@ impl ProjectDatabase {
                 .ancestors()
                 .find(|path| self.system().is_directory(path))
                 .unwrap_or(&project_root);
-            match project
-                .metadata(self)
-                .rediscover(self.system(), path, UvWorkspace::default())
-            {
+            match project.rediscover_metadata(self, path, UvWorkspace::default()) {
                 Ok(metadata) if metadata.project_uses_uv() => {
                     result.project_sync_path = Some(path.to_path_buf());
                 }

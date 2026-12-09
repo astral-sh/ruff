@@ -78,9 +78,9 @@ impl SyncNotificationHandler for DidChangeWatchedFiles {
         for root in roots {
             tracing::debug!("Applying changes to `{root}`");
 
-            session.apply_changes(client, &AnySystemPath::System(root.clone()), &changes);
-            publish_settings_diagnostics(session, client, root);
+            session.apply_changes(client, &AnySystemPath::System(root), &changes);
         }
+        publish_settings_diagnostics(session, client);
 
         if client_capabilities.supports_workspace_diagnostic_refresh() {
             client.send_request::<types::DiagnosticRefreshRequest>(session, (), |_, ()| {});

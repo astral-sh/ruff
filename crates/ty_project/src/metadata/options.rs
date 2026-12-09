@@ -2763,6 +2763,15 @@ impl OptionDiagnostic {
         self
     }
 
+    pub(crate) fn source_path<'db>(&self, db: &'db dyn Db) -> Option<&'db SystemPath> {
+        self.annotation
+            .as_ref()?
+            .get_span()
+            .expect_ty_file()
+            .path(db)
+            .as_system_path()
+    }
+
     pub(crate) fn to_diagnostic(&self) -> Diagnostic {
         let mut diag = Diagnostic::new(self.id, self.severity, &self.message);
 

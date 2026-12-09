@@ -6,10 +6,11 @@ use lsp_types::{
     DidOpenTextDocumentNotification, DidOpenTextDocumentParams, FileChangeType, FileEvent,
     LanguageKind, Message, Position, PublishDiagnosticsNotification, Range,
     TextDocumentContentChangePartial, TextDocumentContentChangeWholeDocument, TextDocumentItem,
-    Uri,
+    Uri, WorkspaceDocumentDiagnosticReport,
 };
 use ruff_db::system::{SystemPath, SystemVirtualPath};
-use ty_server::ClientOptions;
+use serde_json::{Map, json};
+use ty_server::{ClientOptions, DiagnosticMode, WorkspaceOptions};
 
 use crate::notebook::NotebookBuilder;
 use crate::{TestServer, TestServerBuilder};
@@ -35,6 +36,217 @@ def foo() -> str:
 
     insta::assert_debug_snapshot!(diagnostics);
 
+    Ok(())
+}
+
+fn open_settings_document(server: &mut TestServer, uri: Uri, language: &'static str, source: &str) {
+    server.send_notification::<DidOpenTextDocumentNotification>(DidOpenTextDocumentParams {
+        text_document: TextDocumentItem {
+            uri,
+            language_id: LanguageKind::new(language),
+            version: 1,
+            text: source.to_string(),
+        },
+    });
+}
+
+fn replace(text: &str) -> Vec<lsp_types::TextDocumentContentChangeEvent> {
+    vec![
+        lsp_types::TextDocumentContentChangeEvent::TextDocumentContentChangeWholeDocument(
+            TextDocumentContentChangeWholeDocument {
+                text: text.to_string(),
+            },
+        ),
+    ]
+}
+
+#[test]
+fn document_and_workspace_changes_preserve_shared_manifest_diagnostics() -> Result<()> {
+    let manifest = SystemPath::new("src/pyproject.toml");
+    let source = "[tool.ty.rules]\nunknown-rule = 'warn'\n[tool.ty.src]\ninclude = []\n";
+    let include_all = ClientOptions {
+        workspace: WorkspaceOptions {
+            configuration: Some(
+                Map::from_iter([("src".to_string(), json!({"include": ["**"]}))]).into(),
+            ),
+            ..WorkspaceOptions::default()
+        },
+        ..ClientOptions::default()
+    };
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(SystemPath::new("src/a"), None)?
+        .with_workspace(SystemPath::new("src/b"), Some(include_all.clone()))?
+        .with_workspace(SystemPath::new("src/c"), Some(include_all))?
+        .with_file(manifest, source)?
+        .enable_pull_diagnostics(false)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let initial = server.await_notification::<PublishDiagnosticsNotification>();
+    assert_eq!(initial.uri, server.file_uri(manifest));
+    assert_eq!(initial.diagnostics.len(), 2);
+
+    let mut uri = initial.uri.clone();
+    uri.set_path(&uri.path().replace("pyproject.toml", "%70yproject.toml"));
+    open_settings_document(&mut server, uri, "toml", source);
+    server.close_text_document(manifest);
+
+    server.change_workspace_folders([], [SystemPath::new("src/b")]);
+    server.change_workspace_folders([], [SystemPath::new("src/a")]);
+    let remaining = server.await_notification::<PublishDiagnosticsNotification>();
+    assert_eq!(remaining.uri, initial.uri);
+    let [warning] = remaining.diagnostics.as_slice() else {
+        anyhow::bail!("Expected just the unknown rule warning: {remaining:?}");
+    };
+    assert!(
+        matches!(&warning.message, Message::String(message) if message.contains("unknown-rule"))
+    );
+
+    server.change_workspace_folders([], [SystemPath::new("src/c")]);
+    let cleared = server.await_notification::<PublishDiagnosticsNotification>();
+    assert_eq!(cleared.uri, initial.uri);
+    assert!(cleared.diagnostics.is_empty());
+
+    Ok(())
+}
+
+#[test]
+fn manifest_diagnostics_follow_unsaved_changes_and_close() -> Result<()> {
+    let manifest = SystemPath::new("src/pyproject.toml");
+    let source = "[tool.ty.rules]\nunknown-rule = 'warn'\n";
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(SystemPath::new("src"), None)?
+        .with_file(manifest, source)?
+        .enable_pull_diagnostics(false)
+        .with_full_diagnostic_output()
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let initial = server.await_notification::<PublishDiagnosticsNotification>();
+    assert_eq!(initial.diagnostics.len(), 1);
+    open_settings_document(&mut server, initial.uri.clone(), "toml", source);
+
+    server.change_text_document(manifest, replace("[é"), 2);
+    let invalid = server.await_notification::<PublishDiagnosticsNotification>();
+    assert_eq!(invalid.uri, initial.uri);
+    assert!(invalid.diagnostics.is_empty());
+
+    server.change_text_document(
+        manifest,
+        replace("[an-unterminated-header-longer-than-the-old-span"),
+        3,
+    );
+    server.change_text_document(
+        manifest,
+        replace("[tool.ty.rules]\nother-rule = 'warn'\n"),
+        4,
+    );
+    let changed = server.await_notification::<PublishDiagnosticsNotification>();
+    assert_eq!(changed.uri, initial.uri);
+    let [warning] = changed.diagnostics.as_slice() else {
+        anyhow::bail!("Expected the new warning: {changed:?}");
+    };
+    assert!(matches!(&warning.message, Message::String(message) if message.contains("other-rule")));
+
+    server.change_text_document(manifest, replace("[tool.ty.rules]\n"), 5);
+    let cleared = server.await_notification::<PublishDiagnosticsNotification>();
+    assert_eq!(cleared.uri, initial.uri);
+    assert!(cleared.diagnostics.is_empty());
+
+    server.close_text_document(manifest);
+    assert_eq!(
+        server.await_notification::<PublishDiagnosticsNotification>(),
+        initial
+    );
+
+    open_settings_document(&mut server, initial.uri, "toml", source);
+    std::fs::remove_file(server.file_path(manifest).as_std_path())?;
+    server.close_text_document(manifest);
+    assert_eq!(
+        server.await_notification::<PublishDiagnosticsNotification>(),
+        cleared
+    );
+    Ok(())
+}
+
+#[test]
+fn baseline_diagnostics_follow_unsaved_changes() -> Result<()> {
+    let baseline = SystemPath::new("src/baseline.json");
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(SystemPath::new("src"), None)?
+        .with_file("src/ty.toml", "baseline = 'baseline.json'")?
+        .with_file(baseline, "{")?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let initial = server.await_notification::<PublishDiagnosticsNotification>();
+    assert_eq!(initial.uri, server.file_uri(baseline));
+    assert_eq!(initial.diagnostics.len(), 1);
+    open_settings_document(&mut server, initial.uri.clone(), "json", "{");
+    server.change_text_document(baseline, replace(r#"{"version":0,"files":{}}"#), 2);
+    let cleared = server.await_notification::<PublishDiagnosticsNotification>();
+    assert_eq!(cleared.uri, initial.uri);
+    assert!(cleared.diagnostics.is_empty());
+    server.close_text_document(baseline);
+    assert_eq!(
+        server.await_notification::<PublishDiagnosticsNotification>(),
+        initial
+    );
+    Ok(())
+}
+
+#[test]
+fn workspace_mode_pushes_manifest_diagnostics_only_without_pull_support() -> Result<()> {
+    let manifest = SystemPath::new("src/pyproject.toml");
+    let build = |pull| -> Result<TestServer> {
+        Ok(TestServerBuilder::new()?
+            .with_workspace(SystemPath::new("src"), None)?
+            .with_initialization_options(
+                &ClientOptions::default().with_diagnostic_mode(DiagnosticMode::Workspace),
+            )
+            .with_file(manifest, "[tool.ty.rules]\nunknown-rule = 'warn'\n")?
+            .enable_pull_diagnostics(pull)
+            .build()
+            .wait_until_workspaces_are_initialized())
+    };
+
+    let mut push = build(false)?;
+    let report = push.await_notification::<PublishDiagnosticsNotification>();
+    assert_eq!(report.uri, push.file_uri(manifest));
+    assert_eq!(report.diagnostics.len(), 1);
+
+    let mut pull = build(true)?;
+    let response = pull.workspace_diagnostic_request(None, None);
+    let [WorkspaceDocumentDiagnosticReport::WorkspaceFullDocumentDiagnosticReport(report)] =
+        &response.items[..]
+    else {
+        anyhow::bail!("Expected a single manifest report: {response:?}");
+    };
+    assert_eq!(report.uri, pull.file_uri(manifest));
+    assert_eq!(report.full_document_diagnostic_report.items.len(), 1);
+    Ok(())
+}
+
+#[test]
+fn manifest_opened_as_python_also_shows_python_diagnostics() -> Result<()> {
+    let manifest = SystemPath::new("src/pyproject.toml");
+    let source = "[tool.ty.rules]\nunknown_rule = 'warn'\n";
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(SystemPath::new("src"), None)?
+        .with_file(manifest, source)?
+        .enable_pull_diagnostics(false)
+        .build()
+        .wait_until_workspaces_are_initialized();
+    let initial = server.await_notification::<PublishDiagnosticsNotification>();
+    server.open_text_document(manifest, source, 1);
+    let opened = server.await_notification::<PublishDiagnosticsNotification>();
+    assert!(opened.diagnostics.len() > initial.diagnostics.len());
+    assert!(opened.diagnostics.contains(&initial.diagnostics[0]));
+    server.close_text_document(manifest);
+    assert_eq!(
+        server.await_notification::<PublishDiagnosticsNotification>(),
+        initial
+    );
     Ok(())
 }
 
@@ -179,6 +391,10 @@ def foo() -> str:
         .with_workspace(
             workspace_root,
             Some(ClientOptions::default().with_diagnostic_mode(ty_server::DiagnosticMode::Off)),
+        )?
+        .with_file(
+            SystemPath::new("src/pyproject.toml"),
+            "[tool.ty.rules]\nunknown-rule = \"warn\"\n",
         )?
         .with_file(foo, foo_content)?
         .enable_pull_diagnostics(false)
@@ -1084,11 +1300,6 @@ package = "invalid"
 
         server.assert_work_done_progress("Refreshing example metadata")?;
 
-        // The existing warning is republished while the refresh is pending, then cleared.
-        assert_eq!(
-            server.collect_publish_diagnostic_notifications(1),
-            diagnostics
-        );
         assert!(server.collect_publish_diagnostic_notifications(1)[&event.uri].is_empty());
         Ok(())
     }
