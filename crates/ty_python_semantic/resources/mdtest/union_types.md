@@ -451,6 +451,22 @@ def _(
     reveal_type(narrower_first)  # revealed: P & Q
 ```
 
+After both conjunctions fail, `primary` lacks at least one attribute from each group of three. The
+type of `fallback` subsumes all nine combinations because each also excludes `buffer`.
+
+```py
+def select(primary, fallback, use_primary: bool):
+    if hasattr(primary, "buffer") or hasattr(fallback, "buffer"):
+        return
+    if hasattr(primary, "read") and hasattr(primary, "seek") and hasattr(primary, "tell"):
+        return
+    if hasattr(primary, "write") and hasattr(primary, "writelines") and hasattr(primary, "flush"):
+        return
+
+    selected = primary if use_primary else fallback
+    reveal_type(selected)  # revealed: Unknown & ~<Protocol with members 'buffer'>
+```
+
 Recombining the truthy and falsy parts of `int` also subsumes the earlier `bool` operand.
 
 ```py

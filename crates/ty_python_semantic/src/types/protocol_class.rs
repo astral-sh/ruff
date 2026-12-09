@@ -823,14 +823,14 @@ impl<'db> ProtocolInterface<'db> {
     {
         let members: BTreeMap<_, _> = members
             .into_iter()
-            .map(|(name, ty)| {
-                (
-                    Name::new(name),
-                    ProtocolMemberData::property(Some(ProtocolPropertyType::new(ty)), None, None),
-                )
-            })
+            .map(|(name, ty)| (Name::new(name), ProtocolMemberData::readonly_property(ty)))
             .collect();
         Self::new(db, env.program(db), members)
+    }
+
+    pub(super) fn single_readonly_member(self, db: &'db dyn Db, ty: Type<'db>) -> Option<&'db str> {
+        let member = self.members(db).exactly_one().ok()?;
+        (member.data == &ProtocolMemberData::readonly_property(ty)).then_some(member.name())
     }
 
     /// Synthesize a new protocol interface with the given methods.
@@ -1820,6 +1820,10 @@ impl<'db> ProtocolMemberData<'db> {
             qualifiers: TypeQualifiers::default(),
             definition,
         }
+    }
+
+    fn readonly_property(ty: Type<'db>) -> Self {
+        Self::property(Some(ProtocolPropertyType::new(ty)), None, None)
     }
 
     fn property(
