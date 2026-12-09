@@ -250,7 +250,7 @@ fn expected_types_are_collected_only_for_open_files() -> anyhow::Result<()> {
         let scope = global_scope(&db, program_file(&db, file));
 
         Ok(infer_complete_scope_types(&db, scope)
-            .try_expected_type(ruff_python_ast::ExprRef::from(string_expr))
+            .try_expected_type(&db, ruff_python_ast::ExprRef::from(string_expr))
             .is_some())
     };
 

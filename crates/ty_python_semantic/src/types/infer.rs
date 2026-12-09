@@ -76,6 +76,8 @@ mod builder;
 mod legacy_type_alias;
 pub(super) use legacy_type_alias::legacy_type_alias_parameters;
 mod comparisons;
+mod expected_types;
+use expected_types::ExpectedTypes;
 mod expression_truthiness;
 pub(crate) use expression_truthiness::TruthinessAnalyzer;
 #[cfg(test)]
@@ -959,7 +961,7 @@ pub(crate) fn nearest_enclosing_function<'db>(
 }
 
 /// A region within which we can infer types.
-#[derive(Copy, Clone, Debug)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) enum InferenceRegion<'db> {
     // infer types for a [`Statement`].
     Statement(StatementInner<'db>),
@@ -1022,7 +1024,7 @@ struct ScopeInferenceExtra<'db> {
     qualifiers: FrozenMap<ExpressionNodeKey, TypeQualifiers>,
 
     /// Expected types for expression nodes tracked for IDE completion.
-    expected_types: FrozenMap<ExpressionNodeKey, Type<'db>>,
+    expected_types: ExpectedTypes<'db>,
 
     /// Metadata for type expressions in this region.
     type_expression_flags: FrozenMap<ExpressionNodeKey, TypeExpressionFlags>,
@@ -1144,11 +1146,10 @@ impl<'db> ScopeInference<'db> {
 
     pub(crate) fn try_expected_type(
         &self,
-        expression: impl Into<ExpressionNodeKey>,
+        db: &'db dyn Db,
+        expression: ast::ExprRef<'_>,
     ) -> Option<Type<'db>> {
-        self.extra
-            .as_deref()
-            .and_then(|extra| extra.expected_types.get(&expression.into()).copied())
+        self.extra.as_ref()?.expected_types.get(db, expression)
     }
 
     fn fallback_type(&self) -> Option<Type<'db>> {
@@ -1443,7 +1444,7 @@ enum DefinitionInferenceExtra<'db> {
 
     CalledFunctions(Box<[FunctionType<'db>]>),
 
-    ExpectedTypes(FrozenMap<ExpressionNodeKey, Type<'db>>),
+    ExpectedTypes(ExpectedTypes<'db>),
 
     StringAnnotations(FrozenSet<ExpressionNodeKey>),
 
@@ -1476,7 +1477,7 @@ struct OtherDefinitionInferenceExtra<'db> {
     deferred_name_loads: FrozenSet<ExpressionNodeKey>,
 
     /// Expected types for expression nodes tracked for IDE completion.
-    expected_types: FrozenMap<ExpressionNodeKey, Type<'db>>,
+    expected_types: ExpectedTypes<'db>,
 
     /// Functions called while inferring this definition.
     called_functions: Box<[FunctionType<'db>]>,
@@ -1977,7 +1978,7 @@ struct ExpressionInferenceExtra<'db> {
     deferred_name_loads: FrozenSet<ExpressionNodeKey>,
 
     /// Expected types for expression nodes tracked for IDE completion.
-    expected_types: FrozenMap<ExpressionNodeKey, Type<'db>>,
+    expected_types: ExpectedTypes<'db>,
 
     /// Metadata for type expressions in this region.
     type_expression_flags: FrozenMap<ExpressionNodeKey, TypeExpressionFlags>,
@@ -2234,7 +2235,7 @@ struct StatementInferenceInnerExtra<'db> {
     deferred_name_loads: FrozenSet<ExpressionNodeKey>,
 
     /// Expected types for expression nodes tracked for IDE completion.
-    expected_types: FrozenMap<ExpressionNodeKey, Type<'db>>,
+    expected_types: ExpectedTypes<'db>,
 
     /// Functions called while inferring this statement.
     called_functions: Box<[FunctionType<'db>]>,
