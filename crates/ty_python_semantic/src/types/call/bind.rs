@@ -747,6 +747,27 @@ pub(crate) struct Bindings<'db> {
 /// that all inferred argument types are available during overload evaluation.
 pub(crate) type OverloadSet = SmallVec<[SmallVec<[usize; 1]>; 1]>;
 
+/// The contexts set aside when narrowing overloads for one argument.
+#[derive(Default)]
+pub(crate) struct DeferredArgumentContexts<'db> {
+    /// Contexts to infer if the binder needs argument expansion or error recovery.
+    pub(crate) contexts: Vec<Option<ArgumentTypeContext<'db>>>,
+    /// The first raw parameter type, if retained only to preserve inference order.
+    inference_only: Option<Type<'db>>,
+}
+
+impl<'db> DeferredArgumentContexts<'db> {
+    /// Whether a retained context can supply completion candidates.
+    pub(crate) fn allows_completions(&self, context: Option<&ArgumentTypeContext<'db>>) -> bool {
+        match context {
+            Some(ArgumentTypeContext::Standard {
+                raw_parameter_type, ..
+            }) => self.inference_only != Some(*raw_parameter_type),
+            Some(ArgumentTypeContext::ParamSpec { .. }) | None => true,
+        }
+    }
+}
+
 /// Arity-compatible overloads, narrowed by each positional argument as it is inferred.
 pub(crate) struct DirectCandidates<'a, 'db> {
     bindings: &'a Bindings<'db>,
@@ -788,19 +809,19 @@ impl<'db> DirectCandidates<'_, 'db> {
         &self,
         index: usize,
         contexts: &mut Vec<Option<ArgumentTypeContext<'db>>>,
-    ) -> Vec<Option<ArgumentTypeContext<'db>>> {
+    ) -> DeferredArgumentContexts<'db> {
         if self.remaining == *self.candidates
             // A callable with no direct candidates will need all contexts for recovery.
             || self.remaining.iter().any(SmallVec::is_empty)
         {
-            return Vec::new();
+            return DeferredArgumentContexts::default();
         }
         let Some(Some(ArgumentTypeContext::Standard {
             raw_parameter_type: first,
             ..
         })) = contexts.first()
         else {
-            return Vec::new();
+            return DeferredArgumentContexts::default();
         };
         let mut has_other_type = false;
         for context in &contexts[1..] {
@@ -808,18 +829,15 @@ impl<'db> DirectCandidates<'_, 'db> {
                 raw_parameter_type, ..
             }) = context
             else {
-                return Vec::new();
+                return DeferredArgumentContexts::default();
             };
             has_other_type |= raw_parameter_type != first;
         }
         if !has_other_type {
-            return Vec::new();
+            return DeferredArgumentContexts::default();
         }
 
-        // The first context determines the initial traversal of the argument,
-        // including which loop-carried definitions start inference cycles.
         let mut required = FxHashSet::default();
-        required.insert(*first);
         for (callable, remaining) in self.bindings.iter_flat().zip(&self.remaining) {
             for &candidate in remaining {
                 let overload = &callable.overloads[candidate];
@@ -827,24 +845,32 @@ impl<'db> DirectCandidates<'_, 'db> {
                     .matched_argument_for_call_argument(callable, index)
                     .unwrap();
                 let [parameter] = matched.parameters.as_slice() else {
-                    return Vec::new();
+                    return DeferredArgumentContexts::default();
                 };
                 // A projected or context-free lookup can depend on the full set of types.
                 let raw = overload.signature.parameters()[parameter.index].annotated_type();
                 if parameter.expected_type.is_some()
                     || TypeContext::from(raw).expected_type().is_none()
                 {
-                    return Vec::new();
+                    return DeferredArgumentContexts::default();
                 }
                 required.insert(raw);
             }
         }
-        contexts
+        // The first context determines the initial traversal of the argument,
+        // including which loop-carried definitions start inference cycles. If no
+        // remaining overload needs it, keep it without offering its completions.
+        let inference_only = required.insert(*first).then_some(*first);
+        let deferred = contexts
             .extract_if(.., |context| {
                 matches!(context, Some(ArgumentTypeContext::Standard { raw_parameter_type, .. })
                 if !required.contains(raw_parameter_type))
             })
-            .collect()
+            .collect();
+        DeferredArgumentContexts {
+            contexts: deferred,
+            inference_only,
+        }
     }
 
     pub(crate) fn finish(self) -> OverloadSet {
