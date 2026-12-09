@@ -644,8 +644,8 @@ pub struct MemberWithDefinition<'db> {
 /// ordered comparisons.
 #[derive(Clone, Debug)]
 pub struct Member<'db> {
-    pub(crate) name: Name,
-    pub(crate) ty: Type<'db>,
+    pub name: Name,
+    pub ty: Type<'db>,
     /// Whether this member is known to exist only during type checking.
     pub(crate) is_type_check_only: bool,
 }
@@ -850,7 +850,7 @@ pub(super) fn extract_underlying_functions<'db>(
 
 /// List all members of a given type: anything that would be valid when accessed
 /// as an attribute on an object of the given type.
-pub(crate) fn all_members<'db>(
+pub fn all_members<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
