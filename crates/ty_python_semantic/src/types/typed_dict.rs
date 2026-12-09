@@ -45,6 +45,8 @@ bitflags! {
     pub struct TypedDictParams: u8 {
         /// Whether keys are required by default (`total=True`)
         const TOTAL = 1 << 0;
+        /// Whether the class header specifies `closed` or `extra_items`.
+        const EXPLICIT_OPENNESS = 1 << 1;
     }
 }
 
@@ -339,18 +341,22 @@ impl<'db> TypedDictType<'db> {
                 }
             };
 
-            let program_file = static_class.program_file(db);
-            let python_file = program_file.python_file(db);
-            let env = ProgramEnvironment::from_file(program_file);
-            let module = parsed_module(db, python_file).load(db);
-            let class_definition = static_class.definition(db);
-            let class_stmt = class_definition
-                .kind(db)
-                .as_class()
-                .expect("StaticClassLiteral definition should be a class")
-                .node(&module);
+            if static_class
+                .header(db)
+                .typed_dict_params
+                .contains(TypedDictParams::EXPLICIT_OPENNESS)
+            {
+                let module = parsed_module(db, static_class.python_file(db)).load(db);
+                let class_definition = static_class.definition(db);
+                let arguments = class_definition
+                    .kind(db)
+                    .as_class()
+                    .expect("StaticClassLiteral definition should be a class")
+                    .node(&module)
+                    .arguments
+                    .as_deref()
+                    .expect("Explicit openness requires a class keyword");
 
-            if let Some(arguments) = &class_stmt.arguments {
                 if let Some(extra_items) = arguments.find_keyword("extra_items") {
                     let annotation =
                         definition_expression_annotation(db, class_definition, &extra_items.value)
@@ -363,6 +369,7 @@ impl<'db> TypedDictType<'db> {
                 }
 
                 if let Some(closed) = arguments.find_keyword("closed") {
+                    let env = ProgramEnvironment::from_file(static_class.program_file(db));
                     let closed_ty = definition_expression_type(db, class_definition, &closed.value);
                     return if closed_ty.bool(db, &env).is_always_true() {
                         TypedDictOpenness::Closed
@@ -1574,19 +1581,17 @@ pub(super) fn deferred_functional_typed_dict_openness<'db>(
 pub(super) fn typed_dict_params_from_class_def(class_stmt: &StmtClassDef) -> TypedDictParams {
     let mut typed_dict_params = TypedDictParams::default();
 
-    // Check for `total` keyword argument in the class definition
-    // Note that it is fine to only check for Boolean literals here
-    // (https://typing.python.org/en/latest/spec/typeddict.html#totality)
-    if let Some(arguments) = &class_stmt.arguments {
-        for keyword in &arguments.keywords {
-            if keyword.arg.as_deref() == Some("total")
-                && matches!(
-                    &keyword.value,
-                    ast::Expr::BooleanLiteral(ast::ExprBooleanLiteral { value: false, .. })
-                )
-            {
+    for keyword in class_stmt.keywords() {
+        match (keyword.arg.as_deref(), &keyword.value) {
+            // The typing spec only allows boolean literals for `total`.
+            // https://typing.python.org/en/latest/spec/typeddict.html#totality
+            (Some("total"), ast::Expr::BooleanLiteral(value)) if !value.value => {
                 typed_dict_params.remove(TypedDictParams::TOTAL);
             }
+            (Some("closed" | "extra_items"), _) => {
+                typed_dict_params.insert(TypedDictParams::EXPLICIT_OPENNESS);
+            }
+            _ => {}
         }
     }
 
