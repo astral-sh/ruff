@@ -39,7 +39,7 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 /// ## Options
 /// - `lint.flake8-annotations.suppress-dummy-args`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.105", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.105", category = Category::Restriction)]
 pub(crate) struct UnannotatedParameter {
     name: String,
 }
@@ -75,7 +75,7 @@ impl Violation for UnannotatedParameter {
 /// ## Options
 /// - `lint.flake8-annotations.suppress-dummy-args`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.105", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.105", category = Category::Restriction)]
 pub(crate) struct UnannotatedArgs {
     name: String,
 }
@@ -111,7 +111,7 @@ impl Violation for UnannotatedArgs {
 /// ## Options
 /// - `lint.flake8-annotations.suppress-dummy-args`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.105", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.105", category = Category::Restriction)]
 pub(crate) struct UnannotatedKwargs {
     name: String,
 }
@@ -242,7 +242,7 @@ impl Violation for MissingTypeCls {
 ///
 /// - `lint.typing-extensions`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.105", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.105", category = Category::Restriction)]
 pub(crate) struct MissingReturnAnnotationForPublicFunction {
     name: String,
     annotation: Option<String>,
@@ -296,7 +296,7 @@ impl Violation for MissingReturnAnnotationForPublicFunction {
 ///
 /// - `lint.typing-extensions`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.105", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.105", category = Category::Restriction)]
 pub(crate) struct MissingReturnAnnotationForPrivateFunction {
     name: String,
     annotation: Option<String>,
@@ -357,7 +357,7 @@ impl Violation for MissingReturnAnnotationForPrivateFunction {
 ///
 /// - `lint.flake8-annotations.mypy-init-return`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.105", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.105", category = Category::Restriction)]
 pub(crate) struct MissingReturnAnnotationForSpecialMethod {
     name: String,
     annotation: Option<String>,
@@ -409,7 +409,7 @@ impl Violation for MissingReturnAnnotationForSpecialMethod {
 ///
 /// - `lint.flake8-annotations.suppress-none-returning`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.105", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.105", category = Category::Restriction)]
 pub(crate) struct MissingReturnAnnotationForStaticMethod {
     name: String,
     annotation: Option<String>,
@@ -461,7 +461,7 @@ impl Violation for MissingReturnAnnotationForStaticMethod {
 ///
 /// - `lint.flake8-annotations.suppress-none-returning`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.105", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.105", category = Category::Restriction)]
 pub(crate) struct MissingReturnAnnotationForClassMethod {
     name: String,
     annotation: Option<String>,
