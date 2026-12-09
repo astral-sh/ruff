@@ -210,6 +210,35 @@ def foo():
 }
 
 #[test]
+fn workspace_pulls_settings_diagnostics_without_a_startup_push() -> Result<()> {
+    let manifest = SystemPath::new("src/pyproject.toml");
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(
+            SystemPath::new("src"),
+            Some(ClientOptions::default().with_diagnostic_mode(DiagnosticMode::Workspace)),
+        )?
+        .with_file(manifest, "[tool.ty.rules]\nunknown-rule = 'warn'\n")?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let initial = server.workspace_diagnostic_request(None, None);
+    let previous_result_ids = extract_result_ids_from_response(&initial);
+    insta::assert_snapshot!(condensed_workspace_diagnostic_snapshot(initial), @"
+    file://<temp_dir>/src/pyproject.toml
+    	1:0..1:12[WARNING]: Unknown rule `unknown-rule`. Did you mean `unknown-argument`?
+    ");
+    // A later workspace pull can't clear a diagnostic pushed during initialization.
+    server.assert_no_pending_messages();
+
+    server.write_file(manifest, "[tool.ty.rules]\n")?;
+    server.did_change_watched_file(manifest, FileChangeType::Changed);
+    let cleared = server.workspace_diagnostic_request(None, Some(previous_result_ids));
+    insta::assert_snapshot!(condensed_workspace_diagnostic_snapshot(cleared), @"file://<temp_dir>/src/pyproject.toml");
+
+    Ok(())
+}
+
+#[test]
 fn workspace_reports_unused_binding_hint_tag() -> Result<()> {
     let _filter = filter_result_id();
 
