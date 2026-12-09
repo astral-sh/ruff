@@ -2425,3 +2425,30 @@ p = partial(lookup, k=1)
 reveal_type(p(k=["s"]))  # revealed: list[str]
 p(k=[1])  # error: [no-matching-overload]
 ```
+
+### Keyword overrides cannot recover an overload from repeated keywords
+
+An override supplies a new value for a single stored keyword. It cannot repair multiple values
+supplied for the same keyword when constructing the partial.
+
+```py
+from functools import partial
+from typing import assert_type, overload
+
+@overload
+def lookup(*, k: str) -> str: ...
+@overload
+def lookup(**items: int) -> int: ...
+def lookup(**items):
+    return items.get("k", 0)
+
+direct = partial(lookup, k=1, **{"k": 2})
+unpacked = partial(lookup, **{"k": 1}, **{"k": 2})
+direct(k="s")  # error: [invalid-argument-type]
+unpacked(k="s")  # error: [invalid-argument-type]
+
+# A single dictionary has only one value for each key.
+last_value = partial(lookup, **{"k": "old", "k": 2})
+assert_type(last_value(), int)
+assert_type(last_value(k="s"), str)
+```

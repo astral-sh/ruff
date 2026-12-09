@@ -10658,7 +10658,16 @@ impl<'db> Binding<'db> {
             .into_iter()
             .partition(|argument| matches!(argument, CallArgument::Keyword { .. }));
 
-        if keywords.is_empty() {
+        let mut names = FxHashSet::default();
+        for keyword in &keywords {
+            if let CallArgument::Keyword { name, .. } = keyword
+                && !names.insert(*name)
+            {
+                // A later override cannot repair repeated keywords in the original call.
+                return None;
+            }
+        }
+        if names.is_empty() {
             return None;
         }
 
