@@ -6557,6 +6557,51 @@ user = User(name="Alice", admni=True)  # error: [pydantic-discarded-extra-argume
 If the field name has been misspelled, fix the typo. Otherwise, consider removing the extra
 argument, or explicitly configure the model with `extra="allow"`.
 
+## `pytest-fixture-type-mismatch`
+
+<small>
+Default level: <a href="../../rules#rule-levels" title="This lint has a default level of 'warn'."><code>warn</code></a> ·
+Added in <a href="https://github.com/astral-sh/ty/releases/tag/1.1.1">1.1.1</a> ·
+<a href="https://github.com/astral-sh/ty/issues?q=sort%3Aupdated-desc%20is%3Aissue%20is%3Aopen%20%22pytest-fixture-type-mismatch%22" target="_blank">Related issues</a> ·
+<a href="https://github.com/astral-sh/ruff/blob/main/crates%2Fty_python_semantic%2Fsrc%2Ftypes%2Fdiagnostic.rs#L1759" target="_blank">View source</a>
+</small>
+
+
+**What it does**
+
+
+Checks whether the value provided by a pytest fixture is assignable to the annotated type of a
+parameter that requests it. This applies to both tests and fixtures that depend on other fixtures.
+
+**Why is this bad?**
+
+
+Pytest injects fixtures by name. If a parameter's annotation is too narrow, the function may use the
+injected value in ways that fail at runtime.
+
+**Example**
+
+
+```python {data-mdtest="ignore"}
+import pytest
+
+
+@pytest.fixture
+def username() -> str:
+    return "Ada"
+
+
+def test_username(username: int):
+    assert username > 0
+```
+
+Use an annotation that accepts the fixture value, or omit the annotation and let ty infer the type.
+
+```python {data-mdtest="ignore"}
+def test_username(username: str):
+    assert username.isalpha()
+```
+
 ## `raw-string-type-annotation`
 
 <small>

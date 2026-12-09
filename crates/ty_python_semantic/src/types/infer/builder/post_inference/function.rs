@@ -5,6 +5,7 @@ use crate::{
         BoundTypeVarIdentity, KnownInstanceType, Signature, StaticClassLiteral, Type, TypeVarKind,
         TypeVarVariance,
         context::InferContext,
+        dedicated,
         diagnostic::{
             INVALID_GENERIC_CLASS, INVALID_LEGACY_POSITIONAL_PARAMETER,
             INVALID_TYPE_VARIABLE_DEFAULT, UNBOUND_TYPE_VARIABLE,
@@ -67,6 +68,7 @@ pub(crate) fn check_function_definition<'db>(
         &raw_signature
     };
 
+    dedicated::pytest::check_fixture_parameter_types(context, last_definition, signature);
     check_legacy_positional_only_convention(context, last_definition, signature);
     check_pep695_function_legacy_typevars(context, last_definition, file_expression_type);
     check_legacy_typevar_defaults(context, last_definition, signature, file_expression_type);
