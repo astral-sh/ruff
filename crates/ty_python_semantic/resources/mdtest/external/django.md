@@ -355,8 +355,9 @@ def _(book: Book):
     book.editor_id = object()  # error: [invalid-assignment]
 ```
 
-A `ForeignKey` adds a reverse accessor to the related model. By default, its name is the lowercase
-source model name followed by `_set`. The `related_name` parameter overrides this name:
+A `ForeignKey` adds a [reverse accessor](django_reverse_relations.md) to the related model. By
+default, its name is the lowercase source model name followed by `_set`. The `related_name`
+parameter overrides this name:
 
 ```py
 def _(author: Author):
