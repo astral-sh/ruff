@@ -9,6 +9,7 @@ use lsp_types::{
     Uri,
 };
 use ruff_db::system::{SystemPath, SystemVirtualPath};
+use ruff_python_trivia::textwrap::dedent;
 use ty_server::ClientOptions;
 
 use crate::notebook::NotebookBuilder;
@@ -169,10 +170,12 @@ def foo() -> str:
 #[test]
 fn workspace_publishes_settings_diagnostics_without_pull_support() -> Result<()> {
     let manifest = SystemPath::new("src/pyproject.toml");
-    let pyproject = "\
-[tool.ty.rules]
-unknown-rule = 'warn'
-";
+    let pyproject = dedent(
+        r#"
+        [tool.ty.rules]
+        unknown-rule = "warn"
+        "#,
+    );
     let mut server = TestServerBuilder::new()?
         .with_workspace(
             SystemPath::new("src"),
@@ -186,18 +189,18 @@ unknown-rule = 'warn'
         .wait_until_workspaces_are_initialized();
 
     let initial = server.await_notification::<PublishDiagnosticsNotification>();
-    insta::assert_compact_json_snapshot!(initial, @r#"
+    insta::assert_json_snapshot!(initial, @r#"
     {
       "uri": "file://<temp_dir>/src/pyproject.toml",
       "diagnostics": [
         {
           "range": {
             "start": {
-              "line": 1,
+              "line": 2,
               "character": 0
             },
             "end": {
-              "line": 1,
+              "line": 2,
               "character": 12
             }
           },
@@ -215,17 +218,24 @@ unknown-rule = 'warn'
     server.write_file(manifest, "[tool.ty.rules]")?;
     server.did_change_watched_file(manifest, FileChangeType::Changed);
     let cleared = server.await_notification::<PublishDiagnosticsNotification>();
-    insta::assert_compact_json_snapshot!(cleared, @r#"{"uri": "file://<temp_dir>/src/pyproject.toml", "diagnostics": []}"#);
+    insta::assert_json_snapshot!(cleared, @r#"
+    {
+      "uri": "file://<temp_dir>/src/pyproject.toml",
+      "diagnostics": []
+    }
+    "#);
 
     Ok(())
 }
 
 #[test]
 fn no_settings_diagnostics_at_startup_when_diagnostics_are_off() -> Result<()> {
-    let pyproject = "\
-[tool.ty.rules]
-unknown-rule = 'warn'
-";
+    let pyproject = dedent(
+        r#"
+        [tool.ty.rules]
+        unknown-rule = "warn"
+        "#,
+    );
     let server = TestServerBuilder::new()?
         .with_workspace(
             SystemPath::new("src"),

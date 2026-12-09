@@ -11,6 +11,7 @@ use lsp_types::{
 };
 use lsp_types::{TextDocumentContentChangeWholeDocument, WorkspaceDiagnosticRequest};
 use ruff_db::system::SystemPath;
+use ruff_python_trivia::textwrap::dedent;
 use ty_server::{ClientOptions, DiagnosticMode};
 
 use crate::diagnostic_snapshots::{
@@ -212,10 +213,12 @@ def foo():
 #[test]
 fn workspace_pulls_settings_diagnostics_without_a_startup_push() -> Result<()> {
     let manifest = SystemPath::new("src/pyproject.toml");
-    let pyproject = "\
-[tool.ty.rules]
-unknown-rule = 'warn'
-";
+    let pyproject = dedent(
+        r#"
+        [tool.ty.rules]
+        unknown-rule = "warn"
+        "#,
+    );
     let mut server = TestServerBuilder::new()?
         .with_workspace(
             SystemPath::new("src"),
@@ -229,7 +232,7 @@ unknown-rule = 'warn'
     let previous_result_ids = extract_result_ids_from_response(&initial);
     insta::assert_snapshot!(condensed_workspace_diagnostic_snapshot(initial), @"
     file://<temp_dir>/src/pyproject.toml
-    	1:0..1:12[WARNING]: Unknown rule `unknown-rule`. Did you mean `unknown-argument`?
+    	2:0..2:12[WARNING]: Unknown rule `unknown-rule`. Did you mean `unknown-argument`?
     ");
     // A later workspace pull can't clear a diagnostic pushed during initialization.
     server.assert_no_pending_messages();
