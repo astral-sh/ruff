@@ -90,7 +90,7 @@ config:
     fontSize: 13px
 ---
 flowchart TD
-    A("Formatting, security,<br/>or language restriction?")
+    A("Formatting, security,<br/>or restriction?")
     A -->|Yes| B["Formatting · Security · Restriction"]
     A -->|No| C("Too noisy or opinionated?")
 
@@ -109,10 +109,15 @@ flowchart TD
 
 The first question filters out special categories of rules: those that relate to the visual
 presentation of code (`formatting`), those that relate to `security` vulnerabilities, and those that
-impose `restriction`s on certain features. "Restriction" here specifically means an arbitrary or
+impose `restriction`s on certain features. Note that `security` is intended to contain rules that
+bias heavily toward false positives for the sake of not missing any potential issues. Rules related
+to security without such false positive issues can still fit into more severe categories like
+`correctness` or `suspicious`. Similarly, "restriction" here specifically means an arbitrary or
 severe restriction, not the broad way in which any lint rule could be considered to restrict usage.
-Examples of restriction lints are rules like `assert` (`S101`) and `print` (`T201`), which ban basic
-language features across the board.
+Clear examples of restriction lints are rules like `assert` (`S101`) and `print` (`T201`), which ban
+basic language features across the board, but `restriction` can also include rules like
+`invalid-todo-tag` (`TD001`) that enforce project-specific conventions beyond more widely accepted
+Python idioms.
 
 If none of these special categories is quite right, the next question asks you to judge whether the
 rule is too noisy or opinionated for general use. This is somewhat subjective, but an [ecosystem

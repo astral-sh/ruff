@@ -170,7 +170,8 @@ order of decreasing severity, are:
 - **Pedantic**: These rules are generally stylistic, like those in the `style` or similar
   categories, but enforce styles that are too opinionated or are too prone to false positives to fit
   into another category.
-- **Restriction**: These rules restrict the usage of certain features in arbitrary ways.
+- **Restriction**: These rules restrict the usage of certain features in arbitrary ways or enforce
+  niche stylistic practices not accepted by the broader community.
 
 The first five categories compose the default rule set:
 
@@ -304,9 +305,9 @@ the `security` category, you probably will not want to enable this category as a
 intend for rules from the `pedantic` category to be selected individually.
 
 The `restriction` category goes beyond being pedantic to arbitrarily restrict even common code
-patterns, such as `print` (`T201`) or `assert` (`S101`). Like the `pedantic` category, we do not
-recommend enabling `restriction` as a whole. If you enable any `restriction` lints, they should be
-chosen narrowly for your project's needs.
+patterns, such as `print` (`T201`) or `assert` (`S101`), or to enforce very niche, project-specific
+styles. Like the `pedantic` category, we do not recommend enabling `restriction` as a whole. If you
+enable any `restriction` lints, they should be chosen narrowly for your project's needs.
 
 If you're already using `extend-select` to extend the default rule set, you'll inherit the
 category-based defaults automatically and won't need to modify your configuration. Similarly, if
