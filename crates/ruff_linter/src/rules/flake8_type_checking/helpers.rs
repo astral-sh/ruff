@@ -2,18 +2,18 @@ use std::cmp::Reverse;
 
 use ruff_python_ast::helpers::{map_callable, map_subscript};
 use ruff_python_ast::name::QualifiedName;
-use ruff_python_ast::str::Quote;
 use ruff_python_ast::token::parenthesized_range;
 use ruff_python_ast::visitor::transformer::{Transformer, walk_expr};
 use ruff_python_ast::{
     self as ast, Decorator, Expr, ExprContext, Operator, PythonVersion, StringLiteralFlags,
 };
-use ruff_python_codegen::{Generator, Stylist};
+use ruff_python_codegen::Stylist;
+use ruff_python_edits::{QuoteRewriter, quoted_type_expression};
 use ruff_python_parser::typing::parse_type_annotation;
 use ruff_python_semantic::{
     Binding, BindingKind, Modules, NodeId, ScopeKind, SemanticModel, analyze,
 };
-use ruff_text_size::{Ranged, TextRange};
+use ruff_text_size::Ranged;
 
 use crate::Edit;
 use crate::Locator;
@@ -468,6 +468,9 @@ pub(crate) fn filter_contained(edits: Vec<Edit>) -> Vec<Edit> {
     filtered
 }
 
+/// An AST [`Transformer`] that unquotes forward references before quoting the whole type
+/// expression. It recognizes `Literal` and `Annotated` by qualified name to keep strings
+/// in `Literal` values and `Annotated` metadata quoted.
 pub(crate) struct QuoteAnnotator<'a> {
     semantic: &'a SemanticModel<'a>,
     stylist: &'a Stylist<'a>,
@@ -493,17 +496,9 @@ impl<'a> QuoteAnnotator<'a> {
     fn into_annotation(self, expr: &Expr) -> String {
         let mut expr_without_forward_references = expr.clone();
         self.visit_expr(&mut expr_without_forward_references);
-        let generator = Generator::from(self.stylist);
         // we first generate the annotation with the inverse quote, so we can
         // generate the string literal with the preferred quote
-        let subgenerator = Generator::new(self.stylist.indentation(), self.stylist.line_ending());
-        let annotation = subgenerator.expr(&expr_without_forward_references);
-        generator.expr(&Expr::from(ast::StringLiteral {
-            range: TextRange::default(),
-            node_index: ruff_python_ast::AtomicNodeIndex::NONE,
-            value: annotation.into_boxed_str(),
-            flags: self.flags,
-        }))
+        quoted_type_expression(&expr_without_forward_references, self.stylist, self.flags)
     }
 
     fn visit_annotated_slice(&self, slice: &mut Expr) {
@@ -562,27 +557,6 @@ impl Transformer for QuoteAnnotator<'_> {
                 walk_expr(self, expr);
             }
         }
-    }
-}
-
-/// A [`Transformer`] struct that rewrites all strings in an expression
-/// to use a specified quotation style
-#[derive(Debug)]
-struct QuoteRewriter {
-    preferred_inner_quote: Quote,
-}
-
-impl QuoteRewriter {
-    fn new(stylist: &Stylist) -> Self {
-        Self {
-            preferred_inner_quote: stylist.quote().opposite(),
-        }
-    }
-}
-
-impl Transformer for QuoteRewriter {
-    fn visit_string_literal(&self, literal: &mut ast::StringLiteral) {
-        literal.flags = literal.flags.with_quote_style(self.preferred_inner_quote);
     }
 }
 
