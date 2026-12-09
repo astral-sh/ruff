@@ -938,12 +938,7 @@ pub fn function_definitions_rev<'db>(
         .inferred_type(model)
         .and_then(Type::as_function_literal)
     {
-        Either::Left(
-            function_type
-                .literal(db)
-                .declarations_rev(db)
-                .filter_map(move |overload| overload.signature(db).definition()),
-        )
+        Either::Left(function_type.literal(db).declarations_rev(db))
     } else {
         Either::Right(std::iter::once(function.definition(model)))
     }

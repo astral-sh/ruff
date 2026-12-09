@@ -994,13 +994,15 @@ impl<'db> FunctionLiteral<'db> {
     pub(super) fn declarations_rev(
         self,
         db: &'db dyn Db,
-    ) -> impl Iterator<Item = OverloadLiteral<'db>> + 'db {
+    ) -> impl Iterator<Item = Definition<'db>> + 'db {
         let previous = self
             .overloaded
             .then_some(self.last_definition)
             .into_iter()
             .flat_map(move |last| last.previous_overloads(db));
-        std::iter::once(self.last_definition).chain(previous)
+        std::iter::once(self.last_definition)
+            .chain(previous)
+            .map(move |overload| overload.definition(db))
     }
 
     fn overloads_and_implementation(

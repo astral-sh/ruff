@@ -13,7 +13,6 @@ use ruff_python_ast::find_node::{CoveringNode, covering_node};
 use ruff_python_ast::token::{Token, TokenAt, TokenKind, Tokens};
 use ruff_python_ast::{self as ast, AnyNodeRef, ExprRef};
 use ruff_text_size::{Ranged, TextRange, TextSize};
-use rustc_hash::FxHashSet;
 
 use ty_python_core::ProgramFile;
 use ty_python_core::definition::{Definition, DefinitionKind};
@@ -250,9 +249,10 @@ pub(crate) struct Definitions<'db>(Vec<ResolvedDefinition<'db>>);
 
 impl<'db> Definitions<'db> {
     pub(crate) fn new(mut resolved: Vec<ResolvedDefinition<'db>>) -> Self {
-        if resolved.len() > 1 {
-            let mut seen = FxHashSet::default();
-            resolved.retain(|definition| seen.insert(definition.clone()));
+        for index in (1..resolved.len()).rev() {
+            if resolved[..index].contains(&resolved[index]) {
+                resolved.remove(index);
+            }
         }
 
         Self(resolved)
