@@ -205,9 +205,13 @@ impl Format<PyFormatContext<'_>> for FormatInterpolatedElement<'_> {
                     InterpolatedStringState::InsideInterpolatedElement(_) => {
                         InterpolatedStringState::InsideInterpolatedElement(context)
                     }
-                    InterpolatedStringState::NestedInterpolatedElement(_) => {
-                        InterpolatedStringState::NestedInterpolatedElement(context)
-                    }
+                    InterpolatedStringState::NestedInterpolatedElement {
+                        inside_triple_quoted_outer,
+                        ..
+                    } => InterpolatedStringState::NestedInterpolatedElement {
+                        context,
+                        inside_triple_quoted_outer,
+                    },
                 };
                 let f = &mut WithInterpolatedStringState::new(state, f);
 
