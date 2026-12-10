@@ -1244,6 +1244,7 @@ fn lax_input_type_impl<'db>(
             KnownClass::List
                 | KnownClass::Set
                 | KnownClass::FrozenSet
+                | KnownClass::AbstractSet
                 | KnownClass::Deque
                 | KnownClass::Sequence
                 | KnownClass::Iterable

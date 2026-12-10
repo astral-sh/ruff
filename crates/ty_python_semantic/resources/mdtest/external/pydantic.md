@@ -428,7 +428,8 @@ type. This can (in principle) lead to false positives, as documented in a commen
 
 ```py
 from collections import deque
-from collections.abc import Mapping
+from collections.abc import Mapping, Set
+from typing import AbstractSet
 
 class LaxListInt(BaseModel):
     value: list[int]
@@ -453,6 +454,14 @@ LaxListInt(value="abc")
 
 def _(list_int: list[int]):
     LaxListInt(value=list_int)
+
+class LaxAbstractSet(BaseModel):
+    value: Set[int]
+    alias: AbstractSet[int]
+
+LaxAbstractSet(value=["1"], alias={2})
+LaxAbstractSet(value=42, alias={2})  # error: [invalid-argument-type]
+LaxAbstractSet(value={1}, alias=[None])  # error: [invalid-argument-type]
 
 class LaxDictStrInt(BaseModel):
     value: dict[str, int]

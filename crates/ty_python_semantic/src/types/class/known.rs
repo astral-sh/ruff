@@ -266,6 +266,8 @@ pub enum KnownClass {
     ParamSpec,
     /// `typing._ProtocolMeta`
     ProtocolMeta,
+    /// `typing.AbstractSet`
+    AbstractSet,
     /// `typing.Sequence`
     Sequence,
     /// `typing._SpecialForm`
@@ -406,6 +408,7 @@ impl KnownClass {
             | Self::Iterable
             | Self::Iterator
             | Self::AsyncIterator
+            | Self::AbstractSet
             | Self::Sequence
             | Self::Mapping
             | Self::MutableMapping
@@ -553,6 +556,7 @@ impl KnownClass {
             | Self::Iterator
             | Self::TyExtensionsIterator
             | Self::AsyncIterator
+            | Self::AbstractSet
             | Self::Sequence
             | Self::Mapping
             | Self::MutableMapping
@@ -648,6 +652,7 @@ impl KnownClass {
             Self::NotImplementedType => Properties::SINGLETON,
 
             Self::ABCMeta => Properties::empty(),
+            Self::AbstractSet => Properties::empty(),
             Self::AsyncGeneratorType => Properties::empty(),
             Self::Auto => Properties::empty(),
             Self::BaseException => Properties::empty(),
@@ -880,6 +885,7 @@ impl KnownClass {
             Self::Iterator => "Iterator",
             Self::TyExtensionsIterator => "Iterator",
             Self::AsyncIterator => "AsyncIterator",
+            Self::AbstractSet => "AbstractSet",
             Self::Sequence => "Sequence",
             Self::Mapping => "Mapping",
             Self::MutableMapping => "MutableMapping",
@@ -1286,6 +1292,7 @@ impl KnownClass {
             | Self::Iterable
             | Self::Iterator
             | Self::AsyncIterator
+            | Self::AbstractSet
             | Self::Sequence
             | Self::Mapping
             | Self::MutableMapping
@@ -1437,6 +1444,7 @@ impl KnownClass {
             "Iterator" => &[Self::Iterator, Self::TyExtensionsIterator],
             "AsyncIterable" => &[Self::TyExtensionsAsyncIterable],
             "AsyncIterator" => &[Self::AsyncIterator, Self::TyExtensionsAsyncIterator],
+            "AbstractSet" => &[Self::AbstractSet],
             "Sequence" => &[Self::Sequence],
             "Mapping" => &[Self::Mapping],
             "MutableMapping" => &[Self::MutableMapping],
@@ -1633,6 +1641,7 @@ impl KnownClass {
             | Self::Iterable
             | Self::Iterator
             | Self::AsyncIterator
+            | Self::AbstractSet
             | Self::Sequence
             | Self::Mapping
             | Self::MutableMapping
