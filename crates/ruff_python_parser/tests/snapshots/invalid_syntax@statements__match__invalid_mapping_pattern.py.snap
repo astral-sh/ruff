@@ -8,7 +8,7 @@ input_file: crates/ruff_python_parser/resources/invalid/statements/match/invalid
 Module(
     ModModule {
         node_index: NodeIndex(None),
-        range: 0..509,
+        range: 0..646,
         body: [
             Match(
                 StmtMatch {
@@ -531,6 +531,103 @@ Module(
                     ],
                 },
             ),
+            Match(
+                StmtMatch {
+                    node_index: NodeIndex(None),
+                    range: 598..645,
+                    subject: Name(
+                        ExprName {
+                            node_index: NodeIndex(None),
+                            range: 604..611,
+                            id: Name("subject"),
+                            ctx: Load,
+                        },
+                    ),
+                    cases: [
+                        MatchCase {
+                            range: 617..645,
+                            node_index: NodeIndex(None),
+                            pattern: MatchValue(
+                                PatternMatchValue {
+                                    node_index: NodeIndex(None),
+                                    range: 622..640,
+                                    value: BinOp(
+                                        ExprBinOp {
+                                            node_index: NodeIndex(None),
+                                            range: 622..640,
+                                            left: NumberLiteral(
+                                                ExprNumberLiteral {
+                                                    node_index: NodeIndex(None),
+                                                    range: 622..623,
+                                                    value: Int(
+                                                        1,
+                                                    ),
+                                                },
+                                            ),
+                                            op: Add,
+                                            right: Dict(
+                                                ExprDict {
+                                                    node_index: NodeIndex(None),
+                                                    range: 626..640,
+                                                    items: [
+                                                        DictItem {
+                                                            key: None,
+                                                            value: Name(
+                                                                ExprName {
+                                                                    node_index: NodeIndex(None),
+                                                                    range: 629..633,
+                                                                    id: Name("rest"),
+                                                                    ctx: Store,
+                                                                },
+                                                            ),
+                                                        },
+                                                        DictItem {
+                                                            key: Some(
+                                                                NumberLiteral(
+                                                                    ExprNumberLiteral {
+                                                                        node_index: NodeIndex(None),
+                                                                        range: 635..636,
+                                                                        value: Int(
+                                                                            1,
+                                                                        ),
+                                                                    },
+                                                                ),
+                                                            ),
+                                                            value: Name(
+                                                                ExprName {
+                                                                    node_index: NodeIndex(None),
+                                                                    range: 638..639,
+                                                                    id: Name("a"),
+                                                                    ctx: Store,
+                                                                },
+                                                            ),
+                                                        },
+                                                    ],
+                                                },
+                                            ),
+                                        },
+                                    ),
+                                },
+                            ),
+                            guard: None,
+                            body: [
+                                Expr(
+                                    StmtExpr {
+                                        node_index: NodeIndex(None),
+                                        range: 642..645,
+                                        value: EllipsisLiteral(
+                                            ExprEllipsisLiteral {
+                                                node_index: NodeIndex(None),
+                                                range: 642..645,
+                                            },
+                                        ),
+                                    },
+                                ),
+                            ],
+                        },
+                    ],
+                },
+            ),
         ],
     },
 )
@@ -657,3 +754,20 @@ Module(
 22 | match subject:
 23 |     case {Foo(a as b): 1}: ...
    |           ^^^^^^^^^^^ Syntax Error: Invalid mapping pattern key
+24 |
+25 | # Converting the invalid right operand to a dict must preserve the order of its items.
+   |
+
+
+   |
+25 | # Converting the invalid right operand to a dict must preserve the order of its items.
+26 | match subject:
+27 |     case 1 + {**rest, 1: a}: ...
+   |              ^^^^^^^^^^^^^^ Syntax Error: Expected an imaginary number in complex literal pattern
+
+
+   |
+25 | # Converting the invalid right operand to a dict must preserve the order of its items.
+26 | match subject:
+27 |     case 1 + {**rest, 1: a}: ...
+   |                       ^^^^ Syntax Error: Pattern cannot follow a double star pattern
