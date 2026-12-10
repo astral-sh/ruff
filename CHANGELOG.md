@@ -1,5 +1,123 @@
 # Changelog
 
+## 0.17.7
+
+Released on 2026-12-10.
+
+### Preview features
+
+- Add PEP 723 script support to `ruff check --add-noqa` and `--add-ignore` ([#30835](https://github.com/astral-sh/ruff/pull/30835))
+- Add PEP 723 script support to `ruff check --show-settings` ([#30836](https://github.com/astral-sh/ruff/pull/30836))
+- Add PEP 723 script support to `ruff format` ([#30607](https://github.com/astral-sh/ruff/pull/30607))
+- Check Ruff rule selectors in inline script metadata ([#30615](https://github.com/astral-sh/ruff/pull/30615))
+- Support PEP 723 script configuration in the LSP ([#30584](https://github.com/astral-sh/ruff/pull/30584))
+- Support PEP 723 script settings in Ruff check ([#29768](https://github.com/astral-sh/ruff/pull/29768))
+- \[`pedantic`\] Implement `empty-percent-format-cell` ([#31156](https://github.com/astral-sh/ruff/pull/31156))
+- \[`pycodestyle`\] Use the `indent-width` setting in `E111` and `E114` ([#28305](https://github.com/astral-sh/ruff/pull/28305))
+
+### Bug fixes
+
+- Escape diagnostic messages and paths in GitHub Actions and Azure Pipelines output ([#30831](https://github.com/astral-sh/ruff/pull/30831))
+- Fix unpacking operands in Python 3.15 dict comprehensions and generators ([#30881](https://github.com/astral-sh/ruff/pull/30881))
+- Preserve parentheses when simplifying nested dictionary unpacking (PIE804) ([#30629](https://github.com/astral-sh/ruff/pull/30629))
+- Reject invalid unpacking when only the left operand is parenthesized ([#30889](https://github.com/astral-sh/ruff/pull/30889))
+- Report missing parentheses around `yield` and generator expressions ([#31192](https://github.com/astral-sh/ruff/pull/31192))
+- Rescan after a file event queue overflow in `ruff check --watch` ([#31373](https://github.com/astral-sh/ruff/pull/31373))
+- Retain global preview mode in Ruff settings and the server ([#30576](https://github.com/astral-sh/ruff/pull/30576))
+- Skip unused suppression checks when a file fails to parse (`RUF100`) ([#31422](https://github.com/astral-sh/ruff/pull/31422))
+- Sort parser diagnostics before merging them with lexer errors ([#31636](https://github.com/astral-sh/ruff/pull/31636))
+- \[`fastapi`\] Don't depend on other fixes being applied (`FAST002`) ([#29678](https://github.com/astral-sh/ruff/pull/29678))
+- \[`flake8-bugbear`\] Detect jumps in nested branches (`B012`) ([#30421](https://github.com/astral-sh/ruff/pull/30421))
+- \[`flake8-bugbear`\] Preserve non-name exception expressions in fix (`B014`) ([#31587](https://github.com/astral-sh/ruff/pull/31587))
+- \[`isort`\] Ignore trailing comma when splitting aliased imports (`I001`) ([#29693](https://github.com/astral-sh/ruff/pull/29693))
+- \[`pep8-naming`\] Allow trailing underscores in class names (`N801`) ([#31130](https://github.com/astral-sh/ruff/pull/31130))
+- \[`pydoclint`\] Stop parsing parameters at unknown NumPy and Google section headings (`DOC102`) ([#30148](https://github.com/astral-sh/ruff/pull/30148))
+- \[`pylint`\] Allow `global` statements that skip an enclosing binding (`PLW0602`) ([#29832](https://github.com/astral-sh/ruff/pull/29832))
+- \[`pylint`\] Check additional comprehension clauses (`PLR1736`) ([#30320](https://github.com/astral-sh/ruff/pull/30320))
+- \[`pylint`\] Handle chained assignments in `eq-without-hash` (`PLW1641`) ([#30991](https://github.com/astral-sh/ruff/pull/30991))
+- \[`ruff`\] Honor `noqa` suppressions for `needless-else` (`RUF047`) ([#29671](https://github.com/astral-sh/ruff/pull/29671))
+- [ruff] Avoid flagging assignments inside with when the yield is outside (RUF070) ([#31054](https://github.com/astral-sh/ruff/pull/31054))
+- [ty] Always use Ipy parse mode in notebooks ([#31322](https://github.com/astral-sh/ruff/pull/31322))
+- fix(pylint): flag `from` imports that resolve to the current module (PLW0406) ([#31034](https://github.com/astral-sh/ruff/pull/31034))
+
+### Rule changes
+
+- Recognize `frozendict.fromkeys` as immutable ([#30890](https://github.com/astral-sh/ruff/pull/30890))
+- Rename 12 exception and logging rules ([#30475](https://github.com/astral-sh/ruff/pull/30475))
+- Rename 17 rules for expressions and control flow ([#30479](https://github.com/astral-sh/ruff/pull/30479))
+- Rename 17 rules for library and builtin usage ([#30482](https://github.com/astral-sh/ruff/pull/30482))
+- Rename 17 rules for source layout, imports, and directives ([#30477](https://github.com/astral-sh/ruff/pull/30477))
+- Rename 19 additional documentation rules ([#30544](https://github.com/astral-sh/ruff/pull/30544))
+- Rename 20 `pydocstyle` rules ([#30465](https://github.com/astral-sh/ruff/pull/30465))
+- Rename 25 rules for definitions, naming, and typing ([#30476](https://github.com/astral-sh/ruff/pull/30476))
+- Rename 60 additional lint rules ([#30660](https://github.com/astral-sh/ruff/pull/30660))
+- Use Python API spellings in 11 rule names ([#30471](https://github.com/astral-sh/ruff/pull/30471))
+- \[`fastapi`\] Avoid false positive for `Depends` shortcut (`FAST003`) ([#30570](https://github.com/astral-sh/ruff/pull/30570))
+- \[`ruff`\] Clarify that `invalid-rule-code` also applies to rule names (`RUF102`) ([#30657](https://github.com/astral-sh/ruff/pull/30657))
+
+### Performance
+
+- Avoid per-character style lookups in `ruff_annotate_snippets` ([#30944](https://github.com/astral-sh/ruff/pull/30944))
+- Reuse file data when rendering consecutive concise diagnostics ([#31085](https://github.com/astral-sh/ruff/pull/31085))
+- Speed up normalization of snippet text in `ruff_annotate_snippets` ([#30878](https://github.com/astral-sh/ruff/pull/30878))
+
+### CLI
+
+- Include rule names in warning and error messages ([#30575](https://github.com/astral-sh/ruff/pull/30575))
+
+### Documentation
+
+- Add OpenGraph unfurl image to docs ([#22839](https://github.com/astral-sh/ruff/pull/22839))
+- Document Ruff script configuration ([#30609](https://github.com/astral-sh/ruff/pull/30609))
+- Make PTH208 and RUF056 documentation examples runnable ([#31039](https://github.com/astral-sh/ruff/pull/31039))
+- Remove Markdown support instructions for ruff-pre-commit ([#30979](https://github.com/astral-sh/ruff/pull/30979))
+- \[`airflow`\] Fix `AIR003` documentation example ([#31624](https://github.com/astral-sh/ruff/pull/31624))
+- \[`flake8-pyi`\] Document fix safety for `docstring-in-stub` (`PYI021`) ([#31374](https://github.com/astral-sh/ruff/pull/31374))
+- \[`pylint`\] Fix `PLR0912` documentation example ([#31371](https://github.com/astral-sh/ruff/pull/31371))
+- \[`pyupgrade`\] Clarify `UP006` fix safety ([#30843](https://github.com/astral-sh/ruff/pull/30843))
+- \[`refurb`\] Document fix safety for `delete-full-slice` (`FURB131`) ([#31379](https://github.com/astral-sh/ruff/pull/31379))
+- \[`refurb`\] Document fix safety for `implicit-cwd` (`FURB177`) ([#31380](https://github.com/astral-sh/ruff/pull/31380))
+- \[`ruff`\] Document fix safety for `unused-unpacked-variable` (`RUF059`) ([#31382](https://github.com/astral-sh/ruff/pull/31382))
+- \[`ruff`\] Fix `RUF043` documentation example ([#31199](https://github.com/astral-sh/ruff/pull/31199))
+- \[`ruff`\] Make `unmatched-suppression-comment` (`RUF104`) example trigger ([#31375](https://github.com/astral-sh/ruff/pull/31375))
+- \[`ruff`\] Make examples error out-of-the-box (`RUF026`, `RUF032`, `RUF039`, `RUF041`, `RUF045`, `RUF055`, `RUF064`) ([#30581](https://github.com/astral-sh/ruff/pull/30581))
+- docs(PLW1641): note that **hash** is unsound for mutable classes ([#31264](https://github.com/astral-sh/ruff/pull/31264))
+- fix(docs): use dark colors for the rule legend ([#30754](https://github.com/astral-sh/ruff/pull/30754))
+
+### Other changes
+
+- Revert "[ty] Resolve diagnostic colors once per run of identically st… ([#30818](https://github.com/astral-sh/ruff/pull/30818))
+- [pyflakes] Report loop variables in nested branches shadowing imports (F402) ([#30937](https://github.com/astral-sh/ruff/pull/30937))
+- [ty] Update benchmark checker pins ([#31128](https://github.com/astral-sh/ruff/pull/31128))
+
+### Contributors
+
+- [@MichaReiser](https://github.com/MichaReiser)
+- [@baltasarblanco](https://github.com/baltasarblanco)
+- [@shehryaur](https://github.com/shehryaur)
+- [@KainanP](https://github.com/KainanP)
+- [@AlexxRussell](https://github.com/AlexxRussell)
+- [@cheeto734](https://github.com/cheeto734)
+- [@chris-buckminster](https://github.com/chris-buckminster)
+- [@Aschenbath](https://github.com/Aschenbath)
+- [@charliermarsh](https://github.com/charliermarsh)
+- [@fixfon](https://github.com/fixfon)
+- [@MANOGNYA24](https://github.com/MANOGNYA24)
+- [@tamird](https://github.com/tamird)
+- [@SohamShrivastava](https://github.com/SohamShrivastava)
+- [@CYJienn](https://github.com/CYJienn)
+- [@vivodi](https://github.com/vivodi)
+- [@LUX-ETVERITAS](https://github.com/LUX-ETVERITAS)
+- [@sbc100](https://github.com/sbc100)
+- [@hector2394](https://github.com/hector2394)
+- [@cwkang1998](https://github.com/cwkang1998)
+- [@Yoruxyv](https://github.com/Yoruxyv)
+- [@DrSkyle](https://github.com/DrSkyle)
+- [@Wimpykid1a](https://github.com/Wimpykid1a)
+- [@dualfroz](https://github.com/dualfroz)
+- [@janosh](https://github.com/janosh)
+- [@ntBre](https://github.com/ntBre)
+
 ## 0.17.6
 
 Released on 2026-11-19.
