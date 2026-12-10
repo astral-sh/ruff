@@ -1107,10 +1107,8 @@ impl<'db> ScopeInference<'db> {
             .unwrap_or_else(Type::unknown)
     }
 
-    pub(crate) fn diagnostics(&self) -> Option<&TypeCheckDiagnostics> {
-        self.extra
-            .as_deref()
-            .map(|extra| &extra.context.diagnostics)
+    pub(super) fn context_result(&self) -> Option<&InferContextResult> {
+        self.extra.as_deref().map(|extra| &extra.context)
     }
 
     pub(crate) fn legacy_aliases(&self) -> &[Definition<'db>] {

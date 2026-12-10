@@ -213,8 +213,8 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
     for scope_id in index.independent_scopes() {
         let result = infer_scope_types(db, scope_id, TypeContext::default());
 
-        if let Some(scope_diagnostics) = result.diagnostics() {
-            diagnostics.extend(scope_diagnostics);
+        if let Some(context) = result.context_result() {
+            diagnostics.extend(&context.diagnostics);
         }
         legacy_aliases.extend_from_slice(result.legacy_aliases());
     }

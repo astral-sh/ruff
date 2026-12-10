@@ -13,7 +13,7 @@ use ruff_db::{
     diagnostic::{Annotation, Diagnostic, DiagnosticId, IntoDiagnosticMessage, Severity, Span},
     files::File,
 };
-use ruff_python_ast::PythonVersion;
+use ruff_python_ast::{NodeIndex, PythonVersion};
 use ruff_text_size::{Ranged, TextRange};
 use salsa::plumbing::{AsId, FromId, Id};
 
@@ -24,7 +24,7 @@ use crate::importer::Importer;
 use crate::lint::LintSource;
 use crate::reachability::is_range_reachable;
 use crate::types::diagnostic::INVALID_TYPE_FORM;
-use crate::types::function::FunctionDecorators;
+use crate::types::function::{FunctionDecorators, KnownFunction};
 use crate::types::infer::InferenceFlags;
 use crate::{
     Db, Program,
@@ -139,6 +139,19 @@ enum DiagnosticMode {
     TypeExpressionExplanation,
 }
 
+/// An import in the current file, including imports used only for typing.
+///
+/// Store the callee's identity because an alias can hide the name of an import function.
+/// Node indices refer to the same parsed module as the inference result.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+pub(crate) enum InferredImport {
+    Statement(NodeIndex),
+    Call {
+        node: NodeIndex,
+        function: KnownFunction,
+    },
+}
+
 /// Context for inferring the types of a single file.
 ///
 /// One context exists for at least for every inferred region but it's
@@ -159,6 +172,7 @@ pub(crate) struct InferContext<'db, 'ast> {
     program_file: ProgramFile<'db>,
     module: &'ast ParsedModuleRef,
     diagnostics: std::cell::RefCell<TypeCheckDiagnostics>,
+    imports: Vec<InferredImport>,
     has_invalid_type_form: Cell<bool>,
     has_failed_call: Cell<bool>,
     diagnostic_mode: DiagnosticMode,
@@ -190,6 +204,7 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
             file,
             program_file,
             diagnostics: std::cell::RefCell::new(TypeCheckDiagnostics::default()),
+            imports: Vec::new(),
             has_invalid_type_form: Cell::new(false),
             has_failed_call: Cell::new(false),
             diagnostic_mode: DiagnosticMode::Normal,
@@ -264,7 +279,12 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
         self.db
     }
 
+    pub(super) fn record_import(&mut self, import: InferredImport) {
+        self.imports.push(import);
+    }
+
     pub(crate) fn extend(&mut self, other: &InferContextResult) {
+        self.imports.extend_from_slice(&other.imports);
         *self.has_invalid_type_form.get_mut() |= other.has_invalid_type_form;
         *self.has_failed_call.get_mut() |= other.has_failed_call;
         let diagnostics = self.diagnostics.get_mut();
@@ -475,6 +495,7 @@ impl<'db, 'ast> InferContext<'db, 'ast> {
         self.bomb.defuse();
         InferContextResult {
             diagnostics: self.diagnostics.into_inner(),
+            imports: self.imports.into_boxed_slice(),
             has_invalid_type_form: self.has_invalid_type_form.get(),
             has_failed_call: self.has_failed_call.get(),
         }
@@ -503,6 +524,7 @@ impl fmt::Debug for InferContext<'_, '_> {
 /// must retain that storage even when diagnostic reporting is disabled or suppressed.
 #[derive(Debug, Default, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) struct InferContextResult {
+    pub(super) imports: Box<[InferredImport]>,
     pub(super) diagnostics: TypeCheckDiagnostics,
     /// Whether inference encountered an invalid type form, regardless of diagnostic emission.
     pub(super) has_invalid_type_form: bool,
@@ -512,7 +534,15 @@ pub(crate) struct InferContextResult {
 
 impl InferContextResult {
     pub(super) fn is_empty(&self) -> bool {
-        self.diagnostics.is_empty() && !self.has_invalid_type_form && !self.has_failed_call
+        !self.has_invalid_type_form && self.is_empty_ignoring_invalid_type_form()
+    }
+
+    pub(super) fn has_only_invalid_type_form(&self) -> bool {
+        self.has_invalid_type_form && self.is_empty_ignoring_invalid_type_form()
+    }
+
+    fn is_empty_ignoring_invalid_type_form(&self) -> bool {
+        self.imports.is_empty() && self.diagnostics.is_empty() && !self.has_failed_call
     }
 }
 
