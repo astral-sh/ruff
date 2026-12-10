@@ -4,12 +4,24 @@ The `non-exhaustive-match` rule detects `match` statements that may not handle e
 subject value. It can alert developers when, for example, a newly added enum member would otherwise
 go unhandled.
 
+Where possible, we try to identify exactly which values are not handled in the `match`, and ideally
+we also provide an autofix.
+
 ```toml
 [environment]
 python-version = "3.11"
+
+[rules]
+# enabled in this file to demonstrate how the two rules interact
+redundant-condition-strict = "error"
 ```
 
-## Diagnostic
+## Diagnostics
+
+### A missing case
+
+Here, if `value` is `"green"`, the function falls through the `match` without running any `case`
+body.
 
 ```py
 from typing import Literal
@@ -20,71 +32,364 @@ def describe(value: Literal["red", "green"]) -> None:
             pass
 ```
 
-## Concise diagnostics
+### Concise diagnostics
 
-For a finite subject, the concise message lists missing values when ty can enumerate them.
-Otherwise, it generally describes the remaining type.
+There may be one missing value, a few, or too many to list comfortably in a concise diagnostic.
 
 ```py
 from enum import Enum
 from typing import Any, Literal
 
 def one_value(value: Literal[1, 2]) -> None:
-    # TODO: should error
-    match value:
+    match value:  # TODO: should error
         case 1:
             pass
 
 def none(value: Literal[1] | None) -> None:
-    # TODO: should error
-    match value:
+    match value:  # TODO: should error
         case 1:
             pass
 
 def several_values(value: Literal[1, 2, 3]) -> None:
-    # TODO: should error
-    match value:
+    match value:  # TODO: should error
         case 1:
             pass
 
 def many_values(value: Literal[0, 1, 2, 3, 4]) -> None:
-    # TODO: should error
-    match value:
+    match value:  # TODO: should error
         case 0:
             pass
+```
 
+The missing value can also be an enum member.
+
+```py
 class Color(Enum):
     RED = 1
     BLUE = 2
 
 def enum(value: Color) -> None:
-    # TODO: should error
-    match value:
+    match value:  # TODO: should error
         case Color.RED:
             pass
+```
 
+There can be infinitely many missing values. Here `case int()` leaves every string unhandled.
+
+```py
 def open_type(value: int | str) -> None:
-    # TODO: should error
-    match value:
+    match value:  # TODO: should error
         case int():
             pass
+```
 
+The subject can also have a dynamic type, either explicitly (`Any`) or implicitly (`Unknown`).
+
+```py
 def dynamic(value: Any) -> None:
-    # TODO: should error
-    match value:
+    match value:  # TODO: should error
         case 1:
             pass
 
 def unknown(value) -> None:
-    # TODO: should error
-    match value:
+    match value:  # TODO: should error
         case 1:
             pass
 ```
 
-## Enum diagnostics
+## Pattern coverage
 
-The diagnostic lists at most three missing members and points to their definitions.
+### Literal patterns
+
+An `OR` match pattern can cover several values in a single `case`. Here it leaves only `"blue"` to
+handle.
+
+```py
+from typing import Literal
+
+def incomplete(value: Literal["red", "green", "blue"]) -> None:
+    match value:  # TODO: should error
+        case "red" | "green":
+            pass
+
+def complete(value: Literal["red", "green", "blue"]) -> None:
+    match value:  # ok
+        case "red" | "green":
+            pass
+        case "blue":
+            pass
+```
+
+Numeric literal patterns compare by equality, so `0 | 1` covers both boolean values just as `False`
+and `True` do.
+
+```py
+def booleans(value: bool) -> None:
+    match value:  # ok
+        case True:
+            pass
+        case False:
+            pass
+
+def boolean_values_as_integers(value: bool) -> None:
+    match value:  # ok
+        case 0 | 1:
+            pass
+```
+
+### Wildcard and capture patterns
+
+Wildcard and capture patterns handle every remaining value.
+
+```py
+def wildcard(value: str) -> None:
+    match value:  # ok
+        case "red":
+            pass
+        case _:
+            pass
+
+def capture(value: str) -> None:
+    match value:  # ok
+        case captured:
+            print(captured)
+```
+
+### Enum aliases
+
+`Color.CRIMSON` and `Color.RED` are the same member in this example, so a `case` for either name
+covers both.
+
+```py
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    CRIMSON = 1
+    GREEN = 2
+    BLUE = 3
+
+def incomplete(value: Color) -> None:
+    match value:  # TODO: should error
+        case Color.RED:
+            pass
+
+def complete(value: Color) -> None:
+    match value:  # ok
+        case Color.RED | Color.GREEN:
+            pass
+        case Color.BLUE:
+            pass
+
+def alias(value: Color) -> None:
+    match value:  # ok
+        case Color.CRIMSON | Color.GREEN | Color.BLUE:
+            pass
+```
+
+### Class patterns and unions
+
+`int() | str()` covers every value of `int | str`. After the `isinstance` check narrows the subject
+to `int` here, `case int()` alone is exhaustive.
+
+```py
+def complete(value: int | str) -> None:
+    match value:  # ok
+        case int() | str():
+            pass
+
+def already_narrowed(value: int | str) -> None:
+    if isinstance(value, int):
+        match value:  # ok
+            case int():
+                pass
+```
+
+For an `int` subject, `case 1` matches both `1` and `True` but leaves other integers unhandled.
+
+```py
+def open_type(value: int) -> None:
+    match value:  # TODO: should error
+        case 1:
+            pass
+```
+
+### Tuple patterns
+
+Of the four possible pairs of booleans in this example, only `(False, False)` is missing from the
+first `match`.
+
+```py
+def incomplete(value: tuple[bool, bool]) -> None:
+    match value:  # TODO: should error
+        case (True, _):
+            pass
+        case (False, True):
+            pass
+
+def complete(value: tuple[bool, bool]) -> None:
+    match value:  # ok
+        case (True, _):
+            pass
+        case (False, True):
+            pass
+        case (False, False):
+            pass
+```
+
+The subject can also be a tuple constructed directly in the `match` statement.
+
+```py
+def expression_subject(first: bool, second: bool) -> None:
+    match (first, second):  # ok
+        case (True, _):
+            pass
+        case (False, _):
+            pass
+
+def expression_incomplete(first: bool, second: bool) -> None:
+    match (first, second):  # TODO: should error
+        case (True, _):
+            pass
+```
+
+### Guards
+
+If `flag` is false here, `case 1 if flag` leaves `1` unhandled. A later unguarded `case` can still
+cover it.
+
+```py
+from typing import Literal
+
+def guarded(value: Literal[1, 2], flag: bool) -> None:
+    match value:  # TODO: should error
+        case 1 if flag:
+            pass
+        case 2:
+            pass
+
+    match value:  # ok
+        case 1 if flag:
+            pass
+        case 1 | 2:
+            pass
+```
+
+The guard `if True` has no effect on exhaustiveness. The guard `if False` prevents its `case` from
+covering any values. `redundant-condition-strict` exempts both literal guards.
+
+```py
+def true_guard(value: Literal[1, 2]) -> None:
+    match value:  # ok
+        case 1 if True:
+            pass
+        case 2:
+            pass
+
+def false_guard(value: Literal[1, 2]) -> None:
+    match value:  # TODO: should error
+        case 1 if False:
+            pass
+        case 2:
+            pass
+```
+
+Even a wildcard can leave values unhandled if its guard can fail.
+
+```py
+def guarded_wildcard(value: str, flag: bool) -> None:
+    match value:  # TODO: should error
+        case _ if flag:
+            pass
+
+def true_guarded_wildcard(value: str) -> None:
+    match value:  # ok
+        case _ if True:
+            pass
+```
+
+Here the pattern guarantees that the guard succeeds, whether it checks the subject or a captured
+name. Both `match` statements are exhaustive, and ty flags both guards as redundant.
+
+```py
+def subject_guard(value: Literal[1, 2]) -> None:
+    match value:  # ok
+        case 1 if value == 1:  # error: [redundant-condition-strict] "always true"
+            pass
+        case 2:
+            pass
+
+def capture_guard(value: Literal[1, 2]) -> None:
+    match value:  # ok
+        case 1 as captured if captured == 1:  # error: [redundant-condition-strict] "always true"
+            pass
+        case 2:
+            pass
+```
+
+The final `case` covers `2` only if its guard always succeeds when the pattern matches. The pattern
+guarantees `captured == 2`, but it tells us nothing about `flag`.
+
+```py
+def final_capture_guard(value: Literal[1, 2]) -> None:
+    match value:  # ok
+        case 1:
+            pass
+        case 2 as captured if captured == 2:  # error: [redundant-condition-strict] "always true"
+            pass
+
+def final_ambiguous_guard(value: Literal[1, 2], flag: bool) -> None:
+    match value:  # TODO: should error
+        case 1:
+            pass
+        case 2 if flag:
+            pass
+```
+
+Even if `value` changes type between iterations, `str() as captured` guarantees that the guard
+`captured is not None` succeeds.
+
+```py
+def changing_subject(value: int | str, again: bool) -> None:
+    while again:
+        match value:  # ok
+            case str() as captured if captured is not None:  # error: [redundant-condition-strict] "always true"
+                value = 1
+            case int():
+                value = 0
+```
+
+### Unreachable matches and dynamic subjects
+
+There are no values to handle if the subject has type `Never` or the `match` is unreachable. A
+wildcard covers any value, even when the subject has type `Any`.
+
+```py
+from typing import Any, Never
+
+def uninhabited(value: Never) -> None:
+    match value:  # ok
+        case 1:
+            pass
+
+def dynamic(value: Any) -> None:
+    match value:  # ok
+        case _:
+            pass
+
+def unreachable(value: int) -> None:
+    if False:
+        match value:  # ok
+            case 1:
+                pass
+```
+
+## Missing enum members
+
+### Default diagnostics
+
+In the below example, only one of the five `Direction`s has a `case`, leaving four enum members
+unhandled.
 
 ```py
 from enum import Enum
@@ -97,21 +402,23 @@ class Direction(Enum):
     UP = 5
 
 def describe(value: Direction) -> None:
-    # TODO: should error
-    match value:
+    match value:  # TODO: should error
         case Direction.NORTH:
             pass
 ```
 
-## Verbose enum diagnostics
+### Verbose diagnostics
 
-With `--verbose`, the diagnostic lists all missing members.
+Here we check the same `match` above with `--verbose`.
 
 ```toml
 verbose = true
 
 [environment]
 python-version = "3.11"
+
+[rules]
+redundant-condition-strict = "error"
 ```
 
 ```py
@@ -125,17 +432,15 @@ class Direction(Enum):
     UP = 5
 
 def describe(value: Direction) -> None:
-    # TODO: should error
-    match value:
+    match value:  # TODO: should error
         case Direction.NORTH:
             pass
 ```
 
-## A union of members of the same enum
+### A union of members of the same enum
 
-The diagnostic’s member annotations use unqualified names when the subject contains only members of
-one enum. For example, the primary message names `Color.BLUE`, while the annotation at its
-definition names `BLUE`.
+In this example, the `match` subject can only be one of three members of `Color`. There is no need
+to handle `Color.YELLOW`, even though it belongs to the same enum.
 
 ```py
 from enum import Enum
@@ -153,10 +458,10 @@ def describe(value: Literal[Color.RED, Color.BLUE, Color.GREEN]) -> None:
             pass
 ```
 
-## An enum subject narrowed by excluding a member
+### An enum subject narrowed by excluding a member
 
-Enums with one or more members excluded are not necessarily represented as unions of literals in
-ty. Nonetheless, we provide the same level of detail in diagnostics regarding 
+An earlier condition can rule out a member before the `match`. Here we can exclude `Color.RED` even
+though the annotation allows any `Color`:
 
 ```py
 from enum import Enum
@@ -174,9 +479,11 @@ def describe(value: Color) -> None:
                 pass
 ```
 
-## An enum subject narrowed by truthiness
+### An enum subject narrowed by truthiness
 
-Members whose truthiness ty cannot determine remain possible missing values.
+The truthiness check in this example narrows `value` to an intersection with `AlwaysTruthy`.
+Although `Color.RED` is falsy at runtime, the return annotation of `__bool__` doesn't tell ty which
+members are falsy, so we cannot simplify this type to a union of enum-literal types:
 
 ```py
 from enum import Enum
@@ -191,42 +498,39 @@ class Color(Enum):
 
 def describe(value: Color) -> None:
     if value:
-        # TODO: should error: Match is not exhaustive: enum variants `Color.RED` and `Color.GREEN` are not covered
-        match value:
+        match value:  # TODO: should error
             case Color.BLUE:
                 pass
 ```
 
-Previously excluded members stay excluded after truthiness narrowing.
+Excluding `Color.RED` explicitly before testing truthiness leaves only `Color.GREEN` unhandled.
 
 ```py
 def previously_excluded(value: Color) -> None:
     if value is not Color.RED and value:
-        # TODO: should error with "enum variant `Color.GREEN` is not covered"
-        match value:
+        match value:  # TODO: should error
             case Color.BLUE:
                 pass
 ```
 
-The remaining enum members are also listed when the subject is a union.
+If the subject also includes string literals, a truthiness check can rule out `""`. The `match`
+still needs to handle `"stop"`, however.
 
 ```py
 from typing import Literal
 
 def mixed_union(value: Color | Literal["", "stop"]) -> None:
     if value:
-        # TODO: should error with "enum variants `Color.RED` and `Color.GREEN` are not covered"
-        match value:
-            case Color.BLUE | "stop":
+        match value:  # TODO: should error
+            case Color.BLUE:
                 pass
 ```
 
-## Enum intersections with additional constraints
+### Enum intersections with additional constraints
 
-When an enum's members cover all its instances, intersecting it with another type cannot add values
-outside that enum. ty retains a member unless it can prove the member cannot satisfy the other
-constraints. Here, `__bool__` returns `bool`, so ty cannot determine its result for an individual
-member.
+Intersecting an enum with `AlwaysTruthy` or `AlwaysFalsy` can rule out members. Here, however, the
+return type of `__bool__` leaves open which members satisfy `AlwaysTruthy`, meaning that the type of
+`value` remains an unsimplified intersection:
 
 ```py
 from enum import Enum
@@ -243,53 +547,80 @@ class Color(Enum):
         return self.value != 1
 
 def truthy(value: Intersection[Color, AlwaysTruthy]) -> None:
-    # TODO: should error: Match is not exhaustive: enum variants `Color.RED` and `Color.GREEN` are not covered
-    match value:
+    match value:  # TODO: should error
         case Color.BLUE:
             pass
 ```
 
+Even when the other type is `Any`, the subject is still a member of `Color`, so we know that the
+`match` would be exhaustive if all `Color` members were covered:
+
 ```py
 def gradual(value: Intersection[Color, Any]) -> None:
     if value is not Color.RED:
-        # TODO: should error with "enum variant `Color.GREEN` is not covered"
-        match value:
+        match value:  # TODO: should error
             case Color.BLUE:
                 pass
 ```
 
-When intersection arms overlap, the diagnostic lists each missing member only once.
+A missing member can belong to both intersections in a union.
 
 ```py
 T = TypeVar("T")
 U = TypeVar("U")
 
 def overlapping(value: Intersection[Color, T] | Intersection[Color, U]) -> None:
-    # TODO: should error with "enum variants `Color.RED` and `Color.GREEN` are not covered"
-    match value:
+    match value:  # TODO: should error
         case Color.BLUE:
             pass
 ```
 
-## An intersection without a finite component
+### Functional enums
 
-The pattern `1` also matches `True`, because numeric literal patterns compare by equality.
+With the functional `Enum` API, several missing members can share a single definition site. Our
+diagnostics only annotate the definition site once:
 
 ```py
-from ty_extensions import AlwaysTruthy, Intersection
+from enum import Enum
 
-def open_type(value: Intersection[int, AlwaysTruthy]) -> None:
-    # TODO: should error and report the uncovered type as
-    # `int & AlwaysTruthy & ~Literal[1] & ~Literal[True]`.
-    match value:
-        case 1:
+Color = Enum("Color", "RED GREEN BLUE")
+
+def describe(value: Color) -> None:
+    match value:  # TODO: should error
+        case Color.RED:
+            pass
+
+Color2 = Enum("Color2", names={"RED": 1, "BLUE": 2})
+
+def describe2(value: Color2) -> None:
+    match value:  # TODO: should error
+        case Color.RED:
             pass
 ```
 
-## Type variables and enums
+### Multiple functional enums
 
-The diagnostic lists members allowed by a type variable's bound, even though a particular
-specialization may admit fewer of them.
+When the subject is a union of functional enums, several missing members can share one definition
+while others belong to a different enum.
+
+```py
+from enum import Enum
+
+Color = Enum("Color", "RED GREEN BLUE")
+Direction = Enum("Direction", "NORTH SOUTH")
+
+def describe(value: Color | Direction) -> None:
+    match value:  # TODO: should error
+        case Color.RED | Direction.NORTH:
+            pass
+```
+
+## Type variables, `NewType` and type aliases
+
+### Type variables and enums
+
+Here the diagnostic lists `Color.BLUE` and `Color.GREEN` as having missing branches, since `Color`
+is the upper bound of the type variable `T`:
 
 ```py
 from enum import Enum
@@ -308,23 +639,24 @@ def incomplete(value: T) -> None:
             pass
 ```
 
-An earlier exclusion still removes a member from the diagnostic.
+Our diagnostic messages are also able to identify exactly which members are missing `case` branches
+even when the narrowed type is an intersection with a `TypeVar` bound to an enum as one of the
+intersection's positive elements:
 
 ```py
 def narrowed(value: T) -> None:
     if value is not Color.GREEN:
-        # TODO: should error with "enum variant `Color.BLUE` is not covered"
-        match value:
+        match value:  # TODO: should error
             case Color.RED:
                 pass
 
 def complete(value: T) -> None:
-    match value:  # no diagnostic
+    match value:  # ok
         case Color.RED | Color.BLUE | Color.GREEN:
             pass
 ```
 
-Type-variable constraints can also supply a finite set of possibilities.
+For a type variable constrained to `Color` or `Shape`, the `match` needs to cover both enums.
 
 ```py
 class Shape(Enum):
@@ -334,13 +666,12 @@ class Shape(Enum):
 Constrained = TypeVar("Constrained", Color, Shape)
 
 def constrained(value: Constrained) -> None:
-    # TODO: should error with "enum variants `Color.BLUE`, `Color.GREEN` and `Shape.SQUARE` are not covered"
-    match value:
+    match value:  # TODO: should error
         case Color.RED | Shape.CIRCLE:
             pass
 ```
 
-A type variable can also have a bound consisting of enum literals.
+A bound can also restrict the subject to a subset of the enum members.
 
 ```py
 Bounded = TypeVar("Bounded", bound=Literal[Color.RED, Color.GREEN])
@@ -351,11 +682,10 @@ def bounded(value: Bounded) -> None:
             pass
 ```
 
-An unbounded type variable, or one whose bound includes an open type, is not finite.
+An unbounded type variable, meanwhile, can stand for values outside the enum.
 
 ```py
 Unbounded = TypeVar("Unbounded")
-Wide = TypeVar("Wide", bound=Color | str)
 
 def unbounded(value: Unbounded) -> None:
     match value:  # TODO: should error
@@ -363,14 +693,21 @@ def unbounded(value: Unbounded) -> None:
             pass
 ```
 
+Even a bounded type variable may allow infinitely many values if its bound includes `str`.
+
 ```py
+Wide = TypeVar("Wide", bound=Color | str)
+
 def wide(value: Wide) -> None:
     match value:  # TODO: should error
         case Color.RED:
             pass
 ```
 
-## NewTypes of an enum
+### `NewType` wrappers around an enum
+
+`match`ing over a newtype of an enum has the same reachability and narrowing characteristics as
+`match`ing over the original enum:
 
 ```py
 from enum import Enum
@@ -390,56 +727,32 @@ def incomplete(value: ColorId) -> None:
             pass
 ```
 
+The subject can also be narrowed through more than one layer of `NewType`.
+
 ```py
 def nested(value: NestedColorId) -> None:
     if value is not Color.GREEN:
-        # TODO: should error with "enum variant `Color.BLUE` is not covered"
-        match value:
+        match value:  # TODO: should error
             case Color.RED:
                 pass
 
 def complete(value: ColorId) -> None:
-    match value:  # no diagnostic
+    match value:  # ok
         case Color.RED | Color.BLUE | Color.GREEN:
             pass
 ```
 
-## Type variables and NewTypes of flags
+### Type aliases
 
-Flags can have values formed by combining members, so their members do not exhaust the possible
-values.
-
-```py
-from enum import Flag
-from typing import NewType, TypeVar
-
-class Permission(Flag):
-    READ = 1
-    WRITE = 2
-
-T = TypeVar("T", bound=Permission)
-PermissionId = NewType("PermissionId", Permission)
-
-def type_variable(value: T) -> None:
-    match value:  # TODO: should error and explain that flags can have unnamed combinations
-        case Permission.READ:
-            pass
-```
-
-```py
-def newtype(value: PermissionId) -> None:
-    match value:  # TODO: should error and explain that flags can have unnamed combinations
-        case Permission.READ:
-            pass
-```
-
-## Type aliases
-
-The recursive alias `Tree` includes an open `list` alternative, so its values cannot be enumerated.
+An alias can stand for an enum or a union containing one. It can also serve as a type variable's
+bound.
 
 ```toml
 [environment]
 python-version = "3.12"
+
+[rules]
+redundant-condition-strict = "error"
 ```
 
 ```py
@@ -453,33 +766,36 @@ class Color(Enum):
 type Identity[T] = T
 type Nested = Identity[Identity[Color]]
 type Mixed = Color | Literal[7]
-type Tree = Color | list[Tree]
 
 def nested(value: Nested) -> None:
-    # TODO: should error with "enum variant `Color.BLUE` is not covered"
-    match value:
+    match value:  # TODO: should error
         case Color.RED:
             pass
 
 def mixed(value: Mixed) -> None:
-    # TODO: should error with "values `Color.BLUE` and `7` are not covered"
-    match value:
+    match value:  # TODO: should error
         case Color.RED:
             pass
 
 def bounded[T: Nested](value: T) -> None:
-    # TODO: should error with "enum variant `Color.BLUE` is not covered"
-    match value:
+    match value:  # TODO: should error
         case Color.RED:
             pass
 ```
 
+In this example, the recursive alias `Tree` also allows lists of arbitrary length, so its values
+cannot all be enumerated in our diagnostic message.
+
 ```py
+type Tree = Color | list[Tree]
+
 def recursive(value: Tree) -> None:
     match value:  # TODO: should error
         case Color.RED:
             pass
 ```
+
+The same recursive alias can appear in a type variable's bound.
 
 ```py
 def recursive_bound[T: Tree](value: T) -> None:
@@ -488,509 +804,12 @@ def recursive_bound[T: Tree](value: T) -> None:
             pass
 ```
 
-## Enum and literal unions
+## Flags
 
-```py
-from enum import Enum
-from typing import Literal
+### Flag combinations
 
-class Color(Enum):
-    RED = 1
-    BLUE = 2
-
-def describe(value: Color | Literal["stop"]) -> None:
-    match value:  # TODO: should error
-        case Color.RED:
-            pass
-```
-
-## Literal unions
-
-```py
-from typing import Literal
-
-def describe(value: Literal["red", "green", "blue"]) -> None:
-    match value:  # TODO: should error
-        case "red":
-            pass
-```
-
-## Escaped string literals
-
-```py
-from typing import Literal
-
-def describe(value: Literal["handled", "\x1b", "\u200b", "\U000e0001"]) -> None:
-    # TODO: should error, displaying the missing values as `"\x1b"`, `"\u200b"` and
-    # `"\U000e0001"` in both the diagnostic and the suggested `case`.
-    match value:
-        case "handled":
-            pass
-```
-
-```py
-def line_break(value: Literal["handled", "\n"]) -> None:
-    # TODO: should error, displaying the missing value as `"\n"` in both the diagnostic
-    # and the suggested `case`.
-    match value:
-        case "handled":
-            pass
-```
-
-## Byte literals
-
-```py
-from typing import Literal
-
-def describe(value: Literal[b"red", b"blue"]) -> None:
-    match value:  # TODO: should error
-        case b"red":
-            pass
-```
-
-## Boolean literals
-
-ty treats a `Literal[True, False]` subject as `bool` and reports the uncovered type. For a union of
-a boolean literal and another literal, it lists the uncovered value.
-
-```py
-from typing import Literal
-
-def describe(value: Literal[True, False]) -> None:
-    match value:  # TODO: should error
-        case True:
-            pass
-```
-
-```py
-def mixed(value: Literal[True, "stop"]) -> None:
-    match value:  # TODO: should error
-        case "stop":
-            pass
-```
-
-## `LiteralString`
-
-```py
-from typing import LiteralString
-
-def describe(value: LiteralString) -> None:
-    match value:  # TODO: should error
-        case "red":
-            pass
-```
-
-## More than three missing literal values
-
-```py
-from typing import Literal
-
-def describe(value: Literal["red", "green", "blue", "white", "black"]) -> None:
-    # TODO: should error: Match is not exhaustive: values `"green"`, `"blue"`, `"white"` and 1 more are not covered
-    # The suggested branch should be `case "green" | "blue" | "white" | "black"`.
-    match value:
-        case "red":
-            pass
-```
-
-## Five missing literal values
-
-```py
-from typing import Literal
-
-def describe(value: Literal[0, 1, 2, 3, 4, 5]) -> None:
-    # TODO: should error: Match is not exhaustive: values `1`, `2`, `3` and 2 more are not covered
-    # The suggested branch should be `case 1 | 2 | 3 | 4 | 5`.
-    match value:
-        case 0:
-            pass
-```
-
-## More than five missing literal values
-
-```py
-from typing import Literal
-
-def describe(value: Literal[0, 1, 2, 3, 4, 5, 6]) -> None:
-    # TODO: should error: Match is not exhaustive: values `1`, `2`, `3` and 3 more are not covered
-    # The suggested branch should be `case _`.
-    match value:
-        case 0:
-            pass
-```
-
-## Functional enum
-
-```py
-from enum import Enum
-
-Color = Enum("Color", "RED GREEN BLUE")
-
-def describe(value: Color) -> None:
-    match value:  # TODO: should error
-        case Color.RED:
-            pass
-```
-
-## Multiple functional enums
-
-The diagnostic groups missing members by enum definition in its annotations: `Color.GREEN` and
-`Color.BLUE` appear together on the `Color` definition, while `Direction.SOUTH` appears on the
-`Direction` definition.
-
-```py
-from enum import Enum
-
-Color = Enum("Color", "RED GREEN BLUE")
-Direction = Enum("Direction", "NORTH SOUTH")
-
-def describe(value: Color | Direction) -> None:
-    match value:  # TODO: should error
-        case Color.RED | Direction.NORTH:
-            pass
-```
-
-## Functional enum with a keyword argument
-
-```py
-from enum import Enum
-
-Color = Enum("Color", names={"RED": 1, "BLUE": 2})
-
-def describe(value: Color) -> None:
-    match value:  # TODO: should error
-        case Color.RED:
-            pass
-```
-
-## A missing `case None`
-
-```py
-from typing import Literal
-
-def describe(value: Literal["red"] | None) -> None:
-    match value:  # TODO: should error
-        case "red":
-            pass
-```
-
-Same example, but in a union with a non-`Literal` type:
-
-```py
-def describe(value: int | None):
-    match value:  # TODO: should error
-        case int():
-            pass
-```
-
-## Enum members defined in another file
-
-The suggested pattern uses the name by which the enum was imported.
-
-`colors.py`:
-
-```py
-from enum import Enum
-
-class Color(Enum):
-    RED = 1
-    BLUE = 2
-```
-
-```py
-from colors import Color as Hue
-
-def describe(value: Hue) -> None:
-    # TODO: should error and suggest `case Hue.BLUE`.
-    match value:
-        case Hue.RED:
-            pass
-```
-
-## An enum import alias without an enum `case`
-
-`colors.py`:
-
-```py
-from enum import Enum
-
-class Color(Enum):
-    RED = 1
-    BLUE = 2
-```
-
-```py
-from typing import Literal
-from colors import Color as Hue
-
-def describe(value: Hue | Literal["stop"]) -> None:
-    # TODO: should error and suggest `case Hue.RED | Hue.BLUE`.
-    match value:
-        case "stop":
-            pass
-```
-
-## A module import alias without an enum `case`
-
-`colors.py`:
-
-```py
-from enum import Enum
-
-class Color(Enum):
-    RED = 1
-    BLUE = 2
-```
-
-```py
-from typing import Literal
-import colors as palette
-
-def describe(value: palette.Color | Literal["stop"]) -> None:
-    # TODO: should error and suggest `case palette.Color.RED | palette.Color.BLUE`.
-    match value:
-        case "stop":
-            pass
-```
-
-## An enum name rebound in a guard
-
-`colors.py`:
-
-```py
-from enum import Enum
-
-class Color(Enum):
-    RED = 1
-    BLUE = 2
-```
-
-```py
-from typing import Literal
-from colors import Color as Hue
-
-def describe(value: Hue | Literal["stop"]) -> None:
-    global Hue
-    # TODO: should error and suggest `case _`.
-    match value:
-        case Hue.RED if Hue := None:  # ty: ignore[unresolved-attribute]
-            pass
-        case "stop":
-            pass
-```
-
-## An enum on a module rebound before a match
-
-`colors.py`:
-
-```py
-from enum import Enum
-
-class Color(Enum):
-    RED = 1
-    BLUE = 2
-```
-
-```py
-from typing import Literal
-import colors as palette
-
-def describe(value: palette.Color | Literal["stop"]) -> None:
-    palette.Color = None  # ty: ignore[invalid-assignment]
-    # TODO: should error and suggest `case _`.
-    match value:
-        case "stop":
-            pass
-```
-
-## An enum on a module rebound by a guard function
-
-`colors.py`:
-
-```py
-from enum import Enum
-
-class Color(Enum):
-    RED = 1
-    BLUE = 2
-```
-
-```py
-from typing import Literal
-import colors as palette
-
-def rebind() -> bool:
-    palette.Color = None  # ty: ignore[invalid-assignment]
-    return False
-
-def describe(value: palette.Color | Literal["stop"]) -> None:
-    # TODO: should error and suggest `case _`.
-    match value:
-        case palette.Color.RED if rebind():
-            pass
-        case "stop":
-            pass
-```
-
-## A type-only enum import
-
-`colors.py`:
-
-```py
-from enum import Enum
-
-class Color(Enum):
-    RED = 1
-    BLUE = 2
-```
-
-```py
-from __future__ import annotations
-from typing import TYPE_CHECKING, Literal
-
-if TYPE_CHECKING:
-    from colors import Color as Hue
-
-def describe(value: Hue | Literal["stop"]) -> None:
-    # TODO: should error and suggest `case _`.
-    match value:
-        case "stop":
-            pass
-```
-
-## A shadowed enum import
-
-`colors.py`:
-
-```py
-from enum import Enum
-
-class Color(Enum):
-    RED = 1
-    BLUE = 2
-```
-
-```py
-from typing import Literal
-from colors import Color as Hue
-
-def describe(value: Hue | Literal["stop"], Hue: int) -> None:
-    # TODO: should error and suggest `case _`.
-    match value:
-        case "stop":
-            pass
-```
-
-## An enum defined in the same file
-
-```py
-from enum import Enum
-from typing import Literal
-
-class Color(Enum):
-    RED = 1
-    BLUE = 2
-
-def describe(value: Color | Literal["stop"]) -> None:
-    # TODO: should error and suggest `case Color.RED | Color.BLUE`.
-    match value:
-        case "stop":
-            pass
-```
-
-## An enum name shadowed by a parameter
-
-```py
-from enum import Enum
-from typing import Literal
-
-class Color(Enum):
-    RED = 1
-    BLUE = 2
-
-def describe(value: Color | Literal["stop"], Color: int) -> None:
-    # TODO: should error and suggest `case _`.
-    match value:
-        case "stop":
-            pass
-```
-
-## An enum defined after a match
-
-ty suggests a wildcard when the enum is defined later in the file, even if it might be available
-when the function is called.
-
-```py
-from __future__ import annotations
-from enum import Enum
-from typing import Literal
-
-def describe(value: Color | Literal["stop"]) -> None:
-    # TODO: should error and suggest `case _`.
-    match value:
-        case "stop":
-            pass
-
-class Color(Enum):
-    RED = 1
-    BLUE = 2
-```
-
-## An enum defined in a function
-
-```py
-from enum import Enum
-from typing import Literal, cast
-
-def describe(value: object) -> None:
-    class Color(Enum):
-        RED = 1
-        BLUE = 2
-
-    narrowed = cast(Color | Literal["stop"], value)
-    # TODO: should error and suggest `case Color.RED | Color.BLUE`.
-    match narrowed:
-        case "stop":
-            pass
-```
-
-## Enums with the same name
-
-`first.py`:
-
-```py
-from enum import Enum
-
-class Color(Enum):
-    RED = 1
-    BLUE = 2
-```
-
-`second.py`:
-
-```py
-from enum import Enum
-
-class Color(Enum):
-    RED = 1
-    BLUE = 2
-```
-
-```py
-import first
-import second
-
-def describe(value: first.Color | second.Color) -> None:
-    # TODO: should error and suggest `case first.Color.BLUE | second.Color.BLUE`.
-    match value:
-        case first.Color.RED | second.Color.RED:
-            pass
-```
-
-## Flag instances
-
-Flag members do not necessarily exhaust the possible flag values. The diagnostic explains that
-`enum.Flag` can have unnamed combinations of members.
+An `enum.Flag` can have unnamed combinations of members. For example, a `Permission` can have both
+the `READ` and `WRITE` bits set.
 
 ```py
 from enum import Flag
@@ -1005,7 +824,7 @@ def describe(value: Permission) -> None:
             pass
 ```
 
-The `|` pattern matches either named member, but not a combination of them.
+The `|` in this pattern matches either named member. It misses the combination of the two.
 
 ```py
 def all_members(value: Permission) -> None:
@@ -1014,23 +833,20 @@ def all_members(value: Permission) -> None:
             pass
 ```
 
-## Literal flag members
+With a union of literal flag members, the only possible values are the ones explicitly listed.
 
 ```py
-from enum import Flag
 from typing import Literal
 
-class Permission(Flag):
-    READ = 1
-    WRITE = 2
-
-def describe(value: Literal[Permission.READ, Permission.WRITE]) -> None:
+def literal_members(value: Literal[Permission.READ, Permission.WRITE]) -> None:
     match value:  # TODO: should error
         case Permission.READ:
             pass
 ```
 
-## Flag instances in a union
+### Flag instances in a union
+
+Here `case bytes()` leaves both strings and `Permission` flags unhandled.
 
 ```py
 from enum import IntFlag
@@ -1045,7 +861,7 @@ def unhandled_flag_and_string(value: Permission | str | bytes) -> None:
             pass
 ```
 
-When the flag is already covered, the diagnostic does not include the explanation about flags.
+In this example, `case Permission()` covers every combination of flags. Only strings go unhandled.
 
 ```py
 def unhandled_string(value: Permission | str) -> None:
@@ -1054,7 +870,110 @@ def unhandled_string(value: Permission | str) -> None:
             pass
 ```
 
-## A union containing an open type
+### Type variables and `NewType` wrappers around flags
+
+Unnamed combinations are also possible when the flag class is the bound of a type variable or the
+base of a `NewType`.
+
+```py
+from enum import Flag
+from typing import NewType, TypeVar
+
+class Permission(Flag):
+    READ = 1
+    WRITE = 2
+
+T = TypeVar("T", bound=Permission)
+PermissionId = NewType("PermissionId", Permission)
+
+def type_variable(value: T) -> None:
+    match value:  # TODO: should error
+        case Permission.READ:
+            pass
+
+def newtype(value: PermissionId) -> None:
+    match value:  # TODO: should error
+        case Permission.READ:
+            pass
+```
+
+## Suggested patterns for missing values
+
+In many cases, our diagnostics are accompanied by autofixes that can demonstrate to the user how to
+fix their code, providing documentary value even if the user does not want to immediately apply the
+fix.
+
+An additional `case` can handle several missing values at once with an OR pattern.
+
+```py
+from typing import Literal
+
+def describe(value: Literal["red", "green", "blue"]) -> None:
+    match value:  # TODO: should error
+        case "red":
+            pass
+```
+
+When the alternatives are string literals, invisible characters can make them look identical in a
+diagnostic.
+
+```py
+def invisible_characters(value: Literal["handled", "\x1b", "\u200b", "\U000e0001"]) -> None:
+    match value:  # TODO: should error
+        case "handled":
+            pass
+```
+
+An unescaped newline could split a suggested pattern in an autofix across two lines.
+
+```py
+def line_break(value: Literal["handled", "\n"]) -> None:
+    match value:  # TODO: should error
+        case "handled":
+            pass
+```
+
+Omitting the `b` prefix here would turn a bytes pattern into a string pattern.
+
+```py
+def byte_string(value: Literal[b"red", b"blue"]) -> None:
+    match value:  # TODO: should error
+        case b"red":
+            pass
+```
+
+A single boolean can be left unhandled whether the subject is `bool` (written here as
+`Literal[True, False]`) or a mixed union.
+
+```py
+def boolean(value: Literal[True, False]) -> None:
+    match value:  # TODO: should error
+        case True:
+            pass
+
+def mixed_boolean(value: Literal[True, "stop"]) -> None:
+    match value:  # TODO: should error
+        case "stop":
+            pass
+```
+
+In the next two examples, only `None` is missing. The first pattern matches a single string, and the
+second matches every integer.
+
+```py
+def optional_string(value: Literal["red"] | None) -> None:
+    match value:  # TODO: should error
+        case "red":
+            pass
+
+def optional_int(value: int | None) -> None:
+    match value:  # TODO: should error
+        case int():
+            pass
+```
+
+An OR pattern can also cover both a missing enum member (`Color.BLUE`) and a string literal
+(`"stop"`).
 
 ```py
 from enum import Enum
@@ -1063,312 +982,318 @@ class Color(Enum):
     RED = 1
     BLUE = 2
 
-def describe(value: Color | str) -> None:
+def enum_and_literal(value: Color | Literal["stop"]) -> None:
     match value:  # TODO: should error
         case Color.RED:
             pass
 ```
 
-## Suggested wildcard `case`
+Replacing `Literal["stop"]` with `str` leaves `Color.BLUE` and every possible string unhandled.
+
+```py
+def enum_and_str(value: Color | str) -> None:
+    match value:  # TODO: should error
+        case Color.RED:
+            pass
+```
+
+No finite list of string literals can cover every `str`. The same is true of `LiteralString`.
+
+```py
+from typing import LiteralString
+
+def literal_string(value: LiteralString) -> None:
+    match value:  # TODO: should error
+        case "red":
+            pass
+```
+
+An example or our diagnostics where we could suggest a very long `OR` pattern:
+
+```py
+def five_missing(value: Literal[0, 1, 2, 3, 4, 5]) -> None:
+    match value:  # TODO: should error
+        case 0:
+            pass
+
+def six_missing(value: Literal[0, 1, 2, 3, 4, 5, 6]) -> None:
+    match value:  # TODO: should error
+        case 0:
+            pass
+```
+
+A guard can leave a value unhandled even when a pattern explicitly mentions it. If `enabled` is
+false in `guarded_enum`, an additional `case` needs to handle `Color.RED` as well as `Color.BLUE`.
+
+```py
+def guarded_enum(value: Color, enabled: bool) -> None:
+    match value:  # TODO: should error
+        case Color.RED if enabled:
+            pass
+
+def guarded_literal(value: Literal[1, 2], enabled: bool) -> None:
+    match value:  # TODO: should error
+        case 1 if enabled:
+            pass
+```
+
+## Referring to enum members in suggested patterns
+
+A suggested pattern in an autofix needs a name that refers to the enum at runtime. A name that works
+in an annotation might be unavailable or refer to a different object inside the `match`.
+
+### Enums defined in the same file
+
+Here, the enum is in scope even though none of the existing patterns mention it.
+
+If a parameter shadows the class, `Color` in a pattern would refer to the argument, so we cannot
+suggest an autofix that would use `Color.RED` cases or similar:
+
+`module_scope.py`:
+
+```py
+from enum import Enum
+from typing import Literal
+
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+
+def describe(value: Color | Literal["stop"]) -> None:
+    match value:  # TODO: should error
+        case "stop":
+            pass
+
+def shadowed(value: Color | Literal["stop"], Color: int) -> None:
+    match value:  # TODO: should error
+        case "stop":
+            pass
+```
+
+An enum defined inside a function is available locally, even though it has no module-level name.
+
+`function_scope.py`:
+
+```py
+from enum import Enum
+from typing import Literal, cast
+
+def describe(value: object) -> None:
+    class Color(Enum):
+        RED = 1
+        BLUE = 2
+
+    narrowed = cast(Color | Literal["stop"], value)
+    match narrowed:  # TODO: should error
+        case "stop":
+            pass
+```
+
+With postponed annotations, `describe` can refer to `Color` in its signature before the class is
+defined. If we call `describe` before then, looking up `Color.RED` in a pattern would raise
+`NameError`.
+
+`forward_reference.py`:
+
+```py
+from __future__ import annotations
+from enum import Enum
+from typing import Literal
+
+def describe(value: Color | Literal["stop"]) -> None:
+    match value:  # TODO: should error
+        case "stop":
+            pass
+
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+```
+
+### Imported enums
+
+We can import the enum under an alias or give its module an alias. Both forms let us refer to the
+enum members in a pattern.
+
+`colors.py`:
+
+```py
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+```
+
+The enum is available as `Hue` in both functions in the following file. `describe` already uses
+`Hue` in a pattern, while `without_enum_pattern` uses it only in the annotation.
+
+`enum_alias.py`:
+
+```py
+from typing import Literal
+from colors import Color as Hue
+
+def describe(value: Hue) -> None:
+    match value:  # TODO: should error
+        case Hue.RED:
+            pass
+
+def without_enum_pattern(value: Hue | Literal["stop"]) -> None:
+    match value:  # TODO: should error
+        case "stop":
+            pass
+```
+
+A parameter can shadow an imported name, too. Here, the annotation refers to the enum, but inside
+the function `Hue` is an integer.
+
+`shadowed.py`:
+
+```py
+from typing import Literal
+from colors import Color as Hue
+
+def describe(value: Hue | Literal["stop"], Hue: int) -> None:
+    match value:  # TODO: should error
+        case "stop":
+            pass
+```
+
+In this example, an import inside `if TYPE_CHECKING` makes `Hue` available in annotations, but
+looking up `Hue.RED` in a pattern would raise `NameError`.
+
+`type_only.py`:
+
+```py
+from __future__ import annotations
+from typing import TYPE_CHECKING, Literal
+
+if TYPE_CHECKING:
+    from colors import Color as Hue
+
+def describe(value: Hue | Literal["stop"]) -> None:
+    match value:  # TODO: should error
+        case "stop":
+            pass
+```
+
+Importing the module under an alias here makes the enum available as `palette.Color`:
+
+`module_alias.py`:
+
+```py
+from typing import Literal
+import colors as palette
+
+def describe(value: palette.Color | Literal["stop"]) -> None:
+    match value:  # TODO: should error
+        case "stop":
+            pass
+```
+
+Here the annotation refers to the enum, but by the time the `match` runs, `palette.Color` has been
+redefined to `None`.
+
+`reassigned.py`:
+
+```py
+from typing import Literal
+import colors as palette
+
+def describe(value: palette.Color | Literal["stop"]) -> None:
+    palette.Color = None  # ty: ignore[invalid-assignment]
+    match value:  # TODO: should error
+        case "stop":
+            pass
+```
+
+The reassignment can also happen in a guard. If `palette.Color.RED` matches, the guard replaces
+`palette.Color` with `None` and returns `False`. Looking up another member in a later `case` would
+then raise `AttributeError`.
+
+`guard.py`:
+
+```py
+from typing import Literal
+import colors as palette
+
+def rebind() -> bool:
+    palette.Color = None  # ty: ignore[invalid-assignment]
+    return False
+
+def describe(value: palette.Color | Literal["stop"]) -> None:
+    match value:  # TODO: should error
+        case palette.Color.RED if rebind():
+            pass
+        case "stop":
+            pass
+```
+
+Two modules can each define an enum named `Color`. Here `colors.Color.BLUE` and
+`other_colors.Color.BLUE` are distinct values, so our diagnostics use fully qualified names when
+enumerating the missing branches:
+
+`other_colors.py`:
+
+```py
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+```
+
+`same_name.py`:
+
+```py
+import colors
+import other_colors
+
+def describe(value: colors.Color | other_colors.Color) -> None:
+    match value:  # TODO: should error
+        case colors.Color.RED | other_colors.Color.RED:
+            pass
+```
+
+## Placement of the suggested `case`
+
+### Trailing comments
+
+Adding a `case` branch in an autofix should leave the inline comment attached to `pass`:
 
 ```py
 def describe(value: int | str) -> None:
-    # TODO: should error and suggest `case _` after the existing `case`.
-    match value:
+    match value:  # TODO: should error
         case int():
             pass  # Kept with the existing `case`.
 ```
 
-## Nested match with trailing comments
+In a nested `match`, the last branch can also end with a comment on its own line. An autofix should
+not disturb this placement:
 
 ```py
 from typing import Literal
 
-def describe(value: Literal[1, 2], enabled: bool) -> None:
+def nested(value: Literal[1, 2], enabled: bool) -> None:
     if enabled:
-        # TODO: should error and suggest `case 2` after the trailing comment.
-        match value:
+        match value:  # TODO: should error
             case 1:
                 pass
                 # This comment belongs to the existing `case`.
 ```
 
-## Single-line `case` body
+### A single-line `case` body
+
+A single-line `case` gives us no indented body to use as a guide for a new branch in a possible
+autofix.
 
 ```py
 from typing import Literal
 
 def describe(value: Literal["red", "green"]) -> None:
     # fmt: off
-    # TODO: should error and suggest `case "green"` after the existing `case`.
-    match value:
+    match value:  # TODO: should error
         case "red": pass  # Kept with the existing `case`.
     # fmt: on
-```
-
-## Literal patterns
-
-```py
-from typing import Literal
-
-def incomplete(value: Literal["red", "green", "blue"]) -> None:
-    # TODO: should error with "Match is not exhaustive: value `"blue"` is not covered"
-    match value:
-        case "red" | "green":
-            pass
-
-def complete(value: Literal["red", "green", "blue"]) -> None:
-    match value:  # no diagnostic
-        case "red" | "green":
-            pass
-        case "blue":
-            pass
-
-def booleans(value: bool) -> None:
-    match value:  # no diagnostic
-        case True:
-            pass
-        case False:
-            pass
-```
-
-Numeric literal patterns compare by equality, so `0 | 1` also matches `False` and `True`.
-
-```py
-def boolean_values_as_integers(value: bool) -> None:
-    match value:  # no diagnostic
-        case 0 | 1:
-            pass
-
-def wildcard(value: str) -> None:
-    match value:  # no diagnostic
-        case "red":
-            pass
-        case _:
-            pass
-
-def capture(value: str) -> None:
-    match value:  # no diagnostic
-        case captured:
-            print(captured)
-```
-
-## Enum members
-
-Aliases of enum members are not listed as separate missing values.
-
-```py
-from enum import Enum
-
-class Color(Enum):
-    RED = 1
-    CRIMSON = 1
-    GREEN = 2
-    BLUE = 3
-
-def incomplete(value: Color) -> None:
-    match value:  # TODO: should error
-        case Color.RED:
-            pass
-```
-
-```py
-def complete(value: Color) -> None:
-    match value:  # no diagnostic
-        case Color.RED | Color.GREEN:
-            pass
-        case Color.BLUE:
-            pass
-
-def alias(value: Color) -> None:
-    match value:  # no diagnostic
-        case Color.CRIMSON | Color.GREEN | Color.BLUE:
-            pass
-```
-
-## Class patterns and unions
-
-```py
-def complete(value: int | str) -> None:
-    match value:  # no diagnostic
-        case int() | str():
-            pass
-
-def already_narrowed(value: int | str) -> None:
-    if isinstance(value, int):
-        match value:  # no diagnostic
-            case int():
-                pass
-```
-
-The pattern `1` also matches `True`, because numeric literal patterns compare by equality.
-
-```py
-def open_type(value: int) -> None:
-    # TODO: should error with "Match is not exhaustive: objects of type `int & ~Literal[1] & ~Literal[True]` are not covered"
-    match value:
-        case 1:
-            pass
-```
-
-## Tuple patterns
-
-```py
-def incomplete(value: tuple[bool, bool]) -> None:
-    # TODO: should error with "Match is not exhaustive: objects of type `tuple[Literal[False], Literal[False]]` are not covered"
-    match value:
-        case (True, _):
-            pass
-        case (False, True):
-            pass
-
-def complete(value: tuple[bool, bool]) -> None:
-    match value:  # no diagnostic
-        case (True, _):
-            pass
-        case (False, True):
-            pass
-        case (False, False):
-            pass
-
-def expression_subject(first: bool, second: bool) -> None:
-    match (first, second):  # no diagnostic
-        case (True, _):
-            pass
-        case (False, _):
-            pass
-```
-
-```py
-def expression_incomplete(first: bool, second: bool) -> None:
-    match (first, second):  # TODO: should error
-        case (True, _):
-            pass
-```
-
-## Guards
-
-An enum reference such as `Color` can be rebound by a guard before the suggested `case` is reached,
-causing that `case` to refer to a different object. ty therefore suggests a wildcard even when the
-guard shown does not rebind `Color`. Non-enum literal patterns do not resolve such a name.
-
-```py
-from enum import Enum
-from typing import Literal
-
-class Color(Enum):
-    RED = 1
-    BLUE = 2
-
-def guarded_enum(value: Color, enabled: bool) -> None:
-    # TODO: should error and suggest `case _`.
-    match value:
-        case Color.RED if enabled:
-            pass
-```
-
-```py
-def guarded_literal(value: Literal[1, 2], enabled: bool) -> None:
-    # TODO: should error and suggest `case 1 | 2`.
-    match value:
-        case 1 if enabled:
-            pass
-```
-
-```py
-def guarded(value: Literal[1, 2], flag: bool) -> None:
-    match value:  # TODO: should error with "`1` is not covered"
-        case 1 if flag:
-            pass
-        case 2:
-            pass
-
-    match value:  # no diagnostic
-        case 1 if flag:
-            pass
-        case 1 | 2:
-            pass
-
-def true_guard(value: Literal[1, 2]) -> None:
-    match value:  # no diagnostic
-        case 1 if True:
-            pass
-        case 2:
-            pass
-
-def false_guard(value: Literal[1, 2]) -> None:
-    match value:  # TODO: should error with "`1` is not covered"
-        case 1 if False:
-            pass
-        case 2:
-            pass
-
-def guarded_wildcard(value: str, flag: bool) -> None:
-    match value:  # TODO: should error
-        case _ if flag:
-            pass
-
-def true_guarded_wildcard(value: str) -> None:
-    match value:  # no diagnostic
-        case _ if True:
-            pass
-
-def subject_guard(value: Literal[1, 2]) -> None:
-    match value:  # no diagnostic
-        case 1 if value == 1:
-            pass
-        case 2:
-            pass
-
-def capture_guard(value: Literal[1, 2]) -> None:
-    match value:  # no diagnostic
-        case 1 as captured if captured == 1:
-            pass
-        case 2:
-            pass
-
-def final_capture_guard(value: Literal[1, 2]) -> None:
-    match value:  # no diagnostic
-        case 1:
-            pass
-        case 2 as captured if captured == 2:
-            pass
-
-def final_ambiguous_guard(value: Literal[1, 2], flag: bool) -> None:
-    match value:  # TODO: should error with "`2` is not covered"
-        case 1:
-            pass
-        case 2 if flag:
-            pass
-
-# The guard remains true for a string even when the subject changes between iterations.
-def changing_subject(value: int | str, again: bool) -> None:
-    while again:
-        match value:  # no diagnostic
-            case str() as captured if captured is not None:
-                value = 1
-            case int():
-                value = 0
-```
-
-## Uninhabited and dynamic subjects
-
-```py
-from typing import Any, Never
-
-def uninhabited(value: Never) -> None:
-    match value:  # no diagnostic
-        case 1:
-            pass
-
-def dynamic(value: Any) -> None:
-    match value:  # no diagnostic
-        case _:
-            pass
-
-def unreachable(value: int) -> None:
-    if False:
-        match value:  # no diagnostic
-            case 1:
-                pass
 ```
