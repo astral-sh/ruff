@@ -1524,29 +1524,20 @@ def answer() -> int:
     db.clear_salsa_events();
     let answer = global_symbol(&db, main, "answer").place.expect_type();
     assert!(answer.as_function_literal().is_some());
-    let events = db.take_salsa_events();
+    let import_events = db.take_salsa_events();
+
+    // Only reading the registry itself should force inference of its entries.
+    let _ = global_symbol(&db, dependency, "registry");
+    let lookup_events = db.take_salsa_events();
     let registry = first_public_binding(&db, dependency, "registry");
-    assert_function_query_was_not_run(&db, infer_definition_types, registry, &events);
+    assert_function_query_was_not_run(&db, infer_definition_types, registry, &import_events);
+    assert_function_query_was_run(&db, infer_definition_types, registry, &lookup_events);
 
-    // Reading the registry itself still infers its entries.
-    let ty = global_symbol(&db, dependency, "registry")
-        .place
-        .expect_type();
-    assert_eq!(
-        ty.display(&db, &db.program_environment()).to_string(),
-        "dict[object, dict[str, int]]"
-    );
-
-    // Even if the calls never return, importers still see the function.
-    let shadow = r#"
-from typing import Never
-class Exit:
-    def __init__(self, **kwargs): ...
-    def update(self, **kwargs) -> Never:
-        raise ValueError
-dict = Exit
-"#;
-    db.write_file("/src/dependency.py", format!("{shadow}{source}"))?;
+    // Making the function unreachable locally doesn't change its imported type.
+    db.write_file(
+        "/src/dependency.py",
+        format!("import sys\nsys.exit()\n{source}"),
+    )?;
     let answer = global_symbol(&db, main, "answer").place.expect_type();
     assert!(answer.as_function_literal().is_some());
     assert_eq!(
@@ -1563,8 +1554,10 @@ fn changing_a_conditional_call_updates_imported_bindings() -> anyhow::Result<()>
     db.write_dedented(
         "/src/dependency.py",
         r#"
+        import sys
         from callbacks import callback
 
+        sys.exit()
         value = 1
         if input():
             value = 2

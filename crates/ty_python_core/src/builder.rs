@@ -2224,12 +2224,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         &mut self,
         predicate_node: &'ast ast::Expr,
     ) -> (PredicateOrLiteral<'db>, ScopedPredicateId) {
-        let predicate = self.build_predicate(
-            predicate_node,
-            ExpressionContext::Condition,
-            None,
-            PredicateNode::Expression,
-        );
+        let predicate = self.build_predicate(predicate_node, ExpressionContext::Condition, None);
         let predicate_id = self.record_narrowing_constraint(predicate);
         (predicate, predicate_id)
     }
@@ -2239,7 +2234,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         predicate_node: &'ast ast::Expr,
         context: ExpressionContext,
         registered: Option<Expression<'db>>,
-        make_node: impl FnOnce(Expression<'db>) -> PredicateNode<'db>,
     ) -> PredicateOrLiteral<'db> {
         // Some commonly used test expressions are eagerly evaluated as `true`
         // or `false` here for performance reasons. This list does not need to
@@ -2290,7 +2284,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         let expression =
             registered.unwrap_or_else(|| self.add_predicate_expression(predicate_node, context));
         PredicateOrLiteral::Predicate(Predicate {
-            node: make_node(expression),
+            node: PredicateNode::Expression(expression),
             is_positive: true,
         })
     }
@@ -2429,8 +2423,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 let place_table = self.current_place_table();
 
                 match pred.node {
-                    PredicateNode::Expression(expression)
-                    | PredicateNode::Assertion(expression) => {
+                    PredicateNode::Expression(expression) => {
                         let expression_node = expression.node_ref(self.db).node(self.module);
                         let mut places = PossiblyNarrowedPlacesBuilder::new(self.db, place_table)
                             .expression(expression_node);
@@ -3853,8 +3846,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     value,
                 ));
                 let condition_flow_snapshots = self.take_condition_flow_snapshots(value);
-                let predicate =
-                    self.build_predicate(value, context, None, PredicateNode::Expression);
+                let predicate = self.build_predicate(value, context, None);
                 let possibly_narrowed = self.compute_possibly_narrowed_places(&predicate);
                 let predicate_id = match op {
                     ast::BoolOp::And => self.add_predicate(predicate),
@@ -4383,12 +4375,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                 self.visit_condition(test);
                 let condition_flow_snapshot = self.flow_snapshot_for_condition(test);
-                let predicate = self.build_predicate(
-                    test,
-                    ExpressionContext::Condition,
-                    None,
-                    PredicateNode::Assertion,
-                );
+                let predicate = self.build_predicate(test, ExpressionContext::Condition, None);
 
                 if msg.is_some()
                     || self
@@ -4713,7 +4700,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     self.flow_restore(truthy);
                 }
                 let (predicate, predicate_id) = self.record_expression_narrowing_constraint(test);
-                self.record_reachability_constraint_id(predicate_id);
+                let initial_test = self.record_reachability_constraint_id(predicate_id);
 
                 self.visit_body(body);
                 let this_loop = self.pop_loop(outer_loop);
@@ -4737,21 +4724,22 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     test,
                 ));
 
-                // We execute the `else` branch once the condition evaluates to false. This could
-                // happen without ever executing the body, if the condition is false the first time
-                // it's tested. Or it could happen if a _later_ evaluation of the condition yields
-                // false. So we merge in the pre-loop state here into the post-body state:
-                self.flow_merge(pre_loop);
-
-                // The `else` branch can only be reached if the loop condition *can* be false. To
-                // model this correctly, we need a second copy of the while condition constraint,
-                // since the first and later evaluations might produce different results. We would
-                // otherwise simplify `predicate AND ~predicate` to `False`.
+                // The loop can reach `else` either because the first test was false or because
+                // a later test was false after the body ran. Use distinct predicates so that
+                // entering the body and eventually leaving it aren't contradictory.
                 let later_predicate_id = self.current_use_def_map_mut().add_predicate(predicate);
                 let later_reachability_constraint = self
                     .current_reachability_constraints_mut()
                     .add_atom(later_predicate_id);
                 self.record_negated_reachability_constraint(later_reachability_constraint);
+
+                // A binding from before the loop only survives via the zero-iteration path
+                // if the first test failed. A false later test alone doesn't imply that the
+                // body never ran.
+                let after_body = self.flow_restore(pre_loop);
+                self.record_negated_reachability_constraint(initial_test);
+                let no_iteration = self.flow_restore(after_body);
+                self.flow_merge(no_iteration);
 
                 self.record_negated_narrowing_constraint(predicate, predicate_id);
 
@@ -5087,7 +5075,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             guard,
                             ExpressionContext::Condition,
                             match_pattern_predicate.guard(self.db),
-                            PredicateNode::Expression,
                         );
                         let guard_predicate_id = self.record_narrowing_constraint(guard_predicate);
                         let guard_reachability_constraint =

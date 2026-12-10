@@ -621,7 +621,7 @@ pub(crate) enum ReachabilityMode {
 }
 
 impl ReachabilityMode {
-    fn assumptions<'db>(self, db: &'db dyn Db, scope: ScopeId<'db>) -> &'db [bool] {
+    fn assumptions<'db>(self, db: &'db dyn Db, scope: ScopeId<'db>) -> &'db [Option<bool>] {
         match self {
             Self::Local => &[],
             Self::Imported => module_initialization_predicates(db, scope),
@@ -638,7 +638,6 @@ const NARROWING_EVALUATION_CHECKPOINT_INTERVAL: usize = 8;
 fn predicate_scope<'db>(db: &'db dyn Db, predicate: &Predicate<'db>) -> ScopeId<'db> {
     match predicate.node {
         PredicateNode::Expression(expression)
-        | PredicateNode::Assertion(expression)
         | PredicateNode::ContextManagerSuppresses { expression, .. } => expression.scope(db),
         PredicateNode::IsNonTerminalCall(call) => call.callable(db).scope(db),
         PredicateNode::Pattern(pattern) => pattern.scope(db),
@@ -764,8 +763,8 @@ fn analyze_non_terminal_call_range<'db>(
         let end = start + NON_TERMINAL_CALL_CHUNK_SIZE;
         // Use the same assumptions here as in the walk. Eagerly inferring a required
         // call would defeat the optimization before reaching its predicate.
-        let mut predicates = PredicateEvaluator::uncached(use_def.predicates());
-        predicates.assumed_true = mode.assumptions(db, scope);
+        let predicates =
+            PredicateEvaluator::uncached(use_def.predicates(), mode.assumptions(db, scope));
         for &id in &call_predicates[start..end] {
             predicates.evaluate(db, &env, id);
         }
@@ -796,26 +795,18 @@ fn evaluate_reachability_constraint<'db>(
     let root = constraints.get_interior_node(id);
     // The primary graph belongs to the scope that created the cache. Only look up
     // the scope from the predicate when evaluating a different graph.
-    let (scope, predicate_cache, assumed_true) = match cache {
-        Some(cache) if cache.primary_constraints == std::ptr::from_ref(constraints).addr() => {
-            debug_assert_eq!(
-                cache.primary_scope,
-                predicate_scope(db, &predicates[root.atom()])
-            );
-            (
-                cache.primary_scope,
-                Some(&cache.primary_predicates),
-                cache.assumed_true,
-            )
-        }
-        _ => (predicate_scope(db, &predicates[root.atom()]), None, &[][..]),
+    let evaluator = PredicateEvaluator::for_graph(predicates, constraints, cache);
+    let scope = if let Some(cache) = evaluator.cache {
+        debug_assert_eq!(
+            cache.primary_scope,
+            predicate_scope(db, &predicates[root.atom()])
+        );
+        cache.primary_scope
+    } else {
+        predicate_scope(db, &predicates[root.atom()])
     };
-    let evaluator = PredicateEvaluator {
-        entries: predicates,
-        cache: predicate_cache,
-        assumed_true,
-    };
-    analyze_non_terminal_calls_up_to_predicate(db, scope, predicates, root, evaluator.mode());
+    let mode = evaluator.mode();
+    analyze_non_terminal_calls_up_to_predicate(db, scope, predicates, root, mode);
 
     evaluate_reachability_path(
         db,
@@ -825,7 +816,7 @@ fn evaluate_reachability_constraint<'db>(
         id,
         INITIAL_CHECKPOINT_MASK,
     )
-    .resolve(db, scope, evaluator.mode())
+    .resolve(db, scope, mode)
 }
 
 /// Evaluates the normal continuation captured by a deferred `finally` predicate.
@@ -930,21 +921,39 @@ impl ReachabilitySegment {
 #[derive(Clone, Copy)]
 struct PredicateEvaluator<'a, 'db> {
     entries: &'a IndexSlice<ScopedPredicateId, Predicate<'db>>,
-    cache: Option<&'a TruthinessCache>,
-    assumed_true: &'a [bool],
+    cache: Option<&'a ReachabilityEvaluationCache<'db>>,
+    required_outcomes: &'a [Option<bool>],
 }
 
 impl<'a, 'db> PredicateEvaluator<'a, 'db> {
-    fn uncached(entries: &'a IndexSlice<ScopedPredicateId, Predicate<'db>>) -> Self {
+    fn uncached(
+        entries: &'a IndexSlice<ScopedPredicateId, Predicate<'db>>,
+        required_outcomes: &'a [Option<bool>],
+    ) -> Self {
         Self {
             entries,
             cache: None,
-            assumed_true: &[],
+            required_outcomes,
+        }
+    }
+
+    fn for_graph(
+        entries: &'a IndexSlice<ScopedPredicateId, Predicate<'db>>,
+        constraints: &ReachabilityConstraints,
+        cache: Option<&'a ReachabilityEvaluationCache<'db>>,
+    ) -> Self {
+        // Both cached and required outcomes are indexed by graph-local predicate IDs.
+        let cache = cache
+            .filter(|cache| cache.primary_constraints == std::ptr::from_ref(constraints).addr());
+        Self {
+            entries,
+            cache,
+            required_outcomes: cache.map_or(&[], |cache| cache.required_outcomes),
         }
     }
 
     fn mode(&self) -> ReachabilityMode {
-        if self.assumed_true.is_empty() {
+        if self.required_outcomes.is_empty() {
             ReachabilityMode::Local
         } else {
             ReachabilityMode::Imported
@@ -957,12 +966,14 @@ impl<'a, 'db> PredicateEvaluator<'a, 'db> {
         env: &ProgramEnvironment<'db>,
         id: ScopedPredicateId,
     ) -> Truthiness {
-        if self.assumed_true.get(id.index()) == Some(&true) {
-            return Truthiness::AlwaysTrue;
+        if let Some(&Some(outcome)) = self.required_outcomes.get(id.index()) {
+            return Truthiness::from(outcome);
         }
         let evaluate = || analyze_single(db, env, &self.entries[id], self.mode());
         self.cache.map_or_else(evaluate, |cache| {
-            cache.get_or_evaluate(id.index(), evaluate)
+            cache
+                .primary_predicates
+                .get_or_evaluate(id.index(), evaluate)
         })
     }
 }
@@ -1053,8 +1064,8 @@ fn evaluate_reachability_checkpoint<'db>(
     mode: ReachabilityMode,
 ) -> ReachabilitySegment {
     let use_def = use_def_map(db, scope);
-    let mut predicates = PredicateEvaluator::uncached(use_def.predicates());
-    predicates.assumed_true = mode.assumptions(db, scope);
+    let predicates =
+        PredicateEvaluator::uncached(use_def.predicates(), mode.assumptions(db, scope));
     evaluate_reachability_path(
         db,
         scope,
@@ -1261,7 +1272,7 @@ fn evaluate_projected_narrowing_checkpoint<'db>(
         place,
         base_ty,
     );
-    projector.predicates.assumed_true = mode.assumptions(db, scope);
+    projector.predicates.required_outcomes = mode.assumptions(db, scope);
     let root = projector.project(constraint, ProjectionRoot::Checkpoint);
     match root {
         ProjectedNarrowingNodeId::ALWAYS_FALSE => ProjectedNarrowingCheckpoint::Unreachable,
@@ -1341,7 +1352,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
             db,
             env,
             constraints,
-            predicates: PredicateEvaluator::uncached(predicates),
+            predicates: PredicateEvaluator::uncached(predicates, &[]),
             narrowing_predicates: predicate_narrowing_targets.for_place(place),
             place,
             base_ty,
@@ -1357,12 +1368,8 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         cache: Option<&'a ReachabilityEvaluationCache<'db>>,
         constraints: &ReachabilityConstraints,
     ) -> Self {
-        if let Some(cache) = cache
-            && cache.primary_constraints == std::ptr::from_ref(constraints).addr()
-        {
-            self.predicates.cache = Some(&cache.primary_predicates);
-            self.predicates.assumed_true = cache.assumed_true;
-        }
+        self.predicates =
+            PredicateEvaluator::for_graph(self.predicates.entries, constraints, cache);
         self
     }
 
@@ -2220,7 +2227,7 @@ fn analyze_single(
     let _span = tracing::trace_span!("analyze_single", ?predicate).entered();
 
     match predicate.node {
-        PredicateNode::Expression(expression) | PredicateNode::Assertion(expression) => {
+        PredicateNode::Expression(expression) => {
             infer_predicate_truthiness(db, expression, mode).negate_if(!predicate.is_positive)
         }
         PredicateNode::ContextManagerSuppresses {
@@ -2345,17 +2352,21 @@ pub(crate) fn evaluate_reachability(
         .evaluate(db, use_def.predicates(), reachability)
 }
 
-/// Returns the calls and assertions that must succeed on every path to normal module exit.
+/// Returns the predicate outcomes required for normal module exit, indexed by predicate ID.
 ///
 /// The decision diagram tests predicates in descending ID order. Keep the next node on each
-/// possible path, merging shared suffixes. A predicate is required if every path is waiting
-/// at that predicate and all its false branches are dead. For example, in `if flag: stop()`
-/// the false branch of the call can still reach the end via `!flag`.
+/// possible path, merging shared suffixes. An outcome is required if all paths are waiting
+/// at the same predicate and only one outcome can reach the end. For example, `if flag: raise`
+/// requires `flag` to be false. In `if flag: stop()`, the path that skips the call can reach
+/// the end regardless of whether `stop()` returns.
 ///
 /// We only need the two runtime outcomes here. An ambiguous test can take either branch.
 /// Once a path reaches a live terminal it bypasses every remaining predicate.
 #[salsa::tracked(returns(deref), heap_size = get_size2::GetSize::get_heap_size)]
-fn module_initialization_predicates<'db>(db: &'db dyn Db, scope: ScopeId<'db>) -> Box<[bool]> {
+fn module_initialization_predicates<'db>(
+    db: &'db dyn Db,
+    scope: ScopeId<'db>,
+) -> Box<[Option<bool>]> {
     let use_def = use_def_map(db, scope);
     let constraints = use_def.reachability_constraints();
     let end = use_def.end_of_scope_reachability();
@@ -2370,21 +2381,19 @@ fn module_initialization_predicates<'db>(db: &'db dyn Db, scope: ScopeId<'db>) -
     let mut required = Vec::new();
     while let Some((atom, paths)) = pending.pop_last() {
         let nodes = paths.iter().map(|&id| constraints.get_interior_node(id));
-        let predicate = use_def.predicates()[atom];
-        if pending.is_empty()
-            && predicate.is_positive
-            && matches!(
-                predicate.node,
-                PredicateNode::IsNonTerminalCall(_) | PredicateNode::Assertion(_)
-            )
-            && nodes
+        if pending.is_empty() {
+            let can_be_true = nodes
                 .clone()
-                .all(|node| node.if_false() == ScopedReachabilityConstraintId::ALWAYS_FALSE)
-        {
-            if required.is_empty() {
-                required.resize(atom.index() + 1, false);
+                .any(|node| node.if_true() != ScopedReachabilityConstraintId::ALWAYS_FALSE);
+            let can_be_false = nodes
+                .clone()
+                .any(|node| node.if_false() != ScopedReachabilityConstraintId::ALWAYS_FALSE);
+            if can_be_true != can_be_false {
+                if required.is_empty() {
+                    required.resize(atom.index() + 1, None);
+                }
+                required[atom.index()] = Some(can_be_true);
             }
-            required[atom.index()] = true;
         }
         for child in nodes.flat_map(|node| [node.if_true(), node.if_false()]) {
             match terminal_reachability(child) {
@@ -2435,7 +2444,7 @@ pub(crate) struct ReachabilityEvaluationCache<'db> {
     primary_scope: ScopeId<'db>,
     primary_constraints: usize,
     primary_predicates: TruthinessCache,
-    assumed_true: &'db [bool],
+    required_outcomes: &'db [Option<bool>],
     entries: RefCell<FxHashMap<(usize, ScopedReachabilityConstraintId), Truthiness>>,
 }
 
@@ -2452,7 +2461,7 @@ impl<'db> ReachabilityEvaluationCache<'db> {
             primary_scope,
             primary_constraints: std::ptr::from_ref(primary_constraints).addr(),
             primary_predicates: TruthinessCache::default(),
-            assumed_true: &[],
+            required_outcomes: &[],
             entries: RefCell::new(FxHashMap::default()),
         }
     }
@@ -2466,9 +2475,9 @@ impl<'db> ReachabilityEvaluationCache<'db> {
         if terminal_reachability(use_def.end_of_scope_reachability()).is_some() {
             return None;
         }
-        let assumed_true = module_initialization_predicates(db, scope);
-        (!assumed_true.is_empty()).then(|| Self {
-            assumed_true,
+        let required_outcomes = module_initialization_predicates(db, scope);
+        (!required_outcomes.is_empty()).then(|| Self {
+            required_outcomes,
             ..Self::new(scope, use_def.reachability_constraints())
         })
     }
@@ -2483,11 +2492,8 @@ impl<'db> ReachabilityEvaluationCache<'db> {
         predicates: &IndexSlice<ScopedPredicateId, Predicate<'db>>,
         id: ScopedReachabilityConstraintId,
     ) -> Truthiness {
-        match id {
-            ScopedReachabilityConstraintId::ALWAYS_TRUE => return Truthiness::AlwaysTrue,
-            ScopedReachabilityConstraintId::ALWAYS_FALSE => return Truthiness::AlwaysFalse,
-            ScopedReachabilityConstraintId::AMBIGUOUS => return Truthiness::Ambiguous,
-            _ => {}
+        if let Some(reachability) = terminal_reachability(id) {
+            return reachability;
         }
 
         let graph = std::ptr::from_ref(constraints).addr();
