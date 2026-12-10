@@ -34,6 +34,7 @@
 //! reveal_type(x)
 //! ```
 
+use ruff_python_ast::script::ScriptTag;
 use ruff_python_ast::token::Tokens;
 use ruff_python_trivia::{CommentRanges, Cursor};
 use ruff_source_file::{LineIndex, OneIndexed};
@@ -70,6 +71,7 @@ impl<'s> InlineFileAssertions<'s> {
                     .filter(|token| token.kind().is_comment())
                     .map(Ranged::range),
                 file_index,
+                ScriptTag::parse(source).map(|tag| tag.range()),
             ),
             AssertionSource::Toml => Self::from_comment_ranges(
                 source,
@@ -84,6 +86,7 @@ impl<'s> InlineFileAssertions<'s> {
                         )
                     }),
                 file_index,
+                None,
             ),
         }
     }
@@ -104,11 +107,18 @@ impl<'s> InlineFileAssertions<'s> {
         source: &'s str,
         comment_ranges: impl Iterator<Item = TextRange>,
         file_index: &LineIndex,
+        script: Option<TextRange>,
     ) -> Self {
         let mut by_line = Vec::new();
         let mut file_assertions = comment_ranges
             .filter_map(|range| {
                 let comment_text = &source[range];
+                // Inside PEP 723 metadata, `# # error: ...` is a TOML comment on its own line.
+                let comment_text = if script.is_some_and(|tag| tag.contains_range(range)) {
+                    comment_text.strip_prefix("# ").unwrap_or(comment_text)
+                } else {
+                    comment_text
+                };
                 UnparsedAssertion::from_comment(comment_text)
                     .map(|assertion| AssertionWithRange(assertion, range))
             })

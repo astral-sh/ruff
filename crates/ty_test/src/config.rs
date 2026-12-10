@@ -27,6 +27,7 @@ use ty_python_core::platform::PythonPlatform;
 use ty_python_semantic::ReturnTypeInference;
 use ty_python_semantic::dependency::{
     DependencyDistribution, DependencyMetadata, DependencyProject, DependencyProjectKind,
+    ScriptDependency,
 };
 use ty_python_semantic::lint::Level;
 
@@ -97,24 +98,30 @@ pub(crate) struct ScriptOptions {
 
 #[derive(Deserialize)]
 pub(crate) struct ScriptMetadata {
+    #[serde(default)]
+    dependencies: Vec<toml::Spanned<String>>,
     tool: Option<ScriptTool>,
 }
 
 impl ScriptMetadata {
-    pub(crate) fn from_source(source: &str) -> Option<Self> {
-        let tag = ScriptTag::parse(source)?;
-        toml::from_str(tag.metadata()).ok()
-    }
-
-    pub(crate) fn into_options(self) -> Option<ScriptOptions> {
-        let mut options = self.tool?.ty?;
+    pub(crate) fn from_tag(tag: &ScriptTag) -> Option<(ScriptOptions, Box<[ScriptDependency]>)> {
+        let metadata: Self = toml::from_str(tag.metadata()).ok()?;
+        let mut options = metadata.tool?.ty?;
         if let Some(fixture) = &mut options.dependency_metadata {
             for project in &mut fixture.metadata.projects {
                 project.kind = DependencyProjectKind::Script;
             }
         }
 
-        Some(options)
+        let dependencies = metadata
+            .dependencies
+            .into_iter()
+            .filter_map(|req| {
+                let range = tag.source_map().map_toml_span(Some(req.span()))?;
+                ScriptDependency::from_requirement(req.get_ref(), range)
+            })
+            .collect();
+        Some((options, dependencies))
     }
 }
 

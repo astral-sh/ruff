@@ -22,7 +22,7 @@ use ty_python_core::ProgramFile;
 use ty_python_core::program::{
     FallibleStrategy, MisconfigurationStrategy, Program, UseDefaultStrategy,
 };
-use ty_python_semantic::dependency::DependencyMetadata;
+use ty_python_semantic::dependency::{DependencyMetadata, ScriptDependency};
 use ty_python_semantic::lint::{LintRegistry, RuleSelection};
 use ty_python_semantic::{AnalysisSettings, Db as SemanticDb, PythonVersionWithSource};
 
@@ -656,6 +656,10 @@ impl SemanticDb for ProjectDatabase {
         settings.analysis(self)
     }
 
+    fn script_dependencies(&self, file: File) -> &[ScriptDependency] {
+        crate::script::script_dependencies(self, file)
+    }
+
     fn dependency_metadata(&self, file: File) -> Option<&DependencyMetadata> {
         if let Some(script) = Script::for_file(self, file) {
             return script.dependency_metadata(self).as_ref().ok()?.as_deref();
@@ -767,7 +771,7 @@ pub(crate) mod testing {
     use ty_python_core::program::{FallibleStrategy, ProgramSettings};
     #[cfg(feature = "testing")]
     use ty_python_semantic::ProgramEnvironment;
-    use ty_python_semantic::dependency::DependencyMetadata;
+    use ty_python_semantic::dependency::{DependencyMetadata, ScriptDependency};
     use ty_python_semantic::lint::{LintRegistry, RuleSelection};
     use ty_python_semantic::{AnalysisSettings, PythonVersionWithSource};
 
@@ -931,6 +935,10 @@ pub(crate) mod testing {
 
         fn analysis_settings(&self, file: ruff_db::files::File) -> &AnalysisSettings {
             file_settings(self, file).analysis(self)
+        }
+
+        fn script_dependencies(&self, file: File) -> &[ScriptDependency] {
+            crate::script::script_dependencies(self, file)
         }
 
         fn dependency_metadata(&self, file: File) -> Option<&DependencyMetadata> {

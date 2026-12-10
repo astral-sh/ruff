@@ -11,11 +11,11 @@ use ty_python_core::ProgramFile;
 
 use crate::Db;
 
-#[cfg(feature = "serde")]
 mod package_name;
+mod unused;
 
-#[cfg(feature = "serde")]
 pub use package_name::PackageName;
+pub use unused::ScriptDependency;
 
 /// Returns the missing dependency for this import, if one can be identified.
 ///

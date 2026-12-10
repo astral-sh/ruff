@@ -10,6 +10,7 @@ use ruff_db::system::{
 };
 use ruff_db::vendored::VendoredFileSystem;
 use ruff_notebook::{Notebook, NotebookError};
+use ruff_python_ast::script::ScriptTag;
 use salsa::Setter as _;
 use std::borrow::Cow;
 use std::sync::{Arc, LazyLock};
@@ -17,7 +18,7 @@ use tempfile::TempDir;
 use ty_module_resolver::ModuleGlobSetBuilder;
 use ty_python_core::program::ProgramSettings;
 use ty_python_core::{Db as _, ProgramFile, TestProgramDb};
-use ty_python_semantic::dependency::DependencyMetadata;
+use ty_python_semantic::dependency::{DependencyMetadata, ScriptDependency};
 use ty_python_semantic::lint::{LintRegistry, LintRegistryBuilder, LintStatus, RuleSelection};
 use ty_python_semantic::{
     AnalysisSettings, Db as SemanticDb, PythonVersionWithSource, check_file_unwrap, declare_lint,
@@ -183,6 +184,13 @@ impl SemanticDb for Db {
         file_settings(self, file).analysis(self)
     }
 
+    fn script_dependencies(&self, file: File) -> &[ScriptDependency] {
+        match file_settings(self, file) {
+            FileSettings::File { dependencies, .. } => dependencies,
+            _ => &[],
+        }
+    }
+
     fn dependency_metadata(&self, file: File) -> Option<&DependencyMetadata> {
         match file_settings(self, file) {
             FileSettings::Global => self.settings().dependency_metadata(self).as_ref(),
@@ -190,7 +198,7 @@ impl SemanticDb for Db {
             FileSettings::File {
                 dependency_metadata,
                 ..
-            } => dependency_metadata.as_ref(),
+            } => dependency_metadata.as_deref(),
         }
     }
 
@@ -221,17 +229,20 @@ fn file_settings(db: &dyn SemanticDb, file: File) -> FileSettings {
     if source.is_notebook() {
         return FileSettings::Global;
     }
-    let Some(metadata) = ScriptMetadata::from_source(&source) else {
+    let Some(tag) = ScriptTag::parse(&source) else {
         return FileSettings::Global;
     };
-    let Some(options) = metadata.into_options() else {
+    let Some((options, dependencies)) = ScriptMetadata::from_tag(&tag) else {
         return FileSettings::InheritProjectConfig;
     };
 
     FileSettings::File {
+        dependencies,
         rules: MdtestRuleSelection(mdtest_rule_selection(options.rules.as_ref(), None)),
         analysis: mdtest_analysis_settings(options.analysis.as_ref()),
-        dependency_metadata: options.dependency_metadata.map(|fixture| fixture.metadata),
+        dependency_metadata: options
+            .dependency_metadata
+            .map(|fixture| Box::new(fixture.metadata)),
     }
 }
 
@@ -241,9 +252,10 @@ enum FileSettings {
     /// A script without `[tool.ty]` inherits settings but has its own dependency metadata.
     InheritProjectConfig,
     File {
+        dependencies: Box<[ScriptDependency]>,
         rules: MdtestRuleSelection,
         analysis: AnalysisSettings,
-        dependency_metadata: Option<DependencyMetadata>,
+        dependency_metadata: Option<Box<DependencyMetadata>>,
     },
 }
 
