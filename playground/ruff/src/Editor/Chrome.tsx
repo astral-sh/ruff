@@ -1,4 +1,5 @@
 import { editor, Uri } from "monaco-editor";
+import ruffSchema from "../../../../ruff.schema.json";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Header, useTheme, setupMonaco, downloadZip } from "shared";
 import { configureToml } from "shared/tomlEditor";
@@ -12,7 +13,7 @@ import {
 } from "./settings";
 import { default as Editor, Source } from "./Editor";
 import { loader } from "@monaco-editor/react";
-import { DEFAULT_PYTHON_SOURCE, RUFF_SCHEMA } from "../constants";
+import { DEFAULT_PYTHON_SOURCE } from "../constants";
 import { default as initRuff, LogLevel, Workspace } from "ruff_wasm";
 
 const DEFAULT_SETTINGS_FORMAT: SettingsFormat = "toml";
@@ -187,9 +188,9 @@ async function startPlayground(): Promise<{
   setupMonaco(monaco, {
     uri: "https://raw.githubusercontent.com/astral-sh/ruff/main/ruff.schema.json",
     fileMatch: ["ruff.json"],
-    schema: RUFF_SCHEMA,
+    schema: ruffSchema,
   });
-  configureToml("ruff.toml", RUFF_SCHEMA);
+  configureToml("ruff.toml", ruffSchema);
 
   const response = await restore();
   const [settings, pythonSource] = response ?? [

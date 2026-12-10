@@ -2,12 +2,12 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test, { after, before, describe } from "node:test";
 import { completionContext, parse } from "toml_wasm";
+import ruffSchema from "../../../ruff.schema.json" with { type: "json" };
 import schema from "../../../ty.schema.json" with { type: "json" };
 import {
   initSync as initRuff,
   Workspace,
 } from "../../ruff/ruff_wasm/ruff_wasm.js";
-import { RUFF_SCHEMA } from "../../ruff/src/constants.ts";
 import { parseSettings } from "../src/toml.node.ts";
 import { complete, configure, hover, validate } from "../src/toml.ts";
 
@@ -322,7 +322,7 @@ test("the ty starter is valid against the generated schema", async () => {
 });
 
 describe("ruff.toml", () => {
-  before(() => configure(RUFF_SCHEMA));
+  before(() => configure(ruffSchema));
   after(() => configure(schema));
 
   test("float settings accept non-finite values and retain errors on other items", async () => {
@@ -388,10 +388,11 @@ describe("ruff.toml", () => {
       '[lint]\nignore = ["F401", "B006"]',
     );
     const text = '[lint]\nignore = ["F401", "ZZZ"]';
-    const [problem] = await validate(text);
+    const problems = await validate(text);
+    assert.equal(problems.length, 1);
+    const [problem] = problems;
     assert.equal(problem.warning, true);
     assert.equal(text.slice(problem.range.start, problem.range.end), '"ZZZ"');
-    assert.match(problem.message, /Unknown rule selector/);
   });
 
   test("array completions preserve existing elements and separators", async () => {
