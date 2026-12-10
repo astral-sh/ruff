@@ -61,9 +61,11 @@ pub(super) fn pattern_to_expr(pattern: Pattern) -> Expr {
             node_index,
             items,
         }) => {
-            let items = items
-                .into_iter()
-                .map(|item| match item {
+            // Each item becomes one dict item. Collecting from a ThinVec can leave
+            // spare capacity in small dictionaries.
+            let mut dict_items = Vec::with_capacity(items.len());
+            for item in items {
+                dict_items.push(match item {
                     ast::MappingPatternItem::Entry { key, pattern } => ast::DictItem {
                         key: Some(key),
                         value: pattern_to_expr(pattern),
@@ -77,13 +79,13 @@ pub(super) fn pattern_to_expr(pattern: Pattern) -> Expr {
                             ctx: ExprContext::Store,
                         }),
                     },
-                })
-                .collect();
+                });
+            }
 
             Expr::Dict(ast::ExprDict {
                 range,
                 node_index,
-                items,
+                items: dict_items,
             })
         }
         Pattern::MatchClass(ast::PatternMatchClass {
