@@ -199,8 +199,9 @@ impl Parser<'_> {
                         ),
                         parser.node_range(mapping_item_start),
                     );
-                } else if parser.at(TokenKind::Rbrace) {
-                    // The capture ends the list. Grow by one slot to avoid unused entry-sized slots.
+                } else {
+                    // In a valid pattern, `**rest` is the last item even with a trailing comma.
+                    // Reserve just one entry-sized slot. Repeated captures use normal growth.
                     items.reserve_exact(1);
                 }
                 has_rest = true;
