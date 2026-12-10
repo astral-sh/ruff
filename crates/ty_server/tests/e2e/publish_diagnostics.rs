@@ -9,6 +9,7 @@ use lsp_types::{
     Uri,
 };
 use ruff_db::system::{SystemPath, SystemVirtualPath};
+use ruff_python_trivia::textwrap::dedent;
 use ty_server::ClientOptions;
 
 use crate::notebook::NotebookBuilder;
@@ -162,6 +163,92 @@ def foo() -> str:
     server.open_virtual_text_document(foo, foo_content, 1)?;
     let diagnostics = server.await_notification::<PublishDiagnosticsNotification>();
     insta::assert_debug_snapshot!(diagnostics);
+
+    Ok(())
+}
+
+#[test]
+fn workspace_publishes_settings_diagnostics_without_pull_support() -> Result<()> {
+    let manifest = SystemPath::new("src/pyproject.toml");
+    let pyproject = dedent(
+        r#"
+        [tool.ty.rules]
+        unknown-rule = "warn"
+        "#,
+    );
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(
+            SystemPath::new("src"),
+            Some(
+                ClientOptions::default().with_diagnostic_mode(ty_server::DiagnosticMode::Workspace),
+            ),
+        )?
+        .with_file(manifest, pyproject)?
+        .enable_pull_diagnostics(false)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let initial = server.await_notification::<PublishDiagnosticsNotification>();
+    insta::assert_json_snapshot!(initial, @r#"
+    {
+      "uri": "file://<temp_dir>/src/pyproject.toml",
+      "diagnostics": [
+        {
+          "range": {
+            "start": {
+              "line": 2,
+              "character": 0
+            },
+            "end": {
+              "line": 2,
+              "character": 12
+            }
+          },
+          "severity": 2,
+          "code": "unknown-rule",
+          "source": "ty",
+          "message": "Unknown rule `unknown-rule`. Did you mean `unknown-argument`?"
+        }
+      ]
+    }
+    "#);
+
+    // We used to push the unknown-rule warning at startup, then skip the notification
+    // that clears it once workspace mode took effect.
+    server.write_file(manifest, "[tool.ty.rules]")?;
+    server.did_change_watched_file(manifest, FileChangeType::Changed);
+    let cleared = server.await_notification::<PublishDiagnosticsNotification>();
+    insta::assert_json_snapshot!(cleared, @r#"
+    {
+      "uri": "file://<temp_dir>/src/pyproject.toml",
+      "diagnostics": []
+    }
+    "#);
+
+    Ok(())
+}
+
+#[test]
+fn no_settings_diagnostics_at_startup_when_diagnostics_are_off() -> Result<()> {
+    let pyproject = dedent(
+        r#"
+        [tool.ty.rules]
+        unknown-rule = "warn"
+        "#,
+    );
+    let server = TestServerBuilder::new()?
+        .with_workspace(
+            SystemPath::new("src"),
+            Some(ClientOptions::default().with_diagnostic_mode(ty_server::DiagnosticMode::Off)),
+        )?
+        .with_file("src/pyproject.toml", pyproject)?
+        .enable_pull_diagnostics(false)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    // We used to push the unknown-rule warning for pyproject.toml before applying
+    // the diagnostic mode. Dropping the server checks for unexpected notifications.
+    drop(server);
 
     Ok(())
 }
