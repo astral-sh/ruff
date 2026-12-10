@@ -62,7 +62,7 @@ use crate::{AlwaysFixableViolation, Edit, Fix};
 /// [D213]: https://docs.astral.sh/ruff/rules/multiline-docstring-summary-on-first-line
 /// [PEP 257]: https://peps.python.org/pep-0257
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.69", category = Category::Formatting)]
+#[violation_metadata(stable_since = "v0.0.69", category = Category::Pedantic)]
 pub(crate) struct MultilineDocstringSummaryOnSeparateLine;
 
 impl AlwaysFixableViolation for MultilineDocstringSummaryOnSeparateLine {
@@ -126,7 +126,7 @@ impl AlwaysFixableViolation for MultilineDocstringSummaryOnSeparateLine {
 /// [D212]: https://docs.astral.sh/ruff/rules/multiline-docstring-summary-on-separate-line
 /// [PEP 257]: https://peps.python.org/pep-0257
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.69", category = Category::Formatting)]
+#[violation_metadata(stable_since = "v0.0.69", category = Category::Pedantic)]
 pub(crate) struct MultilineDocstringSummaryOnFirstLine;
 
 impl AlwaysFixableViolation for MultilineDocstringSummaryOnFirstLine {
