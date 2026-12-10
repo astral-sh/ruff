@@ -25,7 +25,7 @@ use crate::types::enums::enum_member_literals;
 use crate::types::equality::is_same_enum_domain;
 use crate::types::literal::LiteralValueTypeKind;
 use crate::types::{EnumLiteralType, KnownClass, Type, diagnostic::NON_EXHAUSTIVE_MATCH};
-use crate::{Db, FxIndexMap, FxIndexSet, ProgramEnvironment};
+use crate::{Db, FxIndexMap, ProgramEnvironment};
 
 use super::TypeInferenceBuilder;
 
@@ -56,13 +56,33 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let missing = finite_values(db, env, remaining);
         let missing = missing.as_deref().filter(|values| !values.is_empty());
 
-        // Include the subject because a fully covered enum can share its name with one that
-        // still has missing members.
+        // A fully covered enum can share its name with one that still has missing members.
+        // To qualify ambiguous names, include both the subject type as displayed and the
+        // enums behind its aliases, type variables and `NewType` wrappers.
+        let alternatives = |ty: Type<'db>| match ty.expand_top_level_aliases(db, env) {
+            Type::Union(union) => Either::Left(union.elements(db).iter().copied()),
+            ty => Either::Right(std::iter::once(ty)),
+        };
+
+        // Flatten type variables separately in each alternative. Flattening `Color | T`
+        // with an unbounded `T` would simplify `Color | object` to `object` and lose the
+        // enum name. Split any union in a type variable's bound too, so we can see the
+        // individual `NewType` wrappers and look up their bases.
+        let expanded_types = alternatives(subject_type)
+            .flat_map(|ty| alternatives(ty.flatten_typevars(db, env)))
+            .map(|ty| match ty {
+                Type::NewTypeInstance(newtype) => newtype.concrete_base_type(db),
+                ty => ty,
+            });
         let displayed_types = missing.unwrap_or(std::slice::from_ref(&remaining));
         let display_settings = DisplaySettings::from_possibly_ambiguous_types(
             db,
             env,
-            displayed_types.iter().copied().chain([subject_type]),
+            displayed_types
+                .iter()
+                .copied()
+                .chain([subject_type])
+                .chain(expanded_types),
         );
         let display_value =
             |value: &Type<'db>| value.display_literal_value_with(db, env, display_settings.clone());
@@ -107,12 +127,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             "Subject has type `{subject_type_display}`",
         ));
 
-        // We already limit how many missing values we list. When we can't enumerate them, the
-        // remaining type can itself be long. For example, matching string literals can leave
-        // `str & ~Literal["a"] & ~Literal["b"]`, with one exclusion per literal.
+        // Limiting the number of missing values doesn't bound the length of the concise
+        // message. A single literal can be long, and matching string literals can leave a
+        // type like `str & ~Literal["a"] & ~Literal["b"]` with one exclusion per literal.
         let too_long = |text: &str| !verbose && text.chars().count() > MAX_CONCISE_MESSAGE_LENGTH;
         if subject_type.is_dynamic()
-            || (missing.is_none() && too_long(&message))
+            || too_long(&message)
             || subject_type.is_equivalent_to(db, env, remaining)
         {
             let summary =
@@ -447,14 +467,17 @@ fn finite_values<'db>(
             || None,
             || match ty {
                 Type::Union(union) => {
-                    let elements = union.elements(db);
-                    // Multiple intersection arms can contain the same value. Keep its first occurrence
-                    // so the diagnostic lists each value once in a stable order.
-                    let mut values = FxIndexSet::default();
-                    for element in elements {
-                        values.extend(visit(db, env, *element, active)?);
+                    // Different union elements can yield the same value with different flags.
+                    // For example, `True` is promotable when expanding `bool` and unpromotable
+                    // in `Literal[True]`. Key by literal kind to ignore these flags and keep
+                    // each value's first occurrence. Only Python's `None` has no literal kind here.
+                    let mut values = FxIndexMap::default();
+                    for element in union.elements(db) {
+                        for value in visit(db, env, *element, active)? {
+                            values.entry(value.as_literal_value_kind()).or_insert(value);
+                        }
                     }
-                    Some(values.into_iter().collect())
+                    Some(values.into_values().collect())
                 }
 
                 Type::Intersection(intersection) => {
