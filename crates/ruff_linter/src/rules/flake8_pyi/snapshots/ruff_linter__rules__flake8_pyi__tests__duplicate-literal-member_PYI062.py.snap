@@ -298,9 +298,39 @@ PYI062 [*] Duplicate literal member `1`
 32 | Literal[Literal[Literal[1], Literal[1]]]  # once
 33 | Literal[Literal[1], Literal[Literal[Literal[1]]]]  # once
    |                                             ^
+34 |
+35 | # Preserve non-Literal subscript members and impure calls (https://github.com/astral-sh/ruff/issues/27026)
+   |
 help: Remove duplicates
    |
 32 | Literal[Literal[Literal[1], Literal[1]]]  # once
    - Literal[Literal[1], Literal[Literal[Literal[1]]]]  # once
 33 + Literal[1]  # once
+34 |
    |
+
+PYI062 [*] Duplicate literal member `1`
+  --> PYI062.py:41:23
+   |
+39 | values = [(1, 2)]
+40 | Literal[values[0], values[0]]
+41 | Literal[1, values[0], 1]
+   |                       ^
+42 | Literal[1, 1, Literal[values[0]]]
+   |
+help: Remove duplicates
+   |
+40 | Literal[values[0], values[0]]
+   - Literal[1, values[0], 1]
+41 + Literal[1, values[0]]
+42 | Literal[1, 1, Literal[values[0]]]
+   |
+
+PYI062 Duplicate literal member `1`
+  --> PYI062.py:42:12
+   |
+40 | Literal[values[0], values[0]]
+41 | Literal[1, values[0], 1]
+42 | Literal[1, 1, Literal[values[0]]]
+   |            ^
+help: Remove duplicates

@@ -31,3 +31,12 @@ n: Literal["No", "duplicates", "here", 1, "1"]
 Literal[Literal[1]]  # no duplicate
 Literal[Literal[Literal[1], Literal[1]]]  # once
 Literal[Literal[1], Literal[Literal[Literal[1]]]]  # once
+
+# Preserve non-Literal subscript members and impure calls (https://github.com/astral-sh/ruff/issues/27026)
+it = iter("ab")
+Literal[next(it)[0], next(it)[0]]
+Literal[next(it), next(it)]
+values = [(1, 2)]
+Literal[values[0], values[0]]
+Literal[1, values[0], 1]
+Literal[1, 1, Literal[values[0]]]

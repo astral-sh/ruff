@@ -141,3 +141,38 @@ def func6(arg1: Literal[True, False, "hello", "world"]): ...
 def good_func1(arg1: bool): ...
 def good_func2(arg1: Literal[True]): ...
 ```
+
+## Subscripted members
+
+Subscripted expressions inside `Literal[...]` are preserved, so `RUF038` reports without offering a collapsing fix.
+
+```py
+from typing import Literal
+
+values = ["sentinel"]
+
+
+# snapshot: redundant-bool-literal
+def func_subscript(arg1: Literal[True, False, values[0]]): ...
+
+
+# snapshot: redundant-bool-literal
+def func_nested_subscript(arg1: Literal[True, False, Literal[values[0]]]): ...
+```
+
+```snapshot
+error[RUF038]: `Literal[True, False, ...]` can be replaced with `Literal[...] | bool`
+ --> src/mdtest_snippet.py:7:26
+  |
+7 | def func_subscript(arg1: Literal[True, False, values[0]]): ...
+  |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `Literal[...] | bool`
+
+
+error[RUF038]: `Literal[True, False, ...]` can be replaced with `Literal[...] | bool`
+  --> src/mdtest_snippet.py:11:33
+   |
+11 | def func_nested_subscript(arg1: Literal[True, False, Literal[values[0]]]): ...
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `Literal[...] | bool`
+```

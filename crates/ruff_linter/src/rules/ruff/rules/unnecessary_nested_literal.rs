@@ -1,6 +1,6 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::{AnyNodeRef, Expr, ExprContext, ExprSubscript, ExprTuple};
-use ruff_python_semantic::analyze::typing::traverse_literal;
+use ruff_python_semantic::analyze::typing::{is_static_literal_member, traverse_literal};
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::checkers::ast::Checker;
@@ -83,33 +83,28 @@ impl Violation for UnnecessaryNestedLiteral {
 /// RUF041
 pub(crate) fn unnecessary_nested_literal<'a>(checker: &Checker, literal_expr: &'a Expr) {
     let mut is_nested = false;
+    let mut has_unsafe_nested_member = false;
+    let mut nodes: Vec<&Expr> = Vec::new();
 
     // Traverse the type expressions in the `Literal`.
     traverse_literal(
-        &mut |_: &'a Expr, parent: &'a Expr| {
+        &mut |expr: &'a Expr, parent: &'a Expr| {
             // If the parent is not equal to the `literal_expr` then we know we are traversing recursively.
             if !AnyNodeRef::ptr_eq(parent.into(), literal_expr.into()) {
                 is_nested = true;
+                if !is_static_literal_member(expr) {
+                    has_unsafe_nested_member = true;
+                }
             }
-        },
-        checker.semantic(),
-        literal_expr,
-    );
-
-    if !is_nested {
-        return;
-    }
-
-    // Collect the literal nodes for the fix
-    let mut nodes: Vec<&Expr> = Vec::new();
-
-    traverse_literal(
-        &mut |expr, _| {
             nodes.push(expr);
         },
         checker.semantic(),
         literal_expr,
     );
+
+    if !is_nested || has_unsafe_nested_member {
+        return;
+    }
 
     let mut diagnostic = checker.report_diagnostic(UnnecessaryNestedLiteral, literal_expr.range());
 

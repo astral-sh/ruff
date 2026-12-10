@@ -583,6 +583,24 @@ fn traverse_union_options<'a, F>(
     inner(func, semantic, expr, None, options);
 }
 
+/// Return `true` if `expr` is a statically known scalar/`None` literal
+/// that cannot have side effects or dynamically unpack as a tuple.
+pub fn is_static_literal_member(expr: &Expr) -> bool {
+    match expr {
+        Expr::BooleanLiteral(_)
+        | Expr::NumberLiteral(_)
+        | Expr::StringLiteral(_)
+        | Expr::BytesLiteral(_)
+        | Expr::NoneLiteral(_) => true,
+        Expr::UnaryOp(ast::ExprUnaryOp {
+            op: ast::UnaryOp::UAdd | ast::UnaryOp::USub,
+            operand,
+            ..
+        }) => operand.is_number_literal_expr(),
+        _ => false,
+    }
+}
+
 /// Traverse a "literal" type annotation, applying `func` to each literal member.
 ///
 /// The function is called with each expression in the literal (excluding declarations of nested
@@ -615,12 +633,13 @@ where
                         inner(func, semantic, other, Some(expr));
                     }
                 }
+                return;
             }
-        } else {
-            // Otherwise, call the function on expression, if it's not the top-level expression.
-            if let Some(parent) = parent {
-                func(expr, parent);
-            }
+        }
+
+        // Otherwise, call the function on expression, if it's not the top-level expression.
+        if let Some(parent) = parent {
+            func(expr, parent);
         }
     }
 

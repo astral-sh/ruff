@@ -577,6 +577,9 @@ PYI061 [*] Use `Optional[Literal[...]]` rather than `Literal[None, ...]`
 91 | # Rewriting this changes `typing.get_args(options)` at runtime, so the fix is unsafe.
 92 | options = Literal["foo", "bar", None]
    |                                 ^^^^
+93 |
+94 | # Preserve non-Literal subscript members (https://github.com/astral-sh/ruff/issues/27026)
+   |
 help: Replace with `Optional[Literal[...]]`
    |
    - from typing import Literal, Union
@@ -586,5 +589,49 @@ help: Replace with `Optional[Literal[...]]`
 91 | # Rewriting this changes `typing.get_args(options)` at runtime, so the fix is unsafe.
    - options = Literal["foo", "bar", None]
 92 + options = Optional[Literal["foo", "bar"]]
+93 |
    |
 note: This is an unsafe fix and may change runtime behavior
+
+PYI061 Use `Optional[Literal[...]]` rather than `Literal[None, ...]`
+  --> PYI061.py:96:27
+   |
+94 | # Preserve non-Literal subscript members (https://github.com/astral-sh/ruff/issues/27026)
+95 | values = [(1, 2)]
+96 | single_subscript: Literal[None, values[0]]
+   |                           ^^^^
+97 | multi_subscript: Literal[None, values[0], "a"]
+98 | nested_subscript: Literal[None, Literal[values[0]], "a"]
+   |
+help: Replace with `Optional[Literal[...]]`
+
+PYI061 [*] Use `Optional[Literal[...]]` rather than `Literal[None, ...]`
+  --> PYI061.py:97:26
+   |
+95 | values = [(1, 2)]
+96 | single_subscript: Literal[None, values[0]]
+97 | multi_subscript: Literal[None, values[0], "a"]
+   |                          ^^^^
+98 | nested_subscript: Literal[None, Literal[values[0]], "a"]
+   |
+help: Replace with `Optional[Literal[...]]`
+   |
+   - from typing import Literal, Union
+1  + from typing import Literal, Union, Optional
+2  |
+--------------------------------------------------------------------------------
+96 | single_subscript: Literal[None, values[0]]
+   - multi_subscript: Literal[None, values[0], "a"]
+97 + multi_subscript: Optional[Literal[values[0], "a"]]
+98 | nested_subscript: Literal[None, Literal[values[0]], "a"]
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+PYI061 Use `Optional[Literal[...]]` rather than `Literal[None, ...]`
+  --> PYI061.py:98:27
+   |
+96 | single_subscript: Literal[None, values[0]]
+97 | multi_subscript: Literal[None, values[0], "a"]
+98 | nested_subscript: Literal[None, Literal[values[0]], "a"]
+   |                           ^^^^
+help: Replace with `Optional[Literal[...]]`

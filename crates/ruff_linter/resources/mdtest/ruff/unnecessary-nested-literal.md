@@ -196,3 +196,42 @@ z: Literal[{1, 3, 5}, "foobar", {1, 3, 5}]
 typing_extensions.Literal[1, 1, 1]
 n: Literal["No", "duplicates", "here", 1, "1"]
 ```
+
+## Non-literal subscript members
+
+Subscripted expressions in the outer `Literal[...]` are preserved when flattening static nested `Literal`s, while nested `Literal`s containing non-static expressions are left untouched.
+
+```py
+from typing import Literal
+
+values = [(1, 2)]
+it = iter([])
+
+
+class Obj:
+    attr = (1, 2)
+
+
+# snapshot: unnecessary-nested-literal
+sub_outer: Literal[Literal[1], values[0]]
+
+# OK: flattening a nested non-static expression can alter tuple unpacking or side effects
+sub_nested: Literal[Literal[values[0]], 3]
+attr_nested: Literal[Literal[Obj.attr], 3]
+call_attr_nested: Literal[Literal[next(it).attr], 3]
+```
+
+```snapshot
+error[RUF041]: Unnecessary nested `Literal`
+  --> src/mdtest_snippet.py:12:12
+   |
+12 | sub_outer: Literal[Literal[1], values[0]]
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with flattened `Literal`
+   |
+11 | # snapshot: unnecessary-nested-literal
+   - sub_outer: Literal[Literal[1], values[0]]
+12 + sub_outer: Literal[1, values[0]]
+13 |
+   |
+```

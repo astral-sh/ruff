@@ -1,13 +1,16 @@
 use anyhow::Result;
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::{
-    self as ast, Expr, ExprBinOp, ExprContext, ExprNoneLiteral, Operator, PythonVersion,
+    self as ast, AnyNodeRef, Expr, ExprBinOp, ExprContext, ExprNoneLiteral, Operator,
+    PythonVersion,
     helpers::{pep_604_union, typing_optional},
     name::Name,
     operator_precedence::OperatorPrecedence,
     token::{Tokens, parenthesized_range},
 };
-use ruff_python_semantic::analyze::typing::{traverse_literal, traverse_union};
+use ruff_python_semantic::analyze::typing::{
+    is_static_literal_member, traverse_literal, traverse_union,
+};
 use ruff_text_size::{Ranged, TextRange};
 
 use smallvec::SmallVec;
@@ -102,11 +105,17 @@ pub(crate) fn redundant_none_literal<'a>(checker: &Checker, literal_expr: &'a Ex
 
     let mut none_exprs: SmallVec<[&ExprNoneLiteral; 1]> = SmallVec::new();
     let mut literal_elements = vec![];
+    let mut has_nested_non_static = false;
 
-    let mut partition_literal_elements = |expr: &'a Expr, _parent: &'a Expr| {
+    let mut partition_literal_elements = |expr: &'a Expr, parent: &'a Expr| {
         if let Expr::NoneLiteral(none_expr) = expr {
             none_exprs.push(none_expr);
         } else {
+            if !AnyNodeRef::ptr_eq(parent.into(), literal_expr.into())
+                && !is_static_literal_member(expr)
+            {
+                has_nested_non_static = true;
+            }
             literal_elements.push(expr);
         }
     };
@@ -116,6 +125,15 @@ pub(crate) fn redundant_none_literal<'a>(checker: &Checker, literal_expr: &'a Ex
     if none_exprs.is_empty() {
         return;
     }
+
+    // Avoid flattening nested non-static expressions or collapsing `Literal[None, x]` to
+    // `Literal[x] | None`: unlike a two-element slice, single-argument `Literal[x]` unpacks
+    // tuple values at runtime.
+    let is_fixable = !has_nested_non_static
+        && match literal_elements.as_slice() {
+            [single] => is_static_literal_member(single),
+            _ => true,
+        };
 
     let union_kind = if literal_elements.is_empty() {
         UnionKind::NoUnion
@@ -129,6 +147,9 @@ pub(crate) fn redundant_none_literal<'a>(checker: &Checker, literal_expr: &'a Ex
     for none_expr in none_exprs {
         let mut diagnostic =
             checker.report_diagnostic(RedundantNoneLiteral { union_kind }, none_expr.range());
+        if !is_fixable {
+            continue;
+        }
         diagnostic.try_set_optional_fix(|| {
             create_fix(
                 checker,
