@@ -1,5 +1,6 @@
 import lzstring from "lz-string";
-import { fetchPlayground, savePlayground } from "./api";
+import { downloadZip } from "shared";
+import { fetchPlayground, savePlayground, type Playground } from "./api";
 
 export type Settings = { [K: string]: any };
 
@@ -23,22 +24,16 @@ export function stringify(settings: Settings): string {
 /**
  * Save the configuration and return a shareable URL.
  */
-async function shareUrl(
-  settingsSource: string,
-  pythonSource: string,
-): Promise<string> {
-  const id = await savePlayground({ settingsSource, pythonSource });
+async function shareUrl(playground: Playground): Promise<string> {
+  const id = await savePlayground(playground);
   return `${window.location.origin}/${encodeURIComponent(id)}`;
 }
 
 /**
  * Persist the configuration and copy a shareable URL to clipboard.
  */
-export async function persist(
-  settingsSource: string,
-  pythonSource: string,
-): Promise<void> {
-  const url = await shareUrl(settingsSource, pythonSource);
+export async function persist(playground: Playground): Promise<void> {
+  const url = await shareUrl(playground);
   await navigator.clipboard.writeText(url);
 }
 
@@ -46,22 +41,19 @@ export async function persist(
  * Persist the configuration and copy a markdown link to clipboard.
  */
 export async function copyAsMarkdownLink(
-  settingsSource: string,
-  pythonSource: string,
+  playground: Playground,
 ): Promise<void> {
-  const url = await shareUrl(settingsSource, pythonSource);
+  const url = await shareUrl(playground);
   await navigator.clipboard.writeText(`[Playground](${url})`);
 }
 
 /**
  * Persist the configuration and copy markdown with code to clipboard.
  */
-export async function copyAsMarkdown(
-  settingsSource: string,
-  pythonSource: string,
-): Promise<void> {
+export async function copyAsMarkdown(playground: Playground): Promise<void> {
+  const { settingsSource, pythonSource } = playground;
   const [url, toml] = await Promise.all([
-    shareUrl(settingsSource, pythonSource),
+    shareUrl(playground),
     import("smol-toml"),
   ]);
 
@@ -84,54 +76,56 @@ ${settingsBlock}
   );
 }
 
-/**
- * Restore the configuration from a URL.
- */
-export async function restore(): Promise<[string, string] | null> {
+export async function download({ pythonSource, settingsSource }: Playground) {
+  const toml = await import("smol-toml");
+  const files: Record<string, string> = { "main.py": pythonSource };
+  try {
+    files["ruff.toml"] = toml.stringify(JSON.parse(settingsSource));
+  } catch {
+    files["ruff.json"] = settingsSource;
+  }
+  await downloadZip(files, "ruff-playground");
+}
+
+/** Restore the configuration from a URL or local storage. */
+export async function restore(): Promise<Playground | null> {
   // Legacy URLs, stored as encoded strings in the hash, like:
   //     https://play.ruff.rs/#eyJzZXR0aW5nc1NvdXJjZ...
   const hash = window.location.hash.slice(1);
   if (hash) {
-    const value = lzstring.decompressFromEncodedURIComponent(
-      window.location.hash.slice(1),
-    )!;
+    const value = lzstring.decompressFromEncodedURIComponent(hash)!;
     const [settingsSource, pythonSource] = value.split("$$$");
-    return [settingsSource.replaceAll("$$$$$$", "$$$"), pythonSource];
+    return {
+      settingsSource: settingsSource.replaceAll("$$$$$$", "$$$"),
+      pythonSource,
+    };
   }
 
   // URLs stored in the database, like:
   //     https://play.ruff.rs/1b9d6bcd-bbfd-4b2d-9b5d-ab8dfbbd4bed
   const id = window.location.pathname.slice(1);
   if (id) {
-    const playground = await fetchPlayground(id);
-    if (playground == null) {
+    const saved = await fetchPlayground(id);
+    // Ruff and ty share a storage API. Only keep the files Ruff displays.
+    if (
+      typeof saved?.pythonSource !== "string" ||
+      typeof saved.settingsSource !== "string"
+    ) {
       return null;
     }
-    const { settingsSource, pythonSource } = playground;
-    return [settingsSource, pythonSource];
+    return {
+      pythonSource: saved.pythonSource,
+      settingsSource: saved.settingsSource,
+    };
   }
 
-  // If no URL is present, restore from local storage.
-  return restoreLocal();
-}
-
-function restoreLocal(): [string, string] | null {
   const source = localStorage.getItem("source");
-
-  if (source == null) {
-    return null;
-  } else {
-    return JSON.parse(source);
-  }
+  if (source == null) return null;
+  const [settingsSource, pythonSource] = JSON.parse(source);
+  return { settingsSource, pythonSource };
 }
 
-export function persistLocal({
-  settingsSource,
-  pythonSource,
-}: {
-  settingsSource: string;
-  pythonSource: string;
-}) {
+export function persistLocal({ settingsSource, pythonSource }: Playground) {
   const totalLength = settingsSource.length + pythonSource.length;
 
   // Don't persist large files to local storage because they can exceed the local storage quota

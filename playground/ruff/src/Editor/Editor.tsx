@@ -26,15 +26,11 @@ import SecondarySideBar from "./SecondarySideBar";
 import SettingsEditor from "./SettingsEditor";
 import SourceEditor from "./SourceEditor";
 import Diagnostics from "./Diagnostics";
+import type { Playground } from "./api";
 import { editor } from "monaco-editor";
 import IStandaloneCodeEditor = editor.IStandaloneCodeEditor;
 
 type Tab = "Source" | "Settings";
-
-export interface Source {
-  pythonSource: string;
-  settingsSource: string;
-}
 
 interface CheckResult {
   diagnostics: Diagnostic[];
@@ -43,7 +39,7 @@ interface CheckResult {
 }
 
 type Props = {
-  source: Source;
+  source: Playground;
   theme: Theme;
 
   onSourceChanged(source: string): void;
