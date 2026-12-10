@@ -2793,7 +2793,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 })
             }
             ast::Pattern::MatchMapping(pattern) => {
-                let mut entries = Vec::with_capacity(pattern.items.len());
+                // A final `**name` is stored separately. Exclude it so converting to a
+                // boxed slice doesn't have to shrink the buffer for a valid pattern.
+                let capacity = pattern.items.len() - usize::from(pattern.rest().is_some());
+                let mut entries = Vec::with_capacity(capacity);
                 let rest = pattern.visit_entries(|key, pattern| {
                     entries.push(MappingPatternEntryPredicateKind {
                         key: self.add_standalone_expression(key),
