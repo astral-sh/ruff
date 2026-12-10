@@ -6,12 +6,7 @@ Released on 2026-12-10.
 
 ### Preview features
 
-- Add PEP 723 script support to `ruff check --add-noqa` and `--add-ignore` ([#30835](https://github.com/astral-sh/ruff/pull/30835))
-- Add PEP 723 script support to `ruff check --show-settings` ([#30836](https://github.com/astral-sh/ruff/pull/30836))
-- Add PEP 723 script support to `ruff format` ([#30607](https://github.com/astral-sh/ruff/pull/30607))
-- Check Ruff rule selectors in inline script metadata ([#30615](https://github.com/astral-sh/ruff/pull/30615))
-- Support PEP 723 script configuration in the LSP ([#30584](https://github.com/astral-sh/ruff/pull/30584))
-- Support PEP 723 script settings in `ruff check` ([#29768](https://github.com/astral-sh/ruff/pull/29768))
+- Support PEP 723 inline script configuration in `ruff check`, `ruff format`, and the language server ([#29768](https://github.com/astral-sh/ruff/pull/29768), [#30607](https://github.com/astral-sh/ruff/pull/30607), [#30835](https://github.com/astral-sh/ruff/pull/30835), [#30836](https://github.com/astral-sh/ruff/pull/30836), [#30584](https://github.com/astral-sh/ruff/pull/30584), [#30615](https://github.com/astral-sh/ruff/pull/30615), [#30609](https://github.com/astral-sh/ruff/pull/30609))
 - \[`pedantic`\] Implement `empty-percent-format-cell` ([#31156](https://github.com/astral-sh/ruff/pull/31156))
 - \[`pycodestyle`\] Use the `indent-width` setting in `E111` and `E114` ([#28305](https://github.com/astral-sh/ruff/pull/28305))
 
@@ -69,7 +64,6 @@ Released on 2026-12-10.
 ### Documentation
 
 - Add OpenGraph unfurl image to docs ([#22839](https://github.com/astral-sh/ruff/pull/22839))
-- Document Ruff script configuration ([#30609](https://github.com/astral-sh/ruff/pull/30609))
 - Make `PTH208` and `RUF056` documentation examples runnable ([#31039](https://github.com/astral-sh/ruff/pull/31039))
 - Remove Markdown support instructions for `ruff-pre-commit` ([#30979](https://github.com/astral-sh/ruff/pull/30979))
 - \[`airflow`\] Fix `AIR003` documentation example ([#31624](https://github.com/astral-sh/ruff/pull/31624))
