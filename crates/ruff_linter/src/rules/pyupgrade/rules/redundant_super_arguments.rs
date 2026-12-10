@@ -53,7 +53,7 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 /// - [Python documentation: `super`](https://docs.python.org/3/library/functions.html#super)
 /// - [super/MRO, Python's most misunderstood feature.](https://www.youtube.com/watch?v=X1PQ7zzltz4)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.155", category = Category::Complexity)]
+#[violation_metadata(stable_since = "v0.0.155", category = Category::Style)]
 pub(crate) struct RedundantSuperArguments;
 
 impl Violation for RedundantSuperArguments {
