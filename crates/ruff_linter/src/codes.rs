@@ -1378,6 +1378,7 @@ pub fn code_to_rule(linter: Linter, code: &str) -> Option<(RuleStatus, Rule)> {
         () => rules::ruff::rules::SharedClockMock,
         () => rules::ruff::rules::TarfileIgnoreZerosTrue,
         () => rules::ruff::rules::UnnecessaryRegularExpressionCompile,
+        () => rules::flake8_comprehensions::rules::UnnecessaryReversedCallAroundSorted,
 
         _ => return None,
     })

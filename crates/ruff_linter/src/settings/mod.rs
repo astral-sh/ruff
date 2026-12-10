@@ -1066,6 +1066,7 @@ mod tests {
         	renamed-rule (RUF202),
         	shared-clock-mock,
         	unnecessary-regular-expression-compile,
+        	unnecessary-reversed-call-around-sorted,
         ]
 
         Removed in preview:

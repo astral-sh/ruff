@@ -5546,6 +5546,7 @@
         "unnecessary-regular-expression",
         "unnecessary-regular-expression-compile",
         "unnecessary-return-none",
+        "unnecessary-reversed-call-around-sorted",
         "unnecessary-round",
         "unnecessary-spread",
         "unnecessary-str-join",

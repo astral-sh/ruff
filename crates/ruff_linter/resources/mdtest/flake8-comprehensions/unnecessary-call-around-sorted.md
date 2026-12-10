@@ -1,11 +1,12 @@
 # `unnecessary-call-around-sorted` (`C413`)
 
+## Calls around `sorted` in stable mode
+
 ```toml
 target-version = "py315"
 lint.select = ["C413"]
+lint.preview = false
 ```
-
-## Calls around sorted
 
 Wrapping `sorted` in `list` is redundant and has a safe fix. Wrapping it in `reversed` is replaced
 unsafely by adjusting the reverse argument.
@@ -329,4 +330,34 @@ help: Remove unnecessary `list()` call
 36 + (sorted
 37 | ("xy"))
    |
+```
+
+## Calls around `sorted` in preview
+
+```toml
+lint.preview = true
+lint.select = ["C413", "unnecessary-reversed-call-around-sorted"]
+```
+
+In preview, `C413` only reports `list()` calls. The separate rule for `reversed()` calls
+still offers the same unsafe fix.
+
+```py
+list(sorted(xs))  # error: [unnecessary-call-around-sorted]
+reversed(sorted(xs, reverse=True))  # snapshot: unnecessary-reversed-call-around-sorted
+```
+
+```snapshot
+error[unnecessary-reversed-call-around-sorted]: Unnecessary `reversed()` call around `sorted()`
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | reversed(sorted(xs, reverse=True))  # snapshot: unnecessary-reversed-call-around-sorted
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove unnecessary `reversed()` call
+  |
+1 | list(sorted(xs))  # error: [unnecessary-call-around-sorted]
+  - reversed(sorted(xs, reverse=True))  # snapshot: unnecessary-reversed-call-around-sorted
+2 + sorted(xs, reverse=False)  # snapshot: unnecessary-reversed-call-around-sorted
+  |
+note: This is an unsafe fix and may change runtime behavior
 ```
