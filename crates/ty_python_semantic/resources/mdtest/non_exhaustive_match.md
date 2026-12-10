@@ -56,7 +56,7 @@ There may be one missing value, a few, or too many to list comfortably in a conc
 
 ```py
 from enum import Enum
-from typing import Any, Literal
+from typing import Any, Literal, TypeVar
 
 def one_value(value: Literal[1, 2]) -> None:
     # error: [non-exhaustive-match] "Match is not exhaustive: value `2` is not covered"
@@ -80,6 +80,20 @@ def many_values(value: Literal[0, 1, 2, 3, 4]) -> None:
     # error: [non-exhaustive-match] "Match is not exhaustive: values `1`, `2`, `3` and 1 more are not covered"
     match value:
         case 0:
+            pass
+```
+
+The following regression test checks that we list each missing value only once. An early version of
+this rule reported that "values `True`, `False` and `True` are not covered". We counted `True` once
+for the `bool` bound on `T` and again for `Literal[True]`.
+
+```py
+T = TypeVar("T", bound=bool)
+
+def overlapping(value: T | Literal[True] | None) -> None:
+    # error: [non-exhaustive-match] "values `True` and `False` are not covered"
+    match value:
+        case None:
             pass
 ```
 
@@ -1224,7 +1238,7 @@ note: This suggestion may be incorrect or produce invalid syntax. It requires ma
 
 ```py
 from enum import Enum
-from typing import NewType
+from typing import Literal, NewType
 
 class Color(Enum):
     RED = 1
@@ -1295,6 +1309,43 @@ help: Add a `case` branch for the remaining value
 21 +             case Color.BLUE:
 22 +                 raise NotImplementedError("TODO")
 23 |
+   |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+```
+
+An early version of this rule reported four missing members even though `Color` has only three. We
+counted `Color.BLUE` once for `Literal[Color.BLUE]` and again when listing the possible values of
+`ColorId`. The suggested `case` also included `Color.BLUE` twice.
+
+```py
+def overlapping(value: Literal[Color.BLUE] | ColorId | None) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case None:
+            pass
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.BLUE`, `Color.RED` and `Color.GREEN` are not covered
+  --> src/mdtest_snippet.py:27:11
+   |
+27 |     match value:  # snapshot: non-exhaustive-match
+   |           ^^^^^ Subject has type `Literal[Color.BLUE] | ColorId | None`
+   |
+  ::: src/mdtest_snippet.py:5:5
+   |
+ 5 |     RED = 1
+   |     --- enum variant `Color.RED` is not covered
+ 6 |     BLUE = 2
+   |     ---- enum variant `Color.BLUE` is not covered
+ 7 |     GREEN = 3
+   |     ----- enum variant `Color.GREEN` is not covered
+help: Add a `case` branch for the remaining values
+   |
+28 |         case None:
+   -             pass
+29 +             pass
+30 +         case Color.BLUE | Color.RED | Color.GREEN:
+31 +             raise NotImplementedError("TODO")
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
@@ -1467,6 +1518,25 @@ An alias for `Never` has no possible values to cover, even if a guard can fail.
 def uninhabited(value: Identity[Never], enabled: bool) -> None:
     match value:  # ok
         case _ if enabled:
+            pass
+```
+
+Using the alias name `Token` keeps the concise message within 300 characters. Including the missing
+256-character string would put the message over that limit.
+
+```py
+type Token = Literal[
+    "",
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
+]
+
+def check(token: Token) -> None:
+    # error: [non-exhaustive-match] "Match is not exhaustive: subject has type `Token`"
+    match token:
+        case "":
             pass
 ```
 
@@ -2348,6 +2418,15 @@ note: This suggestion may be incorrect or produce invalid syntax. It requires ma
 We can import the enum under an alias or give its module an alias. Both forms let us refer to the
 enum members in a pattern.
 
+```toml
+[environment]
+python-version = "3.12"
+
+[rules]
+non-exhaustive-match = "error"
+redundant-condition-strict = "error"
+```
+
 `colors.py`:
 
 ```py
@@ -2703,6 +2782,71 @@ help: Add a `case` branch for the remaining value
 14 +             raise NotImplementedError("TODO")
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+```
+
+The name `Color.BLUE` is still ambiguous when the two enums appear in a type alias, a type
+variable's bound, or its constraints. In `mixed`, the unbounded `T` also allows values outside the
+two enums, so we describe the remaining type. We qualify `Color.BLUE` as `colors.Color.BLUE` there
+too.
+
+`same_name_indirect.py`:
+
+```py
+import colors
+import other_colors
+
+type Both = colors.Color | other_colors.Color
+
+def aliased(value: Both) -> None:
+    # error: [non-exhaustive-match] "enum variant `colors.Color.BLUE` is not covered"
+    match value:
+        case colors.Color.RED | other_colors.Color():
+            pass
+
+def bounded[T: Both](value: T) -> None:
+    # error: [non-exhaustive-match] "enum variant `colors.Color.BLUE` is not covered"
+    match value:
+        case colors.Color.RED | other_colors.Color():
+            pass
+
+def constrained[T: (colors.Color, other_colors.Color)](value: T) -> None:
+    # error: [non-exhaustive-match] "enum variant `colors.Color.BLUE` is not covered"
+    match value:
+        case colors.Color.RED | other_colors.Color():
+            pass
+
+def mixed[T](value: Both | T) -> None:
+    # error: [non-exhaustive-match] "Literal[colors.Color.BLUE]"
+    match value:
+        case colors.Color.RED | other_colors.Color():
+            pass
+```
+
+`Hue` is a `NewType` based on `other_colors.Color`, imported here as `Color`. Reporting `Color.BLUE`
+would point to a member already covered by `Color()`. We report `colors.Color.BLUE` whether
+`colors.Color | Hue` is the subject's type or a type variable's bound.
+
+`same_name_newtype.py`:
+
+```py
+from typing import NewType
+
+import colors
+from other_colors import Color
+
+Hue = NewType("Hue", Color)
+
+def wrapped(value: colors.Color | Hue) -> None:
+    # error: [non-exhaustive-match] "enum variant `colors.Color.BLUE` is not covered"
+    match value:
+        case colors.Color.RED | Color():
+            pass
+
+def bounded[T: colors.Color | Hue](value: T) -> None:
+    # error: [non-exhaustive-match] "enum variant `colors.Color.BLUE` is not covered"
+    match value:
+        case colors.Color.RED | Color():
+            pass
 ```
 
 ## Placement of the suggested `case`
