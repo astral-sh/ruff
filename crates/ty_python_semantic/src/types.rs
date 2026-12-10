@@ -2971,6 +2971,30 @@ impl<'db> Type<'db> {
         self.is_dynamic() && !self.is_divergent()
     }
 
+    /// Wraps `self` in `types.CoroutineType[Any, Any, T]`, where `T` is `self`.
+    fn wrap_in_coroutine(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
+        KnownClass::CoroutineType.to_specialized_instance(
+            db,
+            env,
+            &[Self::any(), Self::any(), self],
+        )
+    }
+
+    /// Returns `Some(R)` if `self` is `types.CoroutineType[Y, S, R]`, otherwise `None`.
+    ///
+    /// This reads the type argument directly. Use [`Self::try_await`] to determine the
+    /// result of awaiting an arbitrary awaitable.
+    fn coroutine_return_type(self, db: &'db dyn Db) -> Option<Self> {
+        let instance = self.as_nominal_instance()?;
+        if !instance.has_known_class(db, KnownClass::CoroutineType) {
+            return None;
+        }
+        let [_, _, result] = instance.ordinary_class(db)?.specialization(db)?.types(db) else {
+            return None;
+        };
+        Some(*result)
+    }
+
     /// Returns `true` if this type is an coroutine that should be awaited before being discarded.
     ///
     /// Currently checks for instances of `types.CoroutineType` (returned by `async def` calls).

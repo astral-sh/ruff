@@ -207,8 +207,8 @@ Enabling return type inference will never override explicit return type annotati
 Lambda functions are not affected by this setting and their return type will always
 be inferred.
 
-Return types for generator functions and asynchronous functions are currently not
-inferred, but we plan to change this soon.
+Return types for generator functions are currently not inferred, but we plan to
+change this soon.
 
 Functions in stubs and `if TYPE_CHECKING` blocks are never considered for return type
 inference.
@@ -924,8 +924,8 @@ Enabling return type inference will never override explicit return type annotati
 Lambda functions are not affected by this setting and their return type will always
 be inferred.
 
-Return types for generator functions and asynchronous functions are currently not
-inferred, but we plan to change this soon.
+Return types for generator functions are currently not inferred, but we plan to
+change this soon.
 
 Functions in stubs and `if TYPE_CHECKING` blocks are never considered for return type
 inference.

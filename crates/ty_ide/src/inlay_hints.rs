@@ -1237,7 +1237,6 @@ mod tests {
             return "a" if isinstance(x, str) else 0
         "#);
 
-        // TODO: Show a `str` return-type hint once async return-type inference is supported.
         let mut test = return_type_hint_test(
             r#"
         async def asynchronous(x: int):
@@ -1246,8 +1245,30 @@ mod tests {
         );
         assert_snapshot!(test.inlay_hints(), @r#"
 
-        async def asynchronous(x: int):
+        async def asynchronous(x: int)[ -> str]:
             return f"{x}"
+
+        ---------------------------------------------
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/builtins.pyi:LL:7
+           |
+        LL | class str(Sequence[str]):
+           |       ^^^
+        info: Source
+          --> main2.py:LL:36
+           |
+        LL | async def asynchronous(x: int)[ -> str]:
+           |                                    ^^^
+
+        ---------------------------------------------
+        info[inlay-hint-edit]: Inlay hint edits
+        --> main.py:1:1
+          |
+        1 |
+          - async def asynchronous(x: int):
+        2 + async def asynchronous(x: int) -> str:
+        3 |     return f"{x}"
+          |
         "#);
     }
 

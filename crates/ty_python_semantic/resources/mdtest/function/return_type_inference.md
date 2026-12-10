@@ -394,6 +394,91 @@ async def async_func():
 
 # TODO: should be `def async_func() -> CoroutineType[Any, Any, Literal[1]]`
 reveal_type(async_func)  # revealed: def async_func() -> CoroutineType[Any, Any, Unknown]
+
+async def caller():
+    result = async_func()
+    reveal_type(result)  # revealed: CoroutineType[Any, Any, Literal[1]]
+    reveal_type(await result)  # revealed: Literal[1]
+```
+
+## Recursive asynchronous functions
+
+```py
+async def countdown(n: int):
+    if n <= 0:
+        return 0
+    return await countdown(n - 1)
+
+async def caller():
+    reveal_type(await countdown(3))  # revealed: Literal[0]
+```
+
+## Asynchronous methods
+
+### Overridable methods
+
+As with synchronous methods, a subclass can override the method and return a different type. ty
+includes `Unknown` in the awaited result to account for this possibility.
+
+```py
+class Base:
+    async def overridable(self):
+        return 1
+
+async def caller(base: Base):
+    reveal_type(await base.overridable())  # revealed: Literal[1] | Unknown
+```
+
+### Final methods
+
+Subclasses cannot override a final method, so ty uses the inferred result without adding `Unknown`.
+
+```py
+from typing import final
+
+class Base:
+    @final
+    async def fixed(self):
+        return 2
+
+async def caller(base: Base):
+    reveal_type(await base.fixed())  # revealed: Literal[2]
+```
+
+### Overriding an asynchronous method
+
+An inherited return annotation takes precedence over the result inferred from the method body.
+
+```py
+class Base:
+    async def inherited(self) -> str:
+        return "base"
+
+class Derived(Base):
+    async def inherited(self):
+        return "derived"
+
+async def caller(derived: Derived):
+    reveal_type(await derived.inherited())  # revealed: str
+```
+
+### Overriding a synchronous method that returns an awaitable
+
+An asynchronous method can also override a synchronous method that returns `Awaitable[int]`.
+
+```py
+from collections.abc import Awaitable
+
+class Base:
+    def future(self) -> Awaitable[int]:
+        raise NotImplementedError
+
+class Derived(Base):
+    async def future(self):
+        return 42
+
+async def caller(derived: Derived):
+    reveal_type(await derived.future())  # revealed: int
 ```
 
 ## Decorated functions
