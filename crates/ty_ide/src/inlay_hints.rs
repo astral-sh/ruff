@@ -3352,6 +3352,35 @@ Source with applied edits:
     }
 
     #[test]
+    fn enum_member_name_that_is_not_an_identifier() {
+        // Both branches get a hint. Only the first offers an edit because `Color["not-green"]`
+        // isn't a valid argument to `Literal` in a type annotation.
+        let test = inlay_hint_test(
+            r#"
+            from enum import Enum
+
+            Color = Enum("Color", ["RED", "not-green"])
+
+            def f(color: Color) -> None:
+                <START>if color is Color.RED:
+                    red = color
+                else:
+                    other = color<END>
+            "#,
+        );
+
+        let hints = test.collect_hints(&InlayHintSettings::default());
+        assert_eq!(hints.len(), 2);
+        assert_eq!(hints[0].display().to_string(), ": Literal[Color.RED]");
+        assert!(!hints[0].text_edits.is_empty());
+        assert_eq!(
+            hints[1].display().to_string(),
+            r#": Literal[Color["not-green"]]"#
+        );
+        assert!(hints[1].text_edits.is_empty());
+    }
+
+    #[test]
     fn test_simple_init_call() {
         let mut test = inlay_hint_test(
             r#"
