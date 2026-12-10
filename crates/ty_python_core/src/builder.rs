@@ -2713,8 +2713,14 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             | ast::Pattern::MatchOr(ast::PatternMatchOr { patterns, .. }) => {
                 patterns.iter().any(Self::pattern_has_bindings)
             }
+            // A trailing `**name` binds even if none of the nested patterns do.
             ast::Pattern::MatchMapping(pattern) => {
-                pattern.rest.is_some() || pattern.patterns.iter().any(Self::pattern_has_bindings)
+                pattern.items.iter().rev().any(|item| match item {
+                    ast::MappingPatternItem::Entry { pattern, .. } => {
+                        Self::pattern_has_bindings(pattern)
+                    }
+                    ast::MappingPatternItem::Rest(_) => true,
+                })
             }
             ast::Pattern::MatchClass(pattern) => pattern
                 .arguments
@@ -2787,18 +2793,21 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 })
             }
             ast::Pattern::MatchMapping(pattern) => {
+                // A final `**name` is stored separately. Exclude it so converting to a
+                // boxed slice doesn't have to shrink the buffer for a valid pattern.
+                let capacity = pattern.items.len() - usize::from(pattern.rest().is_some());
+                let mut entries = Vec::with_capacity(capacity);
+                let rest = pattern.visit_entries(|key, pattern| {
+                    entries.push(MappingPatternEntryPredicateKind {
+                        key: self.add_standalone_expression(key),
+                        pattern: self.predicate_kind(pattern),
+                    });
+                });
+
                 // Retain keyed entries for subject-aware exhaustiveness analysis.
                 PatternPredicateKind::Mapping(MappingPatternPredicateKind {
-                    entries: pattern
-                        .keys
-                        .iter()
-                        .zip(&pattern.patterns)
-                        .map(|(key, pattern)| MappingPatternEntryPredicateKind {
-                            key: self.add_standalone_expression(key),
-                            pattern: self.predicate_kind(pattern),
-                        })
-                        .collect(),
-                    rest: pattern.rest.as_ref().map(|name| name.id.clone()),
+                    entries: entries.into_boxed_slice(),
+                    rest: rest.map(|name| name.id.clone()),
                 })
             }
             ast::Pattern::MatchSequence(pattern) => {
@@ -5746,33 +5755,9 @@ impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {
             return;
         }
 
-        if let ast::Pattern::MatchStar(ast::PatternMatchStar {
-            name: Some(name),
-            range: _,
-            node_index: _,
-        }) = pattern
-        {
-            let symbol = self.add_symbol(name.id().clone());
-            let state = self.current_match_case.as_ref().unwrap();
-            self.add_definition(
-                symbol.into(),
-                MatchPatternDefinitionNodeRef {
-                    pattern: state.pattern,
-                    identifier: name,
-                    predicate: state.predicate,
-                },
-            );
-        }
-
         walk_pattern(self, pattern);
 
-        if let ast::Pattern::MatchAs(ast::PatternMatchAs {
-            name: Some(name), ..
-        })
-        | ast::Pattern::MatchMapping(ast::PatternMatchMapping {
-            rest: Some(name), ..
-        }) = pattern
-        {
+        if let Some(name) = pattern.capture_name() {
             let symbol = self.add_symbol(name.id().clone());
             let state = self.current_match_case.as_ref().unwrap();
             self.add_definition(

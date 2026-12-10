@@ -3106,19 +3106,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 }
             }
             ast::Pattern::MatchMapping(match_mapping) => {
-                let ast::PatternMatchMapping {
-                    range: _,
-                    node_index: _,
-                    keys,
-                    patterns,
-                    rest,
-                } = match_mapping;
-                for key in keys {
+                // Infer all keys before any nested pattern can bind a name.
+                for (key, _) in match_mapping.entries() {
                     self.infer_maybe_standalone_expression(key, TypeContext::default());
                 }
-                for pattern in patterns {
-                    self.infer_nested_match_pattern(pattern);
-                }
+                let rest = match_mapping
+                    .visit_entries(|_, pattern| self.infer_nested_match_pattern(pattern));
                 if let Some(rest) = rest {
                     self.infer_definition(rest);
                 }

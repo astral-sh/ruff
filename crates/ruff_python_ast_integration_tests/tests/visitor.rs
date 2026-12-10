@@ -70,6 +70,12 @@ fn set_comprehension() {
 }
 
 #[test]
+fn mapping_pattern_keys_before_nested_patterns() {
+    let trace = trace_visitation("match x:\n    case {1: a, 2: b, **rest}: pass");
+    assert_snapshot!(trace);
+}
+
+#[test]
 fn match_class_pattern() {
     let source = r"
 match x:
