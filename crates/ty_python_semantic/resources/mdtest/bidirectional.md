@@ -647,6 +647,43 @@ x3: list[A] | list[dict[str, int]] = [reveal_type({"value": 1})]  # revealed: di
 reveal_type(x3)  # revealed: list[A] | list[dict[str, int]]
 ```
 
+### Narrowing nested collections
+
+A registry can supply several contexts for the same write. Both the inferred callback and the
+annotated callback accept one argument. The two-argument callback doesn't fit.
+
+```py
+from typing import Callable
+
+def register(other: dict[str, list[Callable[[str], int]]]):
+    registry = {}
+    registry["first"] = dict(read=[lambda arg: arg[0]])
+    registry["second"] = other
+    registry["third"] = dict(read=[lambda x, y: x])
+    reveal_type(registry["first"])  # revealed: dict[str, list[(arg) -> Unknown]] | dict[str, list[(str, /) -> int]]
+```
+
+When neither dictionary can hold both lists, we still report the type inferred from both entries.
+
+```py
+# error: [invalid-assignment] "Object of type `dict[str, list[int] | list[str]]`"
+mixed: dict[str, list[int]] | dict[str, list[str]] = {"one": [1], "two": ["two"]}
+```
+
+Promotion inside a nested list can make an initially incompatible specialization fit. Dropping the
+first alternative here would leave only `Any` for the key and hide the error.
+
+```py
+from typing import Any
+from ty_extensions import JustFloat
+
+def check(values: list[JustFloat]):
+    d: dict[str, list[list[float]]] | dict[Any, list[list[JustFloat]]] = {"key": [values]}
+    key = next(iter(d))
+    reveal_type(key)  # revealed: str | Any
+    key.bit_length()  # error: [missing-union-attribute]
+```
+
 ### Binary operations
 
 ```py
