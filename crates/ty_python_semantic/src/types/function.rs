@@ -589,11 +589,7 @@ impl<'db> OverloadLiteral<'db> {
 
         if function_node.is_async && !is_generator {
             let env = ProgramEnvironment::from_program(index.program);
-            signature.return_ty = KnownClass::CoroutineType.to_specialized_instance(
-                db,
-                &env,
-                &[Type::any(), Type::any(), signature.return_ty],
-            );
+            signature.return_ty = signature.return_ty.wrap_in_coroutine(db, &env);
         }
 
         signature
@@ -1852,7 +1848,9 @@ impl<'db> FunctionType<'db> {
         };
 
         // Decorators and signature transformations can supply a return type without an annotation.
-        if !overload.return_ty.is_unknown()
+        // For an async function, the missing annotation appears inside the coroutine.
+        let coroutine_result = overload.return_ty.coroutine_return_type(db);
+        if !coroutine_result.unwrap_or(overload.return_ty).is_unknown()
             || !db.analysis_settings(self.file(db)).return_type_inference.is_active()
             || self.has_explicit_return_annotation(db)
             // We never infer return types in stubs
@@ -1886,6 +1884,10 @@ impl<'db> FunctionType<'db> {
             .inferred_return_type(db)
             .apply_optional_specialization(db, method_renaming)
             .apply_optional_specialization(db, self.class_specialization(db));
+        if coroutine_result.is_some() {
+            let env = ProgramEnvironment::from_file(self.program_file(db));
+            overload.return_ty = overload.return_ty.wrap_in_coroutine(db, &env);
+        }
         Cow::Owned(CallableSignature::single(overload))
     }
 
@@ -1911,8 +1913,8 @@ impl<'db> FunctionType<'db> {
             return Type::unknown();
         }
 
-        // TODO: Infer return types for async functions and generator functions
-        if function.node(&module).is_async || scope.file_scope_id(db).is_generator_function(index) {
+        // TODO: Support return type inference for generators
+        if scope.file_scope_id(db).is_generator_function(index) {
             return Type::unknown();
         }
 
@@ -1964,7 +1966,16 @@ impl<'db> FunctionType<'db> {
 
         let mut return_type = infer_complete_scope_types(db, scope).return_type();
         if let Some(inherited) = self.inherited_return_annotation(db) {
-            return_type = inherited;
+            return_type = if function.node(&module).is_async {
+                // An async method can override a synchronous method like
+                // `def future(self) -> Awaitable[int]`. Use `try_await` to recover
+                // `int` even when the inherited return type isn't a `CoroutineType`.
+                inherited
+                    .try_await(db, &env)
+                    .unwrap_or_else(|_| Type::unknown())
+            } else {
+                inherited
+            };
         } else if !self.has_known_decorator(db, FunctionDecorators::FINAL)
             && !class.is_some_and(|class| class.is_final(db))
         {

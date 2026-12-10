@@ -45,9 +45,7 @@ pub fn inlay_hint_return_type<'db>(
     model: &SemanticModel<'db>,
     function: &ast::StmtFunctionDef,
 ) -> Option<Type<'db>> {
-    // TODO: Remove the async check once return-type inference supports async functions,
-    // using the awaited return type for the hint instead of the coroutine type.
-    if function.returns.is_some() || function.is_async {
+    if function.returns.is_some() {
         return None;
     }
     let db = model.db();
@@ -57,7 +55,15 @@ pub fn inlay_hint_return_type<'db>(
     let [overload] = signature.overloads.as_slice() else {
         return None;
     };
-    (!overload.return_ty.is_unknown()).then_some(overload.return_ty)
+    let ty = if function.is_async {
+        overload.return_ty.coroutine_return_type(db)?
+    } else {
+        overload.return_ty
+    };
+    if ty.is_unknown() {
+        return None;
+    }
+    Some(ty)
 }
 
 /// Get the primary definition kind for a name expression within a specific file.
