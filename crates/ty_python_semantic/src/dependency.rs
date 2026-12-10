@@ -11,6 +11,12 @@ use ty_python_core::ProgramFile;
 
 use crate::Db;
 
+#[cfg(feature = "serde")]
+mod package_name;
+
+#[cfg(feature = "serde")]
+pub use package_name::PackageName;
+
 /// Returns the missing dependency for this import, if one can be identified.
 ///
 /// Cache the diagnostic details so metadata changes do not invalidate import inference when
