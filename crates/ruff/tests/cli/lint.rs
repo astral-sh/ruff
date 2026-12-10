@@ -1442,7 +1442,8 @@ fn rule_category_selector_cli_preview_enabled() -> Result<()> {
     ----- stdout -----
     test.py:1:1: assert: Use of `assert` detected
     test.py:1:1: missing-copyright-notice: Missing copyright notice at top of file
-    Found 2 errors.
+    test.py:1:1: undocumented-public-module: Missing docstring in public module
+    Found 3 errors.
 
     ----- stderr -----
     ");
