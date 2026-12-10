@@ -1500,6 +1500,97 @@ fn first_public_binding<'db>(db: &'db TestDb, file: File, name: &str) -> Definit
 }
 
 #[test]
+fn importing_a_function_skips_unconditional_calls() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    // Include enough calls to trigger eager inference of a block of call predicates.
+    let updates = "registry[key].update(y=2)\n".repeat(32);
+    let source = format!(
+        r#"
+key = object()
+registry = {{}}
+registry[key] = dict(x=1)
+{updates}
+def answer() -> int:
+    return 42
+"#
+    );
+    db.write_files([
+        ("/src/main.py", "from dependency import answer"),
+        ("/src/dependency.py", &source),
+    ])?;
+    let main = system_path_to_file(&db, "/src/main.py")?;
+    let dependency = system_path_to_file(&db, "/src/dependency.py")?;
+
+    db.clear_salsa_events();
+    let answer = global_symbol(&db, main, "answer").place.expect_type();
+    assert!(answer.as_function_literal().is_some());
+    let events = db.take_salsa_events();
+    let registry = first_public_binding(&db, dependency, "registry");
+    assert_function_query_was_not_run(&db, infer_definition_types, registry, &events);
+
+    // Reading the registry itself still infers its entries.
+    let ty = global_symbol(&db, dependency, "registry")
+        .place
+        .expect_type();
+    assert_eq!(
+        ty.display(&db, &db.program_environment()).to_string(),
+        "dict[object, dict[str, int]]"
+    );
+
+    // Even if the calls never return, importers still see the function.
+    let shadow = r#"
+from typing import Never
+class Exit:
+    def __init__(self, **kwargs): ...
+    def update(self, **kwargs) -> Never:
+        raise ValueError
+dict = Exit
+"#;
+    db.write_file("/src/dependency.py", format!("{shadow}{source}"))?;
+    let answer = global_symbol(&db, main, "answer").place.expect_type();
+    assert!(answer.as_function_literal().is_some());
+    assert_eq!(
+        get_symbol(&db, "/src/dependency.py", &[], "answer").expect_type(),
+        Type::Never
+    );
+    Ok(())
+}
+
+#[test]
+fn changing_a_conditional_call_updates_imported_bindings() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_file("/src/main.py", "from dependency import value")?;
+    db.write_dedented(
+        "/src/dependency.py",
+        r#"
+        from callbacks import callback
+
+        value = 1
+        if input():
+            value = 2
+            callback()
+        "#,
+    )?;
+    let main = system_path_to_file(&db, "/src/main.py")?;
+    for (return_type, expected) in [
+        ("None", "Literal[1, 2]"),
+        ("Never", "Literal[1]"),
+        ("None", "Literal[1, 2]"),
+    ] {
+        db.write_file(
+            "/src/callbacks.pyi",
+            format!("from typing import Never\ndef callback() -> {return_type}: ..."),
+        )?;
+        let ty = global_symbol(&db, main, "value").place.expect_type();
+        assert_eq!(
+            ty.display(&db, &db.program_environment()).to_string(),
+            expected
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn star_import_infers_unused_bindings_on_demand() -> anyhow::Result<()> {
     let mut db = setup_db();
     db.write_files([
