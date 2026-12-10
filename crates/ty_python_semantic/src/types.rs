@@ -3022,15 +3022,18 @@ impl<'db> Type<'db> {
         let is_coroutine_class = |class: ClassType<'db>| {
             // Type arguments don't affect which classes appear in the MRO.
             let class = class.class_literal(db);
-            match class.known(db) {
-                // Avoid walking the MRO for common results like `str` and `None`.
-                Some(known) => matches!(known, KnownClass::CoroutineType | KnownClass::Coroutine),
-                None => class
-                    .iter_mro(db)
-                    .skip(1)
-                    .filter_map(ClassBase::into_class)
-                    .any(|base| base.is_known(db, KnownClass::Coroutine)),
+            // Avoid walking the MRO for common results like `str` and `None`.
+            // Third-party classes can have different bases across package versions.
+            if let Some(known) = class.known(db)
+                && !known.is_third_party()
+            {
+                return matches!(known, KnownClass::CoroutineType | KnownClass::Coroutine);
             }
+            class
+                .iter_mro(db)
+                .skip(1)
+                .filter_map(ClassBase::into_class)
+                .any(|base| base.is_known(db, KnownClass::Coroutine))
         };
 
         match self.resolve_type_alias(db) {

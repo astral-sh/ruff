@@ -1243,6 +1243,14 @@ impl KnownClass {
         ConstraintSet::from_bool(constraints, self.is_subclass_of(db, env, other))
     }
 
+    /// Returns whether this class is provided by a third-party package.
+    pub(in crate::types) fn is_third_party(self) -> bool {
+        // The Python version only affects which of our bundled stubs defines
+        // a class (e.g. `typing` or `typing_extensions`).
+        self.canonical_module(PythonVersion::latest_ty())
+            .is_third_party()
+    }
+
     /// Return the module in which we should look up the definition for this class
     fn canonical_module(self, python_version: PythonVersion) -> KnownModule {
         match self {
@@ -2045,20 +2053,19 @@ mod tests {
         }
     }
 
-    // `Type::is_coroutine` skips the MRO walk for known classes. If we add a
+    // `Type::is_coroutine` skips the MRO walk for known stdlib classes. If we add a
     // `Coroutine` subclass to `KnownClass` without updating that shortcut,
     // `unused-coroutine` will silently stop flagging instances of that class.
     #[test]
     fn known_class_coroutine_check_matches_mro() {
-        let python_version = PythonVersion::latest_ty();
         let db = TestDbBuilder::new()
-            .with_python_version(python_version)
+            .with_python_version(PythonVersion::latest_ty())
             .build()
             .expect("valid TestDb setup");
         let env = db.program_environment();
 
         for class in KnownClass::iter() {
-            if class.canonical_module(python_version).is_third_party() {
+            if class.is_third_party() {
                 continue;
             }
 
