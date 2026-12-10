@@ -107,6 +107,26 @@ def open_type(value: int | str) -> None:
             pass
 ```
 
+When a match handles only some strings, the description of the remaining strings gets longer with
+each literal it excludes. If the message gets too long, the concise diagnostic shows the original
+subject type instead.
+
+```py
+def several_commands(command: str) -> None:
+    # error: [non-exhaustive-match] "str & ~Literal["start"] & ~Literal["stop"] & ~Literal["restart"] & ~Literal["status"] & ~Literal["reload"] & ~Literal["help"]"
+    match command:
+        case "start" | "stop" | "restart" | "status" | "reload" | "help":
+            pass
+
+def many_commands(command: str) -> None:
+    # error: [non-exhaustive-match] "Match is not exhaustive: subject has type `str`"
+    match command:
+        case "start" | "stop" | "restart" | "status" | "reload" | "help":
+            pass
+        case "install" | "uninstall" | "update" | "enable" | "disable" | "version":
+            pass
+```
+
 The subject can also have a dynamic type, either explicitly (`Any`) or implicitly (`Unknown`).
 
 ```py
