@@ -332,6 +332,22 @@ def is_constraint_set_assignable_to(
     .. _assignable: https://typing.python.org/en/latest/spec/concepts.html#the-assignable-to-or-consistent-subtyping-relation
     """
 
+def is_pure_redundant_with(
+    ty: TypeForm[object], other: TypeForm[object]
+) -> ConstraintSet:
+    """Returns a constraint set that is satisfied when `ty` is redundant with `other`.
+
+    Redundancy is a less strict form of subtyping. For example, `bool` is
+    redundant with `int` because it's a subtype of `int`, but the reverse
+    doesn't hold. A gradual type like `Any` is also redundant with itself
+    even though it isn't a subtype of itself.
+
+    Two types are equivalent if each is redundant with the other under this
+    pure relation. When simplifying `ty | other`, we may still keep `ty` even
+    if this check succeeds, for example to prevent an explicit `Literal[True]`
+    from being promoted to `bool`.
+    """
+
 def is_disjoint_from(
     type_a: TypeForm[object], type_b: TypeForm[object]
 ) -> ConstraintSet:

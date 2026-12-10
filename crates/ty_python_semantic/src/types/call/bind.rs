@@ -2263,13 +2263,20 @@ impl<'db> Bindings<'db> {
                     }
 
                     Type::FunctionLiteral(function_type) => match function_type.known(db) {
-                        Some(KnownFunction::IsEquivalentTo) => {
+                        Some(
+                            known @ (KnownFunction::IsEquivalentTo
+                            | KnownFunction::IsPureRedundantWith),
+                        ) => {
                             if let [Some(ty_a), Some(ty_b)] = overload.parameter_types() {
                                 let ty_a = ty_a.project_type_form(db, env);
                                 let ty_b = ty_b.project_type_form(db, env);
                                 let constraints = ConstraintSetBuilder::new();
                                 let result = constraints.into_owned(|constraints| {
-                                    ty_a.when_equivalent_to(db, env, ty_b, constraints)
+                                    if known == KnownFunction::IsEquivalentTo {
+                                        ty_a.when_equivalent_to(db, env, ty_b, constraints)
+                                    } else {
+                                        ty_a.when_pure_redundant_with(db, env, ty_b, constraints)
+                                    }
                                 });
                                 let tracked = InternedConstraintSet::new(db, result);
                                 overload.set_return_type(Type::KnownInstance(
