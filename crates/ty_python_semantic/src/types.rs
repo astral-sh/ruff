@@ -3010,11 +3010,14 @@ impl<'db> Type<'db> {
     /// Returns whether discarding a value of this type should trigger `unused-coroutine`.
     ///
     /// Checking the MRO catches explicit subclasses of `Coroutine`, such as the
-    /// request context manager returned by `aiohttp.ClientSession.post()`.
+    /// [request context manager] returned by [`aiohttp.ClientSession.post()`].
     /// Explicit inheritance signals that the author intends the object to be used
     /// as a coroutine, though the ABC doesn't dictate when the work starts.
     /// Checking structural conformance on every expression statement slows down
     /// call-heavy code without finding more cases in the projects we checked.
+    ///
+    /// [request context manager]: https://github.com/aio-libs/aiohttp/blob/719cbefb370bcee89449d55680969edf23a10931/aiohttp/client.py#L1545-L1582
+    /// [`aiohttp.ClientSession.post()`]: https://github.com/aio-libs/aiohttp/blob/719cbefb370bcee89449d55680969edf23a10931/aiohttp/client.py#L1406-L1412
     fn is_coroutine(self, db: &'db dyn Db) -> bool {
         let is_coroutine_class = |class: ClassType<'db>| {
             // Type arguments don't affect which classes appear in the MRO.
@@ -3024,6 +3027,7 @@ impl<'db> Type<'db> {
                 Some(known) => matches!(known, KnownClass::CoroutineType | KnownClass::Coroutine),
                 None => class
                     .iter_mro(db)
+                    .skip(1)
                     .filter_map(ClassBase::into_class)
                     .any(|base| base.is_known(db, KnownClass::Coroutine)),
             }

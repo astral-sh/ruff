@@ -8983,7 +8983,7 @@ Checks for coroutines that are used as expression statements without being await
 
 The rule recognizes `types.CoroutineType` (the type returned by calls to coroutine functions),
 `collections.abc.Coroutine`, `typing.Coroutine`, and their explicit subclasses. It also recognizes
-aliases of these types. A class that implements the coroutine protocol without inheriting from
+aliases of these types. A class that implements the `Coroutine` protocol without inheriting from
 `Coroutine` does not trigger the rule.
 
 Other awaitables, such as `asyncio.Task` and `asyncio.Future`, can make progress without being

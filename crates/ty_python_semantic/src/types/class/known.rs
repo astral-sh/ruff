@@ -1920,6 +1920,7 @@ impl<'db> KnownClassLookupError<'db> {
 mod tests {
     use super::*;
     use crate::db::tests::{TestDbBuilder, setup_db};
+    use crate::types::ClassBase;
     use strum::IntoEnumIterator;
     use ty_module_resolver::resolve_module_confident;
     use ty_python_core::TestProgramDb as _;
@@ -2041,6 +2042,33 @@ mod tests {
                     "Unexpectedly fell back to `Unknown` for `{class:?}` on Python {version_added}"
                 );
             }
+        }
+    }
+
+    // `Type::is_coroutine` skips the MRO walk for known classes. If we add a
+    // `Coroutine` subclass to `KnownClass` without updating that shortcut,
+    // `unused-coroutine` will silently stop flagging instances of that class.
+    #[test]
+    fn known_class_coroutine_check_matches_mro() {
+        let python_version = PythonVersion::latest_ty();
+        let db = TestDbBuilder::new()
+            .with_python_version(python_version)
+            .build()
+            .expect("valid TestDb setup");
+        let env = db.program_environment();
+
+        for class in KnownClass::iter() {
+            if class.canonical_module(python_version).is_third_party() {
+                continue;
+            }
+
+            let literal = class.try_to_class_literal(&db, &env).unwrap();
+            let instance = Type::instance(&db, &env, literal.default_specialization(&db));
+            let coroutine_in_mro = literal
+                .iter_mro(&db, None)
+                .filter_map(ClassBase::into_class)
+                .any(|base| base.is_known(&db, KnownClass::Coroutine));
+            assert_eq!(instance.is_coroutine(&db), coroutine_in_mro, "{class:?}");
         }
     }
 }
