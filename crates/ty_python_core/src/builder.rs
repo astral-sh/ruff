@@ -4728,18 +4728,24 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 // a later test was false after the body ran. Use distinct predicates so that
                 // entering the body and eventually leaving it aren't contradictory.
                 let later_predicate_id = self.current_use_def_map_mut().add_predicate(predicate);
-                let later_reachability_constraint = self
+                let later_test = self
                     .current_reachability_constraints_mut()
                     .add_atom(later_predicate_id);
-                self.record_negated_reachability_constraint(later_reachability_constraint);
 
-                // A binding from before the loop only survives via the zero-iteration path
-                // if the first test failed. A false later test alone doesn't imply that the
-                // body never ran.
-                let after_body = self.flow_restore(pre_loop);
-                self.record_negated_reachability_constraint(initial_test);
-                let no_iteration = self.flow_restore(after_body);
-                self.flow_merge(no_iteration);
+                if self.current_scope().is_global() {
+                    // Importers assume the module finished initializing. Knowing that the loop
+                    // exited doesn't tell them whether a name assigned in the body was ever
+                    // bound, so keep the zero-iteration path conditional on the first test.
+                    self.record_negated_reachability_constraint(later_test);
+                    let after_body = self.flow_restore(pre_loop);
+                    self.record_negated_reachability_constraint(initial_test);
+                    let no_iteration = self.flow_restore(after_body);
+                    self.flow_merge(no_iteration);
+                } else {
+                    // Merge before testing for loop exit to keep local reachability graphs small.
+                    self.flow_merge(pre_loop);
+                    self.record_negated_reachability_constraint(later_test);
+                }
 
                 self.record_negated_narrowing_constraint(predicate, predicate_id);
 
