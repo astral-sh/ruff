@@ -91,29 +91,6 @@ def good_func1(arg1: bool): ...
 def good_func2(arg1: Literal[True]): ...
 ```
 
-## Subscripted and non-Boolean members
-
-Subscripted members inside `Literal[...]` are preserved, so `RUF038` reports without offering a collapsing fix.
-
-```py
-from typing import Literal
-
-values = ["sentinel"]
-
-
-# snapshot: redundant-bool-literal
-def func_subscript(arg1: Literal[True, False, values[0]]): ...
-```
-
-```snapshot
-error[RUF038]: `Literal[True, False, ...]` can be replaced with `Literal[...] | bool`
- --> src/mdtest_snippet.py:7:26
-  |
-7 | def func_subscript(arg1: Literal[True, False, values[0]]): ...
-  |                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-help: Replace with `Literal[...] | bool`
-```
-
 ## Type definition contexts
 
 `RUF038` applies across type aliases, type variables, casts, `Annotated` type targets, and string annotations.
@@ -141,8 +118,25 @@ ann: Annotated[Literal[True, False], "meta"] = True
 quoted: "Literal[True, False]" = True
 ```
 
+```pyi
+from typing import Annotated, Literal, TypeAlias
+
+# error: [redundant-bool-literal]
+type StubPep695 = Literal[True, False]
+# error: [redundant-bool-literal]
+StubPep613: TypeAlias = Literal[True, False]
+# error: [redundant-bool-literal]
+stub_ann: Annotated[Literal[True, False], "meta"]
+stub_meta_only: Annotated[int, Literal[True, False]]
+```
+
+## Deferred annotations
+
+Annotations deferred via `from __future__ import annotations` are still checked.
+
 ```py
 from __future__ import annotations
+
 from typing import Literal
 
 

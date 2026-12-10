@@ -615,13 +615,12 @@ where
                         inner(func, semantic, other, Some(expr));
                     }
                 }
-                return;
             }
-        }
-
-        // Otherwise, call the function on expression, if it's not the top-level expression.
-        if let Some(parent) = parent {
-            func(expr, parent);
+        } else {
+            // Otherwise, call the function on expression, if it's not the top-level expression.
+            if let Some(parent) = parent {
+                func(expr, parent);
+            }
         }
     }
 

@@ -31,8 +31,3 @@ n: Literal["No", "duplicates", "here", 1, "1"]
 Literal[Literal[1]]  # no duplicate
 Literal[Literal[Literal[1], Literal[1]]]  # once
 Literal[Literal[1], Literal[Literal[Literal[1]]]]  # once
-
-# Preserve non-Literal subscript members (https://github.com/astral-sh/ruff/issues/27026)
-values = ["sentinel"]
-Literal[1, values[0], 1]
-Literal[values[0], values[0]]
