@@ -373,15 +373,130 @@ def _(x: int):
 
 ## Generators
 
+### Explicit returns
+
 ```py
 def yields_and_returns():
     yield "yield"
     return "return"
 
-# TODO: should ideally be `GeneratorType[Literal["yield"], Any, Literal["return"]]`
-# once we also support yield-type inference. With return type inference alone, we
-# should at least infer `GeneratorType[Any, Any, Literal["return"]]`.
-reveal_type(yields_and_returns())  # revealed: Unknown
+# TODO: should be `def yields_and_returns() -> GeneratorType[Unknown, Unknown, Literal["return"]]`
+reveal_type(yields_and_returns)  # revealed: def yields_and_returns() -> Unknown
+
+# TODO: should ideally be `GeneratorType[Literal["yield"], Unknown, Literal["return"]]`
+# once we also support yield-type inference.
+reveal_type(yields_and_returns())  # revealed: GeneratorType[Unknown, Unknown, Literal["return"]]
+
+def delegate():
+    result = yield from yields_and_returns()
+    reveal_type(result)  # revealed: Literal["return"]
+    return result
+```
+
+### Implicit returns
+
+As with ordinary functions, reaching the end of the body contributes `None` to the return type.
+
+```py
+def values():
+    yield 1
+
+def maybe_return(flag: bool):
+    yield 1
+    if flag:
+        return 2
+
+reveal_type(values())  # revealed: GeneratorType[Unknown, Unknown, None]
+reveal_type(maybe_return(True))  # revealed: GeneratorType[Unknown, Unknown, Literal[2] | None]
+```
+
+### Recursive generators
+
+```py
+def countdown(n: int):
+    yield n
+    if n <= 0:
+        return 0
+    return (yield from countdown(n - 1))
+
+reveal_type(countdown(3))  # revealed: GeneratorType[Unknown, Unknown, Literal[0]]
+```
+
+### Generator methods
+
+For an overridable method, ty includes `Unknown` in the terminal return type.
+
+```py
+from typing import final
+
+class Base:
+    def values(self):
+        yield 1
+        return 2
+
+    @final
+    def fixed(self):
+        yield 1
+        return 2
+
+def caller(base: Base):
+    reveal_type(base.values())  # revealed: GeneratorType[Unknown, Unknown, Literal[2] | Unknown]
+    reveal_type(base.fixed())  # revealed: GeneratorType[Unknown, Unknown, Literal[2]]
+```
+
+### Inherited generator annotations
+
+An inherited annotation specifies all three type arguments of the generator.
+
+```py
+from collections.abc import Generator
+
+class Base:
+    def values(self) -> Generator[int, bytes, str]:
+        yield 1
+        return "base"
+
+class Derived(Base):
+    def values(self):
+        yield 2
+        return "derived"
+
+reveal_type(Derived().values())  # revealed: Generator[int, bytes, str]
+```
+
+### Async generators
+
+Calling an async generator function returns an async generator directly. We don't yet infer its
+yield or send type.
+
+```py
+async def values():
+    yield 1
+    return
+
+reveal_type(values())  # revealed: AsyncGeneratorType[Unknown, Unknown]
+
+async def caller():
+    async for value in values():
+        reveal_type(value)  # revealed: Unknown
+```
+
+### Inherited async generator annotations
+
+An async generator override inherits the base method's annotation without awaiting it.
+
+```py
+from collections.abc import AsyncIterator
+
+class Base:
+    async def values(self) -> AsyncIterator[int]:
+        yield 1
+
+class Derived(Base):
+    async def values(self):
+        yield 2
+
+reveal_type(Derived().values())  # revealed: AsyncIterator[int]
 ```
 
 ## Asynchronous functions

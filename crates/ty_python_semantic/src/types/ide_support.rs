@@ -56,7 +56,10 @@ pub fn inlay_hint_return_type<'db>(
         return None;
     };
     let ty = if function.is_async {
-        overload.return_ty.coroutine_return_type(db)?
+        overload
+            .return_ty
+            .coroutine_return_type(db)
+            .unwrap_or(overload.return_ty)
     } else {
         overload.return_ty
     };

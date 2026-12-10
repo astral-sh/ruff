@@ -1786,9 +1786,6 @@ pub struct AnalysisOptions {
     /// Lambda functions are not affected by this setting and their return type will always
     /// be inferred.
     ///
-    /// Return types for generator functions are currently not inferred, but we plan to
-    /// change this soon.
-    ///
     /// Functions in stubs and `if TYPE_CHECKING` blocks are never considered for return type
     /// inference.
     #[option(
