@@ -2540,22 +2540,35 @@ fn object_type_form(db: &dyn Db) -> Type<'_> {
 /// `U` as a nested type. If `U` branches the same way, each layer doubles the
 /// work unless we reuse the result.
 ///
-/// Share this state only through unions, tuples and generic arguments. Start
-/// fresh inside a function, where revisiting that function would trigger its
-/// recursion guard and could change the result for the same union.
+/// Share the union cache through unions, intersections, tuples and generic arguments.
+/// Start a fresh cache for the types inside a function, where revisiting that function
+/// would trigger its recursion guard and could change the result for the same union.
 struct RecursiveTypeNormalizer<'env, 'db> {
     env: &'env ProgramEnvironment<'db>,
-    div: Type<'db>,
+    marker: Type<'db>,
+    used_marker: bool,
     nested_unions: FxHashMap<UnionType<'db>, Option<Type<'db>>>,
 }
 
 impl<'env, 'db> RecursiveTypeNormalizer<'env, 'db> {
-    fn new(env: &'env ProgramEnvironment<'db>, div: Type<'db>) -> Self {
+    fn new(env: &'env ProgramEnvironment<'db>, marker: Type<'db>) -> Self {
         Self {
             env,
-            div,
+            marker,
+            used_marker: false,
             nested_unions: FxHashMap::default(),
         }
+    }
+
+    /// Record that the result may depend on this head, even if the marker is
+    /// only passed to a fresh normalizer or compared with a different marker.
+    fn marker(&mut self) -> Type<'db> {
+        self.used_marker = true;
+        self.marker
+    }
+
+    fn matches_marker(&mut self, ty: Type<'db>) -> bool {
+        ty.is_divergent() && ty.same_divergent_marker(self.marker())
     }
 
     /// Propagate divergence through nested constructors and keep the outermost one.
@@ -2569,7 +2582,7 @@ impl<'env, 'db> RecursiveTypeNormalizer<'env, 'db> {
         if parent_is_nested {
             result
         } else {
-            Some(result.unwrap_or(self.div))
+            Some(result.unwrap_or_else(|| self.marker()))
         }
     }
 }
@@ -4067,16 +4080,25 @@ impl<'db> Type<'db> {
         env: &ProgramEnvironment<'db>,
         cycle: &salsa::Cycle,
     ) -> Self {
-        let normalized =
+        let mut normalized =
             self.pending_narrowing_normalized(db, env, Type::divergent(cycle.id()), &|ty| {
                 cycle
                     .head_ids()
                     .any(|id| ty.same_divergent_marker(Type::divergent(id)))
             });
-        cycle.head_ids().fold(normalized, |ty, id| {
-            ty.recursive_type_normalized_impl(db, env, Type::divergent(id), false)
-                .unwrap_or(Type::divergent(id))
-        })
+        for id in cycle.head_ids() {
+            let mut normalizer = RecursiveTypeNormalizer::new(env, Type::divergent(id));
+            let next = normalized
+                .normalize_recursive(db, &mut normalizer, false)
+                .unwrap_or_else(|| normalizer.marker());
+            // If this pass left the type unchanged without reading the marker, the
+            // remaining cycle heads would all repeat the same work.
+            if !normalizer.used_marker && next == normalized {
+                break;
+            }
+            normalized = next;
+        }
+        normalized
     }
 
     /// Discard unresolved narrowing while preserving recursive structure around it. A bare
@@ -4176,8 +4198,7 @@ impl<'db> Type<'db> {
         nested: bool,
     ) -> Option<Self> {
         let env = normalizer.env;
-        let div = normalizer.div;
-        if nested && (self.same_divergent_marker(div) || self.is_pending_narrowing()) {
+        if nested && (normalizer.matches_marker(self) || self.is_pending_narrowing()) {
             return None;
         }
         // Some of these types stay opaque, but pending values in their stored arguments, bounds, or
@@ -4207,88 +4228,97 @@ impl<'db> Type<'db> {
             }
             Type::Union(union) => union.normalize_recursive(db, normalizer, false),
             Type::Intersection(intersection) => intersection
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .normalize_recursive(db, normalizer, nested)
                 .map(Type::Intersection),
             Type::EnumComplement(complement) => complement
                 .to_intersection(db, env)
-                .recursive_type_normalized_impl(db, env, div, nested),
+                .normalize_recursive(db, normalizer, nested),
             Type::Callable(callable) => callable
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .recursive_type_normalized_impl(db, env, normalizer.marker(), nested)
                 .map(Type::Callable),
             Type::ProtocolInstance(protocol) => protocol
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .recursive_type_normalized_impl(db, env, normalizer.marker(), nested)
                 .map(Type::ProtocolInstance),
             Type::NominalInstance(instance) => instance
                 .normalize_recursive(db, normalizer, nested)
                 .map(Type::NominalInstance),
             Type::FunctionLiteral(function) => function
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .normalize_recursive(db, normalizer, nested)
                 .map(Type::FunctionLiteral),
             Type::PropertyInstance(property) => property
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .recursive_type_normalized_impl(db, env, normalizer.marker(), nested)
                 .map(Type::PropertyInstance),
             Type::SlotDescriptor(descriptor) => {
+                let marker = normalizer.marker();
                 let value_type = descriptor
                     .value_type(db)
-                    .recursive_type_normalized_impl(db, env, div, true);
+                    .recursive_type_normalized_impl(db, env, marker, true);
                 // Preserve the outer descriptor so recursive values do not prevent slot lookup
                 // from using the receiver's independently inferred instance storage type.
                 let value_type = if nested {
                     value_type?
                 } else {
-                    value_type.unwrap_or(div)
+                    value_type.unwrap_or(marker)
                 };
                 Some(Type::SlotDescriptor(SlotDescriptorType::new(
                     db, value_type,
                 )))
             }
             Type::KnownBoundMethod(method_kind) => method_kind
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .recursive_type_normalized_impl(db, env, normalizer.marker(), nested)
                 .map(Type::KnownBoundMethod),
             Type::BoundMethod(method) => method
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .recursive_type_normalized_impl(db, env, normalizer.marker(), nested)
                 .map(Type::BoundMethod),
             Type::BoundSuper(bound_super) => bound_super
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .recursive_type_normalized_impl(db, env, normalizer.marker(), nested)
                 .map(Type::BoundSuper),
             Type::GenericAlias(generic) => generic
                 .normalize_recursive(db, normalizer, nested)
                 .map(Type::GenericAlias),
             Type::Recursive(_) => Some(self),
             Type::ClassLiteral(class) => class
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .normalize_recursive(db, normalizer, nested)
                 .map(Type::ClassLiteral),
             Type::SubclassOf(subclass_of) => subclass_of
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .recursive_type_normalized_impl(db, env, normalizer.marker(), nested)
                 .map(Type::SubclassOf),
             Type::TypeVar(_) => Some(self),
             Type::KnownInstance(known_instance) => known_instance
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .recursive_type_normalized_impl(db, env, normalizer.marker(), nested)
                 .map(Type::KnownInstance),
-            Type::TypeIs(type_is) => {
-                recursive_type_normalize_type_guard_like(db, env, type_is, div, nested)
-            }
-            Type::TypeGuard(type_guard) => {
-                recursive_type_normalize_type_guard_like(db, env, type_guard, div, nested)
-            }
+            Type::TypeIs(type_is) => recursive_type_normalize_type_guard_like(
+                db,
+                env,
+                type_is,
+                normalizer.marker(),
+                nested,
+            ),
+            Type::TypeGuard(type_guard) => recursive_type_normalize_type_guard_like(
+                db,
+                env,
+                type_guard,
+                normalizer.marker(),
+                nested,
+            ),
             Type::TypeForm(typeform) => typeform
                 .type_argument(db)
-                .recursive_type_normalized_impl(db, env, div, true)
+                .recursive_type_normalized_impl(db, env, normalizer.marker(), true)
                 .map(|ty| TypeFormType::from_type_expression(db, ty)),
             Type::Divergent(_) => Some(self),
             Type::Dynamic(dynamic) => Some(Type::Dynamic(dynamic.recursive_type_normalized())),
             Type::TypedDict(typed_dict) => typed_dict
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .recursive_type_normalized_impl(db, env, normalizer.marker(), nested)
                 .map(Type::TypedDict),
             Type::TypeAlias(_) => Some(self),
             Type::NewTypeInstance(newtype) => newtype
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .recursive_type_normalized_impl(db, env, normalizer.marker(), nested)
                 .map(Type::NewTypeInstance),
             Type::DataclassDecorator(params) => params
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .recursive_type_normalized_impl(db, env, normalizer.marker(), nested)
                 .map(Type::DataclassDecorator),
             Type::DataclassTransformer(params) => params
-                .recursive_type_normalized_impl(db, env, div, nested)
+                .recursive_type_normalized_impl(db, env, normalizer.marker(), nested)
                 .map(Type::DataclassTransformer),
             Type::AlwaysFalsy
             | Type::AlwaysTruthy

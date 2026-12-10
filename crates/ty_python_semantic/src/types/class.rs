@@ -718,25 +718,33 @@ impl<'db> ClassLiteral<'db> {
             .expect("`object` should always be a non-generic class in typeshed")
     }
 
-    pub(super) fn recursive_type_normalized_impl(
+    pub(super) fn normalize_recursive(
         self,
         db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        div: Type<'db>,
+        normalizer: &mut RecursiveTypeNormalizer<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
+        let env = normalizer.env;
         match self {
-            Self::Dynamic(dynamic) => Some(Self::Dynamic(
-                dynamic.recursive_type_normalized_impl(db, env, div, nested)?,
-            )),
+            Self::Dynamic(dynamic) => Some(Self::Dynamic(dynamic.recursive_type_normalized_impl(
+                db,
+                env,
+                normalizer.marker(),
+                nested,
+            )?)),
             Self::DynamicNamedTuple(named_tuple) => Some(Self::DynamicNamedTuple(
-                named_tuple.recursive_type_normalized_impl(db, env, div, nested)?,
+                named_tuple.recursive_type_normalized_impl(db, env, normalizer.marker(), nested)?,
             )),
             Self::DynamicTypedDict(typed_dict) => Some(Self::DynamicTypedDict(
-                typed_dict.recursive_type_normalized_impl(db, env, div, nested)?,
+                typed_dict.recursive_type_normalized_impl(db, env, normalizer.marker(), nested)?,
             )),
             Self::DynamicEnum(enum_literal) => Some(Self::DynamicEnum(
-                enum_literal.recursive_type_normalized_impl(db, env, div, nested)?,
+                enum_literal.recursive_type_normalized_impl(
+                    db,
+                    env,
+                    normalizer.marker(),
+                    nested,
+                )?,
             )),
             Self::Static(_) => Some(self),
         }
@@ -1295,7 +1303,7 @@ impl<'db> ClassType<'db> {
     ) -> Option<Self> {
         match self {
             Self::NonGeneric(class) => Some(Self::NonGeneric(
-                class.recursive_type_normalized_impl(db, normalizer.env, normalizer.div, nested)?,
+                class.normalize_recursive(db, normalizer, nested)?,
             )),
             Self::Generic(generic) => Some(Self::Generic(
                 generic.normalize_recursive(db, normalizer, nested)?,
