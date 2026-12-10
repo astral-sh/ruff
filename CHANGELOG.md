@@ -58,7 +58,8 @@ Released on 2026-12-10.
 ### Performance
 
 - Avoid per-character style lookups in `ruff_annotate_snippets` ([#30944](https://github.com/astral-sh/ruff/pull/30944))
-- Reuse file data when rendering consecutive concise diagnostics ([#31085](https://github.com/astral-sh/ruff/pull/31085))
+- Avoid quadratic fingerprint generation in GitLab reports ([#30724](https://github.com/astral-sh/ruff/pull/30724))
+- Decode consecutive escapes in bytes literals without repeated searches ([#30729](https://github.com/astral-sh/ruff/pull/30729))
 - Speed up normalization of snippet text in `ruff_annotate_snippets` ([#30878](https://github.com/astral-sh/ruff/pull/30878))
 
 ### CLI
@@ -81,14 +82,12 @@ Released on 2026-12-10.
 - \[`ruff`\] Fix `RUF043` documentation example ([#31199](https://github.com/astral-sh/ruff/pull/31199))
 - \[`ruff`\] Make `unmatched-suppression-comment` (`RUF104`) example trigger ([#31375](https://github.com/astral-sh/ruff/pull/31375))
 - \[`ruff`\] Make examples error out-of-the-box (`RUF026`, `RUF032`, `RUF039`, `RUF041`, `RUF045`, `RUF055`, `RUF064`) ([#30581](https://github.com/astral-sh/ruff/pull/30581))
-- docs(PLW1641): note that **hash** is unsound for mutable classes ([#31264](https://github.com/astral-sh/ruff/pull/31264))
+- docs(PLW1641): note that `__hash__` is unsound for mutable classes ([#31264](https://github.com/astral-sh/ruff/pull/31264))
 - fix(docs): use dark colors for the rule legend ([#30754](https://github.com/astral-sh/ruff/pull/30754))
 
 ### Other changes
 
-- Revert "[ty] Resolve diagnostic colors once per run of identically st… ([#30818](https://github.com/astral-sh/ruff/pull/30818))
 - [pyflakes] Report loop variables in nested branches shadowing imports (F402) ([#30937](https://github.com/astral-sh/ruff/pull/30937))
-- [ty] Update benchmark checker pins ([#31128](https://github.com/astral-sh/ruff/pull/31128))
 
 ### Contributors
 
