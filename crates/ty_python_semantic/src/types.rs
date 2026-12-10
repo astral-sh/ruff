@@ -3007,16 +3007,42 @@ impl<'db> Type<'db> {
         Some(*result)
     }
 
-    /// Returns `true` if this type is an coroutine that should be awaited before being discarded.
+    /// Returns whether discarding a value of this type should trigger `unused-coroutine`.
     ///
-    /// Currently checks for instances of `types.CoroutineType` (returned by `async def` calls).
-    /// Unions are considered coroutines only if *every* element is a coroutine.
-    /// Intersections are considered awaitable if any positive element is a coroutine.
+    /// Checking the MRO catches explicit subclasses of `Coroutine`, such as the
+    /// [request context manager] returned by [`aiohttp.ClientSession.post()`].
+    /// Explicit inheritance signals that the author intends the object to be used
+    /// as a coroutine, though the ABC doesn't dictate when the work starts.
+    /// Checking structural conformance on every expression statement slows down
+    /// call-heavy code without finding more cases in the projects we checked.
+    ///
+    /// [request context manager]: https://github.com/aio-libs/aiohttp/blob/719cbefb370bcee89449d55680969edf23a10931/aiohttp/client.py#L1545-L1582
+    /// [`aiohttp.ClientSession.post()`]: https://github.com/aio-libs/aiohttp/blob/719cbefb370bcee89449d55680969edf23a10931/aiohttp/client.py#L1406-L1412
     fn is_coroutine(self, db: &'db dyn Db) -> bool {
-        match self {
-            Type::NominalInstance(instance) => {
-                matches!(instance.known_class(db), Some(KnownClass::CoroutineType))
+        let is_coroutine_class = |class: ClassType<'db>| {
+            // Type arguments don't affect which classes appear in the MRO.
+            let class = class.class_literal(db);
+            // Avoid walking the MRO for common results like `str` and `None`.
+            // Third-party classes can have different bases across package versions.
+            if let Some(known) = class.known(db)
+                && !known.is_third_party()
+            {
+                return matches!(known, KnownClass::CoroutineType | KnownClass::Coroutine);
             }
+            class
+                .iter_mro(db)
+                .skip(1)
+                .filter_map(ClassBase::into_class)
+                .any(|base| base.is_known(db, KnownClass::Coroutine))
+        };
+
+        match self.resolve_type_alias(db) {
+            Type::NominalInstance(instance) => {
+                instance.ordinary_class(db).is_some_and(is_coroutine_class)
+            }
+            Type::ProtocolInstance(protocol) => protocol
+                .class_origin(db)
+                .is_some_and(|class| is_coroutine_class(*class)),
             Type::Union(union) => {
                 let elements = union.elements(db);
                 // Guard against empty unions (`Never`), since `all()` on an empty

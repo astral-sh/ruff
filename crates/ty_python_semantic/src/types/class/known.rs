@@ -248,6 +248,8 @@ pub enum KnownClass {
     AsyncIterator,
     /// `typing.Awaitable`
     Awaitable,
+    /// `typing.Coroutine`
+    Coroutine,
     /// `typing.Generator`
     Generator,
     /// `typing.Hashable`
@@ -390,6 +392,7 @@ impl KnownClass {
             | Self::NoneType
             | Self::SupportsKeysAndGetItem
             | Self::Awaitable
+            | Self::Coroutine
             | Self::Generator
             | Self::AsyncGenerator
             | Self::Deprecated
@@ -573,6 +576,7 @@ impl KnownClass {
             | Self::Classmethod
             | Self::Super
             | Self::Awaitable
+            | Self::Coroutine
             | Self::Generator
             | Self::AsyncGenerator
             | Self::Deprecated
@@ -642,6 +646,7 @@ impl KnownClass {
             Self::AsyncGenerator => Properties::PROTOCOL,
             Self::AsyncIterator => Properties::PROTOCOL,
             Self::Awaitable => Properties::PROTOCOL,
+            Self::Coroutine => Properties::PROTOCOL,
             Self::Generator => Properties::PROTOCOL,
             Self::Hashable => Properties::PROTOCOL,
             Self::Iterable => Properties::PROTOCOL,
@@ -832,6 +837,7 @@ impl KnownClass {
             Self::Staticmethod => "staticmethod",
             Self::Classmethod => "classmethod",
             Self::Awaitable => "Awaitable",
+            Self::Coroutine => "Coroutine",
             Self::Generator => "Generator",
             Self::AsyncGenerator => "AsyncGenerator",
             Self::Deprecated => "deprecated",
@@ -1237,6 +1243,14 @@ impl KnownClass {
         ConstraintSet::from_bool(constraints, self.is_subclass_of(db, env, other))
     }
 
+    /// Returns whether this class is provided by a third-party package.
+    pub(in crate::types) fn is_third_party(self) -> bool {
+        // The Python version only affects which of our bundled stubs defines
+        // a class (e.g. `typing` or `typing_extensions`).
+        self.canonical_module(PythonVersion::latest_ty())
+            .is_third_party()
+    }
+
     /// Return the module in which we should look up the definition for this class
     fn canonical_module(self, python_version: PythonVersion) -> KnownModule {
         match self {
@@ -1296,6 +1310,7 @@ impl KnownClass {
             | Self::GetSetDescriptorType => KnownModule::Types,
             Self::NoneType | Self::SupportsKeysAndGetItem => KnownModule::Typeshed,
             Self::Awaitable
+            | Self::Coroutine
             | Self::Generator
             | Self::AsyncGenerator
             | Self::SpecialForm
@@ -1433,6 +1448,7 @@ impl KnownClass {
             "staticmethod" => &[Self::Staticmethod],
             "classmethod" => &[Self::Classmethod],
             "Awaitable" => &[Self::Awaitable],
+            "Coroutine" => &[Self::Coroutine],
             "Generator" => &[Self::Generator],
             "AsyncGenerator" => &[Self::AsyncGenerator],
             "deprecated" => &[Self::Deprecated],
@@ -1622,6 +1638,7 @@ impl KnownClass {
             | Self::TyExtensionsIterable
             | Self::TyExtensionsIterator
             | Self::Awaitable
+            | Self::Coroutine
             | Self::Generator
             | Self::AsyncGenerator
             | Self::Template
@@ -1911,6 +1928,7 @@ impl<'db> KnownClassLookupError<'db> {
 mod tests {
     use super::*;
     use crate::db::tests::{TestDbBuilder, setup_db};
+    use crate::types::ClassBase;
     use strum::IntoEnumIterator;
     use ty_module_resolver::resolve_module_confident;
     use ty_python_core::TestProgramDb as _;
@@ -2032,6 +2050,32 @@ mod tests {
                     "Unexpectedly fell back to `Unknown` for `{class:?}` on Python {version_added}"
                 );
             }
+        }
+    }
+
+    // `Type::is_coroutine` skips the MRO walk for known stdlib classes. If we add a
+    // `Coroutine` subclass to `KnownClass` without updating that shortcut,
+    // `unused-coroutine` will silently stop flagging instances of that class.
+    #[test]
+    fn known_class_coroutine_check_matches_mro() {
+        let db = TestDbBuilder::new()
+            .with_python_version(PythonVersion::latest_ty())
+            .build()
+            .expect("valid TestDb setup");
+        let env = db.program_environment();
+
+        for class in KnownClass::iter() {
+            if class.is_third_party() {
+                continue;
+            }
+
+            let literal = class.try_to_class_literal(&db, &env).unwrap();
+            let instance = Type::instance(&db, &env, literal.default_specialization(&db));
+            let coroutine_in_mro = literal
+                .iter_mro(&db, None)
+                .filter_map(ClassBase::into_class)
+                .any(|base| base.is_known(&db, KnownClass::Coroutine));
+            assert_eq!(instance.is_coroutine(&db), coroutine_in_mro, "{class:?}");
         }
     }
 }

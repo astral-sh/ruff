@@ -8981,6 +8981,14 @@ Added in <a href="https://github.com/astral-sh/ty/releases/tag/0.0.21">0.0.21</a
 
 Checks for coroutines that are used as expression statements without being awaited.
 
+The rule recognizes `types.CoroutineType` (the type returned by calls to coroutine functions),
+`collections.abc.Coroutine`, `typing.Coroutine`, and their explicit subclasses. It also recognizes
+aliases of these types. A class that implements the `Coroutine` protocol without inheriting from
+`Coroutine` does not trigger the rule.
+
+Other awaitables, such as `asyncio.Task` and `asyncio.Future`, can make progress without being
+awaited and do not trigger this rule.
+
 **Why is this bad?**
 
 
