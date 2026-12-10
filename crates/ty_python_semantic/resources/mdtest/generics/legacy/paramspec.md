@@ -1827,6 +1827,21 @@ preserved(1)
 preserved("text")
 ```
 
+`twice` returns a function that ignores its arguments and returns the original callback.
+
+```py
+def twice(f: Callable[P, bytes]) -> Callable[P, Callable[P, bytes]]:
+    return lambda *args, **kwargs: f
+
+g = twice(callback)
+reveal_type(g(1)(2))  # revealed: bytes
+reveal_type(g("a")("b"))  # revealed: bytes
+
+# TODO: The returned callback should accept either argument type regardless of the first call.
+g(1)("b")  # error: [invalid-argument-type]
+g("a")(2)  # error: [invalid-argument-type]
+```
+
 A `Concatenate` prefix is required for every signature in the result.
 
 ```py
@@ -1863,7 +1878,7 @@ run(accepts_object, 1)  # ok
 run(accepts_str, "text")
 ```
 
-A returned callback accepts either argument regardless of which one the outer call used.
+When we infer `P` from both consumers, the inner and outer calls can use different signatures.
 
 ```py
 def nested(
