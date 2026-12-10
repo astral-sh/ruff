@@ -47,3 +47,43 @@ def f(**kwargs):
 def g(**kwargs: int):
     reveal_type(kwargs)  # revealed: dict[Unknown, Unknown, Unknown]
 ```
+
+## Narrowing a union of dictionaries with contravariant values
+
+In this custom typeshed, `dict` only consumes values, so `V` is contravariant. Both `K` and the
+element type of `list` are invariant.
+
+```toml
+[environment]
+typeshed = "/typeshed"
+```
+
+`/typeshed/stdlib/builtins.pyi`:
+
+```pyi
+class object: ...
+class int: ...
+class str: ...
+
+class list[T]:
+    def append(self, value: T) -> None: ...
+    def pop(self) -> T: ...
+
+class dict[K, V]:
+    def __setitem__(self, key: K, value: V) -> None: ...
+    def keys(self) -> list[K]: ...
+```
+
+`/typeshed/stdlib/typing_extensions.pyi`:
+
+```pyi
+def reveal_type(obj, /): ...
+```
+
+Even though `[1]` doesn't fit `list[str]`, a dictionary that accepts either `list[str]` or
+`list[int]` can still serve as a `dict[object, list[str]]`. We retain both alternatives.
+
+```py
+d: dict[object, list[str]] | dict[str, list[int]] = {"a": [1]}
+reveal_type(d)  # revealed: dict[object, list[str] | list[int]] | dict[str, list[int]]
+```
