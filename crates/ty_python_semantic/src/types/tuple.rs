@@ -576,16 +576,26 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                             Type::Never,
                         );
                     };
-                    return self
-                        .check_tuple_boundaries(db, source, target, Type::Never, target_element)
-                        .or(db, self.constraints, || {
-                            // The fixed ends can also meet across an empty segment. For
-                            // example, `tuple[int, *Bottom[tuple[Any, ...]]]` is below
-                            // `tuple[int]`, and therefore below `tuple[*tuple[str, ...], int]`.
-                            let fixed =
-                                FixedLengthTuple::from_elements(source.fixed_elements().copied());
-                            self.check_fixed_length_tuple_vs_tuple_spec(db, &fixed, target_spec)
-                        });
+
+                    // A prefix of one tuple can overlap the suffix of the other. Try every
+                    // length that fits both tuples up to the first length with no overlap.
+                    // Longer tuples only add comparisons of `Never` with the target element.
+                    let source_min = source.len().minimum();
+                    let target_min = target.len().minimum();
+                    let non_overlapping_len = source.prefix_len().max(target.prefix_len())
+                        + source.suffix_len().max(target.suffix_len());
+                    let lengths = source_min.max(target_min)..=non_overlapping_len;
+                    return lengths.rev().when_any(db, self.constraints, |len| {
+                        let source_elements =
+                            source.iter_with_repeated_element(Type::Never, len - source_min);
+                        let target_elements =
+                            target.iter_with_repeated_element(target_element, len - target_min);
+                        source_elements.zip(target_elements).when_all(
+                            db,
+                            self.constraints,
+                            |(source_ty, target_ty)| self.check_type_pair(db, source_ty, target_ty),
+                        )
+                    });
                 }
 
                 if let (
@@ -1269,6 +1279,22 @@ impl<T, V> VariableLengthTuple<T, V> {
 
     fn fixed_elements(&self) -> impl ExactSizeIterator<Item = &T> + '_ {
         self.fixed_elements.iter()
+    }
+
+    /// Yields the fixed ends with `count` copies of `element` in the variable segment.
+    fn iter_with_repeated_element(
+        &self,
+        element: T,
+        count: usize,
+    ) -> impl DoubleEndedIterator<Item = T> + '_
+    where
+        T: Clone,
+    {
+        self.prefix_elements()
+            .iter()
+            .cloned()
+            .chain(std::iter::repeat_n(element, count))
+            .chain(self.suffix_elements().iter().cloned())
     }
 
     fn into_all_elements_with_kind(self) -> impl Iterator<Item = TupleElement<T, V>> {
@@ -2102,9 +2128,7 @@ impl<'db> VariableLengthTuple<Type<'db>, VariableSegment<'db>> {
         &self,
         db: &'db dyn Db,
     ) -> impl DoubleEndedIterator<Item = Type<'db>> + '_ {
-        self.iter_prefix_elements()
-            .chain(std::iter::once(self.variable().element_type(db)))
-            .chain(self.iter_suffix_elements())
+        self.iter_with_repeated_element(self.variable().element_type(db), 1)
     }
 
     fn homogeneous_type(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
@@ -2444,12 +2468,7 @@ impl<T, V> Tuple<T, V> {
                 };
                 let variable = combine(&variable_elements(&values.variable_segment));
                 Ok(Tuple::heterogeneous(
-                    values
-                        .prefix_elements()
-                        .iter()
-                        .cloned()
-                        .chain(std::iter::repeat_n(variable, count))
-                        .chain(values.suffix_elements().iter().cloned()),
+                    values.iter_with_repeated_element(variable, count),
                 ))
             }
             // Extra fixed values overflow into the capture. Here `a` and `b` receive `1`
