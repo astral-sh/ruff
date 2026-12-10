@@ -41,6 +41,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         subject_type: Type<'db>,
         remaining: Type<'db>,
     ) {
+        const MAX_CONCISE_MESSAGE_LENGTH: usize = 300;
+
         let db = self.db();
         let env = self.program_environment();
 
@@ -64,7 +66,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         );
         let display_value =
             |value: &Type<'db>| value.display_literal_value_with(db, env, display_settings.clone());
-        let limit = if db.verbose() { usize::MAX } else { 3 };
+        let verbose = db.verbose();
+        let limit = if verbose { usize::MAX } else { 3 };
 
         let message = if let Some(missing_values) = missing {
             let names = match missing_values {
@@ -104,10 +107,21 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             "Subject has type `{subject_type_display}`",
         ));
 
-        if subject_type.is_dynamic() || subject_type.is_equivalent_to(db, env, remaining) {
-            diagnostic.set_concise_message(format_args!(
-                "Match is not exhaustive: subject has type `{subject_type_display}`",
-            ));
+        // We already limit how many missing values we list. When we can't enumerate them, the
+        // remaining type can itself be long. For example, matching string literals can leave
+        // `str & ~Literal["a"] & ~Literal["b"]`, with one exclusion per literal.
+        let too_long = |text: &str| !verbose && text.chars().count() > MAX_CONCISE_MESSAGE_LENGTH;
+        if subject_type.is_dynamic()
+            || (missing.is_none() && too_long(&message))
+            || subject_type.is_equivalent_to(db, env, remaining)
+        {
+            let summary =
+                format!("Match is not exhaustive: subject has type `{subject_type_display}`");
+            if too_long(&summary) {
+                diagnostic.set_concise_message("Match is not exhaustive");
+            } else {
+                diagnostic.set_concise_message(summary);
+            }
         } else {
             diagnostic.set_concise_message(message);
         }
