@@ -1708,6 +1708,11 @@ pub(crate) enum DocumentRequestTarget {
 }
 
 impl DocumentRequestTarget {
+    /// Returns whether the target is open in the editor.
+    pub(crate) fn is_open(&self) -> bool {
+        matches!(self, Self::Open(_))
+    }
+
     /// Returns the database file for this document, or its containing notebook for a cell.
     ///
     /// Returns [`None`] if the file cannot be resolved.
