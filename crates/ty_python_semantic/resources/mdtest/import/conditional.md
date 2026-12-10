@@ -138,9 +138,8 @@ reveal_type(x)  # revealed: int
 
 ## Unconditional calls during module initialization
 
-Importers assume that module initialization succeeded. A call that must have returned for the import
-to succeed does not make the module's exports unreachable. Within the module, we still check the
-call and treat subsequent statements as unreachable.
+Importers assume the module finished initializing, so they can use functions defined before or after
+`stop()`. Within the module, we still check the call and treat later statements as unreachable.
 
 `source.py`:
 
@@ -165,8 +164,6 @@ def later() -> str:
 ```py
 from source import later
 ```
-
-`main.py`:
 
 ```py
 import source
@@ -204,8 +201,6 @@ else:
     declared: int = 4
 ```
 
-`main.py`:
-
 ```py
 from source import value, kept, declared
 from source import missing  # error: [missing-module-member]
@@ -217,26 +212,20 @@ reveal_type(declared)  # revealed: int
 
 ## A call whose exception is caught
 
-The module can finish initializing even when the call raises. The assignment after the call remains
-unreachable.
+The handler lets the module finish initializing even though the call never returns.
 
 `source.py`:
 
 ```py
-from typing_extensions import Never
-
-def stop() -> Never:
-    raise RuntimeError
+import sys
 
 value = 1
 try:
-    stop()
+    sys.exit()
     value = "bad"
-except RuntimeError:
+except SystemExit:
     pass
 ```
-
-`main.py`:
 
 ```py
 from source import value
@@ -270,8 +259,6 @@ else:
     platform = "other"
 ```
 
-`main.py`:
-
 ```py
 from source import value, platform
 from source import windows_only  # error: [missing-module-member]
@@ -300,8 +287,6 @@ match sys.platform:
         platform = "other"
 ```
 
-`main.py`:
-
 ```py
 from source import platform
 
@@ -327,8 +312,6 @@ with suppress(SystemExit):
     value = 3
 ```
 
-`main.py`:
-
 ```py
 from source import value
 
@@ -352,14 +335,87 @@ assert Container.instance is None
 reveal_type(Destination)  # revealed: Never
 ```
 
-`main.py`:
-
 ```py
 from source import Destination
 
 def connect(destination: Destination): ...  # ok
 
 reveal_type(Destination)  # revealed: <class 'Destination'>
+```
+
+## Platform checks that prevent module initialization
+
+When one branch raises, a successful import implies the other branch ran. This works whether the
+condition had to be true or false, even on a platform where ty knows the module would raise.
+
+```toml
+[environment]
+python-platform = "linux"
+```
+
+`source.py`:
+
+```py
+import sys
+
+if sys.platform == "win32":
+    first = 1
+else:
+    raise ImportError
+
+if sys.platform != "win32":
+    raise ImportError
+
+second = 2
+reveal_type(second)  # revealed: Never
+```
+
+```py
+from source import first, second
+
+reveal_type(first)  # revealed: Literal[1]
+reveal_type(second)  # revealed: Literal[2]
+```
+
+## A guard that narrows an export
+
+The condition must be false for the import to succeed. Its negative branch still narrows the value.
+
+`source.py`:
+
+```py
+def read() -> str | None:
+    return None
+
+value = read()
+if value is None:
+    raise ValueError
+```
+
+```py
+from source import value
+
+reveal_type(value)  # revealed: str
+```
+
+## Exports defined inside a while loop
+
+Knowing that the loop finished doesn't tell us whether its body ran at all.
+
+`source.py`:
+
+```py
+while input():
+    value = 1
+    declared: int = 2
+```
+
+```py
+from source import value  # error: [possibly-missing-import]
+from source import declared  # error: [possibly-missing-import]
+
+reveal_type(value)  # revealed: Literal[1]
+reveal_type(declared)  # revealed: int
 ```
 
 ## An infinite loop at the end of the module
@@ -373,8 +429,6 @@ def answer() -> int:
 while True:
     pass
 ```
-
-`main.py`:
 
 ```py
 from source import answer
