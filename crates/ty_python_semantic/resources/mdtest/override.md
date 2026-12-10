@@ -1607,6 +1607,19 @@ class Child(Intermediate):
         return 42
 ```
 
+## Overriding `Mapping.get`
+
+A subclass can restrict `get` to the mapping's declared key type.
+
+```py
+from collections.abc import Mapping
+from typing import Any
+
+class Settings(Mapping[str, Any]):
+    def get(self, key: str, default: Any = None) -> Any:
+        return super().get(key, default)
+```
+
 ## Overloaded methods with explicit receiver annotations
 
 When checking an override, overloads with explicit receiver annotations only need to be considered

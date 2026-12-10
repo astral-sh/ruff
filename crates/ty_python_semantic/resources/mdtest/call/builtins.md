@@ -419,7 +419,22 @@ def _(xs: Unknown):
     reveal_type("".join(map("{}".format, xs)))  # revealed: LiteralString
 ```
 
-## Mapping methods accept arbitrary object types
+## `Mapping.get` requires the mapping's key type
+
+The default implementation of `Mapping.get` calls `__getitem__`, which can reject keys of the wrong
+type.
+
+```py
+from collections.abc import Mapping
+
+def _(mapping: Mapping[str, int], key: object) -> None:
+    reveal_type(mapping.get("key"))  # revealed: int | None
+    mapping.get(key)  # error: [invalid-argument-type]
+    mapping.get(key, 0)  # error: [no-matching-overload]
+    mapping.get(key, "default")  # error: [no-matching-overload]
+```
+
+## Dictionary methods that accept arbitrary object types
 
 ```toml
 [environment]
@@ -427,12 +442,7 @@ python-version = "3.13"
 ```
 
 ```py
-from collections.abc import Mapping
-
-def _(mapping: Mapping[str, int], dictionary: dict[str, int], key: object) -> None:
-    mapping.get(key)
-    mapping.get(key, 0)
-    mapping.get(key, "default")
+def _(dictionary: dict[str, int], key: object) -> None:
     dictionary.get(key)
     dictionary.get(key, 0)
     dictionary.get(key, "default")
@@ -441,6 +451,26 @@ def _(mapping: Mapping[str, int], dictionary: dict[str, int], key: object) -> No
     dictionary.pop(key, None)
     dictionary.keys().isdisjoint(key)
     dictionary.items().isdisjoint(key)
+```
+
+## `get` after strict generic narrowing
+
+An `isinstance` check alone tells us nothing about the key type. We can still call `dict.get` with
+any key, but no key is safe for every `Mapping`.
+
+```toml
+[analysis]
+strict-generic-narrowing = true
+```
+
+```py
+from collections.abc import Mapping
+
+def _(x: object) -> None:
+    if isinstance(x, Mapping):
+        x.get("key")  # error: [invalid-argument-type] "Expected `Never`"
+    if isinstance(x, dict):
+        x.get("key")  # ok
 ```
 
 ## The builtin `NotImplemented` constant is not callable

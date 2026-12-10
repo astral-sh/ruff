@@ -2961,21 +2961,24 @@ impl<'db, 'pattern> PatternSuccessAnalyzer<'db, 'pattern> {
         else {
             return Some(Type::unknown());
         };
-        let default_ty = if self.is_standard_mapping_get(get_method) {
+        let standard_get = self.is_standard_mapping_get(get_method);
+        let default_ty = if standard_get {
             mapping_value_ty
         } else {
             Type::object()
         };
-        Some(
-            get_method
-                .try_call(
-                    db,
-                    &self.env,
-                    &CallArguments::positional([key_ty, default_ty]),
-                )
-                .map(|bindings| bindings.return_type(db, &self.env))
-                .unwrap_or_else(|error| error.return_type(db, &self.env)),
-        )
+        match get_method.try_call(
+            db,
+            &self.env,
+            &CallArguments::positional([key_ty, default_ty]),
+        ) {
+            Ok(bindings) => Some(bindings.return_type(db, &self.env)),
+            // A subclass can overload `get` for keys outside the declared key type.
+            // The pattern can still match, but the mapping's value type doesn't tell
+            // us what such an overload returns.
+            Err(_) if standard_get => Some(Type::object()),
+            Err(error) => Some(error.return_type(db, &self.env)),
+        }
     }
 
     /// Identify `dict.get` and `Mapping.get` by their definitions, even when the receiver
