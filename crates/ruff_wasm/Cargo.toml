@@ -36,6 +36,7 @@ js-sys = { workspace = true }
 log = { workspace = true }
 serde = { workspace = true }
 serde-wasm-bindgen = { workspace = true }
+toml = { workspace = true }
 wasm-bindgen = { workspace = true }
 
 [dev-dependencies]

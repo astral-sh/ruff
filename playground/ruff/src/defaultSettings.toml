@@ -1,0 +1,11 @@
+preview = false
+target-version = "py311"
+line-length = 88
+
+[lint]
+extend-select = []
+ignore = []
+extend-fixable = []
+
+[format]
+quote-style = "double"

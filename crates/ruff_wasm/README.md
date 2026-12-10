@@ -39,13 +39,20 @@ const workspace = new Workspace(
       select: ["E4", "E7", "E9", "F"],
     },
   },
-  PositionEncoding.UTF16,
+  PositionEncoding.Utf16,
 );
 
 // Will contain 1 diagnostic code for E702: Multiple statements on one line
 const diagnostics: Diagnostic[] = workspace.check(exampleDocument);
 
 const formatted = workspace.format(exampleDocument);
+```
+
+If you already have the contents of a `ruff.toml` file, pass the text directly to `Workspace.fromToml`.
+
+```ts
+const workspace = Workspace.fromToml('[lint]\nignore = ["F401"]', PositionEncoding.Utf16);
+workspace.check("import os\n"); // []
 ```
 
 ## Versioning

@@ -2,18 +2,29 @@ import { editor, Uri } from "monaco-editor";
 import ruffSchema from "../../../../ruff.schema.json";
 import { useCallback, useMemo, useRef, useState } from "react";
 import { Header, useTheme, setupMonaco, downloadZip } from "shared";
+import { configureToml } from "shared/tomlEditor";
+import type { SettingsFile, SettingsFormat } from "./api";
 import {
   copyAsMarkdown,
   copyAsMarkdownLink,
   persist,
   persistLocal,
   restore,
-  stringify,
 } from "./settings";
 import { default as Editor, Source } from "./Editor";
 import { loader } from "@monaco-editor/react";
 import { DEFAULT_PYTHON_SOURCE } from "../constants";
 import { default as initRuff, LogLevel, Workspace } from "ruff_wasm";
+
+const DEFAULT_SETTINGS_FORMAT: SettingsFormat = "toml";
+declare const RUFF_DEFAULT_SETTINGS: Record<SettingsFormat, string>;
+
+function defaultSettings(settingsFormat: SettingsFormat): SettingsFile {
+  return {
+    settingsFormat,
+    settingsSource: RUFF_DEFAULT_SETTINGS[settingsFormat],
+  };
+}
 
 // Apply Reset as a single undoable edit to each open model.
 function resetModel(path: string, text: string) {
@@ -31,7 +42,8 @@ function resetModel(path: string, text: string) {
 export default function Chrome() {
   const initPromise = useRef<null | Promise<void>>(null);
   const [pythonSource, setPythonSource] = useState<null | string>(null);
-  const [settings, setSettings] = useState<null | string>(null);
+  const [settings, setSettings] = useState<null | SettingsFile>(null);
+  const settingsFormat = settings?.settingsFormat ?? DEFAULT_SETTINGS_FORMAT;
   const [revision, setRevision] = useState(0);
   const [ruffVersion, setRuffVersion] = useState<string | null>(null);
 
@@ -63,17 +75,11 @@ export default function Chrome() {
       return;
     }
 
-    const toml = await import("smol-toml");
-
-    const files: { [name: string]: string } = { "main.py": pythonSource };
-
-    try {
-      files["ruff.toml"] = toml.stringify(JSON.parse(settings));
-    } catch {
-      files["ruff.json"] = settings;
-    }
-
-    await downloadZip(files, "ruff-playground");
+    const file = settings.settingsFormat === "toml" ? "ruff.toml" : "ruff.json";
+    await downloadZip(
+      { "main.py": pythonSource, [file]: settings.settingsSource },
+      "ruff-playground",
+    );
   }, [pythonSource, settings]);
 
   if (initPromise.current == null) {
@@ -96,41 +102,42 @@ export default function Chrome() {
       setRevision((revision) => revision + 1);
 
       if (settings != null) {
-        persistLocal({ pythonSource: source, settingsSource: settings });
+        persistLocal({ pythonSource: source, ...settings });
       }
     },
     [settings],
   );
 
   const handleSettingsChanged = useCallback(
-    (settings: string) => {
+    (settingsSource: string) => {
+      const settings = { settingsSource, settingsFormat };
       setSettings(settings);
       setRevision((revision) => revision + 1);
 
       if (pythonSource != null) {
-        persistLocal({ pythonSource: pythonSource, settingsSource: settings });
+        persistLocal({ pythonSource, ...settings });
       }
     },
-    [pythonSource],
+    [pythonSource, settingsFormat],
   );
 
   const handleResetClicked = useCallback(() => {
     const pythonSource = DEFAULT_PYTHON_SOURCE;
-    const settings = stringify(Workspace.defaultSettings());
+    const settings = defaultSettings(settingsFormat);
 
     resetModel("main.py", pythonSource);
-    resetModel("ruff.json", settings);
-    persistLocal({ pythonSource, settingsSource: settings });
+    resetModel(`ruff.${settingsFormat}`, settings.settingsSource);
+    persistLocal({ pythonSource, ...settings });
     setPythonSource(pythonSource);
     setSettings(settings);
-  }, []);
+  }, [settingsFormat]);
 
   const source: Source | null = useMemo(() => {
     if (pythonSource == null || settings == null) {
       return null;
     }
 
-    return { pythonSource, settingsSource: settings };
+    return { pythonSource, ...settings };
   }, [settings, pythonSource]);
 
   return (
@@ -165,7 +172,7 @@ export default function Chrome() {
 // Run once during startup. Initializes monaco, loads the wasm file, and restores the previous editor state.
 async function startPlayground(): Promise<{
   sourceCode: string;
-  settings: string;
+  settings: SettingsFile;
   ruffVersion: string;
 }> {
   const ruff = await initRuff();
@@ -183,16 +190,17 @@ async function startPlayground(): Promise<{
     fileMatch: ["ruff.json"],
     schema: ruffSchema,
   });
+  configureToml("ruff.toml", ruffSchema);
 
   const response = await restore();
-  const [settingsSource, pythonSource] = response ?? [
-    stringify(Workspace.defaultSettings()),
+  const [settings, pythonSource] = response ?? [
+    defaultSettings(DEFAULT_SETTINGS_FORMAT),
     DEFAULT_PYTHON_SOURCE,
   ];
 
   return {
     sourceCode: pythonSource,
-    settings: settingsSource,
+    settings,
     ruffVersion: Workspace.version(),
   };
 }
