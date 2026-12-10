@@ -729,25 +729,38 @@ An ordinary `*tuple[Never, ...]` can be empty, so the source could have just one
 static_assert(not is_subtype_of(tuple[int, *tuple[Never, ...]], Target))
 ```
 
-Sometimes only an intermediate length works. At length three, the first `int` would have to match
-`str`. At length five or more, the `str` would have to match `int`. Only length four aligns the
-`str` and `bytes` in both tuples.
+Expanding `LongTarget` to fixed lengths shows why only length four works.
 
 ```py
 type LongSource = Bottom[tuple[int, str, bytes, *tuple[Any, ...]]]
-type LongFixed = tuple[int, str, bytes, None]
 type LongTarget = tuple[*tuple[int, ...], str, bytes, None]
+type TargetAtFour = tuple[int, str, bytes, None]
 
-static_assert(is_subtype_of(LongSource, LongFixed))
-static_assert(is_subtype_of(LongFixed, LongTarget))
+# At length three, the first element is `int` in the source and `str` in the target.
+static_assert(not is_subtype_of(LongSource, tuple[str, bytes, None]))
+
+# At length four, the first three elements match and the bottom segment supplies `None`.
+static_assert(is_subtype_of(LongSource, TargetAtFour))
+static_assert(is_subtype_of(TargetAtFour, LongTarget))
+
+# At length five or more, the target requires a second `int` where the source has `str`.
+static_assert(not is_subtype_of(LongSource, tuple[int, int, str, bytes, None]))
+
 static_assert(is_subtype_of(LongSource, LongTarget))
+```
 
+The same alignment works in reverse, with the variable `int` segment at the end.
+
+```py
 type ReversedLongSource = Bottom[tuple[*tuple[Any, ...], bytes, str, int]]
-type ReversedLongFixed = tuple[None, bytes, str, int]
 type ReversedLongTarget = tuple[None, bytes, str, *tuple[int, ...]]
+type ReversedTargetAtFour = tuple[None, bytes, str, int]
 
-static_assert(is_subtype_of(ReversedLongSource, ReversedLongFixed))
-static_assert(is_subtype_of(ReversedLongFixed, ReversedLongTarget))
+static_assert(not is_subtype_of(ReversedLongSource, tuple[None, bytes, str]))
+static_assert(is_subtype_of(ReversedLongSource, ReversedTargetAtFour))
+static_assert(is_subtype_of(ReversedTargetAtFour, ReversedLongTarget))
+static_assert(not is_subtype_of(ReversedLongSource, tuple[None, bytes, str, int, int]))
+
 static_assert(is_subtype_of(ReversedLongSource, ReversedLongTarget))
 ```
 
