@@ -170,14 +170,27 @@ export default function Editor({
     [source.pythonSource],
   );
 
-  const deferredSource = useDeferredValue(source);
+  const { pythonSource, settingsSource } = useDeferredValue(source);
 
-  const checkResult: CheckResult = useMemo(() => {
-    const { pythonSource, settingsSource } = deferredSource;
-
+  const workspace = useMemo(() => {
     try {
       const config = JSON.parse(settingsSource);
-      const workspace = new Workspace(config, PositionEncoding.Utf16);
+      return new Workspace(config, PositionEncoding.Utf16);
+    } catch (error) {
+      return error instanceof Error ? error : new Error(String(error));
+    }
+  }, [settingsSource]);
+
+  const checkResult: CheckResult = useMemo(() => {
+    if (workspace instanceof Error) {
+      return {
+        diagnostics: [],
+        error: workspace.message,
+        secondary: null,
+      };
+    }
+
+    try {
       const diagnostics = workspace.check(pythonSource);
 
       let secondary: SecondaryPanelResult = null;
@@ -238,7 +251,7 @@ export default function Editor({
         secondary: null,
       };
     }
-  }, [deferredSource, secondaryTool]);
+  }, [workspace, pythonSource, secondaryTool]);
 
   const { defaultLayout, onLayoutChange } = useDefaultLayout({
     groupId: "main",
