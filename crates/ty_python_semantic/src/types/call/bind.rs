@@ -12470,15 +12470,17 @@ impl<'db> BindingError<'db> {
                 if let Some(builder) =
                     context.report_lint(&CALL_TO_FUNCTION_WITH_UNKNOWN_SIGNATURE, range)
                 {
-                    let callable_ty_display = callable_ty.display(db, env);
-                    let mut diag = builder.into_diagnostic(format_args!(
-                        "Object of type `{callable_ty_display}` is not safe to call; \
-                        its signature is not known"
-                    ));
-                    diag.info(
-                        "This type includes all possible callables, so it cannot safely be called \
-                        because there is no valid set of arguments for it",
-                    );
+                    let mut diag = if let Some(description) = describe_callable() {
+                        builder.into_diagnostic(format_args!(
+                            "Cannot safely call {description} because its signature is unknown"
+                        ))
+                    } else {
+                        builder.into_diagnostic(format_args!(
+                            "Object of type `{}` is not safe to call; its signature is not known",
+                            callable_ty.display(db, env)
+                        ))
+                    };
+                    diag.info("No argument list is valid for every possible signature");
                     if let Some(compound_diag) = compound_diag {
                         compound_diag.add_context(db, env, &mut diag);
                     }

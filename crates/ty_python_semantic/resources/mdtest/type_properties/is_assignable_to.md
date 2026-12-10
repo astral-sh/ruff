@@ -1045,10 +1045,9 @@ from ty_extensions._internal import is_assignable_to
 static_assert(is_assignable_to(tuple[int], ~tuple[Any]))
 static_assert(is_assignable_to(tuple[()], ~tuple[Any]))
 
-# But the bottom materialization of `tuple[Any, ...]` is `tuple[Never, ...]`,
-# which simplifies to `tuple[()]`, so `tuple[int]` is still assignable to
-# `~tuple[Any, ...]`, but `tuple[()]` is not
-static_assert(is_assignable_to(tuple[int], ~tuple[Any, ...]))
+# The bottom materialization of `tuple[Any, ...]` is a subtype of every tuple
+# type, so neither of these tuples is disjoint from it.
+static_assert(not is_assignable_to(tuple[int], ~tuple[Any, ...]))
 static_assert(not is_assignable_to(tuple[()], ~tuple[Any, ...]))
 
 # Similarly, the bottom materialization of `Sequence[Any]` is `Sequence[Never]`,

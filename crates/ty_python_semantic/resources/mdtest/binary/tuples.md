@@ -58,6 +58,18 @@ def _(one_two: OneTwo, x: IntTuple, y: StrTuple, three_four: ThreeFour):
     reveal_type(one_two + y + three_four + x)  # revealed: tuple[Literal[1], Literal[2], *tuple[int | str, ...]]
 ```
 
+## Repetition of empty tuples
+
+Repeating an empty tuple preserves its length, even when the multiplier is unknown.
+
+```py
+def repeat(empty: tuple[()], count: int) -> None:
+    reveal_type(empty * count)  # revealed: tuple[()]
+    reveal_type(count * empty)  # revealed: tuple[()]
+    reveal_type(empty.__mul__(2))  # revealed: tuple[()]
+    reveal_type(empty.__rmul__(2))  # revealed: tuple[()]
+```
+
 ## Union operands
 
 Concatenation preserves the possible lengths and element types of each tuple in a union.

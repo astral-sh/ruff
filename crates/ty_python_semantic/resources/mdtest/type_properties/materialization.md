@@ -609,6 +609,75 @@ def _(
     reveal_type(bottom_aiu)  # revealed: Bottom[list[tuple[Any, int, Unknown]]]
 ```
 
+## Gradual tuple length
+
+`tuple[Any, ...]` can materialize to both `tuple[()]` and `tuple[int]`. Its bottom materialization
+is a subtype of both. We keep it distinct from `Never` because it still describes a tuple.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Any, Never
+from ty_extensions import Bottom, Top, static_assert
+from ty_extensions._internal import Unknown, is_assignable_to, is_equivalent_to, is_subtype_of
+
+def _(x: Bottom[tuple[Any, ...]]):
+    reveal_type(x)  # revealed: Bottom[tuple[Any, ...]]
+    empty: tuple[()] = x
+    one: tuple[int] = x
+    other: str = x  # error: [invalid-assignment]
+
+type B = Bottom[tuple[Any, ...]]
+
+class IntTuple(tuple[int]): ...
+
+static_assert(is_subtype_of(B, tuple[()]))
+static_assert(is_subtype_of(B, tuple[int]))
+static_assert(is_subtype_of(B, tuple[Never, Never]))
+static_assert(is_subtype_of(B, tuple[str, ...]))
+static_assert(is_subtype_of(B, tuple[int, *tuple[str, ...], bytes]))
+static_assert(is_subtype_of(B, tuple[Any, ...]))
+static_assert(not is_subtype_of(B, IntTuple))
+static_assert(not is_subtype_of(B, str))
+static_assert(not is_subtype_of(B, Never))
+static_assert(is_assignable_to(tuple[Any, ...], B))
+static_assert(not is_assignable_to(tuple[()], B))
+static_assert(not is_assignable_to(tuple[Never], B))
+static_assert(not is_assignable_to(tuple[Never, ...], B))
+static_assert(is_equivalent_to(Bottom[tuple[Unknown, ...]], B))
+static_assert(is_equivalent_to(Top[B], B))
+static_assert(is_equivalent_to(Bottom[B], B))
+static_assert(is_equivalent_to(Top[tuple[Any, ...]], tuple[object, ...]))
+```
+
+Only the gradual segment can vary in length. The fixed elements must still match.
+
+```py
+type Mixed = Bottom[tuple[int, *tuple[Any, ...], str]]
+
+def _(x: Bottom[tuple[int, *tuple[Any, ...], str]]):
+    reveal_type(x)  # revealed: tuple[int, *Bottom[tuple[Any, ...]], str]
+
+static_assert(is_subtype_of(B, Mixed))
+static_assert(not is_subtype_of(Mixed, B))
+static_assert(is_subtype_of(Mixed, tuple[int, str]))
+static_assert(is_subtype_of(Mixed, tuple[int, bytes, str]))
+static_assert(not is_subtype_of(Mixed, tuple[int]))
+static_assert(not is_subtype_of(Mixed, tuple[int, bytes]))
+static_assert(not is_subtype_of(Mixed, tuple[bool, str]))
+static_assert(is_subtype_of(Mixed, tuple[int, *tuple[bytes, ...], str]))
+static_assert(not is_subtype_of(Mixed, tuple[int, ...]))
+```
+
+The same fixed element can be the first and last element when the variable portions are empty.
+
+```py
+static_assert(is_subtype_of(Bottom[tuple[int, *tuple[Any, ...]]], tuple[*tuple[str, ...], int]))
+```
+
 ## Gradual tuple length in invariant positions
 
 An unrestricted variable-length tuple with dynamic elements can materialize to an empty tuple. The
@@ -660,8 +729,7 @@ families.
 ```py
 FixedTupleAlias = TypeAliasType("FixedTupleAlias", tuple[int])
 
-# TODO: Resolve aliases around the entire tuple in invariant subtyping.
-static_assert(is_subtype_of(list[FixedTupleAlias], Top[list[tuple[Any, ...]]]))  # error: [static-assert-error]
+static_assert(is_subtype_of(list[FixedTupleAlias], Top[list[tuple[Any, ...]]]))
 ```
 
 A gradual fixed-length tuple has a narrower materialization range than an unrestricted gradual
@@ -731,9 +799,12 @@ static_assert(not is_subtype_of(list[tuple[()]], Top[list[tuple[*tuple[Any, ...]
 static_assert(is_disjoint_from(list[tuple[()]], Top[list[tuple[*tuple[Any, ...], int]]]))
 ```
 
-TODO: Handle valid mixed gradual-length tuples without losing their required prefix and suffix
-elements. For example, `list[tuple[int, str]]` should be a subtype of
-`Top[list[tuple[int, *tuple[Any, ...]]]]`.
+A gradual segment can supply the remaining elements after matching the fixed prefix or suffix.
+
+```py
+static_assert(is_subtype_of(list[tuple[int, str]], Top[list[tuple[int, *tuple[Any, ...]]]]))
+static_assert(is_subtype_of(list[tuple[int, str]], Top[list[tuple[*tuple[Any, ...], str]]]))
+```
 
 ## Gradual tuple length with aliased elements
 

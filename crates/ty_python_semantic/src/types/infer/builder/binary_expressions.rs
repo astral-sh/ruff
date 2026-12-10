@@ -236,16 +236,8 @@ impl<'db> BinaryInferenceState<'db> {
                 result.add_in_place(*alternative);
             }
         }
-        let elements = elements.build();
-        // A fixed tuple containing Never can be inhabited by a subclass. Widening must not
-        // turn a nonempty tuple into `tuple[()]`, as `tuple[Never, ...]` would do.
-        let elements = if elements.is_never() {
-            Type::object()
-        } else {
-            elements
-        };
         result
-            .add(Type::homogeneous_tuple(db, env, elements))
+            .add(Type::homogeneous_tuple(db, env, elements.build()))
             .build()
     }
 }
@@ -862,11 +854,6 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                             .iter_element_types(db)
                             .chain(right_tuple.iter_element_types(db)),
                     );
-                    let elements = if elements.is_never() {
-                        Type::object()
-                    } else {
-                        elements
-                    };
                     return Some(Type::homogeneous_tuple(db, env, elements));
                 }
                 let tuple = TupleSpecBuilder::from(left_tuple.as_ref())

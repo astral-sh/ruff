@@ -1737,6 +1737,22 @@ exactly_zero()
 exactly_zero(1)  # error: [too-many-positional-arguments]
 ```
 
+Unpacking `tuple[Never, ...]` allows a call with no arguments. Unpacking the bottom materialization
+of a gradual tuple rules out *every* argument list.
+
+```py
+from typing import Any, Never
+from ty_extensions import Bottom
+
+def empty(*args: *tuple[Never, ...]) -> None: ...
+def impossible(*args: *Bottom[tuple[Any, ...]]) -> None: ...
+
+empty()  # ok
+empty(1)  # error: [invalid-argument-type]
+impossible()  # error: [call-to-function-with-unknown-signature]
+impossible(1)  # error: [call-to-function-with-unknown-signature]
+```
+
 ### Unpacked variadic arity errors preserve element diagnostics
 
 Matched tuple elements should still be checked when a call has the wrong arity.
