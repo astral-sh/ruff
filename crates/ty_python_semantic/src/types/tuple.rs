@@ -10,8 +10,8 @@
 //!
 //! The description of which elements can appear in a `tuple` is called a [`TupleSpec`]. Other
 //! things besides `tuple` instances can be described by a tuple spec — for instance, the targets
-//! of an unpacking assignment. A `tuple` specialization can include `Never` as a fixed-length
-//! element because a user-defined tuple subclass can inhabit that type.
+//! of an unpacking assignment. We preserve `Never` elements in both fixed- and variable-length
+//! tuples so that, for example, `tuple[Never]` is a subtype of `tuple[Never, ...]`.
 
 use crate::types::typevar::TypeVarSet;
 use crate::{Program, ProgramEnvironment};
@@ -34,7 +34,8 @@ use crate::types::set_theoretic::RecursivelyDefined;
 use crate::types::visitor::any_over_type_expanding_aliases;
 use crate::types::{
     ApplyTypeMappingVisitor, BoundTypeVarInstance, ErrorContext, FindLegacyTypeVarsVisitor,
-    IntersectionType, RecursiveTypeNormalizer, Type, TypeContext, TypeMapping, UnionType,
+    IntersectionType, MaterializationKind, RecursiveTypeNormalizer, Type, TypeContext, TypeMapping,
+    UnionType,
 };
 use crate::{Db, FxOrderSet};
 use ty_python_core::Truthiness;
@@ -154,6 +155,7 @@ pub(super) fn walk_tuple_type<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>
                 visitor.visit_type(db, element);
             }
             match tuple.variable() {
+                VariableSegment::Bottom => {}
                 VariableSegment::Homogeneous(element) => {
                     visitor.visit_type(db, element);
                 }
@@ -178,19 +180,6 @@ impl<'db> TupleType<'db> {
         env: &ProgramEnvironment<'db>,
         spec: &TupleSpec<'db>,
     ) -> Self {
-        // If the variable-length portion is Never, it can only be instantiated with zero elements.
-        // That means this isn't a variable-length tuple after all!
-        if let TupleSpec::Variable(tuple) = spec
-            && matches!(tuple.variable(), VariableSegment::Homogeneous(Type::Never))
-        {
-            let tuple = TupleSpec::Fixed(FixedLengthTuple::from_elements(
-                tuple
-                    .iter_prefix_elements()
-                    .chain(tuple.iter_suffix_elements()),
-            ));
-            return TupleType::new_internal(db, env.program(db), tuple);
-        }
-
         TupleType::new_internal(db, env.program(db), spec)
     }
 
@@ -245,10 +234,7 @@ impl<'db> TupleType<'db> {
         env: &ProgramEnvironment<'db>,
         element: Type<'db>,
     ) -> Self {
-        match element {
-            Type::Never => TupleType::empty(db, env),
-            _ => TupleType::new_internal(db, env.program(db), TupleSpec::homogeneous(element)),
-        }
+        TupleType::new_internal(db, env.program(db), TupleSpec::homogeneous(element))
     }
 
     /// Packs a `TypeVarTuple` into the tuple value used for generic specialization relations.
@@ -318,19 +304,15 @@ impl<'db> TupleType<'db> {
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Self {
-        if type_mapping.is_structural() {
-            return TupleType::new_internal(
-                db,
-                self.program(db),
-                self.tuple(db)
-                    .apply_type_mapping_impl(db, type_mapping, tcx, visitor),
-            );
-        }
-        TupleType::new(
+        let program = if type_mapping.is_structural() {
+            self.program(db)
+        } else {
+            visitor.env.program(db)
+        };
+        TupleType::new_internal(
             db,
-            visitor.env,
-            &self
-                .tuple(db)
+            program,
+            self.tuple(db)
                 .apply_type_mapping_impl(db, type_mapping, tcx, visitor),
         )
     }
@@ -359,9 +341,30 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             Tuple::Fixed(source) => {
                 self.check_fixed_length_tuple_vs_tuple_spec(db, source, target.tuple(db))
             }
+            // With no fixed elements, the bottom segment alone is below every tuple.
+            Tuple::Variable(source)
+                if source.variable() == VariableSegment::Bottom
+                    && source.fixed_elements.is_empty() =>
+            {
+                self.always()
+            }
             Tuple::Variable(source_spec) => {
                 self.check_variable_length_vs_tuple_spec(db, source_spec, target.tuple(db))
             }
+        }
+    }
+
+    /// Returns the target segment to compare against. Subtyping must hold for every
+    /// materialization of a gradual length, including zero.
+    fn tuple_target_segment(
+        &self,
+        db: &'db dyn Db,
+        segment: VariableSegment<'db>,
+    ) -> VariableSegment<'db> {
+        if self.relation.is_subtyping() && segment.gradual_element_type(db, self.env).is_some() {
+            VariableSegment::Bottom
+        } else {
+            segment
         }
     }
 
@@ -441,7 +444,9 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     }
                 }
 
-                match target.variable() {
+                match self.tuple_target_segment(db, target.variable()) {
+                    // Even an empty sequence of elements is only one choice of length.
+                    VariableSegment::Bottom => self.never(),
                     VariableSegment::TypeVarTuple(typevartuple) => {
                         let packed = Type::heterogeneous_tuple(db, self.env, source_iter.copied());
                         result.and(db, self.constraints, || {
@@ -466,9 +471,18 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         &self,
         db: &'db dyn Db,
         source: &VariableLengthTuple<Type<'db>, VariableSegment<'db>>,
-        target: &TupleSpec<'db>,
+        target_spec: &TupleSpec<'db>,
     ) -> ConstraintSet<'db, 'c> {
-        match target {
+        let env = self.env;
+        // A bottom segment can supply any number of elements. A gradual segment can
+        // make the same choice for assignability, but not for subtyping.
+        let any_length_element = || match source.variable() {
+            VariableSegment::Bottom => Some(Type::Never),
+            segment if self.relation.is_assignability() => segment.gradual_element_type(db, env),
+            _ => None,
+        };
+
+        match target_spec {
             Tuple::Fixed(target) => {
                 // The `...` length specifier of a variable-length tuple type is interpreted
                 // differently depending on the type of the variable-length elements.
@@ -483,11 +497,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 //
                 // Unlike a dynamic homogeneous segment, a symbolic type variable tuple ranges
                 // over all specializations rather than making a gradual choice of length.
-                let env = self.env;
-                if !self.relation.is_assignability() {
-                    return self.never();
-                }
-                let Some(source_element) = source.variable().gradual_element_type(db, env) else {
+                let Some(source_element) = any_length_element() else {
                     return self.never();
                 };
 
@@ -523,7 +533,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     }
                 }
 
-                // The gradual segment supplies the remaining elements.
+                // The variable segment supplies the remaining elements.
                 result.and(db, self.constraints, || {
                     target_iter.when_all(db, self.constraints, |target_ty| {
                         self.check_type_pair(db, source_element, target_ty)
@@ -532,6 +542,52 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             }
 
             Tuple::Variable(target) => {
+                if self.tuple_target_segment(db, target.variable()) == VariableSegment::Bottom {
+                    // Additional fixed elements would commit us to a particular length
+                    // for part of the target's bottom segment.
+                    if source.prefix_len() > target.prefix_len()
+                        || source.suffix_len() > target.suffix_len()
+                        || any_length_element().is_none()
+                    {
+                        return self.never();
+                    }
+                    return self.check_tuple_boundaries(
+                        db,
+                        source,
+                        target,
+                        Type::Never,
+                        Type::Never,
+                    );
+                }
+
+                if source.variable() == VariableSegment::Bottom {
+                    // The bottom segment supplies any missing elements. Fixed elements
+                    // outside it still have to match the target.
+                    let Some(target_element) = target.variable().homogeneous_type() else {
+                        // A symbolic pack may be empty or contain arbitrary types.
+                        if source.len().minimum() > target.len().minimum() {
+                            return self.never();
+                        }
+                        return self.check_tuple_boundaries(
+                            db,
+                            source,
+                            target,
+                            Type::Never,
+                            Type::Never,
+                        );
+                    };
+                    return self
+                        .check_tuple_boundaries(db, source, target, Type::Never, target_element)
+                        .or(db, self.constraints, || {
+                            // The fixed ends can also meet across an empty segment. For
+                            // example, `tuple[int, *Bottom[tuple[Any, ...]]]` is below
+                            // `tuple[int]`, and therefore below `tuple[*tuple[str, ...], int]`.
+                            let fixed =
+                                FixedLengthTuple::from_elements(source.fixed_elements().copied());
+                            self.check_fixed_length_tuple_vs_tuple_spec(db, &fixed, target_spec)
+                        });
+                }
+
                 if let (
                     VariableSegment::TypeVarTuple(source_typevartuple),
                     VariableSegment::TypeVarTuple(target_typevartuple),
@@ -558,8 +614,6 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                             self.check_type_pair(db, source_ty, target_ty)
                         });
                 }
-
-                let env = self.env;
 
                 // TODO: Extend lazy inference for mixed gradual tuples: let gradual segments
                 // supply fixed target elements, and generate constraints for source packs that
@@ -920,6 +974,9 @@ pub(crate) type TupleSpec<'db> = Tuple<Type<'db>, VariableSegment<'db>>;
 /// `bytes` suffix are stored separately by [`VariableLengthTuple`].
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub enum VariableSegment<'db> {
+    /// The bottom materialization of `*tuple[Any, ...]`. It is a subtype of every
+    /// sequence of tuple elements. Even the empty sequence is a strict supertype.
+    Bottom,
     /// A segment whose elements all have the same type, such as `int` in `tuple[int, ...]`.
     Homogeneous(Type<'db>),
     /// An unpacked type variable tuple, such as `Ts` in `tuple[*Ts]`.
@@ -930,7 +987,7 @@ impl<'db> VariableSegment<'db> {
     pub(crate) const fn homogeneous_type(self) -> Option<Type<'db>> {
         match self {
             Self::Homogeneous(element) => Some(element),
-            Self::TypeVarTuple(_) => None,
+            Self::Bottom | Self::TypeVarTuple(_) => None,
         }
     }
 
@@ -950,13 +1007,14 @@ impl<'db> VariableSegment<'db> {
 
     pub(crate) const fn typevartuple(self) -> Option<BoundTypeVarInstance<'db>> {
         match self {
-            Self::Homogeneous(_) => None,
+            Self::Bottom | Self::Homogeneous(_) => None,
             Self::TypeVarTuple(typevartuple) => Some(typevartuple),
         }
     }
 
     pub(crate) fn element_type(self, _db: &'db dyn Db) -> Type<'db> {
         match self {
+            Self::Bottom => Type::Never,
             Self::Homogeneous(element) => element,
             Self::TypeVarTuple(_) => Type::object(),
         }
@@ -968,6 +1026,7 @@ impl<'db> VariableSegment<'db> {
     /// can still observe it. Runtime element operations must use [`Self::element_type`] instead.
     pub(super) fn tuple_class_type(self) -> Type<'db> {
         match self {
+            Self::Bottom => Type::Never,
             Self::Homogeneous(element) => element,
             Self::TypeVarTuple(typevartuple) => Type::TypeVar(typevartuple),
         }
@@ -2157,16 +2216,28 @@ impl<'db> VariableLengthTuple<Type<'db>, VariableSegment<'db>> {
             .map(|ty| ty.apply_type_mapping_impl(db, type_mapping, tcx, visitor));
 
         match self.variable() {
-            VariableSegment::Homogeneous(variable) => Self::mixed(
-                prefix,
-                VariableSegment::Homogeneous(variable.apply_type_mapping_impl(
-                    db,
-                    type_mapping,
-                    tcx,
-                    visitor,
-                )),
-                suffix,
-            ),
+            VariableSegment::Bottom => Self::mixed(prefix, VariableSegment::Bottom, suffix),
+            VariableSegment::Homogeneous(variable) => {
+                let mapped = variable.apply_type_mapping_impl(db, type_mapping, tcx, visitor);
+                // A gradual segment can materialize to any length. Materializing only its
+                // element type would give `*tuple[Never, ...]`, which still admits `()`.
+                // A cycle marker also has gradual length, but must survive materialization.
+                let segment = if matches!(mapped, Type::Never)
+                    && matches!(
+                        type_mapping,
+                        TypeMapping::Materialize(MaterializationKind::Bottom)
+                    )
+                    && self
+                        .variable()
+                        .gradual_element_type(db, visitor.env)
+                        .is_some()
+                {
+                    VariableSegment::Bottom
+                } else {
+                    VariableSegment::Homogeneous(mapped)
+                };
+                Self::mixed(prefix, segment, suffix)
+            }
             VariableSegment::TypeVarTuple(typevartuple) => {
                 let mapped = Type::TypeVar(typevartuple).apply_type_mapping_impl(
                     db,
@@ -2219,6 +2290,7 @@ impl<'db> VariableLengthTuple<Type<'db>, VariableSegment<'db>> {
             ty.find_legacy_typevars_impl(db, env, binding_context, typevars, visitor);
         }
         match self.variable() {
+            VariableSegment::Bottom => {}
             VariableSegment::Homogeneous(variable) => {
                 variable.find_legacy_typevars_impl(db, env, binding_context, typevars, visitor);
             }
@@ -2489,6 +2561,10 @@ impl<T, V> Tuple<T, V> {
 }
 
 impl<'db> Tuple<Type<'db>, VariableSegment<'db>> {
+    pub(crate) fn has_bottom_segment(&self) -> bool {
+        matches!(self, Self::Variable(tuple) if tuple.variable() == VariableSegment::Bottom)
+    }
+
     pub(crate) const fn homogeneous(element: Type<'db>) -> Self {
         Self::Variable(VariableLengthTuple::homogeneous(
             VariableSegment::Homogeneous(element),
