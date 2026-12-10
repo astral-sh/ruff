@@ -4422,6 +4422,17 @@ dependencies = [
 ]
 
 [[package]]
+name = "toml_wasm"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde-wasm-bindgen",
+ "toml 1.2.1+spec-1.1.0",
+ "toml_parser",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "toml_writer"
 version = "1.2.0+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

@@ -8,9 +8,22 @@
     "classnames": "^2.3.2",
     "fflate": "^0.8.2",
     "monaco-editor": "0.57.0",
-    "react-aria-components": "^1.16.0",
     "react": "^19.0.0",
-    "react-resizable-panels": "^4.0.0"
+    "react-aria-components": "^1.16.0",
+    "react-resizable-panels": "^4.0.0",
+    "toml_wasm": "file:toml_wasm",
+    "vscode-json-languageservice": "^5.7.2",
+    "vscode-languageserver-textdocument": "^1.0.16",
+    "vscode-languageserver-types": "^3.18.6"
   },
-  "exports": "./src/index.ts"
+  "exports": {
+    ".": "./src/index.ts",
+    "./tomlEditor": "./src/tomlEditor.ts",
+    "./toml.node": "./src/toml.node.ts"
+  },
+  "scripts": {
+    "build:wasm": "wasm-pack build ../../crates/toml_wasm --profile minimal-size --target web --out-dir ../../playground/shared/toml_wasm",
+    "dev:wasm": "wasm-pack build ../../crates/toml_wasm --dev --target web --out-dir ../../playground/shared/toml_wasm",
+    "test": "node --test tests/*.test.mjs"
+  }
 }
