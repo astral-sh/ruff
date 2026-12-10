@@ -7174,6 +7174,17 @@ impl<'db> CallInference<'_, 'db> {
                     actual.is_assignable_to(db, env, formal)
                 };
                 if !accepts {
+                    // A captured parameter like `x: Any` can fail the subtype check even
+                    // against itself. Prefer the merged fallback to dropping a valid signature.
+                    if *contributes_to_inference
+                        && return_variables.iter().any(|&(index, variable)| {
+                            variable.is_paramspec(db)
+                                && !specialization.types(db)[index].is_fully_static(db, env)
+                        })
+                        && self.accepts_arguments(specialization)
+                    {
+                        return None;
+                    }
                     continue 'specializations;
                 }
             }
