@@ -280,7 +280,7 @@ impl AlwaysFixableViolation for OverIndentedDocstringSectionUnderline {
 /// - [NumPy Style Guide](https://numpydoc.readthedocs.io/en/latest/format.html)
 /// - [Google Python Style Guide - Docstrings](https://google.github.io/styleguide/pyguide.html#38-comments-and-docstrings)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.71", category = Category::Restriction)]
+#[violation_metadata(stable_since = "v0.0.71", category = Category::Pedantic)]
 pub(crate) struct IncorrectlyCapitalizedDocstringSectionName {
     name: String,
 }
@@ -983,7 +983,7 @@ impl AlwaysFixableViolation for MissingBlankLineBeforeDocstringSection {
 /// - [PEP 287 – reStructuredText Docstring Format](https://peps.python.org/pep-0287/)
 /// - [NumPy Style Guide](https://numpydoc.readthedocs.io/en/latest/format.html)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.71", category = Category::Formatting)]
+#[violation_metadata(stable_since = "v0.0.71", category = Category::Pedantic)]
 pub(crate) struct MissingBlankLineAfterLastDocstringSection {
     name: String,
 }
@@ -1332,7 +1332,7 @@ impl Violation for UndocumentedParameter {
 /// - [NumPy Style Guide](https://numpydoc.readthedocs.io/en/latest/format.html)
 /// - [Google Python Style Guide - Docstrings](https://google.github.io/styleguide/pyguide.html#38-comments-and-docstrings)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.71", category = Category::Formatting)]
+#[violation_metadata(stable_since = "v0.0.71", category = Category::Pedantic)]
 pub(crate) struct ExtraBlankLineBeforeDocstringSectionContent {
     name: String,
 }
@@ -1429,7 +1429,7 @@ impl AlwaysFixableViolation for ExtraBlankLineBeforeDocstringSectionContent {
 /// - [NumPy docstring standard](https://numpydoc.readthedocs.io/en/latest/format.html)
 /// - [Google Python Style Guide](https://google.github.io/styleguide/pyguide.html#383-functions-and-methods)
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "0.15.3", category = Category::Restriction)]
+#[violation_metadata(preview_since = "0.15.3", category = Category::Pedantic)]
 pub(crate) struct IncorrectDocstringSectionOrder {
     current: String,
     previous: String,
