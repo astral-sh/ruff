@@ -71,7 +71,9 @@ use ty_python_core::expression::{Expression, ExpressionKind};
 use ty_python_core::scope::ScopeId;
 use ty_python_core::statement::StatementInner;
 use ty_python_core::unpack::Unpack;
-use ty_python_core::{ExpressionNodeKey, SemanticIndex, Statement, Truthiness, semantic_index};
+use ty_python_core::{
+    EvaluationMode, ExpressionNodeKey, SemanticIndex, Statement, Truthiness, semantic_index,
+};
 
 mod builder;
 mod legacy_type_alias;
@@ -570,6 +572,55 @@ pub(crate) fn infer_expression_types<'db>(
     tcx: TypeContext<'db>,
 ) -> &'db ExpressionInference<'db> {
     infer_expression_types_impl(db, InferExpression::new(db, expression, tcx))
+}
+
+/// Determines whether a context manager can suppress exceptions on this path.
+pub(crate) fn infer_context_manager_suppression<'db>(
+    db: &'db dyn Db,
+    expression: Expression<'db>,
+    is_async: bool,
+    mode: ReachabilityMode,
+) -> bool {
+    let input = InferExpression::predicate(db, expression, mode);
+    if is_async {
+        async_context_manager_suppresses(db, input)
+    } else {
+        sync_context_manager_suppresses(db, input)
+    }
+}
+
+/// Cache the whole predicate so repeated reachability walks can reuse one query result
+/// instead of looking up the expression's type and suppression behavior separately.
+/// Separate sync and async queries let local checks use the expression directly as their
+/// Salsa key, avoiding an extra dependency on interned arguments at every checkpoint.
+#[salsa::tracked(
+    returns(copy),
+    cycle_initial = |_, _, _, _| false,
+    heap_size = get_size2::GetSize::get_heap_size
+)]
+fn sync_context_manager_suppresses<'db>(db: &'db dyn Db, input: InferExpression<'db>) -> bool {
+    context_manager_suppresses(db, input, EvaluationMode::Sync)
+}
+
+#[salsa::tracked(
+    returns(copy),
+    cycle_initial = |_, _, _, _| false,
+    heap_size = get_size2::GetSize::get_heap_size
+)]
+fn async_context_manager_suppresses<'db>(db: &'db dyn Db, input: InferExpression<'db>) -> bool {
+    context_manager_suppresses(db, input, EvaluationMode::Async)
+}
+
+fn context_manager_suppresses<'db>(
+    db: &'db dyn Db,
+    input: InferExpression<'db>,
+    evaluation_mode: EvaluationMode,
+) -> bool {
+    let (expression, _) = input.into_inner(db);
+    let env = ProgramEnvironment::from_scope(expression.scope(db));
+    infer_expression_types_impl(db, input)
+        .expression_type(expression.node_ref(db))
+        .can_suppress_exceptions(db, &env, evaluation_mode)
 }
 
 /// A loop predicate can depend on bindings it guards in the previous iteration.

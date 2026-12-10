@@ -206,9 +206,10 @@ use crate::{
         KnownInstanceType, NarrowingConstraint, SpecialFormType, Type, UnionType,
         class_pattern_coverage_target, definite_match_pattern_type,
         definite_match_pattern_type_for_subject, equality_truthiness, expand_type,
-        infer_narrowing_constraints, infer_predicate_expression_type, infer_predicate_truthiness,
-        mapping_pattern_type, pattern_binding_fallthrough_type, same_enum_or_pattern_type,
-        sequence_pattern_type_builder, singleton_pattern_type,
+        infer_context_manager_suppression, infer_narrowing_constraints,
+        infer_predicate_expression_type, infer_predicate_truthiness, mapping_pattern_type,
+        pattern_binding_fallthrough_type, same_enum_or_pattern_type, sequence_pattern_type_builder,
+        singleton_pattern_type,
     },
 };
 use ruff_index::{Idx, IndexSlice};
@@ -217,9 +218,9 @@ use ruff_text_size::TextRange;
 use rustc_hash::{FxHashMap, FxHashSet};
 use smallvec::SmallVec;
 use ty_python_core::{
-    BindingWithConstraints, DeclarationWithConstraint, DeclarationsIterator, EvaluationMode,
-    FileScopeId, NarrowingEvaluator, PredicateNarrowingTargets, ScopedDefinitionId, SemanticIndex,
-    Truthiness, UseDefMap,
+    BindingWithConstraints, DeclarationWithConstraint, DeclarationsIterator, FileScopeId,
+    NarrowingEvaluator, PredicateNarrowingTargets, ScopedDefinitionId, SemanticIndex, Truthiness,
+    UseDefMap,
     definition::{DefinitionKind, DefinitionState},
     expression::Expression,
     narrowing_constraints::{
@@ -2205,32 +2206,6 @@ fn analyze_non_empty_iterable(
     }
 }
 
-/// Cache the whole predicate so repeated reachability walks can reuse one query result
-/// instead of looking up the expression's type and suppression behavior separately.
-#[salsa::tracked(
-    returns(copy),
-    cycle_initial = |_, _, _, _, _, _| false,
-    heap_size = get_size2::GetSize::get_heap_size
-)]
-fn context_manager_suppresses<'db>(
-    db: &'db dyn Db,
-    expression: Expression<'db>,
-    is_async: bool,
-    mode: ReachabilityMode,
-) -> bool {
-    let env = ProgramEnvironment::from_scope(expression.scope(db));
-    let evaluation_mode = if is_async {
-        EvaluationMode::Async
-    } else {
-        EvaluationMode::Sync
-    };
-    infer_predicate_expression_type(db, expression, mode).can_suppress_exceptions(
-        db,
-        &env,
-        evaluation_mode,
-    )
-}
-
 /// Evaluate a predicate, returning `Uninhabited` when it cannot produce a boolean outcome.
 ///
 /// Unlike ambiguous truthiness, an uninhabited condition does not make either branch reachable.
@@ -2251,8 +2226,10 @@ fn analyze_single(
         PredicateNode::ContextManagerSuppresses {
             expression,
             is_async,
-        } => Truthiness::from(context_manager_suppresses(db, expression, is_async, mode))
-            .negate_if(!predicate.is_positive),
+        } => Truthiness::from(infer_context_manager_suppression(
+            db, expression, is_async, mode,
+        ))
+        .negate_if(!predicate.is_positive),
         PredicateNode::FinallyNormalPathImpossible {
             scope,
             continuation,
