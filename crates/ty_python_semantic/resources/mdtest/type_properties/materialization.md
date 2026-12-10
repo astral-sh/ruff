@@ -678,6 +678,86 @@ The same fixed element can be the first and last element when the variable porti
 static_assert(is_subtype_of(Bottom[tuple[int, *tuple[Any, ...]]], tuple[*tuple[str, ...], int]))
 ```
 
+## Overlapping tuple prefixes and suffixes
+
+The bottom segment can supply the `bytes` needed to match the target's suffix. The source is a
+subtype of the target both directly and through the fixed-length tuple.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Any, Never
+from ty_extensions import Bottom, static_assert
+from ty_extensions._internal import is_subtype_of
+
+type Source = Bottom[tuple[int, *tuple[Any, ...]]]
+type Fixed = tuple[int, bytes]
+type Target = tuple[*tuple[str, ...], int, bytes]
+
+static_assert(is_subtype_of(Source, Fixed))
+static_assert(is_subtype_of(Fixed, Target))
+static_assert(is_subtype_of(Source, Target))
+
+def widen(x: Source) -> Fixed:
+    return x
+
+def indirect(x: Source) -> Target:
+    return widen(x)
+
+def direct(x: Source) -> Target:
+    return x
+```
+
+Reversing all three tuples preserves the subtype relationships.
+
+```py
+type ReversedSource = Bottom[tuple[*tuple[Any, ...], int]]
+type ReversedFixed = tuple[bytes, int]
+type ReversedTarget = tuple[bytes, int, *tuple[str, ...]]
+
+static_assert(is_subtype_of(ReversedSource, ReversedFixed))
+static_assert(is_subtype_of(ReversedFixed, ReversedTarget))
+static_assert(is_subtype_of(ReversedSource, ReversedTarget))
+```
+
+An ordinary `*tuple[Never, ...]` can be empty, so the source could have just one element.
+
+```py
+static_assert(not is_subtype_of(tuple[int, *tuple[Never, ...]], Target))
+```
+
+Sometimes only an intermediate length works. At length three, the first `int` would have to match
+`str`. At length five or more, the `str` would have to match `int`. Only length four aligns the
+`str` and `bytes` in both tuples.
+
+```py
+type LongSource = Bottom[tuple[int, str, bytes, *tuple[Any, ...]]]
+type LongFixed = tuple[int, str, bytes, None]
+type LongTarget = tuple[*tuple[int, ...], str, bytes, None]
+
+static_assert(is_subtype_of(LongSource, LongFixed))
+static_assert(is_subtype_of(LongFixed, LongTarget))
+static_assert(is_subtype_of(LongSource, LongTarget))
+
+type ReversedLongSource = Bottom[tuple[*tuple[Any, ...], bytes, str, int]]
+type ReversedLongFixed = tuple[None, bytes, str, int]
+type ReversedLongTarget = tuple[None, bytes, str, *tuple[int, ...]]
+
+static_assert(is_subtype_of(ReversedLongSource, ReversedLongFixed))
+static_assert(is_subtype_of(ReversedLongFixed, ReversedLongTarget))
+static_assert(is_subtype_of(ReversedLongSource, ReversedLongTarget))
+```
+
+If the fixed elements disagree at every length, the bottom segment cannot make them match.
+
+```py
+static_assert(not is_subtype_of(LongSource, tuple[*tuple[int, ...], str, float, None]))
+static_assert(not is_subtype_of(ReversedLongSource, tuple[None, float, str, *tuple[int, ...]]))
+```
+
 ## Gradual tuple length in invariant positions
 
 An unrestricted variable-length tuple with dynamic elements can materialize to an empty tuple. The
