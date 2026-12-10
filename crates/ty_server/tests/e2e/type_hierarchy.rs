@@ -7,6 +7,8 @@ use lsp_types::{
     TypeHierarchyPrepareRequest, TypeHierarchySubtypesRequest, TypeHierarchySupertypesRequest,
 };
 
+use ruff_db::system::SystemPath;
+
 use crate::TestServerBuilder;
 
 #[test]
@@ -37,9 +39,8 @@ class Derived(Base):
     Ok(())
 }
 
-/// Tests that we can query for multiple subtypes.
 #[test]
-fn simple_subtypes() -> anyhow::Result<()> {
+fn folderless_subtypes_include_the_current_file_even_if_shadowed() -> anyhow::Result<()> {
     let content = r#"class Base:
     pass
 
@@ -50,22 +51,31 @@ class Child2(Base):
     pass
 "#;
 
+    let path = "python/foo.py";
     let mut server = TestServerBuilder::new()?
-        .with_file("foo.py", content)?
+        .with_files([("src/foo.py", ""), (path, content)])?
         .build()
         .wait_until_workspaces_are_initialized();
 
-    server.open_text_document("foo.py", content, 1);
+    server.open_text_document(path, content, 1);
 
-    let items = prepare(&mut server, "foo.py", Position::new(0, 8)).unwrap();
+    let items = prepare(&mut server, path, Position::new(0, 8)).unwrap();
     assert_eq!(items[0].name, "Base");
 
-    let children = subtypes(&mut server, items[0].clone()).unwrap();
+    let item = items[0].clone();
+    let children = subtypes(&mut server, item.clone()).unwrap();
     assert_eq!(children.len(), 2);
-
     let names: Vec<_> = children.iter().map(|c| c.name.as_str()).collect();
     assert!(names.contains(&"Child1"));
     assert!(names.contains(&"Child2"));
+
+    let workspace = SystemPath::new("python");
+    server.add_workspace_folder(workspace, None)?;
+    server.change_workspace_folders([workspace], []);
+    server = server.wait_until_workspaces_are_initialized();
+
+    let children_after_adding_workspace = subtypes(&mut server, item).unwrap();
+    assert_eq!(children_after_adding_workspace.len(), 2);
 
     Ok(())
 }

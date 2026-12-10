@@ -513,6 +513,23 @@ impl ProjectMetadata {
             .map(|path| path.absolute(self.root(), system))
     }
 
+    pub(crate) fn has_project_configuration_or_explicit_roots(&self) -> bool {
+        matches!(
+            self.configuration_source,
+            ConfigurationSource::Ty | ConfigurationSource::ConfigFile(_)
+        ) || self
+            .options_in_precedence_order(&self.options, self.uv_workspace_options.as_deref())
+            .any(|options| {
+                options.environment.as_ref().is_some_and(|environment| {
+                    environment.root.is_some()
+                        || environment
+                            .extra_paths
+                            .as_ref()
+                            .is_some_and(|paths| !paths.is_empty())
+                })
+            })
+    }
+
     /// Loads the lower-precedence options from the user-level configuration file.
     pub fn apply_configuration_files(
         &mut self,
