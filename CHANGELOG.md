@@ -1,5 +1,311 @@
 # Changelog
 
+## 0.17.7
+
+Released on 2026-12-10.
+
+### Preview features
+
+- Support PEP 723 inline script configuration ([#29768](https://github.com/astral-sh/ruff/pull/29768), [#30607](https://github.com/astral-sh/ruff/pull/30607), [#30835](https://github.com/astral-sh/ruff/pull/30835), [#30836](https://github.com/astral-sh/ruff/pull/30836), [#30584](https://github.com/astral-sh/ruff/pull/30584), [#30615](https://github.com/astral-sh/ruff/pull/30615), [#30609](https://github.com/astral-sh/ruff/pull/30609))
+- \[`pedantic`\] Implement `empty-percent-format-cell` ([#31156](https://github.com/astral-sh/ruff/pull/31156))
+- \[`pycodestyle`\] Use the `indent-width` setting in `E111` and `E114` ([#28305](https://github.com/astral-sh/ruff/pull/28305))
+
+### Bug fixes
+
+- Escape diagnostic messages and paths in GitHub Actions and Azure Pipelines output ([#30831](https://github.com/astral-sh/ruff/pull/30831))
+- Fix unpacking operands in Python 3.15 dict comprehensions and generators ([#30881](https://github.com/astral-sh/ruff/pull/30881))
+- \[`flake8-pie`\] Preserve parentheses when simplifying nested dictionary unpacking (`PIE804`) ([#30629](https://github.com/astral-sh/ruff/pull/30629))
+- Reject invalid unpacking when only the left operand is parenthesized ([#30889](https://github.com/astral-sh/ruff/pull/30889))
+- Report missing parentheses around `yield` and generator expressions ([#31192](https://github.com/astral-sh/ruff/pull/31192))
+- Rescan after a file event queue overflow in `ruff check --watch` ([#31373](https://github.com/astral-sh/ruff/pull/31373))
+- Retain global preview mode in Ruff settings and the server ([#30576](https://github.com/astral-sh/ruff/pull/30576))
+- \[`ruff`\] Skip unused suppression checks when a file fails to parse (`RUF100`) ([#31422](https://github.com/astral-sh/ruff/pull/31422))
+- Sort parser diagnostics before merging them with lexer errors ([#31636](https://github.com/astral-sh/ruff/pull/31636))
+- \[`fastapi`\] Don't depend on other fixes being applied (`FAST002`) ([#29678](https://github.com/astral-sh/ruff/pull/29678))
+- \[`flake8-bugbear`\] Detect jumps in nested branches (`B012`) ([#30421](https://github.com/astral-sh/ruff/pull/30421))
+- \[`flake8-bugbear`\] Preserve non-name exception expressions in fix (`B014`) ([#31587](https://github.com/astral-sh/ruff/pull/31587))
+- \[`isort`\] Ignore trailing comma when splitting aliased imports (`I001`) ([#29693](https://github.com/astral-sh/ruff/pull/29693))
+- \[`pep8-naming`\] Allow trailing underscores in class names (`N801`) ([#31130](https://github.com/astral-sh/ruff/pull/31130))
+- \[`pydoclint`\] Stop parsing parameters at unknown NumPy and Google section headings (`DOC102`) ([#30148](https://github.com/astral-sh/ruff/pull/30148))
+- \[`pyflakes`\] Report loop variables in nested branches shadowing imports (`F402`) ([#30937](https://github.com/astral-sh/ruff/pull/30937))
+- \[`pylint`\] Allow `global` statements that skip an enclosing binding (`PLW0602`) ([#29832](https://github.com/astral-sh/ruff/pull/29832))
+- \[`pylint`\] Check additional comprehension clauses (`PLR1736`) ([#30320](https://github.com/astral-sh/ruff/pull/30320))
+- \[`pylint`\] Handle chained assignments in `eq-without-hash` (`PLW1641`) ([#30991](https://github.com/astral-sh/ruff/pull/30991))
+- \[`ruff`\] Honor `noqa` suppressions for `needless-else` (`RUF047`) ([#29671](https://github.com/astral-sh/ruff/pull/29671))
+- \[`ruff`\] Avoid flagging assignments inside `with` when the `yield` is outside (`RUF070`) ([#31054](https://github.com/astral-sh/ruff/pull/31054))
+- \[`pylint`\] Flag `from` imports that resolve to the current module (`PLW0406`) ([#31034](https://github.com/astral-sh/ruff/pull/31034))
+
+### Rule changes
+
+- Recognize `frozendict.fromkeys` as immutable (`B008`, `B039`, `RUF009`) ([#30890](https://github.com/astral-sh/ruff/pull/30890))
+
+- \[`fastapi`\] Avoid false positive for `Depends` shortcut (`FAST003`) ([#30570](https://github.com/astral-sh/ruff/pull/30570))
+
+- \[`ruff`\] Clarify that `invalid-rule-code` also applies to rule names (`RUF102`) ([#30657](https://github.com/astral-sh/ruff/pull/30657))
+
+- Improve the names of 196 lint rules ([#30465](https://github.com/astral-sh/ruff/pull/30465), [#30471](https://github.com/astral-sh/ruff/pull/30471), [#30475](https://github.com/astral-sh/ruff/pull/30475), [#30476](https://github.com/astral-sh/ruff/pull/30476), [#30477](https://github.com/astral-sh/ruff/pull/30477), [#30479](https://github.com/astral-sh/ruff/pull/30479), [#30482](https://github.com/astral-sh/ruff/pull/30482), [#30544](https://github.com/astral-sh/ruff/pull/30544), [#30660](https://github.com/astral-sh/ruff/pull/30660))
+
+    <details markdown="1">
+    <summary>Renamed rules</summary>
+
+    | Code       | Old name                                            | New name                                                |
+    | ---------- | --------------------------------------------------- | ------------------------------------------------------- |
+    | `A002`     | `builtin-argument-shadowing`                        | `builtin-parameter-shadowing`                           |
+    | `A006`     | `builtin-lambda-argument-shadowing`                 | `builtin-lambda-parameter-shadowing`                    |
+    | `ANN001`   | `missing-type-function-argument`                    | `unannotated-parameter`                                 |
+    | `ANN002`   | `missing-type-args`                                 | `unannotated-args`                                      |
+    | `ANN003`   | `missing-type-kwargs`                               | `unannotated-kwargs`                                    |
+    | `ANN201`   | `missing-return-type-public-function`               | `missing-return-annotation-for-public-function`         |
+    | `ANN202`   | `missing-return-type-private-function`              | `missing-return-annotation-for-private-function`        |
+    | `ANN204`   | `missing-return-type-special-method`                | `missing-return-annotation-for-special-method`          |
+    | `ANN205`   | `missing-return-type-static-method`                 | `missing-return-annotation-for-static-method`           |
+    | `ANN206`   | `missing-return-type-class-method`                  | `missing-return-annotation-for-class-method`            |
+    | `ARG001`   | `unused-function-argument`                          | `unused-function-parameter`                             |
+    | `ARG002`   | `unused-method-argument`                            | `unused-method-parameter`                               |
+    | `ARG003`   | `unused-class-method-argument`                      | `unused-class-method-parameter`                         |
+    | `ARG004`   | `unused-static-method-argument`                     | `unused-static-method-parameter`                        |
+    | `ARG005`   | `unused-lambda-argument`                            | `unused-lambda-parameter`                               |
+    | `ASYNC105` | `trio-sync-call`                                    | `trio-call-not-awaited`                                 |
+    | `ASYNC240` | `blocking-path-method-in-async-function`            | `blocking-path-call-in-async-function`                  |
+    | `B005`     | `strip-with-multi-characters`                       | `strip-with-duplicate-characters`                       |
+    | `B006`     | `mutable-argument-default`                          | `mutable-parameter-default`                             |
+    | `B008`     | `function-call-in-default-argument`                 | `function-call-in-parameter-default`                    |
+    | `B009`     | `get-attr-with-constant`                            | `getattr-with-constant`                                 |
+    | `B010`     | `set-attr-with-constant`                            | `setattr-with-constant`                                 |
+    | `B017`     | `assert-raises-exception`                           | `assert-raises-exception-or-base-exception`             |
+    | `B026`     | `star-arg-unpacking-after-keyword-arg`              | `star-arg-after-keyword`                                |
+    | `B034`     | `re-sub-positional-args`                            | `re-sub-positional-arguments`                           |
+    | `B043`     | `del-attr-with-constant`                            | `delattr-with-constant`                                 |
+    | `BLE001`   | `blind-except`                                      | `catch-exception-or-base-exception`                     |
+    | `COM819`   | `prohibited-trailing-comma`                         | `unnecessary-trailing-comma`                            |
+    | `D201`     | `blank-line-before-function`                        | `blank-line-before-function-docstring`                  |
+    | `D202`     | `blank-line-after-function`                         | `blank-line-after-function-docstring`                   |
+    | `D203`     | `incorrect-blank-line-before-class`                 | `incorrect-blank-line-before-class-docstring`           |
+    | `D204`     | `incorrect-blank-line-after-class`                  | `incorrect-blank-line-after-class-docstring`            |
+    | `D205`     | `missing-blank-line-after-summary`                  | `incorrect-blank-line-after-docstring-summary`          |
+    | `D207`     | `under-indentation`                                 | `under-indented-docstring-line`                         |
+    | `D208`     | `over-indentation`                                  | `over-indented-docstring-line`                          |
+    | `D209`     | `new-line-after-last-paragraph`                     | `missing-newline-after-last-docstring-paragraph`        |
+    | `D210`     | `surrounding-whitespace`                            | `whitespace-around-docstring-text`                      |
+    | `D211`     | `blank-line-before-class`                           | `blank-line-before-class-docstring`                     |
+    | `D212`     | `multi-line-summary-first-line`                     | `multiline-docstring-summary-on-separate-line`          |
+    | `D213`     | `multi-line-summary-second-line`                    | `multiline-docstring-summary-on-first-line`             |
+    | `D214`     | `overindented-section`                              | `over-indented-docstring-section`                       |
+    | `D215`     | `overindented-section-underline`                    | `over-indented-docstring-section-underline`             |
+    | `D300`     | `triple-single-quotes`                              | `unconventional-docstring-quotes`                       |
+    | `D400`     | `missing-trailing-period`                           | `docstring-summary-without-period`                      |
+    | `D401`     | `non-imperative-mood`                               | `non-imperative-docstring-summary`                      |
+    | `D403`     | `first-word-uncapitalized`                          | `docstring-starts-with-lowercase-letter`                |
+    | `D405`     | `non-capitalized-section-name`                      | `incorrectly-capitalized-docstring-section-name`        |
+    | `D406`     | `missing-new-line-after-section-name`               | `missing-newline-after-docstring-section-name`          |
+    | `D407`     | `missing-dashed-underline-after-section`            | `missing-docstring-section-underline`                   |
+    | `D408`     | `missing-section-underline-after-name`              | `blank-line-before-docstring-section-underline`         |
+    | `D409`     | `mismatched-section-underline-length`               | `incorrect-docstring-section-underline-length`          |
+    | `D410`     | `no-blank-line-after-section`                       | `missing-blank-line-after-docstring-section`            |
+    | `D411`     | `no-blank-line-before-section`                      | `missing-blank-line-before-docstring-section`           |
+    | `D412`     | `blank-lines-between-header-and-content`            | `extra-blank-line-before-docstring-section-content`     |
+    | `D413`     | `missing-blank-line-after-last-section`             | `missing-blank-line-after-last-docstring-section`       |
+    | `D415`     | `missing-terminal-punctuation`                      | `docstring-summary-without-terminal-punctuation`        |
+    | `D416`     | `missing-section-name-colon`                        | `docstring-section-name-without-colon`                  |
+    | `D417`     | `undocumented-param`                                | `undocumented-parameter`                                |
+    | `D420`     | `incorrect-section-order`                           | `incorrect-docstring-section-order`                     |
+    | `DOC102`   | `docstring-extraneous-parameter`                    | `extraneous-docstring-parameter`                        |
+    | `DOC201`   | `docstring-missing-returns`                         | `missing-docstring-returns-section`                     |
+    | `DOC202`   | `docstring-extraneous-returns`                      | `extraneous-docstring-returns-section`                  |
+    | `DOC402`   | `docstring-missing-yields`                          | `missing-docstring-yields-section`                      |
+    | `DOC403`   | `docstring-extraneous-yields`                       | `extraneous-docstring-yields-section`                   |
+    | `DOC501`   | `docstring-missing-exception`                       | `undocumented-raised-exception`                         |
+    | `DOC502`   | `docstring-extraneous-exception`                    | `extraneous-docstring-exception`                        |
+    | `E211`     | `whitespace-before-parameters`                      | `whitespace-before-open-bracket`                        |
+    | `E251`     | `unexpected-spaces-around-keyword-parameter-equals` | `unexpected-spaces-around-argument-or-parameter-equals` |
+    | `E301`     | `blank-line-between-methods`                        | `missing-blank-line-before-method`                      |
+    | `E302`     | `blank-lines-top-level`                             | `missing-blank-lines-before-top-level-definition`       |
+    | `E305`     | `blank-lines-after-function-or-class`               | `missing-blank-lines-after-top-level-definition`        |
+    | `E306`     | `blank-lines-before-nested-definition`              | `missing-blank-line-before-nested-definition`           |
+    | `EM101`    | `raw-string-in-exception`                           | `string-literal-in-exception`                           |
+    | `EM103`    | `dot-format-in-exception`                           | `str-format-in-exception`                               |
+    | `EXE001`   | `shebang-not-executable`                            | `non-executable-file-with-shebang`                      |
+    | `EXE002`   | `shebang-missing-executable-file`                   | `executable-file-without-shebang`                       |
+    | `F403`     | `undefined-local-with-import-star`                  | `star-import`                                           |
+    | `F405`     | `undefined-local-with-import-star-usage`            | `possibly-undefined-name-with-star-import`              |
+    | `F406`     | `undefined-local-with-nested-import-star-usage`     | `non-module-level-star-import`                          |
+    | `F501`     | `percent-format-invalid-format`                     | `percent-format-invalid-syntax`                         |
+    | `F504`     | `percent-format-extra-named-arguments`              | `percent-format-unused-named-arguments`                 |
+    | `F521`     | `string-dot-format-invalid-format`                  | `str-format-invalid-syntax`                             |
+    | `F522`     | `string-dot-format-extra-named-arguments`           | `str-format-unused-keyword-arguments`                   |
+    | `F523`     | `string-dot-format-extra-positional-arguments`      | `str-format-unused-positional-arguments`                |
+    | `F524`     | `string-dot-format-missing-arguments`               | `str-format-missing-arguments`                          |
+    | `F525`     | `string-dot-format-mixing-automatic`                | `str-format-mixed-placeholder-numbering`                |
+    | `FBT001`   | `boolean-type-hint-positional-argument`             | `boolean-annotated-positional-parameter`                |
+    | `FBT002`   | `boolean-default-value-positional-argument`         | `boolean-positional-parameter-default`                  |
+    | `FLY002`   | `static-join-to-f-string`                           | `unnecessary-str-join`                                  |
+    | `FURB101`  | `read-whole-file`                                   | `manual-path-read`                                      |
+    | `FURB103`  | `write-whole-file`                                  | `manual-path-write`                                     |
+    | `FURB110`  | `if-exp-instead-of-or-operator`                     | `if-expr-with-body-as-condition`                        |
+    | `FURB116`  | `f-string-number-format`                            | `sliced-integer-base-conversion`                        |
+    | `FURB152`  | `math-constant`                                     | `hardcoded-math-constant`                               |
+    | `FURB154`  | `repeated-global`                                   | `consecutive-global-or-nonlocal-statements`             |
+    | `G001`     | `logging-string-format`                             | `logging-str-format`                                    |
+    | `G201`     | `logging-exc-info`                                  | `logging-error-with-exc-info`                           |
+    | `INT001`   | `f-string-in-get-text-func-call`                    | `f-string-in-gettext-call`                              |
+    | `INT002`   | `format-in-get-text-func-call`                      | `str-format-in-gettext-call`                            |
+    | `INT003`   | `printf-in-get-text-func-call`                      | `printf-in-gettext-call`                                |
+    | `LOG002`   | `invalid-get-logger-argument`                       | `file-path-as-logger-name`                              |
+    | `LOG004`   | `log-exception-outside-except-handler`              | `logging-exception-outside-except-handler`              |
+    | `LOG007`   | `exception-without-exc-info`                        | `logging-exception-with-falsy-exc-info`                 |
+    | `LOG009`   | `undocumented-warn`                                 | `logging-warn-constant`                                 |
+    | `LOG014`   | `exc-info-outside-except-handler`                   | `logging-exc-info-outside-except-handler`               |
+    | `N801`     | `invalid-class-name`                                | `non-camel-case-class-name`                             |
+    | `N802`     | `invalid-function-name`                             | `non-lowercase-function-name`                           |
+    | `N803`     | `invalid-argument-name`                             | `non-lowercase-parameter-name`                          |
+    | `N804`     | `invalid-first-argument-name-for-class-method`      | `class-method-receiver-not-named-cls`                   |
+    | `N805`     | `invalid-first-argument-name-for-method`            | `instance-method-receiver-not-named-self`               |
+    | `N813`     | `camelcase-imported-as-lowercase`                   | `camel-case-imported-as-lowercase`                      |
+    | `N814`     | `camelcase-imported-as-constant`                    | `camel-case-imported-as-constant`                       |
+    | `N817`     | `camelcase-imported-as-acronym`                     | `camel-case-imported-as-acronym`                        |
+    | `N818`     | `error-suffix-on-exception-name`                    | `exception-class-without-error-suffix`                  |
+    | `PLE0211`  | `no-method-argument`                                | `method-without-parameters`                             |
+    | `PLE1205`  | `logging-too-many-args`                             | `logging-too-many-arguments`                            |
+    | `PLE1206`  | `logging-too-few-args`                              | `logging-too-few-arguments`                             |
+    | `PLE1507`  | `invalid-envvar-value`                              | `invalid-getenv-key`                                    |
+    | `PLE2510`  | `invalid-character-backspace`                       | `unescaped-backspace-character`                         |
+    | `PLE2512`  | `invalid-character-sub`                             | `unescaped-substitute-character`                        |
+    | `PLE2513`  | `invalid-character-esc`                             | `unescaped-escape-character`                            |
+    | `PLE2514`  | `invalid-character-nul`                             | `unescaped-null-character`                              |
+    | `PLE2515`  | `invalid-character-zero-width-space`                | `unescaped-zero-width-space-character`                  |
+    | `PLR0202`  | `no-classmethod-decorator`                          | `non-decorator-classmethod`                             |
+    | `PLR0203`  | `no-staticmethod-decorator`                         | `non-decorator-staticmethod`                            |
+    | `PLR0913`  | `too-many-arguments`                                | `too-many-parameters`                                   |
+    | `PLR0917`  | `too-many-positional-arguments`                     | `too-many-positional-parameters`                        |
+    | `PLR1704`  | `redefined-argument-from-local`                     | `redefined-parameter-from-local`                        |
+    | `PLR1708`  | `stop-iteration-return`                             | `raise-stop-iteration-in-generator`                     |
+    | `PLR6301`  | `no-self-use`                                       | `unused-self`                                           |
+    | `PLW0129`  | `assert-on-string-literal`                          | `assert-string-literal`                                 |
+    | `PLW0211`  | `bad-staticmethod-argument`                         | `bad-staticmethod-parameter`                            |
+    | `PLW2901`  | `redefined-loop-name`                               | `redefined-for-or-with-target`                          |
+    | `PT002`    | `pytest-fixture-positional-args`                    | `pytest-fixture-positional-arguments`                   |
+    | `PT019`    | `pytest-fixture-param-without-value`                | `pytest-fixture-parameter-without-value`                |
+    | `PT026`    | `pytest-use-fixtures-without-parameters`            | `pytest-use-fixtures-without-arguments`                 |
+    | `PT028`    | `pytest-parameter-with-default-argument`            | `pytest-parameter-with-default-value`                   |
+    | `PYI001`   | `unprefixed-type-param`                             | `public-type-var-in-stub`                               |
+    | `PYI003`   | `unrecognized-version-info-check`                   | `unrecognized-version-info-check-in-stub`               |
+    | `PYI004`   | `patch-version-comparison`                          | `patch-version-comparison-in-stub`                      |
+    | `PYI005`   | `wrong-tuple-length-version-comparison`             | `wrong-tuple-length-version-comparison-in-stub`         |
+    | `PYI007`   | `unrecognized-platform-check`                       | `unrecognized-platform-check-in-stub`                   |
+    | `PYI008`   | `unrecognized-platform-name`                        | `unrecognized-platform-name-in-stub`                    |
+    | `PYI011`   | `typed-argument-default-in-stub`                    | `complex-default-for-annotated-parameter-in-stub`       |
+    | `PYI012`   | `pass-in-class-body`                                | `pass-in-stub-class-body`                               |
+    | `PYI014`   | `argument-default-in-stub`                          | `complex-default-for-unannotated-parameter-in-stub`     |
+    | `PYI026`   | `type-alias-without-annotation`                     | `unannotated-type-alias-in-stub`                        |
+    | `PYI050`   | `no-return-argument-annotation-in-stub`             | `parameter-annotated-with-no-return`                    |
+    | `PYI051`   | `redundant-literal-union`                           | `literal-union-with-supertype`                          |
+    | `PYI053`   | `string-or-bytes-too-long`                          | `string-or-bytes-too-long-in-stub`                      |
+    | `PYI054`   | `numeric-literal-too-long`                          | `numeric-literal-too-long-in-stub`                      |
+    | `PYI057`   | `byte-string-usage`                                 | `deprecated-byte-string-type`                           |
+    | `PYI058`   | `generator-return-from-iter-method`                 | `iter-method-with-generator-return-annotation`          |
+    | `RET505`   | `superfluous-else-return`                           | `unnecessary-else-after-return`                         |
+    | `RET506`   | `superfluous-else-raise`                            | `unnecessary-else-after-raise`                          |
+    | `RET507`   | `superfluous-else-continue`                         | `unnecessary-else-after-continue`                       |
+    | `RET508`   | `superfluous-else-break`                            | `unnecessary-else-after-break`                          |
+    | `RUF008`   | `mutable-dataclass-default`                         | `mutable-dataclass-field-default`                       |
+    | `RUF009`   | `function-call-in-dataclass-default-argument`       | `function-call-in-dataclass-field-default`              |
+    | `RUF021`   | `parenthesize-chained-operators`                    | `unclear-boolean-precedence`                            |
+    | `RUF027`   | `missing-f-string-syntax`                           | `possibly-missing-f-string-prefix`                      |
+    | `RUF034`   | `useless-if-else`                                   | `if-expr-with-identical-branches`                       |
+    | `RUF040`   | `invalid-assert-message-literal-argument`           | `non-string-literal-as-assert-message`                  |
+    | `RUF061`   | `legacy-form-pytest-raises`                         | `pytest-legacy-callable-form`                           |
+    | `RUF100`   | `unused-noqa`                                       | `unused-suppression-comment`                            |
+    | `RUF101`   | `redirected-noqa`                                   | `renamed-rule-in-suppression-comment`                   |
+    | `RUF102`   | `invalid-rule-code`                                 | `unknown-rule-in-suppression-comment`                   |
+    | `S102`     | `exec-builtin`                                      | `exec`                                                  |
+    | `S106`     | `hardcoded-password-func-arg`                       | `hardcoded-password-argument`                           |
+    | `S107`     | `hardcoded-password-default`                        | `hardcoded-password-parameter-default`                  |
+    | `S307`     | `suspicious-eval-usage`                             | `eval`                                                  |
+    | `S312`     | `suspicious-telnet-usage`                           | `suspicious-telnetlib-usage`                            |
+    | `S321`     | `suspicious-ftp-lib-usage`                          | `suspicious-ftplib-usage`                               |
+    | `S608`     | `hardcoded-sql-expression`                          | `suspicious-sql-string-construction`                    |
+    | `SIM108`   | `if-else-block-instead-of-if-exp`                   | `if-else-assignment-to-same-variable`                   |
+    | `SIM113`   | `enumerate-for-loop`                                | `manual-loop-counter`                                   |
+    | `SIM114`   | `if-with-same-arms`                                 | `if-with-identical-branches`                            |
+    | `SIM115`   | `open-file-with-context-handler`                    | `open-file-without-context-manager`                     |
+    | `SIM212`   | `if-expr-with-twisted-arms`                         | `if-expr-with-negated-else-as-condition`                |
+    | `T203`     | `p-print`                                           | `pprint`                                                |
+    | `TC006`    | `runtime-cast-value`                                | `cast-with-unquoted-type`                               |
+    | `TRY002`   | `raise-vanilla-class`                               | `raise-exception-or-base-exception`                     |
+    | `TRY003`   | `raise-vanilla-args`                                | `raise-exception-with-message`                          |
+    | `TRY400`   | `error-instead-of-exception`                        | `logging-error-instead-of-exception`                    |
+    | `TRY401`   | `verbose-log-message`                               | `redundant-exception-in-logging-message`                |
+    | `UP008`    | `super-call-with-parameters`                        | `redundant-super-arguments`                             |
+    | `UP011`    | `lru-cache-without-parameters`                      | `lru-cache-call-without-arguments`                      |
+    | `UP013`    | `convert-typed-dict-functional-to-class`            | `functional-typed-dict`                                 |
+    | `UP014`    | `convert-named-tuple-functional-to-class`           | `functional-named-tuple`                                |
+    | `UP018`    | `native-literals`                                   | `unnecessary-literal-constructor`                       |
+    | `UP021`    | `replace-universal-newlines`                        | `subprocess-run-with-universal-newlines`                |
+    | `UP022`    | `replace-stdout-stderr`                             | `subprocess-run-with-piped-stdout-and-stderr`           |
+    | `UP030`    | `format-literals`                                   | `unnecessary-positional-str-format-indices`             |
+    | `UP032`    | `f-string`                                          | `str-format`                                            |
+    | `UP042`    | `replace-str-enum`                                  | `manual-str-enum`                                       |
+    | `UP043`    | `unnecessary-default-type-args`                     | `unnecessary-default-type-arguments`                    |
+
+    </details>
+
+### Performance
+
+- Avoid per-character style lookups in diagnostic rendering ([#30944](https://github.com/astral-sh/ruff/pull/30944))
+- Avoid quadratic fingerprint generation in GitLab reports ([#30724](https://github.com/astral-sh/ruff/pull/30724))
+- Decode consecutive escapes in bytes literals without repeated searches ([#30729](https://github.com/astral-sh/ruff/pull/30729))
+- Speed up normalization of snippet text in diagnostic rendering ([#30878](https://github.com/astral-sh/ruff/pull/30878))
+
+### CLI
+
+- Include rule names in warning and error messages ([#30575](https://github.com/astral-sh/ruff/pull/30575))
+
+### Documentation
+
+- Add OpenGraph unfurl image to docs ([#22839](https://github.com/astral-sh/ruff/pull/22839))
+- Fix `PTH208` and `RUF056` documentation examples ([#31039](https://github.com/astral-sh/ruff/pull/31039))
+- Remove Markdown support instructions for `ruff-pre-commit` ([#30979](https://github.com/astral-sh/ruff/pull/30979))
+- \[`airflow`\] Fix `AIR003` documentation example ([#31624](https://github.com/astral-sh/ruff/pull/31624))
+- \[`flake8-pyi`\] Document fix safety for `docstring-in-stub` (`PYI021`) ([#31374](https://github.com/astral-sh/ruff/pull/31374))
+- \[`pylint`\] Fix `PLR0912` documentation example ([#31371](https://github.com/astral-sh/ruff/pull/31371))
+- \[`pyupgrade`\] Clarify `UP006` fix safety ([#30843](https://github.com/astral-sh/ruff/pull/30843))
+- \[`refurb`\] Document fix safety for `delete-full-slice` (`FURB131`) ([#31379](https://github.com/astral-sh/ruff/pull/31379))
+- \[`refurb`\] Document fix safety for `implicit-cwd` (`FURB177`) ([#31380](https://github.com/astral-sh/ruff/pull/31380))
+- \[`ruff`\] Document fix safety for `unused-unpacked-variable` (`RUF059`) ([#31382](https://github.com/astral-sh/ruff/pull/31382))
+- \[`ruff`\] Fix `RUF043` documentation example ([#31199](https://github.com/astral-sh/ruff/pull/31199))
+- \[`ruff`\] Fix `RUF104` documentation example ([#31375](https://github.com/astral-sh/ruff/pull/31375))
+- \[`ruff`\] Make examples error out-of-the-box (`RUF026`, `RUF032`, `RUF039`, `RUF041`, `RUF045`, `RUF055`, `RUF064`) ([#30581](https://github.com/astral-sh/ruff/pull/30581))
+- \[`pylint`\] Note that `__hash__` is unsound for mutable classes (`PLW1641`) ([#31264](https://github.com/astral-sh/ruff/pull/31264))
+- Use dark colors for the rule legend in dark mode ([#30754](https://github.com/astral-sh/ruff/pull/30754))
+
+### Contributors
+
+- [@MichaReiser](https://github.com/MichaReiser)
+- [@baltasarblanco](https://github.com/baltasarblanco)
+- [@shehryaur](https://github.com/shehryaur)
+- [@KainanP](https://github.com/KainanP)
+- [@AlexxRussell](https://github.com/AlexxRussell)
+- [@cheeto734](https://github.com/cheeto734)
+- [@chris-buckminster](https://github.com/chris-buckminster)
+- [@Aschenbath](https://github.com/Aschenbath)
+- [@charliermarsh](https://github.com/charliermarsh)
+- [@fixfon](https://github.com/fixfon)
+- [@MANOGNYA24](https://github.com/MANOGNYA24)
+- [@tamird](https://github.com/tamird)
+- [@SohamShrivastava](https://github.com/SohamShrivastava)
+- [@CYJienn](https://github.com/CYJienn)
+- [@vivodi](https://github.com/vivodi)
+- [@LUX-ETVERITAS](https://github.com/LUX-ETVERITAS)
+- [@sbc100](https://github.com/sbc100)
+- [@hector2394](https://github.com/hector2394)
+- [@cwkang1998](https://github.com/cwkang1998)
+- [@Yoruxyv](https://github.com/Yoruxyv)
+- [@DrSkyle](https://github.com/DrSkyle)
+- [@Wimpykid1a](https://github.com/Wimpykid1a)
+- [@dualfroz](https://github.com/dualfroz)
+- [@janosh](https://github.com/janosh)
+- [@ntBre](https://github.com/ntBre)
+
 ## 0.17.6
 
 Released on 2026-11-19.
