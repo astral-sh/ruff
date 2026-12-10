@@ -1,6 +1,7 @@
 use std::ops::Deref;
 
-use serde::{Deserialize, Deserializer, Serialize};
+#[cfg(feature = "serde")]
+use serde::{Deserialize, Deserializer};
 use thiserror::Error;
 
 /// The normalized name of a package.
@@ -9,7 +10,8 @@ use thiserror::Error;
 /// For example, `---`, `.`, and `__` are all converted to a single `-`.
 ///
 /// See: <https://packaging.python.org/en/latest/specifications/name-normalization/>
-#[derive(Debug, Default, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Default, Clone, PartialEq, Eq, PartialOrd, Ord, Hash, get_size2::GetSize)]
+#[cfg_attr(feature = "serde", derive(serde::Serialize))]
 pub struct PackageName(String);
 
 impl PackageName {
@@ -19,16 +21,12 @@ impl PackageName {
             return Err(InvalidPackageNameError::Empty);
         }
 
-        if name.starts_with(['-', '_', '.']) {
-            return Err(InvalidPackageNameError::NonAlphanumericStart(
-                name.chars().next().unwrap(),
-            ));
+        if let Some(c @ ('-' | '_' | '.')) = name.chars().next() {
+            return Err(InvalidPackageNameError::NonAlphanumericStart(c));
         }
 
-        if name.ends_with(['-', '_', '.']) {
-            return Err(InvalidPackageNameError::NonAlphanumericEnd(
-                name.chars().last().unwrap(),
-            ));
+        if let Some(c @ ('-' | '_' | '.')) = name.chars().next_back() {
+            return Err(InvalidPackageNameError::NonAlphanumericEnd(c));
         }
 
         let Some(start) = name.find(|c: char| {
@@ -66,6 +64,16 @@ impl PackageName {
         Ok(Self(normalized))
     }
 
+    /// Extracts and normalizes the distribution name before any extras, version, URL or marker.
+    /// The package manager validates the rest of the requirement.
+    pub(super) fn from_requirement(requirement: &str) -> Option<Self> {
+        let requirement = requirement.trim_start();
+        let end = requirement
+            .find(|c: char| !c.is_ascii_alphanumeric() && !matches!(c, '-' | '_' | '.'))
+            .unwrap_or(requirement.len());
+        Self::new(requirement[..end].to_owned()).ok()
+    }
+
     /// Returns the underlying package name.
     fn as_str(&self) -> &str {
         &self.0
@@ -78,6 +86,7 @@ impl From<PackageName> for String {
     }
 }
 
+#[cfg(feature = "serde")]
 impl<'de> Deserialize<'de> for PackageName {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -102,7 +111,7 @@ impl Deref for PackageName {
 }
 
 #[derive(Error, Debug)]
-pub(crate) enum InvalidPackageNameError {
+enum InvalidPackageNameError {
     #[error("name must start with letter or number but it starts with '{0}'")]
     NonAlphanumericStart(char),
     #[error("name must end with letter or number but it ends with '{0}'")]
@@ -138,5 +147,29 @@ mod tests {
                 PackageName::new("friendly-bard".to_string()).unwrap(),
             );
         }
+    }
+
+    #[test]
+    fn requirement_names() {
+        assert_eq!(PackageName::from_requirement("foo").as_deref(), Some("foo"));
+        assert_eq!(
+            PackageName::from_requirement("  Friendly._-Bard[extra]>=1").as_deref(),
+            Some("friendly-bard")
+        );
+        assert_eq!(
+            PackageName::from_requirement("foo @ https://example.com/foo.whl").as_deref(),
+            Some("foo")
+        );
+        assert_eq!(
+            PackageName::from_requirement("foo; python_version >= '3.12'").as_deref(),
+            Some("foo")
+        );
+    }
+
+    #[test]
+    fn invalid_requirement_names() {
+        assert!(PackageName::from_requirement("").is_none());
+        assert!(PackageName::from_requirement("-foo").is_none());
+        assert!(PackageName::from_requirement("foo- >= 1").is_none());
     }
 }
