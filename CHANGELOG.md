@@ -46,7 +46,7 @@ Released on 2026-12-10.
 - Improve the names of 196 lint rules ([#30465](https://github.com/astral-sh/ruff/pull/30465), [#30471](https://github.com/astral-sh/ruff/pull/30471), [#30475](https://github.com/astral-sh/ruff/pull/30475), [#30476](https://github.com/astral-sh/ruff/pull/30476), [#30477](https://github.com/astral-sh/ruff/pull/30477), [#30479](https://github.com/astral-sh/ruff/pull/30479), [#30482](https://github.com/astral-sh/ruff/pull/30482), [#30544](https://github.com/astral-sh/ruff/pull/30544), [#30660](https://github.com/astral-sh/ruff/pull/30660))
 
     <details markdown="1">
-    <summary>Show all 196 rule renames</summary>
+    <summary>Renamed rules</summary>
 
     | Code       | Old name                                            | New name                                                |
     | ---------- | --------------------------------------------------- | ------------------------------------------------------- |
