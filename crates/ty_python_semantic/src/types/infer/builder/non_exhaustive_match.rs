@@ -8,6 +8,7 @@ use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
 use ruff_diagnostics::{Edit, Fix};
 use ruff_python_ast as ast;
+use ruff_python_stdlib::identifiers::is_identifier;
 use ruff_python_trivia::indentation_at_offset;
 use ruff_source_file::{LineRanges, UniversalNewlineIterator, find_newline};
 use ruff_text_size::{Ranged, TextSize};
@@ -51,37 +52,35 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         };
 
         let missing = finite_values(db, env, remaining);
+        let missing = missing.as_deref().filter(|values| !values.is_empty());
+
+        // Include the subject because a fully covered enum can share its name with one that
+        // still has missing members.
+        let displayed_types = missing.unwrap_or(std::slice::from_ref(&remaining));
+        let display_settings = DisplaySettings::from_possibly_ambiguous_types(
+            db,
+            env,
+            displayed_types.iter().copied().chain([subject_type]),
+        );
+        let display_value =
+            |value: &Type<'db>| value.display_literal_value_with(db, env, display_settings.clone());
         let limit = if db.verbose() { usize::MAX } else { 3 };
 
-        let message = if let Some(missing_values) = missing.as_ref()
-            && !missing_values.is_empty()
-        {
-            let display_settings =
-                DisplaySettings::from_possibly_ambiguous_types(db, env, missing_values);
-
-            let displayed: Vec<_> = missing_values
-                .iter()
-                .take(limit)
-                .map(|value| value.display_literal_value_with(db, env, display_settings.clone()))
-                .collect();
-
-            let omitted = missing_values.len() - displayed.len();
-
-            let names = if omitted > 0 {
-                format!(
-                    "{} and {omitted} more",
-                    displayed
+        let message = if let Some(missing_values) = missing {
+            let names = match missing_values {
+                [one] => format!("`{}`", display_value(one)),
+                values if values.len() > limit => {
+                    let names = values
                         .iter()
-                        .map(|value| format!("`{value}`"))
-                        .join(", ")
-                )
-            } else if let [one] = displayed.as_slice() {
-                format!("`{one}`")
-            } else {
-                format_enumeration(&displayed)
+                        .take(limit)
+                        .map(display_value)
+                        .format_with(", ", |value, f| f(&format_args!("`{value}`")));
+                    format!("{names} and {} more", values.len() - limit)
+                }
+                values => format_enumeration(values.iter().map(display_value)),
             };
 
-            let (noun, verb) = match missing_values.as_slice() {
+            let (noun, verb) = match missing_values {
                 [value] if value.is_none(db) => ("", "is"),
                 [value] if value.is_enum_literal() => ("enum variant ", "is"),
                 [_] => ("value ", "is"),
@@ -93,13 +92,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         } else {
             format!(
                 "Match is not exhaustive: objects of type `{}` are not covered",
-                remaining.display(db, env)
+                remaining.display_with(db, env, display_settings.clone())
             )
         };
 
         let mut diagnostic = builder.into_diagnostic(&message);
 
-        let subject_type_display = subject_type.display(db, env);
+        let subject_type_display = subject_type.display_with(db, env, display_settings.clone());
 
         diagnostic.set_primary_annotation_message(format_args!(
             "Subject has type `{subject_type_display}`",
@@ -113,15 +112,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             diagnostic.set_concise_message(message);
         }
 
-        if let Some(missing_values) = missing.as_ref() {
-            // If the subject is confined to one enum, its annotations need only member names.
+        if let Some(missing_values) = missing {
+            // When the subject is a single enum, labels on its definition can use bare member
+            // names like `RED`. Keep the full lookup for names like `Color["not-green"]`.
             let is_single_enum_subject = missing_values
                 .iter()
                 .find_map(|value| value.as_enum_literal())
                 .is_some_and(|member| is_same_enum_domain(db, env, subject_type, member));
-
-            let display_settings =
-                DisplaySettings::from_possibly_ambiguous_types(db, env, missing_values);
 
             // Functional enum members share a definition instead of having individual ones.
             // Group their missing names by enum so the second loop can annotate each shared
@@ -136,12 +133,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     continue;
                 };
 
-                let name = if is_single_enum_subject {
-                    Either::Left(member.name(db))
+                let member_name = member.name(db);
+                let name = if is_single_enum_subject && is_identifier(member_name) {
+                    Either::Left(member_name)
                 } else {
-                    let display =
-                        value.display_literal_value_with(db, env, display_settings.clone());
-                    Either::Right(display)
+                    Either::Right(display_value(value))
                 };
 
                 if let Some(definition) = member.definition(db) {
@@ -187,21 +183,20 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     missing_values.len()
                 ));
             }
-        }
-
-        if contains_flag_instance(db, env, remaining) {
+        } else if contains_flag_instance(db, env, remaining) {
             diagnostic.info("An `enum.Flag` can have unnamed combinations of members");
             diagnostic
                 .info("See https://docs.python.org/3/howto/enum.html#combining-members-of-flag");
         }
 
-        let maybe_s = if matches!(missing.as_deref(), Some(&[_])) {
-            ""
-        } else {
-            "s"
-        };
-
-        if let Some(fix) = self.non_exhaustive_match_fix(match_statement, remaining) {
+        if let Some(fix) =
+            self.non_exhaustive_match_fix(match_statement, missing, &display_settings)
+        {
+            let maybe_s = if matches!(missing, Some([_])) {
+                ""
+            } else {
+                "s"
+            };
             diagnostic.help(format_args!(
                 "Add a `case` branch for the remaining value{maybe_s}"
             ));
@@ -211,14 +206,15 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
     /// Suggest a display-only `case` for the remaining values at the end of the match.
     ///
-    /// List the remaining values as alternatives when all can be enumerated and there are one to
-    /// five of them. If any is an enum member, the match must also have no guards and every enum
-    /// class must have an existing, unshadowed runtime reference. Otherwise, use a wildcard. The
-    /// `case` body raises `NotImplementedError` as a placeholder.
+    /// List the missing values as alternatives if there are at most five and all can be written
+    /// as patterns. Enum members require a dotted name, an unshadowed runtime reference to the
+    /// enum, and a match without guards. Otherwise, use a wildcard. The `case` body raises
+    /// `NotImplementedError` as a placeholder.
     fn non_exhaustive_match_fix(
         &self,
         match_statement: &ast::StmtMatch,
-        remaining: Type<'db>,
+        missing: Option<&[Type<'db>]>,
+        display_settings: &DisplaySettings<'db>,
     ) -> Option<Fix> {
         let db = self.db();
         let env = self.program_environment();
@@ -268,18 +264,25 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             .iter()
             .any(|case| case.guard.is_some());
 
-        let pattern = finite_values(db, env, remaining)
-            .filter(|values| !values.is_empty() && values.len() <= 5)
+        let pattern = missing
+            .filter(|values| values.len() <= 5)
             .and_then(|values| {
                 values
-                    .into_iter()
+                    .iter()
                     .map(|value| match value.as_enum_literal() {
-                        Some(_) if has_guard => None,
                         Some(member) => {
+                            let name = member.name(db);
+                            if has_guard || !is_identifier(name) {
+                                return None;
+                            }
                             let qualifier = self.enum_qualifier(member, match_statement.start())?;
-                            Some(Either::Left(format!("{qualifier}.{}", member.name(db))))
+                            Some(Either::Left(format!("{qualifier}.{name}")))
                         }
-                        None => Some(Either::Right(value.display_literal_value(db, env))),
+                        None => Some(Either::Right(value.display_literal_value_with(
+                            db,
+                            env,
+                            display_settings.clone(),
+                        ))),
                     })
                     .collect::<Option<Vec<_>>>()
                     .map(|patterns| Cow::Owned(patterns.into_iter().join(" | ")))
@@ -381,56 +384,38 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     }
 }
 
-/// Return whether `ty` represents a single value usable in a match pattern.
-///
-/// This includes `None` and enum literals, but excludes `LiteralString`, which describes many
-/// possible strings.
-fn is_literal_value<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
-    if ty.is_none(db) {
-        return true;
-    }
-
-    let Some(kind) = ty.as_literal_value_kind() else {
-        return false;
-    };
-
-    match kind {
-        LiteralValueTypeKind::Int(_)
-        | LiteralValueTypeKind::Bool(_)
-        | LiteralValueTypeKind::String(_)
-        | LiteralValueTypeKind::Bytes(_)
-        | LiteralValueTypeKind::Enum(_) => true,
-        LiteralValueTypeKind::LiteralString => false,
-    }
-}
-
-/// Return whether `ty`, or an element of a union in `ty`, is a non-literal `enum.Flag` subtype.
+/// Return whether `ty` includes a flag type that can have unnamed combinations.
 fn contains_flag_instance<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> bool {
-    match ty.expand_top_level_aliases(db, env) {
-        Type::Union(union) => union
-            .elements(db)
-            .iter()
-            .any(|element| contains_flag_instance(db, env, *element)),
+    // Expand type variables so we can exclude individual flag literals. For example, in
+    // `T | str` with `T` bound to `Literal[Permission.READ, Permission.WRITE]`, `T` is a
+    // subtype of `Flag` but can only be one of the two named members.
+    let expanded = ty
+        .expand_top_level_aliases(db, env)
+        .flatten_typevars(db, env);
+    let flag = KnownClass::Flag.to_instance(db, env);
+    let is_flag_instance =
+        |ty: Type<'db>| !ty.is_never() && !ty.is_enum_literal() && ty.is_subtype_of(db, env, flag);
 
-        ty => {
-            !is_literal_value(db, ty)
-                && ty.is_subtype_of(db, env, KnownClass::Flag.to_instance(db, env))
-        }
+    // A type variable's bound can itself be an alias.
+    match expanded.expand_top_level_aliases(db, env) {
+        Type::Union(union) => union.elements(db).iter().copied().any(is_flag_instance),
+        ty => is_flag_instance(ty),
     }
 }
 
 /// Enumerate the possible literal values of `ty` when its type shape is supported.
 ///
-/// This expands unions, enum instances whose members cover all their possible values, enum
+/// This expands unions, `bool`, enum instances whose members cover all their possible values, enum
 /// complements, and intersections with a finite positive component as well as single literal
-/// values. Type aliases, type-variable bounds, constraints, and `NewType` bases are expanded. Values
-/// that cannot be proven disjoint from an intersection are retained, even if they might not satisfy
-/// all its constraints. A type-variable bound or its constraints can include values that are absent
-/// from a particular specialization. Returns `None` when enumeration cannot be completed.
+/// values. Type aliases, type-variable bounds, constraints, and `NewType` bases are expanded.
+/// Values that cannot be proven disjoint from an intersection are retained, even if they might not
+/// satisfy all its constraints. A type-variable bound or its constraints can include values that
+/// are absent from a particular specialization. Returns `None` when enumeration cannot be
+/// completed.
 fn finite_values<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
@@ -472,6 +457,10 @@ fn finite_values<'db>(
                 }
 
                 Type::NominalInstance(_) if ty.is_none(db) => Some(vec![ty]),
+
+                Type::NominalInstance(_) if ty.is_bool(db) => {
+                    Some(vec![Type::bool_literal(true), Type::bool_literal(false)])
+                }
 
                 Type::NominalInstance(instance) => {
                     Some(enum_member_literals(db, instance.class_literal(db, env), None)?.collect())

@@ -2978,7 +2978,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         {
             let remaining =
                 type_narrowed_after_pattern(db, last_pattern, PatternSubjectExpansion::Expanded);
-            if !remaining.is_never() {
+            if !remaining.is_equivalent_to(db, self.program_environment(), Type::Never) {
                 self.report_non_exhaustive_match(match_statement, subject_ty, remaining);
             }
         }

@@ -899,11 +899,45 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color2.RED`
    |           ^^^^^ Subject has type `Color2`
 help: Add a `case` branch for the remaining values
    |
-14 |         case Color.RED:
-   -             pass
-15 +             pass
+15 |             pass
 16 +         case Color2.RED | Color2.BLUE:
 17 +             raise NotImplementedError("TODO")
+18 | Status = Enum("Status", ["OK", "class", "line\nbreak"])
+   |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+```
+
+The functional API also accepts member names that we can't use in a dotted pattern. For example,
+`class` is a keyword and a newline would split the pattern across two lines. We display these
+members using lookups such as `Status["class"]`. Python doesn't allow such lookups in patterns, so
+we suggest `case _:`.
+
+```py
+Status = Enum("Status", ["OK", "class", "line\nbreak"])
+
+def status(value: Status) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case Status.OK:
+            pass
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: enum variants `Status["class"]` and `Status["line\nbreak"]` are not covered
+  --> src/mdtest_snippet.py:19:11
+   |
+16 | Status = Enum("Status", ["OK", "class", "line\nbreak"])
+   |                         ------------------------------ Enum variants `Status["class"]` and `Status["line\nbreak"]` are not covered
+17 |
+18 | def status(value: Status) -> None:
+19 |     match value:  # snapshot: non-exhaustive-match
+   |           ^^^^^ Subject has type `Status`
+help: Add a `case` branch for the remaining values
+   |
+20 |         case Status.OK:
+   -             pass
+21 +             pass
+22 +         case _:
+23 +             raise NotImplementedError("TODO")
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
@@ -1261,7 +1295,7 @@ redundant-condition-strict = "error"
 
 ```py
 from enum import Enum
-from typing import Literal
+from typing import Literal, Never
 
 class Color(Enum):
     RED = 1
@@ -1399,13 +1433,21 @@ error[non-exhaustive-match]: Match is not exhaustive: objects of type `T@recursi
    |           ^^^^^ Subject has type `T@recursive_bound`
 help: Add a `case` branch for the remaining values
    |
-32 |         case Color.RED:
-   -             pass
-33 +             pass
+33 |             pass
 34 +         case _:
 35 +             raise NotImplementedError("TODO")
+36 | def uninhabited(value: Identity[Never], enabled: bool) -> None:
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+```
+
+An alias for `Never` has no possible values to cover, even if a guard can fail.
+
+```py
+def uninhabited(value: Identity[Never], enabled: bool) -> None:
+    match value:  # ok
+        case _ if enabled:
+            pass
 ```
 
 ## Flags
@@ -1574,7 +1616,7 @@ base of a `NewType`.
 
 ```py
 from enum import Flag
-from typing import NewType, TypeVar
+from typing import Literal, NewType, TypeVar
 
 class Permission(Flag):
     READ = 1
@@ -1621,11 +1663,70 @@ info: An `enum.Flag` can have unnamed combinations of members
 info: See https://docs.python.org/3/howto/enum.html#combining-members-of-flag
 help: Add a `case` branch for the remaining values
    |
-18 |         case Permission.READ:
-   -             pass
-19 +             pass
+19 |             pass
 20 +         case _:
 21 +             raise NotImplementedError("TODO")
+22 | Member = TypeVar("Member", bound=Literal[Permission.READ, Permission.WRITE])
+   |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+```
+
+If the bound lists individual flag members, only those members are possible. Here the missing case
+is just `Permission.WRITE`.
+
+```py
+Member = TypeVar("Member", bound=Literal[Permission.READ, Permission.WRITE])
+
+def literal_bound(value: Member) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case Permission.READ:
+            pass
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: enum variant `Permission.WRITE` is not covered
+  --> src/mdtest_snippet.py:23:11
+   |
+23 |     match value:  # snapshot: non-exhaustive-match
+   |           ^^^^^ Subject has type `Member@literal_bound`
+   |
+  ::: src/mdtest_snippet.py:6:5
+   |
+ 6 |     WRITE = 2
+   |     ----- enum variant `Permission.WRITE` is not covered
+help: Add a `case` branch for the remaining value
+   |
+25 |             pass
+26 +         case Permission.WRITE:
+27 +             raise NotImplementedError("TODO")
+28 | def literal_bound_or_string(value: Member | str | None) -> None:
+   |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+```
+
+Adding `str` makes it impossible to list every missing value. We still omit the note about unnamed
+flag combinations because the bound rules them out.
+
+```py
+def literal_bound_or_string(value: Member | str | None) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case None:
+            pass
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: objects of type `Member@literal_bound_or_string | str` are not covered
+  --> src/mdtest_snippet.py:27:11
+   |
+27 |     match value:  # snapshot: non-exhaustive-match
+   |           ^^^^^ Subject has type `Member@literal_bound_or_string | str | None`
+help: Add a `case` branch for the remaining values
+   |
+28 |         case None:
+   -             pass
+29 +             pass
+30 +         case _:
+31 +             raise NotImplementedError("TODO")
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
@@ -2023,11 +2124,37 @@ error[non-exhaustive-match]: Match is not exhaustive: values `1` and `2` are not
    |           ^^^^^ Subject has type `Literal[1, 2]`
 help: Add a `case` branch for the remaining values
    |
-69 |         case 1 if enabled:
-   -             pass
-70 +             pass
+70 |             pass
 71 +         case 1 | 2:
 72 +             raise NotImplementedError("TODO")
+73 | def guarded_boolean(value: bool, enabled: bool) -> None:
+   |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+```
+
+`False` never matches `case True`, and the guard can leave `True` unhandled too. We suggest
+`case True | False:`.
+
+```py
+def guarded_boolean(value: bool, enabled: bool) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case True if enabled:
+            pass
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: values `True` and `False` are not covered
+  --> src/mdtest_snippet.py:72:11
+   |
+72 |     match value:  # snapshot: non-exhaustive-match
+   |           ^^^^^ Subject has type `bool`
+help: Add a `case` branch for the remaining values
+   |
+73 |         case True if enabled:
+   -             pass
+74 +             pass
+75 +         case True | False:
+76 +             raise NotImplementedError("TODO")
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
@@ -2480,9 +2607,9 @@ help: Add a `case` branch for the remaining values
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
 
-Two modules can each define an enum named `Color`. Here `colors.Color.BLUE` and
-`other_colors.Color.BLUE` are distinct values, so our diagnostics use fully qualified names when
-enumerating the missing branches:
+Two modules can each define an enum named `Color`. We include the module name in the diagnostic even
+when only `colors.Color.BLUE` is missing. Otherwise, `Color.BLUE` could refer to either enum in the
+subject type.
 
 `other_colors.py`:
 
@@ -2504,6 +2631,11 @@ def describe(value: colors.Color | other_colors.Color) -> None:
     match value:  # snapshot: non-exhaustive-match
         case colors.Color.RED | other_colors.Color.RED:
             pass
+
+def one_missing(value: colors.Color | other_colors.Color) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case colors.Color.RED | other_colors.Color():
+            pass
 ```
 
 ```snapshot
@@ -2523,13 +2655,33 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `colors.Colo
 5 |     BLUE = 2
   |     ---- enum variant `other_colors.Color.BLUE` is not covered
 help: Add a `case` branch for the remaining values
-  |
-6 |         case colors.Color.RED | other_colors.Color.RED:
-  -             pass
-7 +             pass
-8 +         case colors.Color.BLUE | other_colors.Color.BLUE:
-9 +             raise NotImplementedError("TODO")
-  |
+   |
+7  |             pass
+8  +         case colors.Color.BLUE | other_colors.Color.BLUE:
+9  +             raise NotImplementedError("TODO")
+10 |
+   |
+note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
+
+
+error[non-exhaustive-match]: Match is not exhaustive: enum variant `colors.Color.BLUE` is not covered
+  --> src/same_name.py:10:11
+   |
+10 |     match value:  # snapshot: non-exhaustive-match
+   |           ^^^^^ Subject has type `colors.Color | other_colors.Color`
+   |
+  ::: src/colors.py:5:5
+   |
+ 5 |     BLUE = 2
+   |     ---- enum variant `colors.Color.BLUE` is not covered
+help: Add a `case` branch for the remaining value
+   |
+11 |         case colors.Color.RED | other_colors.Color():
+   -             pass
+12 +             pass
+13 +         case colors.Color.BLUE:
+14 +             raise NotImplementedError("TODO")
+   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
 
