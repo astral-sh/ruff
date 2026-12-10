@@ -401,6 +401,19 @@ fn benchmark_nested_registry_writes(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[nested_registry_writes]", &code);
 }
 
+/// All the lists fit, but the fallback key rules out every dictionary.
+/// Each alternative should go through the solver only once.
+fn benchmark_nested_dict_key_mismatch(criterion: &mut Criterion) {
+    let alternatives = (0..16)
+        .map(|i| format!("dict[Literal['k{i}'], list[str]]"))
+        .join(" | ");
+    let mut code = format!("from typing import Literal\n\ndef f(x: {alternatives}):\n");
+    for i in 0..120 {
+        writeln!(code, "    d{i} = x or {{'fallback': ['a']}}").unwrap();
+    }
+    benchmark_micro_case(criterion, "ty_micro[nested_dict_key_mismatch]", &code);
+}
+
 fn benchmark_complex_constrained_attributes_1(criterion: &mut Criterion) {
     setup_rayon();
 
@@ -3923,6 +3936,7 @@ criterion_group!(
     benchmark_tuple_implicit_instance_attributes,
     benchmark_recursive_collection_use_constraints,
     benchmark_nested_registry_writes,
+    benchmark_nested_dict_key_mismatch,
     benchmark_complex_constrained_attributes_1,
     benchmark_complex_constrained_attributes_2,
     benchmark_complex_constrained_attributes_3,
