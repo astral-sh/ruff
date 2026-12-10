@@ -11,7 +11,7 @@ Released on 2026-12-10.
 - Add PEP 723 script support to `ruff format` ([#30607](https://github.com/astral-sh/ruff/pull/30607))
 - Check Ruff rule selectors in inline script metadata ([#30615](https://github.com/astral-sh/ruff/pull/30615))
 - Support PEP 723 script configuration in the LSP ([#30584](https://github.com/astral-sh/ruff/pull/30584))
-- Support PEP 723 script settings in Ruff check ([#29768](https://github.com/astral-sh/ruff/pull/29768))
+- Support PEP 723 script settings in `ruff check` ([#29768](https://github.com/astral-sh/ruff/pull/29768))
 - \[`pedantic`\] Implement `empty-percent-format-cell` ([#31156](https://github.com/astral-sh/ruff/pull/31156))
 - \[`pycodestyle`\] Use the `indent-width` setting in `E111` and `E114` ([#28305](https://github.com/astral-sh/ruff/pull/28305))
 
@@ -19,12 +19,12 @@ Released on 2026-12-10.
 
 - Escape diagnostic messages and paths in GitHub Actions and Azure Pipelines output ([#30831](https://github.com/astral-sh/ruff/pull/30831))
 - Fix unpacking operands in Python 3.15 dict comprehensions and generators ([#30881](https://github.com/astral-sh/ruff/pull/30881))
-- Preserve parentheses when simplifying nested dictionary unpacking (PIE804) ([#30629](https://github.com/astral-sh/ruff/pull/30629))
+- \[`flake8-pie`\] Preserve parentheses when simplifying nested dictionary unpacking (`PIE804`) ([#30629](https://github.com/astral-sh/ruff/pull/30629))
 - Reject invalid unpacking when only the left operand is parenthesized ([#30889](https://github.com/astral-sh/ruff/pull/30889))
 - Report missing parentheses around `yield` and generator expressions ([#31192](https://github.com/astral-sh/ruff/pull/31192))
 - Rescan after a file event queue overflow in `ruff check --watch` ([#31373](https://github.com/astral-sh/ruff/pull/31373))
 - Retain global preview mode in Ruff settings and the server ([#30576](https://github.com/astral-sh/ruff/pull/30576))
-- Skip unused suppression checks when a file fails to parse (`RUF100`) ([#31422](https://github.com/astral-sh/ruff/pull/31422))
+- \[`ruff`\] Skip unused suppression checks when a file fails to parse (`RUF100`) ([#31422](https://github.com/astral-sh/ruff/pull/31422))
 - Sort parser diagnostics before merging them with lexer errors ([#31636](https://github.com/astral-sh/ruff/pull/31636))
 - \[`fastapi`\] Don't depend on other fixes being applied (`FAST002`) ([#29678](https://github.com/astral-sh/ruff/pull/29678))
 - \[`flake8-bugbear`\] Detect jumps in nested branches (`B012`) ([#30421](https://github.com/astral-sh/ruff/pull/30421))
@@ -36,9 +36,9 @@ Released on 2026-12-10.
 - \[`pylint`\] Check additional comprehension clauses (`PLR1736`) ([#30320](https://github.com/astral-sh/ruff/pull/30320))
 - \[`pylint`\] Handle chained assignments in `eq-without-hash` (`PLW1641`) ([#30991](https://github.com/astral-sh/ruff/pull/30991))
 - \[`ruff`\] Honor `noqa` suppressions for `needless-else` (`RUF047`) ([#29671](https://github.com/astral-sh/ruff/pull/29671))
-- [ruff] Avoid flagging assignments inside with when the yield is outside (RUF070) ([#31054](https://github.com/astral-sh/ruff/pull/31054))
-- [ty] Always use Ipy parse mode in notebooks ([#31322](https://github.com/astral-sh/ruff/pull/31322))
-- fix(pylint): flag `from` imports that resolve to the current module (PLW0406) ([#31034](https://github.com/astral-sh/ruff/pull/31034))
+- \[`ruff`\] Avoid flagging assignments inside `with` when the `yield` is outside (`RUF070`) ([#31054](https://github.com/astral-sh/ruff/pull/31054))
+- \[`ty`\] Always use `Ipy` parse mode in notebooks ([#31322](https://github.com/astral-sh/ruff/pull/31322))
+- \[`pylint`\] Flag `from` imports that resolve to the current module (`PLW0406`) ([#31034](https://github.com/astral-sh/ruff/pull/31034))
 
 ### Rule changes
 
@@ -70,8 +70,8 @@ Released on 2026-12-10.
 
 - Add OpenGraph unfurl image to docs ([#22839](https://github.com/astral-sh/ruff/pull/22839))
 - Document Ruff script configuration ([#30609](https://github.com/astral-sh/ruff/pull/30609))
-- Make PTH208 and RUF056 documentation examples runnable ([#31039](https://github.com/astral-sh/ruff/pull/31039))
-- Remove Markdown support instructions for ruff-pre-commit ([#30979](https://github.com/astral-sh/ruff/pull/30979))
+- Make `PTH208` and `RUF056` documentation examples runnable ([#31039](https://github.com/astral-sh/ruff/pull/31039))
+- Remove Markdown support instructions for `ruff-pre-commit` ([#30979](https://github.com/astral-sh/ruff/pull/30979))
 - \[`airflow`\] Fix `AIR003` documentation example ([#31624](https://github.com/astral-sh/ruff/pull/31624))
 - \[`flake8-pyi`\] Document fix safety for `docstring-in-stub` (`PYI021`) ([#31374](https://github.com/astral-sh/ruff/pull/31374))
 - \[`pylint`\] Fix `PLR0912` documentation example ([#31371](https://github.com/astral-sh/ruff/pull/31371))
@@ -82,12 +82,12 @@ Released on 2026-12-10.
 - \[`ruff`\] Fix `RUF043` documentation example ([#31199](https://github.com/astral-sh/ruff/pull/31199))
 - \[`ruff`\] Make `unmatched-suppression-comment` (`RUF104`) example trigger ([#31375](https://github.com/astral-sh/ruff/pull/31375))
 - \[`ruff`\] Make examples error out-of-the-box (`RUF026`, `RUF032`, `RUF039`, `RUF041`, `RUF045`, `RUF055`, `RUF064`) ([#30581](https://github.com/astral-sh/ruff/pull/30581))
-- docs(PLW1641): note that `__hash__` is unsound for mutable classes ([#31264](https://github.com/astral-sh/ruff/pull/31264))
-- fix(docs): use dark colors for the rule legend ([#30754](https://github.com/astral-sh/ruff/pull/30754))
+- \[`pylint`\] Note that `__hash__` is unsound for mutable classes (`PLW1641`) ([#31264](https://github.com/astral-sh/ruff/pull/31264))
+- Use dark colors for the rule legend ([#30754](https://github.com/astral-sh/ruff/pull/30754))
 
 ### Other changes
 
-- [pyflakes] Report loop variables in nested branches shadowing imports (F402) ([#30937](https://github.com/astral-sh/ruff/pull/30937))
+- \[`pyflakes`\] Report loop variables in nested branches shadowing imports (`F402`) ([#30937](https://github.com/astral-sh/ruff/pull/30937))
 
 ### Contributors
 
