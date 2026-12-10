@@ -27,6 +27,7 @@ pub use self::annotation_target::is_valid_annotation_target;
 use self::callable::CallableTypeKind;
 pub(crate) use self::callable::UpcastPolicy;
 use self::class::ClassInstanceFlags;
+use self::cycle_marker::CycleMarker;
 pub use self::cyclic::CycleDetector;
 pub(crate) use self::cyclic::TypeTransformer;
 use self::cyclic::{ActiveRecursionDetector, HasIdentity, TypeIdentity};
@@ -145,6 +146,7 @@ mod class_base;
 mod constraints;
 mod context;
 mod context_manager;
+mod cycle_marker;
 mod cycle_widen;
 mod cyclic;
 mod dedicated;
@@ -2545,8 +2547,7 @@ fn object_type_form(db: &dyn Db) -> Type<'_> {
 /// would trigger its recursion guard and could change the result for the same union.
 struct RecursiveTypeNormalizer<'env, 'db> {
     env: &'env ProgramEnvironment<'db>,
-    marker: Type<'db>,
-    used_marker: bool,
+    marker: CycleMarker<'db>,
     nested_unions: FxHashMap<UnionType<'db>, Option<Type<'db>>>,
 }
 
@@ -2554,8 +2555,7 @@ impl<'env, 'db> RecursiveTypeNormalizer<'env, 'db> {
     fn new(env: &'env ProgramEnvironment<'db>, marker: Type<'db>) -> Self {
         Self {
             env,
-            marker,
-            used_marker: false,
+            marker: CycleMarker::new(marker),
             nested_unions: FxHashMap::default(),
         }
     }
@@ -2563,8 +2563,7 @@ impl<'env, 'db> RecursiveTypeNormalizer<'env, 'db> {
     /// Record that the result may depend on this head, even if the marker is
     /// only passed to a fresh normalizer or compared with a different marker.
     fn marker(&mut self) -> Type<'db> {
-        self.used_marker = true;
-        self.marker
+        self.marker.read()
     }
 
     fn matches_marker(&mut self, ty: Type<'db>) -> bool {
@@ -4093,7 +4092,7 @@ impl<'db> Type<'db> {
                 .unwrap_or_else(|| normalizer.marker());
             // If this pass left the type unchanged without reading the marker, the
             // remaining cycle heads would all repeat the same work.
-            if !normalizer.used_marker && next == normalized {
+            if !normalizer.marker.was_read() && next == normalized {
                 break;
             }
             normalized = next;
