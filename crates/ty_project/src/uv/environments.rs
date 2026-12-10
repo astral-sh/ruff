@@ -1053,6 +1053,46 @@ mod tests {
     }
 
     #[test]
+    fn unused_dependency_follows_edits_before_synchronization() -> anyhow::Result<()> {
+        let root = dependency_project_root();
+        let path = root.join("script.py");
+        let mut db = dependency_test_db(root)?;
+        let source = r#"# /// script
+# dependencies = ["Leaf_Distribution>=1"]
+# [tool.ty]
+# project-manager.script = "uv"
+# [tool.ty.rules]
+# unused-dependency = "warn"
+# ///"#;
+        db.write_file(&path, source)?;
+        let file = system_path_to_file(&db, &path)?;
+        apply_dependency_metadata(&mut db, file, &dependency_metadata(root, &path, &["leaf"]))?;
+        let check_range = |db: &TestDb, source: &str| -> anyhow::Result<()> {
+            let diagnostics = db.check_file(file);
+            assert_eq!(diagnostics.len(), 1);
+            assert!(diagnostics[0].id().is_lint_named("unused-dependency"));
+            let range = diagnostics[0]
+                .primary_span()
+                .and_then(|span| span.range())
+                .context("requirement range")?;
+            assert_eq!(&source[range], r#""Leaf_Distribution>=1""#);
+            Ok(())
+        };
+        check_range(&db, source)?;
+
+        db.write_file(&path, format!("{source}\nmod = __import__('leaf')\n"))?;
+        assert!(db.check_file(file).is_empty());
+
+        let moved = format!("# café\r\n{source}");
+        db.write_file(&path, &moved)?;
+        check_range(&db, &moved)?;
+
+        db.write_file(&path, source.replace("Leaf_Distribution>=1", "other"))?;
+        assert!(db.check_file(file).is_empty());
+        Ok(())
+    }
+
+    #[test]
     fn reports_import_of_removed_but_still_installed_dependency() -> anyhow::Result<()> {
         let root = dependency_project_root();
         let path = root.join("script.py");

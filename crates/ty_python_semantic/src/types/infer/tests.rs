@@ -132,9 +132,7 @@ fn imports_across_inference_regions() -> anyhow::Result<()> {
         else {
             anyhow::bail!("expected scope `{name}`");
         };
-        Ok(infer_complete_scope_types(&db, scope)
-            .context_result()
-            .map_or(&[], |context| &context.imports))
+        Ok(infer_complete_scope_types(&db, scope).imports())
     };
 
     assert_matches!(

@@ -12,6 +12,7 @@ use std::rc::Rc;
 use bitflags::bitflags;
 use call::{CallDunderError, CallError, CallErrorKind, OperatorResult};
 use context::InferContext;
+pub(crate) use context::InferredImport;
 pub use context::ProgramEnvironment;
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span, UnifiedFile};
 use ruff_db::parsed::parsed_module;
@@ -38,6 +39,7 @@ pub use self::dedicated::pytest::{
 pub(crate) use self::diagnostic::TypeCheckDiagnostics;
 pub(crate) use self::diagnostic::register_lints;
 pub use self::diagnostic::{UNDEFINED_REVEAL, UNRESOLVED_REFERENCE};
+pub(crate) use self::function::KnownFunction;
 pub(crate) use self::infer::{
     InferredDeclaration, TypeContext, infer_deferred_types, infer_definition_types,
     infer_expression_type, infer_expression_types, infer_predicate_truthiness,
@@ -90,7 +92,7 @@ pub(crate) use crate::types::enums::{EnumClassLiteral, EnumComplementType, enum_
 pub(crate) use crate::types::equality::{ComparisonSoundnessPolicy, equality_truthiness};
 use crate::types::function::{
     DataclassTransformerFlags, DataclassTransformerParams, FunctionDecorators, FunctionSpans,
-    FunctionType, KnownFunction, OverloadLiteral,
+    FunctionType, OverloadLiteral,
 };
 pub(crate) use crate::types::generics::GenericContext;
 use crate::types::generics::{ApplySpecialization, Specialization, bind_typevar};
@@ -206,6 +208,7 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
 
     let index = semantic_index(db, file);
     let mut diagnostics = TypeCheckDiagnostics::default();
+    let mut imports = Vec::new();
     let mut legacy_aliases = Vec::new();
 
     // Note that scopes that may require type context are inferred during the inference of
@@ -216,6 +219,7 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
         if let Some(context) = result.context_result() {
             diagnostics.extend(&context.diagnostics);
         }
+        imports.extend_from_slice(result.imports());
         legacy_aliases.extend_from_slice(result.legacy_aliases());
     }
 
@@ -262,6 +266,7 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
             .map(|error| Diagnostic::invalid_syntax(source_file, error, error)),
     );
 
+    crate::dependency::check_unused_dependencies(db, file, &imports, &mut diagnostics);
     check_suppressions(db, file.python_file(db), diagnostics)
 }
 
