@@ -3111,8 +3111,20 @@ impl crate::PatternMatchMapping {
         rest
     }
 
-    /// Returns the last `**name` capture. A valid pattern has at most one.
+    /// Returns the `**name` capture if it is the final item.
+    ///
+    /// This takes constant time. Use [`Self::find_rest`] to include misplaced captures.
     pub fn rest(&self) -> Option<&Identifier> {
+        match self.items.last()? {
+            MappingPatternItem::Rest(name) => Some(name),
+            MappingPatternItem::Entry { .. } => None,
+        }
+    }
+
+    /// Searches backward for the last `**name` capture, even if other items follow it.
+    ///
+    /// This can scan every item. For valid syntax, [`Self::rest`] gives the same result.
+    pub fn find_rest(&self) -> Option<&Identifier> {
         self.items.iter().rev().find_map(|item| match item {
             MappingPatternItem::Rest(name) => Some(name),
             MappingPatternItem::Entry { .. } => None,
@@ -3127,7 +3139,7 @@ impl Pattern {
         match self {
             Self::MatchAs(pattern) => pattern.name.as_ref(),
             Self::MatchStar(pattern) => pattern.name.as_ref(),
-            Self::MatchMapping(pattern) => pattern.rest(),
+            Self::MatchMapping(pattern) => pattern.find_rest(),
             _ => None,
         }
     }

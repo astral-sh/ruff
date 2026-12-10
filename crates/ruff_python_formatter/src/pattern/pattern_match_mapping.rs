@@ -1,8 +1,8 @@
 use ruff_formatter::{format_args, write};
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::PatternMatchMapping;
+use ruff_python_ast::token::{TokenKind, Tokens};
 use ruff_python_ast::{Expr, Identifier, MappingPatternItem, Pattern};
-use ruff_python_trivia::{SimpleTokenKind, SimpleTokenizer};
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::comments::{SourceComment, leading_comments, trailing_comments};
@@ -42,7 +42,7 @@ impl FormatNodeRule<PatternMatchMapping> for FormatPatternMatchMapping {
         // ```
         let (open_parenthesis_comments, double_star_comments, after_rest_comments) = if !dangling
             .is_empty()
-            && let Some((double_star, rest)) = find_double_star(item, f.context().source())
+            && let Some((double_star, rest)) = find_double_star(item, f.context().tokens())
         {
             let (open_parenthesis_comments, dangling) =
                 dangling.split_at(dangling.partition_point(|comment| {
@@ -153,18 +153,15 @@ impl Format<PyFormatContext<'_>> for KeyPatternPair<'_> {
     }
 }
 
-/// Given a [`PatternMatchMapping`], finds the range of the `**` element in the `rest` pattern,
-/// if it exists.
-fn find_double_star(pattern: &PatternMatchMapping, source: &str) -> Option<(TextRange, TextRange)> {
-    // Only valid patterns reach the formatter, so a capture must be the last item.
-    let (MappingPatternItem::Rest(rest), entries) = pattern.items.split_last()? else {
-        return None;
-    };
-    let start = match entries.last() {
-        Some(MappingPatternItem::Entry { pattern, .. }) => pattern.end(),
-        _ => pattern.start(),
-    };
-    let double_star = SimpleTokenizer::new(source, TextRange::new(start, rest.start()))
-        .find(|token| token.kind() == SimpleTokenKind::DoubleStar)?;
-    Some((double_star.range(), rest.range()))
+/// Returns the ranges of the `**` token and the capture name.
+fn find_double_star(
+    pattern: &PatternMatchMapping,
+    tokens: &Tokens,
+) -> Option<(TextRange, TextRange)> {
+    let rest = pattern.rest()?;
+    let double_star = tokens
+        .before(rest.start())
+        .iter()
+        .rfind(|token| !token.kind().is_trivia())?;
+    (double_star.kind() == TokenKind::DoubleStar).then_some((double_star.range(), rest.range()))
 }

@@ -763,7 +763,7 @@ pub fn walk_pattern<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, pattern: &'a P
             }
         }
         Pattern::MatchMapping(mapping) => {
-            // Python evaluates all mapping keys before matching any nested patterns.
+            // CPython evaluates all keys in a mapping pattern before matching any of its values.
             for (key, _) in mapping.entries() {
                 visitor.visit_expr(key);
             }

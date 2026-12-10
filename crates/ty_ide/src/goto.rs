@@ -1177,7 +1177,7 @@ impl GotoTarget<'_> {
                 }
                 Some(AnyNodeRef::PatternMatchMapping(mapping)) => {
                     // Recovery keeps every capture, but only the last one has a binding.
-                    std::ptr::eq(mapping.rest()?, identifier)
+                    std::ptr::eq(mapping.find_rest()?, identifier)
                         .then_some(GotoTarget::PatternMatchRest(identifier))
                 }
                 Some(AnyNodeRef::PatternKeyword(keyword)) => {

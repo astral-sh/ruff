@@ -72,13 +72,15 @@ fn mapping_pattern_with_misplaced_captures() {
 }
 
 #[test]
-fn mapping_pattern_rest_finds_the_last_capture_in_recovered_syntax() {
-    for (pattern, expected) in [
-        ("{}", None),
-        ("{1: a, 2: b}", None),
-        ("{1: a, **only}", Some("only")),
-        ("{**first, **last, 1: a, 2: b}", Some("last")),
-        ("{**first, 1: a, **last, 2: b}", Some("last")),
+fn mapping_pattern_rest_lookup() {
+    for (pattern, rest, found) in [
+        ("{}", None, None),
+        ("{1: a, 2: b}", None, None),
+        ("{**only}", Some("only"), Some("only")),
+        ("{1: a, **only,}", Some("only"), Some("only")),
+        ("{**first, 1: a, **last}", Some("last"), Some("last")),
+        ("{**first, **last, 1: a, 2: b}", None, Some("last")),
+        ("{**first, 1: a, **last, 2: b}", None, Some("last")),
     ] {
         let source = format!("match x:\n    case {pattern}: pass");
         let parsed = parse_unchecked(&source, ParseOptions::from(Mode::Module))
@@ -89,7 +91,12 @@ fn mapping_pattern_rest_finds_the_last_capture_in_recovered_syntax() {
         let mapping = case.pattern.as_match_mapping().unwrap();
         assert_eq!(
             mapping.rest().map(ruff_python_ast::Identifier::as_str),
-            expected,
+            rest,
+            "{pattern}"
+        );
+        assert_eq!(
+            mapping.find_rest().map(ruff_python_ast::Identifier::as_str),
+            found,
             "{pattern}"
         );
     }

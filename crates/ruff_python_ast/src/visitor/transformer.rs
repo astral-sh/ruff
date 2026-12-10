@@ -777,7 +777,7 @@ pub fn walk_pattern<V: Transformer + ?Sized>(visitor: &V, pattern: &mut Pattern)
             }
         }
         Pattern::MatchMapping(ast::PatternMatchMapping { items, .. }) => {
-            // Visit all keys first, as in the evaluation-order visitor.
+            // CPython evaluates all keys in a mapping pattern before matching any of its values.
             for item in items.iter_mut() {
                 if let ast::MappingPatternItem::Entry { key, .. } = item {
                     visitor.visit_expr(key);
