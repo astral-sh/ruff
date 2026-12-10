@@ -165,6 +165,8 @@ impl<'ast> StatementCall<'ast> {
 pub enum PredicateNode<'db> {
     /// The truthiness of an expression in its evaluation context.
     Expression(Expression<'db>),
+    /// The test of an `assert` statement. A successful assertion can still narrow a place.
+    Assertion(Expression<'db>),
     /// Whether a context manager's exit return type allows an exception to be suppressed.
     ///
     /// Resolved during type inference because the context manager's type is unavailable during

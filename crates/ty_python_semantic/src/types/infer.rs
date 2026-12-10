@@ -44,6 +44,7 @@
 //! be considered a bug.)
 
 use crate::ProgramEnvironment;
+use crate::reachability::ReachabilityMode;
 use itertools::Either;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
@@ -576,14 +577,16 @@ pub(crate) fn infer_expression_types<'db>(
 pub(crate) fn infer_predicate_truthiness<'db>(
     db: &'db dyn Db,
     expression: Expression<'db>,
+    mode: ReachabilityMode,
 ) -> Truthiness {
+    let input = InferExpression::predicate(db, expression, mode);
     if matches!(
         expression.kind(db),
         ExpressionKind::Predicate { in_loop: true, .. }
     ) {
-        evaluate_predicate_truthiness(db, expression)
+        evaluate_predicate_truthiness(db, input)
     } else {
-        cached_predicate_truthiness(db, expression)
+        cached_predicate_truthiness(db, input)
     }
 }
 
@@ -602,17 +605,18 @@ pub(crate) fn infer_predicate_truthiness<'db>(
     },
     heap_size = get_size2::GetSize::get_heap_size
 )]
-fn cached_predicate_truthiness<'db>(db: &'db dyn Db, expression: Expression<'db>) -> Truthiness {
-    evaluate_predicate_truthiness(db, expression)
+fn cached_predicate_truthiness<'db>(db: &'db dyn Db, input: InferExpression<'db>) -> Truthiness {
+    evaluate_predicate_truthiness(db, input)
 }
 
 /// A widened operand can require a new metaclass lookup, so evaluate truthiness after
 /// expression inference has normalized the operand types.
-fn evaluate_predicate_truthiness<'db>(db: &'db dyn Db, expression: Expression<'db>) -> Truthiness {
+fn evaluate_predicate_truthiness<'db>(db: &'db dyn Db, input: InferExpression<'db>) -> Truthiness {
+    let (expression, _) = input.into_inner(db);
     let ExpressionKind::Predicate { context, .. } = expression.kind(db) else {
         return Truthiness::Ambiguous;
     };
-    let inference = infer_expression_types(db, expression, TypeContext::default());
+    let inference = infer_expression_types_impl(db, input);
     let env = ProgramEnvironment::from_scope(expression.scope(db));
     let module = parsed_module(db, expression.python_file(db)).load(db);
     TruthinessAnalyzer::new(
@@ -653,14 +657,17 @@ pub(super) fn infer_expression_types_impl<'db>(
 
     let env = ProgramEnvironment::from_program(index.program);
 
-    TypeInferenceBuilder::new(
+    let mut builder = TypeInferenceBuilder::new(
         db,
         &env,
         InferenceRegion::Expression(expression, tcx),
         index,
         &module,
-    )
-    .finish_expression()
+    );
+    if matches!(input, InferExpression::ImportedPredicate(_)) {
+        builder.assume_module_initialized();
+    }
+    builder.finish_expression()
 }
 
 fn expression_cycle_initial<'db>(
@@ -685,6 +692,16 @@ pub(crate) fn infer_same_file_expression_type<'db>(
 ) -> Type<'db> {
     let inference = infer_expression_types(db, expression, tcx);
     inference.expression_type(expression.node_ref(db))
+}
+
+/// Infers a predicate operand under the same assumptions as its reachability walk.
+pub(crate) fn infer_predicate_expression_type<'db>(
+    db: &'db dyn Db,
+    expression: Expression<'db>,
+    mode: ReachabilityMode,
+) -> Type<'db> {
+    infer_expression_types_impl(db, InferExpression::predicate(db, expression, mode))
+        .expression_type(expression.node_ref(db))
 }
 
 /// Infers the type of an expression where the expression might come from another file.
@@ -788,6 +805,15 @@ fn infer_statement_types_impl<'db>(
 pub(super) enum InferExpression<'db> {
     Bare(Expression<'db>),
     WithContext(ExpressionWithContext<'db>),
+    ImportedPredicate(ImportedPredicateExpression<'db>),
+}
+
+// During export lookup, a preceding terminal call must not make a later guard's operands
+// unreachable. Keep these results separate from the types used for local diagnostics.
+#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
+pub(super) struct ImportedPredicateExpression<'db> {
+    #[returns(copy)]
+    expression: Expression<'db>,
 }
 
 #[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
@@ -799,6 +825,15 @@ pub(super) struct ExpressionWithContext<'db> {
 }
 
 impl<'db> InferExpression<'db> {
+    fn predicate(db: &'db dyn Db, expression: Expression<'db>, mode: ReachabilityMode) -> Self {
+        match mode {
+            ReachabilityMode::Local => Self::Bare(expression),
+            ReachabilityMode::Imported => {
+                Self::ImportedPredicate(ImportedPredicateExpression::new(db, expression))
+            }
+        }
+    }
+
     fn new(
         db: &'db dyn Db,
         expression: Expression<'db>,
@@ -814,6 +849,9 @@ impl<'db> InferExpression<'db> {
     fn into_inner(self, db: &'db dyn Db) -> (Expression<'db>, TypeContext<'db>) {
         match self {
             InferExpression::Bare(expression) => (expression, TypeContext::default()),
+            InferExpression::ImportedPredicate(input) => {
+                (input.expression(db), TypeContext::default())
+            }
             InferExpression::WithContext(expression_with_context) => (
                 expression_with_context.expression(db),
                 expression_with_context.tcx(db),

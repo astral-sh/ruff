@@ -2224,7 +2224,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         &mut self,
         predicate_node: &'ast ast::Expr,
     ) -> (PredicateOrLiteral<'db>, ScopedPredicateId) {
-        let predicate = self.build_predicate(predicate_node, ExpressionContext::Condition, None);
+        let predicate = self.build_predicate(
+            predicate_node,
+            ExpressionContext::Condition,
+            None,
+            PredicateNode::Expression,
+        );
         let predicate_id = self.record_narrowing_constraint(predicate);
         (predicate, predicate_id)
     }
@@ -2234,6 +2239,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         predicate_node: &'ast ast::Expr,
         context: ExpressionContext,
         registered: Option<Expression<'db>>,
+        make_node: impl FnOnce(Expression<'db>) -> PredicateNode<'db>,
     ) -> PredicateOrLiteral<'db> {
         // Some commonly used test expressions are eagerly evaluated as `true`
         // or `false` here for performance reasons. This list does not need to
@@ -2284,7 +2290,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         let expression =
             registered.unwrap_or_else(|| self.add_predicate_expression(predicate_node, context));
         PredicateOrLiteral::Predicate(Predicate {
-            node: PredicateNode::Expression(expression),
+            node: make_node(expression),
             is_positive: true,
         })
     }
@@ -2423,7 +2429,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 let place_table = self.current_place_table();
 
                 match pred.node {
-                    PredicateNode::Expression(expression) => {
+                    PredicateNode::Expression(expression)
+                    | PredicateNode::Assertion(expression) => {
                         let expression_node = expression.node_ref(self.db).node(self.module);
                         let mut places = PossiblyNarrowedPlacesBuilder::new(self.db, place_table)
                             .expression(expression_node);
@@ -3846,7 +3853,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     value,
                 ));
                 let condition_flow_snapshots = self.take_condition_flow_snapshots(value);
-                let predicate = self.build_predicate(value, context, None);
+                let predicate =
+                    self.build_predicate(value, context, None, PredicateNode::Expression);
                 let possibly_narrowed = self.compute_possibly_narrowed_places(&predicate);
                 let predicate_id = match op {
                     ast::BoolOp::And => self.add_predicate(predicate),
@@ -4375,7 +4383,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                 self.visit_condition(test);
                 let condition_flow_snapshot = self.flow_snapshot_for_condition(test);
-                let predicate = self.build_predicate(test, ExpressionContext::Condition, None);
+                let predicate = self.build_predicate(
+                    test,
+                    ExpressionContext::Condition,
+                    None,
+                    PredicateNode::Assertion,
+                );
 
                 if msg.is_some()
                     || self
@@ -5074,6 +5087,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             guard,
                             ExpressionContext::Condition,
                             match_pattern_predicate.guard(self.db),
+                            PredicateNode::Expression,
                         );
                         let guard_predicate_id = self.record_narrowing_constraint(guard_predicate);
                         let guard_reachability_constraint =

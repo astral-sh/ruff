@@ -135,3 +135,250 @@ from b import x
 
 reveal_type(x)  # revealed: int
 ```
+
+## Unconditional calls during module initialization
+
+Importers assume that module initialization succeeded. A call that must have returned for the import
+to succeed does not make the module's exports unreachable. Within the module, we still check the
+call and treat subsequent statements as unreachable.
+
+`source.py`:
+
+```py
+from typing_extensions import Never
+
+def stop(message: str) -> Never:
+    raise RuntimeError(message)
+
+def answer() -> int:
+    return 42
+
+stop(0)  # error: [invalid-argument-type]
+reveal_type(answer)  # revealed: Never
+
+def later() -> str:
+    return "later"
+```
+
+`facade.py`:
+
+```py
+from source import later
+```
+
+`main.py`:
+
+```py
+import source
+from source import answer
+from facade import later
+
+reveal_type(answer)  # revealed: def answer() -> int
+reveal_type(source.later)  # revealed: def later() -> str
+reveal_type(later)  # revealed: def later() -> str
+```
+
+## A call that prevents one branch from exporting its bindings
+
+Only the branch that completes normally contributes bindings and declarations. The first call is
+common to both branches. Importers assume it returned so they can still resolve the second call.
+
+`source.py`:
+
+```py
+from typing_extensions import Never
+
+def stop() -> Never:
+    raise RuntimeError
+
+value = 1
+kept = 2
+stop()
+if input():
+    value = "bad"
+    del kept
+    missing = 3
+    declared: str = "bad"
+    stop()
+else:
+    declared: int = 4
+```
+
+`main.py`:
+
+```py
+from source import value, kept, declared
+from source import missing  # error: [missing-module-member]
+
+reveal_type(value)  # revealed: Literal[1]
+reveal_type(kept)  # revealed: Literal[2]
+reveal_type(declared)  # revealed: int
+```
+
+## A call whose exception is caught
+
+The module can finish initializing even when the call raises. The assignment after the call remains
+unreachable.
+
+`source.py`:
+
+```py
+from typing_extensions import Never
+
+def stop() -> Never:
+    raise RuntimeError
+
+value = 1
+try:
+    stop()
+    value = "bad"
+except RuntimeError:
+    pass
+```
+
+`main.py`:
+
+```py
+from source import value
+
+reveal_type(value)  # revealed: Literal[1]
+```
+
+## Narrowing and platform checks across an unconditional call
+
+```toml
+[environment]
+python-platform = "linux"
+```
+
+`source.py`:
+
+```py
+import sys
+
+def read() -> str | None:
+    return None
+
+value = read()
+assert value is not None
+sys.exit()
+
+if sys.platform == "win32":
+    platform = "windows"
+    windows_only = 1
+else:
+    platform = "other"
+```
+
+`main.py`:
+
+```py
+from source import value, platform
+from source import windows_only  # error: [missing-module-member]
+
+reveal_type(value)  # revealed: str
+reveal_type(platform)  # revealed: Literal["other"]
+```
+
+## Matching the platform after an unconditional call
+
+```toml
+[environment]
+python-platform = "linux"
+```
+
+`source.py`:
+
+```py
+import sys
+
+sys.exit()
+match sys.platform:
+    case "win32":
+        platform = "windows"
+    case _:
+        platform = "other"
+```
+
+`main.py`:
+
+```py
+from source import platform
+
+reveal_type(platform)  # revealed: Literal["other"]
+```
+
+## Suppressing an exception after an unconditional call
+
+The first call must return for the module to finish initializing. The context manager can suppress
+the exception from the second call, so the assignment after it remains unreachable.
+
+`source.py`:
+
+```py
+import sys
+from contextlib import suppress
+
+sys.exit()
+value = 1
+with suppress(SystemExit):
+    value = 2
+    sys.exit()
+    value = 3
+```
+
+`main.py`:
+
+```py
+from source import value
+
+reveal_type(value)  # revealed: Literal[2]
+```
+
+## An assertion inferred to always fail
+
+An unrelated assertion can make the rest of the module unreachable without changing which class it
+exports. See [ty#1709](https://github.com/astral-sh/ty/issues/1709).
+
+`source.py`:
+
+```py
+class Container:
+    instance: "Container"
+
+class Destination: ...
+
+assert Container.instance is None
+reveal_type(Destination)  # revealed: Never
+```
+
+`main.py`:
+
+```py
+from source import Destination
+
+def connect(destination: Destination): ...  # ok
+
+reveal_type(Destination)  # revealed: <class 'Destination'>
+```
+
+## An infinite loop at the end of the module
+
+`source.py`:
+
+```py
+def answer() -> int:
+    return 42
+
+while True:
+    pass
+```
+
+`main.py`:
+
+```py
+from source import answer
+
+# TODO: An unconditional infinite loop still makes the exported function unreachable.
+reveal_type(answer)  # revealed: Never
+```
