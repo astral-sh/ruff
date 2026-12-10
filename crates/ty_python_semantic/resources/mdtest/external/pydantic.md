@@ -427,8 +427,9 @@ For mappings, we do the same, but only widen the value type, since `Mapping` is 
 type. This can (in principle) lead to false positives, as documented in a comment below.
 
 ```py
-from collections import deque
-from collections.abc import Mapping
+from collections import OrderedDict, defaultdict, deque
+from collections.abc import Generator, Mapping, MutableMapping, MutableSequence, MutableSet, Set
+from typing import AbstractSet
 
 class LaxListInt(BaseModel):
     value: list[int]
@@ -454,6 +455,26 @@ LaxListInt(value="abc")
 def _(list_int: list[int]):
     LaxListInt(value=list_int)
 
+class LaxAbstractSet(BaseModel):
+    value: Set[int]
+    alias: AbstractSet[int]
+
+LaxAbstractSet(value=["1"], alias={2})
+LaxAbstractSet(value=42, alias={2})  # error: [invalid-argument-type]
+LaxAbstractSet(value={1}, alias=[None])  # error: [invalid-argument-type]
+
+class LaxIterables(BaseModel):
+    items: MutableSet[int]
+    sequence: MutableSequence[int]
+    generator: Generator[int, None, None]
+
+LaxIterables(items=["1"], sequence=("2",), generator=["3"])
+LaxIterables(
+    items=[None],  # error: [invalid-argument-type]
+    sequence=[None],  # error: [invalid-argument-type]
+    generator=[None],  # error: [invalid-argument-type]
+)
+
 class LaxDictStrInt(BaseModel):
     value: dict[str, int]
 
@@ -476,6 +497,23 @@ def _(map_str_int: Mapping[str, int]):
 
 def _(map_str_str: Mapping[str, str]):
     LaxDictStrInt(value=map_str_str)
+
+class LaxMappings(BaseModel):
+    mutable: MutableMapping[str, int]
+    ordered: OrderedDict[str, int]
+    default: defaultdict[str, int]
+
+LaxMappings(mutable={"a": "1"}, ordered={"b": "2"}, default={"c": "3"})
+LaxMappings(
+    mutable={"a": None},  # error: [invalid-argument-type]
+    ordered={"b": None},  # error: [invalid-argument-type]
+    default={"c": None},  # error: [invalid-argument-type]
+)
+LaxMappings(
+    mutable={1: 1},  # error: [invalid-argument-type]
+    ordered={2: 2},  # error: [invalid-argument-type]
+    default={3: 3},  # error: [invalid-argument-type]
+)
 ```
 
 This also works for nested collections:

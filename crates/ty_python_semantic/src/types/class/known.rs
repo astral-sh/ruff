@@ -266,8 +266,14 @@ pub enum KnownClass {
     ParamSpec,
     /// `typing._ProtocolMeta`
     ProtocolMeta,
+    /// `typing.AbstractSet`
+    AbstractSet,
+    /// `typing.MutableSet`
+    MutableSet,
     /// `typing.Sequence`
     Sequence,
+    /// `typing.MutableSequence`
+    MutableSequence,
     /// `typing._SpecialForm`
     SpecialForm,
     /// `typing.SupportsIndex`
@@ -406,7 +412,10 @@ impl KnownClass {
             | Self::Iterable
             | Self::Iterator
             | Self::AsyncIterator
+            | Self::AbstractSet
+            | Self::MutableSet
             | Self::Sequence
+            | Self::MutableSequence
             | Self::Mapping
             | Self::MutableMapping
             | Self::ExtensionsTypeVar
@@ -553,7 +562,10 @@ impl KnownClass {
             | Self::Iterator
             | Self::TyExtensionsIterator
             | Self::AsyncIterator
+            | Self::AbstractSet
+            | Self::MutableSet
             | Self::Sequence
+            | Self::MutableSequence
             | Self::Mapping
             | Self::MutableMapping
             | Self::SupportsKeysAndGetItem
@@ -648,6 +660,7 @@ impl KnownClass {
             Self::NotImplementedType => Properties::SINGLETON,
 
             Self::ABCMeta => Properties::empty(),
+            Self::AbstractSet => Properties::empty(),
             Self::AsyncGeneratorType => Properties::empty(),
             Self::Auto => Properties::empty(),
             Self::BaseException => Properties::empty(),
@@ -705,6 +718,8 @@ impl KnownClass {
             Self::MethodWrapperType => Properties::empty(),
             Self::ModuleType => Properties::empty(),
             Self::MutableMapping => Properties::empty(),
+            Self::MutableSequence => Properties::empty(),
+            Self::MutableSet => Properties::empty(),
             Self::NewType => Properties::empty(),
             Self::Nonmember => Properties::empty(),
             Self::NotImplementedError => Properties::empty(),
@@ -880,7 +895,10 @@ impl KnownClass {
             Self::Iterator => "Iterator",
             Self::TyExtensionsIterator => "Iterator",
             Self::AsyncIterator => "AsyncIterator",
+            Self::AbstractSet => "AbstractSet",
+            Self::MutableSet => "MutableSet",
             Self::Sequence => "Sequence",
+            Self::MutableSequence => "MutableSequence",
             Self::Mapping => "Mapping",
             Self::MutableMapping => "MutableMapping",
             // For example, `typing.List` is defined as `List = _Alias()` in typeshed
@@ -1286,7 +1304,10 @@ impl KnownClass {
             | Self::Iterable
             | Self::Iterator
             | Self::AsyncIterator
+            | Self::AbstractSet
+            | Self::MutableSet
             | Self::Sequence
+            | Self::MutableSequence
             | Self::Mapping
             | Self::MutableMapping
             | Self::ProtocolMeta
@@ -1437,7 +1458,10 @@ impl KnownClass {
             "Iterator" => &[Self::Iterator, Self::TyExtensionsIterator],
             "AsyncIterable" => &[Self::TyExtensionsAsyncIterable],
             "AsyncIterator" => &[Self::AsyncIterator, Self::TyExtensionsAsyncIterator],
+            "AbstractSet" => &[Self::AbstractSet],
+            "MutableSet" => &[Self::MutableSet],
             "Sequence" => &[Self::Sequence],
+            "MutableSequence" => &[Self::MutableSequence],
             "Mapping" => &[Self::Mapping],
             "MutableMapping" => &[Self::MutableMapping],
             "ParamSpec" => &[Self::ParamSpec, Self::ExtensionsParamSpec],
@@ -1633,7 +1657,10 @@ impl KnownClass {
             | Self::Iterable
             | Self::Iterator
             | Self::AsyncIterator
+            | Self::AbstractSet
+            | Self::MutableSet
             | Self::Sequence
+            | Self::MutableSequence
             | Self::Mapping
             | Self::MutableMapping
             | Self::ProtocolMeta

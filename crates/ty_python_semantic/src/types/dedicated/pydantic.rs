@@ -1244,9 +1244,13 @@ fn lax_input_type_impl<'db>(
             KnownClass::List
                 | KnownClass::Set
                 | KnownClass::FrozenSet
+                | KnownClass::AbstractSet
+                | KnownClass::MutableSet
                 | KnownClass::Deque
                 | KnownClass::Sequence
+                | KnownClass::MutableSequence
                 | KnownClass::Iterable
+                | KnownClass::Generator
                 | KnownClass::Tuple
         )
     ) {
@@ -1262,7 +1266,16 @@ fn lax_input_type_impl<'db>(
         return KnownClass::Iterable.to_specialized_instance(db, env, &[element_type]);
     }
 
-    if matches!(known_class, Some(KnownClass::Dict | KnownClass::Mapping)) {
+    if matches!(
+        known_class,
+        Some(
+            KnownClass::Dict
+                | KnownClass::Mapping
+                | KnownClass::MutableMapping
+                | KnownClass::OrderedDict
+                | KnownClass::DefaultDict
+        )
+    ) {
         let Some(specialization) = known_class
             .and_then(|known_class| field_type.known_specialization(db, env, known_class))
         else {

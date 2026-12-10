@@ -99,11 +99,14 @@ impl InstanceDictionary {
             | KnownClass::BuiltinFunctionType
             | KnownClass::EllipsisType
             | KnownClass::NoneType => Some(Self::Absent),
-            // Typeshed adds these abstract bases to builtin sequences and mappings even though
+            // Typeshed adds these abstract bases to builtin collections even though
             // they do not occur in their runtime inheritance chains or provide instance storage.
-            KnownClass::Sequence | KnownClass::Mapping | KnownClass::MutableMapping => {
-                Some(Self::Absent)
-            }
+            KnownClass::AbstractSet
+            | KnownClass::MutableSet
+            | KnownClass::Sequence
+            | KnownClass::MutableSequence
+            | KnownClass::Mapping
+            | KnownClass::MutableMapping => Some(Self::Absent),
             // This synthetic base supplies named-tuple members without changing instance layouts.
             KnownClass::NamedTupleFallback => Some(Self::Absent),
             KnownClass::Type
