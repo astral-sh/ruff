@@ -33,7 +33,7 @@ use crate::{AlwaysFixableViolation, Edit, Fix};
 ///     bar()
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "0.9.3", category = Category::Style)]
+#[violation_metadata(preview_since = "0.9.3", category = Category::Complexity)]
 pub(crate) struct NeedlessElse;
 
 impl AlwaysFixableViolation for NeedlessElse {
