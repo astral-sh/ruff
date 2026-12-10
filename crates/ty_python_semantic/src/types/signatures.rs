@@ -2552,10 +2552,17 @@ impl<'db> VarianceInferable<'db> for &Signature<'db> {
             tvar = context.typevar.identity.name(context.db)
         );
 
+        // A captured parameter list gets its variance from where the ParamSpec is used.
+        // Treating it as another callable would flip the variance twice in `Callable[P, R]`.
+        let parameter_polarity = if self.is_paramspec_value() {
+            TypeVarVariance::Covariant
+        } else {
+            TypeVarVariance::Contravariant
+        };
         let parameter_variance = |parameter: &Parameter<'db>| {
             parameter
                 .annotated_type()
-                .with_polarity(TypeVarVariance::Contravariant)
+                .with_polarity(parameter_polarity)
                 .build_variance_term(context)
         };
 
@@ -2568,7 +2575,7 @@ impl<'db> VarianceInferable<'db> for &Signature<'db> {
                     .map(parameter_variance)
                     .chain(std::iter::once(
                         Type::TypeVar(paramspec)
-                            .with_polarity(TypeVarVariance::Contravariant)
+                            .with_polarity(parameter_polarity)
                             .build_variance_term(context),
                     )),
             )
