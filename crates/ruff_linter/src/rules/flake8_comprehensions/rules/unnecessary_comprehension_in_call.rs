@@ -1,25 +1,19 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::helpers::any_over_expr;
-use ruff_python_ast::{self as ast, Expr, Keyword};
+use ruff_python_ast::{Expr, Keyword};
 use ruff_text_size::{Ranged, TextSize};
 
-use crate::FixAvailability;
 use crate::checkers::ast::Checker;
 use crate::codes::Category;
-use crate::preview::is_comprehension_with_min_max_sum_enabled;
 use crate::rules::flake8_comprehensions::fixes;
-use crate::{Edit, Fix, Violation};
+use crate::{Edit, Fix, FixAvailability, Violation};
 
 /// ## What it does
-/// Checks for unnecessary list or set comprehensions passed to builtin functions that take an iterable.
-///
-/// Set comprehensions are only a violation in the case where the builtin function does not care about
-/// duplication of elements in the passed iterable.
+/// Checks for list or set comprehensions passed to `any()` or `all()`.
 ///
 /// ## Why is this bad?
-/// Many builtin functions (this rule currently covers `any` and `all` in stable, along with `min`,
-/// `max`, and `sum` in [preview]) accept any iterable, including a generator. Constructing a
-/// temporary list via list comprehension is unnecessary and wastes memory for large iterables.
+/// Both functions accept a generator expression, which avoids allocating a
+/// temporary list or set.
 ///
 /// `any` and `all` can also short-circuit iteration, saving a lot of time. The unnecessary
 /// comprehension forces a full iteration of the input iterable, giving up the benefits of
@@ -47,18 +41,12 @@ use crate::{Edit, Fix, Violation};
 /// ```python
 /// any([x.id for x in bar])
 /// all([x.id for x in bar])
-/// sum([x.val for x in bar])
-/// min([x.val for x in bar])
-/// max([x.val for x in bar])
 /// ```
 ///
 /// Use instead:
 /// ```python
 /// any(x.id for x in bar)
 /// all(x.id for x in bar)
-/// sum(x.val for x in bar)
-/// min(x.val for x in bar)
-/// max(x.val for x in bar)
 /// ```
 ///
 /// ## Fix safety
@@ -66,9 +54,13 @@ use crate::{Edit, Fix, Violation};
 /// has side effects (due to laziness and short-circuiting). The fix may also drop comments when
 /// rewriting some comprehensions.
 ///
-/// [preview]: https://docs.astral.sh/ruff/preview/
+/// ## See also
+///
+/// For `sum()`, `min()`, and `max()`, see [`unnecessary-comprehension-in-reduction`].
+///
+/// [`unnecessary-comprehension-in-reduction`]: https://docs.astral.sh/ruff/rules/unnecessary-comprehension-in-reduction/
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.262", category = Category::Complexity)]
+#[violation_metadata(stable_since = "v0.0.262", category = Category::Performance)]
 pub(crate) struct UnnecessaryComprehensionInCall {
     comprehension_kind: ComprehensionKind,
 }
@@ -100,65 +92,59 @@ pub(crate) fn unnecessary_comprehension_in_call(
     if !keywords.is_empty() {
         return;
     }
-    let Some(arg) = args.first() else {
+    let Some((arg, rest)) = args.split_first() else {
         return;
     };
-    let (Expr::ListComp(ast::ExprListComp {
-        elt, generators, ..
-    })
-    | Expr::SetComp(ast::ExprSetComp {
-        elt, generators, ..
-    })) = arg
-    else {
+    let Some(comprehension_kind) = ComprehensionKind::from_expr(arg) else {
         return;
     };
-    if contains_await(elt) {
-        return;
-    }
-    if generators.iter().any(|generator| generator.is_async) {
-        return;
-    }
-    let Some(Ok(builtin_function)) = checker
-        .semantic()
-        .resolve_builtin_symbol(func)
-        .map(SupportedBuiltins::try_from)
-    else {
-        return;
-    };
-    if !(matches!(
-        builtin_function,
-        SupportedBuiltins::Any | SupportedBuiltins::All
-    ) || (is_comprehension_with_min_max_sum_enabled(checker.settings())
-        && matches!(
-            builtin_function,
-            SupportedBuiltins::Sum | SupportedBuiltins::Min | SupportedBuiltins::Max
-        )))
-    {
+    if !matches!(
+        checker.semantic().resolve_builtin_symbol(func),
+        Some("any" | "all")
+    ) {
         return;
     }
 
-    let mut diagnostic = match (arg, builtin_function.duplication_variance()) {
-        (Expr::ListComp(_), _) => checker.report_diagnostic(
-            UnnecessaryComprehensionInCall {
-                comprehension_kind: ComprehensionKind::List,
-            },
+    checker
+        .report_diagnostic(
+            UnnecessaryComprehensionInCall { comprehension_kind },
             arg.range(),
-        ),
-        (Expr::SetComp(_), DuplicationVariance::Invariant) => checker.report_diagnostic(
-            UnnecessaryComprehensionInCall {
-                comprehension_kind: ComprehensionKind::Set,
-            },
-            arg.range(),
-        ),
-        _ => {
-            return;
+        )
+        .try_set_fix(|| fix_comprehension(checker, expr, arg, rest));
+}
+
+#[derive(Debug, Copy, Clone, PartialEq, Eq)]
+pub(super) enum ComprehensionKind {
+    List,
+    Set,
+}
+
+impl ComprehensionKind {
+    /// Skips comprehensions that would produce asynchronous generators.
+    pub(super) fn from_expr(expr: &Expr) -> Option<Self> {
+        let (elt, generators, kind) = match expr {
+            Expr::ListComp(comp) => (&comp.elt, &comp.generators, Self::List),
+            Expr::SetComp(comp) => (&comp.elt, &comp.generators, Self::Set),
+            _ => return None,
+        };
+        if generators.iter().any(|generator| generator.is_async)
+            || any_over_expr(elt, &Expr::is_await_expr)
+        {
+            return None;
         }
-    };
-    if args.len() == 1 {
+        Some(kind)
+    }
+}
+
+pub(super) fn fix_comprehension(
+    checker: &Checker,
+    expr: &Expr,
+    arg: &Expr,
+    rest: &[Expr],
+) -> anyhow::Result<Fix> {
+    if rest.is_empty() {
         // If there's only one argument, remove the list or set brackets.
-        diagnostic.try_set_fix(|| {
-            fixes::fix_unnecessary_comprehension_in_call(expr, checker.locator(), checker.stylist())
-        });
+        fixes::fix_unnecessary_comprehension_in_call(expr, checker.locator(), checker.stylist())
     } else {
         // If there are multiple arguments, replace the list or set brackets with parentheses.
         // If a function call has multiple arguments, one of which is a generator, then the
@@ -175,59 +161,6 @@ pub(crate) fn unnecessary_comprehension_in_call(
         let collection_end =
             Edit::replacement(")".to_string(), arg.end() - TextSize::from(1), arg.end());
 
-        diagnostic.set_fix(Fix::unsafe_edits(collection_start, [collection_end]));
-    }
-}
-
-/// Return `true` if the [`Expr`] contains an `await` expression.
-fn contains_await(expr: &Expr) -> bool {
-    any_over_expr(expr, &Expr::is_await_expr)
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-enum DuplicationVariance {
-    Invariant,
-    Variant,
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-enum ComprehensionKind {
-    List,
-    Set,
-}
-
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-enum SupportedBuiltins {
-    All,
-    Any,
-    Sum,
-    Min,
-    Max,
-}
-
-impl TryFrom<&str> for SupportedBuiltins {
-    type Error = &'static str;
-
-    fn try_from(value: &str) -> Result<Self, Self::Error> {
-        match value {
-            "all" => Ok(Self::All),
-            "any" => Ok(Self::Any),
-            "sum" => Ok(Self::Sum),
-            "min" => Ok(Self::Min),
-            "max" => Ok(Self::Max),
-            _ => Err("Unsupported builtin for `unnecessary-comprehension-in-call`"),
-        }
-    }
-}
-
-impl SupportedBuiltins {
-    fn duplication_variance(self) -> DuplicationVariance {
-        match self {
-            SupportedBuiltins::All
-            | SupportedBuiltins::Any
-            | SupportedBuiltins::Min
-            | SupportedBuiltins::Max => DuplicationVariance::Invariant,
-            SupportedBuiltins::Sum => DuplicationVariance::Variant,
-        }
+        Ok(Fix::unsafe_edits(collection_start, [collection_end]))
     }
 }

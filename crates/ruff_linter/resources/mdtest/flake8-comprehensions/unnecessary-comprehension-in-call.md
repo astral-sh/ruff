@@ -92,108 +92,6 @@ help: Remove unnecessary comprehension
 note: This is an unsafe fix and may change runtime behavior
 ```
 
-## Stable and preview behavior
-
-Stable mode accepts list comprehensions passed to `sum`, `min`, or `max`. Preview reports them and also reports set comprehensions passed to `min` or `max`.
-
-```py
-sum([x.val for x in bar])  # error(preview): [unnecessary-comprehension-in-call]
-# snapshot(preview): unnecessary-comprehension-in-call
-min([x.val for x in bar])
-# snapshot(preview): unnecessary-comprehension-in-call
-max([x.val for x in bar])
-min({x.id for x in bar})  # error(preview): [unnecessary-comprehension-in-call]
-max({x.id for x in bar})  # error(preview): [unnecessary-comprehension-in-call]
-```
-
-```snapshot
-error[C419]: Unnecessary list comprehension
- --> src/mdtest_snippet.py:3:5
-  |
-3 | min([x.val for x in bar])
-  |     ^^^^^^^^^^^^^^^^^^^^
-help: Remove unnecessary comprehension
-  |
-2 | # snapshot(preview): unnecessary-comprehension-in-call
-  - min([x.val for x in bar])
-3 + min(x.val for x in bar)
-4 | # snapshot(preview): unnecessary-comprehension-in-call
-  |
-note: This is an unsafe fix and may change runtime behavior
-
-
-error[C419]: Unnecessary list comprehension
- --> src/mdtest_snippet.py:5:5
-  |
-5 | max([x.val for x in bar])
-  |     ^^^^^^^^^^^^^^^^^^^^
-help: Remove unnecessary comprehension
-  |
-4 | # snapshot(preview): unnecessary-comprehension-in-call
-  - max([x.val for x in bar])
-5 + max(x.val for x in bar)
-6 | min({x.id for x in bar})  # error(preview): [unnecessary-comprehension-in-call]
-  |
-note: This is an unsafe fix and may change runtime behavior
-```
-
-## Additional calls in preview
-
-```toml
-target-version = "py315"
-lint.select = ["C419"]
-lint.preview = true
-```
-
-Preview also reports `sum` with a start value. Its fix keeps the generator parenthesized when another argument follows.
-
-```py
-# snapshot: unnecessary-comprehension-in-call
-sum([x.val for x in bar])
-# snapshot: unnecessary-comprehension-in-call
-sum([x.val for x in bar], 0)
-```
-
-```snapshot
-error[C419]: Unnecessary list comprehension
- --> src/mdtest_snippet.py:2:5
-  |
-2 | sum([x.val for x in bar])
-  |     ^^^^^^^^^^^^^^^^^^^^
-help: Remove unnecessary comprehension
-  |
-1 | # snapshot: unnecessary-comprehension-in-call
-  - sum([x.val for x in bar])
-2 + sum(x.val for x in bar)
-3 | # snapshot: unnecessary-comprehension-in-call
-  |
-note: This is an unsafe fix and may change runtime behavior
-
-
-error[C419]: Unnecessary list comprehension
- --> src/mdtest_snippet.py:4:5
-  |
-4 | sum([x.val for x in bar], 0)
-  |     ^^^^^^^^^^^^^^^^^^^^
-help: Remove unnecessary comprehension
-  |
-3 | # snapshot: unnecessary-comprehension-in-call
-  - sum([x.val for x in bar], 0)
-4 + sum((x.val for x in bar), 0)
-5 | sum(x.val for x in bar)
-  |
-note: This is an unsafe fix and may change runtime behavior
-```
-
-Existing generator expressions are accepted.
-
-```py
-sum(x.val for x in bar)
-min(x.val for x in bar)
-max(x.val for x in bar)
-sum((x.val for x in bar), 0)
-```
-
 ## Unpacking comprehensions
 
 Python 3.15 unpacking list and set comprehensions are recognized.
@@ -380,16 +278,12 @@ note: This is an unsafe fix and may change runtime behavior
 
 ## Accepted calls
 
-Generator expressions are already lazy. A set comprehension removes duplicate values before `sum`
-receives them, so replacing it with a generator can change the result.
+Generator expressions are already lazy.
 
 ```py
 all(x.id for x in bar)
-all(x.id for x in bar)
 any(x.id for x in bar)
 all((x.id for x in bar))
-# should not be linted...
-sum({x.id for x in bar})
 ```
 
 ## Async comprehensions
@@ -410,54 +304,3 @@ async def test() -> None:
 
     assert all([v async for v in async_gen()])  # OK
 ```
-
-## Multiline sum with a start value
-
-```toml
-target-version = "py315"
-lint.select = ["C419"]
-lint.preview = true
-```
-
-The generator is parenthesized when a second argument follows the multiline comprehension.
-
-<!-- fmt:off -->
-
-```py
-sum(
-    # snapshot: unnecessary-comprehension-in-call
-    [
-        delta
-        for delta in timedelta_list
-        if delta
-    ],
-    dt.timedelta(),
-)
-```
-
-```snapshot
-error[C419]: Unnecessary list comprehension
- --> src/mdtest_snippet.py:3:5
-  |
-3 | /     [
-4 | |         delta
-5 | |         for delta in timedelta_list
-6 | |         if delta
-7 | |     ],
-  | |_____^
-help: Remove unnecessary comprehension
-  |
-2 |     # snapshot: unnecessary-comprehension-in-call
-  -     [
-3 +     (
-4 |         delta
-5 |         for delta in timedelta_list
-6 |         if delta
-  -     ],
-7 +     ),
-8 |     dt.timedelta(),
-  |
-note: This is an unsafe fix and may change runtime behavior
-```
-
-<!-- fmt:on -->

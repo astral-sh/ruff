@@ -1377,6 +1377,7 @@ pub fn code_to_rule(linter: Linter, code: &str) -> Option<(RuleStatus, Rule)> {
         () => rules::ruff::rules::PytestFixtureAutouse,
         () => rules::ruff::rules::SharedClockMock,
         () => rules::ruff::rules::TarfileIgnoreZerosTrue,
+        () => rules::flake8_comprehensions::rules::UnnecessaryComprehensionInReduction,
         () => rules::ruff::rules::UnnecessaryRegularExpressionCompile,
 
         _ => return None,

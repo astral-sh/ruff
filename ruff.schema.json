@@ -5500,6 +5500,7 @@
         "unnecessary-collection-call",
         "unnecessary-comprehension",
         "unnecessary-comprehension-in-call",
+        "unnecessary-comprehension-in-reduction",
         "unnecessary-default-type-arguments",
         "unnecessary-dict-comprehension-for-iterable",
         "unnecessary-dict-index-lookup",

@@ -907,6 +907,11 @@ pub(crate) fn expression(expr: &Expr, checker: &Checker) {
                     checker, expr, func, args, keywords,
                 );
             }
+            if checker.is_rule_enabled(Rule::UnnecessaryComprehensionInReduction) {
+                flake8_comprehensions::rules::unnecessary_comprehension_in_reduction(
+                    checker, expr, func, args, keywords,
+                );
+            }
             if checker.is_rule_enabled(Rule::BooleanPositionalValueInCall) {
                 flake8_boolean_trap::rules::boolean_positional_value_in_call(checker, call);
             }
