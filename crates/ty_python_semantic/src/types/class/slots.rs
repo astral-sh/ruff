@@ -102,7 +102,9 @@ impl InstanceDictionary {
             // Typeshed adds these abstract bases to builtin collections even though
             // they do not occur in their runtime inheritance chains or provide instance storage.
             KnownClass::AbstractSet
+            | KnownClass::MutableSet
             | KnownClass::Sequence
+            | KnownClass::MutableSequence
             | KnownClass::Mapping
             | KnownClass::MutableMapping => Some(Self::Absent),
             // This synthetic base supplies named-tuple members without changing instance layouts.
