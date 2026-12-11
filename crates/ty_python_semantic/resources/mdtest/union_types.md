@@ -608,9 +608,14 @@ def _(c: BC, d: BD):
 
 ## Unions of tuples
 
-A union of a fixed-length tuple and a variable-length tuple must be collapsed to the variable-length
-element, never to the fixed-length element (`tuple[()] | tuple[Any, ...]` -> `tuple[Any, ...]`, not
-`tuple[()]`).
+The empty tuple is redundant in a union with `tuple[int, ...]`, which already includes it. We keep
+it in a union with `tuple[Any, ...]` because that type can materialize to a nonempty tuple such as
+`tuple[int]`.
+
+```toml
+[environment]
+python-version = "3.11"
+```
 
 ```py
 from typing import Any
@@ -629,10 +634,48 @@ def f(
     reveal_type(b)  # revealed: tuple[int, ...]
     reveal_type(c)  # revealed: tuple[int] | tuple[str, ...]
     reveal_type(d)  # revealed: tuple[str, ...] | tuple[int]
-    reveal_type(e)  # revealed: tuple[Any, ...]
-    reveal_type(f)  # revealed: tuple[Any, ...]
+    reveal_type(e)  # revealed: tuple[()] | tuple[Any, ...]
+    reveal_type(f)  # revealed: tuple[Any, ...] | tuple[()]
     reveal_type(g)  # revealed: tuple[Any | str, ...]
     reveal_type(h)  # revealed: tuple[Any | str, ...]
+
+    one: tuple[int] = e  # error: [invalid-assignment]
+```
+
+The empty tuple therefore belongs to every materialization of the union.
+
+```py
+from ty_extensions import Bottom
+
+def _(x: Bottom[tuple[()] | tuple[Any, ...]]) -> tuple[int]:
+    reveal_type(x)  # revealed: tuple[()]
+    return x  # error: [invalid-explicit-return]
+```
+
+The same rule applies to a gradual segment between fixed elements and to a union where
+`tuple[Never, ...]` contributes the empty tuple.
+
+```py
+from typing import Never
+
+def _(
+    fixed: tuple[int, str] | tuple[int, *tuple[Any, ...], str],
+    variable: tuple[Never, ...] | tuple[Any, ...],
+):
+    reveal_type(fixed)  # revealed: tuple[int, str] | tuple[int, *tuple[Any, ...], str]
+    reveal_type(variable)  # revealed: tuple[Never, ...] | tuple[Any, ...]
+```
+
+Two gradual segments must line up before we can simplify their union. Even with the same minimum
+length, a required first element and a required last element can impose different constraints.
+
+```py
+def _(
+    aligned: tuple[bool, *tuple[Any, ...]] | tuple[int, *tuple[Any, ...]],
+    shifted: tuple[Any, *tuple[Any, ...]] | tuple[*tuple[Any, ...], Any],
+):
+    reveal_type(aligned)  # revealed: tuple[int, *tuple[Any, ...]]
+    reveal_type(shifted)  # revealed: tuple[Any, *tuple[Any, ...]] | tuple[*tuple[Any, ...], Any]
 ```
 
 Two tuples can share their first class object and differ in a later element. Even if `B` inherits

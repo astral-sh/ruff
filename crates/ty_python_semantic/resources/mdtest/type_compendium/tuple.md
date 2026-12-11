@@ -86,6 +86,21 @@ def copy_tuple(xs: tuple[Never, ...], ys: tuple[int, *tuple[Never, ...], str]):
     reveal_type(tuple(ys))  # revealed: tuple[int, *tuple[Never, ...], str]
 ```
 
+Both `tuple()` and `tuple(())` produce an empty tuple. An empty tuple inhabits `tuple[Never, ...]`,
+but it cannot inhabit the bottom materialization of `tuple[Any, ...]`, which is a subtype of
+`tuple[int]`.
+
+```py
+from typing import Any, Unpack
+from ty_extensions import Bottom
+
+tuple[Never, ...]()  # ok
+tuple[Never, ...](())  # ok
+
+tuple[Unpack[Bottom[tuple[Any, ...]]]]()  # error: [missing-argument]
+tuple[Unpack[Bottom[tuple[Any, ...]]]](())  # error: [invalid-argument-type]
+```
+
 When `map` calls `tuple` on each row, the result contains tuples even if the assignment target
 allows any sequence.
 
@@ -248,9 +263,8 @@ static_assert(not is_singleton(tuple[None]))
 python-version = "3.11"
 ```
 
-The `Never` type contains no inhabitants, but a tuple annotation can also describe user-defined
-subclasses. A tuple type containing `Never` as a mandatory element therefore retains its shape
-instead of simplifying to `Never`.
+A tuple with a required `Never` element is uninhabited. We preserve its shape so that we can
+distinguish, for example, a one-element tuple from a two-element tuple during type checking.
 
 ```py
 from typing import Never
@@ -270,9 +284,8 @@ def tuple_from_never(value: Never) -> None:
     reveal_type((1, value))  # revealed: tuple[Literal[1], Never]
 ```
 
-The empty tuple is the only ordinary tuple we can construct with type `tuple[Never, ...]`. But the
-type also includes every fixed-length tuple of `Never` elements, so we preserve the variable-length
-portion even when there are fixed elements on either side.
+The empty tuple is the only inhabitant of `tuple[Never, ...]`. We preserve the variable-length
+segment so that `tuple[Never]`, `tuple[Never, Never]`, and so on remain subtypes of it.
 
 ```py
 from ty_extensions._internal import is_subtype_of
