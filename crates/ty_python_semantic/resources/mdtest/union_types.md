@@ -94,6 +94,102 @@ def _(
     reveal_type(u4)  # revealed: str | bytes
 ```
 
+## Redundancy without subtyping
+
+We can simplify away a union member even if it isn't a subtype of the result. This can happen when
+comparing two fully static types requires us to compare gradual types in attribute annotations or
+method signatures.
+
+```py
+from typing import Any, Callable, Protocol
+from ty_extensions import static_assert
+from ty_extensions._internal import TypeOf, is_pure_redundant_with, is_subtype_of
+
+class Reader(Protocol):
+    def read(self) -> Any: ...
+
+class File:
+    def read(self) -> Any: ...
+
+class Parser:
+    def __init__(self, source: Reader) -> None: ...
+
+Parse = Callable[[File], Parser]
+```
+
+Both `TypeOf[Parser]` (the type of the class object `Parser`) and `Parse` are fully static. We only
+encounter `Any` when we compare them structurally.
+
+To see whether we can drop `TypeOf[Parser]` from the union, we check whether calling `Parser` with a
+`File` would satisfy `Parse`. This requires comparing `File.read` with `Reader.read`. Both return
+`Any`.
+
+Since `Any` is redundant with itself, we simplify the union to `Parse`. But `Any` is not a *subtype*
+of itself, so `TypeOf[Parser]` is not a subtype of the simplified union.
+
+```py
+def _(parse: TypeOf[Parser] | Parse) -> None:
+    reveal_type(parse)  # revealed: (File, /) -> Parser
+
+static_assert(is_pure_redundant_with(TypeOf[Parser], Parse))
+static_assert(not is_subtype_of(TypeOf[Parser], TypeOf[Parser] | Parse))
+```
+
+Even two fully static nominal types can require the same structural comparison. Here,
+`ReaderConsumer` inherits from `Consumer[Reader]`. To simplify `ReaderConsumer | Consumer[File]`, we
+check whether `File` satisfies `Reader` because `Consumer` is contravariant.
+
+```py
+from typing import Generic, TypeVar
+
+T_contra = TypeVar("T_contra", contravariant=True)
+
+class Consumer(Generic[T_contra]):
+    def consume(self, value: T_contra) -> None: ...
+
+class ReaderConsumer(Consumer[Reader]): ...
+
+def _(consumer: ReaderConsumer | Consumer[File]) -> None:
+    reveal_type(consumer)  # revealed: Consumer[File]
+
+static_assert(is_pure_redundant_with(ReaderConsumer, Consumer[File]))
+static_assert(not is_subtype_of(ReaderConsumer, ReaderConsumer | Consumer[File]))
+```
+
+For two fully static types `S` and `T`, we expect both to be redundant with `S | T`. Adding a
+subclass of `File` exposes a case where this depends on the order of the union members.
+
+```py
+class TextFile(File):
+    def read(self) -> str:
+        return ""
+
+S = Consumer[File]
+T = ReaderConsumer | Consumer[TextFile]
+```
+
+When building `S | T`, we drop `ReaderConsumer` because it's redundant with `S`, as shown above. We
+then drop `S` because any consumer that accepts a `File` also accepts a `TextFile`.
+
+When building `T | S`, we first compare `ReaderConsumer` with `Consumer[TextFile]`. We keep both
+because `TextFile.read` returns `str`, which isn't redundant with `Any`. Adding `S` leaves `T`
+unchanged because `S` is redundant with `Consumer[TextFile]`.
+
+In `S | T`, we discarded `ReaderConsumer` even though it isn't redundant with the only remaining
+type, `Consumer[TextFile]`. That's why the redundancy check for `T` fails.
+
+```py
+def _(x: S | T, y: T | S) -> None:
+    # TODO: Both orders should give equivalent types.
+    reveal_type(x)  # revealed: Consumer[TextFile]
+    reveal_type(y)  # revealed: ReaderConsumer | Consumer[TextFile]
+
+# TODO: This assertion should pass.
+#
+# error: [static-assert-error]
+static_assert(is_pure_redundant_with(T, S | T))
+```
+
 ## Boolean literals
 
 The union `Literal[True] | Literal[False]` is exactly equivalent to `bool`:

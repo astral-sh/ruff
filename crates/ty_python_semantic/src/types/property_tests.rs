@@ -224,12 +224,22 @@ mod stable {
         forall fully_static_types t. t.is_subtype_of(db, env, t)
     );
 
-    // For any two fully static types, each type in the pair must be a subtype of their union.
-    // (This is clearly not true for non-fully-static types, since their subtyping is not
-    // reflexive.)
+    // For any two fully static types `S` and `T`, each should be redundant with `S | T`.
+    //
+    // We can't require both types to be subtypes of the union. Comparing their members
+    // can expose gradual types like `Any`, which is redundant with itself even though it
+    // isn't a subtype of itself. See "Redundancy without subtyping" in `union_types.md`
+    // for an example.
+    //
+    // This is only asserted for fully static types, because the redundancy property
+    // doesn't hold for all gradual types. For example, we treat `Divergent` as non-redundant
+    // with `Divergent | int` to preserve it during cycle recovery.
     type_property_test!(
-        all_fully_static_type_pairs_are_subtype_of_their_union, db, env,
-        forall fully_static_types s, t. s.is_subtype_of(db, env, union(db, env, [s, t])) && t.is_subtype_of(db, env, union(db, env, [s, t]))
+        fully_static_types_are_redundant_with_their_union, db, env,
+        forall fully_static_types s, t. {
+            let union = union(db, env, [s, t]);
+            s.is_pure_redundant_with(db, env, union) && t.is_pure_redundant_with(db, env, union)
+        }
     );
 
     // Any type assignable to `Iterable[object]` should be considered iterable.

@@ -88,8 +88,14 @@ pub(crate) enum TypeRelation {
     /// type checker should emit an error when a value of type `B` is assigned to a
     /// variable declared as having type `A`.
     ///
-    /// For a pair of [fully static] types `A` and `B`, the assignability relation
-    /// between `A` and `B` is the same as the subtyping relation.
+    /// Even when `A` and `B` are both [fully static], `B` can be assignable to `A` without
+    /// being a subtype of `A`. One reason is that comparing two fully static nominal types
+    /// can involve a gradual type in a base class.
+    ///
+    /// For example, `unittest.mock.Mock` indirectly inherits from `Any`. The class object
+    /// `Mock` (of type `TypeOf[Mock]`) is assignable to `type[str]` because that unknown base
+    /// could be a subclass of `str`. It could also be unrelated to `str`, so `TypeOf[Mock]`
+    /// is not a subtype of `type[str]`.
     ///
     /// Between a pair of `C` and `D` where either `C` or `D` is not fully static, the
     /// assignability relation may be more permissive than the subtyping relation. `D`
@@ -127,8 +133,10 @@ pub(crate) enum TypeRelation {
     /// type to be considered redundant with another type, and allows some types to be considered
     /// redundant with non-fully-static types.
     ///
-    /// For a pair of [fully static] types `A` and `B`, the redundancy relation between `A`
-    /// and `B` is the same as the subtyping relation.
+    /// For any two [fully static] types `A` and `B`, we expect both to be redundant with
+    /// `A | B` under the pure redundancy relation used to check type equivalence. We currently
+    /// violate this invariant in some cases where union simplification depends on the order
+    /// of the members. See "Redundancy without subtyping" in `union_types.md`.
     ///
     /// Between a pair of `C` and `D` where either `C` or `D` is not fully static, the
     /// redundancy relation sits in between the subtyping relation and the assignability relation.
@@ -171,17 +179,50 @@ pub(crate) enum TypeRelation {
     /// materialization as `Any` and the same bottom materialization as `Any`, and thus it is
     /// redundant to add `Any & A` to a union that already includes `Any`.
     ///
-    /// Union simplification cannot use the assignability relation, meanwhile, as it is
-    /// trivial to produce examples of cases where adding a type `B` to a union that includes
-    /// `A` would impact downstream type inference, even where `B` is assignable to `A`. For
-    /// example, `int` is assignable to `Any`, but attribute access over the union `int | Any`
-    /// will yield very different results to attribute access over `Any` alone. The top
+    /// We can't simplify away every dynamic type this way. `Divergent` marks a cycle in
+    /// type inference, and dropping it from a union can prevent the fixed-point iteration
+    /// from converging. Both forms of the redundancy relation therefore treat `Divergent`
+    /// as non-redundant with other dynamic types such as `Unknown`.
+    ///
+    /// Comparing `Any | Any` with `int | Any` illustrates why assignability is too permissive
+    /// for union simplification. Both `Any` and `int` are assignable to `Any`, but only the
+    /// duplicate `Any` is redundant. For example, if `x` has type `int | Any`, dropping
+    /// `int` would change the inferred type of `x.real` from `int | Any` to `Any`. The top
     /// materialization of `Any` and `int | Any` may be the same type (`object`), but the
     /// two differ in their bottom materializations (`Never` and `int`, respectively).
     ///
-    /// Despite the above principles, there is one exceptional type that should never be union-simplified: the `Divergent` type.
-    /// This is a kind of dynamic type, but it acts as a marker to track recursive type structures.
-    /// If this type is accidentally eliminated by simplification, the fixed-point iteration will not converge.
+    /// Even when both types are fully static, redundancy and subtyping can disagree if a
+    /// structural comparison exposes gradual types in attribute annotations or method
+    /// signatures.
+    ///
+    /// For example, to decide whether we can drop a class-literal type from a union with a
+    /// callable, we check whether the class's constructor accepts the callable's argument
+    /// type. Here, that means checking whether `File` satisfies the `Reader` protocol.
+    ///
+    /// ```python
+    /// from typing import Any, Callable, Protocol
+    ///
+    /// class Reader(Protocol):
+    ///     def read(self) -> Any: ...
+    ///
+    /// class File:
+    ///     def read(self) -> Any: ...
+    ///
+    /// class Parser:
+    ///     def __init__(self, source: Reader) -> None: ...
+    ///
+    /// def choose(parse: Callable[[File], Parser], use_default: bool) -> None:
+    ///     reveal_type(Parser if use_default else parse)  # revealed: (File, /) -> Parser
+    /// ```
+    ///
+    /// Both `File.read` and `Reader.read` return `Any`. Since `Any` is redundant with itself,
+    /// we drop the class-literal type of `Parser` from the union. But `Any` is not a subtype
+    /// of itself, so the class-literal type is not a subtype of `Callable[[File], Parser]`.
+    ///
+    /// Even two nominal types can require the same structural comparison. For example, if
+    /// `Consumer` is contravariant and `ReaderConsumer` inherits from `Consumer[Reader]`,
+    /// comparing `ReaderConsumer` with `Consumer[File]` requires checking whether `File`
+    /// satisfies `Reader`.
     ///
     /// [fully static]: https://typing.python.org/en/latest/spec/glossary.html#term-fully-static-type
     /// [materializations]: https://typing.python.org/en/latest/spec/glossary.html#term-materialize
@@ -1112,15 +1153,27 @@ impl<'db> Type<'db> {
 
         let program = env.program(db);
         let env = ProgramEnvironment::from_program(program);
+        self.when_pure_redundant_with(db, &env, other, ConstraintSetBuilder::new().unlimited())
+            .is_always_satisfied(db, &env, TypeVarSet::None)
+    }
+
+    /// Return the constraints under which `self` is [purely redundant](TypeRelation::Redundancy)
+    /// with `other`. Type equivalence requires this relation in both directions.
+    pub(super) fn when_pure_redundant_with<'c>(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        other: Self,
+        constraints: Construction<'_, 'c, 'db>,
+    ) -> ConstraintSet<'db, 'c> {
         self.has_relation_to(
             db,
-            &env,
+            env,
             other,
-            ConstraintSetBuilder::new().unlimited(),
+            constraints,
             TypeVarSet::None,
             TypeRelation::Redundancy { pure: true },
         )
-        .is_always_satisfied(db, &env, TypeVarSet::None)
     }
 
     pub(super) fn has_relation_to<'c>(
