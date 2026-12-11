@@ -303,7 +303,7 @@ pub enum PatternPredicateKind<'db> {
     Star(Option<Name>),
 }
 
-// Print only the Salsa handle. Following both links would print the same cases over and over.
+// Print only the Salsa handle. Following all the links would print the same cases over and over.
 #[salsa::tracked(heap_size=ruff_memory_usage::heap_size)]
 #[derive(Debug)]
 pub struct PatternPredicate<'db> {
@@ -326,10 +326,13 @@ pub struct PatternPredicate<'db> {
     #[returns(copy)]
     pub previous_predicate: Option<PatternPredicate<'db>>,
 
-    /// Cache the type left after this earlier case before following `previous_predicate`.
-    /// No pattern between the two cases binds a name.
+    /// The checkpoint for binding inference never skips the input to a capture.
     #[returns(copy)]
-    pub checkpoint: Option<PatternPredicate<'db>>,
+    pub binding_checkpoint: Option<PatternPredicate<'db>>,
+
+    /// Reachability uses the expanded subject and can cache across captures.
+    #[returns(copy)]
+    pub reachability_checkpoint: Option<PatternPredicate<'db>>,
 }
 
 // The Salsa heap is tracked separately.

@@ -2838,7 +2838,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         pattern: &ast::Pattern,
         guard: Option<&ast::Expr>,
         previous_pattern: Option<PatternPredicate<'db>>,
-        checkpoint: Option<PatternPredicate<'db>>,
+        binding_checkpoint: Option<PatternPredicate<'db>>,
+        reachability_checkpoint: Option<PatternPredicate<'db>>,
     ) -> PatternPredicate<'db> {
         // This is called for the top-level pattern of each match arm. We need to create a
         // standalone expression for each arm of a match statement, since they can introduce
@@ -2863,7 +2864,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             kind,
             guard,
             previous_pattern,
-            checkpoint,
+            binding_checkpoint,
+            reachability_checkpoint,
         )
     }
 
@@ -6079,6 +6081,8 @@ struct MatchPredicateBuilder<'db> {
     /// Sizes (1, 3, 7, 15, ...) decrease from left to right, except that
     /// the last two can be equal.
     trees: SmallVec<[(usize, PatternPredicate<'db>); 4]>,
+    /// Number of cases starting with the most recent capture, or all cases so far.
+    binding_span: usize,
 }
 
 impl<'db> MatchPredicateBuilder<'db> {
@@ -6086,10 +6090,11 @@ impl<'db> MatchPredicateBuilder<'db> {
         Self {
             subject,
             trees: SmallVec::new(),
+            binding_span: 0,
         }
     }
 
-    /// Adds a case, starting a new group whenever the pattern binds a name.
+    /// Adds a case. Binding inference must visit the case before each capture.
     ///
     /// ```python
     /// prev = 0
@@ -6107,7 +6112,7 @@ impl<'db> MatchPredicateBuilder<'db> {
     /// To infer `prev`, ty needs the type left after `case 4`. That depends
     /// on the first guard, which can read `prev` from an earlier iteration.
     ///
-    /// If `case 6` still used `case 3` as its checkpoint, ty could reach
+    /// If binding inference jumped from `case 6` to `case 3`, ty could reach
     /// the guard before asking for the type left after `case 4`. This can
     /// change where Salsa detects the cycle and cause ty to miss that
     /// `prev` is never `None`.
@@ -6117,10 +6122,10 @@ impl<'db> MatchPredicateBuilder<'db> {
         case: &ast::MatchCase,
     ) -> PatternPredicate<'db> {
         let previous = self.trees.last().map(|(_, last)| *last);
-        // Keep the link to the previous case, but don't let later checkpoints cross this capture.
         if SemanticIndexBuilder::pattern_has_bindings(&case.pattern) {
-            self.trees.clear();
+            self.binding_span = 0;
         }
+        self.binding_span += 1;
 
         let (size, checkpoint) = match self.trees.as_slice() {
             [prefix @ .., (left, _), (right, _)] if left == right => {
@@ -6136,6 +6141,7 @@ impl<'db> MatchPredicateBuilder<'db> {
             &case.pattern,
             case.guard.as_deref(),
             previous,
+            checkpoint.filter(|_| size <= self.binding_span),
             checkpoint,
         );
         self.trees.push((size, predicate));

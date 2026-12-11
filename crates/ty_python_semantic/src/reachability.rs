@@ -296,7 +296,11 @@ fn type_narrowed_after_pattern<'db>(
     predicate: PatternPredicate<'db>,
     expansion: PatternSubjectExpansion,
 ) -> Type<'db> {
-    if let Some(checkpoint) = predicate.checkpoint(db) {
+    let checkpoint = match expansion {
+        PatternSubjectExpansion::Raw => predicate.binding_checkpoint(db),
+        PatternSubjectExpansion::Expanded => predicate.reachability_checkpoint(db),
+    };
+    if let Some(checkpoint) = checkpoint {
         // Cache the result so the recursion below can stop at this checkpoint.
         type_narrowed_after_pattern(db, checkpoint, expansion);
     }
