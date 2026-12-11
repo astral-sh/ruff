@@ -20,7 +20,7 @@ use crate::codes::Category;
 /// ## Options
 /// - `lint.pylint.max-nested-blocks`
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "v0.1.15", category = Category::Pedantic)]
+#[violation_metadata(preview_since = "v0.1.15", category = Category::Restriction)]
 pub(crate) struct TooManyNestedBlocks {
     nested_blocks: usize,
     max_nested_blocks: usize,
