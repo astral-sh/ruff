@@ -319,12 +319,13 @@ impl<'db> VariadicArgument<'db> {
         // Iterating a union as a whole can introduce arities absent from every member. Iterating
         // members separately allows matching to use their minimum length and per-position types,
         // but loses correlations between members.
-        if preserve_union_alternatives && let Type::Union(union) = ty {
-            let sequences: Vec<_> = union
-                .elements(db)
-                .iter()
-                .map(|ty| ty.iterate(db, env))
-                .collect();
+        if preserve_union_alternatives && let Type::Union(union) = ty.resolve_type_alias(db) {
+            let mut sequences = Vec::with_capacity(union.elements(db).len());
+            if union.has_aliases(db) {
+                union.for_each_expanded_element(db, |ty| sequences.push(ty.iterate(db, env)));
+            } else {
+                sequences.extend(union.elements(db).iter().map(|ty| ty.iterate(db, env)));
+            }
             let minimum = sequences
                 .iter()
                 .map(|spec| spec.len().minimum())

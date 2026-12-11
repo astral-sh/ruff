@@ -1228,6 +1228,38 @@ def f23(x: tuple[int, int] | tuple[int, int, int]) -> None:
     f22(*x)  # error: [missing-argument]
 ```
 
+### Unpacking aliased tuple unions
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+When unpacking a union of tuples of different lengths, we preserve the type at each position even
+when the union is defined through a type alias.
+
+```py
+from typing import NamedTuple
+
+class Point(NamedTuple):
+    x: int
+    label: str = ""
+
+type Args = tuple[int] | tuple[int, str]
+
+def _(args: Args) -> None:
+    Point(*args)
+```
+
+An alias can also appear inside a larger union. Every alternative must be valid for the call.
+
+```py
+def f(x: int, label: str = "", flag: bool = False) -> None: ...
+def _(valid: Args | tuple[int, str, bool], invalid: Args | tuple[int, bytes]) -> None:
+    f(*valid)  # ok
+    f(*invalid)  # error: [invalid-argument-type] "Expected `str`, found `str | bytes`"
+```
+
 ### Tuple unions followed by positional arguments
 
 ```toml
