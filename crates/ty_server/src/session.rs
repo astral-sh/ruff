@@ -58,6 +58,7 @@ mod request_queue;
 mod settings;
 
 /// The global state for the LSP
+#[expect(clippy::struct_excessive_bools)]
 pub(crate) struct Session {
     /// A native system to use with the [`LSPSystem`].
     native_system: Arc<dyn System + 'static + Send + Sync + RefUnwindSafe>,
@@ -110,6 +111,11 @@ pub(crate) struct Session {
     /// Has the client requested the server to shutdown.
     shutdown_requested: bool,
 
+    /// Whether a background task is indexing the project files.
+    ///
+    /// See [`Session::projects_are_indexed`].
+    indexing_projects: bool,
+
     /// Whether the server has dynamically registered the diagnostic capability with the client.
     /// Is the connected client a `TestServer` instance.
     in_test: bool,
@@ -153,6 +159,10 @@ pub(crate) struct ProjectState {
     /// to update any of them.
     pub(crate) untracked_files_with_pushed_diagnostics: Vec<Uri>,
 
+    /// Whether to synchronize the environments of the project's closed scripts once its files
+    /// are indexed. See [`Session::synchronize_pending_scripts`].
+    synchronize_scripts: bool,
+
     // Note: This field should be last to ensure the `db` gets dropped last.
     // The db drop order matters because we call `Arc::into_inner` on some Arc's
     // and we use Salsa's cancellation to guarantee that there's only a single reference to the `Arc`.
@@ -195,6 +205,7 @@ impl Session {
             resolved_client_capabilities,
             request_queue: RequestQueue::new(),
             shutdown_requested: false,
+            indexing_projects: false,
             in_test,
             suspended_workspace_diagnostics_request: None,
             revision: 0,
@@ -293,14 +304,8 @@ impl Session {
         if self.global_settings.diagnostic_mode().is_workspace()
             && matches!(changes.project, Some(ProjectReloadResult::Changed { .. }))
         {
-            let scripts = db.project().scripts_to_synchronize(db);
-            Self::synchronize_closed_scripts(
-                db,
-                &scripts,
-                client,
-                self.resolved_client_capabilities,
-                &self.script_progress,
-            );
+            project.synchronize_scripts = true;
+            self.synchronize_pending_scripts(client);
         }
         self.uv_environments_changed(client, project_root, changes);
     }
@@ -675,20 +680,13 @@ impl Session {
         let diagnostic_mode = self.global_settings.diagnostic_mode();
         if let Some(check_mode) = diagnostic_mode.to_check_mode() {
             for project in self.projects.values_mut() {
-                let db = &mut project.db;
-                db.set_check_mode(check_mode);
+                project.db.set_check_mode(check_mode);
                 // A new folder's settings can enable workspace diagnostics for existing projects.
                 if diagnostic_mode.is_workspace() {
-                    let scripts = db.project().scripts_to_synchronize(db);
-                    Self::synchronize_closed_scripts(
-                        db,
-                        &scripts,
-                        client,
-                        self.resolved_client_capabilities,
-                        &self.script_progress,
-                    );
+                    project.synchronize_scripts = true;
                 }
             }
+            self.synchronize_pending_scripts(client);
         }
 
         self.register_capabilities(client);
@@ -864,6 +862,7 @@ impl Session {
             ProjectState {
                 db,
                 untracked_files_with_pushed_diagnostics: untracked,
+                synchronize_scripts: false,
             },
         );
 
@@ -1177,11 +1176,84 @@ impl Session {
     }
 
     fn update_file_watcher(&mut self, client: &Client) {
-        let Some(file_watcher) = &mut self.file_watcher else {
+        // The watched paths include the import search paths of the projects' scripts.
+        if self.file_watcher.is_none() || !self.projects_are_indexed(client) {
             return;
-        };
-        if let Some(update) = file_watcher.update(self.projects.values().map(|state| &state.db)) {
+        }
+        if let Some(file_watcher) = &mut self.file_watcher
+            && let Some(update) = file_watcher.update(self.projects.values().map(|state| &state.db))
+        {
             update.apply(self, client);
+        }
+    }
+
+    /// Returns `true` if the files of every project are indexed.
+    ///
+    /// Otherwise, this starts indexing them on a background thread, unless that's already in
+    /// progress, and returns `false`. Walking a large project can take seconds, and the main
+    /// loop couldn't even answer `shutdown` while doing so. Once indexing ends,
+    /// [`Session::projects_indexed`] resumes the work that needs the files.
+    fn projects_are_indexed(&mut self, client: &Client) -> bool {
+        if self
+            .projects
+            .values()
+            .all(|state| state.db.project().is_indexed(&state.db))
+        {
+            return true;
+        }
+        if !self.indexing_projects {
+            self.indexing_projects = true;
+            client.queue_action(Action::IndexProjects);
+        }
+        false
+    }
+
+    /// Resumes the work that waited for the background task indexing the project files.
+    ///
+    /// A database change or shutdown can cancel the indexing. In that case, the resumed work
+    /// requests indexing again, unless the server is shutting down.
+    pub(crate) fn projects_indexed(&mut self, client: &Client) {
+        self.indexing_projects = false;
+        if self.shutdown_requested {
+            return;
+        }
+        self.update_file_watcher(client);
+        self.synchronize_pending_scripts(client);
+    }
+
+    /// Records that the main loop couldn't schedule the background task indexing the project
+    /// files, so that the next work that needs them requests indexing again.
+    pub(crate) fn project_indexing_not_scheduled(&mut self) {
+        self.indexing_projects = false;
+    }
+
+    /// Requests uv environment synchronization for the closed scripts of every project with
+    /// [`ProjectState::synchronize_scripts`] set.
+    ///
+    /// Finding the scripts requires the project files. If they aren't indexed yet, the
+    /// synchronization waits until a background task has indexed them.
+    fn synchronize_pending_scripts(&mut self, client: &Client) {
+        if !self
+            .projects
+            .values()
+            .any(|state| state.synchronize_scripts)
+            || !self.projects_are_indexed(client)
+        {
+            return;
+        }
+        for project in self.projects.values_mut() {
+            if !std::mem::take(&mut project.synchronize_scripts) {
+                continue;
+            }
+            let db = &mut project.db;
+            let scripts = db.project().scripts_to_synchronize(db);
+            Self::synchronize_closed_scripts(
+                db,
+                &scripts,
+                client,
+                self.resolved_client_capabilities,
+                &self.script_progress,
+            );
         }
     }
 
@@ -2320,15 +2392,26 @@ mod tests {
     use std::sync::Arc;
 
     use anyhow::Context;
-    use lsp_types::Uri;
+    use crossbeam::channel::{Receiver, unbounded};
+    use lsp_server::Message;
+    use lsp_types::{
+        DidChangeWatchedFilesNotification, Notification as _, RegistrationRequest, Request as _,
+        Uri,
+    };
     use ruff_db::files::vendored_path_to_file;
     use ruff_db::system::{Command, CommandExecutor, OsSystem, System as _, SystemPath};
     use ruff_db::vendored::VendoredPath;
     use ty_project::metadata::Options;
-    use ty_project::{ProjectDatabase, ProjectMetadata};
+    use ty_project::{Db as _, ProjectDatabase, ProjectMetadata};
     use ty_python_core::program::UseDefaultStrategy;
 
-    use super::{DocumentRequestTarget, Index};
+    use super::{
+        ClientName, ClientOptions, DocumentRequestTarget, Index, InitializationOptions, Session,
+    };
+    use crate::PositionEncoding;
+    use crate::capabilities::ResolvedClientCapabilities;
+    use crate::server::{Action, Event};
+    use crate::session::client::Client;
     use crate::system::{AnySystemPath, LSPSystem, WorkspaceTrust};
 
     #[test]
@@ -2358,6 +2441,69 @@ mod tests {
             Some(vendored_path_to_file(&db, vendored_path)?),
         );
         Ok(())
+    }
+
+    /// Walking a large project can take seconds, during which the main loop couldn't answer
+    /// `shutdown`. Initializing a workspace therefore leaves indexing the project files to a
+    /// background task, and registers the file watcher, which needs them, once they're indexed.
+    #[test]
+    fn workspace_initialization_indexes_project_files_in_background() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        std::fs::write(directory.path().join("main.py"), "")?;
+        let root = SystemPath::from_std_path(directory.path()).context("UTF-8 project path")?;
+        let uri = Uri::from_file_path(directory.path())
+            .ok()
+            .context("workspace URI")?;
+        let mut session = Session::new(
+            ResolvedClientCapabilities::FILE_WATCHER_SUPPORT
+                | ResolvedClientCapabilities::RELATIVE_FILE_WATCHER_SUPPORT,
+            PositionEncoding::default(),
+            vec![uri.clone()],
+            InitializationOptions::default(),
+            Arc::new(OsSystem::new(root)),
+            ClientName::Other,
+            true,
+        )?;
+        let (main_loop_sender, events) = unbounded();
+        let (connection_sender, messages) = unbounded();
+        let client = Client::new(main_loop_sender, connection_sender);
+
+        session.initialize_workspace_folders(&client, vec![(uri, ClientOptions::default())]);
+        // Work that needs the files while they're being indexed doesn't start another task.
+        session.update_file_watcher(&client);
+
+        assert_eq!(index_requests(&events), 1);
+        assert_eq!(watcher_registrations(&messages), 0);
+        for db in session.projects_mut() {
+            assert!(!db.project().is_indexed(db));
+            // Index the files like the background task does.
+            db.project().files(db);
+        }
+
+        session.projects_indexed(&client);
+
+        assert_eq!(watcher_registrations(&messages), 1);
+        assert_eq!(index_requests(&events), 0);
+        Ok(())
+    }
+
+    fn index_requests(events: &Receiver<Event>) -> usize {
+        events
+            .try_iter()
+            .filter(|event| matches!(event, Event::Action(Action::IndexProjects)))
+            .count()
+    }
+
+    fn watcher_registrations(messages: &Receiver<Message>) -> usize {
+        messages
+            .try_iter()
+            .filter(|message| {
+                matches!(message, Message::Request(request)
+                    if request.method == RegistrationRequest::METHOD.as_str()
+                        && request.params["registrations"][0]["method"]
+                            == DidChangeWatchedFilesNotification::METHOD.as_str())
+            })
+            .count()
     }
 
     /// Mutating the document index requires exclusive ownership after Salsa cancels the current

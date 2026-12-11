@@ -1,4 +1,5 @@
 use crate::db::{Db, ProjectDatabase};
+use crate::files::IndexedFiles;
 use crate::script::script_tag;
 use crate::watch::{ChangeEvent, CreatedKind, DeletedKind};
 use crate::{GlobFilterCheckMode, ProjectMetadata, ProjectReloadResult, UvWorkspace};
@@ -96,6 +97,9 @@ impl ProjectDatabase {
     #[tracing::instrument(level = "debug", skip_all)]
     pub fn apply_changes(&mut self, changes: &[ChangeEvent]) -> ChangeResult {
         let project = self.project();
+        // Do this before reading the index. Otherwise, a query on another thread that is
+        // indexing the project could block the caller until the walk finishes.
+        let unindexed = IndexedFiles::is_lazy_cancelling_walks(self, project);
         let project_root = project.root(self).to_path_buf();
         let metadata = project.metadata(self);
         let configuration_paths = ConfigurationPaths::from_metadata(metadata);
@@ -126,7 +130,7 @@ impl ProjectDatabase {
         let mut result = ChangeResult {
             project_changed: false,
             project_sync_path: None,
-            changed_files: if project.file_set(self).is_lazy() {
+            changed_files: if unindexed {
                 ChangedFiles::Unindexed
             } else {
                 ChangedFiles::Known(FxHashSet::default())

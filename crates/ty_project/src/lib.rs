@@ -846,6 +846,14 @@ impl Project {
         }
     }
 
+    /// Returns `true` if the project's files are indexed, so that [`Project::files`] returns
+    /// without walking the project.
+    ///
+    /// This never waits. It returns `false` while another thread is indexing the files.
+    pub fn is_indexed(self, db: &dyn Db) -> bool {
+        self.file_set(db).is_indexed()
+    }
+
     /// Returns all scripts in the project, including explicitly opened scripts.
     ///
     /// Scripts are identified solely by the presence of a PEP 723 script metadata block.

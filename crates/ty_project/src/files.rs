@@ -58,6 +58,30 @@ impl IndexedFiles {
         matches!(*self.state.lock(), State::Lazy)
     }
 
+    /// Returns `true` if the files are indexed.
+    ///
+    /// Unlike [`IndexedFiles::is_lazy`], this never waits for the lock. It returns `false` while
+    /// another thread indexes the files, because [`Project::files`] holds the lock during the walk.
+    pub(super) fn is_indexed(&self) -> bool {
+        self.state
+            .try_lock()
+            .is_some_and(|state| matches!(*state, State::Indexed(_)))
+    }
+
+    /// Returns `true` if the project's files haven't been indexed yet.
+    ///
+    /// Unless the files are indexed, this cancels all pending queries. This stops a walk that
+    /// another thread is running while it holds the lock, and prevents pending queries from
+    /// starting a new one. The caller can then read and update the index without waiting for a
+    /// walk, as long as it doesn't create new database snapshots.
+    pub(super) fn is_lazy_cancelling_walks(db: &mut dyn Db, project: Project) -> bool {
+        if project.file_set(db).is_indexed() {
+            return false;
+        }
+        db.trigger_cancellation();
+        project.file_set(db).is_lazy()
+    }
+
     /// Permanently freezes the project's file-set input without cloning the indexed files.
     pub(super) fn freeze(db: &mut dyn Db, project: Project) {
         let state = {
