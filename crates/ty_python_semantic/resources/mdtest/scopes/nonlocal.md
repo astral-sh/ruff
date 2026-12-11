@@ -656,6 +656,82 @@ def foo():
         reveal_type(x)  # revealed: Literal[3, 2]
 ```
 
+## Eager nested scopes after a conditional `nonlocal` assignment
+
+A class body or comprehension runs immediately, so it sees the value of a `nonlocal` name at that
+point. If the assignment in the enclosing function might not have run, the value from the function
+that owns the name is still visible:
+
+```py
+def outer(flag: bool):
+    value = "outer"
+
+    def inner():
+        nonlocal value
+        if flag:
+            value = 1
+
+        class C:
+            reveal_type(value)  # revealed: Literal[1, "outer"]
+
+        [reveal_type(value) for _ in range(1)]  # revealed: Literal[1, "outer"]
+```
+
+If the assignment never runs, only the owning function's value is visible. If it always runs, it
+hides that value:
+
+```py
+def never_assigned():
+    value = "outer"
+
+    def inner():
+        nonlocal value
+        if False:
+            value = 1
+
+        class C:
+            reveal_type(value)  # revealed: Literal["outer"]
+
+def always_assigned():
+    value = "outer"
+
+    def inner():
+        nonlocal value
+        value = 1
+
+        class C:
+            reveal_type(value)  # revealed: Literal[1]
+```
+
+The search continues through further `nonlocal` declarations to the owning function, and narrowing
+in the declaring function applies to the owning function's value:
+
+```py
+def chained(flag: bool):
+    value = "outer"
+
+    def middle():
+        nonlocal value
+
+        def inner():
+            nonlocal value
+            if flag:
+                value = 1
+
+            class C:
+                reveal_type(value)  # revealed: Literal[1, "outer"]
+
+def narrowed(value: int | None, flag: bool):
+    def inner():
+        nonlocal value
+        if flag:
+            value = 1
+
+        if value is not None:
+            class C:
+                reveal_type(value)  # revealed: int
+```
+
 ## Parameter defaults are evaluated before a function's body
 
 We don't need to think about this ordering in normal execution, since the body of a function doesn't
