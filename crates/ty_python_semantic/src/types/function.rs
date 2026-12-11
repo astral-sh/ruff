@@ -589,7 +589,11 @@ impl<'db> OverloadLiteral<'db> {
 
         if function_node.is_async && !is_generator {
             let env = ProgramEnvironment::from_program(index.program);
-            signature.return_ty = signature.return_ty.wrap_in_coroutine(db, &env);
+            signature.return_ty = KnownClass::CoroutineType.to_specialized_instance(
+                db,
+                &env,
+                &[Type::any(), Type::any(), signature.return_ty],
+            );
         }
 
         signature
@@ -1316,19 +1320,64 @@ pub(super) fn walk_function_type<'db, V: super::visitor::TypeVisitor<'db> + ?Siz
     }
 }
 
-/// The inferred result before constructing the call signature.
+/// The result of return type inference for a function.
 ///
-/// Cycle recovery operates on the values returned by the body so that a
-/// recursive `yield from` can converge on the non-recursive return types.
+/// For a recursive generator `f(n)` with a base case of `return 0` and a recursive case of
+/// `return (yield from f(n - 1))`, we initially infer `Literal[0] | Divergent`. We let cycle
+/// recovery work directly on this union instead of eagerly wrapping it in `GeneratorType`,
+/// which would require unwrapping and rewrapping it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 enum InferredReturnType<'db> {
-    Direct(Type<'db>),
-    CoroutineReturn(Type<'db>),
-    GeneratorReturn(Type<'db>),
+    /// The full type of the call, which needs no further wrapping.
+    ///
+    /// For an ordinary function, this is the type of the value it returns.
+    /// For a generator or async generator that inherits a return annotation,
+    /// this is the inherited type, such as `Iterator[int]` or `AsyncIterator[int]`.
+    Plain(Type<'db>),
+    /// The type of `await f()` for an async function `f`. Calling `f` returns
+    /// a coroutine with this type as its third type argument.
+    Coroutine { return_ty: Type<'db> },
+    /// The type of `yield from f()` for a generator function `f`. In a generator
+    /// that yields a string and returns an integer, this is the integer's type.
+    Generator { return_ty: Type<'db> },
+    /// Calling an async generator function returns an async generator.
+    /// Python only allows a bare `return` in an async generator, so there is
+    /// no return type to store.
     AsyncGenerator,
 }
 
 impl<'db> InferredReturnType<'db> {
+    fn into_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+        // We use `Any` for yield and send types we don't plan to infer and `Unknown`
+        // for generator yield types we plan to infer later.
+        match self {
+            Self::Plain(ty) => ty,
+            Self::Coroutine { return_ty } => KnownClass::CoroutineType.to_specialized_instance(
+                db,
+                env,
+                &[Type::any(), Type::any(), return_ty],
+            ),
+            Self::Generator { return_ty } => {
+                // TODO: Infer the yield type.
+                let yield_ty = Type::unknown();
+                KnownClass::GeneratorType.to_specialized_instance(
+                    db,
+                    env,
+                    &[yield_ty, Type::any(), return_ty],
+                )
+            }
+            Self::AsyncGenerator => {
+                // TODO: Infer the yield type.
+                let yield_ty = Type::unknown();
+                KnownClass::AsyncGeneratorType.to_specialized_instance(
+                    db,
+                    env,
+                    &[yield_ty, Type::any()],
+                )
+            }
+        }
+    }
+
     fn cycle_normalized(
         self,
         db: &'db dyn Db,
@@ -1337,14 +1386,20 @@ impl<'db> InferredReturnType<'db> {
         cycle: &salsa::Cycle,
     ) -> Self {
         let previous = match previous {
-            Self::Direct(ty) | Self::CoroutineReturn(ty) | Self::GeneratorReturn(ty) => ty,
+            Self::Plain(ty)
+            | Self::Coroutine { return_ty: ty }
+            | Self::Generator { return_ty: ty } => ty,
             Self::AsyncGenerator => return self,
         };
         let normalize = |ty: Type<'db>| ty.cycle_normalized(db, env, previous, cycle);
         match self {
-            Self::Direct(ty) => Self::Direct(normalize(ty)),
-            Self::CoroutineReturn(ty) => Self::CoroutineReturn(normalize(ty)),
-            Self::GeneratorReturn(ty) => Self::GeneratorReturn(normalize(ty)),
+            Self::Plain(ty) => Self::Plain(normalize(ty)),
+            Self::Coroutine { return_ty } => Self::Coroutine {
+                return_ty: normalize(return_ty),
+            },
+            Self::Generator { return_ty } => Self::Generator {
+                return_ty: normalize(return_ty),
+            },
             Self::AsyncGenerator => self,
         }
     }
@@ -1914,29 +1969,18 @@ impl<'db> FunctionType<'db> {
             )?;
             Some(declared.specialize(db, fresh.map(Type::TypeVar).collect::<Vec<_>>()))
         });
-        let specialize = |ty: Type<'db>| {
-            ty.apply_optional_specialization(db, method_renaming)
-                .apply_optional_specialization(db, self.class_specialization(db))
-        };
         let env = ProgramEnvironment::from_file(self.program_file(db));
-        overload.return_ty = match self.inferred_return_type(db) {
-            InferredReturnType::Direct(ty) => specialize(ty),
-            InferredReturnType::CoroutineReturn(ty) => specialize(ty).wrap_in_coroutine(db, &env),
-            InferredReturnType::GeneratorReturn(ty) => KnownClass::GeneratorType
-                .to_specialized_instance(
-                    db,
-                    &env,
-                    &[Type::unknown(), Type::unknown(), specialize(ty)],
-                ),
-            InferredReturnType::AsyncGenerator => KnownClass::AsyncGeneratorType
-                .to_specialized_instance(db, &env, &[Type::unknown(), Type::unknown()]),
-        };
+        overload.return_ty = self
+            .inferred_return_type(db)
+            .into_type(db, &env)
+            .apply_optional_specialization(db, method_renaming)
+            .apply_optional_specialization(db, self.class_specialization(db));
         Cow::Owned(CallableSignature::single(overload))
     }
 
     #[salsa::tracked(
         returns(copy),
-        cycle_initial=|_, id, _, _| InferredReturnType::Direct(Type::divergent(id)),
+        cycle_initial=|_, id, _, _| InferredReturnType::Plain(Type::divergent(id)),
         cycle_fn=|db, cycle, previous: &InferredReturnType<'db>, result: InferredReturnType<'db>, function: FunctionType<'db>| {
             let env = ProgramEnvironment::from_scope(function.literal(db).last_definition.body_scope(db));
             result.cycle_normalized(db, &env, *previous, cycle)
@@ -1951,15 +1995,17 @@ impl<'db> FunctionType<'db> {
         let function = scope.node(db).expect_function().node(&module);
         let is_generator = scope.file_scope_id(db).is_generator_function(index);
         let is_coroutine = function.is_async && !is_generator;
-        let from_annotation = if is_coroutine {
-            InferredReturnType::CoroutineReturn
-        } else {
-            InferredReturnType::Direct
+        let wrap_if_coroutine = |return_ty| {
+            if is_coroutine {
+                InferredReturnType::Coroutine { return_ty }
+            } else {
+                InferredReturnType::Plain(return_ty)
+            }
         };
 
         // Do not perform return type inference for functions in `if TYPE_CHECKING` blocks.
         if index.is_in_type_checking_block(scope.file_scope_id(db), function.range()) {
-            return from_annotation(Type::unknown());
+            return wrap_if_coroutine(Type::unknown());
         }
 
         // Abstract methods often have a no-op body, and even if they contain an implementation,
@@ -1967,10 +2013,10 @@ impl<'db> FunctionType<'db> {
         // implementations are often not a reliable indicator of the actual contract that subclass
         // methods are expected to fulfill.
         if self.has_known_decorator(db, FunctionDecorators::ABSTRACT_METHOD) {
-            return from_annotation(Type::unknown());
+            return wrap_if_coroutine(Type::unknown());
         }
 
-        let generalize = |ty: Type<'db>| {
+        let generalize_local_types = |ty: Type<'db>| {
             ty.apply_type_mapping(
                 db,
                 &env,
@@ -1978,40 +2024,47 @@ impl<'db> FunctionType<'db> {
                 TypeContext::default(),
             )
         };
-        let from_body = |overridable: bool| {
-            if is_generator && function.is_async {
+
+        enum FunctionKind {
+            FreeFunction,
+            FinalMethod,
+            OverridableMethod,
+        }
+
+        let infer_from_body = |kind: FunctionKind| {
+            if function.is_async && is_generator {
                 return InferredReturnType::AsyncGenerator;
             }
 
             let mut ty = infer_complete_scope_types(db, scope).return_type();
-            if overridable {
+            if matches!(kind, FunctionKind::OverridableMethod) {
                 // Include `Unknown` to allow subclasses to widen the return type.
                 ty = UnionType::from_two_elements(db, &env, ty, Type::unknown());
             }
-            let ty = generalize(ty);
+            let return_ty = generalize_local_types(ty);
             if is_generator {
-                InferredReturnType::GeneratorReturn(ty)
+                InferredReturnType::Generator { return_ty }
             } else {
-                from_annotation(ty)
+                wrap_if_coroutine(return_ty)
             }
         };
 
         let Some(class_definition) = index.class_definition_of_method(db, scope.file_scope_id(db))
         else {
-            return from_body(false);
+            return infer_from_body(FunctionKind::FreeFunction);
         };
         if self
             .literal(db)
             .last_definition
             .is_exempt_from_return_type_inference(db)
         {
-            return from_annotation(Type::unknown());
+            return wrap_if_coroutine(Type::unknown());
         }
         let class = original_class_type(db, class_definition);
 
         // Protocol methods follow the same logic as abstract methods (see reasoning above).
         if class.is_some_and(|class| class.is_protocol(db)) {
-            return from_annotation(Type::unknown());
+            return wrap_if_coroutine(Type::unknown());
         }
 
         // We currently skip return type inference for the `__call__` method of metaclasses.
@@ -2023,7 +2076,7 @@ impl<'db> FunctionType<'db> {
                 })
             })
         {
-            return from_annotation(Type::unknown());
+            return wrap_if_coroutine(Type::unknown());
         }
 
         if let Some(inherited) = self.inherited_return_annotation(db) {
@@ -2038,12 +2091,17 @@ impl<'db> FunctionType<'db> {
                 inherited
             };
             // An inherited generator annotation already describes the entire generator.
-            return from_annotation(generalize(return_type));
+            return wrap_if_coroutine(generalize_local_types(return_type));
         }
 
-        let overridable = !self.has_known_decorator(db, FunctionDecorators::FINAL)
-            && !class.is_some_and(|class| class.is_final(db));
-        from_body(overridable)
+        let kind = if self.has_known_decorator(db, FunctionDecorators::FINAL)
+            || class.is_some_and(|class| class.is_final(db))
+        {
+            FunctionKind::FinalMethod
+        } else {
+            FunctionKind::OverridableMethod
+        };
+        infer_from_body(kind)
     }
 
     #[salsa::tracked(
