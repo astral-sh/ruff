@@ -8,6 +8,7 @@ use itertools::{Either, Itertools};
 use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
 use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
 use crate::ProgramEnvironment;
 use crate::subscript::PyIndex;
@@ -402,6 +403,26 @@ pub(crate) struct UnpackedKeywords<'db> {
     pub(crate) openness: TypedDictOpenness<'db>,
 }
 
+/// One possible mapping in a `**` argument, with the keys that can still reach `**kwargs`.
+pub(super) struct UnpackedMapping<'db> {
+    source: Type<'db>,
+    /// `None` means the key type isn't a finite set of string literals.
+    remaining: Option<FxHashSet<&'db str>>,
+}
+
+impl<'db> UnpackedMapping<'db> {
+    /// Returns the mapping type if it can supply this parameter. Removes named parameters
+    /// from the remaining keys so that only unused names can reach `**kwargs`.
+    pub(super) fn take_keyword(&mut self, name: Option<&Name>) -> Option<Type<'db>> {
+        let possible = match (&mut self.remaining, name) {
+            (Some(keys), Some(name)) => keys.remove(name.as_str()),
+            (Some(keys), None) => !keys.is_empty(),
+            (None, _) => true,
+        };
+        possible.then_some(self.source)
+    }
+}
+
 impl<'db> KeywordArgument<'db> {
     fn source_types(&self) -> &CallArgumentTypes<'db> {
         match self {
@@ -450,15 +471,37 @@ impl<'db> KeywordArgument<'db> {
         }
     }
 
-    /// Returns the names this mapping can supply if `keys()` yields only string literals.
-    /// Any of these keys may be absent. Wrappers have already consumed the excluded names.
-    pub(super) fn literal_mapping_keys(
+    /// Keeps each mapping in a union paired with the names its `keys()` can yield.
+    /// Looking up a name on the whole union can introduce `Unknown` from members that
+    /// cannot supply it, even when every possible value of that name is known.
+    pub(super) fn unpack_mappings(
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
+    ) -> SmallVec<[UnpackedMapping<'db>; 1]> {
+        let source = self
+            .source_type()
+            .unwrap_or(Type::unknown())
+            .expand_top_level_aliases(db, env);
+        let members = source
+            .as_union()
+            .map_or(std::slice::from_ref(&source), |union| union.elements(db));
+        members
+            .iter()
+            .map(|&source| UnpackedMapping {
+                source,
+                remaining: self.literal_mapping_keys(db, env, source),
+            })
+            .collect()
+    }
+
+    fn literal_mapping_keys(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        source: Type<'db>,
     ) -> Option<FxHashSet<&'db str>> {
-        let source = self.source_type()?;
-        if source.as_paramspec_typevar(db).is_some() {
+        if source.is_unknown() || source.as_paramspec_typevar(db).is_some() {
             return None;
         }
         let mut names: FxHashSet<_> = source
@@ -522,19 +565,13 @@ impl<'db> KeywordArgument<'db> {
         })
     }
 
-    pub(crate) fn value_type(
+    /// Returns the value supplied when every member of the mapping can provide this key.
+    pub(super) fn value_type(
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         name: Option<&str>,
     ) -> Type<'db> {
-        if let Self::Known { keywords, .. } = self {
-            return keywords
-                .keys
-                .iter()
-                .find_map(|(key, value)| (Some(key.as_str()) == name).then_some(value.value_ty))
-                .unwrap_or(Type::unknown());
-        }
         let Some(ty) = self.source_type() else {
             return Type::unknown();
         };

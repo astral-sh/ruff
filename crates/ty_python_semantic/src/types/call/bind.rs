@@ -5784,32 +5784,46 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         argument_index: usize,
         keywords: &KeywordArgument<'db>,
     ) {
-        // Only look up names that `keys()` can yield. `__getitem__` can accept more names,
-        // and even a failed lookup would contribute `Unknown` to the parameter's type.
-        let mut remaining = keywords.literal_mapping_keys(db, env);
+        let mut mappings = keywords.unpack_mappings(db, env);
+        let mut suppliers = SmallVec::<[_; 2]>::new();
 
         for (parameter_index, parameter) in self.parameters.iter().enumerate() {
             let name = parameter.keyword_name();
-            if let Some(name) = name {
-                // Named parameters consume their keys before we reach `**kwargs`, even
-                // when another argument already guarantees the parameter.
-                let possible = match &mut remaining {
-                    Some(names) => names.remove(name.as_str()),
-                    None => !keywords.excluded_names().contains(name),
-                };
-                if !possible
-                    || self.parameter_info[parameter_index]
+            if name.is_none() && !parameter.is_keyword_variadic() {
+                continue;
+            }
+
+            // Consume the name even when another argument guarantees it. It cannot
+            // also reach the final `**kwargs` parameter.
+            suppliers.clear();
+            suppliers.extend(
+                mappings
+                    .iter_mut()
+                    .filter_map(|mapping| mapping.take_keyword(name)),
+            );
+            if suppliers.is_empty()
+                || name.is_some_and(|name| {
+                    self.parameter_info[parameter_index]
                         .contains(ParameterInfo::EXCLUDES_EXTRA_ITEMS)
-                {
-                    continue;
-                }
-            } else if !parameter.is_keyword_variadic()
-                || remaining.as_ref().is_some_and(FxHashSet::is_empty)
+                        || keywords.excluded_names().contains(name)
+                })
             {
                 continue;
             }
 
-            let value_type = keywords.value_type(db, env, name.map(Name::as_str));
+            let name = name.map(Name::as_str);
+            let value_type = if suppliers.len() == mappings.len() {
+                // Reuse the cached lookup on the whole mapping across overloads.
+                keywords.value_type(db, env, name)
+            } else {
+                UnionType::from_elements(
+                    db,
+                    env,
+                    suppliers
+                        .iter()
+                        .map(|source| source.unpacked_value_type(db, env, name)),
+                )
+            };
             self.assign_argument(
                 argument_index,
                 ArgumentSource::ArbitraryKeyword,
@@ -8903,20 +8917,10 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
         paramspec_component_start: Option<usize>,
     ) {
         let db = self.db;
-        if keywords.unpack(db, self.env).is_some() {
-            self.check_variadic_argument_type(
-                argument_index,
-                adjusted_argument_index,
-                Argument::Keywords,
-                paramspec_component_start,
-            );
-            return;
-        }
-
         let argument_type = keywords.source_type().unwrap_or(Type::unknown());
-        let value_type_paramspec = if let Some(paramspec) = argument_type.as_paramspec_typevar(db) {
-            Some(paramspec)
-        } else {
+        if keywords.unpack(db, self.env).is_none()
+            && argument_type.as_paramspec_typevar(db).is_none()
+        {
             match validate_keyword_unpack_key_type(
                 db,
                 self.env,
@@ -8935,36 +8939,16 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
                     });
                 }
             }
-
-            None
-        };
-
-        for matched_parameter in self.argument_matches[argument_index].iter() {
-            let parameter_index = matched_parameter.index;
-            if paramspec_component_start.is_some_and(|start| parameter_index >= start) {
-                continue;
-            }
-
-            let value_type = if let Some(value_type) = value_type_paramspec {
-                value_type
-            } else {
-                let parameter_name = self.signature.parameters()[parameter_index]
-                    .keyword_name()
-                    .map(Name::as_str);
-
-                keywords.value_type(db, self.env, parameter_name)
-            };
-
-            let relation = ArgumentRelation::new(
-                argument_index,
-                adjusted_argument_index,
-                &self.signature.parameters()[parameter_index],
-                matched_parameter,
-                value_type,
-            );
-
-            self.check_argument_type(Argument::Keywords, relation);
         }
+
+        // The matched values only include mappings that can supply each parameter.
+        // Looking up the same name on the original union would lose that distinction.
+        self.check_variadic_argument_type(
+            argument_index,
+            adjusted_argument_index,
+            Argument::Keywords,
+            paramspec_component_start,
+        );
     }
 
     fn finish(self) -> (TypeVarSet<'db>, Option<TypeVarInference<'db>>, Type<'db>) {

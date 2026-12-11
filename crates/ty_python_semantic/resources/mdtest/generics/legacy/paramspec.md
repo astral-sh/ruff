@@ -1583,6 +1583,14 @@ def _(tag: dict[Tag, int], either: dict[Literal["tag", "x"], int]):
     forward(with_extras, **either)  # ok
 ```
 
+The wrapper consumes `tag` and the callback consumes `x`. Only the mapping with key `"label"` can
+supply a value for the callback's `**kwargs`.
+
+```py
+def _(options: dict[Literal["tag", "x"], int] | dict[Literal["label"], str]):
+    forward(with_extras, x=1, **options)  # ok
+```
+
 The same restriction applies to both declared keys and extra items of a forwarded `TypedDict`.
 
 ```py

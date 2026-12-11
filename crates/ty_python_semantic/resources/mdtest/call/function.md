@@ -2311,6 +2311,64 @@ def _(only_x: dict[Literal["x"], int], either: dict[Literal["x", "y"], int]):
     takes_strings(**either)  # error: [invalid-argument-type]
 ```
 
+### Unpacking a union of mappings
+
+Only members of the union that can supply `x` contribute to its type. Here `x` is always an `int` in
+a successful call, regardless of which mapping supplies it.
+
+```py
+from typing import Literal, TypeVar
+
+T = TypeVar("T")
+
+def collect(*, x: T, **other: object) -> list[T]:
+    return [x]
+
+def _(a: dict[Literal["x"], int], b: dict[Literal["x"], int] | dict[Literal["y"], int]):
+    items = collect(**a, **b)
+    reveal_type(items)  # revealed: list[int]
+    items.append("oops")  # error: [invalid-argument-type]
+
+    reversed_items = collect(**b, **a)
+    reveal_type(reversed_items)  # revealed: list[int]
+    reversed_items.append("oops")  # error: [invalid-argument-type]
+```
+
+When both members of `b` can supply `x`, we keep both value types. Adding a third member that can
+only supply `y` makes no difference.
+
+```py
+Both = dict[Literal["x"], int] | dict[Literal["x", "z"], str]
+
+def _(a: dict[Literal["x"], int], b: Both, c: Both | dict[Literal["y"], bytes]):
+    reveal_type(collect(**b))  # revealed: list[int | str]
+    reveal_type(collect(**a, **b))  # revealed: list[int | str]
+    reveal_type(collect(**b, **a))  # revealed: list[int | str]
+    reveal_type(collect(**c))  # revealed: list[int | str]
+```
+
+Only the mapping with key `"y"` can supply a value for `**rest`. We check the value at `"x"` against
+the named parameter separately.
+
+```py
+def f(*, x: int = 0, **rest: str) -> None: ...
+def _(
+    good: dict[Literal["x"], int] | dict[Literal["y"], str],
+    bad_x: dict[Literal["x"], str] | dict[Literal["y"], str],
+    bad_rest: dict[Literal["x"], int] | dict[Literal["y"], bytes],
+):
+    f(**good)  # ok
+    f(**bad_x)  # error: [invalid-argument-type] "Expected `int`, found `str`"
+    f(**bad_rest)  # error: [invalid-argument-type] "Expected `str`, found `bytes`"
+```
+
+A mapping with unrestricted string keys can still supply `x` even if another member cannot.
+
+```py
+def _(options: dict[str, str] | dict[Literal["y"], int]):
+    reveal_type(collect(**options))  # revealed: list[str]
+```
+
 ### A mapping can accept more keys than it yields
 
 Python only looks up the names returned by `keys()` when unpacking a mapping.
@@ -2329,6 +2387,10 @@ def f(*, x: int, **kwargs: str) -> None: ...
 
 f(**Labels())  # error: [missing-argument]
 f(**Labels(), x=1)  # ok
+
+def _(a: dict[Literal["x"], int], b: dict[Literal["x"], int] | Labels):
+    f(**a, **b)  # ok
+    f(**b, **a)  # ok
 ```
 
 ### TypedDict union
