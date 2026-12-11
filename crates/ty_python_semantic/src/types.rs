@@ -5121,6 +5121,46 @@ impl<'db> Type<'db> {
             Some(lookup(db, &env, key.metaclass(db), key.name(db)))
         }
 
+        /// Collects possible instance attributes of `type`, including those inherited
+        /// from a custom typeshed. An incomplete MRO cannot rule out any names.
+        #[salsa::tracked(
+            returns(as_ref),
+            cycle_initial=|_, _, _, _| None,
+            heap_size=ruff_memory_usage::heap_size
+        )]
+        fn type_instance_member_names<'db>(
+            db: &'db dyn Db,
+            metaclass: StaticClassLiteral<'db>,
+        ) -> Option<FxHashSet<Name>> {
+            let mut names = FxHashSet::default();
+            for base in metaclass.iter_mro(db, None) {
+                let class = base.into_class()?.static_class_literal(db)?;
+                names.extend(
+                    place_table(db, class.body_scope(db))
+                        .symbols()
+                        .map(|symbol| symbol.name().clone()),
+                );
+                names.extend(
+                    class
+                        .implicit_attribute_definition_names(db)
+                        .iter()
+                        .cloned(),
+                );
+            }
+            names.shrink_to_fit();
+            Some(names)
+        }
+
+        // Most classes share `type` as their metaclass. Avoid interning a key for
+        // every distinct attribute name looked up on those classes.
+        if let Type::ClassLiteral(ClassLiteral::Static(metaclass)) = self
+            && metaclass.is_known(db, KnownClass::Type)
+            && let Some(names) = type_instance_member_names(db, metaclass)
+            && !names.contains(name)
+        {
+            return PlaceAndQualifiers::unbound();
+        }
+
         // The raw storage lookup has no policy. Descriptor precedence is applied by the caller.
         let key = MetaclassMemberKey::new(db, env.program(db), self, name);
         // During a cycle, let the enclosing class-member query recover as it did without the cache.
