@@ -1099,6 +1099,23 @@ class Node:
 reveal_type({**Node()})  # revealed: dict[str, None | dict[str, Divergent] | Unknown]
 ```
 
+The same recursion can arise when inferring the return type of `keys`.
+
+```py
+class Tree:
+    child: Tree | None = None
+
+    def keys(self):
+        if self.child is None:
+            return ["child"]
+        return list({**self.child})
+
+    def __getitem__(self, key: str) -> int:
+        return 1
+
+reveal_type({**Tree()})  # revealed: dict[str | Divergent | Unknown, int]
+```
+
 ## Edge cases
 
 ### `functools.wraps`

@@ -2224,6 +2224,207 @@ info: Function defined here
    |     ^ ------------- Parameter declared here
 ```
 
+### Multiple keyword unpackings
+
+If one unpacking always supplies `x`, no other unpacking can supply it in a successful call. Python
+rejects duplicate keywords in either order.
+
+```py
+from typing import TypeVar
+from typing_extensions import NotRequired, TypedDict, Unpack
+
+class WithX(TypedDict, closed=True):
+    x: int
+
+class Strings(TypedDict, extra_items=str): ...
+
+T = TypeVar("T")
+
+def get_x(*, x: T, **kwargs: object) -> T:
+    return x
+
+def takes_int(*, x: int, **kwargs: object) -> None: ...
+def _(required: WithX, strings: Strings):
+    takes_int(**required, **strings)
+    takes_int(**strings, **required)
+    reveal_type(get_x(**required, **strings))  # revealed: int
+    reveal_type(get_x(**strings, **required))  # revealed: int
+```
+
+We accept an optional `x` for a required parameter. Its type is always `int` when present, even
+though `MaybeX` allows extra items of type `str`. If `x` is absent, a different unpacking can supply
+it.
+
+```py
+class MaybeX(TypedDict, extra_items=str):
+    x: NotRequired[int]
+
+def forward(strings: Strings, **kwargs: Unpack[MaybeX]):
+    takes_int(**kwargs)  # ok
+    takes_int(x=1, **kwargs)  # error: [parameter-already-assigned]
+    takes_int(**kwargs, **strings)  # error: [invalid-argument-type] "Expected `int`, found `str`"
+    takes_int(**strings, **kwargs)  # error: [invalid-argument-type] "Expected `int`, found `str`"
+    reveal_type(get_x(**kwargs, **strings))  # revealed: int | str
+    reveal_type(get_x(**strings, **kwargs))  # revealed: str | int
+```
+
+Extra items alone cannot satisfy a required parameter.
+
+```py
+def _(strings: Strings):
+    get_x(**strings)  # error: [missing-argument]
+```
+
+### Unpacking multiple mappings
+
+A mapping with unrestricted string keys can supply any keyword that another argument does not
+already guarantee.
+
+```py
+from typing_extensions import NotRequired, TypedDict
+
+class WithX(TypedDict, closed=True):
+    x: int
+
+class MaybeX(TypedDict, closed=True):
+    x: NotRequired[int]
+
+def f(x: int, **kwargs: object) -> None: ...
+def _(required: WithX, optional: MaybeX, ints: dict[str, int], strings: dict[str, str]):
+    f(**required, **strings)
+    f(**strings, **required)
+    f(**optional, **strings)  # error: [invalid-argument-type]
+    f(**strings, **optional)  # error: [invalid-argument-type]
+    f(**ints, **strings)  # error: [invalid-argument-type]
+    f(**strings, **ints)  # error: [invalid-argument-type]
+```
+
+### Unpacking mappings with literal keys
+
+Only `a` can supply `x`, so the order of the unpackings makes no difference to the inferred type.
+
+```py
+from typing import Literal, TypeVar
+
+T = TypeVar("T")
+
+def collect(*, x: T, **other: object) -> list[T]:
+    return [x]
+
+a: dict[Literal["x"], int] = {"x": 1}
+b: dict[Literal["y"], str] = {"y": "extra"}
+
+items = collect(**a, **b)
+reveal_type(items)  # revealed: list[int]
+items.append("oops")  # error: [invalid-argument-type]
+
+reversed_items = collect(**b, **a)
+reveal_type(reversed_items)  # revealed: list[int]
+reversed_items.append("oops")  # error: [invalid-argument-type]
+```
+
+If `b` can also supply `x`, either value type is possible. For example, `a` could be empty.
+
+```py
+def _(a: dict[Literal["x"], int], b: dict[Literal["x", "y"], str]):
+    items = collect(**a, **b)
+    reveal_type(items)  # revealed: list[int | str]
+    reveal_type(collect(**b, **a))  # revealed: list[str | int]
+    sum(items)  # error: [no-matching-overload]
+```
+
+Only keys left over after matching named parameters can reach `**kwargs`.
+
+```py
+def takes_strings(*, x: int, **kwargs: str) -> None: ...
+def _(only_x: dict[Literal["x"], int], either: dict[Literal["x", "y"], int]):
+    takes_strings(**only_x)  # ok
+    takes_strings(x=1, **only_x)  # ok
+    takes_strings(**either)  # error: [invalid-argument-type]
+```
+
+### Unpacking a union of mappings
+
+Only members of the union that can supply `x` contribute to its type. Here `x` is always an `int` in
+a successful call, regardless of which mapping supplies it.
+
+```py
+from typing import Literal, TypeVar
+
+T = TypeVar("T")
+
+def collect(*, x: T, **other: object) -> list[T]:
+    return [x]
+
+def _(a: dict[Literal["x"], int], b: dict[Literal["x"], int] | dict[Literal["y"], int]):
+    items = collect(**a, **b)
+    reveal_type(items)  # revealed: list[int]
+    items.append("oops")  # error: [invalid-argument-type]
+
+    reversed_items = collect(**b, **a)
+    reveal_type(reversed_items)  # revealed: list[int]
+    reversed_items.append("oops")  # error: [invalid-argument-type]
+```
+
+When both members of `b` can supply `x`, we keep both value types. Adding a third member that can
+only supply `y` makes no difference.
+
+```py
+Both = dict[Literal["x"], int] | dict[Literal["x", "z"], str]
+
+def _(a: dict[Literal["x"], int], b: Both, c: Both | dict[Literal["y"], bytes]):
+    reveal_type(collect(**b))  # revealed: list[int | str]
+    reveal_type(collect(**a, **b))  # revealed: list[int | str]
+    reveal_type(collect(**b, **a))  # revealed: list[int | str]
+    reveal_type(collect(**c))  # revealed: list[int | str]
+```
+
+Only the mapping with key `"y"` can supply a value for `**rest`. We check the value at `"x"` against
+the named parameter separately.
+
+```py
+def f(*, x: int = 0, **rest: str) -> None: ...
+def _(
+    good: dict[Literal["x"], int] | dict[Literal["y"], str],
+    bad_x: dict[Literal["x"], str] | dict[Literal["y"], str],
+    bad_rest: dict[Literal["x"], int] | dict[Literal["y"], bytes],
+):
+    f(**good)  # ok
+    f(**bad_x)  # error: [invalid-argument-type] "Expected `int`, found `str`"
+    f(**bad_rest)  # error: [invalid-argument-type] "Expected `str`, found `bytes`"
+```
+
+A mapping with unrestricted string keys can still supply `x` even if another member cannot.
+
+```py
+def _(options: dict[str, str] | dict[Literal["y"], int]):
+    reveal_type(collect(**options))  # revealed: list[str]
+```
+
+### A mapping can accept more keys than it yields
+
+Python only looks up the names returned by `keys()` when unpacking a mapping.
+
+```py
+from typing import Literal
+
+class Labels:
+    def keys(self) -> list[Literal["label"]]:
+        return ["label"]
+
+    def __getitem__(self, key: str) -> str:
+        return key
+
+def f(*, x: int, **kwargs: str) -> None: ...
+
+f(**Labels())  # error: [missing-argument]
+f(**Labels(), x=1)  # ok
+
+def _(a: dict[Literal["x"], int], b: dict[Literal["x"], int] | Labels):
+    f(**a, **b)  # ok
+    f(**b, **a)  # ok
+```
+
 ### TypedDict union
 
 ```py

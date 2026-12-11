@@ -1547,6 +1547,64 @@ forward_prefix(target, **{"prefix": "wrong", "x": 1, "y": 2})  # error: [invalid
 forward_prefix(target, **{"prefix": 0, "x": 1, "y": "wrong"})  # error: [invalid-argument-type]
 ```
 
+### Forwarding unpacked keywords past a named parameter
+
+Either mapping can supply `tag` to the wrapper and `x` to the callback. The wrapper consumes `tag`,
+so the callback can never receive it from either mapping.
+
+```py
+from typing import Callable, ParamSpec
+
+P = ParamSpec("P")
+
+def forward(callback: Callable[P, None], tag: int = 0, *args: P.args, **kwargs: P.kwargs) -> None:
+    callback(*args, **kwargs)
+
+def needs_x(*, x: int) -> None: ...
+def needs_tag(*, tag: int) -> None: ...
+def _(a: dict[str, int], b: dict[str, int], bad_keys: dict[int, int]):
+    forward(needs_x, **a)
+    forward(needs_x, **a, **b)
+    forward(needs_tag, **a, **b)  # error: [missing-argument]
+    forward(needs_x, **bad_keys)  # error: [invalid-argument-type] "mapping with `str` key type"
+```
+
+If `tag` is the only possible key, the wrapper has nothing to forward. If the mapping can also
+supply `x`, neither key can reach the callback's `**kwargs`.
+
+```py
+from typing import Literal
+
+Tag = Literal["tag"]
+
+def with_extras(*, x: int, **kwargs: str) -> None: ...
+def _(tag: dict[Tag, int], either: dict[Literal["tag", "x"], int]):
+    forward(needs_x, **tag)  # error: [missing-argument]
+    forward(with_extras, **either)  # ok
+```
+
+The wrapper consumes `tag` and the callback consumes `x`. Only the mapping with key `"label"` can
+supply a value for the callback's `**kwargs`.
+
+```py
+def _(options: dict[Literal["tag", "x"], int] | dict[Literal["label"], str]):
+    forward(with_extras, x=1, **options)  # ok
+```
+
+The same restriction applies to both declared keys and extra items of a forwarded `TypedDict`.
+
+```py
+from typing_extensions import TypedDict
+
+class Options(TypedDict, extra_items=int):
+    tag: int
+    x: int
+
+def optional_tag(*, tag: str = "", **kwargs: int) -> None: ...
+def _(options: Options):
+    forward(optional_tag, **options)  # ok
+```
+
 ### Forwarding part of an unpacked tuple from a method
 
 The bound method takes the callback and tag from the tuple. The remaining value fills the callback's

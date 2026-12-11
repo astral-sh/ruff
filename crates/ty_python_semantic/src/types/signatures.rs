@@ -6512,7 +6512,7 @@ impl<'db> Parameter<'db> {
     }
 
     /// Kind of the parameter.
-    pub(crate) fn kind(&self) -> &ParameterKind<'db> {
+    fn kind(&self) -> &ParameterKind<'db> {
         &self.kind
     }
 
