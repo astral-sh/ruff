@@ -1437,8 +1437,9 @@ fn benchmark_nested_generic_constructor_arguments(criterion: &mut Criterion) {
         type Marker = Literal[
             "a", "b", "c", "d", "e", "f", "g", "h", "i", "j", "k", "l", "m", "n", "o", "p"
         ]
-        MarkerType = Property[Marker]
-        Either(MarkerType, Property[str]())
+
+        def check(marker: type[Property[Marker]]) -> None:
+            Either(marker, Property[str]())
         "#,
     );
 }
