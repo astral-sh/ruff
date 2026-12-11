@@ -992,7 +992,6 @@ mod tests {
         	loop-iterator-mutation (B909),
         	trailing-comma-on-bare-tuple (COM818),
         	unnecessary-dict-comprehension-for-iterable (C420),
-        	django-model-without-dunder-str (DJ008),
         	django-unordered-body-content-in-model (DJ012),
         	django-non-leading-receiver-decorator (DJ013),
         	pytest-patch-with-lambda (PT008),
