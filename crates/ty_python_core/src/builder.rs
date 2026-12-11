@@ -809,7 +809,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         let Some(snapshots) = self.lazy_snapshots.get(name) else {
             return;
         };
-        for &(key, snapshot_id) in snapshots {
+        // Scope IDs are assigned on entry, and snapshots are appended on exit. While
+        // the current scope is open, snapshots from its descendants form a suffix.
+        // Earlier snapshots can't see a binding in this scope.
+        let start = snapshots.partition_point(|(key, _)| key.nested_scope < current_scope);
+        for &(key, snapshot_id) in &snapshots[start..] {
             // A binding between the snapshot and this scope shadows the reassignment.
             let first_binding =
                 self.visible_ancestor_scopes(key.enclosing_scope)
