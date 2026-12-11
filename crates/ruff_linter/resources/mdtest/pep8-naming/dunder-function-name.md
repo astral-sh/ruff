@@ -52,7 +52,7 @@ error[N807]: Function name should not start and end with `__`
 ```
 
 Dunder methods are accepted inside classes. Module-level `__getattr__` and `__dir__` hooks are accepted
-as defined by PEP 562.
+as defined by PEP 562, and module-level `__reduce_ex__` is accepted as part of the `pickle` protocol.
 
 ```py
 class Class:
@@ -66,6 +66,21 @@ def __getattr__(name):
 
 def __dir__():
     pass
+
+
+def __reduce_ex__(protocol):
+    pass
+
+
+# error: [dunder-function-name] "Function name should not start and end with `__`"
+def __reduce__():
+    pass
+
+
+def nested():
+    # error: [dunder-function-name] "Function name should not start and end with `__`"
+    def __reduce_ex__(protocol):
+        pass
 ```
 
 ## Ignored names
