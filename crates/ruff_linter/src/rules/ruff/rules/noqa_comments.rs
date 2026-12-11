@@ -59,7 +59,7 @@ use crate::{
 /// `unused-suppression-comment` for a rule that will remove these and allow the remaining codes to be moved into a
 /// `ruff: ignore` comment.
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "0.15.22", category = Category::Pedantic)]
+#[violation_metadata(preview_since = "0.15.22", category = Category::Style)]
 pub(crate) struct NoqaComments {
     file_level: bool,
 }
