@@ -1,6 +1,7 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
+use std::panic::AssertUnwindSafe;
 
 use lsp_types::{Code, PublishDiagnosticsNotification};
 use lsp_types::{
@@ -23,6 +24,8 @@ use ty_project::{Db as _, ProjectDatabase};
 
 use crate::capabilities::ResolvedClientCapabilities;
 use crate::document::{FileRangeExt, ToRangeExt};
+use crate::server::Action;
+use crate::server::schedule::{BackgroundSchedule, Task};
 use crate::session::client::Client;
 use crate::session::{GlobalSettings, OpenDocumentHandle};
 use crate::system::{AnySystemPath, file_to_uri};
@@ -176,6 +179,7 @@ impl Diagnostics {
 }
 
 /// Represents the diagnostics for a text document or a notebook document.
+#[derive(Debug)]
 pub(super) enum LspDiagnostics {
     TextDocument(Vec<Diagnostic>),
 
@@ -191,6 +195,106 @@ impl LspDiagnostics {
             LspDiagnostics::NotebookDocument(mut diagnostics) => {
                 diagnostics.remove(uri).unwrap_or_default()
             }
+        }
+    }
+}
+
+/// Schedule the first check of a text document without blocking interactive requests.
+pub(super) fn schedule_document_diagnostics(
+    document: OpenDocumentHandle,
+    session: &Session,
+    client: &Client,
+) {
+    // In workspace mode diagnostics outlive the open document. Keep publishing
+    // them synchronously so closing the file cannot discard an outstanding check.
+    if !document.is_cell_or_notebook()
+        && session
+            .global_settings()
+            .diagnostic_mode()
+            .is_open_files_only()
+        && !session.client_capabilities().supports_pull_diagnostics()
+    {
+        let db = session.project_db(document.notebook_or_file_path());
+        // If a script is waiting for its environment, clear its diagnostics
+        // before the main loop can process the sync result.
+        if document
+            .notebook_or_file(db)
+            .is_some_and(|file| ty_project::should_check_semantics(db, file))
+        {
+            client.queue_action(Action::CheckOpenedDocument(document));
+            return;
+        }
+    }
+
+    publish_diagnostics_if_needed(&document, session, client);
+}
+
+#[derive(Debug)]
+pub(crate) struct OpenDocumentDiagnostics {
+    document: OpenDocumentHandle,
+    revision: u64,
+    /// Absent if a database write cancelled the worker.
+    diagnostics: Option<LspDiagnostics>,
+}
+
+impl OpenDocumentDiagnostics {
+    pub(in crate::server) fn task(document: OpenDocumentHandle) -> Task {
+        Task::background(BackgroundSchedule::Worker, None, move |session| {
+            let db = session.project_db(document.notebook_or_file_path()).clone();
+            let revision = session.revision();
+            let encoding = session.position_encoding();
+            let capabilities = session.client_capabilities();
+            let settings = session.global_settings().clone();
+            Box::new(move |client| {
+                let result = ruff_db::panic::catch_unwind(AssertUnwindSafe(|| {
+                    salsa::attach(&db, || {
+                        let file = document.notebook_or_file(&db)?;
+                        Some(
+                            compute_diagnostics(&db, file, encoding, &settings)
+                                .to_lsp_diagnostics(&db, capabilities),
+                        )
+                    })
+                }));
+                let diagnostics = match result {
+                    Ok(None) => return,
+                    Ok(diagnostics) => diagnostics,
+                    Err(error) if error.payload.downcast_ref::<salsa::Cancelled>().is_some() => {
+                        None
+                    }
+                    Err(error) => {
+                        tracing::error!("Failed to compute diagnostics: {error}");
+                        return;
+                    }
+                };
+                client.queue_action(Action::PublishOpenDiagnostics(Box::new(Self {
+                    document,
+                    revision,
+                    diagnostics,
+                })));
+            })
+        })
+    }
+
+    pub(in crate::server) fn publish(self, session: &Session, client: &Client) {
+        if session.is_shutdown_requested() {
+            return;
+        }
+        let Ok(current) = session.open_document_handle(self.document.uri()) else {
+            return;
+        };
+        // Edits publish their own diagnostics. A change to another document
+        // can also cancel the check or invalidate a result waiting in the queue.
+        if current.version() != self.document.version() {
+            return;
+        }
+        if let Some(diagnostics) = self.diagnostics
+            && session.revision() == self.revision
+        {
+            send_diagnostics(&current, session, client, diagnostics);
+        } else {
+            // Finish on the main loop so a burst of opens cannot repeatedly
+            // cancel and restart the first check of every earlier document.
+            publish_diagnostics_if_needed(&current, session, client);
         }
     }
 }
@@ -250,7 +354,20 @@ pub(super) fn publish_diagnostics(
         session.global_settings(),
     );
 
-    // Sends a notification to the client with the diagnostics for the document.
+    send_diagnostics(
+        document,
+        session,
+        client,
+        diagnostics.to_lsp_diagnostics(db, session.client_capabilities()),
+    );
+}
+
+fn send_diagnostics(
+    document: &OpenDocumentHandle,
+    session: &Session,
+    client: &Client,
+    diagnostics: LspDiagnostics,
+) {
     let publish_diagnostics_notification =
         |uri: Uri, version: Option<i32>, diagnostics: Vec<Diagnostic>| {
             client.send_notification::<PublishDiagnosticsNotification>(PublishDiagnosticsParams {
@@ -260,7 +377,7 @@ pub(super) fn publish_diagnostics(
             });
         };
 
-    match diagnostics.to_lsp_diagnostics(db, session.client_capabilities()) {
+    match diagnostics {
         LspDiagnostics::TextDocument(diagnostics) => {
             publish_diagnostics_notification(
                 document.uri().clone(),

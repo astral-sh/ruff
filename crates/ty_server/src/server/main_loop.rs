@@ -108,6 +108,21 @@ impl Server {
                     }
                 }
                 Event::Action(action) => match action {
+                    Action::CheckOpenedDocument(document) => {
+                        if self.session.is_shutdown_requested() {
+                            continue;
+                        }
+                        let task = api::OpenDocumentDiagnostics::task(document.clone());
+                        if scheduler
+                            .dispatch(task, &mut self.session, &client)
+                            .is_err()
+                        {
+                            api::publish_diagnostics_if_needed(&document, &self.session, &client);
+                        }
+                    }
+                    Action::PublishOpenDiagnostics(result) => {
+                        result.publish(&self.session, &client);
+                    }
                     Action::SendResponse(response) => {
                         // Filter out responses for already canceled requests.
                         if let Some((start_time, method)) = self
@@ -282,6 +297,10 @@ enum RequestAttempt {
 /// An action that should be performed on the main loop.
 #[derive(Debug)]
 pub(crate) enum Action {
+    /// Start the initial push diagnostics check on the worker pool.
+    CheckOpenedDocument(crate::session::OpenDocumentHandle),
+    PublishOpenDiagnostics(Box<api::OpenDocumentDiagnostics>),
+
     /// Send a response to the client
     SendResponse(lsp_server::Response),
 

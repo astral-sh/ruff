@@ -399,6 +399,10 @@ impl Session {
         });
     }
 
+    pub(crate) fn revision(&self) -> u64 {
+        self.revision
+    }
+
     /// Bumps the revision.
     ///
     /// The revision is used to track when workspace diagnostics may have changed and need to be re-run.
