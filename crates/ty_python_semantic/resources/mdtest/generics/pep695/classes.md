@@ -352,6 +352,31 @@ def inspect(generic: BoxAlias[int], default: DefaultBox):
 def invalid(forwarded: ForwardedDefault[int]): ...  # error: [not-subscriptable]
 ```
 
+## Narrowing a protocol specialized with an enclosing `Self`
+
+In `P[Self]`, `Self` refers to the receiver of `check`. When that receiver is a `C`, a `Named`
+instance satisfies `P[C]` and can reach the `isinstance` branch.
+
+```py
+from typing import Protocol, Self
+
+class P[T](Protocol):
+    name: str
+    values: list[T]
+
+class C:
+    values: list["C"]
+
+    def check(self, x: P[Self]):
+        if isinstance(x, C):
+            reveal_type(x)  # revealed: P[Self@check] & C
+
+class Named(C):
+    name: str
+
+C().check(Named())  # ok
+```
+
 ## Narrowing class objects of final generic classes
 
 A specialized alias is distinct from the bare class object, even when the specialization matches the
