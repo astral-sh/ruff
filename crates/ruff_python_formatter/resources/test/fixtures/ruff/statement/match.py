@@ -374,6 +374,14 @@ match foo:
     case {**d}:
         pass
 
+    case {**rest,} as whole:
+        pass
+
+    case {
+        **rest# trailing
+    } as whole:
+        pass
+
     case {1: (x), **  # keep with rest
           rest}:
         pass
