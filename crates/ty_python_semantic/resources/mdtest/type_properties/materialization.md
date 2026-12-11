@@ -729,7 +729,9 @@ An ordinary `*tuple[Never, ...]` can be empty, so the source could have just one
 static_assert(not is_subtype_of(tuple[int, *tuple[Never, ...]], Target))
 ```
 
-Expanding `LongTarget` to fixed lengths shows why only length four works.
+The target represents a union of fixed-length tuples. A subtype of any one of them is a subtype of
+the whole union. A source with a bottom segment may match only at an intermediate length where its
+prefix partially overlaps the target's suffix.
 
 ```py
 type LongSource = Bottom[tuple[int, str, bytes, *tuple[Any, ...]]]

@@ -130,7 +130,7 @@ impl TupleLength {
     }
 }
 
-#[salsa::interned(debug, constructor=new_internal, heap_size=ruff_memory_usage::heap_size)]
+#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
 pub struct TupleType<'db> {
     #[returns(copy)]
     pub(crate) program: Program<'db>,
@@ -175,16 +175,8 @@ impl get_size2::GetSize for TupleType<'_> {}
 
 #[salsa::tracked]
 impl<'db> TupleType<'db> {
-    pub(crate) fn new(
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        spec: &TupleSpec<'db>,
-    ) -> Self {
-        TupleType::new_internal(db, env.program(db), spec)
-    }
-
     pub(crate) fn empty(db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
-        TupleType::new_internal(
+        TupleType::new(
             db,
             env.program(db),
             TupleSpec::from(FixedLengthTuple::empty()),
@@ -196,7 +188,7 @@ impl<'db> TupleType<'db> {
         env: &ProgramEnvironment<'db>,
         types: impl IntoIterator<Item = Type<'db>>,
     ) -> Self {
-        TupleType::new(db, env, &TupleSpec::heterogeneous(types))
+        TupleType::new(db, env.program(db), TupleSpec::heterogeneous(types))
     }
 
     pub(crate) fn mixed(
@@ -224,8 +216,8 @@ impl<'db> TupleType<'db> {
     ) -> Self {
         TupleType::new(
             db,
-            env,
-            &VariableLengthTuple::mixed(prefix, variable, suffix),
+            env.program(db),
+            VariableLengthTuple::mixed(prefix, variable, suffix),
         )
     }
 
@@ -234,7 +226,7 @@ impl<'db> TupleType<'db> {
         env: &ProgramEnvironment<'db>,
         element: Type<'db>,
     ) -> Self {
-        TupleType::new_internal(db, env.program(db), TupleSpec::homogeneous(element))
+        TupleType::new(db, env.program(db), TupleSpec::homogeneous(element))
     }
 
     /// Packs a `TypeVarTuple` into the tuple value used for generic specialization relations.
@@ -244,7 +236,7 @@ impl<'db> TupleType<'db> {
         typevar: BoundTypeVarInstance<'db>,
     ) -> Self {
         debug_assert!(typevar.is_typevartuple(db));
-        TupleType::new_internal(
+        TupleType::new(
             db,
             env.program(db),
             VariableLengthTuple::mixed([], VariableSegment::TypeVarTuple(typevar), []),
@@ -294,7 +286,7 @@ impl<'db> TupleType<'db> {
                 Tuple::Variable(tuple.normalize_recursive(db, normalizer, nested)?)
             }
         };
-        Some(Self::new_internal(db, program, normalized))
+        Some(Self::new(db, program, normalized))
     }
 
     pub(crate) fn apply_type_mapping_impl<'a>(
@@ -304,14 +296,9 @@ impl<'db> TupleType<'db> {
         tcx: TypeContext<'db>,
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Self {
-        let program = if type_mapping.is_structural() {
-            self.program(db)
-        } else {
-            visitor.env.program(db)
-        };
-        TupleType::new_internal(
+        TupleType::new(
             db,
-            program,
+            visitor.env.program(db),
             self.tuple(db)
                 .apply_type_mapping_impl(db, type_mapping, tcx, visitor),
         )
@@ -656,8 +643,8 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
                     let packed = Type::tuple(TupleType::new(
                         db,
-                        env,
-                        &VariableLengthTuple::mixed(
+                        env.program(db),
+                        VariableLengthTuple::mixed(
                             source_prefix[target_prefix.len()..].iter().copied(),
                             source.variable(),
                             source_suffix[..source_suffix_start].iter().copied(),
@@ -1544,8 +1531,8 @@ impl VariableTupleSlicePlan {
                 };
                 Type::tuple(TupleType::new(
                     db,
-                    env,
-                    &VariableLengthTuple::mixed(
+                    env.program(db),
+                    VariableLengthTuple::mixed(
                         VariableLengthTuple::optional_fixed_slice(
                             tuple.prefix_elements(),
                             fixed_prefix,
