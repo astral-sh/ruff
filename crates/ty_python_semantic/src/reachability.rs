@@ -296,11 +296,10 @@ fn type_narrowed_after_pattern<'db>(
     predicate: PatternPredicate<'db>,
     expansion: PatternSubjectExpansion,
 ) -> Type<'db> {
-    // A late capture can be the first request for any of the preceding types.
-    // Cache the prefix before this tree first. For a non-leaf, the preceding
-    // case is the root of the right subtree. Its checkpoint (or predecessor
-    // for a leaf) caches the entire left subtree before we descend the right.
-    // This keeps the query stack logarithmic between captures.
+    // Salsa caches this result. When we walk back through the cases below, we can
+    // stop recursing at the checkpoint. Within each merged group, the second
+    // subgroup reuses the result of the first in the same way. This keeps
+    // stack depth logarithmic between captures.
     if let Some(checkpoint) = predicate.checkpoint(db) {
         type_narrowed_after_pattern(db, checkpoint, expansion);
     }
@@ -2674,7 +2673,8 @@ class TargetB:
     #[test]
     fn late_capture_in_large_match() -> anyhow::Result<()> {
         let mut db = setup_db();
-        // Repeating a singleton keeps the remaining type small and the queries cold.
+        // Only the first `case None` changes the type. None of them bind a name
+        // that would make ty ask for the remaining type before it gets to `rest`.
         let cases = "        case None: pass\n".repeat(20_000);
         db.write_file(
             "/src/test.py",

@@ -303,8 +303,7 @@ pub enum PatternPredicateKind<'db> {
     Star(Option<Name>),
 }
 
-// Format the Salsa handle only. Recursively printing both links would
-// repeatedly expand overlapping prefixes of the same match.
+// Print only the Salsa handle. Following both links would print the same cases over and over.
 #[salsa::tracked(heap_size=ruff_memory_usage::heap_size)]
 #[derive(Debug)]
 pub struct PatternPredicate<'db> {
@@ -327,8 +326,8 @@ pub struct PatternPredicate<'db> {
     #[returns(copy)]
     pub previous_predicate: Option<PatternPredicate<'db>>,
 
-    /// An earlier case to cache before following `previous_predicate`.
-    /// Checkpoints never cross a pattern that binds a name.
+    /// Cache the type left after this earlier case before following `previous_predicate`.
+    /// No pattern between the two cases binds a name.
     #[returns(copy)]
     pub checkpoint: Option<PatternPredicate<'db>>,
 }
