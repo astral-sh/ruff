@@ -43,7 +43,7 @@ use crate::codes::Category;
 /// enable_error_code = ["ignore-without-code"]
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.187", category = Category::Restriction)]
+#[violation_metadata(stable_since = "v0.0.187", category = Category::Pedantic)]
 pub(crate) struct BlanketTypeIgnore;
 
 impl Violation for BlanketTypeIgnore {

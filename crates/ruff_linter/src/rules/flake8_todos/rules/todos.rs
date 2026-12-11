@@ -191,7 +191,7 @@ impl Violation for MissingTodoDescription {
 /// # TODO(charlie): this is capitalized
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.269", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.269", category = Category::Restriction)]
 pub(crate) struct InvalidTodoCapitalization {
     tag: String,
 }
@@ -229,7 +229,7 @@ impl AlwaysFixableViolation for InvalidTodoCapitalization {
 /// # TODO(charlie): fix this
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.269", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.269", category = Category::Restriction)]
 pub(crate) struct MissingSpaceAfterTodoColon;
 
 impl Violation for MissingSpaceAfterTodoColon {
