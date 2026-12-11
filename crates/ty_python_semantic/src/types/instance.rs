@@ -9,7 +9,7 @@ use std::marker::PhantomData;
 
 use itertools::Itertools;
 
-use super::GenericAlias;
+use super::ClassSpecialization;
 use super::class::{
     ClassInstanceFlags, DynamicClassLiteral, DynamicEnumLiteral, DynamicNamedTupleLiteral,
     DynamicTypedDictLiteral, StaticClassLiteral,
@@ -686,10 +686,10 @@ fn protocol_materialization_is_noop_with_type_parameters<'db>(
             }
         }
 
-        fn visit_generic_alias_type(
+        fn visit_class_specialization(
             &self,
             db: &'db dyn Db,
-            alias: crate::types::GenericAlias<'db>,
+            alias: crate::types::ClassSpecialization<'db>,
         ) {
             let specialization = alias.specialization(db);
             if specialization.materialization_kind(db).is_some() {
@@ -744,7 +744,7 @@ fn protocol_materialization_is_noop_with_type_parameters<'db>(
                 Type::Never
                 | Type::Callable(_)
                 | Type::ClassLiteral(_)
-                | Type::GenericAlias(_)
+                | Type::SpecializedClass(_)
                 | Type::NominalInstance(_)
                 | Type::Union(_)
                 | Type::Intersection(_)
@@ -850,7 +850,9 @@ fn specialization_argument_is_static<'db>(
         | Type::Union(_)
         | Type::Intersection(_)
         | Type::LiteralValue(_) => false,
-        Type::GenericAlias(alias) => alias.specialization(db).materialization_kind(db).is_some(),
+        Type::SpecializedClass(alias) => {
+            alias.specialization(db).materialization_kind(db).is_some()
+        }
         Type::TypeVar(variable) => {
             class_context.is_none_or(|context| !context.contains(db, variable.identity(db)))
         }
@@ -1128,7 +1130,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         let env = self.env;
         let source = ty.as_nominal_instance()?;
         let source_class = source.class(db, env);
-        let source_alias = source_class.into_generic_alias()?;
+        let source_alias = source_class.into_class_specialization()?;
 
         let source_arguments = source_alias.specialization(db).types(db);
         let nominal = try_constraint!(nominally_satisfied.diagram());
@@ -1394,7 +1396,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
     /// instance attributes and properties are intentionally not required on the class object.
     ///
     /// `meta_ty` must be a class-object type represented by `ClassLiteral`, `SubclassOf`, or
-    /// `GenericAlias`. Other types are not necessarily subtypes of `type` or callable, and could
+    /// `SpecializedClass`. Other types are not necessarily subtypes of `type` or callable, and could
     /// therefore incorrectly satisfy this check through an `Unknown` constructor return type.
     pub(super) fn check_meta_type_satisfies_protocol(
         &self,
@@ -1405,7 +1407,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         let env = self.env;
         debug_assert_matches!(
             meta_ty,
-            Type::ClassLiteral(_) | Type::SubclassOf(_) | Type::GenericAlias(_)
+            Type::ClassLiteral(_) | Type::SubclassOf(_) | Type::SpecializedClass(_)
         );
 
         let constructed_ty = meta_ty.instance_type_for_meta_protocol(db, env);
@@ -1621,7 +1623,7 @@ enum NominalInstanceRepr<'db> {
     Object,
     SysVersionInfo,
     ExactTuple(TupleType<'db>),
-    Generic(GenericAlias<'db>),
+    Generic(ClassSpecialization<'db>),
     Static(StaticClassLiteral<'db>),
     Dynamic(DynamicClassLiteral<'db>),
     DynamicNamedTuple(DynamicNamedTupleLiteral<'db>),

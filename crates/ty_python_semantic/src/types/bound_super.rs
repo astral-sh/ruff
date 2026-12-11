@@ -133,7 +133,7 @@ impl<'db> BoundSuperError<'db> {
                 if let Some(builder) = context.report_lint(&INVALID_SUPER_ARGUMENT, node) {
                     let env = context.program_environment();
                     match pivot_class {
-                        Type::GenericAlias(alias) => {
+                        Type::SpecializedClass(alias) | Type::GenericAlias(alias) => {
                             builder.into_diagnostic(format_args!(
                                 "`types.GenericAlias` instance `{}` is not a valid class",
                                 alias.display_with(db, env, DisplaySettings::default(),),
@@ -420,7 +420,7 @@ impl<'db> BoundSuperType<'db> {
     ) -> Option<Self> {
         let widen_class = |class| match class {
             ClassType::NonGeneric(_) => Some(class),
-            ClassType::Generic(alias) => widen(alias.into()).to_class_type(db),
+            ClassType::Generic(_) => widen(class.into()).to_class_type(db),
         };
         let pivot = match self.pivot_class(db) {
             ClassBase::Class(class) => ClassBase::Class(widen_class(class)?),
@@ -877,7 +877,7 @@ impl<'db> BoundSuperType<'db> {
             Type::ModuleLiteral(_) => {
                 return delegate_to(KnownClass::ModuleType.to_instance(db, env));
             }
-            Type::GenericAlias(_) => {
+            Type::SpecializedClass(_) | Type::GenericAlias(_) => {
                 return delegate_to(KnownClass::GenericAlias.to_instance(db, env));
             }
             Type::PropertyInstance(property) => {

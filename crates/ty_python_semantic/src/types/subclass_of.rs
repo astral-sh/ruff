@@ -15,7 +15,7 @@ use crate::types::{
     TypeQualifiers, TypeRecursionContext, TypeVarBoundOrConstraints, TypedDictType, UnionBuilder,
     todo_type,
 };
-use crate::types::{GenericAlias, GenericContext, TodoType, WideningLimit};
+use crate::types::{ClassSpecialization, GenericContext, TodoType, WideningLimit};
 use crate::{Program, ProgramEnvironment};
 use ty_python_core::definition::Definition;
 
@@ -63,7 +63,7 @@ subclass_of_storage! {
     NamedTuple(c: DynamicNamedTupleLiteral<'db>) => Class(ClassType::NonGeneric(ClassLiteral::DynamicNamedTuple(c))),
     TypedDict(c: DynamicTypedDictLiteral<'db>) => Class(ClassType::NonGeneric(ClassLiteral::DynamicTypedDict(c))),
     Enum(c: DynamicEnumLiteral<'db>) => Class(ClassType::NonGeneric(ClassLiteral::DynamicEnum(c))),
-    Generic(c: GenericAlias<'db>) => Class(ClassType::Generic(c)),
+    Generic(c: ClassSpecialization<'db>) => Class(ClassType::Generic(c)),
     Any => Dynamic(DynamicType::Any),
     Unknown => Dynamic(DynamicType::Unknown),
     Widened(w: WideningLimit) => Dynamic(DynamicType::Widened(w)),
@@ -162,7 +162,7 @@ impl<'db> SubclassOfType<'db> {
             Type::ClassLiteral(literal) => {
                 SubclassOfInner::Class(literal.default_specialization(db))
             }
-            Type::GenericAlias(generic) => SubclassOfInner::Class(ClassType::Generic(generic)),
+            Type::SpecializedClass(generic) => SubclassOfInner::Class(ClassType::Generic(generic)),
             Type::SpecialForm(SpecialFormType::Any) => SubclassOfInner::Dynamic(DynamicType::Any),
             Type::SpecialForm(SpecialFormType::Unknown) => {
                 SubclassOfInner::Dynamic(DynamicType::Unknown)
@@ -280,7 +280,7 @@ impl<'db> SubclassOfType<'db> {
             .and_then(|typevar| typevar.typevar(db).upper_bound(db, env))
             .and_then(|bound| {
                 let bound = Self::try_from_instance(db, env, bound.resolve_type_alias(db)).ok()?;
-                matches!(bound, Type::ClassLiteral(_) | Type::GenericAlias(_)).then_some(bound)
+                matches!(bound, Type::ClassLiteral(_) | Type::SpecializedClass(_)).then_some(bound)
             })
     }
 
