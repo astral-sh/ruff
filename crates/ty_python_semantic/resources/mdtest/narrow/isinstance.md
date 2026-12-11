@@ -1511,6 +1511,7 @@ def flush(value: object) -> None:
         # snapshot: call-to-function-with-unknown-signature
         value.send()
         value.send(1)  # error: [call-to-function-with-unknown-signature]
+        reveal_type(value.send)  # revealed: bound method Sink[*Bottom[tuple[Any, ...]]].send: Top[(...) -> None]
         value.send_tuple(())  # error: [invalid-argument-type]
         value.send_tuple((1,))  # error: [invalid-argument-type]
 ```

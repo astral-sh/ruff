@@ -47,7 +47,7 @@ use crate::{
         list_members::all_members,
         relation::TypeRelation,
         signatures::{ReturnCallableTypeVarScope, function_signature_expression_type},
-        tuple::{TupleSpec, TupleSpecBuilder, TupleType},
+        tuple::{TupleSpec, TupleType},
         typed_dict::unpacked_typed_dict_from_kwargs_annotation,
         typevar::TypeVarSet,
         visitor::non_any_dynamic_content,
@@ -1288,13 +1288,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 Type::TypeVar(typevar)
                     if has_unpacked_annotation && typevar.is_typevartuple(db) =>
                 {
-                    Type::tuple(TupleType::new(
-                        db,
-                        env.program(db),
-                        TupleSpecBuilder::with_capacity(0)
-                            .concat_variadic_typevar(db, env, typevar)
-                            .build(),
-                    ))
+                    Type::tuple(TupleType::unpacked_typevartuple(db, env, typevar))
                 }
                 _ if has_unpacked_annotation => annotated_type,
                 Type::TypeVar(typevar) if typevar.is_paramspec(db) => annotated_type,

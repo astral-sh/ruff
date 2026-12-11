@@ -302,6 +302,8 @@ impl<'db> Type<'db> {
                 Type::Never => {
                     // Treat an unreachable iterable permissively. Inferring that it yields
                     // no elements would cause spurious indexing errors on `tuple(iterable)`.
+                    // TODO: Consider removing this special case and suppressing the indexing
+                    // diagnostic in unreachable code instead.
                     Some(Cow::Owned(TupleSpec::homogeneous(Type::unknown())))
                 }
                 Type::TypeAlias(alias) => non_async_special_case(db, env, alias.value_type(db)),

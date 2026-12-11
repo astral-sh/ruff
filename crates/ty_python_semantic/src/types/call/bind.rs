@@ -3681,20 +3681,16 @@ impl<'db> BindingsElement<'db> {
                                 // iterable (it could be a Liskov-uncompliant subtype of the `Iterable` class that sets
                                 // `__iter__ = None`, for example). That would be badly written Python code, but we still
                                 // need to be able to handle it without crashing.
-                                let return_type = if let Type::Union(union) = argument {
-                                    union.map(db, env, |element| {
-                                        Type::tuple(TupleType::new(
-                                            db,
-                                            env.program(db),
-                                            element.iterate(db, env),
-                                        ))
-                                    })
-                                } else {
+                                let to_tuple = |ty: &Type<'db>| {
                                     Type::tuple(TupleType::new(
                                         db,
                                         env.program(db),
-                                        argument.iterate(db, env),
+                                        ty.iterate(db, env),
                                     ))
+                                };
+                                let return_type = match argument {
+                                    Type::Union(union) => union.map(db, env, to_tuple),
+                                    _ => to_tuple(argument),
                                 };
                                 overload.set_return_type(return_type);
                             }

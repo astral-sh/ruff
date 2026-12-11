@@ -128,9 +128,7 @@ use crate::types::signatures::{
 use crate::types::special_form::TypeQualifier;
 use crate::types::subclass_of::SubclassOfInner;
 use crate::types::tuple::promotion::TupleSizePromotionConstraints;
-use crate::types::tuple::{
-    Tuple, TupleLength, TupleSpec, TupleSpecBuilder, TupleType, VariableSegment,
-};
+use crate::types::tuple::{Tuple, TupleLength, TupleSpec, TupleType, VariableSegment};
 use crate::types::type_alias::{
     ManualPEP695TypeAliasType, PEP695TypeAliasType, type_alias_arguments,
 };
@@ -10911,13 +10909,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             _ => None,
         };
         if let Some(typevartuple) = typevartuple {
-            return Type::tuple(TupleType::new(
-                db,
-                env.program(db),
-                TupleSpecBuilder::with_capacity(0)
-                    .concat_variadic_typevar(db, env, typevartuple)
-                    .build(),
-            ));
+            return Type::tuple(TupleType::unpacked_typevartuple(db, env, typevartuple));
         }
         iterable_type
             .try_iterate(db, env)

@@ -10,8 +10,8 @@
 //!
 //! The description of which elements can appear in a `tuple` is called a [`TupleSpec`]. Other
 //! things besides `tuple` instances can be described by a tuple spec — for instance, the targets
-//! of an unpacking assignment. We preserve `Never` elements in both fixed- and variable-length
-//! tuples so that, for example, `tuple[Never]` is a subtype of `tuple[Never, ...]`.
+//! of an unpacking assignment. We preserve tuple shapes even for uninhabited types.
+//! For example, `tuple[Never]` is a subtype of `tuple[Never, ...]` but not of `tuple[()]`.
 
 use crate::types::typevar::TypeVarSet;
 use crate::{Program, ProgramEnvironment};
@@ -29,7 +29,9 @@ use crate::subscript::{
 use crate::types::class::{ClassType, KnownClass};
 use crate::types::constraints::projection::ProjectionError;
 use crate::types::constraints::{ConstraintSet, IteratorConstraintsExtension};
-use crate::types::relation::{DisjointnessChecker, TypeRelationChecker, try_constraint};
+use crate::types::relation::{
+    DisjointnessChecker, TypeRelation, TypeRelationChecker, try_constraint,
+};
 use crate::types::set_theoretic::RecursivelyDefined;
 use crate::types::visitor::any_over_type_expanding_aliases;
 use crate::types::{
@@ -236,11 +238,7 @@ impl<'db> TupleType<'db> {
         typevar: BoundTypeVarInstance<'db>,
     ) -> Self {
         debug_assert!(typevar.is_typevartuple(db));
-        TupleType::new(
-            db,
-            env.program(db),
-            VariableLengthTuple::mixed([], VariableSegment::TypeVarTuple(typevar), []),
-        )
+        Self::mixed_with_segment(db, env, [], VariableSegment::TypeVarTuple(typevar), [])
     }
 
     // N.B. If this method is not Salsa-tracked, we take 10 minutes to check
@@ -341,14 +339,15 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         }
     }
 
-    /// Returns the target segment to compare against. Subtyping must hold for every
-    /// materialization of a gradual length, including zero.
+    /// Returns the target segment to compare against. Both subtyping and redundancy
+    /// require the comparison to hold for the target's bottom materialization.
     fn tuple_target_segment(
         &self,
         db: &'db dyn Db,
         segment: VariableSegment<'db>,
     ) -> VariableSegment<'db> {
-        if self.relation.is_subtyping() && segment.gradual_element_type(db, self.env).is_some() {
+        if !self.relation.is_assignability() && segment.gradual_element_type(db, self.env).is_some()
+        {
             VariableSegment::Bottom
         } else {
             segment
@@ -458,7 +457,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         &self,
         db: &'db dyn Db,
         source: &VariableLengthTuple<Type<'db>, VariableSegment<'db>>,
-        target_spec: &TupleSpec<'db>,
+        target: &TupleSpec<'db>,
     ) -> ConstraintSet<'db, 'c> {
         let env = self.env;
         // A bottom segment can supply any number of elements. A gradual segment can
@@ -469,7 +468,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             _ => None,
         };
 
-        match target_spec {
+        match target {
             Tuple::Fixed(target) => {
                 // The `...` length specifier of a variable-length tuple type is interpreted
                 // differently depending on the type of the variable-length elements.
@@ -529,6 +528,25 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             }
 
             Tuple::Variable(target) => {
+                if matches!(self.relation, TypeRelation::Redundancy { .. })
+                    && source.variable().gradual_element_type(db, env).is_some()
+                    && target.variable().gradual_element_type(db, env).is_some()
+                {
+                    // For the bottom materializations, neither fixed end of the source can
+                    // be longer than the corresponding end of the target. For the tops, the
+                    // source needs at least as many fixed elements in total. Both conditions
+                    // hold only if the prefixes and suffixes line up exactly.
+                    if source.len() != target.len() {
+                        return self.never();
+                    }
+                    return source
+                        .iter_all_elements(db)
+                        .zip(target.iter_all_elements(db))
+                        .when_all(db, self.constraints, |(source_ty, target_ty)| {
+                            self.check_type_pair(db, source_ty, target_ty)
+                        });
+                }
+
                 if self.tuple_target_segment(db, target.variable()) == VariableSegment::Bottom {
                     // Additional fixed elements would commit us to a particular length
                     // for part of the target's bottom segment.
@@ -641,14 +659,12 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                             self.check_type_pair(db, source_ty, target_ty)
                         });
 
-                    let packed = Type::tuple(TupleType::new(
+                    let packed = Type::tuple(TupleType::mixed_with_segment(
                         db,
-                        env.program(db),
-                        VariableLengthTuple::mixed(
-                            source_prefix[target_prefix.len()..].iter().copied(),
-                            source.variable(),
-                            source_suffix[..source_suffix_start].iter().copied(),
-                        ),
+                        env,
+                        source_prefix[target_prefix.len()..].iter().copied(),
+                        source.variable(),
+                        source_suffix[..source_suffix_start].iter().copied(),
                     ));
                     return boundary_constraints.and(db, self.constraints, || {
                         self.check_type_pair(db, packed, Type::TypeVar(typevartuple))
@@ -1529,19 +1545,17 @@ impl VariableTupleSlicePlan {
                         VariableSegment::Homogeneous(variable.ty(db, env, tuple))
                     }
                 };
-                Type::tuple(TupleType::new(
+                Type::tuple(TupleType::mixed_with_segment(
                     db,
-                    env.program(db),
-                    VariableLengthTuple::mixed(
-                        VariableLengthTuple::optional_fixed_slice(
-                            tuple.prefix_elements(),
-                            fixed_prefix,
-                        ),
-                        variable_segment,
-                        VariableLengthTuple::optional_fixed_slice(
-                            tuple.suffix_elements(),
-                            fixed_suffix,
-                        ),
+                    env,
+                    VariableLengthTuple::optional_fixed_slice(
+                        tuple.prefix_elements(),
+                        fixed_prefix,
+                    ),
+                    variable_segment,
+                    VariableLengthTuple::optional_fixed_slice(
+                        tuple.suffix_elements(),
+                        fixed_suffix,
                     ),
                 ))
             }
