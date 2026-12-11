@@ -1089,6 +1089,33 @@ enum FixtureSearchScope<'db> {
     Scope(ScopeId<'db>),
 }
 
+impl<'db> FixtureSearchScope<'db> {
+    /// Yields candidates after accounting for Python attribute shadowing along the MRO.
+    fn visible_candidates(
+        self,
+        db: &'db dyn Db,
+    ) -> impl Iterator<Item = &'db FixtureNameCandidate<'db>> {
+        match self {
+            Self::Class(class) => {
+                let mut seen_names = FxHashSet::default();
+                Either::Left(
+                    class
+                        .iter_mro(db)
+                        .filter_map(ClassBase::into_class)
+                        .filter(|ancestor| !ancestor.is_object(db))
+                        .filter_map(|ancestor| ancestor.static_class_literal(db))
+                        .flat_map(move |ancestor| {
+                            fixture_name_candidates(db, ancestor.body_scope(db))
+                        })
+                        // Even a non-fixture attribute can hide a base class fixture.
+                        .filter(move |candidate| seen_names.insert(&candidate.name)),
+                )
+            }
+            Self::Scope(scope) => Either::Right(fixture_name_candidates(db, scope).iter()),
+        }
+    }
+}
+
 /// Returns the names that may participate in fixture lookup for one fixture search scope.
 ///
 /// Separating this summary from request resolution lets Salsa reuse scope-specific fixture
@@ -1158,61 +1185,41 @@ fn bindings_in_search_scope<'db>(
     request: &FixtureRequest<'db>,
     search_scope: FixtureSearchScope<'db>,
 ) -> Box<[FixtureBinding<'db>]> {
-    let search_scopes = match search_scope {
-        FixtureSearchScope::Class(class) => Either::Left(
-            class
-                .iter_mro(db)
-                .filter_map(ClassBase::into_class)
-                .filter(|ancestor| !ancestor.is_object(db))
-                .filter_map(|ancestor| ancestor.static_class_literal(db))
-                .map(|ancestor| ancestor.body_scope(db)),
-        ),
-        FixtureSearchScope::Scope(scope) => Either::Right(std::iter::once(scope)),
-    };
-
-    let mut seen_names = FxHashSet::default();
     let mut winning_name: Option<&Name> = None;
     let mut fixtures: FxIndexMap<Definition<'db>, Vec<FixtureExposure<'db>>> =
         FxIndexMap::default();
 
-    for scope in search_scopes {
-        for name_candidate in fixture_name_candidates(db, scope) {
-            let symbol_name = &name_candidate.name;
-            // A name supplied by an earlier scope shadows the same name here.
-            if !seen_names.insert(symbol_name) {
+    for name_candidate in search_scope.visible_candidates(db) {
+        let symbol_name = &name_candidate.name;
+        for exposure in &name_candidate.exposures {
+            // Request must match public name of the fixture
+            if request.name != exposure.name
+                // A fixture definition cannot fulfill a request for itself
+                || request.function_definition == exposure.fixture
+            {
                 continue;
             }
 
-            for exposure in &name_candidate.exposures {
-                // Request must match public name of the fixture
-                if request.name != exposure.name
-                    // A fixture definition cannot fulfill a request for itself
-                    || request.function_definition == exposure.fixture
-                {
-                    continue;
+            // Semantic-index traversal is unordered. Pytest registers fixture attributes in
+            // sorted `dir()` order and selects the last registration, so retain bindings for
+            // the lexicographically last matching attribute. Thus, if `first_fixture` and
+            // `second_fixture` both expose `resource`, `second_fixture` wins.
+            //
+            // `dir()` ordering: https://docs.python.org/3/library/functions.html#dir
+            // Fixture discovery: https://github.com/pytest-dev/pytest/blob/9.0.1/src/_pytest/fixtures.py#L1852-L1880
+            // Registration order: https://github.com/pytest-dev/pytest/blob/9.0.1/src/_pytest/fixtures.py#L1788-L1797
+            // Fixture selection: https://github.com/pytest-dev/pytest/blob/9.0.1/src/_pytest/fixtures.py#L583-L599
+            match winning_name.map(|winner| winner.cmp(symbol_name)) {
+                Some(Ordering::Greater) => continue,
+                Some(Ordering::Less) | None => {
+                    winning_name = Some(symbol_name);
+                    fixtures.clear();
                 }
-
-                // Semantic-index traversal is unordered. Pytest registers fixture attributes in
-                // sorted `dir()` order and selects the last registration, so retain bindings for
-                // the lexicographically last matching attribute. Thus, if `first_fixture` and
-                // `second_fixture` both expose `resource`, `second_fixture` wins.
-                //
-                // `dir()` ordering: https://docs.python.org/3/library/functions.html#dir
-                // Fixture discovery: https://github.com/pytest-dev/pytest/blob/9.0.1/src/_pytest/fixtures.py#L1852-L1880
-                // Registration order: https://github.com/pytest-dev/pytest/blob/9.0.1/src/_pytest/fixtures.py#L1788-L1797
-                // Fixture selection: https://github.com/pytest-dev/pytest/blob/9.0.1/src/_pytest/fixtures.py#L583-L599
-                match winning_name.map(|winner| winner.cmp(symbol_name)) {
-                    Some(Ordering::Greater) => continue,
-                    Some(Ordering::Less) | None => {
-                        winning_name = Some(symbol_name);
-                        fixtures.clear();
-                    }
-                    Some(Ordering::Equal) => {}
-                }
-                let exposures = fixtures.entry(exposure.fixture).or_default();
-                if !exposures.contains(exposure) {
-                    exposures.push(exposure.clone());
-                }
+                Some(Ordering::Equal) => {}
+            }
+            let exposures = fixtures.entry(exposure.fixture).or_default();
+            if !exposures.contains(exposure) {
+                exposures.push(exposure.clone());
             }
         }
     }
