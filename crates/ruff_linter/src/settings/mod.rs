@@ -406,7 +406,7 @@ pub const DEFAULT_SELECTORS: &[RuleSelector] = &[
     RuleSelector::rule(Rule::UnnecessaryLiteralWithinTupleCall), // C409
     RuleSelector::rule(Rule::UnnecessaryLiteralWithinListCall), // C410
     RuleSelector::rule(Rule::UnnecessaryListCall), // C411
-    RuleSelector::rule(Rule::UnnecessaryCallAroundSorted), // C413
+    RuleSelector::rule(Rule::UnnecessaryListCallAroundSorted), // C413
     RuleSelector::rule(Rule::UnnecessaryDoubleCastOrProcess), // C414
     RuleSelector::rule(Rule::UnnecessarySubscriptReversal), // C415
     RuleSelector::rule(Rule::UnnecessaryMap), // C417
@@ -1066,6 +1066,7 @@ mod tests {
         	renamed-rule (RUF202),
         	shared-clock-mock,
         	unnecessary-regular-expression-compile,
+        	unnecessary-reversed-call-around-sorted,
         ]
 
         Removed in preview:

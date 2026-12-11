@@ -1,11 +1,12 @@
-# `unnecessary-call-around-sorted` (`C413`)
+# `unnecessary-list-call-around-sorted` (`C413`)
+
+## Calls around `sorted` in stable mode
 
 ```toml
 target-version = "py315"
 lint.select = ["C413"]
+lint.preview = false
 ```
-
-## Calls around sorted
 
 Wrapping `sorted` in `list` is redundant and has a safe fix. Wrapping it in `reversed` is replaced
 unsafely by adjusting the reverse argument.
@@ -13,23 +14,23 @@ unsafely by adjusting the reverse argument.
 ```py
 x = [2, 3, 1]
 list(x)
-# snapshot: unnecessary-call-around-sorted
+# snapshot: unnecessary-list-call-around-sorted
 list(sorted(x))
-# snapshot: unnecessary-call-around-sorted
+# snapshot: unnecessary-list-call-around-sorted
 reversed(sorted(x))
-# snapshot: unnecessary-call-around-sorted
+# snapshot: unnecessary-list-call-around-sorted
 reversed(sorted(x, key=lambda e: e))
-# snapshot: unnecessary-call-around-sorted
+# snapshot: unnecessary-list-call-around-sorted
 reversed(sorted(x, reverse=True))
-# snapshot: unnecessary-call-around-sorted
+# snapshot: unnecessary-list-call-around-sorted
 reversed(sorted(x, key=lambda e: e, reverse=True))
-# snapshot: unnecessary-call-around-sorted
+# snapshot: unnecessary-list-call-around-sorted
 reversed(sorted(x, reverse=True, key=lambda e: e))
-# snapshot: unnecessary-call-around-sorted
+# snapshot: unnecessary-list-call-around-sorted
 reversed(sorted(x, reverse=False))
-# snapshot: unnecessary-call-around-sorted
+# snapshot: unnecessary-list-call-around-sorted
 reversed(sorted(x, reverse=x))
-# snapshot: unnecessary-call-around-sorted
+# snapshot: unnecessary-list-call-around-sorted
 reversed(sorted(x, reverse=not x))
 ```
 
@@ -41,10 +42,10 @@ error[C413]: Unnecessary `list()` call around `sorted()`
   | ^^^^^^^^^^^^^^^
 help: Remove unnecessary `list()` call
   |
-3 | # snapshot: unnecessary-call-around-sorted
+3 | # snapshot: unnecessary-list-call-around-sorted
   - list(sorted(x))
 4 + sorted(x)
-5 | # snapshot: unnecessary-call-around-sorted
+5 | # snapshot: unnecessary-list-call-around-sorted
   |
 
 
@@ -55,10 +56,10 @@ error[C413]: Unnecessary `reversed()` call around `sorted()`
   | ^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary `reversed()` call
   |
-5 | # snapshot: unnecessary-call-around-sorted
+5 | # snapshot: unnecessary-list-call-around-sorted
   - reversed(sorted(x))
 6 + sorted(x, reverse=True)
-7 | # snapshot: unnecessary-call-around-sorted
+7 | # snapshot: unnecessary-list-call-around-sorted
   |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -70,10 +71,10 @@ error[C413]: Unnecessary `reversed()` call around `sorted()`
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary `reversed()` call
   |
-7 | # snapshot: unnecessary-call-around-sorted
+7 | # snapshot: unnecessary-list-call-around-sorted
   - reversed(sorted(x, key=lambda e: e))
 8 + sorted(x, key=lambda e: e, reverse=True)
-9 | # snapshot: unnecessary-call-around-sorted
+9 | # snapshot: unnecessary-list-call-around-sorted
   |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -85,10 +86,10 @@ error[C413]: Unnecessary `reversed()` call around `sorted()`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary `reversed()` call
    |
-9  | # snapshot: unnecessary-call-around-sorted
+9  | # snapshot: unnecessary-list-call-around-sorted
    - reversed(sorted(x, reverse=True))
 10 + sorted(x, reverse=False)
-11 | # snapshot: unnecessary-call-around-sorted
+11 | # snapshot: unnecessary-list-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -100,10 +101,10 @@ error[C413]: Unnecessary `reversed()` call around `sorted()`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary `reversed()` call
    |
-11 | # snapshot: unnecessary-call-around-sorted
+11 | # snapshot: unnecessary-list-call-around-sorted
    - reversed(sorted(x, key=lambda e: e, reverse=True))
 12 + sorted(x, key=lambda e: e, reverse=False)
-13 | # snapshot: unnecessary-call-around-sorted
+13 | # snapshot: unnecessary-list-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -115,10 +116,10 @@ error[C413]: Unnecessary `reversed()` call around `sorted()`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary `reversed()` call
    |
-13 | # snapshot: unnecessary-call-around-sorted
+13 | # snapshot: unnecessary-list-call-around-sorted
    - reversed(sorted(x, reverse=True, key=lambda e: e))
 14 + sorted(x, reverse=False, key=lambda e: e)
-15 | # snapshot: unnecessary-call-around-sorted
+15 | # snapshot: unnecessary-list-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -130,10 +131,10 @@ error[C413]: Unnecessary `reversed()` call around `sorted()`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary `reversed()` call
    |
-15 | # snapshot: unnecessary-call-around-sorted
+15 | # snapshot: unnecessary-list-call-around-sorted
    - reversed(sorted(x, reverse=False))
 16 + sorted(x, reverse=True)
-17 | # snapshot: unnecessary-call-around-sorted
+17 | # snapshot: unnecessary-list-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -145,10 +146,10 @@ error[C413]: Unnecessary `reversed()` call around `sorted()`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary `reversed()` call
    |
-17 | # snapshot: unnecessary-call-around-sorted
+17 | # snapshot: unnecessary-list-call-around-sorted
    - reversed(sorted(x, reverse=x))
 18 + sorted(x, reverse=not x)
-19 | # snapshot: unnecessary-call-around-sorted
+19 | # snapshot: unnecessary-list-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -160,10 +161,10 @@ error[C413]: Unnecessary `reversed()` call around `sorted()`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary `reversed()` call
    |
-19 | # snapshot: unnecessary-call-around-sorted
+19 | # snapshot: unnecessary-list-call-around-sorted
    - reversed(sorted(x, reverse=not x))
 20 + sorted(x, reverse=x)
-21 | # snapshot: unnecessary-call-around-sorted
+21 | # snapshot: unnecessary-list-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -171,9 +172,9 @@ note: This is an unsafe fix and may change runtime behavior
 Generator arguments remain syntactically valid after rewriting.
 
 ```py
-# snapshot: unnecessary-call-around-sorted
+# snapshot: unnecessary-list-call-around-sorted
 reversed(sorted(i for i in range(42)))
-# snapshot: unnecessary-call-around-sorted
+# snapshot: unnecessary-list-call-around-sorted
 reversed(sorted((i for i in range(42)), reverse=True))
 ```
 
@@ -185,10 +186,10 @@ error[C413]: Unnecessary `reversed()` call around `sorted()`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary `reversed()` call
    |
-21 | # snapshot: unnecessary-call-around-sorted
+21 | # snapshot: unnecessary-list-call-around-sorted
    - reversed(sorted(i for i in range(42)))
 22 + sorted((i for i in range(42)), reverse=True)
-23 | # snapshot: unnecessary-call-around-sorted
+23 | # snapshot: unnecessary-list-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -200,10 +201,10 @@ error[C413]: Unnecessary `reversed()` call around `sorted()`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary `reversed()` call
    |
-23 | # snapshot: unnecessary-call-around-sorted
+23 | # snapshot: unnecessary-list-call-around-sorted
    - reversed(sorted((i for i in range(42)), reverse=True))
 24 + sorted((i for i in range(42)), reverse=False)
-25 | # snapshot: unnecessary-call-around-sorted
+25 | # snapshot: unnecessary-list-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -211,9 +212,9 @@ note: This is an unsafe fix and may change runtime behavior
 Compound reverse expressions are preserved with parentheses as needed.
 
 ```py
-# snapshot: unnecessary-call-around-sorted
+# snapshot: unnecessary-list-call-around-sorted
 reversed(sorted([1, 2, 3], reverse=False or True))
-# snapshot: unnecessary-call-around-sorted
+# snapshot: unnecessary-list-call-around-sorted
 reversed(sorted([1, 2, 3], reverse=(False or True)))
 ```
 
@@ -225,10 +226,10 @@ error[C413]: Unnecessary `reversed()` call around `sorted()`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary `reversed()` call
    |
-25 | # snapshot: unnecessary-call-around-sorted
+25 | # snapshot: unnecessary-list-call-around-sorted
    - reversed(sorted([1, 2, 3], reverse=False or True))
 26 + sorted([1, 2, 3], reverse=not (False or True))
-27 | # snapshot: unnecessary-call-around-sorted
+27 | # snapshot: unnecessary-list-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -240,10 +241,10 @@ error[C413]: Unnecessary `reversed()` call around `sorted()`
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary `reversed()` call
    |
-27 | # snapshot: unnecessary-call-around-sorted
+27 | # snapshot: unnecessary-list-call-around-sorted
    - reversed(sorted([1, 2, 3], reverse=(False or True)))
 28 + sorted([1, 2, 3], reverse=not (False or True))
-29 | # snapshot: unnecessary-call-around-sorted
+29 | # snapshot: unnecessary-list-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -253,7 +254,7 @@ A line break between the function name and its call requires parentheses in the 
 <!-- fmt:off -->
 
 ```py
-# snapshot: unnecessary-call-around-sorted
+# snapshot: unnecessary-list-call-around-sorted
 reversed(sorted
 (""))
 ```
@@ -267,12 +268,12 @@ error[C413]: Unnecessary `reversed()` call around `sorted()`
    | |_____^
 help: Remove unnecessary `reversed()` call
    |
-29 | # snapshot: unnecessary-call-around-sorted
+29 | # snapshot: unnecessary-list-call-around-sorted
    - reversed(sorted
    - (""))
 30 + (sorted
 31 + ("", reverse=True))
-32 | # snapshot: unnecessary-call-around-sorted
+32 | # snapshot: unnecessary-list-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -282,7 +283,7 @@ note: This is an unsafe fix and may change runtime behavior
 <!-- fmt:off -->
 
 ```py
-# snapshot: unnecessary-call-around-sorted
+# snapshot: unnecessary-list-call-around-sorted
 list(sorted
     (""))
 ```
@@ -296,7 +297,7 @@ error[C413]: Unnecessary `list()` call around `sorted()`
    | |_________^
 help: Remove unnecessary `list()` call
    |
-32 | # snapshot: unnecessary-call-around-sorted
+32 | # snapshot: unnecessary-list-call-around-sorted
    - list(sorted
 33 + (sorted
 34 |     (""))
@@ -308,7 +309,7 @@ help: Remove unnecessary `list()` call
 <!-- fmt:off -->
 
 ```py
-# snapshot: unnecessary-call-around-sorted
+# snapshot: unnecessary-list-call-around-sorted
 list(sorted
 ("xy"))
 ```
@@ -324,9 +325,39 @@ error[C413]: Unnecessary `list()` call around `sorted()`
    | |_______^
 help: Remove unnecessary `list()` call
    |
-35 | # snapshot: unnecessary-call-around-sorted
+35 | # snapshot: unnecessary-list-call-around-sorted
    - list(sorted
 36 + (sorted
 37 | ("xy"))
    |
+```
+
+## Calls around `sorted` in preview
+
+```toml
+lint.preview = true
+lint.select = ["C413", "unnecessary-reversed-call-around-sorted"]
+```
+
+In preview, `C413` only reports `list()` calls. The separate rule for `reversed()` calls
+still offers the same unsafe fix.
+
+```py
+list(sorted(xs))  # error: [unnecessary-list-call-around-sorted]
+reversed(sorted(xs, reverse=True))  # snapshot: unnecessary-reversed-call-around-sorted
+```
+
+```snapshot
+error[unnecessary-reversed-call-around-sorted]: Unnecessary `reversed()` call around `sorted()`
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | reversed(sorted(xs, reverse=True))  # snapshot: unnecessary-reversed-call-around-sorted
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove unnecessary `reversed()` call
+  |
+1 | list(sorted(xs))  # error: [unnecessary-list-call-around-sorted]
+  - reversed(sorted(xs, reverse=True))  # snapshot: unnecessary-reversed-call-around-sorted
+2 + sorted(xs, reverse=False)  # snapshot: unnecessary-reversed-call-around-sorted
+  |
+note: This is an unsafe fix and may change runtime behavior
 ```

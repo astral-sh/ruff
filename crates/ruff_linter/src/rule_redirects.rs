@@ -542,6 +542,10 @@ pub const RULE_NAME_REDIRECTS: &[(&str, Rule)] = &[
     ("re-sub-positional-args", Rule::ReSubPositionalArguments),
     ("format-in-gettext-call", Rule::StrFormatInGettextCall),
     (
+        "unnecessary-call-around-sorted",
+        Rule::UnnecessaryListCallAroundSorted,
+    ),
+    (
         "unnecessary-default-type-args",
         Rule::UnnecessaryDefaultTypeArguments,
     ),

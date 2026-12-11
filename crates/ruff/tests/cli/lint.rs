@@ -5943,7 +5943,7 @@ fn default_rules() -> Result<()> {
     	unnecessary-literal-within-tuple-call (C409),
     	unnecessary-literal-within-list-call (C410),
     	unnecessary-list-call (C411),
-    	unnecessary-call-around-sorted (C413),
+    	unnecessary-list-call-around-sorted (C413),
     	unnecessary-double-cast-or-process (C414),
     	unnecessary-subscript-reversal (C415),
     	unnecessary-map (C417),

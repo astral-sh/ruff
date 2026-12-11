@@ -365,3 +365,9 @@ pub(crate) const fn is_b005_precise_diagnostic_enabled(settings: &LinterSettings
 pub(crate) const fn is_rule_categories_enabled(preview: PreviewMode) -> bool {
     preview.is_enabled()
 }
+
+// https://github.com/astral-sh/ruff/pull/31727
+// TODO: When stabilizing the split, move the `reversed()` cases to their own mdtest.
+pub(crate) const fn is_reversed_sorted_split_enabled(settings: &LinterSettings) -> bool {
+    settings.preview.is_enabled()
+}
