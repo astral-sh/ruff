@@ -296,11 +296,8 @@ fn type_narrowed_after_pattern<'db>(
     predicate: PatternPredicate<'db>,
     expansion: PatternSubjectExpansion,
 ) -> Type<'db> {
-    // Salsa caches this result. When we walk back through the cases below, we can
-    // stop recursing at the checkpoint. Within each merged group, the second
-    // subgroup reuses the result of the first in the same way. This keeps
-    // stack depth logarithmic between captures.
     if let Some(checkpoint) = predicate.checkpoint(db) {
+        // Cache the result so the recursion below can stop at this checkpoint.
         type_narrowed_after_pattern(db, checkpoint, expansion);
     }
     let narrowed_by_previous_patterns =
