@@ -5439,6 +5439,26 @@ bar(o<CURSOR>
     }
 
     #[test]
+    fn call_keyword_argument_before_next_statement() {
+        let builder = completion_test_builder(
+            r#"
+            print(<CURSOR>
+            if True: pass
+            "#,
+        );
+
+        assert_snapshot!(
+            builder.skip_keywords().skip_builtins().skip_auto_import().build().snapshot(),
+            @"
+        end=
+        file=
+        flush=
+        sep=
+        "
+        );
+    }
+
+    #[test]
     fn call_keyword_only_argument() {
         let builder = completion_test_builder(
             "\
