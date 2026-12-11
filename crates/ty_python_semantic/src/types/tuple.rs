@@ -231,7 +231,7 @@ impl<'db> TupleType<'db> {
         TupleType::new(db, env.program(db), TupleSpec::homogeneous(element))
     }
 
-    /// Packs a `TypeVarTuple` into the tuple value used for generic specialization relations.
+    /// Returns `tuple[*Ts]` for the given `TypeVarTuple` `Ts`.
     pub(crate) fn unpacked_typevartuple(
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -460,9 +460,19 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         target: &TupleSpec<'db>,
     ) -> ConstraintSet<'db, 'c> {
         let env = self.env;
-        // A bottom segment can supply any number of elements. A gradual segment can
-        // make the same choice for assignability, but not for subtyping.
-        let any_length_element = || match source.variable() {
+
+        // The `...` length specifier usually represents the _union_ of all possible lengths.
+        // For example, `tuple[int, ...]` is not a subtype of any fixed-length tuple type.
+        // Similarly, for a symbolic pack `*Ts`, the relation must hold for every specialization
+        // of `Ts`.
+        //
+        // When the element type is `Any` (or another dynamic type), `...` represents a
+        // _gradual choice_ of length. For example, `tuple[Any, ...]` is assignable to both
+        // `tuple[()]` and `tuple[int]`, but is a subtype of neither.
+        //
+        // Its bottom materialization is a subtype of both. We can compare a bottom segment
+        // at any required length by using `Never` for each element.
+        let any_length_element = match source.variable() {
             VariableSegment::Bottom => Some(Type::Never),
             segment if self.relation.is_assignability() => segment.gradual_element_type(db, env),
             _ => None,
@@ -470,26 +480,11 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
         match target {
             Tuple::Fixed(target) => {
-                // The `...` length specifier of a variable-length tuple type is interpreted
-                // differently depending on the type of the variable-length elements.
-                //
-                // It typically represents the _union_ of all possible lengths. That means that a
-                // variable-length tuple type is not a subtype of _any_ fixed-length tuple type.
-                //
-                // However, as a special case, if the variable-length portion of the tuple is `Any`
-                // (or any other dynamic type), then the `...` is the _gradual choice_ of all
-                // possible lengths. This means that `tuple[Any, ...]` can match any tuple of any
-                // length.
-                //
-                // Unlike a dynamic homogeneous segment, a symbolic type variable tuple ranges
-                // over all specializations rather than making a gradual choice of length.
-                let Some(source_element) = any_length_element() else {
+                let Some(source_element) = any_length_element else {
                     return self.never();
                 };
 
-                // In addition, the other tuple must have enough elements to match up with this
-                // tuple's prefix and suffix, and each of those elements must pairwise satisfy the
-                // relation.
+                // The fixed ends must fit in the target and match its corresponding elements.
                 let mut result = self.always();
                 let mut target_iter = target.iter_all_elements();
                 let mut suffix = source.suffix_elements();
@@ -547,26 +542,26 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                         });
                 }
 
-                if self.tuple_target_segment(db, target.variable()) == VariableSegment::Bottom {
-                    // Additional fixed elements would commit us to a particular length
-                    // for part of the target's bottom segment.
-                    if source.prefix_len() > target.prefix_len()
-                        || source.suffix_len() > target.suffix_len()
-                        || any_length_element().is_none()
-                    {
-                        return self.never();
+                let target_segment = self.tuple_target_segment(db, target.variable());
+                match (any_length_element, target_segment) {
+                    (None, VariableSegment::Bottom) => return self.never(),
+                    (Some(_), VariableSegment::Bottom) => {
+                        // Additional fixed elements would commit us to a particular length
+                        // for part of the target's bottom segment.
+                        if source.prefix_len() > target.prefix_len()
+                            || source.suffix_len() > target.suffix_len()
+                        {
+                            return self.never();
+                        }
+                        return self.check_tuple_boundaries(
+                            db,
+                            source,
+                            target,
+                            Type::Never,
+                            Type::Never,
+                        );
                     }
-                    return self.check_tuple_boundaries(
-                        db,
-                        source,
-                        target,
-                        Type::Never,
-                        Type::Never,
-                    );
-                }
-
-                if let Some(source_element) = any_length_element() {
-                    if let Some(target_element) = target.variable().homogeneous_type() {
+                    (Some(source_element), VariableSegment::Homogeneous(target_element)) => {
                         return self.check_tuple_alignments(
                             db,
                             source,
@@ -575,10 +570,9 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                             target_element,
                         );
                     }
-
-                    if let VariableSegment::TypeVarTuple(target_pack) = target.variable()
-                        && (source.variable() == VariableSegment::Bottom
-                            || !target_pack.is_inferable(db, self.inferable))
+                    (Some(source_element), VariableSegment::TypeVarTuple(target_pack))
+                        if source.variable() == VariableSegment::Bottom
+                            || !target_pack.is_inferable(db, self.inferable) =>
                     {
                         // The pack may be empty, so the source cannot require more elements
                         // than the target's fixed ends. For longer packs, source endpoints
@@ -596,6 +590,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                             Type::Never,
                         );
                     }
+                    _ => {}
                 }
 
                 if let (
@@ -604,22 +599,13 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 ) = (source.variable(), target.variable())
                     && source_typevartuple.is_same_typevar_as(db, target_typevartuple)
                 {
-                    if source.prefix_len() != target.prefix_len()
-                        || source.suffix_len() != target.suffix_len()
-                    {
+                    if source.len() != target.len() {
                         return self.never();
                     }
 
                     return source
-                        .prefix_elements()
-                        .iter()
-                        .zip(target.prefix_elements())
-                        .chain(
-                            source
-                                .suffix_elements()
-                                .iter()
-                                .zip(target.suffix_elements()),
-                        )
+                        .fixed_elements()
+                        .zip(target.fixed_elements())
                         .when_all(db, self.constraints, |(&source_ty, &target_ty)| {
                             self.check_type_pair(db, source_ty, target_ty)
                         });
@@ -1172,8 +1158,7 @@ impl<'db> PySlice<'db> for FixedLengthTuple<Type<'db>> {
 /// A variable-length tuple.
 ///
 /// The tuple can contain a fixed-length heterogeneous prefix and/or suffix. The variable-length
-/// portion is described by `V`; for [`TupleSpec`], it is either homogeneous or an unpacked
-/// `TypeVarTuple`.
+/// portion is described by `V`, which is a [`VariableSegment`] for [`TupleSpec`].
 ///
 /// Our tuple representation can hold instances of any Rust type. For tuples containing Python
 /// types, use [`TupleSpec`], which defines some additional type-specific methods.
