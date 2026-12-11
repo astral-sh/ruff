@@ -327,15 +327,10 @@ pub struct PatternPredicate<'db> {
     #[returns(copy)]
     pub previous_predicate: Option<PatternPredicate<'db>>,
 
-    /// The last case before the tree rooted at this case. Absent for the first
-    /// tree in a match and for singletons, which already link to that case via
-    /// `previous_predicate`.
+    /// An earlier case to cache before following `previous_predicate`.
+    /// Checkpoints never cross a pattern that binds a name.
     #[returns(copy)]
     pub checkpoint: Option<PatternPredicate<'db>>,
-
-    /// Whether the checkpoint bypasses the preceding case of a pattern that binds a name.
-    #[returns(copy)]
-    pub skips_capture_input: bool,
 }
 
 // The Salsa heap is tracked separately.
