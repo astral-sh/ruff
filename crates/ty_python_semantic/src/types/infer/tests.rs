@@ -1503,17 +1503,8 @@ fn first_public_binding<'db>(db: &'db TestDb, file: File, name: &str) -> Definit
 fn importing_a_function_skips_unconditional_calls() -> anyhow::Result<()> {
     let mut db = setup_db();
     // Include enough calls to trigger eager inference of a block of call predicates.
-    let updates = "registry[key].update(y=2)\n".repeat(32);
-    let source = format!(
-        r#"
-key = object()
-registry = {{}}
-registry[key] = dict(x=1)
-{updates}
-def answer() -> int:
-    return 42
-"#
-    );
+    let updates = "registry[0].update(y=2)\n".repeat(32);
+    let source = format!("registry = {{0: dict(x=1)}}\n{updates}\ndef answer() -> int: ...");
     db.write_files([
         ("/src/main.py", "from dependency import answer"),
         ("/src/dependency.py", &source),
@@ -1550,7 +1541,10 @@ def answer() -> int:
 #[test]
 fn changing_a_conditional_call_updates_imported_bindings() -> anyhow::Result<()> {
     let mut db = setup_db();
-    db.write_file("/src/main.py", "from dependency import value")?;
+    db.write_file(
+        "/src/main.py",
+        "from typing import reveal_type\nfrom dependency import value\nreveal_type(value)",
+    )?;
     db.write_dedented(
         "/src/dependency.py",
         r#"
@@ -1564,7 +1558,6 @@ fn changing_a_conditional_call_updates_imported_bindings() -> anyhow::Result<()>
             callback()
         "#,
     )?;
-    let main = system_path_to_file(&db, "/src/main.py")?;
     for (return_type, expected) in [
         ("None", "Literal[1, 2]"),
         ("Never", "Literal[1]"),
@@ -1574,11 +1567,7 @@ fn changing_a_conditional_call_updates_imported_bindings() -> anyhow::Result<()>
             "/src/callbacks.pyi",
             format!("from typing import Never\ndef callback() -> {return_type}: ..."),
         )?;
-        let ty = global_symbol(&db, main, "value").place.expect_type();
-        assert_eq!(
-            ty.display(&db, &db.program_environment()).to_string(),
-            expected
-        );
+        assert_revealed_type(&db, "/src/main.py", expected);
     }
     Ok(())
 }
