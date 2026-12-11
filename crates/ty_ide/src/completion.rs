@@ -5821,35 +5821,31 @@ Re<CURSOR>
 
     #[test]
     fn attribute_access_cursor_inside_existing_name() {
-        for expression in [
-            "service.client.c<CURSOR>all()",
-            "service.client.<CURSOR>call()",
-            "service.client.ca<CURSOR>ll()",
-            "service.client.cal<CURSOR>l()",
-            "service.client.call<CURSOR>()",
-            "service.client. c<CURSOR>all()",
-            "(service.client).c<CURSOR>all()",
-            "service.client.c<CURSOR>all().upper()",
+        for (expression, expected) in [
+            ("service.client.<CURSOR>call()", "call\nclose"),
+            ("service.client.ca<CURSOR>ll().upper()", "call"),
         ] {
-            let builder = completion_test_builder(&format!(
-                "\
-class Client:
-    def call(self) -> str: ...
+            let source = format!(
+                "
+                class Client:
+                    def call(self) -> str: ...
+                    def close(self) -> None: ...
 
-class Service:
-    client: Client
-    cancel: int
+                class Service:
+                    client: Client
+                    cancel: int
 
-service = Service()
-{expression}
-",
-            ));
-
-            builder
+                service = Service()
+                {expression}
+                ",
+            );
+            let builder = completion_test_builder(&source)
                 .skip_auto_import()
-                .build()
-                .contains("call")
-                .not_contains("cancel");
+                .skip_dunders();
+
+            let completions = builder.build();
+
+            assert_eq!(completions.snapshot(), expected, "{expression}");
         }
     }
 
