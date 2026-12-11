@@ -28,7 +28,7 @@ fn setup_iteration(root: &SystemPath, uv: &SystemPath) -> ProjectDatabase {
     ProjectDatabase::fallible(metadata, system).unwrap()
 }
 
-#[bench(sample_size = 2, sample_count = 10)]
+#[bench(sample_size = 2, sample_count = 3)]
 fn simple_script(bencher: Bencher) {
     let directory = tempfile::tempdir().unwrap();
     let root = SystemPath::from_std_path(directory.path()).unwrap();
