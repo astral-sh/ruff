@@ -1,6 +1,6 @@
 use crate::db::{Db, ProjectDatabase};
 use crate::script::script_tag;
-use crate::watch::{ChangeEvent, CreatedKind, DeletedKind};
+use crate::watch::{ChangeEvent, ChangedKind, CreatedKind, DeletedKind};
 use crate::{GlobFilterCheckMode, ProjectMetadata, ProjectReloadResult, UvWorkspace};
 use std::collections::BTreeSet;
 
@@ -236,9 +236,15 @@ impl ProjectDatabase {
                 | ChangeEvent::Opened(path)
                 | ChangeEvent::Created { path, .. } => {
                     match change {
-                        ChangeEvent::Changed { .. } => {
+                        ChangeEvent::Changed { kind, .. } => {
                             if synced_files.insert(path.to_path_buf()) {
-                                File::sync_path_only(self, path);
+                                if *kind == ChangedKind::FileMetadata {
+                                    File::sync_path_only(self, path);
+                                } else {
+                                    // The modification time can be the same as for the
+                                    // previous write, so trust the event over the revision.
+                                    File::sync_changed_path(self, path);
+                                }
                             }
                         }
                         ChangeEvent::Opened(_)

@@ -469,6 +469,31 @@ impl File {
         Self::sync_system_path(db, &absolute, None);
     }
 
+    /// Refreshes the file metadata after the file's content was reported as changed.
+    ///
+    /// This behaves like [`File::sync_path_only`], but also invalidates the file's content when
+    /// its revision on disk is unchanged. Modification times have a limited resolution, so a file
+    /// that is written twice in quick succession can have new content but the same revision.
+    pub fn sync_changed_path(db: &mut dyn Db, path: &SystemPath) {
+        let absolute = SystemPath::absolute(path, db.system().current_directory());
+        let Some(file) = db.files().try_system(db, &absolute) else {
+            return;
+        };
+
+        let revision = file.revision(db);
+        Self::sync_system_path(db, &absolute, Some(file));
+
+        if file.exists(db) && file.revision(db) == revision {
+            tracing::debug!("Invalidating the content of `{}`", file.path(db));
+            file.set_revision(db)
+                .to(FileRevision::new(revision.as_u128() + 1));
+
+            if file.source_text_override(db).is_some() {
+                file.set_source_text_override(db).to(None);
+            }
+        }
+    }
+
     /// Increments the revision for the virtual file at `path`.
     pub fn sync_virtual_path(db: &mut dyn Db, path: &SystemVirtualPath) {
         if let Some(virtual_file) = db.files().try_virtual_file(path) {

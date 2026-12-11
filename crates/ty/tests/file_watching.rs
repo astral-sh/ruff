@@ -1082,6 +1082,27 @@ fn changed_file() -> anyhow::Result<()> {
     Ok(())
 }
 
+/// Two writes in quick succession can leave a file with the same modification time.
+#[test]
+fn changed_file_with_unchanged_modification_time() -> anyhow::Result<()> {
+    let mut case = setup([("foo.py", "x = 'a'")])?;
+    let foo_path = case.project_path("foo.py");
+
+    let foo = case.system_file(&foo_path)?;
+    assert_eq!(source_text(case.db(), foo).as_str(), "x = 'a'");
+
+    let last_modified =
+        filetime::FileTime::from_last_modification_time(&foo_path.as_std_path().metadata()?);
+    std::fs::write(foo_path.as_std_path(), "x = 'b'")?;
+    filetime::set_file_mtime(foo_path.as_std_path(), last_modified)?;
+
+    case.apply_changes(&[ChangeEvent::file_content_changed(foo_path)]);
+
+    assert_eq!(source_text(case.db(), foo).as_str(), "x = 'b'");
+
+    Ok(())
+}
+
 #[test]
 fn scripts_to_synchronize_after_file_and_directory_changes() -> anyhow::Result<()> {
     let script = dedent(
