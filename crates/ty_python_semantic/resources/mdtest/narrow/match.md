@@ -3812,8 +3812,7 @@ def guard_with_changing_flag(value: int | str, again: bool) -> None:
                 flag = True
 ```
 
-With six cases before the capture, ty caches the type after the third case before narrowing by the
-last three. The guard can still be false on the first iteration, so the capture must include `2`.
+The guard can be false on the first iteration, so the final capture must include `2`.
 
 ```py
 from typing import Literal
@@ -3837,6 +3836,34 @@ def guarded_checkpoint(value: Literal[0, 1, 2, 3, 4, 5, 6], again: bool) -> None
             case rest:
                 reveal_type(rest)  # revealed: Literal[2, 6]
                 flag = True
+```
+
+The guard on `int()` depends on a value from a later capture on the previous iteration. All
+assignments to `buf` are strings, so the guard always succeeds and `rest` cannot be an integer.
+
+```py
+def guard_with_later_capture(x: int | str) -> None:
+    buf: str = "stop"
+    for _ in range(2):
+        match x:
+            case _ if x == buf:
+                break
+            case int() if buf is not None:  # error: [redundant-condition-strict] "always true"
+                return
+            case "first":
+                buf = x
+            case "skip":
+                pass
+            case "special" as v:
+                buf = v
+            case "key":
+                pass
+            case x:
+                match x:
+                    case "":
+                        return
+                    case rest:
+                        rest.upper()
 ```
 
 ## Value patterns

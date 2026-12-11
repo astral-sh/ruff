@@ -332,6 +332,10 @@ pub struct PatternPredicate<'db> {
     /// `previous_predicate`.
     #[returns(copy)]
     pub checkpoint: Option<PatternPredicate<'db>>,
+
+    /// Whether the checkpoint bypasses the input to a capture following a guard in a loop.
+    #[returns(copy)]
+    pub skips_loop_capture: bool,
 }
 
 // The Salsa heap is tracked separately.
