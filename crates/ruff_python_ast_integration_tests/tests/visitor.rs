@@ -14,6 +14,7 @@ use ruff_python_ast::{
     Pattern, Stmt, StringLiteral, TString, TypeParam, UnaryOp, WithItem,
 };
 use ruff_python_parser::{Mode, ParseOptions, parse};
+use ruff_python_trivia::textwrap::dedent;
 
 #[test]
 fn function_arguments() {
@@ -66,6 +67,18 @@ fn set_comprehension() {
 
     let trace = trace_visitation(source);
 
+    assert_snapshot!(trace);
+}
+
+#[test]
+fn mapping_pattern_keys_before_nested_patterns() {
+    let source = dedent(
+        "
+        match x:
+            case {1: a, 2: b, **rest}: pass
+        ",
+    );
+    let trace = trace_visitation(&source);
     assert_snapshot!(trace);
 }
 

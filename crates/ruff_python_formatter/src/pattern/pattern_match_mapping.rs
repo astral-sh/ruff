@@ -1,7 +1,7 @@
 use ruff_formatter::{format_args, write};
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::PatternMatchMapping;
-use ruff_python_ast::{Expr, Identifier, Pattern};
+use ruff_python_ast::{Expr, Identifier, MappingPatternItem, Pattern};
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::comments::{LeadingDanglingTrailingComments, leading_comments, trailing_comments};
@@ -15,37 +15,32 @@ pub struct FormatPatternMatchMapping;
 
 impl FormatNodeRule<PatternMatchMapping> for FormatPatternMatchMapping {
     fn fmt_fields(&self, item: &PatternMatchMapping, f: &mut PyFormatter) -> FormatResult<()> {
-        let PatternMatchMapping {
-            keys,
-            patterns,
-            rest,
-            range: _,
-            node_index: _,
-        } = item;
-
-        debug_assert_eq!(keys.len(), patterns.len());
+        let items = &item.items;
 
         let comments = f.context().comments().clone();
         let dangling = comments.dangling(item);
 
-        if keys.is_empty() && rest.is_none() {
+        if items.is_empty() {
             return empty_parenthesized("{", dangling, "}").fmt(f);
         }
 
         let format_pairs = format_with(|f| {
             let mut joiner = f.join_comma_separated(item.end());
 
-            for (key, pattern) in keys.iter().zip(patterns) {
-                let key_pattern_pair = KeyPatternPair { key, pattern };
-                joiner.entry(&key_pattern_pair, &key_pattern_pair);
-            }
-
-            if let Some(identifier) = rest {
-                let rest_pattern = RestPattern {
-                    identifier,
-                    comments: comments.leading_dangling_trailing(identifier),
-                };
-                joiner.entry(&rest_pattern, &rest_pattern);
+            for entry in items {
+                match entry {
+                    MappingPatternItem::KeyPatternPair { key, pattern } => {
+                        let pair = KeyPatternPair { key, pattern };
+                        joiner.entry(&pair, &pair);
+                    }
+                    MappingPatternItem::Rest(identifier) => {
+                        let rest = RestPattern {
+                            identifier,
+                            comments: comments.leading_dangling_trailing(identifier),
+                        };
+                        joiner.entry(&rest, &rest);
+                    }
+                }
             }
 
             joiner.finish()

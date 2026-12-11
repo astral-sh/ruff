@@ -34,6 +34,7 @@ types_requiring_crate_prefix = {
     "CmpOp",
     "Comprehension",
     "DictItem",
+    "MappingPatternItem",
     "UnaryOp",
     "BoolOp",
     "Operator",
