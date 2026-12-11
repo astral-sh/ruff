@@ -45,6 +45,7 @@ from typing import NoReturn
 
 from mypy_primer.model import Project
 from mypy_primer.projects import get_projects
+from mypy_primer.utils import remove_uv_version_requirement
 
 
 def find_project(name: str) -> Project:
@@ -173,6 +174,9 @@ def main() -> None:
         if not args.full_history:
             message += "If the server rejects shallow fetches, retry in a fresh directory with --full-history.\n"
         parser.exit(1, message)
+
+    # The project's `required-version` may exclude the version of uv pinned in CI.
+    remove_uv_version_requirement(target_dir)
 
     # Create venv (matching primer's Venv.make_venv())
     venv_dir = target_dir / ".venv"
