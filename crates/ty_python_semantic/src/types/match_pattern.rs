@@ -777,9 +777,35 @@ fn definite_match_pattern_type_for_subject_impl<'pattern, 'db>(
     if let Some(subject_independent_ty) =
         subject_independent_definite_match_pattern_type(db, env, kind)
     {
-        return subject_independent_ty;
+        // A gradual subject can fail a subtype check against the context-free type, such as the
+        // protocol synthesized for a sequence pattern, even when every materialization of it
+        // matches. Use the subject-aware type, which covers the top materialization, on its own:
+        // a union with the protocol would simplify back to the protocol.
+        if subject_ty.top_materialization(db, env) == subject_ty
+            || subject_ty.is_subtype_of(db, env, subject_independent_ty)
+        {
+            return subject_independent_ty;
+        }
+        let subject_aware_ty =
+            subject_aware_definite_match_pattern_type(db, env, kind, subject_ty, cache);
+        return if subject_ty.is_subtype_of(db, env, subject_aware_ty) {
+            subject_aware_ty
+        } else {
+            subject_independent_ty
+        };
     }
 
+    subject_aware_definite_match_pattern_type(db, env, kind, subject_ty, cache)
+}
+
+/// The part of [`definite_match_pattern_type_for_subject`] that inspects `subject_ty`.
+fn subject_aware_definite_match_pattern_type<'pattern, 'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    kind: &'pattern PatternPredicateKind<'db>,
+    subject_ty: Type<'db>,
+    cache: &mut PatternTypeCache<'pattern, 'db>,
+) -> Type<'db> {
     let resolved_subject_ty = subject_ty.resolve_type_alias(db);
     if let Type::Union(union) = resolved_subject_ty {
         return UnionType::from_elements(

@@ -571,6 +571,64 @@ def test_match_prefix_star_known_sequence(value: Sequence[int | str]) -> None:
             reveal_type(rest)  # revealed: list[int | str]
 ```
 
+## Sequence patterns over tuples with gradual elements
+
+A pattern that matches every materialization of a tuple removes it from later cases, even when an
+element is gradual.
+
+```py
+from typing import Any
+
+class A: ...
+class B: ...
+
+def class_pattern(index: int | tuple[A, list[Any]]) -> None:
+    match index:
+        case tuple((A(), _)):
+            pass
+        case _:
+            reveal_type(index)  # revealed: int
+
+def sequence_pattern(index: int | tuple[A, Any]) -> None:
+    match index:
+        case (A(), _):
+            pass
+        case _:
+            reveal_type(index)  # revealed: int
+
+def nested_gradual_element(index: int | tuple[A, list[Any]]) -> None:
+    match index:
+        case (A(), _):
+            pass
+        case _:
+            reveal_type(index)  # revealed: int
+```
+
+A pattern that may not match some materialization keeps the tuple:
+
+```py
+def gradual_element_not_covered(index: tuple[A, Any]) -> None:
+    match index:
+        case (A(), int()):
+            pass
+        case _:
+            reveal_type(index)  # revealed: tuple[A, Any] & ~<Protocol with members '__getitem__', '__len__'>
+
+def static_element_not_covered(index: tuple[A | B, Any]) -> None:
+    match index:
+        case (A(), _):
+            pass
+        case _:
+            reveal_type(index)  # revealed: tuple[A | B, Any] & ~<Protocol with members '__getitem__', '__len__'>
+
+def class_pattern_not_covered(index: int | tuple[A, list[Any]]) -> None:
+    match index:
+        case tuple((B(), _)):
+            pass
+        case _:
+            reveal_type(index)  # revealed: int | tuple[A, list[Any]]
+```
+
 ## Sequence capture types
 
 A capture gets its type from the sequence element it binds. A starred capture is always a list. For
