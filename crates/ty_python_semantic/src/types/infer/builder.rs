@@ -8437,13 +8437,27 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         infer_elt_expression: &mut dyn FnMut(&mut Self, ArgExpr<'db, 'expr>) -> Type<'db>,
         tcx: TypeContext<'db>,
     ) -> Option<Type<'db>> {
-        self.infer_collection_with_union_context(tcx, |builder, tcx| {
+        // For example, when checking `dict(a=[...], b=[...])` against a union of
+        // dictionaries, the first list may already rule out a whole dictionary.
+        let nested = if tcx.expected_type().is_some_and(Type::is_union) {
+            NestedCollectionFilter::for_literal(
+                self.db(),
+                self.program_environment(),
+                collection_class,
+                elts,
+            )
+        } else {
+            None
+        };
+
+        self.infer_collection_with_union_context(tcx, nested, |builder, tcx, nested| {
             builder.infer_collection_literal_impl(
                 collection_class,
                 collection_expr,
                 elts,
                 infer_elt_expression,
                 tcx,
+                nested,
             )
         })
     }
@@ -8451,22 +8465,28 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     fn infer_collection_with_union_context(
         &mut self,
         tcx: TypeContext<'db>,
-        mut infer: impl FnMut(&mut Self, TypeContext<'db>) -> Option<Type<'db>>,
+        mut nested: Option<NestedCollectionFilter<'db>>,
+        mut infer: impl FnMut(
+            &mut Self,
+            TypeContext<'db>,
+            Option<&mut NestedCollectionFilter<'db>>,
+        ) -> Option<Type<'db>>,
     ) -> Option<Type<'db>> {
         let db = self.db();
         let env = self.program_environment();
         let Some(narrowed_tys) = tcx.narrow_targets(db, env) else {
-            return infer(self, tcx);
+            return infer(self, tcx, None);
         };
 
         let teardown_expression_cache = self.setup_expression_cache();
-        let mut try_narrow = |narrowed_ty| {
+        let mut try_narrow = |narrowed_ty, nested: Option<&mut NestedCollectionFilter<'db>>| {
             let mut speculative_builder = self.speculate();
 
             // Attempt to infer the collection using the narrowed type context.
             let inferred_ty = infer(
                 &mut speculative_builder,
                 tcx.with_expected_type(Some(narrowed_ty)),
+                nested,
             )?;
 
             // Ensure the inferred return type is assignable to the narrowed declared type.
@@ -8478,17 +8498,30 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             Some((inferred_ty, speculative_builder))
         };
 
-        // If the type context is a union, attempt to narrow to each element.
         let mut narrowed = narrowed_tys
             .iter()
             .filter(|ty| ty.class_specialization(db, env).is_some())
-            .filter_map(|ty| try_narrow(*ty))
+            .filter_map(|ty| try_narrow(*ty, nested.as_mut()))
             .collect::<Vec<_>>();
+
+        // If nothing matched, let the solver recover from nested value mismatches.
+        // Other alternatives (for example, a dictionary with incompatible keys)
+        // have already gone through the full solver.
+        if narrowed.is_empty()
+            && let Some(nested) = nested
+        {
+            narrowed.extend(
+                nested
+                    .skipped
+                    .into_iter()
+                    .filter_map(|ty| try_narrow(ty, None)),
+            );
+        }
 
         let result = if narrowed.len() > 1 {
             // If there are multiple applicable type contexts, infer the elements without
             // type context as the default inference.
-            infer(self, TypeContext::default());
+            infer(self, TypeContext::default(), None);
             Some(self.union_narrowed_types(narrowed))
         } else {
             narrowed.pop().map(|(ty, builder)| {
@@ -8501,7 +8534,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             self.teardown_expression_cache();
         }
 
-        result.or_else(|| infer(self, tcx))
+        result.or_else(|| infer(self, tcx, None))
     }
 
     // Infer the type of a collection literal expression.
@@ -8512,6 +8545,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         elts: &[[Option<&'expr ast::Expr>; N]],
         infer_elt_expression: &mut dyn FnMut(&mut Self, ArgExpr<'db, 'expr>) -> Type<'db>,
         tcx: TypeContext<'db>,
+        nested: Option<&mut NestedCollectionFilter<'db>>,
     ) -> Option<Type<'db>> {
         let db = self.db();
         let env = self.program_environment();
@@ -8705,6 +8739,17 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 })
                 .collect::<Option<Vec<_>>>()
         {
+            // Only use nested values to discriminate between exact specializations.
+            // Projecting a base class or filtering an unsolved variable can change the target.
+            let mut nested = nested.zip(tcx.expected_type()).filter(|(_, ty)| {
+                ty.class_specialization(db, env)
+                    .is_some_and(|(origin, candidate)| {
+                        origin.is_known(db, collection_class)
+                            && candidate.materialization_kind(db).is_none()
+                            && candidate.types(db) == specialization
+                    })
+            });
+
             // The slow path below adds the contextual specialization as an invariant mapping,
             // then discards every element constraint that is already assignable to its context.
             // Infer the elements once here and retain their types so that a failed fast-path check
@@ -8727,6 +8772,19 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     inferred_elt_tys[i] = Some(inferred_elt_ty);
 
                     if !inferred_elt_ty.is_assignable_to(db, env, elt_tcx) {
+                        if i == N - 1
+                            && let Some((filter, target)) = &mut nested
+                            && nested_types_conflict(
+                                db,
+                                env,
+                                filter.class,
+                                inferred_elt_ty,
+                                elt_tcx,
+                            )
+                        {
+                            filter.skipped.push(*target);
+                            return None;
+                        }
                         compatible = false;
                     }
                 }
@@ -9186,7 +9244,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         scope: ScopeId<'db>,
         tcx: TypeContext<'db>,
     ) -> Option<Type<'db>> {
-        self.infer_collection_with_union_context(tcx, |builder, narrowed_tcx| {
+        self.infer_collection_with_union_context(tcx, None, |builder, narrowed_tcx, _| {
             let inference = infer_scope_types(builder.db(), scope, narrowed_tcx);
             builder.extend_scope(inference);
 
@@ -9196,6 +9254,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 &[elements],
                 &mut |_builder, (_, elt, _)| inference.expression_type(elt),
                 narrowed_tcx,
+                None,
             )
         })
     }
@@ -13757,10 +13816,81 @@ enum MatchingArgumentTypeContext<'db> {
 }
 
 fn is_collection_literal(expression: &ast::Expr) -> bool {
-    matches!(
-        expression,
-        ast::Expr::List(_) | ast::Expr::Set(_) | ast::Expr::Dict(_)
-    )
+    collection_literal_class(expression).is_some()
+}
+
+fn collection_literal_class(expression: &ast::Expr) -> Option<KnownClass> {
+    match expression {
+        ast::Expr::List(_) => Some(KnownClass::List),
+        ast::Expr::Set(_) => Some(KnownClass::Set),
+        ast::Expr::Dict(_) => Some(KnownClass::Dict),
+        _ => None,
+    }
+}
+
+/// Union alternatives skipped because a nested literal already conflicts with the target.
+struct NestedCollectionFilter<'db> {
+    class: KnownClass,
+    skipped: Vec<Type<'db>>,
+}
+
+impl NestedCollectionFilter<'_> {
+    fn for_literal<const N: usize>(
+        db: &dyn Db,
+        env: &ProgramEnvironment<'_>,
+        outer: KnownClass,
+        elts: &[[Option<&ast::Expr>; N]],
+    ) -> Option<Self> {
+        // For dictionaries, column 0 contains keys. Lists and sets have just one column.
+        let mut classes = elts
+            .iter()
+            .map(|row| row[N - 1].and_then(collection_literal_class));
+        let class = classes.next()??;
+        if !classes.all(|other| other == Some(class)) {
+            return None;
+        }
+
+        // A custom typeshed may make the outer value parameter contravariant.
+        // Widening the value type can then make a mismatched literal fit the target.
+        let outer = outer.try_to_class_literal(db, env)?.generic_context(db)?;
+        let value = outer.variables(db).nth(N - 1)?;
+        let inner = class.try_to_class_literal(db, env)?.generic_context(db)?;
+        std::iter::once(value)
+            .chain(inner.variables(db))
+            .all(|var| {
+                var.variance(db) == TypeVarVariance::Invariant && var.typevar(db).is_simple(db)
+            })
+            .then_some(Self {
+                class,
+                skipped: Vec::new(),
+            })
+    }
+}
+
+/// Checks whether an incompatible value rules out a specialization of the outer collection.
+///
+/// A later value can normally subsume a mismatched one when we union the bounds. Here each
+/// value and every alternative in the target has the same invariant class. For example,
+/// `list[object]` cannot subsume `list[str]`. Keep the normal solve if promotion changes
+/// the bound, even deep inside a type argument.
+fn nested_types_conflict<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    class: KnownClass,
+    actual: Type<'db>,
+    expected: Type<'db>,
+) -> bool {
+    let same_class = |ty: Type<'db>| {
+        ty.as_nominal_instance()
+            .is_some_and(|ty| ty.has_known_class(db, class))
+    };
+    let alternatives = match expected {
+        Type::Union(union) => union.elements(db),
+        _ => std::slice::from_ref(&expected),
+    };
+    same_class(actual)
+        && alternatives.iter().copied().all(same_class)
+        && actual.promote(db, env) == actual
 }
 
 // An empty literal cannot provide element types for the other branch. Infer the
