@@ -859,7 +859,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 let tuple = TupleSpecBuilder::from(left_tuple.as_ref())
                     .concat(db, env, right_tuple.as_ref())
                     .build();
-                Some(Type::tuple(TupleType::new(db, env, &tuple)))
+                Some(Type::tuple(TupleType::new(db, env.program(db), tuple)))
             }
 
             (Type::Never, _, _) | (_, Type::Never, _) => Some(Type::Never),

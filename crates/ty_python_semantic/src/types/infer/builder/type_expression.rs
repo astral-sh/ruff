@@ -1737,7 +1737,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     }
                 }
 
-                let ty = TupleType::new(db, env, &element_types.build());
+                let ty = TupleType::new(db, env.program(db), element_types.build());
 
                 // Here, we store the type for the inner `int, str` tuple-expression,
                 // while the type for the outer `tuple[int, str]` slice-expression is
@@ -1787,7 +1787,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     if let Some(inner_tuple) =
                         single_element_ty.exact_tuple_instance_spec(self.db())
                     {
-                        return TupleType::new(db, env, &inner_tuple);
+                        return TupleType::new(db, env.program(db), inner_tuple);
                     } else if let Type::TypeVar(typevar) = single_element_ty
                         && typevar.is_typevartuple(self.db())
                     {

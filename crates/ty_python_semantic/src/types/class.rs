@@ -2155,25 +2155,6 @@ impl<'db> ClassType<'db> {
                     .unwrap_or_else(fallback_member_lookup)
             }
 
-            // Repeating an empty tuple always produces another empty tuple. The generic
-            // return type in typeshed only preserves the element type, which here is `Never`.
-            "__mul__" | "__rmul__"
-                if class_literal.is_tuple(db)
-                    && let Some(tuple) = specialization.and_then(|spec| spec.tuple(db))
-                    && tuple.len() == TupleLength::Fixed(0) =>
-            {
-                let parameters = Parameters::standard([
-                    Parameter::positional_only(Some(Name::new_static("self")))
-                        .with_annotated_type(Type::instance(db, env, self)),
-                    Parameter::positional_only(Some(Name::new_static("value")))
-                        .with_annotated_type(KnownClass::SupportsIndex.to_instance(db, env)),
-                ]);
-                Member::definitely_declared(Type::function_like_callable(
-                    db,
-                    Signature::new(parameters, Type::empty_tuple(db, env)),
-                ))
-            }
-
             // Typeshed's `Iterable[_T_co]` parameter accepts any length. For a tuple with a
             // fixed or minimum length, require a tuple argument that satisfies that constraint.
             "__new__"

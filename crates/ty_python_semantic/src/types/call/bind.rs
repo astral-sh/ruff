@@ -3685,12 +3685,16 @@ impl<'db> BindingsElement<'db> {
                                     union.map(db, env, |element| {
                                         Type::tuple(TupleType::new(
                                             db,
-                                            env,
-                                            &element.iterate(db, env),
+                                            env.program(db),
+                                            element.iterate(db, env),
                                         ))
                                     })
                                 } else {
-                                    Type::tuple(TupleType::new(db, env, &argument.iterate(db, env)))
+                                    Type::tuple(TupleType::new(
+                                        db,
+                                        env.program(db),
+                                        argument.iterate(db, env),
+                                    ))
                                 };
                                 overload.set_return_type(return_type);
                             }
@@ -4123,8 +4127,9 @@ impl<'db> OverloadFilter<'db> {
                 {
                     return prefix_len;
                 }
-                let top_materialized_argument_type = *materialized
-                    .get_or_insert_with(|| Type::tuple(TupleType::new(db, env, &argument_types)));
+                let top_materialized_argument_type = *materialized.get_or_insert_with(|| {
+                    Type::tuple(TupleType::new(db, env.program(db), &argument_types))
+                });
                 // Earlier overloads still contribute, even when the argument context changes.
                 for candidate in &candidates[built..prefix_len] {
                     // Only include parameter slots seen in this prefix, even if a later
@@ -8654,7 +8659,7 @@ impl<'db> CallInference<'_, 'db> {
         }
 
         Some((
-            Type::tuple(TupleType::new(db, self.env, &actual)),
+            Type::tuple(TupleType::new(db, self.env.program(db), actual)),
             argument_indices,
         ))
     }

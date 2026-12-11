@@ -3777,7 +3777,9 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
                             .union(db, self.env, &new_tuple)
                             .build();
                         *accumulator = UnionAccumulator::new(Type::tuple(TupleType::new(
-                            db, self.env, &unioned,
+                            db,
+                            self.env.program(db),
+                            unioned,
                         )));
                     }
                     _ => {

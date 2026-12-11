@@ -1276,6 +1276,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         definition: Definition<'db>,
     ) {
         let db = self.db();
+        let env = self.program_environment();
 
         if let Some(annotation) = parameter.annotation() {
             let annotated_type =
@@ -1289,15 +1290,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 {
                     Type::tuple(TupleType::new(
                         db,
-                        self.program_environment(),
-                        &TupleSpecBuilder::with_capacity(0)
-                            .concat_variadic_typevar(db, self.program_environment(), typevar)
+                        env.program(db),
+                        TupleSpecBuilder::with_capacity(0)
+                            .concat_variadic_typevar(db, env, typevar)
                             .build(),
                     ))
                 }
                 _ if has_unpacked_annotation => annotated_type,
                 Type::TypeVar(typevar) if typevar.is_paramspec(db) => annotated_type,
-                _ => Type::homogeneous_tuple(db, self.program_environment(), annotated_type),
+                _ => Type::homogeneous_tuple(db, env, annotated_type),
             };
 
             self.add_declaration_with_binding(
@@ -1306,8 +1307,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 &DeclaredAndInferredType::are_the_same_type(ty),
             );
         } else {
-            let inferred_ty =
-                Type::homogeneous_tuple(db, self.program_environment(), Type::unknown());
+            let inferred_ty = Type::homogeneous_tuple(db, env, Type::unknown());
             self.add_binding(parameter.into(), definition)
                 .insert(self, inferred_ty);
         }

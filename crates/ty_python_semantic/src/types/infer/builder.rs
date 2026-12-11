@@ -8167,7 +8167,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             },
             &|builder, unpacked| builder.concat(db, env, unpacked),
         );
-        Type::tuple(TupleType::new(db, env, &spec))
+        Type::tuple(TupleType::new(db, env.program(db), spec))
     }
 
     fn infer_list_expression(&mut self, list: &ast::ExprList, tcx: TypeContext<'db>) -> Type<'db> {
@@ -10913,15 +10913,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         if let Some(typevartuple) = typevartuple {
             return Type::tuple(TupleType::new(
                 db,
-                env,
-                &TupleSpecBuilder::with_capacity(0)
+                env.program(db),
+                TupleSpecBuilder::with_capacity(0)
                     .concat_variadic_typevar(db, env, typevartuple)
                     .build(),
             ));
         }
         iterable_type
             .try_iterate(db, env)
-            .map(|spec| Type::tuple(TupleType::new(db, env, &spec)))
+            .map(|spec| Type::tuple(TupleType::new(db, env.program(db), spec)))
             .unwrap_or_else(|err| {
                 err.report_diagnostic(&self.context, iterable_type, value.as_ref().into());
                 Type::homogeneous_tuple(db, env, err.fallback_element_type(db, env))
