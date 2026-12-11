@@ -138,8 +138,8 @@ reveal_type(x)  # revealed: int
 
 ## Unconditional calls during module initialization
 
-Importers assume the module finished initializing, so they can use functions defined before or after
-`stop()`. Within the module, we still check the call and treat later statements as unreachable.
+Importers assume the module finished initializing. Within the module, we still check the call and
+treat later statements as unreachable.
 
 `source.py`:
 
@@ -177,26 +177,21 @@ reveal_type(later)  # revealed: def later() -> str
 
 ## A call that prevents one branch from exporting its bindings
 
-Only the branch that completes normally contributes bindings and declarations. The first call is
-common to both branches. Importers assume it returned so they can still resolve the second call.
+Only the branch that completes normally contributes bindings and declarations.
 
 `source.py`:
 
 ```py
-from typing_extensions import Never
-
-def stop() -> Never:
-    raise RuntimeError
+import sys
 
 value = 1
 kept = 2
-stop()
 if input():
     value = "bad"
     del kept
     missing = 3
     declared: str = "bad"
-    stop()
+    sys.exit()
 else:
     declared: int = 4
 ```
@@ -210,21 +205,20 @@ reveal_type(kept)  # revealed: Literal[2]
 reveal_type(declared)  # revealed: int
 ```
 
-## A call whose exception is caught
+## A suppressed exception
 
-The handler lets the module finish initializing even though the call never returns.
+The module can finish initializing even though the call never returns.
 
 `source.py`:
 
 ```py
 import sys
+from contextlib import suppress
 
 value = 1
-try:
+with suppress(SystemExit):
     sys.exit()
-    value = "bad"
-except SystemExit:
-    pass
+    value = 2
 ```
 
 ```py
@@ -233,95 +227,10 @@ from source import value
 reveal_type(value)  # revealed: Literal[1]
 ```
 
-## Narrowing and platform checks across an unconditional call
-
-```toml
-[environment]
-python-platform = "linux"
-```
-
-`source.py`:
-
-```py
-import sys
-
-def read() -> str | None:
-    return None
-
-value = read()
-assert value is not None
-sys.exit()
-
-if sys.platform == "win32":
-    platform = "windows"
-    windows_only = 1
-else:
-    platform = "other"
-```
-
-```py
-from source import value, platform
-from source import windows_only  # error: [missing-module-member]
-
-reveal_type(value)  # revealed: str
-reveal_type(platform)  # revealed: Literal["other"]
-```
-
-## Matching the platform after an unconditional call
-
-```toml
-[environment]
-python-platform = "linux"
-```
-
-`source.py`:
-
-```py
-import sys
-
-sys.exit()
-match sys.platform:
-    case "win32":
-        platform = "windows"
-    case _:
-        platform = "other"
-```
-
-```py
-from source import platform
-
-reveal_type(platform)  # revealed: Literal["other"]
-```
-
-## Suppressing an exception after an unconditional call
-
-The first call must return for the module to finish initializing. The context manager can suppress
-the exception from the second call, so the assignment after it remains unreachable.
-
-`source.py`:
-
-```py
-import sys
-from contextlib import suppress
-
-sys.exit()
-value = 1
-with suppress(SystemExit):
-    value = 2
-    sys.exit()
-    value = 3
-```
-
-```py
-from source import value
-
-reveal_type(value)  # revealed: Literal[2]
-```
-
 ## An assertion inferred to always fail
 
-An unrelated assertion can make the rest of the module unreachable without changing which class it
-exports. See [ty#1709](https://github.com/astral-sh/ty/issues/1709).
+An unrelated assertion doesn't change which class the module exports. See
+[ty#1709](https://github.com/astral-sh/ty/issues/1709).
 
 `source.py`:
 
@@ -343,10 +252,10 @@ def connect(destination: Destination): ...  # ok
 reveal_type(Destination)  # revealed: <class 'Destination'>
 ```
 
-## Platform checks that prevent module initialization
+## Platform checks during initialization
 
-When one branch raises, a successful import implies the other branch ran. This works whether the
-condition had to be true or false, even on a platform where ty knows the module would raise.
+A successful import implies that the guard against unsupported platforms passed. We still evaluate
+platform checks that select between exports.
 
 ```toml
 [environment]
@@ -359,27 +268,29 @@ python-platform = "linux"
 import sys
 
 if sys.platform == "win32":
-    first = 1
-else:
-    raise ImportError
+    windows_only = 1
+
+match sys.platform:
+    case "win32":
+        platform = "windows"
+    case _:
+        platform = "other"
 
 if sys.platform != "win32":
     raise ImportError
 
-second = 2
-reveal_type(second)  # revealed: Never
+value = 2
 ```
 
 ```py
-from source import first, second
+from source import platform, value
+from source import windows_only  # error: [missing-module-member]
 
-reveal_type(first)  # revealed: Literal[1]
-reveal_type(second)  # revealed: Literal[2]
+reveal_type(platform)  # revealed: Literal["other"]
+reveal_type(value)  # revealed: Literal[2]
 ```
 
-## A guard that narrows an export
-
-The condition must be false for the import to succeed. Its negative branch still narrows the value.
+## Narrowing an export
 
 `source.py`:
 
@@ -413,26 +324,4 @@ while input():
 ```py
 from source import value  # error: [possibly-missing-import]
 from source import declared  # error: [possibly-missing-import]
-
-reveal_type(value)  # revealed: Literal[1]
-reveal_type(declared)  # revealed: int
-```
-
-## An infinite loop at the end of the module
-
-`source.py`:
-
-```py
-def answer() -> int:
-    return 42
-
-while True:
-    pass
-```
-
-```py
-from source import answer
-
-# TODO: An unconditional infinite loop still makes the exported function unreachable.
-reveal_type(answer)  # revealed: Never
 ```

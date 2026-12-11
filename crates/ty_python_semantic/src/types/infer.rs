@@ -44,7 +44,6 @@
 //! be considered a bug.)
 
 use crate::ProgramEnvironment;
-use crate::reachability::ReachabilityMode;
 use itertools::Either;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
@@ -71,9 +70,7 @@ use ty_python_core::expression::{Expression, ExpressionKind};
 use ty_python_core::scope::ScopeId;
 use ty_python_core::statement::StatementInner;
 use ty_python_core::unpack::Unpack;
-use ty_python_core::{
-    EvaluationMode, ExpressionNodeKey, SemanticIndex, Statement, Truthiness, semantic_index,
-};
+use ty_python_core::{ExpressionNodeKey, SemanticIndex, Statement, Truthiness, semantic_index};
 
 mod builder;
 mod legacy_type_alias;
@@ -574,70 +571,19 @@ pub(crate) fn infer_expression_types<'db>(
     infer_expression_types_impl(db, InferExpression::new(db, expression, tcx))
 }
 
-/// Determines whether a context manager can suppress exceptions on this path.
-pub(crate) fn infer_context_manager_suppression<'db>(
-    db: &'db dyn Db,
-    expression: Expression<'db>,
-    is_async: bool,
-    mode: ReachabilityMode,
-) -> bool {
-    let input = InferExpression::predicate(db, expression, mode);
-    if is_async {
-        async_context_manager_suppresses(db, input)
-    } else {
-        sync_context_manager_suppresses(db, input)
-    }
-}
-
-/// Cache the whole predicate so repeated reachability walks can reuse one query result
-/// instead of looking up the expression's type and suppression behavior separately.
-/// Separate sync and async queries let local checks use the expression directly as their
-/// Salsa key, avoiding an extra dependency on interned arguments at every checkpoint.
-#[salsa::tracked(
-    returns(copy),
-    cycle_initial = |_, _, _, _| false,
-    heap_size = get_size2::GetSize::get_heap_size
-)]
-fn sync_context_manager_suppresses<'db>(db: &'db dyn Db, input: InferExpression<'db>) -> bool {
-    context_manager_suppresses(db, input, EvaluationMode::Sync)
-}
-
-#[salsa::tracked(
-    returns(copy),
-    cycle_initial = |_, _, _, _| false,
-    heap_size = get_size2::GetSize::get_heap_size
-)]
-fn async_context_manager_suppresses<'db>(db: &'db dyn Db, input: InferExpression<'db>) -> bool {
-    context_manager_suppresses(db, input, EvaluationMode::Async)
-}
-
-fn context_manager_suppresses<'db>(
-    db: &'db dyn Db,
-    input: InferExpression<'db>,
-    evaluation_mode: EvaluationMode,
-) -> bool {
-    let (expression, _) = input.into_inner(db);
-    let env = ProgramEnvironment::from_scope(expression.scope(db));
-    infer_expression_types_impl(db, input)
-        .expression_type(expression.node_ref(db))
-        .can_suppress_exceptions(db, &env, evaluation_mode)
-}
-
 /// A loop predicate can depend on bindings it guards in the previous iteration.
 /// Evaluate it in the caller's query to keep an extra query out of that cycle.
 pub(crate) fn infer_predicate_truthiness<'db>(
     db: &'db dyn Db,
     expression: Expression<'db>,
-    mode: ReachabilityMode,
 ) -> Truthiness {
-    let input = InferExpression::predicate(db, expression, mode);
     if matches!(
         expression.kind(db),
         ExpressionKind::Predicate { in_loop: true, .. }
     ) {
-        evaluate_predicate_truthiness(db, input)
+        evaluate_predicate_truthiness(db, expression)
     } else {
-        cached_predicate_truthiness(db, input)
+        cached_predicate_truthiness(db, expression)
     }
 }
 
@@ -656,18 +602,17 @@ pub(crate) fn infer_predicate_truthiness<'db>(
     },
     heap_size = get_size2::GetSize::get_heap_size
 )]
-fn cached_predicate_truthiness<'db>(db: &'db dyn Db, input: InferExpression<'db>) -> Truthiness {
-    evaluate_predicate_truthiness(db, input)
+fn cached_predicate_truthiness<'db>(db: &'db dyn Db, expression: Expression<'db>) -> Truthiness {
+    evaluate_predicate_truthiness(db, expression)
 }
 
 /// A widened operand can require a new metaclass lookup, so evaluate truthiness after
 /// expression inference has normalized the operand types.
-fn evaluate_predicate_truthiness<'db>(db: &'db dyn Db, input: InferExpression<'db>) -> Truthiness {
-    let (expression, _) = input.into_inner(db);
+fn evaluate_predicate_truthiness<'db>(db: &'db dyn Db, expression: Expression<'db>) -> Truthiness {
     let ExpressionKind::Predicate { context, .. } = expression.kind(db) else {
         return Truthiness::Ambiguous;
     };
-    let inference = infer_expression_types_impl(db, input);
+    let inference = infer_expression_types(db, expression, TypeContext::default());
     let env = ProgramEnvironment::from_scope(expression.scope(db));
     let module = parsed_module(db, expression.python_file(db)).load(db);
     TruthinessAnalyzer::new(
@@ -708,17 +653,14 @@ pub(super) fn infer_expression_types_impl<'db>(
 
     let env = ProgramEnvironment::from_program(index.program);
 
-    let mut builder = TypeInferenceBuilder::new(
+    TypeInferenceBuilder::new(
         db,
         &env,
         InferenceRegion::Expression(expression, tcx),
         index,
         &module,
-    );
-    if matches!(input, InferExpression::ImportedPredicate(_)) {
-        builder.assume_module_initialized();
-    }
-    builder.finish_expression()
+    )
+    .finish_expression()
 }
 
 fn expression_cycle_initial<'db>(
@@ -743,16 +685,6 @@ pub(crate) fn infer_same_file_expression_type<'db>(
 ) -> Type<'db> {
     let inference = infer_expression_types(db, expression, tcx);
     inference.expression_type(expression.node_ref(db))
-}
-
-/// Infers a predicate operand under the same assumptions as its reachability walk.
-pub(crate) fn infer_predicate_expression_type<'db>(
-    db: &'db dyn Db,
-    expression: Expression<'db>,
-    mode: ReachabilityMode,
-) -> Type<'db> {
-    infer_expression_types_impl(db, InferExpression::predicate(db, expression, mode))
-        .expression_type(expression.node_ref(db))
 }
 
 /// Infers the type of an expression where the expression might come from another file.
@@ -856,15 +788,6 @@ fn infer_statement_types_impl<'db>(
 pub(super) enum InferExpression<'db> {
     Bare(Expression<'db>),
     WithContext(ExpressionWithContext<'db>),
-    ImportedPredicate(ImportedPredicateExpression<'db>),
-}
-
-// During export lookup, a preceding terminal call must not make a later guard's operands
-// unreachable. Keep these results separate from the types used for local diagnostics.
-#[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
-pub(super) struct ImportedPredicateExpression<'db> {
-    #[returns(copy)]
-    expression: Expression<'db>,
 }
 
 #[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
@@ -876,15 +799,6 @@ pub(super) struct ExpressionWithContext<'db> {
 }
 
 impl<'db> InferExpression<'db> {
-    fn predicate(db: &'db dyn Db, expression: Expression<'db>, mode: ReachabilityMode) -> Self {
-        match mode {
-            ReachabilityMode::Local => Self::Bare(expression),
-            ReachabilityMode::Imported => {
-                Self::ImportedPredicate(ImportedPredicateExpression::new(db, expression))
-            }
-        }
-    }
-
     fn new(
         db: &'db dyn Db,
         expression: Expression<'db>,
@@ -900,9 +814,6 @@ impl<'db> InferExpression<'db> {
     fn into_inner(self, db: &'db dyn Db) -> (Expression<'db>, TypeContext<'db>) {
         match self {
             InferExpression::Bare(expression) => (expression, TypeContext::default()),
-            InferExpression::ImportedPredicate(input) => {
-                (input.expression(db), TypeContext::default())
-            }
             InferExpression::WithContext(expression_with_context) => (
                 expression_with_context.expression(db),
                 expression_with_context.tcx(db),
