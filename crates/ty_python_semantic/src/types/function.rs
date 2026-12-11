@@ -1988,6 +1988,12 @@ impl<'db> FunctionType<'db> {
         heap_size=ruff_memory_usage::heap_size,
     )]
     fn inferred_return_type(self, db: &'db dyn Db) -> InferredReturnType<'db> {
+        enum FunctionKind {
+            FreeFunction,
+            FinalMethod,
+            OverridableMethod,
+        }
+
         let scope = self.literal(db).last_definition.body_scope(db);
         let env = ProgramEnvironment::from_scope(scope);
         let index = semantic_index(db, scope.program_file(db));
@@ -2024,12 +2030,6 @@ impl<'db> FunctionType<'db> {
                 TypeContext::default(),
             )
         };
-
-        enum FunctionKind {
-            FreeFunction,
-            FinalMethod,
-            OverridableMethod,
-        }
 
         let infer_from_body = |kind: FunctionKind| {
             if function.is_async && is_generator {
