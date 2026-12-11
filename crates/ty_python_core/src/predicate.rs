@@ -323,6 +323,10 @@ pub struct PatternPredicate<'db> {
     /// A reference to the pattern of the previous match case
     #[returns(as_deref)]
     pub previous_predicate: Option<Box<PatternPredicate<'db>>>,
+
+    /// The position of this case in its `match` statement, counting from zero.
+    #[returns(copy)]
+    pub case_index: usize,
 }
 
 // The Salsa heap is tracked separately.

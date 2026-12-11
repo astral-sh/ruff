@@ -234,7 +234,7 @@ use ty_python_core::{
         InteriorNode, ReachabilityConstraints, ScopedReachabilityConstraintId,
     },
     scope::ScopeId,
-    use_def_map,
+    semantic_index, use_def_map,
 };
 
 /// Controls whether the inferred match subject type is expanded before narrowing it by preceding
@@ -271,7 +271,70 @@ pub(crate) fn type_narrowed_by_previous_patterns<'db>(
             }
         };
     };
+    narrow_match_cases_up_to_pattern(db, *previous, expansion);
     type_narrowed_after_pattern(db, *previous, expansion)
+}
+
+const MATCH_CASE_CHUNK_SIZE: usize = 16;
+
+/// Narrows the subject by complete blocks of match cases at or before `predicate`, in source order.
+///
+/// The subject type after a case depends on the subject type after the previous case. Requesting a
+/// late case before any earlier one is cached nests one Salsa query per preceding case, which
+/// overflows the stack for a `match` statement with many thousands of cases. Narrowing the earlier
+/// cases in source order first turns that chain into cache lookups.
+///
+/// As for statement calls in [`analyze_non_terminal_calls_up_to_predicate`], the cases are split
+/// into canonical power-of-two ranges of blocks, which keeps the query stack logarithmic in the
+/// number of cases. The final incomplete block is left to the direct recursion, which it bounds by
+/// the block size.
+fn narrow_match_cases_up_to_pattern<'db>(
+    db: &'db dyn Db,
+    predicate: PatternPredicate<'db>,
+    expansion: PatternSubjectExpansion,
+) {
+    let mut remaining = (predicate.case_index(db) + 1) / MATCH_CASE_CHUNK_SIZE;
+    let subject = predicate.subject(db);
+    let mut start = 0;
+    while remaining > 0 {
+        let level = remaining.ilog2();
+        let length = 1 << level;
+        narrow_match_case_range(db, subject, expansion, level, start >> level);
+        start += length;
+        remaining -= length;
+    }
+}
+
+/// Narrows the subject by a power-of-two range of match-case blocks, in source order.
+///
+/// Splitting ranges in half keeps the Salsa query stack logarithmic, and each leaf narrows the
+/// cases of one block iteratively. The range only warms [`type_narrowed_after_pattern`], so
+/// recovering from a cycle through it is a no-op: any case that is still needed is narrowed
+/// directly by its caller.
+#[salsa::tracked(
+    returns(copy),
+    cycle_initial = |_, _, _, _, _, _, _| (),
+    heap_size = get_size2::GetSize::get_heap_size
+)]
+fn narrow_match_case_range<'db>(
+    db: &'db dyn Db,
+    subject: Expression<'db>,
+    expansion: PatternSubjectExpansion,
+    level: u32,
+    index: usize,
+) {
+    if level == 0 {
+        let start = index * MATCH_CASE_CHUNK_SIZE;
+        let cases = semantic_index(db, subject.program_file(db)).match_cases(subject);
+        for case in cases.iter().skip(start).take(MATCH_CASE_CHUNK_SIZE) {
+            type_narrowed_after_pattern(db, *case, expansion);
+        }
+        return;
+    }
+
+    let child_index = index * 2;
+    narrow_match_case_range(db, subject, expansion, level - 1, child_index);
+    narrow_match_case_range(db, subject, expansion, level - 1, child_index + 1);
 }
 
 /// Return the match subject's type after this case, excluding values matched by its pattern when
@@ -2448,6 +2511,7 @@ mod tests {
     use crate::db::tests::setup_db;
     use ruff_db::files::system_path_to_file;
     use ruff_db::system::DbWithWritableSystem as _;
+    use std::fmt::Write as _;
     use ty_python_core::ProgramFile;
     use ty_python_core::narrowing_constraints::InteriorNode;
     use ty_python_core::predicate::Predicates;
@@ -2661,5 +2725,34 @@ class TargetB:
             })?;
 
         handle.join().expect("projection thread panicked")
+    }
+
+    /// Inferring a capture in the last case of a long `match` statement needs the subject type
+    /// after every preceding case, none of which is cached yet when no earlier case binds a name.
+    #[test]
+    fn capture_after_many_match_cases_does_not_overflow() -> anyhow::Result<()> {
+        const CASES: usize = 20_000;
+
+        let handle = std::thread::Builder::new()
+            .name("many-match-cases".into())
+            .stack_size(ruff_db::STACK_SIZE)
+            .spawn(|| -> anyhow::Result<()> {
+                let mut db = setup_db();
+                let mut source = String::from("def f(x: int):\n    match x:\n");
+                for case in 0..CASES {
+                    writeln!(source, "        case {case}: pass")?;
+                }
+                source.push_str("        case rest: pass\n");
+                db.write_file("/src/test.py", source)?;
+
+                let file = system_path_to_file(&db, "/src/test.py").unwrap();
+                let program_file =
+                    ProgramFile::new(&db, file, db.program_environment().program(&db));
+                let diagnostics = crate::types::check_types(&db, program_file);
+                assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+                Ok(())
+            })?;
+
+        handle.join().expect("match-case thread panicked")
     }
 }

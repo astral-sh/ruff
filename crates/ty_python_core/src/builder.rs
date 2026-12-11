@@ -326,6 +326,9 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
 
     /// Alias metadata for predicate leaf names in the current file.
     alias_predicates: FxHashMap<ExpressionNodeKey, NarrowingAliasPredicate<'db>>,
+
+    /// The case predicates of each `match` statement in source order, keyed by its subject.
+    match_cases: FxHashMap<Expression<'db>, Box<[PatternPredicate<'db>]>>,
 }
 
 impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
@@ -386,6 +389,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             semantic_syntax_errors: RefCell::default(),
             narrowing_aliases: NarrowingAliases::default(),
             alias_predicates: FxHashMap::default(),
+            match_cases: FxHashMap::default(),
         };
 
         builder.push_scope_with_parent(NodeWithScopeRef::Module, None);
@@ -2838,6 +2842,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         pattern: &ast::Pattern,
         guard: Option<&ast::Expr>,
         previous_pattern: Option<PatternPredicate<'db>>,
+        case_index: usize,
     ) -> PatternPredicate<'db> {
         // This is called for the top-level pattern of each match arm. We need to create a
         // standalone expression for each arm of a match statement, since they can introduce
@@ -2862,6 +2867,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             kind,
             guard,
             previous_pattern.map(Box::new),
+            case_index,
         )
     }
 
@@ -3498,6 +3504,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             async_comprehensions: FrozenSet::from(self.async_comprehensions),
             annotations: self.annotations.into_boxed_slice(),
             narrowing_alias_predicates: FrozenMap::from(self.alias_predicates),
+            match_cases: self.match_cases,
         }
     }
 
@@ -5020,6 +5027,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                 let mut post_case_snapshots = vec![];
                 let mut previous_pattern: Option<PatternPredicate<'_>> = None;
+                let mut case_predicates = Vec::with_capacity(cases.len());
 
                 for (i, case) in cases.iter().enumerate() {
                     let is_catchall = has_catchall && i == cases.len() - 1;
@@ -5031,7 +5039,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         &case.pattern,
                         case.guard.as_deref(),
                         previous_pattern,
+                        i,
                     );
+                    case_predicates.push(match_pattern_predicate);
                     self.current_match_case = Some(CurrentMatchCase::new(
                         &case.pattern,
                         match_pattern_predicate,
@@ -5106,6 +5116,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         debug_assert!(case.guard.is_none());
                     }
                 }
+                self.match_cases
+                    .insert(subject_expr, case_predicates.into_boxed_slice());
 
                 for post_clause_state in post_case_snapshots {
                     self.flow_merge(post_clause_state);
