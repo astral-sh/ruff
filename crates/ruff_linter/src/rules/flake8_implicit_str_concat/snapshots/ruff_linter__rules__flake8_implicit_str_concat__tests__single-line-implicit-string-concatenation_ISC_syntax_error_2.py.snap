@@ -121,6 +121,9 @@ ISC001 Implicitly concatenated string literals on one line
 6 | f"" f"
 7 | f"" f"" f"
   | ^^^^^^^
+8 |
+9 | # Regression test for https://github.com/astral-sh/ruff/issues/31669
+  |
 help: Combine string literals
 
 invalid-syntax: f-string: unterminated string
@@ -130,3 +133,34 @@ invalid-syntax: f-string: unterminated string
 6 | f"" f"
 7 | f"" f"" f"
   |           ^
+8 |
+9 | # Regression test for https://github.com/astral-sh/ruff/issues/31669
+  |
+
+ISC001 Implicitly concatenated string literals on one line
+  --> ISC_syntax_error_2.py:10:6
+   |
+ 9 |   # Regression test for https://github.com/astral-sh/ruff/issues/31669
+10 |   f"""{f"☃
+   |  ______^
+11 | | """f""""""
+   | |__________^
+help: Combine string literals
+
+invalid-syntax: f-string: unterminated string
+  --> ISC_syntax_error_2.py:10:8
+   |
+ 9 | # Regression test for https://github.com/astral-sh/ruff/issues/31669
+10 | f"""{f"☃
+   |        ^
+11 | """f""""""
+   |
+
+invalid-syntax: Expected FStringEnd, found FStringMiddle
+  --> ISC_syntax_error_2.py:10:9
+   |
+ 9 | # Regression test for https://github.com/astral-sh/ruff/issues/31669
+10 | f"""{f"☃
+   |         ^
+11 | """f""""""
+   |

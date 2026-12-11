@@ -217,9 +217,24 @@ fn concatenate_strings(
     let opener_len = a_string_flags.opener_len();
     let closer_len = a_string_flags.closer_len();
 
-    let mut a_body =
-        Cow::Borrowed(&a_text[TextRange::new(opener_len, a_text.text_len() - closer_len)]);
-    let b_body = &b_text[TextRange::new(opener_len, b_text.text_len() - closer_len)];
+    // Malformed source can pair a token with the range of a different string.
+    // For example, a nested f-string can share its closing quote with an
+    // enclosing one, so the token's flags (and therefore its opener length) no
+    // longer describe the text at the range. Skip the fix unless both ranges
+    // place the expected quotes where the flags say they should be.
+    let prefix_len = a_prefix.text_len().to_usize();
+    let opener_end = opener_len.to_usize();
+    let has_expected_quotes =
+        |text: &str| text.get(prefix_len..opener_end) == Some(quotes) && text.ends_with(quotes);
+    if !has_expected_quotes(a_text) || !has_expected_quotes(b_text) {
+        return None;
+    }
+
+    let a_body_range = TextRange::new(opener_len, a_text.text_len().checked_sub(closer_len)?);
+    let b_body_range = TextRange::new(opener_len, b_text.text_len().checked_sub(closer_len)?);
+
+    let mut a_body = Cow::Borrowed(a_text.get(a_body_range.to_std_range())?);
+    let b_body = b_text.get(b_body_range.to_std_range())?;
 
     if !a_string_flags.is_raw_string() && matches!(b_body.bytes().next(), Some(b'0'..=b'7')) {
         normalize_ending_octal(&mut a_body);

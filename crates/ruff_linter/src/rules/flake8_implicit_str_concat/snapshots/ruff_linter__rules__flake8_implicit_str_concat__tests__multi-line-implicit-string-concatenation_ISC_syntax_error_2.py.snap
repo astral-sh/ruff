@@ -50,3 +50,24 @@ invalid-syntax: f-string: unterminated string
 6 | f"" f"
 7 | f"" f"" f"
   |           ^
+8 |
+9 | # Regression test for https://github.com/astral-sh/ruff/issues/31669
+  |
+
+invalid-syntax: f-string: unterminated string
+  --> ISC_syntax_error_2.py:10:8
+   |
+ 9 | # Regression test for https://github.com/astral-sh/ruff/issues/31669
+10 | f"""{f"☃
+   |        ^
+11 | """f""""""
+   |
+
+invalid-syntax: Expected FStringEnd, found FStringMiddle
+  --> ISC_syntax_error_2.py:10:9
+   |
+ 9 | # Regression test for https://github.com/astral-sh/ruff/issues/31669
+10 | f"""{f"☃
+   |         ^
+11 | """f""""""
+   |
