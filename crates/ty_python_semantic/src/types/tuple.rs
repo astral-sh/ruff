@@ -779,6 +779,12 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         source_element: Type<'db>,
         target_element: Type<'db>,
     ) -> ConstraintSet<'db, 'c> {
+        // A mismatch at one length can disappear at another. Keep the failure for the
+        // separated ends only if every alignment fails.
+        let saved_context = self
+            .report_context()
+            .map(|context| (context, context.take()));
+
         // Once the prefixes and suffixes no longer overlap, extra elements only repeat
         // the comparison of the two variable segments. Keep that comparison for inference
         // so that assigning `tuple[Any, ...]` to `tuple[T, ...]` constrains `T`.
@@ -790,7 +796,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
         // At shorter lengths a prefix can overlap the other tuple's suffix. Only one
         // alignment needs to work, and each can impose different constraints.
-        separated.or(db, self.constraints, || {
+        let check_overlapping = || {
             let source_min = source.len().minimum();
             let target_min = target.len().minimum();
             let non_overlapping_len = source.prefix_len().max(target.prefix_len())
@@ -807,7 +813,17 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     |(source_ty, target_ty)| self.check_type_pair(db, source_ty, target_ty),
                 )
             })
-        })
+        };
+
+        let result = separated.or(db, self.constraints, || {
+            self.without_context_collection(check_overlapping)
+        });
+        if let Some((context, previous)) = saved_context
+            && !result.is_never_satisfied(db, self.env, self.inferable)
+        {
+            context.replace(&previous);
+        }
+        result
     }
 
     /// Compare the fixed ends, pairing any overhanging elements with the provided variable types.
