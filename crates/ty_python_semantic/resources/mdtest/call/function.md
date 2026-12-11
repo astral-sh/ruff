@@ -1749,6 +1749,7 @@ def impossible(*args: *Bottom[tuple[Any, ...]]) -> None: ...
 
 empty()  # ok
 empty(1)  # error: [invalid-argument-type]
+reveal_type(impossible)  # revealed: def impossible: Top[(...) -> None]
 impossible()  # error: [call-to-function-with-unknown-signature]
 impossible(1)  # error: [call-to-function-with-unknown-signature]
 ```

@@ -1405,13 +1405,6 @@ impl<'db> FmtDetailed<'db> for DisplayRepresentation<'_, 'db> {
 
                 match bound_signatures.overloads.as_slice() {
                     [signature] => {
-                        let hide_unused_self =
-                            signature.should_hide_self_from_display(db, self.env);
-                        let type_parameters = DisplayOptionalGenericContext {
-                            generic_context: signature.generic_context.as_ref(),
-                            db,
-                            hide_unused_self,
-                        };
                         f.set_invalid_type_annotation();
                         f.write_str("bound method ")?;
                         DisplayMaybeParenthesizedType {
@@ -1433,14 +1426,7 @@ impl<'db> FmtDetailed<'db> for DisplayRepresentation<'_, 'db> {
                         }
                         f.write_char('.')?;
                         f.with_type(self.ty).write_str(function.name(db))?;
-                        type_parameters.fmt_detailed(f)?;
-                        if signature.parameters().is_top() {
-                            // The signature starts with `Top[` instead of an opening parenthesis.
-                            f.write_str(": ")?;
-                        }
-                        signature
-                            .display_with(db, self.env, self.settings.disallow_signature_name())
-                            .fmt_detailed(f)
+                        signature.fmt_after_name(db, self.env, &self.settings, f)
                     }
                     signatures => {
                         // TODO: How to display overloads?
@@ -2035,20 +2021,11 @@ impl<'db> FmtDetailed<'db> for DisplayOverloadLiteral<'_, 'db> {
     fn fmt_detailed(&self, f: &mut TypeWriter<'_, '_, 'db>) -> fmt::Result {
         let db = self.db;
         let signature = self.literal.signature(db);
-        let hide_unused_self = signature.should_hide_self_from_display(db, self.env);
-        let type_parameters = DisplayOptionalGenericContext {
-            generic_context: signature.generic_context.as_ref(),
-            db,
-            hide_unused_self,
-        };
 
         f.set_invalid_type_annotation();
         f.write_str("def ")?;
         write!(f, "{}", self.literal.name(db))?;
-        type_parameters.fmt_detailed(f)?;
-        signature
-            .display_with(db, self.env, self.settings.disallow_signature_name())
-            .fmt_detailed(f)
+        signature.fmt_after_name(db, self.env, &self.settings, f)
     }
 }
 
@@ -2105,20 +2082,10 @@ impl<'db> FmtDetailed<'db> for DisplayFunctionType<'_, 'db> {
 
         match signature.overloads.as_slice() {
             [signature] => {
-                let hide_unused_self = signature.should_hide_self_from_display(db, self.env);
-
-                let type_parameters = DisplayOptionalGenericContext {
-                    generic_context: signature.generic_context.as_ref(),
-                    db,
-                    hide_unused_self,
-                };
                 f.set_invalid_type_annotation();
                 f.write_str("def ")?;
                 write!(f, "{}", self.ty.name(db))?;
-                type_parameters.fmt_detailed(f)?;
-                signature
-                    .display_with(db, self.env, settings.disallow_signature_name())
-                    .fmt_detailed(f)
+                signature.fmt_after_name(db, self.env, &settings, f)
             }
             signatures => {
                 // TODO: How to display overloads?
@@ -2608,6 +2575,28 @@ impl Display for DisplayCallableType<'_, '_> {
 }
 
 impl<'db> Signature<'db> {
+    /// Writes the type parameters and signature after the caller has written the function name.
+    fn fmt_after_name(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        settings: &DisplaySettings<'db>,
+        f: &mut TypeWriter<'_, '_, 'db>,
+    ) -> fmt::Result {
+        DisplayOptionalGenericContext {
+            generic_context: self.generic_context.as_ref(),
+            db,
+            hide_unused_self: self.should_hide_self_from_display(db, env),
+        }
+        .fmt_detailed(f)?;
+        if self.parameters().is_top() {
+            // The signature starts with `Top[` instead of an opening parenthesis.
+            f.write_str(": ")?;
+        }
+        self.display_with(db, env, settings.disallow_signature_name())
+            .fmt_detailed(f)
+    }
+
     /// Displays this signature with qualification inferred across all parameter and return types.
     ///
     /// For example, considering the annotations together keeps the two `float` classes distinct:

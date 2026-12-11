@@ -565,11 +565,26 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     );
                 }
 
-                if source.variable() == VariableSegment::Bottom {
-                    // The bottom segment supplies any missing elements. Fixed elements
-                    // outside it still have to match the target.
-                    let Some(target_element) = target.variable().homogeneous_type() else {
-                        // A symbolic pack may be empty or contain arbitrary types.
+                if let Some(source_element) = any_length_element() {
+                    if let Some(target_element) = target.variable().homogeneous_type() {
+                        return self.check_tuple_alignments(
+                            db,
+                            source,
+                            target,
+                            source_element,
+                            target_element,
+                        );
+                    }
+
+                    if let VariableSegment::TypeVarTuple(target_pack) = target.variable()
+                        && (source.variable() == VariableSegment::Bottom
+                            || !target_pack.is_inferable(db, self.inferable))
+                    {
+                        // The pack may be empty, so the source cannot require more elements
+                        // than the target's fixed ends. For longer packs, source endpoints
+                        // extending into the pack must be assignable to every element type,
+                        // which we check against `Never`. This also covers their overlap with
+                        // the opposite fixed end when the pack is short.
                         if source.len().minimum() > target.len().minimum() {
                             return self.never();
                         }
@@ -577,30 +592,10 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                             db,
                             source,
                             target,
-                            Type::Never,
+                            source_element,
                             Type::Never,
                         );
-                    };
-
-                    // A prefix of one tuple can overlap the suffix of the other. Try every
-                    // length that fits both tuples up to the first length with no overlap.
-                    // Longer tuples only add comparisons of `Never` with the target element.
-                    let source_min = source.len().minimum();
-                    let target_min = target.len().minimum();
-                    let non_overlapping_len = source.prefix_len().max(target.prefix_len())
-                        + source.suffix_len().max(target.suffix_len());
-                    let lengths = source_min.max(target_min)..=non_overlapping_len;
-                    return lengths.rev().when_any(db, self.constraints, |len| {
-                        let source_elements =
-                            source.iter_with_repeated_element(Type::Never, len - source_min);
-                        let target_elements =
-                            target.iter_with_repeated_element(target_element, len - target_min);
-                        source_elements.zip(target_elements).when_all(
-                            db,
-                            self.constraints,
-                            |(source_ty, target_ty)| self.check_type_pair(db, source_ty, target_ty),
-                        )
-                    });
+                    }
                 }
 
                 if let (
@@ -671,52 +666,25 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     });
                 }
 
-                // These checks must hold for every specialization of a non-inferable pack.
-                if self.relation.is_assignability() {
-                    match (source.variable(), target.variable()) {
-                        (source_segment, VariableSegment::TypeVarTuple(target_pack))
-                            if !target_pack.is_inferable(db, self.inferable)
-                                && let Some(source_element) =
-                                    source_segment.gradual_element_type(db, env) =>
-                        {
-                            // The pack may be empty, so the source cannot require more elements
-                            // than the target's fixed ends. For longer packs, source endpoints
-                            // extending into the pack must be assignable to every element type,
-                            // which we check against `Never`. This also covers their overlap with
-                            // the opposite fixed end when the pack is short.
-                            if source.len().minimum() > target.len().minimum() {
-                                return self.never();
-                            }
-                            return self.check_tuple_boundaries(
-                                db,
-                                source,
-                                target,
-                                source_element,
-                                Type::Never,
-                            );
-                        }
-                        (VariableSegment::TypeVarTuple(source_pack), target_segment)
-                            if !source_pack.is_inferable(db, self.inferable)
-                                && let Some(target_element) =
-                                    target_segment.gradual_element_type(db, env) =>
-                        {
-                            // Conversely, the target's required elements must fit even with an
-                            // empty source pack. A target endpoint extending into the pack must
-                            // accept any possible element. An empty protocol expresses this without
-                            // inheriting `object`'s permissive assignability to hash protocols.
-                            if source.len().minimum() < target.len().minimum() {
-                                return self.never();
-                            }
-                            return self.check_tuple_boundaries(
-                                db,
-                                source,
-                                target,
-                                Type::protocol_with_methods(db, env, []),
-                                target_element,
-                            );
-                        }
-                        _ => {}
+                if self.relation.is_assignability()
+                    && let VariableSegment::TypeVarTuple(source_pack) = source.variable()
+                    && !source_pack.is_inferable(db, self.inferable)
+                    && let Some(target_element) = target.variable().gradual_element_type(db, env)
+                {
+                    // The target's required elements must fit even with an empty source pack.
+                    // A target endpoint extending into the pack must accept any possible element.
+                    // An empty protocol expresses this without inheriting `object`'s permissive
+                    // assignability to hash protocols.
+                    if source.len().minimum() < target.len().minimum() {
+                        return self.never();
                     }
+                    return self.check_tuple_boundaries(
+                        db,
+                        source,
+                        target,
+                        Type::protocol_with_methods(db, env, []),
+                        target_element,
+                    );
                 }
 
                 if matches!(target.variable(), VariableSegment::TypeVarTuple(_)) {
@@ -745,9 +713,8 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     _ => None,
                 };
 
-                // The overlapping parts of the prefixes and suffixes must satisfy the relation.
-                // Any remaining parts must satisfy the relation with the other tuple's
-                // variable-length part.
+                // The remaining sources cannot choose a length. Their fixed ends must cover
+                // the target's fixed ends, and any extra elements must fit the target segment.
                 let mut result = self.always();
                 let mut source_suffix = source.suffix_elements();
                 let mut target_suffix = target.suffix_elements();
@@ -775,17 +742,8 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                             self.check_type_pair(db, try_constraint!(self_ty), target_variable)
                         }
                         EitherOrBoth::Right(other_ty) => {
-                            let other_ty = try_constraint!(other_ty);
-                            // The rhs has a required element that the lhs is not guaranteed to
-                            // provide, unless the lhs has a dynamic variable-length portion
-                            // that can materialize to provide it (for assignability only),
-                            // as in `tuple[Any, ...]` matching `tuple[int, int]`.
-                            if !self.relation.is_assignability()
-                                || source.variable().gradual_element_type(db, env).is_none()
-                            {
-                                return self.never();
-                            }
-                            self.check_type_pair(db, source_variable, other_ty)
+                            try_constraint!(other_ty);
+                            return self.never();
                         }
                     };
                     if result
@@ -808,18 +766,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                         EitherOrBoth::Left(&source_ty) => {
                             self.check_type_pair(db, source_ty, target_variable)
                         }
-                        EitherOrBoth::Right(&target_ty) => {
-                            // The rhs has a required element that the lhs is not guaranteed to
-                            // provide, unless the lhs has a dynamic variable-length portion
-                            // that can materialize to provide it (for assignability only),
-                            // as in `tuple[Any, ...]` matching `tuple[int, int]`.
-                            if !self.relation.is_assignability()
-                                || source.variable().gradual_element_type(db, env).is_none()
-                            {
-                                return self.never();
-                            }
-                            self.check_type_pair(db, source_variable, target_ty)
-                        }
+                        EitherOrBoth::Right(_) => return self.never(),
                     };
                     if result
                         .intersect(db, self.constraints, pair_constraints)
@@ -835,6 +782,46 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 })
             }
         }
+    }
+
+    /// Checks whether the fixed ends can align at any length the source segment can supply.
+    fn check_tuple_alignments(
+        &self,
+        db: &'db dyn Db,
+        source: &VariableLengthTuple<Type<'db>, VariableSegment<'db>>,
+        target: &VariableLengthTuple<Type<'db>, VariableSegment<'db>>,
+        source_element: Type<'db>,
+        target_element: Type<'db>,
+    ) -> ConstraintSet<'db, 'c> {
+        // Once the prefixes and suffixes no longer overlap, extra elements only repeat
+        // the comparison of the two variable segments. Keep that comparison for inference
+        // so that assigning `tuple[Any, ...]` to `tuple[T, ...]` constrains `T`.
+        let separated = self
+            .check_tuple_boundaries(db, source, target, source_element, target_element)
+            .and(db, self.constraints, || {
+                self.check_type_pair(db, source_element, target_element)
+            });
+
+        // At shorter lengths a prefix can overlap the other tuple's suffix. Only one
+        // alignment needs to work, and each can impose different constraints.
+        separated.or(db, self.constraints, || {
+            let source_min = source.len().minimum();
+            let target_min = target.len().minimum();
+            let non_overlapping_len = source.prefix_len().max(target.prefix_len())
+                + source.suffix_len().max(target.suffix_len());
+            let lengths = source_min.max(target_min)..non_overlapping_len;
+            lengths.rev().when_any(db, self.constraints, |len| {
+                let source_elements =
+                    source.iter_with_repeated_element(source_element, len - source_min);
+                let target_elements =
+                    target.iter_with_repeated_element(target_element, len - target_min);
+                source_elements.zip(target_elements).when_all(
+                    db,
+                    self.constraints,
+                    |(source_ty, target_ty)| self.check_type_pair(db, source_ty, target_ty),
+                )
+            })
+        })
     }
 
     /// Compare the fixed ends, pairing any overhanging elements with the provided variable types.
