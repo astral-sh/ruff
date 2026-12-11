@@ -40,6 +40,60 @@ def foo() -> str:
 }
 
 #[test]
+fn opening_another_document_preserves_both_diagnostic_reports() -> Result<()> {
+    let foo = SystemPath::new("src/foo.py");
+    let bar = SystemPath::new("src/bar.py");
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(SystemPath::new("src"), None)?
+        .enable_pull_diagnostics(false)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    // Opening bar can cancel the check for foo even though foo hasn't changed.
+    server.open_text_document(foo, "x: str = 1", 1);
+    server.open_text_document(bar, "y: str = 2", 3);
+
+    let reports = collect_publish_diagnostic_notifications_with_versions(&mut server, 2);
+    for (path, version) in [(foo, 1), (bar, 3)] {
+        let report = &reports[&server.file_uri(path)];
+        assert_eq!(report.version, Some(version));
+        assert_eq!(report.diagnostics.len(), 1);
+    }
+    Ok(())
+}
+
+#[test]
+fn editing_immediately_after_open_keeps_the_latest_diagnostics() -> Result<()> {
+    let foo = SystemPath::new("src/foo.py");
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(SystemPath::new("src"), None)?
+        .enable_pull_diagnostics(false)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_text_document(foo, "x: str = 1", 1);
+    server.change_text_document(
+        foo,
+        vec![
+            lsp_types::TextDocumentContentChangeEvent::TextDocumentContentChangeWholeDocument(
+                TextDocumentContentChangeWholeDocument {
+                    text: "x: int = 1".into(),
+                },
+            ),
+        ],
+        2,
+    );
+
+    let mut report = server.await_notification::<PublishDiagnosticsNotification>();
+    if report.version == Some(1) {
+        report = server.await_notification::<PublishDiagnosticsNotification>();
+    }
+    assert_eq!(report.version, Some(2));
+    assert!(report.diagnostics.is_empty());
+    Ok(())
+}
+
+#[test]
 fn full_diagnostic_output() -> Result<()> {
     let workspace_root = SystemPath::new("src");
     let foo = SystemPath::new("src/foo.py");
