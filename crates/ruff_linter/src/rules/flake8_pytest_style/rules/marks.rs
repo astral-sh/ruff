@@ -65,7 +65,7 @@ use crate::rules::flake8_pytest_style::helpers::{Parentheses, get_mark_decorator
 /// ## References
 /// - [`pytest` documentation: Marks](https://docs.pytest.org/en/latest/reference/reference.html#marks)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.208", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.208", category = Category::Formatting)]
 pub(crate) struct PytestIncorrectMarkParenthesesStyle {
     mark_name: String,
     expected_parens: Parentheses,
