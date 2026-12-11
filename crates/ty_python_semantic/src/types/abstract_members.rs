@@ -1,5 +1,6 @@
-//! Abstract-method discovery and diagnostics shared by class validation and constructor calls.
+//! Abstract member discovery and diagnostics shared by class validation and constructor calls.
 
+use itertools::Itertools;
 use ruff_db::{
     diagnostic::{Annotation, Span, SubDiagnostic, SubDiagnosticSeverity},
     parsed::parsed_module,
@@ -14,70 +15,112 @@ use crate::{
     Db, FxIndexMap, ProgramEnvironment, TypeQualifiers,
     diagnostic::format_enumeration,
     place::{DefinedPlace, Place, place_from_bindings, place_from_declarations},
+    reachability::binding_reachability,
     types::{
-        ClassBase, ClassLiteral, ClassType, LintDiagnosticGuard, Parameters, Signature, Type,
-        binding_type,
+        CallArguments, ClassBase, ClassType, LintDiagnosticGuard, MemberLookupPolicy, Parameters,
+        Signature, Type, TypeContext, binding_type,
         callable::CallableTypeKind,
         diagnostic::{AbstractMethodAnnotationPolicy, abstract_method_span},
         function::AbstractMethodKind,
         infer::{function_known_decorators, infer_definition_types},
+        protocol_class::excluded_from_proto_members,
         typevar::TypeVarDomain,
     },
 };
 
+/// The unimplemented members of a class, with the first one singled out for diagnostics.
 #[derive(Debug, Clone, Copy)]
-pub(super) struct AbstractMethods<'db> {
+pub(super) struct AbstractMembers<'db> {
     class: ClassType<'db>,
-    methods: &'db FxIndexMap<Name, AbstractMethod<'db>>,
+    members: &'db FxIndexMap<Name, AbstractMember<'db>>,
+    first: (&'db Name, &'db AbstractMember<'db>),
+    pub(super) noun: &'static str,
 }
 
-impl<'db> AbstractMethods<'db> {
-    /// Find methods that remain abstract after applying overrides in MRO order.
-    pub(super) fn of_class(db: &'db dyn Db, class: ClassType<'db>) -> Self {
-        Self {
+impl<'db> AbstractMembers<'db> {
+    /// Returns the abstract methods and required protocol attributes that remain unimplemented
+    /// after resolving overrides in the MRO of `class`. Returns `None` if all are implemented.
+    pub(super) fn of_class(db: &'db dyn Db, class: ClassType<'db>) -> Option<Self> {
+        let members = class.abstract_members(db);
+        let first = members.first()?;
+        let noun = match members
+            .values()
+            .map(|member| member.method_kind.is_some())
+            .all_equal_value()
+        {
+            Ok(true) => "method",
+            Ok(false) => "attribute",
+            Err(_) => "member",
+        };
+        Some(Self {
             class,
-            methods: class.abstract_methods(db),
-        }
+            members,
+            first,
+            noun,
+        })
     }
 
-    /// Annotate a diagnostic with the unimplemented methods and their declarations.
+    /// Annotates the diagnostic with the unimplemented members and points to the first
+    /// member's declaration.
+    ///
+    /// The concise message starts with `concise_prefix` (e.g., "Cannot instantiate `C` with"),
+    /// followed by a space and a description of the unimplemented members.
     pub(super) fn annotate_diagnostic(
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         diagnostic: &mut LintDiagnosticGuard,
+        concise_prefix: impl std::fmt::Display,
     ) {
-        let Some((first_method_name, abstract_method)) = self.methods.iter().next() else {
-            return;
-        };
-        let num_abstract_methods = self.len();
-        if num_abstract_methods == 1 {
-            diagnostic.set_primary_annotation_message(format_args!(
-                "`{first_method_name}` is unimplemented"
+        let (name, member) = self.first;
+        let count = self.members.len();
+        let noun = self.noun;
+        if count == 1 {
+            diagnostic.set_primary_annotation_message(format_args!("`{name}` is unimplemented"));
+            diagnostic.set_concise_message(format_args!(
+                "{concise_prefix} unimplemented abstract {noun} `{name}`",
             ));
         } else {
-            let formatted_methods = self.formatted_names(db);
-            if formatted_methods.truncation_occurred {
+            let limit = if db.verbose() { count } else { 3 };
+            let names = format_enumeration(self.members.keys().take(limit));
+            if count > limit {
                 diagnostic.set_primary_annotation_message(format_args!(
-                    "{num_abstract_methods} abstract methods are unimplemented, including {formatted_methods}",
+                    "{count} abstract {noun}s are unimplemented, including {names}",
                 ));
                 diagnostic.info(format_args!(
-                    "Use `--verbose` to see all {num_abstract_methods} unimplemented abstract methods",
+                    "Use `--verbose` to see all {count} unimplemented abstract {noun}s",
+                ));
+                diagnostic.set_concise_message(format_args!(
+                    "{concise_prefix} {count} unimplemented abstract {noun}s, including {names}",
                 ));
             } else {
                 diagnostic.set_primary_annotation_message(format_args!(
-                    "Abstract methods {formatted_methods} are unimplemented"
+                    "Abstract {noun}s {names} are unimplemented"
+                ));
+                diagnostic.set_concise_message(format_args!(
+                    "{concise_prefix} unimplemented abstract {noun}s {names}",
                 ));
             }
         }
 
-        let AbstractMethod {
+        let AbstractMember {
             defining_class,
             definition,
-            kind,
-        } = abstract_method;
-
+            method_kind,
+        } = member;
         let defining_class_name = defining_class.name(db);
+        let declaration_span = || {
+            let module = parsed_module(db, definition.python_file(db)).load(db);
+            Span::from(definition.focus_range(db, &module))
+        };
+        let Some(kind) = method_kind else {
+            diagnostic.annotate(
+                Annotation::secondary(declaration_span()).message(format_args!(
+                    "Protocol `{defining_class_name}` declares `{name}` without a default",
+                )),
+            );
+            return;
+        };
 
         let secondary_span = if let Type::FunctionLiteral(function) = binding_type(db, *definition)
         {
@@ -88,15 +131,14 @@ impl<'db> AbstractMethods<'db> {
             };
             abstract_method_span(db, function, policy)
         } else {
-            let module = parsed_module(db, definition.python_file(db)).load(db);
-            Span::from(definition.focus_range(db, &module))
+            declaration_span()
         };
         let secondary_annotation = Annotation::secondary(secondary_span);
         diagnostic.annotate(if *defining_class == self.class {
-            secondary_annotation.message(format_args!("`{first_method_name}` declared as abstract"))
+            secondary_annotation.message(format_args!("`{name}` declared as abstract"))
         } else {
             secondary_annotation.message(format_args!(
-                "`{first_method_name}` declared as abstract on superclass `{defining_class_name}`",
+                "`{name}` declared as abstract on superclass `{defining_class_name}`",
             ))
         });
 
@@ -104,9 +146,9 @@ impl<'db> AbstractMethods<'db> {
             let mut sub = SubDiagnostic::new(
                 SubDiagnosticSeverity::Info,
                 format_args!(
-                    "`{defining_class_name}.{first_method_name}` is implicitly abstract \
+                    "`{defining_class_name}.{name}` is implicitly abstract \
                         because `{defining_class_name}` is a `Protocol` class \
-                        and `{first_method_name}` lacks an implementation",
+                        and `{name}` lacks an implementation",
                 ),
             );
             sub.annotate(
@@ -131,7 +173,7 @@ impl<'db> AbstractMethods<'db> {
                     .is_assignable_to(db, env, callables.to_type(db, env))
                 {
                     diagnostic.help(format_args!(
-                        "Change the body of `{first_method_name}` to `return` \
+                        "Change the body of `{name}` to `return` \
                             or `return None` if it was not intended to be abstract"
                     ));
                 }
@@ -150,16 +192,12 @@ impl<'db> AbstractMethods<'db> {
                 continue;
             };
             let scope = literal.body_scope(db);
-            let Some(symbol_id) = place_table(db, scope).symbol_id(first_method_name) else {
+            let Some(symbol_id) = place_table(db, scope).symbol_id(name) else {
                 continue;
             };
             let use_def_map = use_def_map(db, scope);
             let bindings = use_def_map.end_of_scope_symbol_bindings(symbol_id);
-            if place_from_bindings(db, env, bindings)
-                .place
-                .ignore_possibly_undefined()
-                .is_some()
-            {
+            if !place_from_bindings(db, env, bindings).place.is_undefined() {
                 continue;
             }
             let declarations = place_from_declarations(
@@ -170,8 +208,7 @@ impl<'db> AbstractMethods<'db> {
             if let Some(first_declaration) = declarations.first_declaration
                 && !declarations
                     .ignore_conflicting_declarations()
-                    .qualifiers
-                    .contains(TypeQualifiers::CLASS_VAR)
+                    .is_class_var()
             {
                 annotation_override = Some((superclass, first_declaration));
             }
@@ -180,20 +217,19 @@ impl<'db> AbstractMethods<'db> {
         if let Some((overriding_class, declaration)) = annotation_override {
             if overriding_class == self.class {
                 diagnostic.info(format_args!(
-                    "The instance-attribute annotation for `{first_method_name}` \
+                    "The instance-attribute annotation for `{name}` \
                     does not override the abstract method",
                 ));
             } else {
                 diagnostic.info(format_args!(
-                    "The instance-attribute annotation for `{first_method_name}` on superclass `{}` \
+                    "The instance-attribute annotation for `{name}` on superclass `{}` \
                     does not override the abstract method",
                     overriding_class.name(db)
                 ));
             }
 
-            let file = declaration.file(db);
-
-            if db.should_check_file(file) {
+            // Adding `ClassVar` to a protocol declaration would still leave the method abstract.
+            if db.should_check_file(declaration.file(db)) && !overriding_class.is_protocol(db) {
                 let mut sub = SubDiagnostic::new(
                     SubDiagnosticSeverity::Help,
                     "Either assign a value or add `ClassVar` to this declaration",
@@ -209,56 +245,137 @@ impl<'db> AbstractMethods<'db> {
             }
         }
     }
-
-    /// Unless `--verbose` was specified on the command line,
-    /// we will only print this number of abstract methods in diagnostics
-    /// complaining about abstract class instantiation (and similar)
-    const DEFAULT_METHOD_NUMBER_TO_PRINT: usize = 3;
-
-    /// Return a string that contains a formatted subset of the abstract methods
-    /// in this collection.
-    ///
-    /// This is useful for diagnostics.
-    pub(super) fn formatted_names(&self, db: &'db dyn Db) -> FormattedAbstractMethods {
-        let len = self.methods.len();
-        let max_abstract_methods_to_print = if db.verbose() {
-            len
-        } else {
-            AbstractMethods::DEFAULT_METHOD_NUMBER_TO_PRINT
-        };
-        let truncation_occurred = max_abstract_methods_to_print < len;
-        FormattedAbstractMethods {
-            inner: format_enumeration(self.methods.keys().take(max_abstract_methods_to_print)),
-            truncation_occurred,
-        }
-    }
-
-    pub(super) fn first_name(&self) -> Option<&Name> {
-        self.methods.keys().next()
-    }
-
-    pub(super) fn len(&self) -> usize {
-        self.methods.len()
-    }
-
-    pub(super) fn is_empty(&self) -> bool {
-        self.methods.is_empty()
-    }
 }
 
 #[salsa::tracked]
 impl<'db> ClassType<'db> {
-    /// Returns a map of methods on this class that were defined as abstract on a superclass
-    /// and have not been overridden with a concrete implementation anywhere in the MRO
-    ///
-    /// The value of the map is a struct containing information about the abstract method.
-    // Inferring class members can call constructors that query abstractness again.
-    // Start with no abstract methods while resolving these cycles.
-    #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size, cycle_initial=|_, _, _, _| FxIndexMap::default())]
-    pub(in crate::types) fn abstract_methods(
+    /// Only explicitly abstract methods prevent instantiation at runtime with `ABCMeta`.
+    pub(super) fn has_explicit_abstract_methods(self, db: &'db dyn Db) -> bool {
+        self.abstract_members(db).values().any(|member| {
+            member
+                .method_kind
+                .is_some_and(AbstractMethodKind::is_explicit)
+        })
+    }
+
+    /// A bare protocol annotation doesn't shadow a value from another base, even
+    /// when the protocol comes first in the MRO, as in `class Concrete(HasValue, Mixin)`.
+    fn missing_protocol_attributes(
         self,
         db: &'db dyn Db,
-    ) -> FxIndexMap<Name, AbstractMethod<'db>> {
+        env: &ProgramEnvironment<'db>,
+    ) -> FxIndexMap<Name, AbstractMember<'db>> {
+        let mut missing = FxIndexMap::default();
+        let classes = self.iter_mro(db).filter_map(ClassBase::into_class);
+        for class in classes.clone() {
+            let Some(literal) = class.static_class_literal(db) else {
+                continue;
+            };
+            if !literal.is_protocol(db) {
+                continue;
+            }
+            for (name, qualifiers, definition) in literal.own_annotated_qualifiers(db) {
+                if excluded_from_proto_members(name) || !is_bare_annotation(db, *definition) {
+                    continue;
+                }
+                let is_class_var = qualifiers.contains(TypeQualifiers::CLASS_VAR);
+                if classes
+                    .clone()
+                    .any(|base| base.provides_protocol_attribute(db, env, name, is_class_var))
+                    || (!is_class_var && self.provides_dynamic_attribute(db, env, name))
+                {
+                    continue;
+                }
+                missing.entry(name.clone()).or_insert(AbstractMember {
+                    defining_class: class,
+                    definition: *definition,
+                    method_kind: None,
+                });
+            }
+        }
+        missing
+    }
+
+    /// Ordinary lookup sees the inherited annotation. Check whether dynamic access
+    /// can supply that type on reads and accept it on writes.
+    fn provides_dynamic_attribute(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        name: &Name,
+    ) -> bool {
+        let instance = Type::instance(db, env, self);
+        let Ok(fallback) = instance.fallback_to_getattr(
+            db,
+            env,
+            name,
+            Place::Undefined.into(),
+            MemberLookupPolicy::default(),
+        ) else {
+            return false;
+        };
+        let Some(actual) = fallback.member(db).ignore_possibly_undefined() else {
+            return false;
+        };
+        let Some(expected) = instance.member(db, env, name).ignore_possibly_undefined() else {
+            return false;
+        };
+        if actual.is_never() || !actual.is_assignable_to(db, env, expected) {
+            return false;
+        }
+        let args = CallArguments::positional([Type::string_literal(db, name), expected]);
+        instance
+            .try_call_dunder(db, env, "__setattr__", args, TypeContext::default())
+            .is_ok_and(|bindings| !bindings.return_type(db, env).is_never())
+    }
+
+    fn provides_protocol_attribute(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        name: &str,
+        is_class_var: bool,
+    ) -> bool {
+        let Some(literal) = self.static_class_literal(db) else {
+            return !self.own_class_member(db, env, None, name).is_undefined();
+        };
+        if literal.has_own_slot_descriptor(db, name) {
+            return !is_class_var;
+        }
+        if literal.provides_receiver_attribute(db, name, is_class_var) {
+            return true;
+        }
+
+        // Class lookup includes bare class-body declarations and generated members.
+        // Outside protocols we trust these declarations, subject to the ClassVar check.
+        let scope = literal.body_scope(db);
+        let symbol = place_table(db, scope).symbol_id(name);
+        if !literal.is_protocol(db) {
+            let class_member = self.own_class_member(db, env, None, name);
+            if !is_class_var || class_member.inner.is_class_var() || symbol.is_none() {
+                return !class_member.is_undefined();
+            }
+        }
+
+        // A protocol must supply a value. Likewise, an ordinary instance annotation
+        // cannot implement a ClassVar. Stubs treat bare annotations as bindings.
+        let Some(symbol) = symbol else {
+            return false;
+        };
+        let use_def = use_def_map(db, scope);
+        use_def.end_of_scope_symbol_bindings(symbol).any(|binding| {
+            binding
+                .binding
+                .is_defined_and(|definition| !is_bare_annotation(db, definition))
+                && binding_reachability(db, use_def, &binding).may_be_true()
+        })
+    }
+
+    /// Members that still need an implementation before this class can be instantiated.
+    // Inferring class members can call constructors that query abstractness again.
+    // Start with no abstract members while resolving these cycles.
+    #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size, cycle_initial=|_, _, _, _| FxIndexMap::default())]
+    fn abstract_members(self, db: &'db dyn Db) -> FxIndexMap<Name, AbstractMember<'db>> {
         fn type_as_abstract_method<'db>(
             db: &'db dyn Db,
             ty: Type<'db>,
@@ -289,19 +406,19 @@ impl<'db> ClassType<'db> {
             }
         }
 
-        let mut abstract_methods: FxIndexMap<Name, _> = FxIndexMap::default();
         let env = &ProgramEnvironment::from_file(self.class_literal(db).program_file(db));
+        let mut abstract_methods: FxIndexMap<Name, _> = FxIndexMap::default();
+        let mut has_protocol = false;
 
-        // Iterate through the MRO in reverse order,
-        // skipping `object` (we know it doesn't define any abstract methods)
-        for supercls in self.iter_mro(db).rev().skip(1) {
-            let ClassBase::Class(class) = supercls else {
-                continue;
-            };
-
-            // Currently we do not recognize dynamic classes as being able to define abstract methods,
-            // but we do recognise them as being able to override abstract methods defined in static classes.
-            let ClassLiteral::Static(class_literal) = class.class_literal(db) else {
+        // Iterate through the MRO in reverse order, skipping `object`, which has no abstract methods.
+        for class in self
+            .iter_mro(db)
+            .rev()
+            .skip(1)
+            .filter_map(ClassBase::into_class)
+        {
+            // Dynamic classes can override abstract methods, but we don't discover new ones on them.
+            let Some(class_literal) = class.static_class_literal(db) else {
                 abstract_methods
                     .retain(|name, _| class.own_class_member(db, env, None, name).is_undefined());
                 continue;
@@ -309,13 +426,13 @@ impl<'db> ClassType<'db> {
 
             let scope = class_literal.body_scope(db);
             let place_table = place_table(db, scope);
-            let use_def_map = use_def_map(db, class_literal.body_scope(db));
-            let can_be_implicitly_abstract =
-                !class_literal.file(db).is_stub(db) && class.is_protocol(db);
+            let use_def_map = use_def_map(db, scope);
+            let is_protocol = class_literal.is_protocol(db);
+            has_protocol |= is_protocol;
+            let is_stub = class_literal.file(db).is_stub(db);
+            let can_be_implicitly_abstract = is_protocol && !is_stub;
 
-            // Treat abstract methods from superclasses as having been overridden
-            // if this class has a synthesized method by that name,
-            // or this class has a `ClassVar` declaration by that name
+            // Synthesized methods and non-protocol ClassVar declarations override abstract methods.
             abstract_methods.retain(|name, _| {
                 if class_literal
                     .own_synthesized_member(db, env, None, None, name)
@@ -323,14 +440,13 @@ impl<'db> ClassType<'db> {
                 {
                     return false;
                 }
-
-                place_table.symbol_id(name).is_none_or(|symbol_id| {
-                    let declarations = use_def_map.end_of_scope_symbol_declarations(symbol_id);
-                    !place_from_declarations(db, env, declarations)
-                        .ignore_conflicting_declarations()
-                        .qualifiers
-                        .contains(TypeQualifiers::CLASS_VAR)
-                })
+                is_protocol
+                    || place_table.symbol_id(name).is_none_or(|symbol_id| {
+                        let declarations = use_def_map.end_of_scope_symbol_declarations(symbol_id);
+                        !place_from_declarations(db, env, declarations)
+                            .ignore_conflicting_declarations()
+                            .is_class_var()
+                    })
             });
 
             for (symbol_id, bindings_iterator) in use_def_map.all_end_of_scope_symbol_bindings() {
@@ -359,15 +475,18 @@ impl<'db> ClassType<'db> {
                 let Some(definition) = place_and_definition.first_definition else {
                     continue;
                 };
+                // A bare protocol annotation in a stub is a binding, but cannot implement a method.
+                if is_stub && is_protocol && is_bare_annotation(db, definition) {
+                    continue;
+                }
                 if let Some(kind) = type_as_abstract_method(db, ty, class) {
-                    let abstract_method = AbstractMethod {
+                    let abstract_method = AbstractMember {
                         defining_class: class,
                         definition,
-                        kind,
+                        method_kind: Some(kind),
                     };
                     abstract_methods.insert(name.clone(), abstract_method);
                 } else {
-                    // If this method is concrete, remove it from the map of abstract methods.
                     abstract_methods.shift_remove(name);
                 }
             }
@@ -377,8 +496,16 @@ impl<'db> ClassType<'db> {
             abstract_methods.retain(|name, _| !class_literal.has_own_slot_descriptor(db, name));
         }
 
+        if has_protocol {
+            let mut members = self.missing_protocol_attributes(db, env);
+            if !members.is_empty() {
+                // An abstract method takes precedence over a same-named protocol annotation.
+                members.extend(abstract_methods);
+                members.shrink_to_fit();
+                return members;
+            }
+        }
         abstract_methods.shrink_to_fit();
-
         abstract_methods
     }
 }
@@ -454,24 +581,15 @@ fn might_be_explicitly_abstract<'db>(db: &'db dyn Db, definition: Definition<'db
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
-pub(super) struct AbstractMethod<'db> {
-    pub(super) defining_class: ClassType<'db>,
-    pub(super) definition: Definition<'db>,
-    pub(super) kind: AbstractMethodKind,
+struct AbstractMember<'db> {
+    defining_class: ClassType<'db>,
+    definition: Definition<'db>,
+    /// `None` for a protocol attribute.
+    method_kind: Option<AbstractMethodKind>,
 }
 
-#[derive(Debug)]
-pub(super) struct FormattedAbstractMethods {
-    inner: String,
-
-    /// Boolean flag that indicates whether the wrapped string is an exhaustive
-    /// enumeration of *all* abstract methods on a class, or only an enumeration
-    /// of a truncated subset
-    pub(super) truncation_occurred: bool,
-}
-
-impl std::fmt::Display for FormattedAbstractMethods {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        self.inner.fmt(f)
-    }
+// Keep the dependency on the definition's AST local to this query.
+#[salsa::tracked(returns(copy))]
+fn is_bare_annotation<'db>(db: &'db dyn Db, definition: Definition<'db>) -> bool {
+    matches!(definition.kind(db), DefinitionKind::AnnotatedAssignment(assignment) if !assignment.has_value())
 }
