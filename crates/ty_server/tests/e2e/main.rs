@@ -44,6 +44,7 @@ mod inlay_hints;
 mod notebook;
 mod publish_diagnostics;
 mod pull_diagnostics;
+mod references;
 mod rename;
 mod script_preparation;
 mod semantic_tokens;

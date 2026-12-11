@@ -34,6 +34,7 @@
 //! traits in action.
 
 use crate::session::client::Client;
+use crate::session::index::DocumentError;
 use crate::session::{DocumentSnapshot, Session, SessionSnapshot};
 use lsp_server::RequestId;
 use std::borrow::Cow;
@@ -88,6 +89,11 @@ pub(super) trait BackgroundDocumentRequestHandler: RetriableRequestHandler {
     fn document_uri(
         params: &<<Self as RequestHandler>::RequestType as Request>::Params,
     ) -> Cow<'_, Uri>;
+
+    /// Captures the request's input while the session is available on the main thread.
+    fn snapshot_document(session: &Session, uri: &Uri) -> Result<DocumentSnapshot, DocumentError> {
+        session.snapshot_document(uri)
+    }
 
     /// Processes the request parameters and returns the LSP request result.
     ///
