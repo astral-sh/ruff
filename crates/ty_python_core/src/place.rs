@@ -45,7 +45,7 @@ pub enum PlaceExpr {
 }
 
 impl PlaceExpr {
-    /// Whether the key's syntax identifies a single subscript of a tracked place.
+    /// Returns whether we can track `base[slice]` as a distinct place given a trackable `base`.
     pub fn tracks_subscript(slice: &ast::Expr) -> bool {
         MemberExprBuilder::tracks_subscript(slice)
     }
@@ -173,7 +173,7 @@ impl<'a> PlaceExprRef<'a> {
         }
     }
 
-    /// The final subscript key, if it is a string or an integer that fits in an `i64`.
+    /// Returns the key if the place ends in a string or `i64` subscript.
     pub fn subscript_key(self) -> Option<SubscriptKey<'a>> {
         match self {
             Self::Symbol(_) => None,
@@ -404,7 +404,7 @@ impl PlaceTableBuilder {
             .map_or(&[], SmallVec::as_slice)
     }
 
-    /// Yield descendants whose first access after `base` is a subscript.
+    /// Yields descendants whose first access after `base` is a subscript.
     /// A write to `x[key]` can affect `x[0]` and `x[0].attr`, but leaves `x.attr[0]` alone.
     pub(super) fn subscript_places(
         &self,

@@ -1685,17 +1685,13 @@ pub(crate) fn effective_binding<'db>(
     binding: DefinitionState<'db>,
     kind: BindingKind,
 ) -> DefinitionState<'db> {
-    let DefinitionState::Defined(definition) = binding else {
-        return binding;
-    };
-    let discard = match kind {
+    if binding.is_defined_and(|definition| match kind {
         BindingKind::DictKeyAssignment => is_discarded_dict_key_assignment(db, definition),
         BindingKind::PossibleSubscriptAssignment => {
             infer_definition_types(db, definition).discards_dict_key_assignments()
         }
         _ => false,
-    };
-    if discard {
+    }) {
         DefinitionState::Deleted
     } else {
         binding

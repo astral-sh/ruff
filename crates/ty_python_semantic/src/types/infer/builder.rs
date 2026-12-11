@@ -9873,7 +9873,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             let place = place_from_bindings_with_reachability_cache(
                 db,
                 env,
-                bindings.clone(),
+                bindings,
                 self.reachability_cache(),
             );
             // The first definition may be a write to `kwargs[k]` or a loop header.
@@ -14234,14 +14234,12 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
                 builder.discard_dict_key_assignments_for(self.binding);
                 bound_ty = declared_ty.unwrap_or_else(Type::unknown);
             }
-        } else if let AnyNodeRef::ExprSubscript(subscript) = self.node {
-            let ast::ExprSubscript { value, slice, .. } = subscript;
+        } else if let AnyNodeRef::ExprSubscript(ast::ExprSubscript { value, slice, .. }) = self.node
+        {
             let value_ty = builder
                 .try_expression_type(value)
                 .unwrap_or_else(|| builder.infer_expression(value, TypeContext::default()));
 
-            // For `d[k] = v`, this binding can represent `d["a"]`. If `k` cannot
-            // equal `"a"`, the write contributes no value to that key's union.
             let computed_key = !PlaceExpr::tracks_subscript(slice);
             if !value_ty.is_typed_dict()
                 && !Self::is_safe_mutable_class(db, env, value_ty, computed_key)
@@ -14255,19 +14253,18 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
                     .place(self.binding.place(db))
                     .subscript_key()
                 && let Some(written_key) = builder.try_expression_type(slice)
-                && equality_truthiness(
-                    db,
-                    env,
-                    match key {
-                        SubscriptKey::String(name) => Type::string_literal(db, name),
-                        SubscriptKey::Int(index) => Type::int_literal(index),
-                    },
-                    written_key,
-                    ComparisonSoundnessPolicy::CONSERVATIVE,
-                )
-                .is_always_false()
             {
-                bound_ty = Type::Never;
+                // If the written key can never equal this entry's key, the write
+                // contributes nothing to the union of possible values for this entry.
+                let tracked_key = match key {
+                    SubscriptKey::String(name) => Type::string_literal(db, name),
+                    SubscriptKey::Int(index) => Type::int_literal(index),
+                };
+                let policy = ComparisonSoundnessPolicy::CONSERVATIVE;
+                if equality_truthiness(db, env, tracked_key, written_key, policy).is_always_false()
+                {
+                    bound_ty = Type::Never;
+                }
             }
         }
 
@@ -14276,43 +14273,33 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
         inferred_ty
     }
 
-    /// Arbitrary `__getitem__`/`__setitem__` methods on a class do not
-    /// necessarily guarantee that the passed-in value for `__setitem__` is stored and
-    /// can be retrieved unmodified via `__getitem__`. Therefore, we currently only
-    /// perform assignment-based narrowing on a few built-in classes (`list`, `dict`,
-    /// `bytesarray`, `TypedDict`, and `collections` types) where we are confident that
-    /// this kind of narrowing can be performed soundly. This is the same approach as
-    /// pyright. TODO: Other standard library classes may also be considered safe. Also,
-    /// subclasses of these safe classes that do not override `__getitem__/__setitem__`
-    /// may be considered safe.
+    /// Returns whether we can assume a subscript read returns the value written by
+    /// `__setitem__` unchanged. Like pyright, we only trust a few standard library classes.
+    ///
+    /// TODO: Consider other standard library classes and subclasses that inherit both
+    /// `__getitem__` and `__setitem__` unchanged.
     fn is_safe_mutable_class(
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         computed_key: bool,
     ) -> bool {
-        const SAFE_MUTABLE_CLASSES: &[KnownClass] = &[
-            KnownClass::List,
+        const MAPPINGS: &[KnownClass] = &[
             KnownClass::Dict,
-            KnownClass::Bytearray,
             KnownClass::DefaultDict,
             KnownClass::ChainMap,
             KnownClass::Counter,
-            KnownClass::Deque,
             KnownClass::OrderedDict,
         ];
 
-        SAFE_MUTABLE_CLASSES.iter().any(|class| {
-            // A computed sequence index could be a slice. In that case individual
-            // elements of the RHS are stored at the affected indices.
-            if computed_key
-                && matches!(
-                    class,
-                    KnownClass::List | KnownClass::Bytearray | KnownClass::Deque
-                )
-            {
-                return false;
-            }
+        // A computed sequence index could be a slice, which stores individual elements
+        // of the assigned iterable at the affected indices.
+        let sequences: &[KnownClass] = if computed_key {
+            &[]
+        } else {
+            &[KnownClass::List, KnownClass::Bytearray, KnownClass::Deque]
+        };
+        MAPPINGS.iter().chain(sequences).any(|class| {
             let safe_mutable_class = class.to_instance(db, env);
             ty.is_equivalent_to(db, env, safe_mutable_class)
                 || ty

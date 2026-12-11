@@ -9,6 +9,9 @@ use ruff_python_ast::{self as ast, AnyNodeRef, Expr, HasNodeIndex};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use smallvec::SmallVec;
 
+use crate::ExpressionNodeKey;
+use crate::LoopHeaderId;
+use crate::ProgramFile;
 use crate::ast_node_ref::AstNodeRef;
 use crate::builder::environment_check;
 use crate::member::ScopedMemberId;
@@ -19,7 +22,7 @@ use crate::scope::{FileScopeId, ScopeId};
 use crate::symbol::ScopedSymbolId;
 use crate::unpack::{Unpack, UnpackPosition};
 use crate::use_def::BindingWithConstraintsIterator;
-use crate::{Db, ExpressionNodeKey, LoopHeaderId, Program, ProgramFile, SemanticIndex};
+use crate::{Db, Program, SemanticIndex};
 
 /// A definition of a place.
 ///
@@ -716,12 +719,12 @@ impl<'db> DefinitionNodeRef<'_, 'db> {
                 value,
                 assignment,
                 overwrites,
-            }) => DefinitionKind::DictKeyAssignment(DictKeyAssignmentKind {
+            }) => DefinitionKind::DictKeyAssignment(Box::new(DictKeyAssignmentKind {
                 key: AstNodeRef::new(parsed, key),
                 value: AstNodeRef::new(parsed, value),
                 assignment,
                 overwrites,
-            }),
+            })),
             DefinitionNodeRef::For(ForStmtDefinitionNodeRef {
                 unpack,
                 node,
@@ -940,7 +943,8 @@ pub enum DefinitionKind<'db> {
     Assignment(AssignmentDefinitionKind<'db>),
     AnnotatedAssignment(AnnotatedAssignmentDefinitionKind),
     AugmentedAssignment(AstNodeRef<ast::StmtAugAssign>),
-    DictKeyAssignment(DictKeyAssignmentKind<'db>),
+    // Keep the overwrite information out of the inline size of every definition.
+    DictKeyAssignment(Box<DictKeyAssignmentKind<'db>>),
     For(ForStmtDefinitionKind<'db>),
     Comprehension(ComprehensionDefinitionKind<'db>),
     Parameter(ParameterDefinitionNodeKind),
@@ -1549,8 +1553,8 @@ impl<'db> DictKeyAssignmentKind<'db> {
         self.assignment
     }
 
-    /// Later computed entries `(Some(key), value)` and nonliteral unpackings
-    /// `(None, mapping)` in the same dictionary, in source order.
+    /// Returns later entries that could overwrite this key, in source order. Computed
+    /// entries are `(Some(key), value)` and nonliteral unpackings are `(None, mapping)`.
     pub fn overwrites(
         &self,
         db: &'db dyn Db,
@@ -1565,8 +1569,9 @@ impl<'db> DictKeyAssignmentKind<'db> {
     }
 }
 
-/// Share the possible overwrites across all keys in a dictionary. Storing each key's
-/// suffix separately would take quadratic space for alternating literal and computed keys.
+/// The computed entries and unpackings shared by the literal keys of one dictionary.
+/// Storing each key's suffix separately would take quadratic space for alternating literal
+/// and computed keys.
 #[salsa::tracked(debug, heap_size=ruff_memory_usage::heap_size)]
 pub(crate) struct DictKeyOverwrites<'db> {
     #[tracked]

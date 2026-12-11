@@ -221,10 +221,8 @@ reveal_type(x12[0][3]["b"])  # revealed: int
 
 ## Key narrowing through dictionary unpacking
 
-ty processes an unpacked dictionary literal as if its entries appeared in place. Later entries
-replace earlier entries, including any narrowing for their nested keys. For a key missing from the
-replacement dictionary, ty falls back to the replacement dictionary's value type even though the
-lookup raises `KeyError` at runtime.
+Unpacking a dictionary literal preserves its key bindings. Later entries replace earlier entries,
+including any narrowing for their nested keys.
 
 ```py
 d = {"outer": {"stale": 1}, **{"outer": {"current": 2}}}
@@ -253,8 +251,8 @@ def timeout_ms(overrides: dict[str, float | None]) -> float:
     return options["timeout"] * 1000  # error: [unsupported-operator]
 ```
 
-Each key can keep its own default or take a value from `overrides`. The default host string cannot
-become the timeout, so checking for `None` is enough to make the multiplication safe.
+Each key can keep its own default or take a value from `overrides`. The host default doesn't add
+`str` to the type of `options["timeout"]`, so checking for `None` makes the multiplication safe.
 
 ```py
 def guarded_timeout_ms(overrides: dict[str, float | None]) -> float | None:
@@ -405,8 +403,8 @@ def _(name: str):
 
 ## Augmented assignment with an unknown key
 
-The right-hand side still sees the old value. The write can change any entry, while attributes of
-the dictionary keep their narrowed types.
+The right-hand side reads the old value of `counts["a"]`. The write can change any entry, while
+attributes of the dictionary keep their narrowed types.
 
 ```py
 class Counts(dict[str, int]):
@@ -601,7 +599,8 @@ def _(y: Y):
 
 ## Passing possibly overwritten keys as keyword arguments
 
-Either kind of write below can set an argument to `None`. Only `a` accepts it.
+Both `**overrides` and `kwargs[name] = None` can leave `b` set to `None`, which `f` rejects.
+Assigning a string to `b` afterwards makes the call safe.
 
 ```py
 def f(a: int | None, b: str, **extra: object): ...
@@ -619,8 +618,7 @@ def _(name: str):
 
 ## Known key values after loop replacements
 
-When a new dictionary matches the declared type, its known key values carry over to subsequent
-iterations.
+An accepted dictionary replacement contributes its known key values to subsequent iterations.
 
 ```py
 def accepted():
@@ -692,8 +690,8 @@ def f(c: C, repeat: bool) -> int:
     return c.values["a"]
 ```
 
-Here the assignment depends on the type of `c.values["a"]` at the start of the iteration, which in
-turn depends on the assignment. The getter still determines the type of the read.
+The same applies when the assigned dictionary depends on a key read from an earlier iteration.
+Inferring that assignment must converge without using the setter's input type for getter reads.
 
 ```py
 def loop_carried_value(c: C, repeat: bool) -> int:
