@@ -950,6 +950,25 @@ reveal_type(D(1))  # revealed: D[int]
 wrong_innards: D[int] = D("five")
 ```
 
+### Metaclass `__call__`, `__new__`, and `__init__`
+
+A metaclass `__call__` and a `__new__` that accept arbitrary arguments do not prevent us from
+inferring the type parameter from `__init__`, which runs after both of them:
+
+```py
+class Meta(type):
+    def __call__(cls, *args, **kwargs):
+        return super().__call__(*args, **kwargs)
+
+class C[T](metaclass=Meta):
+    def __new__(cls, *args, **kwargs):
+        return object.__new__(cls)
+
+    def __init__(self, x: T) -> None: ...
+
+reveal_type(C(int()))  # revealed: C[int]
+```
+
 ### Reordered type arguments in `__new__`
 
 ```py
