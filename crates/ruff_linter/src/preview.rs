@@ -372,8 +372,7 @@ pub(crate) const fn is_rule_categories_enabled(preview: PreviewMode) -> bool {
 }
 
 // https://github.com/astral-sh/ruff/pull/31727
-// TODO: When stabilizing the split, rename `C413` to `unnecessary-list-call-around-sorted`
-// and move the `reversed()` cases to their own mdtest.
+// TODO: When stabilizing the split, move the `reversed()` cases to their own mdtest.
 pub(crate) const fn is_reversed_sorted_split_enabled(settings: &LinterSettings) -> bool {
     settings.preview.is_enabled()
 }

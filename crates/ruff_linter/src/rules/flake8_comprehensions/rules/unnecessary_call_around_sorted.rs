@@ -9,8 +9,8 @@ use crate::rules::flake8_comprehensions::fixes;
 use crate::{AlwaysFixableViolation, Applicability, Fix};
 
 /// ## What it does
-/// Checks for unnecessary `list()` or `reversed()` calls around `sorted()`
-/// calls.
+/// Checks for unnecessary `list()` calls around `sorted()`. In stable mode,
+/// this rule also checks for `reversed()` calls around `sorted()`.
 ///
 /// ## Why is this bad?
 /// It is unnecessary to use `list()` around `sorted()`, as the latter already
@@ -52,19 +52,19 @@ use crate::{AlwaysFixableViolation, Applicability, Fix};
 /// [`unnecessary-reversed-call-around-sorted`]: https://docs.astral.sh/ruff/rules/unnecessary-reversed-call-around-sorted/
 #[derive(ViolationMetadata)]
 #[violation_metadata(stable_since = "v0.0.73", category = Category::Performance)]
-pub(crate) struct UnnecessaryCallAroundSorted {
+pub(crate) struct UnnecessaryListCallAroundSorted {
     func: UnnecessaryFunction,
 }
 
-impl AlwaysFixableViolation for UnnecessaryCallAroundSorted {
+impl AlwaysFixableViolation for UnnecessaryListCallAroundSorted {
     #[derive_message_formats]
     fn message(&self) -> String {
-        let UnnecessaryCallAroundSorted { func } = self;
+        let UnnecessaryListCallAroundSorted { func } = self;
         format!("Unnecessary `{func}()` call around `sorted()`")
     }
 
     fn fix_title(&self) -> String {
-        let UnnecessaryCallAroundSorted { func } = self;
+        let UnnecessaryListCallAroundSorted { func } = self;
         format!("Remove unnecessary `{func}()` call")
     }
 }
@@ -91,9 +91,9 @@ impl AlwaysFixableViolation for UnnecessaryCallAroundSorted {
 /// order of elements with equal sort keys, while `reversed()` reverses it.
 ///
 /// ## See also
-/// In stable mode, [`unnecessary-call-around-sorted`] (`C413`) covers this case.
+/// In stable mode, [`unnecessary-list-call-around-sorted`] (`C413`) covers this case.
 ///
-/// [`unnecessary-call-around-sorted`]: https://docs.astral.sh/ruff/rules/unnecessary-call-around-sorted/
+/// [`unnecessary-list-call-around-sorted`]: https://docs.astral.sh/ruff/rules/unnecessary-list-call-around-sorted/
 #[derive(ViolationMetadata)]
 #[violation_metadata(preview_since = "NEXT_RUFF_VERSION", category = Category::Complexity)]
 pub(crate) struct UnnecessaryReversedCallAroundSorted;
@@ -136,9 +136,8 @@ pub(crate) fn unnecessary_call_around_sorted(
         UnnecessaryFunction::Reversed if is_reversed_sorted_split_enabled(checker.settings()) => {
             checker.report_diagnostic_if_enabled(UnnecessaryReversedCallAroundSorted, expr.range())
         }
-        func => {
-            checker.report_diagnostic_if_enabled(UnnecessaryCallAroundSorted { func }, expr.range())
-        }
+        func => checker
+            .report_diagnostic_if_enabled(UnnecessaryListCallAroundSorted { func }, expr.range()),
     };
     let Some(mut diagnostic) = diagnostic else {
         return;

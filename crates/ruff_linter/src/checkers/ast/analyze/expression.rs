@@ -887,7 +887,7 @@ pub(crate) fn expression(expr: &Expr, checker: &Checker) {
                 flake8_comprehensions::rules::unnecessary_list_call(checker, expr, call);
             }
             if checker.any_rule_enabled(&[
-                Rule::UnnecessaryCallAroundSorted,
+                Rule::UnnecessaryListCallAroundSorted,
                 Rule::UnnecessaryReversedCallAroundSorted,
             ]) {
                 flake8_comprehensions::rules::unnecessary_call_around_sorted(
