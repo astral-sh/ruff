@@ -36,7 +36,8 @@ use crate::types::typevar::{
 use crate::types::variance::VarianceInferable;
 use crate::types::visitor::{
     TypeCollector, TypeVisitor, any_over_type, any_over_type_expanding_aliases,
-    any_over_type_including_alias_arguments, walk_type_with_recursion_guard,
+    any_over_type_including_alias_arguments, may_contain_typevar_matching,
+    walk_type_with_recursion_guard,
 };
 use crate::types::{
     ApplyTypeMappingVisitor, BindingContext, BoundTypeVarInstance, CallableType, CallableTypes,
@@ -5184,9 +5185,9 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
             }
 
             // Special case: `formal` and `actual` are both tuples.
-            (Type::NominalInstance(formal), Type::NominalInstance(actual))
-                if let Some(formal_tuple) = formal.tuple_spec(db, self.env)
-                    && let Some(actual_tuple) = actual.tuple_spec(db, self.env) =>
+            (Type::NominalInstance(formal_instance), Type::NominalInstance(actual_instance))
+                if let Some(formal_tuple) = formal_instance.tuple_spec(db, self.env)
+                    && let Some(actual_tuple) = actual_instance.tuple_spec(db, self.env) =>
             {
                 if let TupleSpec::Variable(formal_variable) = &*formal_tuple
                     && let VariableSegment::TypeVarTuple(typevartuple) = formal_variable.variable()
@@ -5250,6 +5251,53 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
                     }
                     self.add_type_mapping(typevartuple, packed, variance);
                     return Ok(());
+                }
+
+                // Resizing merges evidence from different lengths when a prefix overlaps
+                // a suffix. Let the solver consider each alignment separately.
+                if let (TupleSpec::Variable(formal_var), TupleSpec::Variable(actual_var)) =
+                    (&*formal_tuple, &*actual_tuple)
+                    && relation_directions(formal_var, actual_var, relation_polarity)
+                        .any(|(source, target)| source.has_gradual_overlap(db, self.env, target))
+                    // Repeated nested packs still need element-wise inference.
+                    && !may_contain_typevar_matching(db, self.env, formal, |var| {
+                        var.is_typevartuple(db) && var.is_inferable(db, self.inferable)
+                    })
+                {
+                    let Some(when @ ConstraintSet::Valid(diagram)) =
+                        self.constraint_for_relation(formal, actual, relation_polarity)
+                    else {
+                        return Ok(());
+                    };
+
+                    // An empty segment can erase constraints from longer tuples. For example,
+                    // `tuple[int, *tuple[Any, ...]]` matches `tuple[*tuple[T, ...], int]` at
+                    // length one for every `T`.
+                    let element = formal_var.variable().element_type(db);
+                    if !may_contain_typevar_matching(db, self.env, element, |var| {
+                        var.is_inferable(db, self.inferable) && !diagram.mentions_typevar(var)
+                    }) {
+                        return self.infer_from_constraint_set(when);
+                    }
+
+                    // If the empty segment already proves assignability, use longer matches
+                    // only for fallback inference. They may all violate the bound on `T`.
+                    // If other variables still need solving, retain element-wise inference.
+                    if when.is_trivially_always_satisfied() {
+                        let nonempty = Type::tuple(TupleType::mixed(
+                            db,
+                            self.env,
+                            formal_var.iter_prefix_elements().chain([element]),
+                            element,
+                            formal_var.iter_suffix_elements(),
+                        ));
+                        if let Some(longer) =
+                            self.constraint_for_relation(nonempty, actual, relation_polarity)
+                        {
+                            self.project_for_legacy_fallback(&self.analyze_constraint_set(longer));
+                        }
+                        return Ok(());
+                    }
                 }
 
                 let Some(most_precise_length) = formal_tuple.len().most_precise(actual_tuple.len())

@@ -373,6 +373,94 @@ reveal_type(takes_homogeneous_tuple((42,)))  # revealed: Literal[42]
 reveal_type(takes_homogeneous_tuple((42, 43)))  # revealed: Literal[42, 43]
 ```
 
+## Inferring type arguments from overlapping tuple prefixes and suffixes
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+For `pick`, the second element must be `bytes` at length two and `str` at length four or more. Only
+length three lets the `int` in the argument's prefix match `T` in the parameter's suffix. Replacing
+`int` with `float` violates the bound on `T`.
+
+```py
+from typing import Any, TypeVar
+
+T = TypeVar("T", bound=int)
+
+def pick(x: tuple[*tuple[str, ...], T, bytes]) -> T:
+    return x[-2]
+
+def use(x: tuple[str, int, *tuple[Any, ...]]) -> int:
+    reveal_type(pick(x))  # revealed: int
+    return pick(x)
+
+def _(x: tuple[str, float, *tuple[Any, ...]]):
+    # error: [invalid-argument-type] "Argument type `float` does not satisfy upper bound `int`"
+    pick(x)
+```
+
+The argument's suffix can also overlap the parameter's prefix.
+
+```py
+def pick_second(x: tuple[bytes, T, *tuple[str, ...]]) -> T:
+    return x[1]
+
+def _(x: tuple[*tuple[Any, ...], bool, str]):
+    reveal_type(pick_second(x))  # revealed: bool
+```
+
+At length two, the first element determines `U`. At length three, the second element does. Both
+lengths fit, so both types contribute to the result.
+
+```py
+U = TypeVar("U")
+
+def penultimate(x: tuple[*tuple[int, ...], U, bytes]) -> U:
+    return x[-2]
+
+def _(x: tuple[int, bytes, *tuple[Any, ...]]):
+    reveal_type(penultimate(x))  # revealed: bytes | int
+```
+
+At length one, the variable segment is empty. Longer tuples can still tell us about `T`. If the
+first element is `str`, only length one fits, leaving `T` unknown.
+
+```py
+def drop_last(x: tuple[*tuple[T, ...], object]) -> tuple[T, ...]:
+    return x[:-1]
+
+def _(x: tuple[int, *tuple[Any, ...]], y: tuple[str, *tuple[Any, ...]]):
+    reveal_type(drop_last(x))  # revealed: tuple[int | Any, ...]
+    reveal_type(drop_last(y))  # revealed: tuple[Unknown, ...]
+```
+
+The shortest match can also constrain a different type variable in the fixed prefix.
+
+```py
+def middle(x: tuple[T, *tuple[U, ...], int]) -> tuple[U, ...]:
+    return x[1:-1]
+
+def _(x: tuple[bool, int, *tuple[Any, ...]]):
+    reveal_type(middle(x))  # revealed: tuple[int | Any, ...]
+```
+
+Repeated uses of a type variable tuple in the fixed prefix still combine their elements position by
+position.
+
+```py
+from typing import TypeVarTuple
+
+Ts = TypeVarTuple("Ts")
+
+def first(x: tuple[tuple[*Ts], tuple[*Ts], *tuple[int, ...], bytes]) -> tuple[*Ts]:
+    return x[0]
+
+def _(x: tuple[tuple[str], tuple[bool], int, *tuple[Any, ...]]):
+    reveal_type(first(x))  # revealed: tuple[str | bool]
+```
+
 ## Inferring tuple parameter types from unions
 
 ```toml
