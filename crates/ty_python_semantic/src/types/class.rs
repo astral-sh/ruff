@@ -164,6 +164,8 @@ bitflags::bitflags! {
         const HAS_CUSTOM_GETATTRIBUTE = 1 << 2;
         /// An unknown base may provide an attribute-interception method.
         const HAS_DYNAMIC_GETATTRIBUTE = 1 << 3;
+        /// The class inherits from Django's `Model`.
+        const DJANGO_MODEL = 1 << 4;
     }
 }
 
