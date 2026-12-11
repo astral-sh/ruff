@@ -4010,7 +4010,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
     }
 
     /// Has the conjunction of the constraints collected so far reduced to `never`?
-    pub(super) fn is_trivially_unsatisfiable(&self) -> bool {
+    pub(super) fn is_trivially_never_satisfied(&self) -> bool {
         self.pending.is_trivially_never_satisfied()
     }
 

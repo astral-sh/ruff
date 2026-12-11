@@ -6899,7 +6899,7 @@ fn infer_generic_arguments<'db>(
     let tcx = arguments.tcx(db);
     // Intersecting with return constraints cannot make the argument constraints satisfiable.
     // Retry without the expected type to recover a specialization for diagnostics.
-    if tcx.expected_type().is_some() && builder.is_trivially_unsatisfiable() {
+    if tcx.expected_type().is_some() && builder.is_trivially_never_satisfied() {
         return Some(GenericSolution::Retry);
     }
     let return_context = infer_return_constraints(
