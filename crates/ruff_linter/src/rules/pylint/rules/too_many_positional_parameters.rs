@@ -56,7 +56,7 @@ use crate::codes::Category;
 ///
 /// [override]: https://docs.python.org/3/library/typing.html#typing.override
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "0.16.0", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "0.16.0", category = Category::Restriction)]
 pub(crate) struct TooManyPositionalParameters {
     c_pos: usize,
     max_pos: usize,
