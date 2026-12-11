@@ -1755,11 +1755,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             place_from_binding_declarations(db, env, sources, is_import, self.reachability_cache())
         };
         let declared = if let Some((scope, symbol)) = owner {
-            let mut declared = resolve(
-                self.index
-                    .use_def_map(db, scope)
-                    .end_of_scope_declaration_sources(symbol.into()),
-            );
+            let owner_use_def = self.index.use_def_map(db, scope);
+            let sources = if scope.is_global() {
+                owner_use_def.end_of_scope_declaration_sources(symbol.into())
+            } else {
+                // A closure can run on paths that return before the end of the owning function.
+                // Use all reachable declarations, as we do for nonlocal reads without a snapshot.
+                // This can include annotations and imports shadowed before the closure was defined.
+                owner_use_def.reachable_declaration_sources(symbol.into())
+            };
+            let mut declared = resolve(sources);
             if !is_import && let Some(local) = use_def.declaration_sources_at_binding(binding) {
                 declared = declared.with_forwarding_scope(&resolve(local));
             }
