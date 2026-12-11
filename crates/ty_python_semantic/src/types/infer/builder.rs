@@ -711,16 +711,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
     }
 
-    /// Evaluates loads in this predicate with the assumptions used to select module exports.
-    pub(super) fn assume_module_initialized(&mut self) {
-        let db = self.db();
-        let scope = self.scope();
-        let use_def = self.index.use_def_map(db, scope.file_scope_id(db));
-        if let Some(cache) = ReachabilityEvaluationCache::for_import(db, scope, use_def) {
-            self.reachability_cache = OnceCell::from(Rc::new(cache));
-        }
-    }
-
     fn reachability_cache(&self) -> &ReachabilityEvaluationCache<'db> {
         self.reachability_cache
             .get_or_init(|| {

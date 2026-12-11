@@ -1548,10 +1548,8 @@ fn changing_a_conditional_call_updates_imported_bindings() -> anyhow::Result<()>
     db.write_dedented(
         "/src/dependency.py",
         r#"
-        import sys
         from callbacks import callback
 
-        sys.exit()
         value = 1
         if input():
             value = 2
