@@ -11,8 +11,8 @@ use ty_module_resolver::{
 
 use crate::dunder_all::dunder_all_names;
 use crate::reachability::{
-    NarrowingProjector, ProjectionSharing, ReachabilityEvaluationCache, evaluate_reachability,
-    evaluate_reachability_with_cache,
+    NarrowingProjector, PredicateEvaluator, ProjectionSharing, ReachabilityEvaluationCache,
+    evaluate_reachability, evaluate_reachability_with_cache,
 };
 use crate::types::{
     DeclaredType, KnownClass, MemberLookupPolicy, Type, TypeAndQualifiers, TypeQualifiers,
@@ -2050,12 +2050,15 @@ fn place_from_bindings_impl<'db>(
                             db,
                             env,
                             narrowing_constraint.narrowing_constraints(),
-                            predicates,
+                            PredicateEvaluator::for_graph(
+                                predicates,
+                                reachability_constraints,
+                                reachability_cache,
+                            ),
                             narrowing_constraint.predicate_narrowing_targets(),
                             binding.place(db),
                             binding_ty,
                         )
-                        .with_reachability_cache(reachability_cache, reachability_constraints)
                     })
                     .narrow(constraint, binding_ty, sharing),
             };

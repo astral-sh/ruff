@@ -559,8 +559,8 @@ fn analyze_pattern_predicate<'db>(
         return truthiness;
     }
 
-    let narrowed_subject_ty =
-        type_narrowed_by_previous_patterns(db, predicate, PatternSubjectExpansion::Expanded(mode));
+    let expansion = PatternSubjectExpansion::Expanded(mode);
+    let narrowed_subject_ty = type_narrowed_by_previous_patterns(db, predicate, expansion);
 
     // Consider a case where we match on a subject type of `Self` with an upper bound of `Answer`,
     // where `Answer` is a {YES, NO} enum. After a previous pattern matching on `NO`, the narrowed
@@ -574,7 +574,7 @@ fn analyze_pattern_predicate<'db>(
     // This check concerns the pattern itself. The cached type after the case also accounts for
     // its guard and may therefore retain values matched by the pattern.
     let next_narrowed_subject_ty = if predicate.guard(db).is_none() {
-        type_narrowed_after_pattern(db, predicate, PatternSubjectExpansion::Expanded(mode))
+        type_narrowed_after_pattern(db, predicate, expansion)
     } else {
         type_narrowed_by_pattern(db, predicate, narrowed_subject_ty)
     };
@@ -919,7 +919,7 @@ impl ReachabilitySegment {
 /// Predicates from one use-def map. An inference region can share their outcomes between
 /// reachability checks and narrowing projections that consult the same map.
 #[derive(Clone, Copy)]
-struct PredicateEvaluator<'a, 'db> {
+pub(crate) struct PredicateEvaluator<'a, 'db> {
     entries: &'a IndexSlice<ScopedPredicateId, Predicate<'db>>,
     cache: Option<&'a ReachabilityEvaluationCache<'db>>,
     required_outcomes: &'a [Option<bool>],
@@ -937,12 +937,12 @@ impl<'a, 'db> PredicateEvaluator<'a, 'db> {
         }
     }
 
-    fn for_graph(
+    /// Reuse cached and required outcomes only for the graph that assigned the predicate IDs.
+    pub(crate) fn for_graph(
         entries: &'a IndexSlice<ScopedPredicateId, Predicate<'db>>,
         constraints: &ReachabilityConstraints,
         cache: Option<&'a ReachabilityEvaluationCache<'db>>,
     ) -> Self {
-        // Both cached and required outcomes are indexed by graph-local predicate IDs.
         let cache = cache
             .filter(|cache| cache.primary_constraints == std::ptr::from_ref(constraints).addr());
         Self {
@@ -1116,7 +1116,7 @@ pub(crate) fn narrow_type_by_constraint<'db>(
         db,
         env,
         evaluator.narrowing_constraints(),
-        evaluator.predicates(),
+        PredicateEvaluator::uncached(evaluator.predicates(), &[]),
         evaluator.predicate_narrowing_targets(),
         place,
         base_ty,
@@ -1267,12 +1267,11 @@ fn evaluate_projected_narrowing_checkpoint<'db>(
         db,
         &env,
         evaluator.narrowing_constraints(),
-        use_def.predicates(),
+        PredicateEvaluator::uncached(use_def.predicates(), mode.assumptions(db, scope)),
         evaluator.predicate_narrowing_targets(),
         place,
         base_ty,
     );
-    projector.predicates.required_outcomes = mode.assumptions(db, scope);
     let root = projector.project(constraint, ProjectionRoot::Checkpoint);
     match root {
         ProjectedNarrowingNodeId::ALWAYS_FALSE => ProjectedNarrowingCheckpoint::Unreachable,
@@ -1343,7 +1342,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
         db: &'db dyn Db,
         env: &'a ProgramEnvironment<'db>,
         constraints: &'a NarrowingConstraints,
-        predicates: &'a IndexSlice<ScopedPredicateId, Predicate<'db>>,
+        predicates: PredicateEvaluator<'a, 'db>,
         predicate_narrowing_targets: &'a PredicateNarrowingTargets,
         place: ScopedPlaceId,
         base_ty: Type<'db>,
@@ -1352,7 +1351,7 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
             db,
             env,
             constraints,
-            predicates: PredicateEvaluator::uncached(predicates, &[]),
+            predicates,
             narrowing_predicates: predicate_narrowing_targets.for_place(place),
             place,
             base_ty,
@@ -1361,16 +1360,6 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
             graph: ProjectedNarrowingGraph::default(),
             narrowed_cache: FxHashMap::default(),
         }
-    }
-
-    pub(crate) fn with_reachability_cache(
-        mut self,
-        cache: Option<&'a ReachabilityEvaluationCache<'db>>,
-        constraints: &ReachabilityConstraints,
-    ) -> Self {
-        self.predicates =
-            PredicateEvaluator::for_graph(self.predicates.entries, constraints, cache);
-        self
     }
 
     /// Narrows a binding while reusing projections and shared suffixes from earlier bindings.
@@ -2373,21 +2362,15 @@ fn module_initialization_predicates<'db>(
     if terminal_reachability(end).is_some() {
         return Box::default();
     }
-    let mut pending = BTreeMap::<_, FxHashSet<_>>::new();
-    pending
-        .entry(constraints.get_interior_node(end).atom())
-        .or_default()
-        .insert(end);
+    let root = constraints.get_interior_node(end);
+    let mut pending = BTreeMap::from([(root.atom(), FxHashSet::from_iter([root]))]);
     let mut required = Vec::new();
-    while let Some((atom, paths)) = pending.pop_last() {
-        let nodes = paths.iter().map(|&id| constraints.get_interior_node(id));
+    while let Some((atom, nodes)) = pending.pop_last() {
         if pending.is_empty() {
-            let can_be_true = nodes
-                .clone()
-                .any(|node| node.if_true() != ScopedReachabilityConstraintId::ALWAYS_FALSE);
-            let can_be_false = nodes
-                .clone()
-                .any(|node| node.if_false() != ScopedReachabilityConstraintId::ALWAYS_FALSE);
+            const FALSE: ScopedReachabilityConstraintId =
+                ScopedReachabilityConstraintId::ALWAYS_FALSE;
+            let can_be_true = nodes.iter().any(|node| node.if_true() != FALSE);
+            let can_be_false = nodes.iter().any(|node| node.if_false() != FALSE);
             if can_be_true != can_be_false {
                 if required.is_empty() {
                     required.resize(atom.index() + 1, None);
@@ -2395,15 +2378,16 @@ fn module_initialization_predicates<'db>(
                 required[atom.index()] = Some(can_be_true);
             }
         }
-        for child in nodes.flat_map(|node| [node.if_true(), node.if_false()]) {
+        for child in nodes
+            .into_iter()
+            .flat_map(|node| [node.if_true(), node.if_false()])
+        {
             match terminal_reachability(child) {
                 Some(Truthiness::AlwaysFalse) => {}
                 Some(_) => return required.into_boxed_slice(),
                 None => {
-                    pending
-                        .entry(constraints.get_interior_node(child).atom())
-                        .or_default()
-                        .insert(child);
+                    let node = constraints.get_interior_node(child);
+                    pending.entry(node.atom()).or_default().insert(node);
                 }
             }
         }
@@ -2801,7 +2785,7 @@ class TargetB:
                     &db,
                     &env,
                     &constraints,
-                    &predicates,
+                    PredicateEvaluator::uncached(&predicates, &[]),
                     evaluator.predicate_narrowing_targets(),
                     ScopedPlaceId::Symbol(x),
                     Type::unknown(),
