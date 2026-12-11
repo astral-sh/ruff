@@ -411,7 +411,7 @@ pub const DEFAULT_SELECTORS: &[RuleSelector] = &[
     RuleSelector::rule(Rule::UnnecessarySubscriptReversal), // C415
     RuleSelector::rule(Rule::UnnecessaryMap), // C417
     RuleSelector::rule(Rule::UnnecessaryLiteralWithinDictCall), // C418
-    RuleSelector::rule(Rule::UnnecessaryComprehensionInCall), // C419
+    RuleSelector::rule(Rule::UnnecessaryComprehensionInAnyOrAll), // C419
     RuleSelector::rule(Rule::EmptyDocstring), // D419
     RuleSelector::rule(Rule::CallDatetimeToday), // DTZ002
     RuleSelector::rule(Rule::CallDatetimeUtcnow), // DTZ003
