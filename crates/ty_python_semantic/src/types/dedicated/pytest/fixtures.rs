@@ -192,11 +192,7 @@ impl<'db> FixtureBinding<'db> {
 ///
 /// The caller identifies a parameter name or an empty parameter slot. A fixture may request
 /// an overridden fixture of the same name, so exclude the declaration itself before deduplicating.
-#[cfg_attr(
-    not(test),
-    expect(dead_code, reason = "Used by fixture completions in a follow-up")
-)]
-fn pytest_fixture_names<'db>(
+pub fn pytest_fixture_names<'db>(
     db: &'db dyn Db,
     file: ProgramFile<'db>,
     function: &ast::StmtFunctionDef,

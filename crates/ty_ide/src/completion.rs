@@ -23,7 +23,7 @@ use ty_python_semantic::HasType;
 use ty_python_semantic::importer::{ImportRequest, Importer};
 use ty_python_semantic::types::{SpecialFormType, UnionType};
 use ty_python_semantic::{
-    Completion as SemanticCompletion, NameKind, SemanticModel,
+    Completion as SemanticCompletion, NameKind, SemanticModel, pytest_fixture_names,
     types::{CycleDetector, KnownClass, Type},
 };
 
@@ -85,6 +85,15 @@ pub fn completion<'db>(
             for &keyword in keywords {
                 completions
                     .add(CompletionBuilder::keyword(keyword.as_str()).context_specific(true));
+            }
+        }
+        ContextKind::ParameterName(function) => {
+            for name in pytest_fixture_names(db, program_file, function, offset) {
+                completions.add(
+                    Completion::builder(name)
+                        .kind(CompletionKind::Variable)
+                        .context_specific(true),
+                );
             }
         }
         ContextKind::Import(ref import) => {
@@ -751,6 +760,7 @@ struct Context<'m> {
 #[derive(Debug)]
 enum ContextKind<'m> {
     Keywords(&'static [ContextualKeyword]),
+    ParameterName(&'m ast::StmtFunctionDef),
     Import(ImportStatement<'m>),
     NonImport(ContextNonImport<'m>),
 }
@@ -812,7 +822,7 @@ impl<'m> Context<'m> {
         let kind = if let Some(keywords) = cursor.incomplete_keywords() {
             ContextKind::Keywords(keywords)
         } else if cursor.is_in_definition_place() {
-            return None;
+            ContextKind::ParameterName(cursor.parameter_name_function()?)
         } else if let Some(import) =
             ImportStatement::detect(db, file.as_importing_file(db), &cursor)
         {
@@ -837,10 +847,12 @@ impl<'m> Context<'m> {
         let type_checking_block = Some(TypeCheckingBlock::at_cursor(self.cursor.range));
 
         match self.kind {
-            ContextKind::Keywords(_) | ContextKind::Import(_) => CollectionContext {
-                type_checking_block,
-                ..CollectionContext::none()
-            },
+            ContextKind::Keywords(_) | ContextKind::ParameterName(_) | ContextKind::Import(_) => {
+                CollectionContext {
+                    type_checking_block,
+                    ..CollectionContext::none()
+                }
+            }
             ContextKind::NonImport(_) => {
                 let env = model.program_environment();
                 let exception_ty = self.cursor.exception_ty(db, &env);
@@ -1154,6 +1166,70 @@ impl<'m> ContextCursor<'m> {
         self.is_in_variable_binding()
     }
 
+    /// Returns the function whose parameter name is being defined, including an empty
+    /// slot after an opening parenthesis or comma. A lambda has its own parameter list.
+    fn parameter_name_function(&self) -> Option<&'m ast::StmtFunctionDef> {
+        let mut ancestors = self.covering_node.ancestors();
+        ancestors.find(|node| matches!(node, AnyNodeRef::Parameters(_)))?;
+        let AnyNodeRef::StmtFunctionDef(function) = ancestors.next()? else {
+            return None;
+        };
+
+        let previous = self
+            .tokens_before
+            .iter()
+            .rev()
+            .find(|token| token.end() <= self.range.start() && !token.kind().is_trivia())?;
+        if !matches!(previous.kind(), TokenKind::Lpar | TokenKind::Comma) {
+            return None;
+        }
+
+        // Pytest passes fixtures by keyword, so the slot must accept a required
+        // keyword argument. The AST omits the `/` and bare `*` separators.
+        let parameters = &function.parameters;
+        if parameters
+            .kwarg
+            .as_ref()
+            .is_some_and(|kwarg| kwarg.end() <= self.offset)
+        {
+            return None;
+        }
+
+        // In `def test(<cursor>, /)`, the parser has no positional-only parameter yet.
+        let before_slash = parameters
+            .posonlyargs
+            .last()
+            .map_or(previous.end(), Ranged::end);
+        let separator = self
+            .tokens
+            .after(before_slash)
+            .iter()
+            .find(|token| !token.kind().is_trivia() && token.kind() != TokenKind::Comma);
+        if separator
+            .is_some_and(|token| token.kind() == TokenKind::Slash && token.start() >= self.offset)
+        {
+            return None;
+        }
+
+        // After a positional parameter with a default, only a keyword-only
+        // parameter can be required. Ignore the partial name under the cursor.
+        let mut positional = parameters.posonlyargs.iter().chain(&parameters.args);
+        let last_default =
+            positional.rfind(|param| param.end() <= self.range.start() && param.default.is_some());
+        if let Some(last) = last_default
+            && !self
+                .tokens_before
+                .iter()
+                .rev()
+                .take_while(|token| token.start() >= last.end())
+                .any(|token| token.kind() == TokenKind::Star)
+        {
+            return None;
+        }
+
+        Some(function)
+    }
+
     /// Returns true when the cursor sits on a binding statement.
     /// E.g. naming a parameter, type parameter, or `for` `<name>`).
     fn is_in_variable_binding(&self) -> bool {
@@ -1169,15 +1245,8 @@ impl<'m> ContextCursor<'m> {
             ast::AnyNodeRef::StmtFor(stmt_for) => {
                 stmt_for.target.range().contains_range(self.range)
             }
-            // The AST does not produce `ast::AnyNodeRef::Parameter` nodes for keywords
-            // or otherwise invalid syntax. Rather they are captured in a
-            // `ast::AnyNodeRef::Parameters` node as "empty space". To ensure
-            // we still suppress suggestions even when the syntax is technically
-            // invalid we extract the token under the self and check if it makes
-            // up that "empty space" inside the Parameters Node. If it does, we know
-            // that we are still binding variables, just that the current state is
-            // syntactically invalid. Hence we suppress autocomplete suggestions
-            // also in those cases.
+            // Keywords and unfinished names can leave gaps between parameter nodes.
+            // Treat these as bindings so ordinary expression completions stay suppressed.
             ast::AnyNodeRef::Parameters(params) => {
                 if !params.range.contains_range(self.range) {
                     return false;
@@ -3370,7 +3439,9 @@ mod tests {
 
     use crate::CompletionCapabilities;
     use crate::completion::{Completion, completion};
-    use crate::tests::{CursorTest, CursorTestBuilder, SitePackagesCursorTestBuilder};
+    use crate::tests::{
+        CursorTest, CursorTestBuilder, SitePackagesCursorTestBuilder, pytest_cursor_test_builder,
+    };
 
     use super::{CompletionKind, CompletionSettings, token_suffix_by_kinds};
 
@@ -9278,6 +9349,127 @@ for foo, bar<CURSOR>
             builder.build().snapshot(),
             @"<No completions found>",
         );
+    }
+
+    #[test]
+    fn completes_pytest_fixture_names_without_imports() {
+        let builder = pytest_cursor_test_builder()
+            .source(
+                "conftest.py",
+                r#"
+                import pytest
+
+                @pytest.fixture
+                def database_connection(): ...
+                "#,
+            )
+            .source(
+                "test_users.py",
+                r#"
+                import pytest
+
+                @pytest.fixture(name="database_url")
+                def make_url(): ...
+
+                def test_users(data<CURSOR>): ...
+                "#,
+            )
+            .completion_test_builder()
+            .complete_function_parentheses()
+            .imports();
+
+        assert_snapshot!(builder.build().snapshot(), @r"
+        database_connection :: <no import edit>
+        database_url :: <no import edit>
+        ");
+    }
+
+    #[test]
+    fn completes_builtin_fixtures_in_an_empty_parameter_list() {
+        let builder = pytest_cursor_test_builder()
+            .source("test_files.py", "def test_files(<CURSOR>): ...")
+            .completion_test_builder()
+            .imports();
+
+        assert_snapshot!(builder.build().snapshot(), @r"
+        request :: <no import edit>
+        tmp_path :: <no import edit>
+        ");
+    }
+
+    #[test]
+    fn completes_an_empty_slot_in_an_unfinished_signature() {
+        let builder = pytest_cursor_test_builder()
+            .source("test_files.py", "def test_files(tmp_path, <CURSOR>")
+            .completion_test_builder();
+
+        assert_snapshot!(builder.build().snapshot(), @"request");
+    }
+
+    #[test]
+    fn skips_slots_that_cannot_accept_a_required_fixture() {
+        for source in [
+            "def test_files(**kwargs, <CURSOR>): ...",
+            "def test_files(option=False, <CURSOR>): ...",
+            "def test_files(option=False, tmp<CURSOR>): ...",
+            "def test_files(path, <CURSOR>, /): ...",
+            "def test_files(<CURSOR>, /): ...",
+        ] {
+            let builder = pytest_cursor_test_builder()
+                .source("test_files.py", source)
+                .completion_test_builder();
+
+            assert_eq!(
+                builder.build().snapshot(),
+                "<No completions found>",
+                "{source}"
+            );
+        }
+    }
+
+    #[test]
+    fn completes_keyword_only_fixtures_after_a_default() {
+        let builder = pytest_cursor_test_builder()
+            .source(
+                "test_files.py",
+                "def test_files(option=False, *, <CURSOR>): ...",
+            )
+            .completion_test_builder();
+
+        assert_snapshot!(builder.build().snapshot(), @r"
+        request
+        tmp_path
+        ");
+    }
+
+    #[test]
+    fn completes_fixture_dependencies_in_an_unfinished_signature() {
+        let builder = pytest_cursor_test_builder()
+            .source(
+                "conftest.py",
+                r#"
+                import pytest
+
+                @pytest.fixture
+                def database(): ...
+
+                @pytest.fixture
+                def database_client(tmp_path, data<CURSOR>
+                "#,
+            )
+            .completion_test_builder()
+            .skip_auto_import();
+
+        assert_snapshot!(builder.build().snapshot(), @"database");
+    }
+
+    #[test]
+    fn skips_fixture_names_in_ordinary_functions() {
+        let builder = pytest_cursor_test_builder()
+            .source("test_files.py", "def helper(tmp_<CURSOR>): ...")
+            .completion_test_builder();
+
+        assert_snapshot!(builder.build().snapshot(), @"<No completions found>");
     }
 
     #[test]
