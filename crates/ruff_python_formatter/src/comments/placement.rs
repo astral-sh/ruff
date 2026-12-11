@@ -1655,9 +1655,7 @@ fn handle_pattern_match_star_comment(comment: DecoratedComment) -> CommentPlacem
     CommentPlacement::dangling(comment.enclosing_node(), comment)
 }
 
-/// Handles trailing comments after the `**` in a pattern match item. The comments can either
-/// appear between the `**` and the identifier, or after the identifier (which is just an
-/// identifier, not a node).
+/// Handles dangling comments around a mapping pattern's `**rest` capture.
 ///
 /// ```python
 /// case {
@@ -1665,7 +1663,7 @@ fn handle_pattern_match_star_comment(comment: DecoratedComment) -> CommentPlacem
 ///     # dangling own line comment
 ///     rest  # dangling end of line comment
 ///     # dangling own line comment
-/// ): ...
+/// }: ...
 /// ```
 fn handle_pattern_match_mapping_comment<'a>(
     comment: DecoratedComment<'a>,
@@ -1697,8 +1695,12 @@ fn handle_pattern_match_mapping_comment<'a>(
     let mut tokens =
         SimpleTokenizer::new(source, TextRange::new(preceding_end, comment.start())).skip_trivia();
 
-    // If the remaining tokens from the previous node include `**`, mark as a dangling comment.
-    if tokens.any(|token| token.kind == SimpleTokenKind::DoubleStar) {
+    // Formatting moves comments between `**` and the name onto their own line before
+    // `**rest`. Keep them with the capture on the next pass, outside the preceding pattern.
+    if tokens.any(|token| {
+        token.kind == SimpleTokenKind::DoubleStar
+            || (token.kind == SimpleTokenKind::Comma && comment.line_position().is_own_line())
+    }) {
         CommentPlacement::dangling(comment.enclosing_node(), comment)
     } else {
         CommentPlacement::Default(comment)

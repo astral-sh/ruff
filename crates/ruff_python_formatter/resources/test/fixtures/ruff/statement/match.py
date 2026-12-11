@@ -374,6 +374,27 @@ match foo:
     case {**d}:
         pass
 
+    case {1: (x), **  # keep with rest
+          rest}:
+        pass
+
+    case {
+        1: (x),  # v
+        **  # mid
+        rest
+    }:
+        pass
+
+    case {
+        1: (
+            x
+            # inside the pattern
+        ),
+        # before the capture
+        **rest,
+    }:
+        pass
+
     case {
         **  # middle with single item
         b
