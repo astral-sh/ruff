@@ -151,7 +151,7 @@ Check the areas relevant to the change, including:
 
 Whenever a change adds or alters a diagnostic or a diagnostic's documentation,
 check each affected rule against the [documentation requirements in the
-diagnostics skill](../adding-ty-diagnostics/SKILL.md), even if the rule's
+diagnostics skill](../ty-diagnostics/SKILL.md), even if the rule's
 documentation is unchanged.
 
 Treat descriptions of the change and comments as claims to verify, not proof

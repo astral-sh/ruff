@@ -1,9 +1,9 @@
 ---
-name: adding-ty-diagnostics
+name: ty-diagnostics
 description: Use when a user says "add a ty rule", "add a ty diagnostic", "write this new ty diagnostic", "change a ty error message", "review ty diagnostics", or asks to add, update, or review ty checks, rule documentation, diagnostic messages, subdiagnostics, or concise output behavior.
 ---
 
-# Adding Ty Diagnostics
+# ty diagnostics
 
 Use this skill when adding a ty rule or adding, changing, or reviewing a ty diagnostic or its documentation.
 

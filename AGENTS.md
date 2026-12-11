@@ -187,7 +187,7 @@ The guidance in this section applies to edits to `ty*` crates, reviews of ty PRs
 When the task matches a more specific ty workflow, also read and follow that skill from the repository root:
 
 - Reviewing ty changes: `.agents/skills/review-ty-changes/SKILL.md`.
-- Adding new ty rules or changing or reviewing diagnostics or their documentation: `.agents/skills/adding-ty-diagnostics/SKILL.md`.
+- Adding new ty rules or changing or reviewing diagnostics or their documentation: `.agents/skills/ty-diagnostics/SKILL.md`.
 - Ecosystem report summaries: `.agents/skills/summarise-ecosystem-results/SKILL.md`.
 - Reproducing, investigating, or minimizing ecosystem or primer differences: `.agents/skills/minimizing-ty-ecosystem-changes/SKILL.md`.
 
