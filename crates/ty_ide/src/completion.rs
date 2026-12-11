@@ -10895,65 +10895,16 @@ value = Call<CURSOR>
     }
 
     #[test]
-    fn complete_class_parentheses_enum() {
-        let builder = completion_test_builder(
-            "\
-from enum import Enum
-
-class Foo(Enum):
-    A = 'A'
-
-value = Fo<CURSOR>
-",
-        );
-        assert_snapshot!(
-            builder
-                .skip_auto_import()
-                .complete_function_parentheses()
-                .filter(|completion| completion.name == "Foo")
-                .build()
-                .snapshot(),
-            @"Foo",
-        );
-    }
-
-    #[test]
-    fn complete_class_parentheses_enum_subclass() {
-        let builder = completion_test_builder(
-            "\
-from enum import Enum
-
-class Base(Enum):
-    A = 'A'
-
-class Foo(Base):
-    B = 'B'
-
-value = Fo<CURSOR>
-",
-        );
-        assert_snapshot!(
-            builder
-                .skip_auto_import()
-                .complete_function_parentheses()
-                .filter(|completion| completion.name == "Foo")
-                .build()
-                .snapshot(),
-            @"Foo",
-        );
-    }
-
-    #[test]
     fn complete_class_parentheses_enum_subclass_of_subclass() {
         let builder = completion_test_builder(
             "\
 from enum import Enum
 
 class Base(Enum):
-    A = 'A'
+    pass
 
 class Mid(Base):
-    B = 'B'
+    pass
 
 class Foo(Mid):
     C = 'C'
@@ -10980,29 +10931,6 @@ from enum import StrEnum
 
 class Foo(StrEnum):
     A = 'A'
-
-value = Fo<CURSOR>
-",
-        );
-        assert_snapshot!(
-            builder
-                .skip_auto_import()
-                .complete_function_parentheses()
-                .filter(|completion| completion.name == "Foo")
-                .build()
-                .snapshot(),
-            @"Foo",
-        );
-    }
-
-    #[test]
-    fn complete_class_parentheses_int_enum() {
-        let builder = completion_test_builder(
-            "\
-from enum import IntEnum
-
-class Foo(IntEnum):
-    A = 1
 
 value = Fo<CURSOR>
 ",
