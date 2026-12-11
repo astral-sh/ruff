@@ -303,7 +303,10 @@ pub enum PatternPredicateKind<'db> {
     Star(Option<Name>),
 }
 
-#[salsa::tracked(debug, heap_size=ruff_memory_usage::heap_size)]
+// Format the Salsa handle only. Recursively printing both links would
+// repeatedly expand overlapping prefixes of the same match.
+#[salsa::tracked(heap_size=ruff_memory_usage::heap_size)]
+#[derive(Debug)]
 pub struct PatternPredicate<'db> {
     #[returns(copy)]
     pub program_file: ProgramFile<'db>,
@@ -320,9 +323,15 @@ pub struct PatternPredicate<'db> {
     #[returns(copy)]
     pub guard: Option<Expression<'db>>,
 
-    /// A reference to the pattern of the previous match case
-    #[returns(as_deref)]
-    pub previous_predicate: Option<Box<PatternPredicate<'db>>>,
+    /// The preceding case in the same match.
+    #[returns(copy)]
+    pub previous_predicate: Option<PatternPredicate<'db>>,
+
+    /// The last case before the tree rooted at this case. Absent for the first
+    /// tree in a match and for singletons, which already link to that case via
+    /// `previous_predicate`.
+    #[returns(copy)]
+    pub checkpoint: Option<PatternPredicate<'db>>,
 }
 
 // The Salsa heap is tracked separately.

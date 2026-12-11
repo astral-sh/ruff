@@ -2838,6 +2838,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         pattern: &ast::Pattern,
         guard: Option<&ast::Expr>,
         previous_pattern: Option<PatternPredicate<'db>>,
+        checkpoint: Option<PatternPredicate<'db>>,
     ) -> PatternPredicate<'db> {
         // This is called for the top-level pattern of each match arm. We need to create a
         // standalone expression for each arm of a match statement, since they can introduce
@@ -2861,7 +2862,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             subject,
             kind,
             guard,
-            previous_pattern.map(Box::new),
+            previous_pattern,
+            checkpoint,
         )
     }
 
@@ -5019,19 +5021,36 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     .is_some_and(|case| case.guard.is_none() && case.pattern.is_wildcard());
 
                 let mut post_case_snapshots = vec![];
-                let mut previous_pattern: Option<PatternPredicate<'_>> = None;
+                // Group the cases into perfect binary trees in postorder (a skew binary
+                // list). Each case starts a singleton or becomes the root of the last
+                // two trees if they're equally large. Tree sizes (1, 3, 7, 15, ...)
+                // decrease from left to right except for a possible tie at the end.
+                // Only the size and last case of each tree are needed to assign checkpoints.
+                let mut trees = SmallVec::<[(usize, PatternPredicate<'db>); 4]>::new();
 
                 for (i, case) in cases.iter().enumerate() {
                     let is_catchall = has_catchall && i == cases.len() - 1;
                     // Keep pattern bindings on the successful path. A final catch-all
                     // serves as the base for the merge and has no unmatched path.
                     let no_case_matched = (!is_catchall).then(|| self.flow_snapshot());
+                    let previous_pattern = trees.last().map(|(_, last)| *last);
+                    let (size, checkpoint) = match trees.as_slice() {
+                        [prefix @ .., (left, _), (right, _)] if left == right => {
+                            let size = left + right + 1;
+                            let checkpoint = prefix.last().map(|(_, last)| *last);
+                            trees.truncate(trees.len() - 2);
+                            (size, checkpoint)
+                        }
+                        _ => (1, None),
+                    };
                     let match_pattern_predicate = self.create_pattern_predicate(
                         subject_expr,
                         &case.pattern,
                         case.guard.as_deref(),
                         previous_pattern,
+                        checkpoint,
                     );
+                    trees.push((size, match_pattern_predicate));
                     self.current_match_case = Some(CurrentMatchCase::new(
                         &case.pattern,
                         match_pattern_predicate,
@@ -5052,7 +5071,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             &sequence_subject_targets,
                             is_catchall,
                         );
-                    previous_pattern = Some(match_pattern_predicate);
                     let reachability_constraint =
                         self.record_reachability_constraint_id(match_narrowing_id);
 

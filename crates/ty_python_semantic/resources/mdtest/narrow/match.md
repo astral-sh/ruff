@@ -3812,6 +3812,33 @@ def guard_with_changing_flag(value: int | str, again: bool) -> None:
                 flag = True
 ```
 
+With six cases before the capture, ty caches the type after the third case before narrowing by the
+last three. The guard can still be false on the first iteration, so the capture must include `2`.
+
+```py
+from typing import Literal
+
+def guarded_checkpoint(value: Literal[0, 1, 2, 3, 4, 5, 6], again: bool) -> None:
+    flag = False
+    while again:
+        match value:
+            case 0:
+                pass
+            case 1:
+                pass
+            case 2 if flag:
+                pass
+            case 3:
+                pass
+            case 4:
+                pass
+            case 5:
+                pass
+            case rest:
+                reveal_type(rest)  # revealed: Literal[2, 6]
+                flag = True
+```
+
 ## Value patterns
 
 Value patterns are evaluated by equality, which is overridable. Apart from the optimistic treatment
