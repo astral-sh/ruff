@@ -3785,6 +3785,44 @@ def check(value: list[int] | None):
     reveal_type(element(value))  # revealed: int
 ```
 
+## Recovery with an expected return type
+
+When one argument cannot match, the other argument still determines the diagnostic and the recovered
+return type.
+
+```py
+from typing import reveal_type
+
+def choose[T](values: list[T] | None, fallback: T) -> T:
+    return fallback
+
+def check(fallback: str):
+    # error: [invalid-argument-type] "Expected `list[str] | None`, found `Literal[0]`"
+    result: str | bytes = choose(0, fallback)
+    reveal_type(result)  # revealed: str
+```
+
+Matching each string below against `T | Sequence[T]` can exhaust the solver's budget. The first
+argument already rules out the call, so we can recover `T` from the fallback and see that the
+returned callable doesn't accept strings.
+
+```py
+from collections.abc import Callable, Sequence
+from typing import Literal
+
+type Words = Literal[
+    "abcdefghijklmnop", "aa", "bb", "cc", "dd", "ee", "ff", "gg", "hh", "ii", "jj", "kk", "ll", "mm", "nn", "oo", "pp"
+]
+
+def make[T](values: list[T] | None, fallback: T) -> Callable[[T | Sequence[T]], T]:
+    return lambda _: fallback
+
+def check_callable(fallback: int):
+    # error: [invalid-argument-type] "Expected `list[int] | None`, found `Literal[0]`"
+    # error: [invalid-assignment]
+    fn: Callable[[Words], object] = make(0, fallback)
+```
+
 ## Gradual evidence in union arguments
 
 A gradual argument retains its gradual type when matched to the variable member of a union. Concrete
