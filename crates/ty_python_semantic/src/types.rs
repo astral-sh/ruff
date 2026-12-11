@@ -933,6 +933,8 @@ impl<'db> DescriptorGetCallContext<'db> {
 pub(crate) struct DescriptorGetResult<'db> {
     pub(crate) return_type: Type<'db>,
     kind: AttributeKind,
+    /// The deprecated `__get__` overloads or implementation selected by the call.
+    deprecations: Option<PropertyDeprecations<'db>>,
 }
 
 /// A failed implicit descriptor call together with its recovery value.
@@ -952,9 +954,14 @@ impl<'db> DescriptorGetError<'db> {
 fn descriptor_get_result<'db>(
     return_type: Type<'db>,
     kind: AttributeKind,
+    deprecations: Option<PropertyDeprecations<'db>>,
     error: Option<DescriptorGetCallContext<'db>>,
 ) -> Result<Option<DescriptorGetResult<'db>>, DescriptorGetError<'db>> {
-    let result = DescriptorGetResult { return_type, kind };
+    let result = DescriptorGetResult {
+        return_type,
+        kind,
+        deprecations,
+    };
     match error {
         Some(context) => Err(DescriptorGetError {
             fallback: result,
@@ -1142,8 +1149,9 @@ struct DeprecatedMember<'db> {
 
 impl get_size2::GetSize for DeprecatedMember<'_> {}
 
-/// Deprecated property accessors retained independently of descriptor types. Distinct property
-/// objects are disjoint types, but either can implement an attribute on an intersection.
+/// Deprecated property accessors, or deprecated `__get__` overloads of other descriptors,
+/// retained independently of descriptor types. Distinct property objects are disjoint types,
+/// but either can implement an attribute on an intersection.
 #[salsa::interned(debug, heap_size=ruff_memory_usage::heap_size)]
 struct PropertyDeprecations<'db> {
     #[returns(ref)]
@@ -1164,6 +1172,15 @@ impl<'db> PropertyDeprecations<'db> {
             ast::ExprContext::Del => self.deleters(db),
             ast::ExprContext::Invalid => &[],
         }
+    }
+
+    /// Returns the deprecations of a read that invokes the given getters, if any is deprecated.
+    fn from_getters(
+        db: &'db dyn Db,
+        getters: impl IntoIterator<Item = OverloadLiteral<'db>>,
+    ) -> Option<Self> {
+        let getters: Box<[_]> = getters.into_iter().unique().collect();
+        (!getters.is_empty()).then(|| Self::new(db, getters, [].as_slice(), [].as_slice()))
     }
 
     fn getters_only(self, db: &'db dyn Db) -> Self {
@@ -5624,6 +5641,7 @@ impl<'db> Type<'db> {
                 return Ok(Some(DescriptorGetResult {
                     return_type: dynamic,
                     kind: AttributeKind::DataDescriptor,
+                    deprecations: None,
                 }));
             }
 
@@ -5632,6 +5650,7 @@ impl<'db> Type<'db> {
                 let mut error = None;
                 let mut any_descriptor = false;
                 let mut all_data_descriptors = true;
+                let mut deprecations = None;
 
                 for alternative in union.elements(db) {
                     let result = alternative
@@ -5640,10 +5659,12 @@ impl<'db> Type<'db> {
                             error = error.or(Some(failure.context));
                             Some(failure.fallback())
                         });
-                    if let Some(DescriptorGetResult { return_type, kind }) = result {
+                    if let Some(result) = result {
                         any_descriptor = true;
-                        all_data_descriptors &= kind.is_data();
-                        return_types = return_types.add(return_type);
+                        all_data_descriptors &= result.kind.is_data();
+                        return_types = return_types.add(result.return_type);
+                        deprecations =
+                            union_deprecated_properties(db, deprecations, result.deprecations);
                     } else {
                         all_data_descriptors = false;
                         return_types = return_types.add(*alternative);
@@ -5658,6 +5679,7 @@ impl<'db> Type<'db> {
                         } else {
                             AttributeKind::NormalOrNonDataDescriptor
                         },
+                        deprecations,
                         error,
                     )
                 } else {
@@ -5704,7 +5726,12 @@ impl<'db> Type<'db> {
             if let Type::PropertyInstance(property) = ty
                 && let Some(return_type) = property.try_builtin_get(db, env, instance_ty, owner)
             {
-                return descriptor_get_result(return_type, AttributeKind::DataDescriptor, None);
+                return descriptor_get_result(
+                    return_type,
+                    AttributeKind::DataDescriptor,
+                    None,
+                    None,
+                );
             }
 
             let kind = if ty.is_data_descriptor(db, env) {
@@ -5712,14 +5739,24 @@ impl<'db> Type<'db> {
             } else {
                 AttributeKind::NormalOrNonDataDescriptor
             };
-            let (return_type, error) = match descr_get.try_call(
+            let (return_type, deprecations, error) = match descr_get.try_call(
                 db,
                 env,
                 &CallArguments::positional([ty, instance_ty, owner]),
             ) {
-                Ok(bindings) => (bindings.return_type(db, env), None),
+                Ok(bindings) => (
+                    bindings.return_type(db, env),
+                    PropertyDeprecations::from_getters(
+                        db,
+                        bindings
+                            .deprecated_functions(db)
+                            .map(|(_, function)| function),
+                    ),
+                    None,
+                ),
                 Err(error) => (
                     error.return_type(db, env),
+                    None,
                     Some(DescriptorGetCallContext::new(
                         db, ty, descr_get, instance, owner,
                     )),
@@ -5731,7 +5768,7 @@ impl<'db> Type<'db> {
                 UnionType::from_two_elements(db, env, return_type, ty)
             };
 
-            descriptor_get_result(return_type, kind, error)
+            descriptor_get_result(return_type, kind, deprecations, error)
         }
 
         tracing::trace!(
@@ -5757,6 +5794,7 @@ impl<'db> Type<'db> {
             return Ok(Some(DescriptorGetResult {
                 return_type,
                 kind: AttributeKind::NormalOrNonDataDescriptor,
+                deprecations: None,
             }));
         }
 
@@ -5766,10 +5804,28 @@ impl<'db> Type<'db> {
             return Ok(Some(DescriptorGetResult {
                 return_type: instance.map_or(self, |_| descriptor.value_type(db)),
                 kind: AttributeKind::DataDescriptor,
+                deprecations: None,
             }));
         }
 
         try_call_dunder_get_inner(db, env.program(db), self, instance, owner)
+    }
+
+    /// Returns the deprecated `__get__` overloads or implementation that reading this descriptor
+    /// through `instance` and `owner` selects. Which overload applies depends on the receiver,
+    /// so this comes from the call rather than from the descriptor's type. The call is cached,
+    /// so repeating it after the read itself is cheap.
+    fn descriptor_get_deprecations(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        instance: Option<Type<'db>>,
+        owner: Type<'db>,
+    ) -> Option<PropertyDeprecations<'db>> {
+        self.try_call_dunder_get(db, env, instance, owner)
+            .ok()
+            .flatten()?
+            .deprecations
     }
 
     /// Reads a value stored on a class, binding its descriptor to the given instance or class.
@@ -5871,7 +5927,9 @@ impl<'db> Type<'db> {
                                 Some(failure.fallback())
                             });
                         let ty = match result {
-                            Some(DescriptorGetResult { return_type, kind }) => {
+                            Some(DescriptorGetResult {
+                                return_type, kind, ..
+                            }) => {
                                 all_data_descriptors &= kind.is_data();
                                 return_type
                             }
@@ -5961,7 +6019,10 @@ impl<'db> Type<'db> {
                         error = Some(failure.context);
                         Some(failure.fallback())
                     });
-                if let Some(DescriptorGetResult { return_type, kind }) = result {
+                if let Some(DescriptorGetResult {
+                    return_type, kind, ..
+                }) = result
+                {
                     (
                         Place::Defined(DefinedPlace {
                             ty: return_type,
@@ -6155,7 +6216,13 @@ impl<'db> Type<'db> {
         ) = Self::try_call_dunder_get_on_attribute(db, env, meta_attr_plain, Some(receiver), owner);
 
         let meta_attr_error = meta_attr_error.map(MemberLookupErrorKind::DescriptorGet);
-        let meta_properties = meta_attr_ty.and_then(|ty| ty.property_deprecations(db));
+        let meta_properties = meta_attr_ty.and_then(|ty| {
+            union_deprecated_properties(
+                db,
+                ty.property_deprecations(db),
+                ty.descriptor_get_deprecations(db, env, Some(receiver), owner),
+            )
+        });
         let fallback_error = fallback.err().map(|error| error.kind(db));
         let fallback_member = fallback.unwrap_or_else(|error| error.fallback_member(db));
         let fallback_properties = fallback_member.deprecated_properties(db);
@@ -7229,6 +7296,10 @@ impl<'db> Type<'db> {
                             None,
                             receiver,
                         );
+                    let class_attr_deprecations = class_attr_plain
+                        .place
+                        .ignore_possibly_undefined()
+                        .and_then(|ty| ty.descriptor_get_deprecations(db, env, None, receiver));
 
                     let result = Type::invoke_descriptor_protocol(
                         db,
@@ -7239,7 +7310,7 @@ impl<'db> Type<'db> {
                             db,
                             class_attr_fallback,
                             class_attr_error.map(MemberLookupErrorKind::DescriptorGet),
-                            None,
+                            class_attr_deprecations,
                         ),
                         InstanceFallbackShadowsNonDataDescriptor::Yes,
                     );

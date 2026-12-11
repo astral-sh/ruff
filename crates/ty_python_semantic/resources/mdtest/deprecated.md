@@ -1338,6 +1338,75 @@ def check_protocol(value: Callback):
         value.callback = lambda argument: reveal_type(argument)  # revealed: str
 ```
 
+## Descriptor getters
+
+Reading a descriptor attribute calls its `__get__` method. A deprecated overload produces a warning
+only when the access selects it: here, instance access selects the second overload.
+
+```py
+from typing import overload
+from typing_extensions import Self, deprecated
+
+class InstanceAccess:
+    @overload
+    def __get__(self, instance: None, owner: type) -> Self: ...
+    @overload
+    @deprecated("instance access")
+    def __get__(self, instance: object, owner: type) -> int: ...
+    def __get__(self, instance: object, owner: type) -> Self | int:
+        return self if instance is None else 0
+
+class C:
+    value = InstanceAccess()
+
+C().value  # error: [deprecated] "instance access"
+C.value
+```
+
+Access through the class passes `None` as the instance, so it can select a deprecated overload too.
+
+```py
+class ClassAccess:
+    @overload
+    @deprecated("class access")
+    def __get__(self, instance: None, owner: type) -> Self: ...
+    @overload
+    def __get__(self, instance: object, owner: type) -> int: ...
+    def __get__(self, instance: object, owner: type) -> Self | int:
+        return self if instance is None else 0
+
+class D:
+    value = ClassAccess()
+
+D().value
+D.value  # error: [deprecated] "class access"
+```
+
+A deprecated `__get__` without overloads produces a warning on every read.
+
+```py
+class OldGetter:
+    @deprecated("old getter")
+    def __get__(self, instance: object, owner: type) -> int:
+        return 0
+
+class E:
+    value = OldGetter()
+
+E().value  # error: [deprecated] "old getter"
+E.value  # error: [deprecated] "old getter"
+```
+
+Reading the attribute on a union warns if any element's getter is deprecated.
+
+```py
+class Current:
+    value: int = 0
+
+def _(x: C | Current):
+    x.value  # error: [deprecated] "instance access"
+```
+
 ## Overloads
 
 ### Deprecated overloads
