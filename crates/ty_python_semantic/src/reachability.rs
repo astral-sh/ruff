@@ -271,7 +271,7 @@ pub(crate) fn type_narrowed_by_previous_patterns<'db>(
             }
         };
     };
-    type_narrowed_after_pattern(db, *previous, expansion)
+    type_narrowed_after_pattern(db, previous, expansion)
 }
 
 /// Return the match subject's type after this case, excluding values matched by its pattern when
@@ -296,6 +296,14 @@ fn type_narrowed_after_pattern<'db>(
     predicate: PatternPredicate<'db>,
     expansion: PatternSubjectExpansion,
 ) -> Type<'db> {
+    let checkpoint = match expansion {
+        PatternSubjectExpansion::Raw => predicate.binding_checkpoint(db),
+        PatternSubjectExpansion::Expanded => predicate.reachability_checkpoint(db),
+    };
+    if let Some(checkpoint) = checkpoint {
+        // Cache the result so the recursion below can stop at this checkpoint.
+        type_narrowed_after_pattern(db, checkpoint, expansion);
+    }
     let narrowed_by_previous_patterns =
         type_narrowed_by_previous_patterns(db, predicate, expansion);
 
@@ -480,7 +488,7 @@ fn analyze_enum_literal_union_pattern_predicate<'db>(
 
     let mut previous_predicate = predicate;
     while let Some(previous) = previous_predicate.previous_predicate(db) {
-        previous_predicate = *previous;
+        previous_predicate = previous;
 
         if !pattern_guard_allows_all_matches(db, previous_predicate) {
             continue;
@@ -2661,5 +2669,34 @@ class TargetB:
             })?;
 
         handle.join().expect("projection thread panicked")
+    }
+
+    #[test]
+    fn late_capture_in_large_match() -> anyhow::Result<()> {
+        let handle = std::thread::Builder::new()
+            .name("late-match-capture".into())
+            .stack_size(ruff_db::STACK_SIZE)
+            .spawn(|| -> anyhow::Result<()> {
+                let mut db = setup_db();
+                // Repeating `None` keeps the type small. With no earlier captures,
+                // ty first needs the remaining type when it reaches `rest`.
+                let cases = "        case None: pass\n".repeat(20_000);
+                db.write_file(
+                    "/src/test.py",
+                    format!(
+                        "from typing_extensions import assert_type
+def f(x: int | str | None):
+    match x:
+{cases}        case str(): pass
+        case rest: assert_type(rest, int)"
+                    ),
+                )?;
+                let file = system_path_to_file(&db, "/src/test.py")?;
+                let diagnostics = db.check_file(file);
+                assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+                Ok(())
+            })?;
+
+        handle.join().expect("match inference thread panicked")
     }
 }
