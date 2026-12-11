@@ -569,6 +569,10 @@ pub const RULE_NAME_REDIRECTS: &[(&str, Rule)] = &[
         "mutable-dataclass-default",
         Rule::MutableDataclassFieldDefault,
     ),
+    (
+        "unnecessary-comprehension-in-call",
+        Rule::UnnecessaryComprehensionInAnyOrAll,
+    ),
 ];
 
 static REDIRECTS: LazyLock<HashMap<&'static str, &'static str>> = LazyLock::new(|| {

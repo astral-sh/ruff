@@ -5948,7 +5948,7 @@ fn default_rules() -> Result<()> {
     	unnecessary-subscript-reversal (C415),
     	unnecessary-map (C417),
     	unnecessary-literal-within-dict-call (C418),
-    	unnecessary-comprehension-in-call (C419),
+    	unnecessary-comprehension-in-any-or-all (C419),
     	call-datetime-today (DTZ002),
     	call-datetime-utcnow (DTZ003),
     	call-datetime-utcfromtimestamp (DTZ004),

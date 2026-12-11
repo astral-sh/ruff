@@ -61,11 +61,11 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 /// [`unnecessary-comprehension-in-reduction`]: https://docs.astral.sh/ruff/rules/unnecessary-comprehension-in-reduction/
 #[derive(ViolationMetadata)]
 #[violation_metadata(stable_since = "v0.0.262", category = Category::Performance)]
-pub(crate) struct UnnecessaryComprehensionInCall {
+pub(crate) struct UnnecessaryComprehensionInAnyOrAll {
     comprehension_kind: ComprehensionKind,
 }
 
-impl Violation for UnnecessaryComprehensionInCall {
+impl Violation for UnnecessaryComprehensionInAnyOrAll {
     const FIX_AVAILABILITY: FixAvailability = FixAvailability::Sometimes;
 
     #[derive_message_formats]
@@ -82,7 +82,7 @@ impl Violation for UnnecessaryComprehensionInCall {
 }
 
 /// C419
-pub(crate) fn unnecessary_comprehension_in_call(
+pub(crate) fn unnecessary_comprehension_in_any_or_all(
     checker: &Checker,
     expr: &Expr,
     func: &Expr,
@@ -107,7 +107,7 @@ pub(crate) fn unnecessary_comprehension_in_call(
 
     checker
         .report_diagnostic(
-            UnnecessaryComprehensionInCall { comprehension_kind },
+            UnnecessaryComprehensionInAnyOrAll { comprehension_kind },
             arg.range(),
         )
         .try_set_fix(|| fix_comprehension(checker, expr, arg, rest));

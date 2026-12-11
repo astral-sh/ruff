@@ -902,8 +902,8 @@ pub(crate) fn expression(expr: &Expr, checker: &Checker) {
             if checker.is_rule_enabled(Rule::UnnecessaryMap) {
                 flake8_comprehensions::rules::unnecessary_map(checker, call);
             }
-            if checker.is_rule_enabled(Rule::UnnecessaryComprehensionInCall) {
-                flake8_comprehensions::rules::unnecessary_comprehension_in_call(
+            if checker.is_rule_enabled(Rule::UnnecessaryComprehensionInAnyOrAll) {
+                flake8_comprehensions::rules::unnecessary_comprehension_in_any_or_all(
                     checker, expr, func, args, keywords,
                 );
             }

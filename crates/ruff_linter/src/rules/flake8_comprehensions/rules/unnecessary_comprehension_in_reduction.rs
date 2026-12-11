@@ -2,7 +2,7 @@ use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::{Expr, Keyword};
 use ruff_text_size::Ranged;
 
-use super::unnecessary_comprehension_in_call::{ComprehensionKind, fix_comprehension};
+use super::unnecessary_comprehension_in_any_or_all::{ComprehensionKind, fix_comprehension};
 use crate::checkers::ast::Checker;
 use crate::codes::Category;
 use crate::{FixAvailability, Violation};
@@ -41,9 +41,9 @@ use crate::{FixAvailability, Violation};
 ///
 /// ## See also
 ///
-/// For `any()` and `all()`, see [`unnecessary-comprehension-in-call`] (`C419`).
+/// For `any()` and `all()`, see [`unnecessary-comprehension-in-any-or-all`] (`C419`).
 ///
-/// [`unnecessary-comprehension-in-call`]: https://docs.astral.sh/ruff/rules/unnecessary-comprehension-in-call/
+/// [`unnecessary-comprehension-in-any-or-all`]: https://docs.astral.sh/ruff/rules/unnecessary-comprehension-in-any-or-all/
 #[derive(ViolationMetadata)]
 #[violation_metadata(preview_since = "NEXT_RUFF_VERSION", category = Category::Pedantic)]
 pub(crate) struct UnnecessaryComprehensionInReduction {

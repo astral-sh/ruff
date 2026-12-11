@@ -5499,7 +5499,7 @@
         "unnecessary-class-parentheses",
         "unnecessary-collection-call",
         "unnecessary-comprehension",
-        "unnecessary-comprehension-in-call",
+        "unnecessary-comprehension-in-any-or-all",
         "unnecessary-comprehension-in-reduction",
         "unnecessary-default-type-arguments",
         "unnecessary-dict-comprehension-for-iterable",

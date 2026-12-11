@@ -1,4 +1,4 @@
-# `unnecessary-comprehension-in-call` (`C419`)
+# `unnecessary-comprehension-in-any-or-all` (`C419`)
 
 ```toml
 target-version = "py315"
@@ -10,9 +10,9 @@ lint.select = ["C419"]
 A list comprehension passed to `any` or `all` can be replaced with a generator.
 
 ```py
-# snapshot: unnecessary-comprehension-in-call
+# snapshot: unnecessary-comprehension-in-any-or-all
 any([x.id for x in bar])
-# snapshot: unnecessary-comprehension-in-call
+# snapshot: unnecessary-comprehension-in-any-or-all
 all([x.id for x in bar])
 ```
 
@@ -24,10 +24,10 @@ error[C419]: Unnecessary list comprehension
   |     ^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary comprehension
   |
-1 | # snapshot: unnecessary-comprehension-in-call
+1 | # snapshot: unnecessary-comprehension-in-any-or-all
   - any([x.id for x in bar])
 2 + any(x.id for x in bar)
-3 | # snapshot: unnecessary-comprehension-in-call
+3 | # snapshot: unnecessary-comprehension-in-any-or-all
   |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -39,10 +39,10 @@ error[C419]: Unnecessary list comprehension
   |     ^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary comprehension
   |
-3 | # snapshot: unnecessary-comprehension-in-call
+3 | # snapshot: unnecessary-comprehension-in-any-or-all
   - all([x.id for x in bar])
 4 + all(x.id for x in bar)
-5 | # snapshot: unnecessary-comprehension-in-call
+5 | # snapshot: unnecessary-comprehension-in-any-or-all
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -50,7 +50,7 @@ note: This is an unsafe fix and may change runtime behavior
 The same replacement applies to a set comprehension when duplicate values cannot affect the result.
 
 ```py
-# snapshot: unnecessary-comprehension-in-call
+# snapshot: unnecessary-comprehension-in-any-or-all
 any({x.id for x in bar})
 ```
 
@@ -62,10 +62,10 @@ error[C419]: Unnecessary set comprehension
   |     ^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary comprehension
   |
-5 | # snapshot: unnecessary-comprehension-in-call
+5 | # snapshot: unnecessary-comprehension-in-any-or-all
   - any({x.id for x in bar})
 6 + any(x.id for x in bar)
-7 | # snapshot: unnecessary-comprehension-in-call
+7 | # snapshot: unnecessary-comprehension-in-any-or-all
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -73,7 +73,7 @@ note: This is an unsafe fix and may change runtime behavior
 `all` is also invariant under duplicate inputs.
 
 ```py
-# snapshot: unnecessary-comprehension-in-call
+# snapshot: unnecessary-comprehension-in-any-or-all
 all({x.id for x in bar})
 ```
 
@@ -85,7 +85,7 @@ error[C419]: Unnecessary set comprehension
   |     ^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary comprehension
   |
-7 | # snapshot: unnecessary-comprehension-in-call
+7 | # snapshot: unnecessary-comprehension-in-any-or-all
   - all({x.id for x in bar})
 8 + all(x.id for x in bar)
   |
@@ -99,9 +99,9 @@ Python 3.15 unpacking list and set comprehensions are recognized.
 ```py
 xs = [[1], [2]]
 
-# snapshot: unnecessary-comprehension-in-call
+# snapshot: unnecessary-comprehension-in-any-or-all
 all([*x for x in xs])
-# snapshot: unnecessary-comprehension-in-call
+# snapshot: unnecessary-comprehension-in-any-or-all
 any({*x for x in xs})
 ```
 
@@ -113,10 +113,10 @@ error[C419]: Unnecessary list comprehension
   |     ^^^^^^^^^^^^^^^^
 help: Remove unnecessary comprehension
   |
-3 | # snapshot: unnecessary-comprehension-in-call
+3 | # snapshot: unnecessary-comprehension-in-any-or-all
   - all([*x for x in xs])
 4 + all(*x for x in xs)
-5 | # snapshot: unnecessary-comprehension-in-call
+5 | # snapshot: unnecessary-comprehension-in-any-or-all
   |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -128,7 +128,7 @@ error[C419]: Unnecessary set comprehension
   |     ^^^^^^^^^^^^^^^^
 help: Remove unnecessary comprehension
   |
-5 | # snapshot: unnecessary-comprehension-in-call
+5 | # snapshot: unnecessary-comprehension-in-any-or-all
   - any({*x for x in xs})
 6 + any(*x for x in xs)
   |
@@ -154,7 +154,7 @@ Comments around the call and comprehension are preserved when the list brackets 
 
 ```py
 any(  # first comment
-    [x.id for x in bar],  # snapshot: unnecessary-comprehension-in-call # second comment
+    [x.id for x in bar],  # snapshot: unnecessary-comprehension-in-any-or-all # second comment
 )  # third comment
 ```
 
@@ -162,13 +162,13 @@ any(  # first comment
 error[C419]: Unnecessary list comprehension
  --> src/mdtest_snippet.py:2:5
   |
-2 |     [x.id for x in bar],  # snapshot: unnecessary-comprehension-in-call # second comment
+2 |     [x.id for x in bar],  # snapshot: unnecessary-comprehension-in-any-or-all # second comment
   |     ^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary comprehension
   |
 1 | any(  # first comment
-  -     [x.id for x in bar],  # snapshot: unnecessary-comprehension-in-call # second comment
-2 +     x.id for x in bar  # snapshot: unnecessary-comprehension-in-call # second comment
+  -     [x.id for x in bar],  # snapshot: unnecessary-comprehension-in-any-or-all # second comment
+2 +     x.id for x in bar  # snapshot: unnecessary-comprehension-in-any-or-all # second comment
 3 | )  # third comment
   |
 note: This is an unsafe fix and may change runtime behavior
@@ -176,7 +176,7 @@ note: This is an unsafe fix and may change runtime behavior
 
 ```py
 all(  # first comment
-    [x.id for x in bar],  # snapshot: unnecessary-comprehension-in-call # second comment
+    [x.id for x in bar],  # snapshot: unnecessary-comprehension-in-any-or-all # second comment
 )  # third comment
 ```
 
@@ -184,13 +184,13 @@ all(  # first comment
 error[C419]: Unnecessary list comprehension
  --> src/mdtest_snippet.py:5:5
   |
-5 |     [x.id for x in bar],  # snapshot: unnecessary-comprehension-in-call # second comment
+5 |     [x.id for x in bar],  # snapshot: unnecessary-comprehension-in-any-or-all # second comment
   |     ^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary comprehension
   |
 4 | all(  # first comment
-  -     [x.id for x in bar],  # snapshot: unnecessary-comprehension-in-call # second comment
-5 +     x.id for x in bar  # snapshot: unnecessary-comprehension-in-call # second comment
+  -     [x.id for x in bar],  # snapshot: unnecessary-comprehension-in-any-or-all # second comment
+5 +     x.id for x in bar  # snapshot: unnecessary-comprehension-in-any-or-all # second comment
 6 | )  # third comment
   |
 note: This is an unsafe fix and may change runtime behavior
@@ -198,7 +198,7 @@ note: This is an unsafe fix and may change runtime behavior
 
 ```py
 any(
-    [  # snapshot: unnecessary-comprehension-in-call # lbracket comment
+    [  # snapshot: unnecessary-comprehension-in-any-or-all # lbracket comment
         # second line comment
         i.bit_count()
         # random middle comment
@@ -212,7 +212,7 @@ any(
 error[C419]: Unnecessary list comprehension
   --> src/mdtest_snippet.py:8:5
    |
- 8 | /     [  # snapshot: unnecessary-comprehension-in-call # lbracket comment
+ 8 | /     [  # snapshot: unnecessary-comprehension-in-any-or-all # lbracket comment
  9 | |         # second line comment
 10 | |         i.bit_count()
 11 | |         # random middle comment
@@ -222,10 +222,10 @@ error[C419]: Unnecessary list comprehension
 help: Remove unnecessary comprehension
    |
 7  | any(
-   -     [  # snapshot: unnecessary-comprehension-in-call # lbracket comment
+   -     [  # snapshot: unnecessary-comprehension-in-any-or-all # lbracket comment
    -         # second line comment
    -         i.bit_count()
-8  +     # snapshot: unnecessary-comprehension-in-call # lbracket comment
+8  +     # snapshot: unnecessary-comprehension-in-any-or-all # lbracket comment
 9  +     # second line comment
 10 +     i.bit_count()
 11 |         # random middle comment
@@ -240,7 +240,7 @@ note: This is an unsafe fix and may change runtime behavior
 <!-- fmt:off -->
 
 ```py
-# snapshot: unnecessary-comprehension-in-call
+# snapshot: unnecessary-comprehension-in-any-or-all
 any([  # lbracket comment
         # second line comment
         i.bit_count() for i in range(5)  # rbracket comment
@@ -260,7 +260,7 @@ error[C419]: Unnecessary list comprehension
    | |_____^
 help: Remove unnecessary comprehension
    |
-16 | # snapshot: unnecessary-comprehension-in-call
+16 | # snapshot: unnecessary-comprehension-in-any-or-all
    - any([  # lbracket comment
    -         # second line comment
    -         i.bit_count() for i in range(5)  # rbracket comment

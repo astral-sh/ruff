@@ -1,7 +1,7 @@
 pub(crate) use unnecessary_call_around_sorted::*;
 pub(crate) use unnecessary_collection_call::*;
 pub(crate) use unnecessary_comprehension::*;
-pub(crate) use unnecessary_comprehension_in_call::*;
+pub(crate) use unnecessary_comprehension_in_any_or_all::*;
 pub(crate) use unnecessary_comprehension_in_reduction::*;
 pub(crate) use unnecessary_dict_comprehension_for_iterable::*;
 pub(crate) use unnecessary_double_cast_or_process::*;
@@ -22,7 +22,7 @@ pub(crate) use unnecessary_subscript_reversal::*;
 mod unnecessary_call_around_sorted;
 mod unnecessary_collection_call;
 mod unnecessary_comprehension;
-mod unnecessary_comprehension_in_call;
+mod unnecessary_comprehension_in_any_or_all;
 mod unnecessary_comprehension_in_reduction;
 mod unnecessary_dict_comprehension_for_iterable;
 mod unnecessary_double_cast_or_process;
