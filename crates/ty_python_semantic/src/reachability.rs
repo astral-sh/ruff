@@ -2673,31 +2673,26 @@ class TargetB:
 
     #[test]
     fn late_capture_in_large_match() -> anyhow::Result<()> {
-        let handle = std::thread::Builder::new()
-            .stack_size(ruff_db::STACK_SIZE)
-            .spawn(|| -> anyhow::Result<()> {
-                let mut db = setup_db();
-                // Leave the narrowing queries cold until the capture. Repeating
-                // a singleton keeps the remaining type small throughout the match.
-                let cases = "        case None: pass\n".repeat(20_000);
-                let source = format!(
-                    r#"from typing_extensions import assert_type
-
+        let mut db = setup_db();
+        // Repeating a singleton keeps the remaining type small and the queries cold.
+        let cases = "        case None: pass\n".repeat(20_000);
+        db.write_file(
+            "/src/test.py",
+            format!(
+                "from typing_extensions import assert_type
 def f(x: int | str | None):
     match x:
 {cases}        case str(): pass
-        case rest: assert_type(rest, int)
-"#
-                );
-                db.write_file("/src/test.py", source)?;
-                let file = system_path_to_file(&db, "/src/test.py")?;
-                let program_file =
-                    ProgramFile::new(&db, file, db.program_environment().program(&db));
-                let diagnostics = crate::types::check_types(&db, program_file);
-                assert!(diagnostics.is_empty(), "{diagnostics:#?}");
-                Ok(())
-            })?;
-
-        handle.join().expect("match inference thread panicked")
+        case rest: assert_type(rest, int)"
+            ),
+        )?;
+        let file = system_path_to_file(&db, "/src/test.py")?;
+        let diagnostics = std::thread::Builder::new()
+            .stack_size(ruff_db::STACK_SIZE)
+            .spawn(move || db.check_file(file))?
+            .join()
+            .expect("match inference thread panicked");
+        assert!(diagnostics.is_empty(), "{diagnostics:#?}");
+        Ok(())
     }
 }

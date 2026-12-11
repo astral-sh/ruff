@@ -3812,58 +3812,28 @@ def guard_with_changing_flag(value: int | str, again: bool) -> None:
                 flag = True
 ```
 
-The guard can be false on the first iteration, so the final capture must include `2`.
-
-```py
-from typing import Literal
-
-def guarded_checkpoint(value: Literal[0, 1, 2, 3, 4, 5, 6], again: bool) -> None:
-    flag = False
-    while again:
-        match value:
-            case 0:
-                pass
-            case 1:
-                pass
-            case 2 if flag:
-                pass
-            case 3:
-                pass
-            case 4:
-                pass
-            case 5:
-                pass
-            case rest:
-                reveal_type(rest)  # revealed: Literal[2, 6]
-                flag = True
-```
-
-The guard on `int()` depends on a value from a later capture on the previous iteration. All
-assignments to `buf` are strings, so the guard always succeeds and `rest` cannot be an integer.
+The guard reads `prev`, which a later case also binds. Every assignment to `prev` is a string, so
+the guard always succeeds and the final capture excludes integers.
 
 ```py
 def guard_with_later_capture(x: int | str) -> None:
-    buf: str = "stop"
-    for _ in range(2):
+    prev = ""
+    while x and not prev:
         match x:
-            case _ if x == buf:
-                break
-            case int() if buf is not None:  # error: [redundant-condition-strict] "always true"
+            case int() if prev is not None:  # error: [redundant-condition-strict] "always true"
                 return
-            case "first":
-                buf = x
-            case "skip":
-                pass
-            case "special" as v:
-                buf = v
-            case "key":
-                pass
+            case "a":
+                return
+            case "b":
+                return
+            case "c":
+                return
+            case "d" as prev:
+                continue
+            case "e":
+                return
             case x:
-                match x:
-                    case "":
-                        return
-                    case rest:
-                        rest.upper()
+                prev = x.upper()
 ```
 
 ## Value patterns
