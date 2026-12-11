@@ -176,6 +176,14 @@ def main() -> None:
         parser.exit(1, message)
 
     # The project's `required-version` may exclude the version of uv pinned in CI.
+    # check that these paths do not point outside the project directory
+    # prior to calling `remove_uv_version_requirements()`. This could be
+    # possible via symlinks, for example.
+    for name in ("pyproject.toml", "uv.toml"):
+        path = target_dir / name
+        if not path.resolve().is_relative_to(target_dir):
+            parser.error(f"{path} points outside the project checkout")
+
     remove_uv_version_requirement(target_dir)
 
     # Create venv (matching primer's Venv.make_venv())
