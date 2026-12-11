@@ -1,7 +1,9 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
+use ruff_python_ast::helpers::map_subscript;
 use ruff_python_ast::identifier::Identifier;
 use ruff_python_ast::visitor::{Visitor, walk_expr, walk_stmt};
-use ruff_python_ast::{Expr, Stmt, StmtFunctionDef};
+use ruff_python_ast::{self as ast, Expr, Parameters, Stmt, StmtClassDef, StmtFunctionDef};
+use ruff_python_semantic::SemanticModel;
 use ruff_python_semantic::analyze::{function_type, visibility};
 
 use crate::checkers::ast::Checker;
@@ -56,7 +58,16 @@ impl Violation for PropertyWithoutReturn {
 pub(crate) fn property_without_return(checker: &Checker, function_def: &StmtFunctionDef) {
     let semantic = checker.semantic();
 
-    if checker.source_type.is_stub() || semantic.in_protocol_or_abstract_method() {
+    if checker.source_type.is_stub() {
+        return;
+    }
+
+    if semantic
+        .current_scope()
+        .kind
+        .as_class()
+        .is_some_and(|class_def| is_protocol(class_def, semantic))
+    {
         return;
     }
 
@@ -69,6 +80,7 @@ pub(crate) fn property_without_return(checker: &Checker, function_def: &StmtFunc
 
     let extra_property_decorators = checker.settings().pydocstyle.property_decorators();
     if !visibility::is_property(decorator_list, extra_property_decorators, semantic)
+        || visibility::is_abstract(decorator_list, semantic)
         || visibility::is_overload(decorator_list, semantic)
         || function_type::is_stub(function_def, semantic)
     {
@@ -89,9 +101,26 @@ pub(crate) fn property_without_return(checker: &Checker, function_def: &StmtFunc
     );
 }
 
+fn is_protocol(class_def: &StmtClassDef, semantic: &SemanticModel) -> bool {
+    class_def
+        .bases()
+        .iter()
+        .any(|base| semantic.match_typing_expr(map_subscript(base), "Protocol"))
+}
+
 #[derive(Default)]
 struct PropertyVisitor {
     found: bool,
+}
+
+impl PropertyVisitor {
+    fn visit_parameter_defaults(&mut self, parameters: &Parameters) {
+        for parameter in parameters {
+            if let Some(default) = parameter.default() {
+                self.visit_expr(default);
+            }
+        }
+    }
 }
 
 // NOTE: We are actually searching for the presence of
@@ -105,6 +134,13 @@ impl Visitor<'_> for PropertyVisitor {
 
         match expr {
             Expr::Yield(_) | Expr::YieldFrom(_) => self.found = true,
+            Expr::Lambda(ast::ExprLambda { parameters, .. }) => {
+                // Do not recurse into lambda bodies; they create a separate scope.
+                // Parameter defaults are evaluated in the enclosing scope.
+                if let Some(parameters) = parameters {
+                    self.visit_parameter_defaults(parameters);
+                }
+            }
             _ => walk_expr(self, expr),
         }
     }
@@ -116,8 +152,17 @@ impl Visitor<'_> for PropertyVisitor {
 
         match stmt {
             Stmt::Return(_) | Stmt::Raise(_) => self.found = true,
-            Stmt::FunctionDef(_) => {
-                // Do not recurse into nested functions; they're evaluated separately.
+            Stmt::FunctionDef(ast::StmtFunctionDef {
+                decorator_list,
+                parameters,
+                ..
+            }) => {
+                // Do not recurse into nested function bodies; they're evaluated separately.
+                // Decorators and parameter defaults are evaluated in the enclosing scope.
+                for decorator in decorator_list {
+                    self.visit_decorator(decorator);
+                }
+                self.visit_parameter_defaults(parameters);
             }
             _ => walk_stmt(self, stmt),
         }
