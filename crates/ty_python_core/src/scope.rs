@@ -104,7 +104,7 @@ impl FileScopeId {
     }
 
     pub fn is_generator_function(self, index: &SemanticIndex) -> bool {
-        index.generator_functions.contains(&self)
+        !index.yield_expressions(self).is_empty()
     }
 
     pub fn is_async_comprehension(self, index: &SemanticIndex) -> bool {

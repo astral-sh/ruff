@@ -305,10 +305,10 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     collections_by_use: FxHashMap<ExpressionNodeKey, Definition<'db>>,
     // A map from a collection initializer definition to statements containing a constraining use.
     uses_by_collection: FxHashMap<Definition<'db>, Vec<(Statement<'db>, ExpressionNodeKey)>>,
-    /// Hashset of all [`FileScopeId`]s that correspond to [generator functions].
+    /// The `yield` and `yield from` expressions in each [generator function].
     ///
-    /// [generator functions]: https://docs.python.org/3/glossary.html#term-generator
-    generator_functions: FxHashSet<FileScopeId>,
+    /// [generator function]: https://docs.python.org/3/glossary.html#term-generator
+    yield_expressions: FxHashMap<FileScopeId, Vec<AstNodeRef<ast::Expr>>>,
     /// Hashset of all [`FileScopeId`]s that correspond to asynchronous comprehensions.
     async_comprehensions: FxHashSet<FileScopeId>,
     /// Node indices of syntactic annotation roots.
@@ -369,7 +369,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
             seen_submodule_imports: FxHashSet::default(),
             imported_modules: FxHashSet::default(),
-            generator_functions: FxHashSet::default(),
+            yield_expressions: FxHashMap::default(),
             async_comprehensions: FxHashSet::default(),
             annotations: Vec::new(),
 
@@ -3494,7 +3494,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             has_future_annotations: self.has_future_annotations,
             enclosing_snapshots,
             semantic_syntax_errors,
-            generator_functions: FrozenSet::from(self.generator_functions),
+            yield_expressions: FrozenMap::from_entries(
+                self.yield_expressions
+                    .into_iter()
+                    .map(|(scope, yields)| (scope, yields.into_boxed_slice()))
+                    .collect(),
+            ),
             async_comprehensions: FrozenSet::from(self.async_comprehensions),
             annotations: self.annotations.into_boxed_slice(),
             narrowing_alias_predicates: FrozenMap::from(self.alias_predicates),
@@ -3763,7 +3768,10 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             ast::Expr::Yield(_) | ast::Expr::YieldFrom(_) => {
                 let scope = self.current_scope();
                 if self.scopes[scope].kind() == ScopeKind::Function {
-                    self.generator_functions.insert(scope);
+                    self.yield_expressions
+                        .entry(scope)
+                        .or_default()
+                        .push(AstNodeRef::new(self.module, expr));
                 }
                 walk_expr(self, expr);
                 self.record_exception_checkpoint();
