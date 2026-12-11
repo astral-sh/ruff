@@ -32,7 +32,7 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 ///
 /// [PEP 8]: https://peps.python.org/pep-0008/#imports
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.191", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.191", category = Category::Restriction)]
 pub(crate) struct MultipleImportsOnOneLine;
 
 impl Violation for MultipleImportsOnOneLine {

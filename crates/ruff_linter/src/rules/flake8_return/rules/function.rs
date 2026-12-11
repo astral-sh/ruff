@@ -105,7 +105,7 @@ impl AlwaysFixableViolation for UnnecessaryReturnNone {
 ///     return 1
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.154", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.154", category = Category::Restriction)]
 pub(crate) struct ImplicitReturnValue;
 
 impl AlwaysFixableViolation for ImplicitReturnValue {
