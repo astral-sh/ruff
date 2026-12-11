@@ -302,13 +302,13 @@ fn type_narrowed_after_pattern<'db>(
     // for a leaf) caches the entire left subtree before we descend the right.
     // With all checkpoints enabled the cold stack grows logarithmically.
     //
-    // A guard in a loop can depend on a later capture from the last iteration.
-    // Inferring the capture re-enters the Raw query for its input. Keep that
-    // query on the stack so Salsa detects the cycle at the same case as it
-    // would when following just the predecessor links. Expanded queries have
-    // distinct keys and can still use the checkpoint.
+    // Inferring a capture requests the Raw result of the preceding case.
+    // If an earlier guard depends on that capture, jumping past its input
+    // changes where Salsa detects the cycle and can lose the guard's narrowing.
+    // Keep every capture input on the Raw query stack. Expanded queries have
+    // separate keys and can use all checkpoints.
     if let Some(checkpoint) = predicate.checkpoint(db)
-        && (expansion == PatternSubjectExpansion::Expanded || !predicate.skips_loop_capture(db))
+        && (expansion == PatternSubjectExpansion::Expanded || !predicate.skips_capture_input(db))
     {
         type_narrowed_after_pattern(db, checkpoint, expansion);
     }

@@ -2379,6 +2379,36 @@ match subject:
         }
     }
 
+    // The sixth case links back to the third. A capture in the fourth case
+    // takes its input from the checkpoint itself. In either later case the
+    // capture's input would be skipped, even without a guard or a loop.
+    #[test_case("[item]", "4", "5", false; "input at checkpoint")]
+    #[test_case("3", "[item]", "5", true; "input after checkpoint")]
+    #[test_case("3", "4", "[item]", true; "input to last case")]
+    fn match_checkpoint_skips_capture_input(fourth: &str, fifth: &str, sixth: &str, skips: bool) {
+        let TestCase { db, file } = test_case(&format!(
+            "
+match subject:
+    case 0: ...
+    case 1: ...
+    case 2: ...
+    case {fourth}: ...
+    case {fifth}: ...
+    case {sixth}: ...
+    case rest: ...
+"
+        ));
+        let scope = global_scope(&db, program_file(&db, file));
+        let rest = place_table(&db, scope).symbol_id("rest").unwrap();
+        let binding = use_def_map(&db, scope).first_public_binding(rest).unwrap();
+        let DefinitionKind::MatchPattern(capture) = binding.kind(&db) else {
+            panic!("expected a pattern binding");
+        };
+        let input = capture.predicate().previous_predicate(&db).unwrap();
+        assert!(input.checkpoint(&db).is_some());
+        assert_eq!(input.skips_capture_input(&db), skips);
+    }
+
     #[test]
     fn nested_match_case() {
         let TestCase { db, file } = test_case(
