@@ -3074,13 +3074,52 @@ pub struct MatchCase {
     pub body: Suite,
 }
 
+/// A key and its pattern, or the `**name` capture in a mapping pattern.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
+pub enum MappingPatternItem {
+    KeyPatternPair { key: Expr, pattern: Pattern },
+    Rest(Identifier),
+}
+
+impl crate::PatternMatchMapping {
+    /// Iterates over key-pattern pairs in source order, skipping `**name` captures.
+    pub fn key_pattern_pairs(&self) -> impl DoubleEndedIterator<Item = (&Expr, &Pattern)> {
+        self.items.iter().filter_map(|item| match item {
+            MappingPatternItem::KeyPatternPair { key, pattern } => Some((key, pattern)),
+            MappingPatternItem::Rest(_) => None,
+        })
+    }
+
+    /// Returns the `**name` capture if it is the final item.
+    ///
+    /// This takes constant time. Use [`Self::find_rest`] to include misplaced captures.
+    pub fn rest(&self) -> Option<&Identifier> {
+        match self.items.last()? {
+            MappingPatternItem::Rest(name) => Some(name),
+            MappingPatternItem::KeyPatternPair { .. } => None,
+        }
+    }
+
+    /// Searches backward for the last `**name` capture, even if other items follow it.
+    ///
+    /// This can scan every item. For valid syntax, [`Self::rest`] gives the same result.
+    pub fn find_rest(&self) -> Option<&Identifier> {
+        self.items.iter().rev().find_map(|item| match item {
+            MappingPatternItem::Rest(name) => Some(name),
+            MappingPatternItem::KeyPatternPair { .. } => None,
+        })
+    }
+}
+
 impl Pattern {
     /// Returns the name bound by this pattern itself, excluding nested patterns.
+    /// For a recovered mapping pattern, only the last `**name` binds.
     pub fn capture_name(&self) -> Option<&Identifier> {
         match self {
             Self::MatchAs(pattern) => pattern.name.as_ref(),
             Self::MatchStar(pattern) => pattern.name.as_ref(),
-            Self::MatchMapping(pattern) => pattern.rest.as_ref(),
+            Self::MatchMapping(pattern) => pattern.find_rest(),
             _ => None,
         }
     }
@@ -3932,8 +3971,6 @@ pub type Suite = ThinVec<Stmt>;
 pub type DecoratorList = ThinVec<Decorator>;
 
 pub type Patterns = ThinVec<Pattern>;
-
-pub type PatternKeys = ThinVec<Expr>;
 
 pub type ParameterWithDefaults = ThinVec<ParameterWithDefault>;
 

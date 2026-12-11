@@ -93,6 +93,12 @@ pub fn definitions_for_name<'db>(
     node: AnyNodeRef<'_>,
     alias_resolution: ImportAliasResolution,
 ) -> Vec<ResolvedDefinition<'db>> {
+    // Error recovery can preserve a name's spelling without a binding or a use.
+    // Looking it up by spelling could resolve to an unrelated definition.
+    if matches!(node, AnyNodeRef::ExprName(name) if name.is_invalid()) {
+        return vec![];
+    }
+
     let db = model.db();
     let env = model.program_environment();
 
