@@ -128,6 +128,9 @@ pub(super) fn check_class<'db>(
     if configuration.check_attribute_type_violations() {
         attributes::check_instance_overrides(context, class_specialized, &bases);
     }
+    if configuration.check_final_variable_overridden() {
+        check_final_instance_attribute_overrides(context, class_specialized);
+    }
 
     if own_class_members.is_empty() {
         return;
@@ -160,6 +163,98 @@ pub(super) fn check_class<'db>(
     )]
     for member in own_class_members {
         check_class_declaration(context, configuration, &override_class, &member);
+    }
+}
+
+/// Report instance attributes declared in a method that override a `Final` attribute of a
+/// superclass. Class-body members are checked by [`check_class_declaration`].
+///
+/// ```python
+/// from typing import Final
+///
+/// class Base:
+///     def __init__(self) -> None:
+///         self.value: Final[int] = 1
+///
+/// class Child(Base):
+///     def __init__(self) -> None:
+///         super().__init__()
+///         self.value: int = 2  # error: [override-of-final-variable]
+/// ```
+fn check_final_instance_attribute_overrides<'db>(
+    context: &InferContext<'db, '_>,
+    class: ClassType<'db>,
+) {
+    let db = context.db();
+    let env = &context.program_environment();
+    let Some(literal) = class.static_class_literal(db) else {
+        return;
+    };
+    for name in declared_instance_attribute_names(db, literal.body_scope(db)) {
+        // Name mangling gives each class its own attribute for this spelling.
+        if is_mangled_private(name) {
+            continue;
+        }
+        // Find the final declaration before resolving the subclass member, so that names which
+        // override nothing final don't infer any method bodies.
+        let Some((superclass, superclass_member)) = class
+            .iter_mro(db)
+            .skip(1)
+            .filter_map(ClassBase::into_class)
+            .find_map(|superclass| {
+                let class_member = superclass.own_class_member(db, env, None, name).inner;
+                if class_member.qualifiers.contains(TypeQualifiers::FINAL) {
+                    return Some((superclass, class_member));
+                }
+                // A final instance attribute is always annotated.
+                let declares_instance_attribute =
+                    superclass.static_class_literal(db).is_some_and(|literal| {
+                        declared_instance_attribute_names(db, literal.body_scope(db)).contains(name)
+                    });
+                if !declares_instance_attribute {
+                    return None;
+                }
+                let instance_member = superclass.own_instance_member(db, env, name).inner;
+                instance_member
+                    .qualifiers
+                    .contains(TypeQualifiers::FINAL)
+                    .then_some((superclass, instance_member))
+            })
+        else {
+            continue;
+        };
+
+        let member = class.own_instance_member(db, env, name).inner;
+        let Place::Defined(place) = member.place else {
+            continue;
+        };
+        // The names can include an inactive annotation, so skip a member that comes from an
+        // ordinary assignment. A bare `Final` annotation is still a declaration, even though its
+        // type comes from the assigned value.
+        if place.origin != TypeOrigin::Declared
+            && !member.qualifiers.contains(TypeQualifiers::FINAL)
+        {
+            continue;
+        }
+        let Some(definition) = place.provenance.definition() else {
+            continue;
+        };
+        if definition.place(db).is_symbol() {
+            // A class-body declaration is checked with the other class members.
+            continue;
+        }
+        let superclass_definition = match superclass_member.place {
+            Place::Defined(place) => place.provenance.definition(),
+            Place::Undefined => None,
+        };
+        report_overridden_final_variable(
+            context,
+            name,
+            definition,
+            superclass,
+            class,
+            superclass_definition,
+        );
     }
 }
 
