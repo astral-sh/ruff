@@ -5021,43 +5021,14 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     .is_some_and(|case| case.guard.is_none() && case.pattern.is_wildcard());
 
                 let mut post_case_snapshots = vec![];
-                // Group the cases into perfect binary trees in postorder (a skew binary
-                // list). Each case starts a singleton or becomes the root of the last
-                // two trees if they're equally large. Tree sizes (1, 3, 7, 15, ...)
-                // decrease from left to right except for a possible tie at the end.
-                // Only the size and last case of each tree are needed to assign checkpoints.
-                let mut trees = SmallVec::<[(usize, PatternPredicate<'db>); 4]>::new();
+                let mut predicates = MatchPredicateBuilder::new(subject_expr);
 
                 for (i, case) in cases.iter().enumerate() {
                     let is_catchall = has_catchall && i == cases.len() - 1;
                     // Keep pattern bindings on the successful path. A final catch-all
                     // serves as the base for the merge and has no unmatched path.
                     let no_case_matched = (!is_catchall).then(|| self.flow_snapshot());
-                    let previous_pattern = trees.last().map(|(_, last)| *last);
-                    // A capture requests the type after the preceding case. Start a
-                    // new group here so that no checkpoint bypasses that query.
-                    // Otherwise an earlier guard depending on the capture can
-                    // re-enter the chain at a different case during cycle recovery.
-                    if Self::pattern_has_bindings(&case.pattern) {
-                        trees.clear();
-                    }
-                    let (size, checkpoint) = match trees.as_slice() {
-                        [prefix @ .., (left, _), (right, _)] if left == right => {
-                            let size = left + right + 1;
-                            let checkpoint = prefix.last().map(|(_, last)| *last);
-                            trees.truncate(trees.len() - 2);
-                            (size, checkpoint)
-                        }
-                        _ => (1, None),
-                    };
-                    let match_pattern_predicate = self.create_pattern_predicate(
-                        subject_expr,
-                        &case.pattern,
-                        case.guard.as_deref(),
-                        previous_pattern,
-                        checkpoint,
-                    );
-                    trees.push((size, match_pattern_predicate));
+                    let match_pattern_predicate = predicates.push(self, case);
                     self.current_match_case = Some(CurrentMatchCase::new(
                         &case.pattern,
                         match_pattern_predicate,
@@ -6076,6 +6047,62 @@ impl<'ast> CurrentStatement<'ast, '_> {
                 .is_some_and(|attr| std::ptr::eq(attr.value.as_ref(), expr)),
             _ => false,
         }
+    }
+}
+
+/// Builds the predecessor and checkpoint links for the cases of one `match`.
+///
+/// Between captures, cases form perfect binary trees in postorder (a skew
+/// binary list). Each case starts a singleton or joins the last two trees of
+/// equal size as their new root. On a join, the checkpoint is the last case
+/// of the preceding tree, if any.
+struct MatchPredicateBuilder<'db> {
+    subject: Expression<'db>,
+    /// Size and last case of each tree. Sizes (1, 3, 7, 15, ...) decrease
+    /// from left to right except for a possible tie at the end.
+    trees: SmallVec<[(usize, PatternPredicate<'db>); 4]>,
+}
+
+impl<'db> MatchPredicateBuilder<'db> {
+    fn new(subject: Expression<'db>) -> Self {
+        Self {
+            subject,
+            trees: SmallVec::new(),
+        }
+    }
+
+    fn push(
+        &mut self,
+        builder: &mut SemanticIndexBuilder<'db, '_>,
+        case: &ast::MatchCase,
+    ) -> PatternPredicate<'db> {
+        let previous = self.trees.last().map(|(_, last)| *last);
+        // A capture requests the type after the preceding case. Keep that
+        // predecessor, but restart the trees so no checkpoint bypasses its
+        // query. Otherwise a guard that depends on the capture can change
+        // where Salsa detects a cycle.
+        if SemanticIndexBuilder::pattern_has_bindings(&case.pattern) {
+            self.trees.clear();
+        }
+
+        let (size, checkpoint) = match self.trees.as_slice() {
+            [prefix @ .., (left, _), (right, _)] if left == right => {
+                let size = left + right + 1;
+                let checkpoint = prefix.last().map(|(_, last)| *last);
+                self.trees.truncate(self.trees.len() - 2);
+                (size, checkpoint)
+            }
+            _ => (1, None),
+        };
+        let predicate = builder.create_pattern_predicate(
+            self.subject,
+            &case.pattern,
+            case.guard.as_deref(),
+            previous,
+            checkpoint,
+        );
+        self.trees.push((size, predicate));
+        predicate
     }
 }
 
