@@ -117,7 +117,14 @@ fn detect_indentation(tokens: &[Token], source: &str) -> Indentation {
             whitespace = after;
         }
 
-        Indentation(whitespace.to_string())
+        if whitespace.is_empty() {
+            // The indentation consists solely of formfeed characters, which
+            // Python ignores when computing the indentation level. There is no
+            // indentation style to detect, so fall back to the default.
+            Indentation::default()
+        } else {
+            Indentation(whitespace.to_string())
+        }
     } else {
         // If we can't find a logical indent token, search for a non-logical indent, to cover cases
         // like:
@@ -167,7 +174,9 @@ impl Indentation {
     }
 
     pub fn as_char(&self) -> char {
-        self.0.chars().next().unwrap()
+        // An empty indentation has no style to report; use the first character
+        // of the default indentation instead of panicking.
+        self.0.chars().next().unwrap_or(' ')
     }
 }
 
@@ -253,6 +262,19 @@ class FormFeedIndent:
         let parsed = parse_module(contents).unwrap();
         let stylist = Stylist::from_tokens(parsed.tokens(), contents);
         assert_eq!(stylist.indentation(), &Indentation(" ".to_string()));
+    }
+
+    #[test]
+    fn formfeed_only_indentation() {
+        // Regression test for https://github.com/astral-sh/ruff/issues/31668
+        let contents = " \\\n\x0Ca";
+        let parsed = parse_unchecked(contents, ParseOptions::from(Mode::Module));
+        let stylist = Stylist::from_tokens(parsed.tokens(), contents);
+        assert_eq!(stylist.indentation(), &Indentation::default());
+        assert_eq!(stylist.indentation().as_char(), ' ');
+
+        // An empty indentation must not panic even if constructed directly.
+        assert_eq!(Indentation::new(String::new()).as_char(), ' ');
     }
 
     #[test]
