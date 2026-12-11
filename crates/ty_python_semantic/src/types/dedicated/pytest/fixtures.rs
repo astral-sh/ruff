@@ -43,8 +43,9 @@
 //!   fixture's public name, canonical declaration, and local and source bindings.
 
 use std::cmp::Ordering;
+use std::iter::once_with;
 
-use itertools::Either;
+use itertools::{Either, Itertools};
 use ruff_db::files::FileRange;
 use ruff_db::files::system_path_to_file;
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
@@ -133,111 +134,38 @@ pub fn fixture_bindings_for_parameter<'db>(
     db: &'db dyn Db,
     parameter: Definition<'db>,
 ) -> Box<[FixtureBinding<'db>]> {
-    let Some(request) = fixture_request_for_parameter(db, parameter) else {
-        return Box::default();
+    resolve_fixture_request(db, parameter).unwrap_or_default()
+}
+
+fn resolve_fixture_request<'db>(
+    db: &'db dyn Db,
+    parameter: Definition<'db>,
+) -> Option<Box<[FixtureBinding<'db>]>> {
+    let DefinitionKind::Parameter(ParameterDefinitionNodeKind::Parameter(_)) = parameter.kind(db)
+    else {
+        return None;
     };
+
+    let file = parameter.program_file(db);
+    let index = semantic_index(db, file);
+    let function_scope = parameter.scope(db).file_scope_id(db);
+    let function_ref = index.scope(function_scope).node().as_function()?;
+    let class_scope = FixtureRequestContext::parent_scope(index, function_scope)?.class_scope();
+    let module = parsed_module(db, file.python_file(db)).load(db);
+    let context = FixtureRequestContext::new(db, function_ref, class_scope, &module, index)?;
+    let request = context.fixture_request_for_parameter(db, parameter)?;
 
     // pytest creates the special `request` fixture on demand, so there is no decorated fixture
     // declaration to return as a `FixtureBinding`.
     // https://docs.pytest.org/en/stable/reference/reference.html#request
     if request.name == "request" {
-        return Box::default();
+        return None;
     }
 
-    // First, resolve bindings from the containing class scope, if any.
-    let containing_scope = request.function_definition.scope(db);
-    let class_scope = containing_scope
-        .node(db)
-        .as_class()
-        .map(|_| containing_scope.file_scope_id(db));
-    if let Some(class_scope) = class_scope {
-        let file = parameter.program_file(db);
-        let index = semantic_index(db, file);
-        for class_ref in std::iter::successors(Some(class_scope), |scope| {
-            non_type_parameter_parent(index, *scope)
-        })
-        .map_while(|scope| index.scope(scope).node().as_class())
-        {
-            let class_definition = index.expect_single_definition(db, class_ref);
-            let Some(class) = original_class_type(db, class_definition) else {
-                return Box::default();
-            };
-            let bindings = bindings_in_search_scope(db, &request, FixtureSearchScope::Class(class));
-            if !bindings.is_empty() {
-                return bindings;
-            }
-        }
-    }
-
-    // Second, resolve bindings from the module scope.
-    let request_file = parameter.program_file(db);
-    let bindings = bindings_in_search_scope(
-        db,
-        &request,
-        FixtureSearchScope::Scope(global_scope(db, request_file)),
-    );
-    if !bindings.is_empty() {
-        return bindings;
-    }
-
-    // Third, resolve bindings from the conftest hierarchy.
-    let conftest_cutoff = db.project_root(request_file.file(db));
-    for conftest in conftest_files(db, request_file, conftest_cutoff) {
-        let bindings = bindings_in_search_scope(
-            db,
-            &request,
-            FixtureSearchScope::Scope(global_scope(db, conftest)),
-        );
-        if !bindings.is_empty() {
-            return bindings;
-        }
-    }
-
-    // Fourth, search the legacy temporary-directory plugin. Pytest registers it during
-    // configuration, after the default plugins and the plugins named by initial conftests, so it
-    // takes precedence over both. Plugins registered later during collection, such as those named
-    // by test modules, take precedence over it. As an approximation, we search it before all
-    // plugins named through `pytest_plugins`.
-    if let Some(plugin) = pytest_legacy_tmpdir_plugin(db, request_file.program(db)) {
-        let bindings = bindings_in_search_scope(db, &request, FixtureSearchScope::Class(plugin));
-        if !bindings.is_empty() {
-            return bindings;
-        }
-    }
-
-    // Fifth, search plugins registered through `pytest_plugins` in reverse registration order.
-    // Their fixtures are visible to the whole session, so conftest fixtures take precedence.
-    // https://github.com/pytest-dev/pytest/blob/9.1.1/src/_pytest/fixtures.py#L1776-L1792
-    for plugin in pytest_registered_plugin_files(db, request_file)
-        .iter()
-        .rev()
-    {
-        let bindings = bindings_in_search_scope(
-            db,
-            &request,
-            FixtureSearchScope::Scope(global_scope(db, *plugin)),
-        );
-        if !bindings.is_empty() {
-            return bindings;
-        }
-    }
-
-    // Finally, search installed core plugins in reverse registration order.
-    for plugin in pytest_global_plugin_files(db, request_file.program(db))
-        .iter()
-        .rev()
-    {
-        let bindings = bindings_in_search_scope(
-            db,
-            &request,
-            FixtureSearchScope::Scope(global_scope(db, *plugin)),
-        );
-        if !bindings.is_empty() {
-            return bindings;
-        }
-    }
-
-    Box::default()
+    context
+        .search_scopes(db)
+        .map(|scope| bindings_in_search_scope(db, &request, scope))
+        .find(|bindings| !bindings.is_empty())
 }
 
 /// A pytest fixture request and the fixture selected by static fixture lookup.
@@ -804,6 +732,48 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
         })
     }
 
+    /// Yields scopes in pytest precedence order. Defer discovery of each source until
+    /// lookup reaches it so a local match avoids dependencies on conftests and plugins.
+    fn search_scopes(&self, db: &'db dyn Db) -> impl Iterator<Item = FixtureSearchScope<'db>> {
+        let file = self.function_definition.program_file(db);
+        let module_scope = move |file| FixtureSearchScope::Scope(global_scope(db, file));
+
+        let classes = self.enclosing_classes().map(move |class_ref| {
+            let definition = self.index.expect_single_definition(db, class_ref);
+            original_class_type(db, definition).map(FixtureSearchScope::Class)
+        });
+
+        let module = once_with(move || module_scope(file));
+        let conftests = once_with(move || {
+            let cutoff = db.project_root(file.file(db));
+            conftest_files(db, file, cutoff)
+        })
+        .flatten()
+        .map(module_scope);
+
+        // Pytest registers this plugin after plugins named by initial conftests but before
+        // plugins named by test modules. We approximate this by searching it before both.
+        let legacy_tmpdir = once_with(move || pytest_legacy_tmpdir_plugin(db, file.program(db)))
+            .flatten()
+            .map(FixtureSearchScope::Class);
+
+        // Plugins named by `pytest_plugins` are visible to the whole session, so conftest
+        // fixtures take precedence. Search each group of plugins in reverse registration order.
+        // https://github.com/pytest-dev/pytest/blob/9.1.1/src/_pytest/fixtures.py#L1776-L1792
+        let registered = once_with(move || pytest_registered_plugin_files(db, file));
+        let core = once_with(move || pytest_global_plugin_files(db, file.program(db)));
+        let plugins = registered
+            .chain(core)
+            .flat_map(|files| files.iter().rev().copied())
+            .map(module_scope);
+
+        let outer_scopes = module.chain(conftests).chain(legacy_tmpdir).chain(plugins);
+
+        // An unresolved class may shadow fixtures in every outer scope. Stop the entire
+        // search at the first such class.
+        classes.chain(outer_scopes.map(Some)).while_some().fuse()
+    }
+
     /// Returns whether `parameter` is supplied by `unittest.mock.patch`.
     fn is_mock_patch_parameter(
         &self,
@@ -854,12 +824,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
             }
         }
 
-        std::iter::successors(self.class_scope, |class_scope| {
-            let parent = non_type_parameter_parent(self.index, *class_scope)?;
-            (self.index.scope(parent).kind() == ScopeKind::Class).then_some(parent)
-        })
-        .any(|class_scope| {
-            let class_ref = self.index.scope(class_scope).node().expect_class();
+        self.enclosing_classes().any(|class_ref| {
             let definition = self.index.expect_single_definition(db, class_ref);
             class_ref
                 .node(self.module)
@@ -876,6 +841,14 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
                 })
         })
     }
+
+    /// Yields enclosing classes from innermost to outermost.
+    fn enclosing_classes(&self) -> impl Iterator<Item = &'db AstNodeRef<ast::StmtClassDef>> {
+        std::iter::successors(self.class_scope, |scope| {
+            non_type_parameter_parent(self.index, *scope)
+        })
+        .map_while(|scope| self.index.scope(scope).node().as_class())
+    }
 }
 
 enum FixtureRequestParentScope {
@@ -890,27 +863,6 @@ impl FixtureRequestParentScope {
             Self::Class(scope) => Some(scope),
         }
     }
-}
-
-/// Returns the fixture request represented by `definition`, if it is eligible for injection.
-fn fixture_request_for_parameter<'db>(
-    db: &'db dyn Db,
-    definition: Definition<'db>,
-) -> Option<FixtureRequest<'db>> {
-    let DefinitionKind::Parameter(ParameterDefinitionNodeKind::Parameter(_)) = definition.kind(db)
-    else {
-        return None;
-    };
-
-    let file = definition.program_file(db);
-    let index = semantic_index(db, file);
-    let function_scope = definition.scope(db).file_scope_id(db);
-    let function_ref = index.scope(function_scope).node().as_function()?;
-    let class_scope = FixtureRequestContext::parent_scope(index, function_scope)?.class_scope();
-    let module = parsed_module(db, file.python_file(db)).load(db);
-    let context = FixtureRequestContext::new(db, function_ref, class_scope, &module, index)?;
-
-    context.fixture_request_for_parameter(db, definition)
 }
 
 /// Returns the number of parameters supplied by `unittest.mock.patch`.
