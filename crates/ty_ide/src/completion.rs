@@ -21,7 +21,6 @@ use ty_module_resolver::{
 use ty_python_core::{ProgramFile, semantic_index};
 use ty_python_semantic::HasType;
 use ty_python_semantic::importer::{ImportRequest, Importer};
-use ty_python_semantic::types::ide_support::is_enum_class;
 use ty_python_semantic::types::{SpecialFormType, UnionType};
 use ty_python_semantic::{
     Completion as SemanticCompletion, NameKind, SemanticModel,
@@ -1778,7 +1777,12 @@ impl<'db> CollectionContext<'db> {
                 self.complete_function_and_method_parentheses
             }
             Some(CompletionKind::Class) => {
-                self.complete_class_parentheses && !ty.is_some_and(|ty| is_enum_class(db, ty))
+                // Prefer member access when an enum has known members. An empty enum
+                // can instead be called to create a new enum class.
+                self.complete_class_parentheses
+                    && !ty
+                        .and_then(Type::as_class_literal)
+                        .is_some_and(|class| class.has_known_enum_members(db))
             }
             _ => false,
         }
@@ -10944,6 +10948,32 @@ value = Fo<CURSOR>
                 .snapshot(),
             @"Foo",
         );
+    }
+
+    #[test]
+    fn empty_enums_complete_with_parentheses() {
+        let builder = completion_test_builder(
+            "
+            from enum import Enum
+
+            class PaletteBase(Enum):
+                pass
+
+            PaletteFactory = Enum('PaletteFactory', [])
+            PaletteMembers = Enum('PaletteMembers', 'RED')
+
+            value = Palette<CURSOR>
+            ",
+        )
+        .skip_auto_import()
+        .skip_builtins()
+        .complete_function_parentheses();
+
+        assert_snapshot!(builder.build().snapshot(), @"
+        PaletteBase()
+        PaletteFactory()
+        PaletteMembers
+        ");
     }
 
     #[test]
