@@ -32,7 +32,6 @@ use expression::Expression;
 use member::ScopedMemberId;
 use narrowing_constraints::ScopedNarrowingConstraint;
 pub use place::{PlaceExprRef, PlaceTable};
-use predicate::PatternPredicate;
 pub use reachability_constraints::ReachabilityConstraintsBuilder;
 pub use scope::FileScopeId;
 use scope::{NodeWithScopeKey, NodeWithScopeRef, Scope, ScopeId, ScopeKind, ScopeLaziness};
@@ -370,9 +369,6 @@ pub struct SemanticIndex<'db> {
     /// When a predicate references an alias variable (e.g., `is_none` from `is_none = x is None`),
     /// the alias Name node is mapped to its aliased expression for constraint-generation time.
     narrowing_alias_predicates: FrozenMap<ExpressionNodeKey, NarrowingAliasPredicate<'db>>,
-
-    /// The case predicates of each `match` statement in source order, keyed by its subject.
-    match_cases: FxHashMap<Expression<'db>, Box<[PatternPredicate<'db>]>>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
@@ -418,13 +414,6 @@ impl<'db> SemanticIndex<'db> {
         key: impl Into<ExpressionNodeKey>,
     ) -> Option<&NarrowingAliasPredicate<'db>> {
         self.narrowing_alias_predicates.get(&key.into())
-    }
-
-    /// Returns the case predicates of the `match` statement with this subject, in source order.
-    ///
-    /// The predicate at position `i` has a [`PatternPredicate::case_index`] of `i`.
-    pub fn match_cases(&self, subject: Expression<'db>) -> &[PatternPredicate<'db>] {
-        self.match_cases.get(&subject).map_or(&[], |cases| cases)
     }
 
     /// Returns the use-def map for a specific scope.
