@@ -1915,6 +1915,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "lz4_flex"
+version = "0.13.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6a027efd2ad3c4dbb4123b5c018e3efbe7f6236da7c7612f122dad030f5d2de5"
+
+[[package]]
 name = "markdown"
 version = "1.0.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3057,6 +3063,7 @@ dependencies = [
  "get-size2",
  "ignore",
  "insta",
+ "lz4_flex",
  "matchit",
  "memchr",
  "path-slash",
