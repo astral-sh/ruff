@@ -15,20 +15,17 @@ use crate::fs;
 use crate::package::PackageRoot;
 
 /// ## What it does
-/// Checks for packages that are missing an `__init__.py` file.
+/// Checks for Python files that appear to be part of an implicit namespace
+/// package.
 ///
 /// ## Why is this bad?
-/// Python packages are directories that contain a file named `__init__.py`.
-/// The existence of this file indicates that the directory is a Python
-/// package, and so it can be imported the same way a module can be
-/// imported.
+/// A regular Python package contains an `__init__.py` file. Python can also
+/// import an implicit namespace package without that file, as described in
+/// [PEP 420](https://peps.python.org/pep-0420/).
 ///
-/// Directories that lack an `__init__.py` file can still be imported, but
-/// they're indicative of a special kind of package, known as a "namespace
-/// package" (see: [PEP 420](https://peps.python.org/pep-0420/)).
-/// Namespace packages are less widely used, so a package that lacks an
-/// `__init__.py` file is typically meant to be a regular package, and
-/// the absence of the `__init__.py` file is probably an oversight.
+/// If the directory is meant to be a regular package, add an `__init__.py`
+/// file. If it is intentionally a namespace package, list the directory in
+/// the `namespace-packages` setting.
 ///
 /// ## Preview
 ///
