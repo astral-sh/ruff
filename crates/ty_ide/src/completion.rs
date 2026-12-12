@@ -1091,10 +1091,13 @@ impl<'m> ContextCursor<'m> {
     }
 
     fn next_token_is_open_parenthesis(&self) -> bool {
-        self.tokens
-            .at_offset(self.offset)
-            .last()
-            .is_some_and(|token| token.kind() == TokenKind::Lpar)
+        let next = match self.tokens.at_offset(self.offset).last() {
+            Some(name) if is_name_like_token(&name) => {
+                self.tokens.after(name.end()).first().copied()
+            }
+            token => token,
+        };
+        next.is_some_and(|token| token.kind() == TokenKind::Lpar)
     }
 
     fn is_in_decorator_name(&self) -> bool {
@@ -10887,6 +10890,43 @@ call<CURSOR>(
                 .snapshot(),
             @"callable",
         );
+    }
+
+    #[test]
+    fn complete_function_parentheses_inside_existing_call() {
+        for expression in ["cal<CURSOR>culate(3)", "cal<CURSOR>culate (3)"] {
+            let source = format!(
+                "\
+def calculate(value: int) -> int:
+    return value
+
+{expression}
+",
+            );
+            let builder = completion_test_builder(&source)
+                .skip_auto_import()
+                .complete_function_parentheses()
+                .snippets_support(true)
+                .filter(|completion| completion.name == "calculate");
+
+            assert_eq!(builder.build().snapshot(), "calculate", "{expression}");
+        }
+    }
+
+    #[test]
+    fn complete_function_parentheses_inside_existing_method_call() {
+        let builder = completion_test_builder(
+            "\
+label = 'draft'
+label.re<CURSOR>place('draft', 'final')
+",
+        )
+        .skip_auto_import()
+        .complete_function_parentheses()
+        .snippets_support(true)
+        .filter(|completion| completion.name == "replace");
+
+        assert_eq!(builder.build().snapshot(), "replace");
     }
 
     #[test]
