@@ -91,6 +91,74 @@ def good_func1(arg1: bool): ...
 def good_func2(arg1: Literal[True]): ...
 ```
 
+## Type definition contexts
+
+`RUF038` applies across type aliases, type variables, casts, `Annotated` type targets, and string annotations.
+
+```py
+from typing import Annotated, Literal, NewType, TypeAlias, TypeAliasType, TypeVar, cast
+
+# error: [redundant-bool-literal]
+type Pep695 = Literal[True, False]
+# error: [redundant-bool-literal]
+Pep613: TypeAlias = Literal[True, False]
+# error: [redundant-bool-literal]
+TAT = TypeAliasType("TAT", Literal[True, False])
+# error: [redundant-bool-literal]
+T1 = TypeVar("T1", bound=Literal[True, False])
+# error: [redundant-bool-literal]
+T2 = TypeVar("T2", default=Literal[True, False])
+# error: [redundant-bool-literal]
+NT = NewType("NT", Literal[True, False])
+# error: [redundant-bool-literal]
+v = cast(Literal[True, False], True)
+# error: [redundant-bool-literal]
+ann: Annotated[Literal[True, False], "meta"] = True
+# error: [redundant-bool-literal]
+quoted: "Literal[True, False]" = True
+```
+
+```pyi
+from typing import Annotated, Literal, TypeAlias
+
+# error: [redundant-bool-literal]
+type StubPep695 = Literal[True, False]
+# error: [redundant-bool-literal]
+StubPep613: TypeAlias = Literal[True, False]
+# error: [redundant-bool-literal]
+stub_ann: Annotated[Literal[True, False], "meta"]
+stub_meta_only: Annotated[int, Literal[True, False]]
+```
+
+## Deferred annotations
+
+Annotations deferred via `from __future__ import annotations` are still checked.
+
+```py
+from __future__ import annotations
+
+from typing import Literal
+
+
+# error: [redundant-bool-literal]
+def deferred_func(arg1: Literal[True, False]): ...
+```
+
+## Runtime expressions
+
+Runtime uses of `Literal[...]`, unannotated assignments in `.py` files, and `Annotated` metadata are ignored.
+
+```py
+from typing import Annotated, Literal, get_args
+
+values = ["sentinel"]
+print(get_args(Literal[True, False]))
+print(get_args(Literal[True, False, values[0]]))
+alias_runtime = Literal[True, False]
+meta_only: Annotated[int, Literal[True, False]] = 1
+isinstance(True, Literal[True, False])
+```
+
 ## Stub annotations
 
 The same check applies in stub files.
