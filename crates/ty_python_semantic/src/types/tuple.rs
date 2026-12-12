@@ -19,6 +19,7 @@ use std::borrow::Cow;
 use std::cmp::Ordering;
 use std::hash::Hash;
 use std::num::{NonZeroI32, NonZeroUsize};
+use std::ops::Range;
 
 use itertools::{Either, EitherOrBoth, Itertools};
 use smallvec::SmallVec;
@@ -799,9 +800,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         let check_overlapping = || {
             let source_min = source.len().minimum();
             let target_min = target.len().minimum();
-            let non_overlapping_len = source.prefix_len().max(target.prefix_len())
-                + source.suffix_len().max(target.suffix_len());
-            let lengths = source_min.max(target_min)..non_overlapping_len;
+            let lengths = source.overlapping_lengths(target);
             lengths.rev().when_any(db, self.constraints, |len| {
                 let source_elements =
                     source.iter_with_repeated_element(source_element, len - source_min);
@@ -1316,6 +1315,14 @@ impl<T, V> VariableLengthTuple<T, V> {
     fn len(&self) -> TupleLength {
         TupleLength::Variable(self.prefix_len(), self.suffix_len())
     }
+
+    /// Returns the lengths at which one tuple's prefix overlaps the other's suffix.
+    fn overlapping_lengths(&self, other: &Self) -> Range<usize> {
+        let minimum = self.len().minimum().max(other.len().minimum());
+        let separated =
+            self.prefix_len().max(other.prefix_len()) + self.suffix_len().max(other.suffix_len());
+        minimum..separated
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -1591,6 +1598,19 @@ impl TupleSliceDirection {
 }
 
 impl<'db> VariableLengthTuple<Type<'db>, VariableSegment<'db>> {
+    /// Returns whether a gradual source can choose a length that pairs a prefix with
+    /// the opposite suffix. Symbolic packs require a separate comparison.
+    pub(super) fn has_gradual_overlap(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        target: &Self,
+    ) -> bool {
+        !self.overlapping_lengths(target).is_empty()
+            && target.variable().homogeneous_type().is_some()
+            && self.variable().gradual_element_type(db, env).is_some()
+    }
+
     fn optional_fixed_slice<'a>(
         elements: &'a [Type<'db>],
         slice: Option<FixedSlice>,
