@@ -40,6 +40,28 @@ impl<'a> ProjectFilesFilter<'a> {
         }
     }
 
+    /// Checks an open file using the project's indexing roots and source filters.
+    pub(crate) fn includes_open_file_with_indexing(&self, path: &SystemPath) -> bool {
+        self.is_file_included(path, GlobFilterCheckMode::Adhoc)
+            .is_included()
+    }
+
+    /// Accepts open paths outside the project root and applies source filters inside it.
+    pub(crate) fn includes_open_file_without_indexing(
+        &self,
+        path: &SystemPath,
+        project_root: &SystemPath,
+    ) -> bool {
+        if !path.starts_with(project_root) {
+            return true;
+        }
+
+        // With no indexing roots, apply the source filters directly.
+        self.src_filter
+            .is_file_included(path, GlobFilterCheckMode::Adhoc)
+            .is_included()
+    }
+
     fn force_exclude(&self) -> bool {
         self.force_exclude
     }

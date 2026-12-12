@@ -126,43 +126,24 @@ impl Server {
             warn_about_unknown_options(&client, None, unknown_options);
         }
 
-        // Get workspace URLs without settings - settings will come from workspace/configuration
-        let workspace_urls = workspace_folders
-            .and_then(|folders| {
-                if let WorkspaceFolders::WorkspaceFolderList(folders) = folders
-                    && !folders.is_empty()
-                {
-                    Some(folders)
-                } else {
-                    None
-                }
-            })
-            .map(|folders| {
-                folders
-                    .into_iter()
-                    .map(|folder| folder.uri)
-                    .collect::<Vec<_>>()
-            })
-            .or_else(|| {
-                let current_dir = native_system
-                    .current_directory()
-                    .as_std_path()
-                    .to_path_buf();
-                tracing::warn!(
-                    "No workspace(s) were provided during initialization. \
-                    Using the current working directory from the fallback system as a \
-                    default workspace: {}",
-                    current_dir.display()
+        let workspace_uris = match workspace_folders {
+            Some(WorkspaceFolders::WorkspaceFolderList(folders)) if !folders.is_empty() => folders
+                .into_iter()
+                .map(|folder| (folder.uri, false))
+                .collect(),
+            _ => {
+                let current_dir = native_system.current_directory();
+                let uri = Uri::from_file_path(current_dir.as_std_path()).map_err(|()| {
+                    anyhow::anyhow!(
+                        "Failed to create a URI for the default workspace at {current_dir}"
+                    )
+                })?;
+                tracing::info!(
+                    "Using the default workspace at {current_dir} to discover configuration for standalone files"
                 );
-                let uri = Uri::from_file_path(current_dir).ok()?;
-                Some(vec![uri])
-            })
-            .ok_or_else(|| {
-                anyhow::anyhow!(
-                    "Failed to get the current working directory while creating a \
-                    default workspace."
-                )
-            })?;
+                vec![(uri, true)]
+            }
+        };
 
         Ok(Self {
             connection,
@@ -172,7 +153,7 @@ impl Server {
             session: Session::new(
                 resolved_client_capabilities,
                 position_encoding,
-                workspace_urls,
+                workspace_uris,
                 initialization_options,
                 native_system,
                 ClientName::from(client_info),
