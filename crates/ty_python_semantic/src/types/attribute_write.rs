@@ -1201,6 +1201,49 @@ fn class_object_assignment_members<'db>(
     })
 }
 
+fn assignment_type_member<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    object_ty: Type<'db>,
+    attribute: &str,
+) -> PlaceAndQualifiers<'db> {
+    // Precise `functools.partial` instances synthesize a refined `__call__` member instead of
+    // using the broad signature from typeshed.
+    if attribute == "__call__"
+        && matches!(
+            object_ty,
+            Type::KnownInstance(KnownInstanceType::FunctoolsPartial(_))
+        )
+    {
+        object_ty.member(db, env, attribute)
+    } else if let Type::ProtocolInstance(protocol) = object_ty
+        && let Some(origin) = protocol.materialized_origin_property(db, attribute)
+    {
+        Type::instance(db, env, *origin).class_member(db, env, attribute)
+    } else {
+        object_ty.class_member(db, env, attribute)
+    }
+}
+
+/// The type that can act as a descriptor when writing this attribute.
+pub(super) fn assignment_descriptor_type<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    object_ty: Type<'db>,
+    attribute: &str,
+) -> Option<Type<'db>> {
+    let member = assignment_type_member(db, env, object_ty, attribute);
+    // Descriptors must be defined on the receiver's type. Looking for a receiver
+    // fallback here can make the binding depend on other writes to the same attribute.
+    if member.place.is_undefined() {
+        return None;
+    }
+    resolve_assignment_members(db, env, object_ty, attribute, member)?
+        .type_member()?
+        .place
+        .ignore_possibly_undefined()
+}
+
 /// Return the members considered by attribute assignment in lookup-precedence order.
 ///
 /// The type member comes from class-member lookup. A member found directly on the receiver is
@@ -1218,21 +1261,17 @@ pub(super) fn assignment_attribute_members<'db>(
     object_ty: Type<'db>,
     attribute: &str,
 ) -> Option<AssignmentAttributeMembers<'db>> {
-    // Precise `functools.partial` instances synthesize a refined `__call__` member instead of
-    // using the broad signature from typeshed.
-    let type_member = if attribute == "__call__"
-        && matches!(
-            object_ty,
-            Type::KnownInstance(KnownInstanceType::FunctoolsPartial(_))
-        ) {
-        object_ty.member(db, env, attribute)
-    } else if let Type::ProtocolInstance(protocol) = object_ty
-        && let Some(origin) = protocol.materialized_origin_property(db, attribute)
-    {
-        Type::instance(db, env, *origin).class_member(db, env, attribute)
-    } else {
-        object_ty.class_member(db, env, attribute)
-    };
+    let member = assignment_type_member(db, env, object_ty, attribute);
+    resolve_assignment_members(db, env, object_ty, attribute, member)
+}
+
+fn resolve_assignment_members<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    object_ty: Type<'db>,
+    attribute: &str,
+    type_member: PlaceAndQualifiers<'db>,
+) -> Option<AssignmentAttributeMembers<'db>> {
     if let Some(members) =
         class_object_assignment_members(db, env, object_ty, attribute, type_member)
     {
