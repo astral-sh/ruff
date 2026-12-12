@@ -99,7 +99,6 @@ help: Remove repeated key literal `"a"`
 20 | # snapshot: multi-value-repeated-key-literal
    - x = {"a": 1, "b": 2, "a": 1}
 21 + x = {"a": 1, "b": 2}
-22 | x = {
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -146,7 +145,6 @@ help: Remove repeated key literal `"x"`
 27 | # snapshot: multi-value-repeated-key-literal
    - t={"x":"test123", "x":("test123")}
 28 + t={"x":"test123"}
-29 | # snapshot: multi-value-repeated-key-literal
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -167,7 +165,6 @@ help: Remove repeated key literal `"x"`
 29 | # snapshot: multi-value-repeated-key-literal
    - t={"x":("test123"), "x":"test123"}
 30 + t={"x":("test123")}
-31 | x = {
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

@@ -163,7 +163,6 @@ help: Remove unnecessary `reversed()` call
 19 | # snapshot: unnecessary-call-around-sorted
    - reversed(sorted(x, reverse=not x))
 20 + sorted(x, reverse=x)
-21 | # snapshot: unnecessary-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -203,7 +202,6 @@ help: Remove unnecessary `reversed()` call
 23 | # snapshot: unnecessary-call-around-sorted
    - reversed(sorted((i for i in range(42)), reverse=True))
 24 + sorted((i for i in range(42)), reverse=False)
-25 | # snapshot: unnecessary-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -243,7 +241,6 @@ help: Remove unnecessary `reversed()` call
 27 | # snapshot: unnecessary-call-around-sorted
    - reversed(sorted([1, 2, 3], reverse=(False or True)))
 28 + sorted([1, 2, 3], reverse=not (False or True))
-29 | # snapshot: unnecessary-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -272,7 +269,6 @@ help: Remove unnecessary `reversed()` call
    - (""))
 30 + (sorted
 31 + ("", reverse=True))
-32 | # snapshot: unnecessary-call-around-sorted
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

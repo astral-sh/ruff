@@ -243,7 +243,6 @@ error[FURB180]: Use of `metaclass=abc.ABCMeta` to define abstract base class
    |                        ^^^^^^^^^^^^^^^^^
 help: Replace with `abc.ABC`
    |
-75 | class MyMetaClass(abc.ABC): ...
    - class A11(MyMetaClass, metaclass=ABCMeta):  # snapshot: meta-class-abc-meta
 76 + class A11(MyMetaClass):  # snapshot: meta-class-abc-meta
 77 |     @abstractmethod

@@ -29,7 +29,6 @@ help: Remove `metaclass=type`
 4 | # snapshot: useless-class-metaclass-type
   - class A(metaclass=type): ...
 5 + class A: ...
-6 | # snapshot: useless-class-metaclass-type
   |
 ```
 
@@ -143,7 +142,6 @@ error[UP050]: Class `A` uses `metaclass=type`, which is redundant
   |     ^^^^^^^^^^^^^^
 help: Remove `metaclass=type`
   |
-5 |     ...
   - class A(
   -     # snapshot: useless-class-metaclass-type
   -     metaclass=type,
@@ -196,7 +194,6 @@ error[UP050]: Class `A` uses `metaclass=type`, which is redundant
    |     ^^^^^^^^^^^^^^
 help: Remove `metaclass=type`
    |
-17 |     ...
    - class A(
    -     metaclass=type  # snapshot: useless-class-metaclass-type # comment
    -     ,

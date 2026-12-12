@@ -31,7 +31,6 @@ help: Convert `MyType` to class syntax
 5 + class MyType(NamedTuple):
 6 +     a: int
 7 +     b: tuple[str, ...]
-8 | # snapshot: functional-named-tuple
   |
 ```
 
@@ -49,14 +48,13 @@ error[UP014]: Convert `MyType` from `NamedTuple` functional to class syntax
 7 | MyType = typing.NamedTuple("MyType", [("a", int), ("b", str)])
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Convert `MyType` to class syntax
-   |
-6  | # snapshot: functional-named-tuple
-   - MyType = typing.NamedTuple("MyType", [("a", int), ("b", str)])
-7  + class MyType(typing.NamedTuple):
-8  +     a: int
-9  +     b: str
-10 | MyType = NamedTuple("MyType", [("x-y", int), ("b", tuple[str, ...])])
-   |
+  |
+6 | # snapshot: functional-named-tuple
+  - MyType = typing.NamedTuple("MyType", [("a", int), ("b", str)])
+7 + class MyType(typing.NamedTuple):
+8 +     a: int
+9 +     b: str
+  |
 ```
 
 An invalid field identifier is not converted.
@@ -84,7 +82,6 @@ help: Convert `MyType` to class syntax
    - MyType = typing.NamedTuple("MyType")
 10 + class MyType(typing.NamedTuple):
 11 +     pass
-12 | # snapshot: functional-named-tuple
    |
 ```
 
@@ -105,7 +102,6 @@ help: Convert `MyType` to class syntax
    - MyType = typing.NamedTuple("MyType", [])
 12 + class MyType(typing.NamedTuple):
 13 +     pass
-14 | # snapshot: functional-named-tuple
    |
 ```
 
@@ -129,7 +125,6 @@ help: Convert `MyType` to class syntax
 14 + class MyType(typing.NamedTuple):
 15 +     a: int
 16 +     b: tuple[str, ...]
-17 | MyType = typing.NamedTuple("MyType", [("a", int)], [("b", str)])
    |
 ```
 

@@ -100,7 +100,6 @@ help: Parenthesize tuple
 25 | # snapshot: incorrectly-parenthesized-tuple-in-subscript
    - e[(1,2),(3,4)]
 26 + e[((1,2),(3,4))]
-27 | token_features[
    |
 ```
 

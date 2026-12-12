@@ -42,7 +42,6 @@ help: Rewrite as a dict literal
 3 | # snapshot: unnecessary-literal-dict
   - d2 = dict(((1, 2),))
 4 + d2 = {1: 2,}
-5 | # snapshot: unnecessary-literal-dict
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

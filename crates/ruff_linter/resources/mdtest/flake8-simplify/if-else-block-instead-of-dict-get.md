@@ -64,7 +64,6 @@ help: Replace with `var = a_dict.get(key, "default2")`
    - else:
    -     var = a_dict[key]
 10 + var = a_dict.get(key, "default2")
-11 | # OK (default contains effect)
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -144,7 +143,6 @@ help: Replace with `vars[idx] = a_dict.get(key, "defaultß9💣2ℝ6789ß9💣2�
    - else:
    -     vars[idx] = "defaultß9💣2ℝ6789ß9💣2ℝ6789ß9💣2ℝ6789ß9💣2ℝ6789ß9💣2ℝ6789"
 34 + vars[idx] = a_dict.get(key, "defaultß9💣2ℝ6789ß9💣2ℝ6789ß9💣2ℝ6789ß9💣2ℝ6789ß9💣2ℝ6789")
-35 | if foo():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -179,7 +177,6 @@ help: Replace with `vars[idx] = a_dict.get(key, "default")`
    -     else:
    -         vars[idx] = "default"
 42 +     vars[idx] = a_dict.get(key, "default")
-43 | # OK (too long)
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

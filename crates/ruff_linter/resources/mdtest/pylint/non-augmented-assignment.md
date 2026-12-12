@@ -55,7 +55,6 @@ error[PLR6104]: Use `+=` to perform an augmented assignment directly
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Replace with augmented assignment
   |
-7 | flags = -True | flags  # error: [non-augmented-assignment]
   - to_multiply = (not True) + to_multiply  # snapshot: non-augmented-assignment
 8 + to_multiply += (not True)  # snapshot: non-augmented-assignment
   |
@@ -208,7 +207,6 @@ help: Replace with augmented assignment
 20 | # snapshot: non-augmented-assignment
    - some_set = some_set | {"to concat"}
 21 + some_set |= {"to concat"}
-22 | # snapshot: non-augmented-assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -334,7 +332,6 @@ help: Replace with augmented assignment
 35 | # snapshot: non-augmented-assignment
    - to_cube = to_cube**to_cube
 36 + to_cube **= to_cube
-37 | # snapshot: non-augmented-assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -476,7 +473,6 @@ help: Replace with augmented assignment
 51 | # snapshot: non-augmented-assignment
    - a_list[1] = a_list[1] + 1
 52 + a_list[1] += 1
-53 | # snapshot: non-augmented-assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -568,7 +564,6 @@ help: Replace with augmented assignment
 62 | # snapshot: non-augmented-assignment
    - index = index * (index + 10)
 63 + index *= (index + 10)
-64 | class T:
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -593,7 +588,6 @@ help: Replace with augmented assignment
 66 |         # snapshot: non-augmented-assignment
    -         self.a = self.a + 1
 67 +         self.a += 1
-68 | obj = T()
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -617,7 +611,6 @@ help: Replace with augmented assignment
 69 | # snapshot: non-augmented-assignment
    - obj.a = obj.a + 1
 70 + obj.a += 1
-71 | # snapshot: non-augmented-assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -642,7 +635,6 @@ help: Replace with augmented assignment
 71 | # snapshot: non-augmented-assignment
    - a = a+-1
 72 + a += -1
-73 | # Regression tests for https://github.com/astral-sh/ruff/issues/11672
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -688,7 +680,6 @@ help: Replace with augmented assignment
 79 | # snapshot: non-augmented-assignment
    - test2 = test2 + b"\000"
 80 + test2 += b"\000"
-81 | test3 = ""
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -877,7 +868,6 @@ help: Replace with augmented assignment
     -  \
     -     test8
 111 + test8 += 886
-112 | a_list[0] = a_list[:] * 3
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

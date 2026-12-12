@@ -50,7 +50,6 @@ help: Replace with `deque(maxlen=...)`
 11 |     # snapshot: unnecessary-empty-iterable-within-deque-call
    -     queue = collections.deque([], maxlen=10)  # RUF037
 12 +     queue = collections.deque(maxlen=10)  # RUF037
-13 | def f():
    |
 ```
 
@@ -117,7 +116,6 @@ help: Replace with `deque()`
 29 |     # snapshot: unnecessary-empty-iterable-within-deque-call
    -     queue = deque(set())  # RUF037
 30 +     queue = deque()  # RUF037
-31 | def f():
    |
 ```
 
@@ -178,7 +176,6 @@ help: Replace with `deque()`
 57 |     # snapshot: unnecessary-empty-iterable-within-deque-call
    -     x = 0 or(deque)([])
 58 +     x = 0 or(deque)()
-59 | def f():
    |
 ```
 
@@ -232,7 +229,6 @@ help: Replace with `deque()`
 64 |     # snapshot: unnecessary-empty-iterable-within-deque-call
    -     deque([], foo=1)  # RUF037
 65 +     deque(foo=1)  # RUF037
-66 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -280,7 +276,6 @@ help: Replace with `deque(maxlen=...)`
    -         maxlen=10,  # a comment on maxlen, deleted
    -         )  # only this is preserved
 72 +     deque(maxlen=10)  # only this is preserved
-73 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -306,7 +301,6 @@ help: Replace with `deque(maxlen=...)`
 78 |     # snapshot: unnecessary-empty-iterable-within-deque-call
    -     deque([], 10)
 79 +     deque(maxlen=10)
-80 | def f():
    |
 ```
 
@@ -329,7 +323,6 @@ help: Replace with `deque()`
 81 |     # snapshot: unnecessary-empty-iterable-within-deque-call
    -     deque([], iterable=[])
 82 +     deque([])
-83 |
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

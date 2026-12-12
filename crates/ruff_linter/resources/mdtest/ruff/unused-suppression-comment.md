@@ -636,7 +636,6 @@ help: Remove unused `noqa` directive
 44 | # snapshot: unused-suppression-comment
    - print(a)  # noqa: E501 F821  comment
 45 + print(a)  # noqa: F821  comment
-46 | # error: 7 [undefined-name] "Undefined name `a`"
    |
 ```
 

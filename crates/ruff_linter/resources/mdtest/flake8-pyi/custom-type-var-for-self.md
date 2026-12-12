@@ -303,7 +303,6 @@ help: Replace TypeVar `_S695` with `Self`
 75 |     # snapshot: custom-type-var-for-self
    -     def mixing_old_and_new_style_type_vars[T](self: _S695, a: T, b: T) -> _S695: ...
 76 +     def mixing_old_and_new_style_type_vars[T](self, a: T, b: T) -> Self: ...
-77 | class PEP695Again:
    |
 ```
 
@@ -414,7 +413,6 @@ help: Replace TypeVar `S` with `Self`
 99  |         ]
     -     ) -> S: ...
 100 +     ) -> Self: ...
-101 | class _NotATypeVar: ...
     |
 ```
 
@@ -565,12 +563,11 @@ error[PYI019]: Use `Self` instead of custom TypeVar `S`
 9 |   def generic_instance_method[S](self: S) -> S: ...  # PYI019
   |                              ^^^^^^^^^^^^^^^^^
 help: Replace TypeVar `S` with `Self`
-   |
-8  |   # snapshot: custom-type-var-for-self
-   -   def generic_instance_method[S](self: S) -> S: ...  # PYI019
-9  +   def generic_instance_method(self) -> Self: ...  # PYI019
-10 | class PEP695GoodDunderNew[T]:
-   |
+  |
+8 |   # snapshot: custom-type-var-for-self
+  -   def generic_instance_method[S](self: S) -> S: ...  # PYI019
+9 +   def generic_instance_method(self) -> Self: ...  # PYI019
+  |
 ```
 
 <!-- fmt:on -->
@@ -600,7 +597,6 @@ help: Replace TypeVar `S` with `Self`
 14 |    # snapshot: custom-type-var-for-self
    -    def foo[S](cls: type[S]) -> S: ...  # PYI019
 15 +    def foo(cls) -> Self: ...  # PYI019
-16 | class InvalidButWeDoNotPanic:
    |
 ```
 
@@ -661,7 +657,6 @@ help: Replace TypeVar `S` with `Self`
 31 |     # snapshot: custom-type-var-for-self
    -     def m[S](cls: type[S]) -> type[S]: ...  # PYI019
 32 +     def m(cls) -> type[Self]: ...  # PYI019
-33 | class PEP695TypeParameterAtTheVeryEndOfTheList:
    |
 ```
 
@@ -682,7 +677,6 @@ help: Replace TypeVar `S` with `Self`
 34 |     # snapshot: custom-type-var-for-self
    -     def f[T, S](self: S) -> S: ...
 35 +     def f[T](self) -> Self: ...
-36 | class SelfNotUsedInReturnAnnotation:
    |
 ```
 
@@ -720,7 +714,6 @@ help: Replace TypeVar `S` with `Self`
 40 |     # snapshot: custom-type-var-for-self
    -     def n[S](cls: type[S], other: S) -> int: ...
 41 +     def n(cls, other: Self) -> int: ...
-42 | class NoReturnAnnotations:
    |
 ```
 
@@ -758,7 +751,6 @@ help: Replace TypeVar `S` with `Self`
 46 |     # snapshot: custom-type-var-for-self
    -     def n[S](cls: type[S], other: S): ...
 47 +     def n(cls, other: Self): ...
-48 | class MultipleBoundParameters:
    |
 ```
 
@@ -795,7 +787,6 @@ help: Replace TypeVar `S` with `Self`
 51 |     # snapshot: custom-type-var-for-self
    -     def n[T: (int, str), S: (int, str)](self: S, other: T) -> S: ...
 52 +     def n[T: (int, str)](self, other: T) -> Self: ...
-53 | MetaType = TypeVar("MetaType")
    |
 ```
 

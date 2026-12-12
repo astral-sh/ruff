@@ -2,7 +2,8 @@ use std::fmt::{self, Display, Formatter};
 use std::{borrow::Cow, path::Path, sync::Arc};
 
 use ruff_diagnostics::{Applicability, Fix};
-use ruff_source_file::{SourceCode, SourceFile};
+use ruff_source_file::{OneIndexed, SourceCode, SourceFile};
+use rustc_hash::FxHashMap;
 
 use annotate_snippets::Level as AnnotateLevel;
 use ruff_text_size::{Ranged, TextRange, TextSize};
@@ -1444,6 +1445,8 @@ pub struct DisplayDiagnosticConfig {
     /// Nearby annotations or fix edits are rendered in a single source frame even when their
     /// configured context windows would not otherwise overlap.
     merge_window: usize,
+    /// Lines that start new sections of a file for the purposes of displaying context.
+    context_breaks: FxHashMap<UnifiedFile, Box<[OneIndexed]>>,
     /// Whether to use preview formatting for Ruff diagnostics.
     preview: bool,
     /// Whether to prefer rule codes over human-readable rule names in Ruff diagnostic output.
@@ -1470,6 +1473,7 @@ impl DisplayDiagnosticConfig {
             anonymized_line_numbers: false,
             context: 2,
             merge_window: 2,
+            context_breaks: FxHashMap::default(),
             preview: false,
             prefer_rule_codes: false,
             hide_severity: false,
@@ -1506,6 +1510,31 @@ impl DisplayDiagnosticConfig {
             context: lines,
             ..self
         }
+    }
+
+    /// Limits the context around annotations and fix edits to their own sections of `file`.
+    ///
+    /// Each line in `starts` begins a new section. For example, when several Markdown code
+    /// blocks form a single file, the first line of each subsequent block starts a section.
+    /// The renderer keeps file-wide line numbers and shows annotations and edits in full
+    /// even when they span a break. A second call for the same file replaces its breaks.
+    pub fn with_context_breaks(
+        mut self,
+        file: UnifiedFile,
+        starts: impl IntoIterator<Item = OneIndexed>,
+    ) -> Self {
+        let mut starts: Vec<_> = starts.into_iter().collect();
+        starts.sort_unstable();
+        starts.dedup();
+        self.context_breaks.insert(file, starts.into_boxed_slice());
+        self
+    }
+
+    fn context_breaks(&self, file: &UnifiedFile) -> &[OneIndexed] {
+        self.context_breaks
+            .get(file)
+            .map(Box::as_ref)
+            .unwrap_or_default()
     }
 
     /// Set the "merge window" for annotations and fix diff hunks.

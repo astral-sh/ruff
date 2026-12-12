@@ -32,7 +32,6 @@ help: Replace with `.error()`
 6 | # snapshot: logging-exception-outside-except-handler
   - logging.exception("")
 7 + logging.error("")
-8 | # snapshot: logging-exception-outside-except-handler
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -51,12 +50,11 @@ error[LOG004]: `.exception()` call outside exception handlers
 9 | logger.exception("")
   | ^^^^^^^^^^^^^^^^^^^^
 help: Replace with `.error()`
-   |
-8  | # snapshot: logging-exception-outside-except-handler
-   - logger.exception("")
-9  + logger.error("")
-10 | # snapshot: logging-exception-outside-except-handler
-   |
+  |
+8 | # snapshot: logging-exception-outside-except-handler
+  - logger.exception("")
+9 + logger.error("")
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 

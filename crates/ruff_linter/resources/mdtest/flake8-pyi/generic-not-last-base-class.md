@@ -94,7 +94,6 @@ help: Move `Generic[]` to the end
 21 | # snapshot: generic-not-last-base-class
    - class Foo(Generic, LinkedList): ...  # PYI059
 22 + class Foo(LinkedList, Generic): ...  # PYI059
-23 | # snapshot: generic-not-last-base-class
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

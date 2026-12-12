@@ -90,7 +90,6 @@ help: Remove separator
 9  | # snapshot: print-empty-string
    - print(sep="")
 10 + print()
-11 | # error: [print-empty-string] "Unnecessary empty string and separator passed to `print`"
    |
 ```
 
@@ -151,7 +150,6 @@ help: Remove separator
 21 | # snapshot: print-empty-string
    - print(sep="", end="bar")
 22 + print(end="bar")
-23 | # snapshot: print-empty-string
    |
 ```
 

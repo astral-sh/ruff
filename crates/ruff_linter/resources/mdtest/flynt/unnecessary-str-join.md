@@ -47,7 +47,6 @@ help: Replace with `f"Finally, {a} World"`
 7 | # snapshot: unnecessary-str-join
   - ok2 = "".join(["Finally, ", a, " World"])
 8 + ok2 = f"Finally, {a} World"
-9 | # snapshot: unnecessary-str-join
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -70,7 +69,6 @@ help: Replace with `"1x2x3"`
 9  | # snapshot: unnecessary-str-join
    - ok3 = "x".join(("1", "2", "3"))
 10 + ok3 = "1x2x3"
-11 | # snapshot: unnecessary-str-join
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -94,7 +92,6 @@ help: Replace with `f"{1}y{2}y{3}"`
 11 | # snapshot: unnecessary-str-join
    - ok4 = "y".join([1, 2, 3])
 12 + ok4 = f"{1}y{2}y{3}"
-13 | # snapshot: unnecessary-str-join
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -134,7 +131,6 @@ help: Replace with `f"{secrets.token_urlsafe()}a{secrets.token_hex()}"`
 15 | # snapshot: unnecessary-str-join
    - ok6 = "a".join([secrets.token_urlsafe(), secrets.token_hex()])
 16 + ok6 = f"{secrets.token_urlsafe()}a{secrets.token_hex()}"
-17 | nok1 = "x".join({"4", "5", "yee"})  # ok
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -181,7 +177,6 @@ help: Replace with f-string
    - nok8 = '\n'.join([r'line1','line2'])
 25 + nok8 = r'''line1
 26 + line2'''
-27 | nok9 = "\n".join([r"raw string", '<""">', "<'''>"])  # ok
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -215,7 +210,6 @@ help: Replace with `f"{url}{filename}"`
 28 |     # snapshot: unnecessary-str-join
    -     return''.join([url, filename])
 29 +     return f"{url}{filename}"
-30 | # snapshot: unnecessary-str-join
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -240,7 +234,6 @@ help: Replace with `f'{foo}"'`
 30 | # snapshot: unnecessary-str-join
    - nok10 = "".join((foo, '"'))
 31 + nok10 = f'{foo}"'
-32 | # snapshot: unnecessary-str-join
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -265,7 +258,6 @@ help: Replace with `f"{foo}'"`
 32 | # snapshot: unnecessary-str-join
    - nok11 = ''.join((foo, "'"))
 33 + nok11 = f"{foo}'"
-34 | nok12 = ''.join([foo, "'", '"'])  # ok
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

@@ -75,7 +75,6 @@ error[SIM208]: Use `b` instead of `not (not b)`
    |     ^^^^^^^^^
 help: Replace with `b`
    |
-14 |     pass
    - a = not not b  # snapshot: double-negation
 15 + a = bool(b)  # snapshot: double-negation
 16 |
@@ -130,7 +129,6 @@ error[SIM208]: Use `x in y` instead of `not (not x in y)`
    |       ^^^^^^^^^^^^^^
 help: Replace with `x in y`
    |
-20 |     pass
    - print(not not x in y)  # snapshot: double-negation
 21 + print(x in y)  # snapshot: double-negation
 22 | print(not not x not in y)  # snapshot: double-negation
@@ -203,7 +201,6 @@ help: Replace with `x in y in z`
 25 | print(not not bool(x))  # snapshot: double-negation
    - print(not not x in y in z)  # snapshot: double-negation
 26 + print(x in y in z)  # snapshot: double-negation
-27 | print(not not x == y)  # snapshot: double-negation
    |
 ```
 
@@ -223,7 +220,6 @@ error[SIM208]: Use `x == y` instead of `not (not x == y)`
    |       ^^^^^^^^^^^^^^
 help: Replace with `x == y`
    |
-26 | print(not not x in y in z)  # snapshot: double-negation
    - print(not not x == y)  # snapshot: double-negation
 27 + print(bool(x == y))  # snapshot: double-negation
 28 | print(not not x == y in z)  # snapshot: double-negation

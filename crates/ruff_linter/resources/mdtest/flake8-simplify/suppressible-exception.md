@@ -153,14 +153,13 @@ help: Replace `try`-`except`-`pass` with `with contextlib.suppress(ValueError): 
   |
 1 + import contextlib
 2 | def foo():
-3 |     pass
+--------------------------------------------------------------------------------
 4 | # snapshot: suppressible-exception
   - try:
 5 + with contextlib.suppress(ValueError):
 6 |     foo()
   - except ValueError:
   -     pass
-7 | # snapshot: suppressible-exception
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -193,7 +192,6 @@ help: Replace `try`-`except`-`pass` with `with contextlib.suppress(ValueError, O
 11 |     foo()
    - except (ValueError, OSError):
    -     pass
-12 | # snapshot: suppressible-exception
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -226,7 +224,6 @@ help: Replace `try`-`except`-`pass` with `with contextlib.suppress(ValueError, O
 16 |     foo()
    - except (ValueError, OSError) as e:
    -     pass
-17 | # snapshot: suppressible-exception
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -259,7 +256,6 @@ help: Replace `try`-`except`-`pass` with `with contextlib.suppress(BaseException
 21 |     foo()
    - except:
    -     pass
-22 | # snapshot: suppressible-exception
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -292,7 +288,6 @@ help: Replace `try`-`except`-`pass` with `with contextlib.suppress(a.Error, b.Er
 26 |     foo()
    - except (a.Error, b.Error):
    -     pass
-27 | # OK
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -378,7 +373,6 @@ help: Replace `try`-`except`-`pass` with `with contextlib.suppress(ValueError): 
 77 |         foo()
    -     except ValueError:
    -         ...
-78 | def with_ellipsis_and_return():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -557,7 +551,6 @@ help: Replace `try`-`except`-`pass` with `with contextlib.suppress(): ...`
 123 |     1 / 0
     - except ():
     -     pass
-124 | BaseException = ValueError
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

@@ -30,7 +30,6 @@ help: Replace with `copy()`
 2 | # snapshot: slice-copy
   - a = l[:]
 3 + a = l.copy()
-4 | # snapshot: slice-copy
   |
 ```
 
@@ -50,7 +49,6 @@ help: Replace with `copy()`
 4 | # snapshot: slice-copy
   - b, c = 1, l[:]
 5 + b, c = 1, l.copy()
-6 | # snapshot: slice-copy
   |
 ```
 
@@ -70,7 +68,6 @@ help: Replace with `copy()`
 6 | # snapshot: slice-copy
   - d, e = l[:], 1
 7 + d, e = l.copy(), 1
-8 | # snapshot: slice-copy
   |
 ```
 
@@ -86,12 +83,11 @@ error[FURB145]: Prefer `copy` method over slicing
 9 | m = l[::]
   |     ^^^^^
 help: Replace with `copy()`
-   |
-8  | # snapshot: slice-copy
-   - m = l[::]
-9  + m = l.copy()
-10 | # snapshot: slice-copy
-   |
+  |
+8 | # snapshot: slice-copy
+  - m = l[::]
+9 + m = l.copy()
+  |
 ```
 
 ```py
@@ -110,7 +106,6 @@ help: Replace with `copy()`
 10 | # snapshot: slice-copy
    - l[:]
 11 + l.copy()
-12 | # snapshot: slice-copy
    |
 ```
 
@@ -130,7 +125,6 @@ help: Replace with `copy()`
 12 | # snapshot: slice-copy
    - print(l[:])
 13 + print(l.copy())
-14 | # False negatives.
    |
 ```
 

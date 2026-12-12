@@ -53,7 +53,6 @@ help: Remove `Generic` base class
 18 | # snapshot: class-with-mixed-type-vars
    - class C[T](Generic[_A]): ...
 19 + class C[T, _A]: ...
-20 | # snapshot: class-with-mixed-type-vars
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -95,7 +94,6 @@ help: Remove `Generic` base class
 24 | # snapshot: class-with-mixed-type-vars
    - class C[T](int, Generic[_C]): ...
 25 + class C[T, _C: (str, bytes)](int): ...
-26 | # snapshot: class-with-mixed-type-vars
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -177,7 +175,6 @@ help: Remove `Generic` base class
 40 | # snapshot: class-with-mixed-type-vars
    - class C[*Ts](Generic[Unpack[_As]]): ...
 41 + class C[*Ts, *_As]: ...
-42 | # snapshot: class-with-mixed-type-vars
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -231,7 +228,6 @@ help: Remove `Generic` base class
 51 | # snapshot: class-with-mixed-type-vars
    - class C[**P](Generic[_P1]): ...
 52 + class C[**P, **_P1]: ...
-53 | # snapshot: class-with-mixed-type-vars
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -282,7 +278,6 @@ help: Remove `Generic` base class
 59 | # snapshot: class-with-mixed-type-vars
    - class C[T](Generic[T, _A]): ...
 60 + class C[T, _A]: ...
-61 | # snapshot: class-with-mixed-type-vars
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -322,7 +317,6 @@ help: Remove `Generic` base class
 64 |     # snapshot: class-with-mixed-type-vars
    -     class D[T](Generic[_B, T]): ...
 65 +     class D[T, _B: int]: ...
-66 | class C[T]:
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -535,7 +529,6 @@ help: Remove `Generic` base class
 106 | # snapshot: class-with-mixed-type-vars
     - class C[T](Generic[*_As, _A]): ...
 107 + class C[T, *_As, _A]: ...
-108 | from somewhere import APublicTypeVar
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -590,7 +583,6 @@ help: Remove `Generic` base class
 117 | # snapshot: class-with-mixed-type-vars
     - class C[T](Generic[_G]): ...  # named expression in constraint
 118 + class C[T, _G: (str, a := int)]: ...  # named expression in constraint
-119 | # snapshot: class-with-mixed-type-vars
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -632,7 +624,6 @@ help: Remove `Generic` base class
 123 | # snapshot: class-with-mixed-type-vars
     - class C[T: [a]](Generic[_A]): ...
 124 + class C[T: [a], _A]: ...
-125 | # class C[T: (_Y := int)](Generic[_A]): ...  # TODO: Uncomment this
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -667,7 +658,6 @@ help: Remove `Generic` base class
 132 | # snapshot: class-with-mixed-type-vars
     - class C[T](Generic[_H]): ...
 133 + class C[T, _H: (*constraints,)]: ...
-134 | # snapshot: class-with-mixed-type-vars
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -690,7 +680,6 @@ help: Remove `Generic` base class
 134 | # snapshot: class-with-mixed-type-vars
     - class C[T: (*constraints,)](Generic[_A]): ...
 135 + class C[T: (*constraints,), _A]: ...
-136 | class C(Generic[_A]): ...
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

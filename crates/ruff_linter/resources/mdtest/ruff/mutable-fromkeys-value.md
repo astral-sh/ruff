@@ -50,7 +50,6 @@ help: Replace with comprehension
 10 | # snapshot: mutable-fromkeys-value
    - dict.fromkeys(pierogi_fillings, list())
 11 + {key: list() for key in pierogi_fillings}
-12 | # snapshot: mutable-fromkeys-value
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -124,7 +123,6 @@ help: Replace with comprehension
 18 | # snapshot: mutable-fromkeys-value
    - dict.fromkeys(pierogi_fillings, dict())
 19 + {key: dict() for key in pierogi_fillings}
-20 | import builtins
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -149,7 +147,6 @@ help: Replace with comprehension
 22 | # snapshot: mutable-fromkeys-value
    - builtins.dict.fromkeys(pierogi_fillings, dict())
 23 + {key: dict() for key in pierogi_fillings}
-24 | dict.fromkeys(pierogi_fillings)
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

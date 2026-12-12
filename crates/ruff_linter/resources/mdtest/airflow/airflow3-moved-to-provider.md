@@ -424,7 +424,6 @@ error[AIR302]: `airflow.hooks.dbapi_hook.DbApiHook` is moved into `common-sql` p
    | ^^^^^^^^^
 help: Install `apache-airflow-providers-common-sql>=1.0.0` and use `DbApiHook` from `airflow.providers.common.sql.hooks.sql` instead.
    |
-12 |
    - from airflow.hooks.dbapi_hook import DbApiHook
 13 | from airflow.operators.check_operator import SQLCheckOperator
 14 + from airflow.providers.common.sql.hooks.sql import DbApiHook
@@ -989,7 +988,6 @@ error[AIR302]: `airflow.sensors.sql.SqlSensor` is moved into `common-sql` provid
     | ^^^^^^^^^
 help: Install `apache-airflow-providers-common-sql>=1.0.0` and use `SqlSensor` from `airflow.providers.common.sql.sensors.sql` instead.
     |
-138 |
     - from airflow.sensors.sql import SqlSensor
 139 + from airflow.providers.common.sql.sensors.sql import SqlSensor
 140 |
@@ -1508,7 +1506,6 @@ error[AIR302]: `airflow.auth.managers.fab.fab_auth_manager.FabAuthManager` is mo
    | ^^^^^^^^^^^^^^
 help: Install `apache-airflow-providers-fab>=1.0.0` and use `FabAuthManager` from `airflow.providers.fab.auth_manager.fab_auth_manager` instead.
    |
-56 |
    - from airflow.auth.managers.fab.fab_auth_manager import FabAuthManager
 57 | from airflow.auth.managers.fab.security_manager.override import (
 58 |     MAX_NUM_DATABASE_USER_SESSIONS,
@@ -2016,7 +2013,6 @@ error[AIR302]: `airflow.sensors.hive_partition_sensor.HivePartitionSensor` is mo
    | ^^^^^^^^^^^^^^^^^^^
 help: Install `apache-airflow-providers-apache-hive>=1.0.0` and use `HivePartitionSensor` from `airflow.providers.apache.hive.sensors.hive_partition` instead.
    |
-76 |
    - from airflow.sensors.hive_partition_sensor import HivePartitionSensor
 77 + from airflow.providers.apache.hive.sensors.hive_partition import HivePartitionSensor
 78 |
@@ -3732,7 +3728,6 @@ error[AIR302]: `airflow.hooks.subprocess.SubprocessResult` is moved into `standa
    | ^^^^^^^^^^^^^^^^
 help: Install `apache-airflow-providers-standard>=0.0.3` and use `SubprocessResult` from `airflow.providers.standard.hooks.subprocess` instead.
    |
-45 |
    - from airflow.hooks.subprocess import SubprocessResult
 46 + from airflow.providers.standard.hooks.subprocess import SubprocessResult
 47 |

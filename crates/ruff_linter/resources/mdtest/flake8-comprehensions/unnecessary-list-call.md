@@ -26,7 +26,6 @@ help: Remove outer `list()` call
 2 | # snapshot: unnecessary-list-call
   - list([i for i in x])
 3 + [i for i in x]
-4 | # Skip when too many positional arguments
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

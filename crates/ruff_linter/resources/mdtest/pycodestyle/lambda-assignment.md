@@ -28,7 +28,6 @@ help: Rewrite `f` as a `def`
   -     f = lambda x: 2 * x
 3 +     def f(x):
 4 +         return 2 * x
-5 | def scope():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -54,7 +53,6 @@ help: Rewrite `this` as a `def`
   -         this = lambda y, z: 2 * x
 7 +         def this(y, z):
 8 +             return 2 * x
-9 | def scope():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -79,7 +77,6 @@ help: Rewrite `f` as a `def`
    -     f = lambda: (yield 1)
 10 +     def f():
 11 +         return (yield 1)
-12 | def scope():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -163,7 +160,6 @@ help: Rewrite `f` as a `def`
   -     f = lambda x: 2 * x
 3 +     def f(x):
 4 +         return 2 * x
-5 | class Scope:
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -263,13 +259,12 @@ error[E731]: Do not assign a `lambda` expression, use a `def`
 8 |     f: Callable[P, int] = lambda *args: len(args)
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Rewrite `f` as a `def`
-   |
-7  |     # snapshot: lambda-assignment
-   -     f: Callable[P, int] = lambda *args: len(args)
-8  +     def f(*args) -> int:
-9  +         return len(args)
-10 | def scope():
-   |
+  |
+7 |     # snapshot: lambda-assignment
+  -     f: Callable[P, int] = lambda *args: len(args)
+8 +     def f(*args) -> int:
+9 +         return len(args)
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -297,7 +292,6 @@ help: Rewrite `f` as a `def`
    -     f: Callable[[], None] = lambda: None
 14 +     def f() -> None:
 15 +         return None
-16 | def scope():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -323,7 +317,6 @@ help: Rewrite `f` as a `def`
    -     f: Callable[..., None] = lambda a, b: None
 20 +     def f(a, b) -> None:
 21 +         return None
-22 | def scope():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -351,7 +344,6 @@ help: Rewrite `f` as a `def`
    -     f: Callable[[int], int] = lambda x: 2 * x
 26 +     def f(x: int) -> int:
 27 +         return 2 * x
-28 | def scope():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -380,7 +372,6 @@ help: Rewrite `f` as a `def`
    -     f: Callable[[str, int], str] = lambda a, b: a * b
 32 +     def f(a: str, b: int) -> str:
 33 +         return a * b
-34 | def scope():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -406,7 +397,6 @@ help: Rewrite `f` as a `def`
    -     f: Callable[[str, int], tuple[str, int]] = lambda a, b: (a, b)
 38 +     def f(a: str, b: int) -> tuple[str, int]:
 39 +         return (a, b)
-40 | def scope():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -432,7 +422,6 @@ help: Rewrite `f` as a `def`
    -     f: Callable[[str, int, list[str]], list[str]] = lambda a, b, /, c: [*c, a * b]
 44 +     def f(a: str, b: int, /, c: list[str]) -> list[str]:
 45 +         return [*c, a * b]
-46 | def scope():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -630,7 +619,6 @@ help: Rewrite `at_least_one_million` as a `def`
    - at_least_one_million = lambda _: _ >= 1_000_000
 15 + def at_least_one_million(_):
 16 +     return _ >= 1_000_000
-17 | # snapshot: lambda-assignment
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -730,7 +718,6 @@ help: Rewrite `foo_tooltip` as a `def`
   -     else ""
   - )
 5 +     else "")
-6 | # snapshot: lambda-assignment
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

@@ -96,7 +96,6 @@ help: Use `pytest.raises()` as a context-manager
    -     pytest.raises(ZeroDivisionError, func, 1, b=0)
 18 +     with pytest.raises(ZeroDivisionError):
 19 +         func(1, b=0)
-20 | def test_error_match():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -121,7 +120,6 @@ help: Use `pytest.raises()` as a context-manager
    -     pytest.raises(ZeroDivisionError, func, 1, b=0).match("division by zero")
 21 +     with pytest.raises(ZeroDivisionError, match="division by zero"):
 22 +         func(1, b=0)
-23 | def test_error_assign():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -146,7 +144,6 @@ help: Use `pytest.raises()` as a context-manager
    -     excinfo = pytest.raises(ZeroDivisionError, func, 1, b=0)
 24 +     with pytest.raises(ZeroDivisionError) as excinfo:
 25 +         func(1, b=0)
-26 | def test_error_kwargs():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -171,7 +168,6 @@ help: Use `pytest.raises()` as a context-manager
    -     pytest.raises(func=func, expected_exception=ZeroDivisionError)
 27 +     with pytest.raises(ZeroDivisionError):
 28 +         func()
-29 | def test_error_multi_statement():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -270,7 +266,6 @@ help: Use `pytest.warns()` as a context-manager
    -     pytest.warns(UserWarning, raise_user_warning, "warning")
 15 +     with pytest.warns(UserWarning):
 16 +         raise_user_warning("warning")
-17 | def test_error_assign():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -369,7 +364,6 @@ help: Use `pytest.deprecated_call()` as a context-manager
    -     pytest.deprecated_call(raise_deprecation_warning, "deprecated")
 15 +     with pytest.deprecated_call():
 16 +         raise_deprecation_warning("deprecated")
-17 | def test_error_assign():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

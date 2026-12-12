@@ -30,7 +30,6 @@ help: Merge `global` statements
   -     global x
   -     global y
 3 +     global x, y
-4 | def f3():
   |
 ```
 
@@ -57,7 +56,6 @@ help: Merge `global` statements
   -     global y
   -     global z
 7 +     global x, y, z
-8 | def f4():
   |
 ```
 
@@ -101,7 +99,6 @@ help: Merge `global` statements
    -     global x
    -     global y
 16 +     global x, y
-17 | def f2():
    |
 ```
 
@@ -193,7 +190,6 @@ help: Merge `nonlocal` statements
    -         nonlocal x
    -         nonlocal y
 38 +         nonlocal x, y
-39 | def f5():
    |
 ```
 
@@ -261,7 +257,6 @@ help: Merge `nonlocal` statements
    -         nonlocal y
    -         nonlocal z
 54 +         nonlocal y, z
-55 | def f6():
    |
 ```
 
@@ -288,7 +283,6 @@ help: Merge `global` statements
    -     global a, b, c
    -     global d, e, f
 58 +     global x, y, z, a, b, c, d, e, f
-59 | # Ok
    |
 ```
 

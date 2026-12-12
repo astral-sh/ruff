@@ -29,7 +29,6 @@ help: Remove unused private TypeVar `_T`
   |
 6 | # snapshot: unused-private-type-var
   - _T = typing.TypeVar("_T")
-7 | # snapshot: unused-private-type-var
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -49,7 +48,6 @@ help: Remove unused private TypeVarTuple `_Ts`
   |
 8 | # snapshot: unused-private-type-var
   - _Ts = typing_extensions.TypeVarTuple("_Ts")
-9 | # snapshot: unused-private-type-var
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -69,7 +67,6 @@ help: Remove unused private ParamSpec `_P`
    |
 10 | # snapshot: unused-private-type-var
    - _P = ParamSpec("_P")
-11 | # error: [unused-private-type-var] "Private ParamSpec `_P2` is never used"
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

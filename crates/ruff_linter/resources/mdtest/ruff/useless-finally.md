@@ -33,7 +33,6 @@ help: Remove the `finally` clause
 5 |     # snapshot: useless-finally
   - finally:
   -     pass
-6 | try:
   |
 ```
 
@@ -59,7 +58,6 @@ help: Remove the `finally` clause
 12 |     # snapshot: useless-finally
    - finally:
    -     ...
-13 | try:
    |
 ```
 
@@ -118,7 +116,6 @@ help: Remove the `finally` clause
   - finally:
   -     pass
 1 + foo()
-2 | try:
   |
 ```
 
@@ -139,14 +136,12 @@ error[RUF072]: Empty `finally` clause
    | |_______^
 help: Remove the `finally` clause
   |
-5 |     pass
   - try:
   -     foo()
   -     # snapshot: useless-finally
   - finally:
   -     ...
 6 + foo()
-7 | try:
   |
 ```
 
@@ -169,7 +164,6 @@ error[RUF072]: Empty `finally` clause
    | |________^
 help: Remove the `finally` clause
    |
-10 |     ...
    - try:
    -     foo()
    -     bar()
@@ -180,7 +174,6 @@ help: Remove the `finally` clause
 11 + foo()
 12 + bar()
 13 + baz()
-14 | try:
    |
 ```
 
@@ -240,7 +233,6 @@ help: Remove the `finally` clause
    - finally:
    -     pass
    -     pass
-31 | try:
    |
 ```
 
@@ -263,7 +255,6 @@ error[RUF072]: Empty `finally` clause
    | |_______^
 help: Remove the `finally` clause
    |
-33 |     pass
    - try:
    -     foo()
    -     # snapshot: useless-finally
@@ -523,7 +514,6 @@ help: Remove the `finally` clause
   -     # snapshot: useless-finally
   - finally: pass
 1 + foo()
-2 | try: pass
   |
 ```
 
@@ -545,12 +535,10 @@ error[RUF072]: Empty `finally` clause
   | ^^^^^^^^^^^^
 help: Remove the `finally` clause
   |
-3 | finally: pass
   - try: pass
   -     # snapshot: useless-finally
   - finally: ...
 4 + pass
-5 | try: a(); b()
   |
 ```
 
@@ -572,12 +560,10 @@ error[RUF072]: Empty `finally` clause
   | ^^^^^^^^^^^^^
 help: Remove the `finally` clause
   |
-6 | finally: ...
   - try: a(); b()
   -     # snapshot: useless-finally
   - finally: pass
 7 + a(); b()
-8 | try: foo()  # comment
   |
 ```
 
@@ -601,13 +587,11 @@ error[RUF072]: Empty `finally` clause
    | |________^
 help: Remove the `finally` clause
    |
-9  | finally: pass
    - try: foo()  # comment
    -     # snapshot: useless-finally
    - finally:
    -     pass
 10 + foo()  # comment
-11 | try: foo();  # comment
    |
 ```
 
@@ -629,12 +613,10 @@ error[RUF072]: Empty `finally` clause
    | ^^^^^^^^^^^^^
 help: Remove the `finally` clause
    |
-13 |     pass
    - try: foo();  # comment
    -     # snapshot: useless-finally
    - finally: pass
 14 + foo();  # comment
-15 | def f():
    |
 ```
 

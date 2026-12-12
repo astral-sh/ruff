@@ -27,7 +27,6 @@ help: Replace with `operator.invert`
   - op_bitnot = lambda x: ~x
 2 + import operator
 3 + op_bitnot = operator.invert
-4 | # snapshot: reimplemented-operator
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -48,10 +47,10 @@ help: Replace with `operator.not_`
 1 | # snapshot: reimplemented-operator
 2 + import operator
 3 | op_bitnot = lambda x: ~x
+--------------------------------------------------------------------------------
 4 | # snapshot: reimplemented-operator
   - op_not = lambda x: not x
 5 + op_not = operator.not_
-6 | # snapshot: reimplemented-operator
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -72,12 +71,10 @@ help: Replace with `operator.pos`
 1 | # snapshot: reimplemented-operator
 2 + import operator
 3 | op_bitnot = lambda x: ~x
-4 | # snapshot: reimplemented-operator
-5 | op_not = lambda x: not x
+--------------------------------------------------------------------------------
 6 | # snapshot: reimplemented-operator
   - op_pos = lambda x: +x
 7 + op_pos = operator.pos
-8 | # snapshot: reimplemented-operator
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -94,16 +91,15 @@ error[FURB118]: Use `operator.neg` instead of defining a lambda
 8 | op_neg = lambda x: -x
   |          ^^^^^^^^^^^^
 help: Replace with `operator.neg`
-   |
-1  | # snapshot: reimplemented-operator
-2  + import operator
-3  | op_bitnot = lambda x: ~x
+  |
+1 | # snapshot: reimplemented-operator
+2 + import operator
+3 | op_bitnot = lambda x: ~x
 --------------------------------------------------------------------------------
-8  | # snapshot: reimplemented-operator
-   - op_neg = lambda x: -x
-9  + op_neg = operator.neg
-10 | # snapshot: reimplemented-operator
-   |
+8 | # snapshot: reimplemented-operator
+  - op_neg = lambda x: -x
+9 + op_neg = operator.neg
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -127,7 +123,6 @@ help: Replace with `operator.add`
 10 | # snapshot: reimplemented-operator
    - op_add = lambda x, y: x + y
 11 + op_add = operator.add
-12 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -152,7 +147,6 @@ help: Replace with `operator.sub`
 12 | # snapshot: reimplemented-operator
    - op_sub = lambda x, y: x - y
 13 + op_sub = operator.sub
-14 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -177,7 +171,6 @@ help: Replace with `operator.mul`
 14 | # snapshot: reimplemented-operator
    - op_mult = lambda x, y: x * y
 15 + op_mult = operator.mul
-16 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -202,7 +195,6 @@ help: Replace with `operator.matmul`
 16 | # snapshot: reimplemented-operator
    - op_matmutl = lambda x, y: x @ y
 17 + op_matmutl = operator.matmul
-18 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -227,7 +219,6 @@ help: Replace with `operator.truediv`
 18 | # snapshot: reimplemented-operator
    - op_truediv = lambda x, y: x / y
 19 + op_truediv = operator.truediv
-20 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -252,7 +243,6 @@ help: Replace with `operator.mod`
 20 | # snapshot: reimplemented-operator
    - op_mod = lambda x, y: x % y
 21 + op_mod = operator.mod
-22 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -277,7 +267,6 @@ help: Replace with `operator.pow`
 22 | # snapshot: reimplemented-operator
    - op_pow = lambda x, y: x**y
 23 + op_pow = operator.pow
-24 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -302,7 +291,6 @@ help: Replace with `operator.lshift`
 24 | # snapshot: reimplemented-operator
    - op_lshift = lambda x, y: x << y
 25 + op_lshift = operator.lshift
-26 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -327,7 +315,6 @@ help: Replace with `operator.rshift`
 26 | # snapshot: reimplemented-operator
    - op_rshift = lambda x, y: x >> y
 27 + op_rshift = operator.rshift
-28 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -352,7 +339,6 @@ help: Replace with `operator.or_`
 28 | # snapshot: reimplemented-operator
    - op_bitor = lambda x, y: x | y
 29 + op_bitor = operator.or_
-30 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -377,7 +363,6 @@ help: Replace with `operator.xor`
 30 | # snapshot: reimplemented-operator
    - op_xor = lambda x, y: x ^ y
 31 + op_xor = operator.xor
-32 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -402,7 +387,6 @@ help: Replace with `operator.and_`
 32 | # snapshot: reimplemented-operator
    - op_bitand = lambda x, y: x & y
 33 + op_bitand = operator.and_
-34 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -427,7 +411,6 @@ help: Replace with `operator.floordiv`
 34 | # snapshot: reimplemented-operator
    - op_floordiv = lambda x, y: x // y
 35 + op_floordiv = operator.floordiv
-36 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -452,7 +435,6 @@ help: Replace with `operator.eq`
 36 | # snapshot: reimplemented-operator
    - op_eq = lambda x, y: x == y
 37 + op_eq = operator.eq
-38 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -477,7 +459,6 @@ help: Replace with `operator.ne`
 38 | # snapshot: reimplemented-operator
    - op_ne = lambda x, y: x != y
 39 + op_ne = operator.ne
-40 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -502,7 +483,6 @@ help: Replace with `operator.lt`
 40 | # snapshot: reimplemented-operator
    - op_lt = lambda x, y: x < y
 41 + op_lt = operator.lt
-42 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -527,7 +507,6 @@ help: Replace with `operator.le`
 42 | # snapshot: reimplemented-operator
    - op_lte = lambda x, y: x <= y
 43 + op_lte = operator.le
-44 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -552,7 +531,6 @@ help: Replace with `operator.gt`
 44 | # snapshot: reimplemented-operator
    - op_gt = lambda x, y: x > y
 45 + op_gt = operator.gt
-46 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -577,7 +555,6 @@ help: Replace with `operator.ge`
 46 | # snapshot: reimplemented-operator
    - op_gte = lambda x, y: x >= y
 47 + op_gte = operator.ge
-48 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -602,7 +579,6 @@ help: Replace with `operator.is_`
 48 | # snapshot: reimplemented-operator
    - op_is = lambda x, y: x is y
 49 + op_is = operator.is_
-50 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -627,7 +603,6 @@ help: Replace with `operator.is_not`
 50 | # snapshot: reimplemented-operator
    - op_isnot = lambda x, y: x is not y
 51 + op_isnot = operator.is_not
-52 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -652,7 +627,6 @@ help: Replace with `operator.contains`
 52 | # snapshot: reimplemented-operator
    - op_in = lambda x, y: y in x
 53 + op_in = operator.contains
-54 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -677,7 +651,6 @@ help: Replace with `operator.itemgetter(0)`
 54 | # snapshot: reimplemented-operator
    - op_itemgetter = lambda x: x[0]
 55 + op_itemgetter = operator.itemgetter(0)
-56 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -702,7 +675,6 @@ help: Replace with `operator.itemgetter(0, 1, 2)`
 56 | # snapshot: reimplemented-operator
    - op_itemgetter = lambda x: (x[0], x[1], x[2])
 57 + op_itemgetter = operator.itemgetter(0, 1, 2)
-58 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -727,7 +699,6 @@ help: Replace with `operator.itemgetter(slice(1, None), 2)`
 58 | # snapshot: reimplemented-operator
    - op_itemgetter = lambda x: (x[1:], x[2])
 59 + op_itemgetter = operator.itemgetter(slice(1, None), 2)
-60 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -752,7 +723,6 @@ help: Replace with `operator.itemgetter(slice(None))`
 60 | # snapshot: reimplemented-operator
    - op_itemgetter = lambda x: x[:]
 61 + op_itemgetter = operator.itemgetter(slice(None))
-62 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -777,7 +747,6 @@ help: Replace with `operator.itemgetter((0, 1))`
 62 | # snapshot: reimplemented-operator
    - op_itemgetter = lambda x: x[0, 1]
 63 + op_itemgetter = operator.itemgetter((0, 1))
-64 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -802,7 +771,6 @@ help: Replace with `operator.itemgetter((0, 1))`
 64 | # snapshot: reimplemented-operator
    - op_itemgetter = lambda x: x[(0, 1)]
 65 + op_itemgetter = operator.itemgetter((0, 1))
-66 | # snapshot: reimplemented-operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -904,7 +872,6 @@ help: Replace with `operator.itemgetter((slice(None), 1))`
 112 | # snapshot: reimplemented-operator # See https://github.com/astral-sh/ruff/issues/13508
     - op_itemgetter = lambda x: x[:, 1]
 113 + op_itemgetter = operator.itemgetter((slice(None), 1))
-114 | # snapshot: reimplemented-operator
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -929,7 +896,6 @@ help: Replace with `operator.itemgetter((1, slice(None)))`
 114 | # snapshot: reimplemented-operator
     - op_itemgetter = lambda x: x[1, :]
 115 + op_itemgetter = operator.itemgetter((1, slice(None)))
-116 | # snapshot: reimplemented-operator # With a slice, trivia is dropped
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -956,7 +922,6 @@ help: Replace with `operator.itemgetter((1, slice(None)))`
 116 | # snapshot: reimplemented-operator # With a slice, trivia is dropped
     - op_itemgetter = lambda x: x[1,          :]
 117 + op_itemgetter = operator.itemgetter((1, slice(None)))
-118 | # snapshot: reimplemented-operator # Without a slice, trivia is retained
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -985,7 +950,6 @@ help: Replace with `operator.itemgetter((1,          2))`
 118 | # snapshot: reimplemented-operator # Without a slice, trivia is retained
     - op_itemgetter = lambda x: x[1,          2]
 119 + op_itemgetter = operator.itemgetter((1,          2))
-120 | class Foo:
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

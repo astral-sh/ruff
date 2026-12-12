@@ -28,7 +28,6 @@ help: Add explicit `check=False`
 3 | # snapshot: subprocess-run-without-check
   - subprocess.run("ls")
 4 + subprocess.run("ls", check=False)
-5 | # snapshot: subprocess-run-without-check
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
@@ -51,7 +50,6 @@ help: Add explicit `check=False`
 5 | # snapshot: subprocess-run-without-check
   - subprocess.run("ls", shell=True)
 6 + subprocess.run("ls", check=False, shell=True)
-7 | # snapshot: subprocess-run-without-check
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
@@ -100,7 +98,6 @@ help: Add explicit `check=False`
 12 | # snapshot: subprocess-run-without-check
    - subprocess.run(["ls"], **kwargs)
 13 + subprocess.run(["ls"], check=False, **kwargs)
-14 | subprocess.run("ls", check=True)
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```

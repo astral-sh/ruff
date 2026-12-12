@@ -344,7 +344,6 @@ help: Remove the suppression comment
 2 | # error: [unused-import]
 3 | import math
   - # ruff:enable[unused-import]
-4 | # snapshot: unknown-rule-in-suppression-comment
   |
 ```
 
@@ -583,7 +582,6 @@ help: Remove suppression comment
 3 | # error: [unused-import]
   - import sys  # explanation # ruff:ignore # another
 4 + import sys  # explanation # another
-5 | # error: [unmatched-suppression-comment]
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

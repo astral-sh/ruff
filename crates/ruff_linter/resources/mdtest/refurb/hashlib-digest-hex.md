@@ -157,7 +157,6 @@ help: Replace with `.hexdigest()`
 50 | # snapshot: hashlib-digest-hex
    - hash_algo().digest().hex()
 51 + hash_algo().hexdigest()
-52 | h = sha256()
    |
 ```
 

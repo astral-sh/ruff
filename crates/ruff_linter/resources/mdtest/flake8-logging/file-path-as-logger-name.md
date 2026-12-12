@@ -33,12 +33,11 @@ error[LOG002]: Use `__name__` with `logging.getLogger()`
 9 | getLogger(__file__)
   |           ^^^^^^^^
 help: Replace with `__name__`
-   |
-8  | # snapshot: file-path-as-logger-name
-   - getLogger(__file__)
-9  + getLogger(__name__)
-10 | # snapshot: file-path-as-logger-name
-   |
+  |
+8 | # snapshot: file-path-as-logger-name
+  - getLogger(__file__)
+9 + getLogger(__name__)
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -60,7 +59,6 @@ help: Replace with `__name__`
 10 | # snapshot: file-path-as-logger-name
    - logging.getLogger(name=__file__)
 11 + logging.getLogger(name=__name__)
-12 | logging.getLogger(__cached__)
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

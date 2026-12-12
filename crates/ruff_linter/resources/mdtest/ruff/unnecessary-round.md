@@ -256,7 +256,6 @@ help: Remove unnecessary `round` call
    - )
 68 + (1
 69 + *1)
-70 |
    |
 ```
 
@@ -311,7 +310,6 @@ help: Remove unnecessary `round` call
    -     17 # a comment
    - )
 77 + 17
-78 | print(round(125, **{"ndigits": -2}))
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -344,7 +342,6 @@ help: Remove unnecessary `round` call
 82 | # snapshot: unnecessary-round
    - round(value := 1)
 83 + (value := 1)
-84 | # snapshot: unnecessary-round
    |
 ```
 
@@ -366,7 +363,6 @@ help: Remove unnecessary `round` call
 84 | # snapshot: unnecessary-round
    - round(1).real
 85 + (1).real
-86 |
    |
 ```
 
@@ -391,7 +387,6 @@ help: Remove unnecessary `round` call
 87 | # snapshot: unnecessary-round
    - round(1)and True
 88 + (1)and True
-89 |
    |
 ```
 
@@ -419,7 +414,6 @@ help: Remove unnecessary `round` call
 91 |     # snapshot: unnecessary-round
    -     return(round)(1)
 92 +     return(1)
-93 |
    |
 ```
 

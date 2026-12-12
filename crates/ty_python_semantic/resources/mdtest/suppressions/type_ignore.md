@@ -171,12 +171,11 @@ warning[unused-ignore-comment]: Unused `ty: ignore` directive
 9 |   + 2)  # ty:ignore[division-by-zero] # fmt: skip
   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove the unused suppression comment
-   |
-8  |   # snapshot
-   -   + 2)  # ty:ignore[division-by-zero] # fmt: skip
-9  +   + 2)  # fmt: skip
-10 | a = (3
-   |
+  |
+8 |   # snapshot
+  -   + 2)  # ty:ignore[division-by-zero] # fmt: skip
+9 +   + 2)  # fmt: skip
+  |
 ```
 
 ```py

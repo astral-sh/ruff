@@ -213,7 +213,6 @@ help: Replace with string literal
 38 | # snapshot: decimal-from-float-literal
    - val = Decimal(-+--++--4.0) # Suggest `Decimal("-4.0")`
 39 + val = Decimal("-4.0") # Suggest `Decimal("-4.0")`
-40 | # Tests with shadowed name
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

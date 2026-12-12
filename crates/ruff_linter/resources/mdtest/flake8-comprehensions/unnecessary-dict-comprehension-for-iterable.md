@@ -171,7 +171,6 @@ help: Replace with `dict.fromkeys(iterable)`)
 41 |     # snapshot: unnecessary-dict-comprehension-for-iterable
    -     {n: False for n in {1: "a", 2: "b"}}
 42 +     dict.fromkeys({1: "a", 2: "b"}, False)
-43 | def func():
    |
 ```
 
@@ -236,7 +235,6 @@ help: Replace with `dict.fromkeys(iterable)`)
 58 |     # snapshot: unnecessary-dict-comprehension-for-iterable
    -     [{n: values for n in [1, 2, 3]}]
 59 +     [dict.fromkeys([1, 2, 3], values)]
-60 | def func():
    |
 ```
 

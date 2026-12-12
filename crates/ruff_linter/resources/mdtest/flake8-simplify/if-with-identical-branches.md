@@ -298,7 +298,6 @@ help: Combine `if` branches
    - if a: b  # here's a comment
    - elif c: b
 96 + if a or c: b  # here's a comment
-97 | # snapshot: if-with-identical-branches
    |
 ```
 

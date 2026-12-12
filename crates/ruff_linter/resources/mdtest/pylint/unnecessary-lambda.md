@@ -44,7 +44,6 @@ help: Inline function call
 3 | # snapshot: unnecessary-lambda
   - _ = lambda x, y: min(x, y)  # [unnecessary-lambda]
 4 + _ = min  # [unnecessary-lambda]
-5 | # snapshot: unnecessary-lambda
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -119,7 +118,6 @@ help: Inline function call
 11 | # snapshot: unnecessary-lambda
    - _ = lambda x, y, z, *args, **kwargs: f(x, y, z, *args, **kwargs)  # [unnecessary-lambda]
 12 + _ = f  # [unnecessary-lambda]
-13 | # snapshot: unnecessary-lambda
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

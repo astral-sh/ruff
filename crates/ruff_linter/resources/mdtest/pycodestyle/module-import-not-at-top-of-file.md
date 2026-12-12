@@ -165,11 +165,9 @@ help: Move module level imports to top of file
   |
 1 + import last
 2 | import os
-3 |
-4 | print("something")
+--------------------------------------------------------------------------------
 5 | # snapshot: module-import-not-at-top-of-file
   - import last
-6 | # snapshot: module-import-not-at-top-of-file
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -194,7 +192,6 @@ help: Move module level imports to top of file
 --------------------------------------------------------------------------------
 7 | # snapshot: module-import-not-at-top-of-file
   - import late  # comment-late
-8 | # snapshot: module-import-not-at-top-of-file
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

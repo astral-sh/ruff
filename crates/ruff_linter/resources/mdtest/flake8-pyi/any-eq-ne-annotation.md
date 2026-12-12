@@ -46,7 +46,6 @@ help: Replace with `object`
 7 |     # snapshot: any-eq-ne-annotation
   -     def __ne__(self, other: typing.Any) -> typing.Any: ...  # PYI032
 8 +     def __ne__(self, other: object) -> typing.Any: ...  # PYI032
-9 | class Good:
   |
 ```
 

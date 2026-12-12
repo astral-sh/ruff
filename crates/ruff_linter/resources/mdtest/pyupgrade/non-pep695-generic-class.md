@@ -273,7 +273,6 @@ help: Use type parameters
 54 | # snapshot: non-pep695-generic-class
    - class A(Generic[T]): ...
 55 + class A[T: float]: ...
-56 | # snapshot: non-pep695-generic-class
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

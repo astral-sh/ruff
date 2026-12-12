@@ -33,7 +33,6 @@ help: Convert the return annotation of your `__iter__` method to `Iterator`
 6 |         # snapshot: iter-method-with-generator-return-annotation
   -         def __iter__(self) -> Generator: ...  # PYI058 (use `Iterator`)
 7 +         def __iter__(self) -> Iterator: ...  # PYI058 (use `Iterator`)
-8 | def scope():
   |
 ```
 
@@ -57,7 +56,6 @@ help: Convert the return annotation of your `__iter__` method to `Iterator`
 11 |         # snapshot: iter-method-with-generator-return-annotation
    -         def __iter__(self) -> typing.Generator: ...  # PYI058 (use `Iterator`)
 12 +         def __iter__(self) -> typing.Iterator: ...  # PYI058 (use `Iterator`)
-13 | def scope():
    |
 ```
 
@@ -81,7 +79,6 @@ help: Convert the return annotation of your `__iter__` method to `Iterator`
 17 |         # snapshot: iter-method-with-generator-return-annotation
    -         def __iter__(self) -> collections.abc.Generator: ...  # PYI058 (use `Iterator`)
 18 +         def __iter__(self) -> collections.abc.Iterator: ...  # PYI058 (use `Iterator`)
-19 | def scope():
    |
 ```
 
@@ -109,7 +106,6 @@ help: Convert the return annotation of your `__iter__` method to `Iterator`
 24 |         # snapshot: iter-method-with-generator-return-annotation
    -         def __iter__(self, /) -> collections.abc.Generator[str, Any, None]: ...
 25 +         def __iter__(self, /) -> collections.abc.Iterator[str]: ...
-26 | def scope():
    |
 ```
 
@@ -134,7 +130,6 @@ help: Convert the return annotation of your `__iter__` method to `Iterator`
 31 |         # snapshot: iter-method-with-generator-return-annotation
    -         def __iter__(self, /) -> collections.abc.Generator[str, None, typing.Any]: ...
 32 +         def __iter__(self, /) -> collections.abc.Iterator[str]: ...
-33 | def scope():
    |
 ```
 
@@ -161,7 +156,6 @@ help: Convert the return annotation of your `__iter__` method to `Iterator`
 38 |         # snapshot: iter-method-with-generator-return-annotation
    -         def __iter__(self, /) -> Generator[str, None, None]: ...  # trailing comment
 39 +         def __iter__(self, /) -> Iterator[str]: ...  # trailing comment
-40 | def scope():
    |
 ```
 
@@ -189,7 +183,6 @@ help: Convert the return annotation of your `__aiter__` method to `AsyncIterator
 43 |         # snapshot: iter-method-with-generator-return-annotation
    -         def __aiter__(self,) -> typing_extensions.AsyncGenerator: ...  # PYI058 (Use `AsyncIterator`)
 44 +         def __aiter__(self,) -> typing_extensions.AsyncIterator: ...  # PYI058 (Use `AsyncIterator`)
-45 | def scope():
    |
 ```
 
@@ -244,7 +237,6 @@ help: Convert the return annotation of your `__aiter__` method to `AsyncIterator
 56 |         # snapshot: iter-method-with-generator-return-annotation
    -         def __aiter__(self, /) -> collections.abc.AsyncGenerator[str, None]: ...  # x
 57 +         def __aiter__(self, /) -> collections.abc.AsyncIterator[str]: ...  # x
-58 | def scope():
    |
 ```
 

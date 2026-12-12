@@ -121,7 +121,6 @@ help: Move `None` to the end of the type union
 1 | # snapshot: none-not-at-end-of-union
   - def func(arg: None | int): ...
 2 + def func(arg: int | None): ...
-3 | print(None | (int) and 2)
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

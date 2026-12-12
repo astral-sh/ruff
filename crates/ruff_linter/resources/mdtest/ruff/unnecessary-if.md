@@ -29,7 +29,6 @@ help: Remove the `if` statement
 1 | # snapshot: unnecessary-if
   - if True:
   -     pass
-2 | # error: 1 [unnecessary-if] "Empty `if` statement"
   |
 ```
 
@@ -61,7 +60,6 @@ help: Remove the `if` statement
 14 | # snapshot: unnecessary-if
    - if x and y:
    -     pass
-15 | def nested():
    |
 ```
 
@@ -87,7 +85,6 @@ help: Remove the `if` statement
    -     if a:
    -         pass
 19 +     pass
-20 | # snapshot: unnecessary-if
    |
 ```
 
@@ -110,7 +107,6 @@ help: Remove the `if` statement
    |
 21 | # snapshot: unnecessary-if
    - if True: pass
-22 | # error: 1 [unnecessary-if] "Empty `if` statement"
    |
 ```
 
@@ -149,7 +145,6 @@ help: Remove the `if` statement
    - if True:
    -     pass
    -     ...
-31 | with pytest.raises(ValueError, match=msg):
    |
 ```
 
@@ -199,7 +194,6 @@ help: Remove the `if` statement
   - if foo():
   -     pass
 2 + foo()
-3 | # snapshot: unnecessary-if
   |
 ```
 
@@ -222,7 +216,6 @@ help: Remove the `if` statement
   - if bar.baz():
   -     pass
 5 + bar.baz()
-6 |
   |
 ```
 
@@ -241,13 +234,12 @@ error[RUF050]: Empty `if` statement
 10 | |     pass
    | |________^
 help: Remove the `if` statement
-   |
-8  | # snapshot: unnecessary-if
-   - if x and foo():
-   -     pass
-9  + x and foo()
-10 | # snapshot: unnecessary-if
-   |
+  |
+8 | # snapshot: unnecessary-if
+  - if x and foo():
+  -     pass
+9 + x and foo()
+  |
 ```
 
 The fix preserves the original expression layout, adding parentheses when they are needed for a
@@ -284,7 +276,6 @@ help: Remove the `if` statement
    - ):
    -     pass
 15 + )
-16 | # snapshot: unnecessary-if
    |
 ```
 
@@ -319,7 +310,6 @@ help: Remove the `if` statement
    - ):
    -     pass
 21 + )
-22 | # snapshot: unnecessary-if
    |
 ```
 
@@ -346,7 +336,6 @@ help: Remove the `if` statement
    - if (x := foo()):
    -     pass
 24 + (x := foo())
-25 | # snapshot: unnecessary-if
    |
 ```
 
@@ -369,7 +358,6 @@ help: Remove the `if` statement
    - if (x := y):
    -     pass
 27 + (x := y)
-28 | class Foo:
    |
 ```
 

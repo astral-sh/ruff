@@ -63,7 +63,6 @@ help: Replace with `math.log(1)`
 7 | # snapshot: redundant-log-base
   - math.log(1, math.e)
 8 + math.log(1)
-9 | foo = ...
   |
 ```
 
@@ -110,7 +109,6 @@ help: Replace with `math.log10(1)`
 18 | # snapshot: redundant-log-base
    - math.log(1, 10.0)
 19 + math.log10(1)
-20 | math.log2(1)
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -191,7 +189,6 @@ help: Replace with `math.log(yield from x)`
 57 |     # snapshot: redundant-log-base
    -     yield math.log((yield from x), math.e)
 58 +     yield math.log((yield from x))
-59 | # snapshot: redundant-log-base
    |
 ```
 
@@ -344,7 +341,6 @@ help: Replace with `math.log10(4.14e223)`
 83 | # snapshot: redundant-log-base
    - math.log(4.14e223, 10)
 84 + math.log10(4.14e223)
-85 | def print_log(*args):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

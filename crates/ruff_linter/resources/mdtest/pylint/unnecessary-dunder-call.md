@@ -419,7 +419,6 @@ help: Use `-` operator
 50 | # snapshot: unnecessary-dunder-call
    - print(a.__rsub__(2 - 1))  # PLC2801
 51 + print((2 - 1) - a)  # PLC2801
-52 | # snapshot: unnecessary-dunder-call
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -461,7 +460,6 @@ help: Use `-` operator
 54 | # snapshot: unnecessary-dunder-call
    - print(a.__sub__(((((2 - 1))))))  # PLC2801
 55 + print(a - (2 - 1))  # PLC2801
-56 | # snapshot: unnecessary-dunder-call
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -533,7 +531,6 @@ help: Use `-` operator
    -     4
    - ))
 65 +     4) - a)
-66 | # snapshot: unnecessary-dunder-call
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -645,7 +642,6 @@ help: Use `+` operator
 80 | # snapshot: unnecessary-dunder-call
    - x = -(-a).__add__(3)  # PLC2801
 81 + x = -(-a + 3)  # PLC2801
-82 | # Calls
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -693,7 +689,6 @@ help: Use `+` operator
 100 | # snapshot: unnecessary-dunder-call
     - foo.__add__(2).get_v()  # PLC2801
 101 + (foo + 2).get_v()  # PLC2801
-102 | # Lambda expressions
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1018,7 +1013,6 @@ help: Use `+` operator
 158 | # snapshot: unnecessary-dunder-call
     - print(1j.__add__(1.0).real)  # PLC2801
 159 + print((1j + 1.0).real)  # PLC2801
-160 | class Thing:
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1071,7 +1065,6 @@ help: Use `in` operator
 182 | # snapshot: unnecessary-dunder-call
     - "abc".__contains__("a")
 183 + "a" in "abc"
-184 | # https://github.com/astral-sh/ruff/issues/14597
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1116,7 +1109,6 @@ help: Use `str()` builtin
 189 | # snapshot: unnecessary-dunder-call
     - three = 1 if 1 else(3.0).__str__()
 190 + three = 1 if 1 else str(3.0)
-191 | # https://github.com/astral-sh/ruff/issues/26221
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

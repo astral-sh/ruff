@@ -33,7 +33,6 @@ help: Replace `assertEqual` with `assertEquals`
 4 |         # snapshot: deprecated-unittest-alias
   -         self.assertEquals (1, 2)
 5 +         self.assertEqual (1, 2)
-6 | class Suite(unittest.TestCase):
   |
 ```
 

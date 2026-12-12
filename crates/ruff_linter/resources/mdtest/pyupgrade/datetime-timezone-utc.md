@@ -41,7 +41,6 @@ help: Convert to `datetime.UTC` alias
 9  |     # snapshot: datetime-timezone-utc
    -     print(timezone.utc)
 10 +     print(UTC)
-11 | def func():
    |
 ```
 
@@ -69,7 +68,6 @@ help: Convert to `datetime.UTC` alias
 14 |     # snapshot: datetime-timezone-utc
    -     print(tz.utc)
 15 +     print(UTC)
-16 | def func():
    |
 ```
 
@@ -94,7 +92,6 @@ help: Convert to `datetime.UTC` alias
 18 |     # snapshot: datetime-timezone-utc
    -     print(datetime.timezone.utc)
 19 +     print(datetime.UTC)
-20 | def func():
    |
 ```
 
@@ -119,7 +116,6 @@ help: Convert to `datetime.UTC` alias
 23 |     # snapshot: datetime-timezone-utc
    -     print(dt.timezone.utc)
 24 +     print(dt.UTC)
-25 | def func():
    |
 ```
 

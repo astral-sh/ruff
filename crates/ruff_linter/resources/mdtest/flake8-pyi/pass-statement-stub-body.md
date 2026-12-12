@@ -28,7 +28,6 @@ help: Replace `pass` with `...`
 3 |     # snapshot: pass-statement-stub-body
   -     pass  # ERROR PYI009, since we're in a stub file
 4 +     ...  # ERROR PYI009, since we're in a stub file
-5 | class Bar: ...
   |
 ```
 

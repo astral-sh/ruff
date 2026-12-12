@@ -82,7 +82,6 @@ help: Replace with flattened `Literal`
 16 | # snapshot: unnecessary-nested-literal
    - t.Literal[1, t.Literal[2, t.Literal[1]]]
 17 + t.Literal[1, 2, 1]
-18 | # snapshot: unnecessary-nested-literal
    |
 ```
 
@@ -121,7 +120,6 @@ help: Replace with flattened `Literal`
    -     ]
    - ]  # once
 19 + Literal[1, 1]  # once
-20 | # Ensure issue is only raised once, even on nested literals
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

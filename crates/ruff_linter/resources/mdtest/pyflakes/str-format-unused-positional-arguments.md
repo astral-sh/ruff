@@ -177,7 +177,6 @@ help: Remove unused positional arguments at position(s): 2
 17 | # snapshot: str-format-unused-positional-arguments
    - "{:{}}".format(1, 2, 3)  # F523
 18 + "{:{}}".format(1, 2, )  # F523
-19 | "{0}{1}".format(*args)  # No issues
    |
 ```
 
@@ -235,7 +234,6 @@ help: Remove unused positional arguments at position(s): 2
 26 | # snapshot: str-format-unused-positional-arguments
    - '""{1}{0}'.format(1, 2, 3)  # F523
 27 + '""{1}{0}'.format(1, 2, )  # F523
-28 | # snapshot: str-format-unused-positional-arguments
    |
 ```
 

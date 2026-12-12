@@ -48,7 +48,6 @@ help: Remove `print`
 6 | # snapshot: assert-with-print-message
   - assert True, print("This print" " is not intentional.")
 7 + assert True, "This print is not intentional."
-8 |
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -95,7 +94,6 @@ help: Remove `print`
 12 | # snapshot: assert-with-print-message
    - assert True, print("This " "print", "is not intentional.")
 13 + assert True, "This print is not intentional."
-14 |
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -142,7 +140,6 @@ help: Remove `print`
 18 | # snapshot: assert-with-print-message
    - assert True, print("This print", 'is not intentional', """and should be removed""")
 19 + assert True, "This print is not intentional and should be removed"
-20 | # snapshot: assert-with-print-message
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -185,7 +182,6 @@ help: Remove `print`
 23 | # snapshot: assert-with-print-message
    - assert True, print("This print", "is not intentional", sep=None)
 24 + assert True, "This print is not intentional"
-25 | # snapshot: assert-with-print-message
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -208,7 +204,6 @@ help: Remove `print`
 25 | # snapshot: assert-with-print-message
    - assert True, print("This print", "is not intentional", sep=U00A0)
 26 + assert True, f"This print{U00A0}is not intentional"
-27 | # snapshot: assert-with-print-message
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -231,7 +226,6 @@ help: Remove `print`
 27 | # snapshot: assert-with-print-message
    - assert True, print(f"This f-string is just a literal.")
 28 + assert True, "This f-string is just a literal."
-29 | # snapshot: assert-with-print-message
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -273,7 +267,6 @@ help: Remove `print`
 32 | # snapshot: assert-with-print-message
    - assert True, print("This print", f"is not {'intentional':s}", sep="|")
 33 + assert True, f"This print|is not {'intentional':s}"
-34 | # snapshot: assert-with-print-message
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -314,7 +307,6 @@ help: Remove `print`
 37 | # snapshot: assert-with-print-message
    - assert True, print(f"This print is not {'intentional':s}", sep="|")
 38 + assert True, f"This print is not {'intentional':s}"
-39 | condition = "True is True"
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -346,7 +338,6 @@ help: Remove `print`
    -     "Unreachable due to", condition, f", ask {maintainer} for advice", sep=U00A0
    - )
 42 + assert True, f"Unreachable due to{U00A0}{condition}{U00A0}, ask {maintainer} for advice"
-43 | # snapshot: assert-with-print-message
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -388,7 +379,6 @@ help: Remove `print`
 48 | # snapshot: assert-with-print-message
    - assert True, print(sep=" ")
 49 + assert True
-50 | def print(s: str):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

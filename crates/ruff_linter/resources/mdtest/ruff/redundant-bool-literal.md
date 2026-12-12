@@ -29,7 +29,6 @@ help: Replace with `bool`
 4 | # snapshot: redundant-bool-literal
   - def func1(arg1: Literal[True, False]): ...
 5 + def func1(arg1: bool): ...
-6 | # error: 17 [redundant-bool-literal] "`Literal[True, False]` can be replaced with `bool`"
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

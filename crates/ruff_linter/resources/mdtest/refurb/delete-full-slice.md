@@ -37,7 +37,6 @@ help: Replace with `clear()`
 9  | # snapshot: delete-full-slice
    - del nums[:]
 10 + nums.clear()
-11 | del names[:]
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -81,7 +80,6 @@ help: Replace with `clear()`
 16 |     # snapshot: delete-full-slice
    -     del x[:]
 17 +     x.clear()
-18 | def yes_two(x: dict[int, str]):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -109,7 +107,6 @@ help: Replace with `clear()`
 22 |     # snapshot: delete-full-slice
    -     del x[:]
 23 +     x.clear()
-24 | def yes_four(x: Dict[int, str]):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -148,7 +145,6 @@ help: Replace with `clear()`
 39 | # snapshot: delete-full-slice
    - del sneaky[:]
 40 + sneaky.clear()
-41 | # these should not
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

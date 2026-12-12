@@ -35,7 +35,6 @@ help: Alias `Set` to `AbstractSet`
 10 |     # snapshot: unaliased-collections-abc-set-import
    -     from collections.abc import Set  # PYI025
 11 +     from collections.abc import Set as AbstractSet  # PYI025
-12 | def f():
    |
 ```
 
@@ -94,12 +93,11 @@ error[PYI025]: Use `from collections.abc import Set as AbstractSet` to avoid con
 9 |     from collections.abc import Set  # PYI025
   |                                 ^^^
 help: Alias `Set` to `AbstractSet`
-   |
-8  |     # snapshot: unaliased-collections-abc-set-import
-   -     from collections.abc import Set  # PYI025
-9  +     from collections.abc import Set as AbstractSet  # PYI025
-10 | def f():
-   |
+  |
+8 |     # snapshot: unaliased-collections-abc-set-import
+  -     from collections.abc import Set  # PYI025
+9 +     from collections.abc import Set as AbstractSet  # PYI025
+  |
 ```
 
 ```pyi
@@ -119,7 +117,6 @@ help: Alias `Set` to `AbstractSet`
 11 |     # snapshot: unaliased-collections-abc-set-import
    -     from collections.abc import Container, Sized, Set, ValuesView  # PYI025
 12 +     from collections.abc import Container, Sized, Set as AbstractSet, ValuesView  # PYI025
-13 | def f():
    |
 ```
 
@@ -211,7 +208,6 @@ help: Alias `Set` to `AbstractSet`
    -     print(Set)
 38 +     AbstractSet = 1
 39 +     print(AbstractSet)
-40 | def f():
    |
 ```
 

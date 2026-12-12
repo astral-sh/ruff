@@ -58,7 +58,6 @@ help: Apply an isort-style sorting to `__all__`
 5 | # snapshot: unsorted-dunder-all
   - __all__ = ("d", "c", "b", "a")
 6 + __all__ = ("a", "b", "c", "d")
-7 | # snapshot: unsorted-dunder-all
   |
 ```
 
@@ -82,7 +81,6 @@ help: Apply an isort-style sorting to `__all__`
 7 | # snapshot: unsorted-dunder-all
   - __all__: list = ['b', "c", ((('a')))]
 8 + __all__: list = ['a', 'b', "c"]
-9 | # snapshot: unsorted-dunder-all
   |
 ```
 
@@ -108,7 +106,6 @@ help: Apply an isort-style sorting to `__all__`
 9  | # snapshot: unsorted-dunder-all
    - __all__: tuple = ("b", "c", "a",)
 10 + __all__: tuple = ("a", "b", "c")
-11 | if bool():
    |
 ```
 
@@ -150,7 +147,6 @@ help: Apply an isort-style sorting to `__all__`
 15 |     # snapshot: unsorted-dunder-all
    -     __all__ += "foo3", "foo2", "foo1"  # NB: an implicit tuple (without parens)
 16 +     __all__ += "foo1", "foo2", "foo3"  # NB: an implicit tuple (without parens)
-17 | # snapshot: unsorted-dunder-all
    |
 ```
 
@@ -189,7 +185,6 @@ help: Apply an isort-style sorting to `__all__`
 20 | # snapshot: unsorted-dunder-all
    - __all__ = ("parenthesized_item"), "in", ("an_unparenthesized_tuple")
 21 + __all__ = "an_unparenthesized_tuple", "in", "parenthesized_item"
-22 | # snapshot: unsorted-dunder-all
    |
 ```
 

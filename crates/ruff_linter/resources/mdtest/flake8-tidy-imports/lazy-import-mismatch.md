@@ -30,7 +30,6 @@ help: Convert to a lazy import
 3 | # snapshot: lazy-import-mismatch
   - import os
 4 + lazy import os
-5 | if True:
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -52,7 +51,6 @@ help: Convert to a lazy import
 6 |     # snapshot: lazy-import-mismatch
   -     import email
 7 +     lazy import email
-8 | with manager():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -74,7 +72,6 @@ help: Convert to a lazy import
 9  |     # snapshot: lazy-import-mismatch
    -     from foo import bar
 10 +     lazy from foo import bar
-11 | try:
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -125,7 +122,6 @@ help: Convert to a lazy import
 3 | # snapshot: lazy-import-mismatch
   - import foo.bar
 4 + lazy import foo.bar
-5 | # snapshot: lazy-import-mismatch
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -217,7 +213,6 @@ help: Convert to an eager import
 3 | # snapshot: lazy-import-mismatch
   - lazy import typing
 4 + import typing
-5 | # snapshot: lazy-import-mismatch
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

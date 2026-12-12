@@ -25,7 +25,6 @@ help: Replace `type(...)` with `str`
 1 | # snapshot: type-of-primitive
   - type("")
 2 + str
-3 | # snapshot: type-of-primitive
   |
 ```
 
@@ -45,7 +44,6 @@ help: Replace `type(...)` with `bytes`
 3 | # snapshot: type-of-primitive
   - type(b"")
 4 + bytes
-5 | # snapshot: type-of-primitive
   |
 ```
 
@@ -65,7 +63,6 @@ help: Replace `type(...)` with `int`
 5 | # snapshot: type-of-primitive
   - type(0)
 6 + int
-7 | # snapshot: type-of-primitive
   |
 ```
 
@@ -85,7 +82,6 @@ help: Replace `type(...)` with `float`
 7 | # snapshot: type-of-primitive
   - type(0.0)
 8 + float
-9 | # snapshot: type-of-primitive
   |
 ```
 
@@ -105,7 +101,6 @@ help: Replace `type(...)` with `complex`
 9  | # snapshot: type-of-primitive
    - type(0j)
 10 + complex
-11 | # OK
    |
 ```
 

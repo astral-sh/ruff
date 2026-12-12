@@ -27,7 +27,6 @@ help: Convert `Closed` to class syntax
   - Closed = TypedDict("Closed", {}, closed=True)  # snapshot: functional-typed-dict
 3 + class Closed(TypedDict, closed=True):
 4 +     pass  # snapshot: functional-typed-dict
-5 | # snapshot: functional-typed-dict
   |
 ```
 
@@ -79,7 +78,6 @@ help: Convert `MyType` to class syntax
 5 + class MyType(TypedDict):
 6 +     a: int
 7 +     b: str
-8 | # snapshot: functional-typed-dict
   |
 ```
 
@@ -97,14 +95,13 @@ error[UP013]: Convert `MyType` from `TypedDict` functional to class syntax
 7 | MyType = TypedDict("MyType", dict(a=int, b=str))
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Convert `MyType` to class syntax
-   |
-6  | # snapshot: functional-typed-dict
-   - MyType = TypedDict("MyType", dict(a=int, b=str))
-7  + class MyType(TypedDict):
-8  +     a: int
-9  +     b: str
-10 | # snapshot: functional-typed-dict
-   |
+  |
+6 | # snapshot: functional-typed-dict
+  - MyType = TypedDict("MyType", dict(a=int, b=str))
+7 + class MyType(TypedDict):
+8 +     a: int
+9 +     b: str
+  |
 ```
 
 ```py
@@ -125,7 +122,6 @@ help: Convert `MyType` to class syntax
 9  + class MyType(TypedDict):
 10 +     a: int
 11 +     b: str
-12 | # snapshot: functional-typed-dict
    |
 ```
 
@@ -148,7 +144,6 @@ help: Convert `MyType` to class syntax
    - MyType = TypedDict("MyType")
 11 + class MyType(TypedDict):
 12 +     pass
-13 | # snapshot: functional-typed-dict
    |
 ```
 
@@ -188,7 +183,6 @@ help: Convert `MyType` to class syntax
    - MyType = TypedDict("MyType", a="hello")
 15 + class MyType(TypedDict):
 16 +     a: "hello"
-17 | # snapshot: functional-typed-dict
    |
 ```
 
@@ -211,7 +205,6 @@ help: Convert `MyType` to class syntax
    - MyType = TypedDict("MyType", {"a": NotRequired[dict]})
 17 + class MyType(TypedDict):
 18 +     a: NotRequired[dict]
-19 | # snapshot: functional-typed-dict
    |
 ```
 
@@ -235,7 +228,6 @@ help: Convert `MyType` to class syntax
 19 + class MyType(TypedDict, total=False):
 20 +     x: int
 21 +     y: int
-22 | # snapshot: functional-typed-dict
    |
 ```
 
@@ -258,7 +250,6 @@ help: Convert `MyType` to class syntax
    - MyType = TypedDict("MyType", {"key": Literal["value"]})
 21 + class MyType(TypedDict):
 22 +     key: Literal["value"]
-23 | # snapshot: functional-typed-dict
    |
 ```
 
@@ -281,7 +272,6 @@ help: Convert `MyType` to class syntax
    - MyType = typing.TypedDict("MyType", {"key": int})
 23 + class MyType(typing.TypedDict):
 24 +     key: int
-25 | MyType = TypedDict("MyType", {"in": int, "x-y": int})
    |
 ```
 
@@ -313,7 +303,6 @@ help: Convert `MyType` to class syntax
    - MyType = TypedDict("MyType", {})
 29 + class MyType(TypedDict):
 30 +     pass
-31 | # snapshot: functional-typed-dict
    |
 ```
 
@@ -334,7 +323,6 @@ help: Convert `MyType` to class syntax
    - MyType = TypedDict("MyType", dict())
 31 + class MyType(TypedDict):
 32 +     pass
-33 |
    |
 ```
 
@@ -366,7 +354,6 @@ help: Convert `X` to class syntax
    - })
 34 + class X(TypedDict):
 35 +     some_config: int
-36 | WithPrivate = TypedDict("WithPrivate", {"__x": int})
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

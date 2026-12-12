@@ -29,7 +29,6 @@ help: Replace with `os.environ.copy()`
 4 | # snapshot: shallow-copy-environ
   - copied_env = copy.copy(os.environ)  # [shallow-copy-environ]
 5 + copied_env = os.environ.copy()  # [shallow-copy-environ]
-6 | os.environ["X"] = "0"
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

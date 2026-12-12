@@ -114,7 +114,6 @@ help: Replace with `is not None`
 19 | # snapshot: type-none-comparison
    - type(None) is not type(None)
 20 + None is not None
-21 | # snapshot: type-none-comparison
    |
 ```
 

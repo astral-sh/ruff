@@ -90,10 +90,8 @@ warning[mismatched-typevar-name]: The name passed to `TypeVar` must match the va
   |             ^^^^^^^^^^^^^^^^^ Cannot verify that a value of type `str` matches "T"
 help: Use `"T"` as the name
   |
-5 |     return name
   - T = TypeVar(runtime_name("T"))  # snapshot: mismatched-typevar-name
 6 + T = TypeVar("T")  # snapshot: mismatched-typevar-name
-7 | P = ParamSpec(name=runtime_name("P"))  # error: [mismatched-paramspec-name]
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

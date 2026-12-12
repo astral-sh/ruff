@@ -25,7 +25,6 @@ help: Rewrite as a set comprehension
 1 | # snapshot: unnecessary-list-comprehension-set
   - s = set([x for x in range(3)])
 2 + s = {x for x in range(3)}
-3 | # snapshot: unnecessary-list-comprehension-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -59,7 +58,6 @@ help: Rewrite as a set comprehension
 4 + s = {
 5 +     x for x in range(3)
 6 + }
-7 | # snapshot: unnecessary-list-comprehension-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -91,7 +89,6 @@ help: Rewrite as a set comprehension
 8  + s = {  # comment
 9  +     x for x in range(3)
 10 + }
-11 | # snapshot: unnecessary-list-comprehension-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -124,7 +121,6 @@ help: Rewrite as a set comprehension
 13 |     x for x in range(3)
    - ])
 14 + }
-15 | # snapshot: unnecessary-list-comprehension-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -147,7 +143,6 @@ help: Rewrite as a set comprehension
 15 | # snapshot: unnecessary-list-comprehension-set
    - s = set(([x for x in range(3)]))
 16 + s = {x for x in range(3)}
-17 | # snapshot: unnecessary-list-comprehension-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -172,7 +167,6 @@ help: Rewrite as a set comprehension
 17 | # snapshot: unnecessary-list-comprehension-set
    - s = set(((([x for x in range(3)]))))
 18 + s = {x for x in range(3)}
-19 | # snapshot: unnecessary-list-comprehension-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -217,7 +211,6 @@ help: Rewrite as a set comprehension
 20 + s = { # outer set comment
 21 +  # comprehension comment
 22 +  x for x in range(3)}
-23 | # snapshot: unnecessary-list-comprehension-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -294,7 +287,6 @@ help: Rewrite as a set comprehension
 1 | # snapshot: unnecessary-list-comprehension-set
   - s = f"{set([x for x in 'ab'])}"
 2 + s = f"{ {x for x in 'ab'} }"
-3 | # snapshot: unnecessary-list-comprehension-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -317,7 +309,6 @@ help: Rewrite as a set comprehension
 3 | # snapshot: unnecessary-list-comprehension-set
   - s = f'{set([x for x in "ab"])}'
 4 + s = f'{ {x for x in "ab"} }'
-5 | def f(x):
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -345,7 +336,6 @@ help: Rewrite as a set comprehension
 7 | # snapshot: unnecessary-list-comprehension-set
   - s = f"{set([f(x) for x in 'ab'])}"
 8 + s = f"{ {f(x) for x in 'ab'} }"
-9 | # snapshot: unnecessary-list-comprehension-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -369,7 +359,6 @@ help: Rewrite as a set comprehension
 10 | # snapshot: unnecessary-list-comprehension-set
    - s = f"{ set([x for x in 'ab']) | set([x for x in 'ab']) }"
 11 + s = f"{ {x for x in 'ab'} | set([x for x in 'ab']) }"
-12 | # snapshot: unnecessary-list-comprehension-set
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -384,7 +373,6 @@ help: Rewrite as a set comprehension
 10 | # snapshot: unnecessary-list-comprehension-set
    - s = f"{ set([x for x in 'ab']) | set([x for x in 'ab']) }"
 11 + s = f"{ set([x for x in 'ab']) | {x for x in 'ab'} }"
-12 | # snapshot: unnecessary-list-comprehension-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -446,7 +434,6 @@ help: Rewrite as a set comprehension
 1 | # snapshot: unnecessary-list-comprehension-set
   - s = t"{set([x for x in 'ab'])}"
 2 + s = t"{ {x for x in 'ab'} }"
-3 | # snapshot: unnecessary-list-comprehension-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -469,7 +456,6 @@ help: Rewrite as a set comprehension
 3 | # snapshot: unnecessary-list-comprehension-set
   - s = t'{set([x for x in "ab"])}'
 4 + s = t'{ {x for x in "ab"} }'
-5 | def f(x):
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -497,7 +483,6 @@ help: Rewrite as a set comprehension
 7 | # snapshot: unnecessary-list-comprehension-set
   - s = t"{set([f(x) for x in 'ab'])}"
 8 + s = t"{ {f(x) for x in 'ab'} }"
-9 | # snapshot: unnecessary-list-comprehension-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -521,7 +506,6 @@ help: Rewrite as a set comprehension
 10 | # snapshot: unnecessary-list-comprehension-set
    - s = t"{ set([x for x in 'ab']) | set([x for x in 'ab']) }"
 11 + s = t"{ {x for x in 'ab'} | set([x for x in 'ab']) }"
-12 | # snapshot: unnecessary-list-comprehension-set
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -536,7 +520,6 @@ help: Rewrite as a set comprehension
 10 | # snapshot: unnecessary-list-comprehension-set
    - s = t"{ set([x for x in 'ab']) | set([x for x in 'ab']) }"
 11 + s = t"{ set([x for x in 'ab']) | {x for x in 'ab'} }"
-12 | # snapshot: unnecessary-list-comprehension-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

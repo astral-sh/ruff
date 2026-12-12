@@ -98,7 +98,6 @@ help: Replace with `""`
 1 | # snapshot: expr-and-false
   - a and "" and False  # SIM223
 2 + a and ""  # SIM223
-3 | # snapshot: expr-and-false
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -119,7 +118,6 @@ help: Replace with `False`
 3 | # snapshot: expr-and-false
   - a and "foo" and False and "bar"  # SIM223
 4 + a and False  # SIM223
-5 | # snapshot: expr-and-false
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -140,7 +138,6 @@ help: Replace with `0`
 5 | # snapshot: expr-and-false
   - a and 0 and False  # SIM223
 6 + a and 0  # SIM223
-7 | # snapshot: expr-and-false
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -161,7 +158,6 @@ help: Replace with `False`
 7 | # snapshot: expr-and-false
   - a and 1 and False and 2  # SIM223
 8 + a and False  # SIM223
-9 | # snapshot: expr-and-false
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -182,7 +178,6 @@ help: Replace with `0.0`
 9  | # snapshot: expr-and-false
    - a and 0.0 and False  # SIM223
 10 + a and 0.0  # SIM223
-11 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -203,7 +198,6 @@ help: Replace with `False`
 11 | # snapshot: expr-and-false
    - a and 0.1 and False and 0.2  # SIM223
 12 + a and False  # SIM223
-13 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -227,7 +221,6 @@ help: Replace with `[]`
 13 | # snapshot: expr-and-false
    - a and [] and False  # SIM223
 14 + a and []  # SIM223
-15 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -248,7 +241,6 @@ help: Replace with `list([])`
 15 | # snapshot: expr-and-false
    - a and list([]) and False  # SIM223
 16 + a and list([])  # SIM223
-17 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -269,7 +261,6 @@ help: Replace with `False`
 17 | # snapshot: expr-and-false
    - a and [1] and False and [2]  # SIM223
 18 + a and False  # SIM223
-19 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -290,7 +281,6 @@ help: Replace with `False`
 19 | # snapshot: expr-and-false
    - a and list([1]) and False and list([2])  # SIM223
 20 + a and False  # SIM223
-21 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -313,7 +303,6 @@ help: Replace with `{}`
 21 | # snapshot: expr-and-false
    - a and {} and False  # SIM223
 22 + a and {}  # SIM223
-23 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -334,7 +323,6 @@ help: Replace with `dict()`
 23 | # snapshot: expr-and-false
    - a and dict() and False  # SIM223
 24 + a and dict()  # SIM223
-25 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -355,7 +343,6 @@ help: Replace with `False`
 25 | # snapshot: expr-and-false
    - a and {1: 1} and False and {2: 2}  # SIM223
 26 + a and False  # SIM223
-27 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -376,7 +363,6 @@ help: Replace with `False`
 27 | # snapshot: expr-and-false
    - a and dict({1: 1}) and False and dict({2: 2})  # SIM223
 28 + a and False  # SIM223
-29 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -399,7 +385,6 @@ help: Replace with `set()`
 29 | # snapshot: expr-and-false
    - a and set() and False  # SIM223
 30 + a and set()  # SIM223
-31 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -420,7 +405,6 @@ help: Replace with `set(set())`
 31 | # snapshot: expr-and-false
    - a and set(set()) and False  # SIM223
 32 + a and set(set())  # SIM223
-33 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -441,7 +425,6 @@ help: Replace with `False`
 33 | # snapshot: expr-and-false
    - a and {1} and False and {2}  # SIM223
 34 + a and False  # SIM223
-35 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -462,7 +445,6 @@ help: Replace with `False`
 35 | # snapshot: expr-and-false
    - a and set({1}) and False and set({2})  # SIM223
 36 + a and False  # SIM223
-37 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -485,7 +467,6 @@ help: Replace with `()`
 37 | # snapshot: expr-and-false
    - a and () and False  # SIM223
 38 + a and ()  # SIM223
-39 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -506,7 +487,6 @@ help: Replace with `tuple(())`
 39 | # snapshot: expr-and-false
    - a and tuple(()) and False  # SIM223
 40 + a and tuple(())  # SIM223
-41 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -527,7 +507,6 @@ help: Replace with `False`
 41 | # snapshot: expr-and-false
    - a and (1,) and False and (2,)  # SIM223
 42 + a and False  # SIM223
-43 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -548,7 +527,6 @@ help: Replace with `False`
 43 | # snapshot: expr-and-false
    - a and tuple((1,)) and False and tuple((2,))  # SIM223
 44 + a and False  # SIM223
-45 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -571,7 +549,6 @@ help: Replace with `frozenset()`
 45 | # snapshot: expr-and-false
    - a and frozenset() and False  # SIM223
 46 + a and frozenset()  # SIM223
-47 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -592,7 +569,6 @@ help: Replace with `frozenset(frozenset())`
 47 | # snapshot: expr-and-false
    - a and frozenset(frozenset()) and False  # SIM223
 48 + a and frozenset(frozenset())  # SIM223
-49 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -613,7 +589,6 @@ help: Replace with `False`
 49 | # snapshot: expr-and-false
    - a and frozenset({1}) and False and frozenset({2})  # SIM223
 50 + a and False  # SIM223
-51 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -634,7 +609,6 @@ help: Replace with `False`
 51 | # snapshot: expr-and-false
    - a and frozenset(frozenset({1})) and False and frozenset(frozenset({2}))  # SIM223
 52 + a and False  # SIM223
-53 | # Inside test `a` is simplified.
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -661,7 +635,6 @@ help: Replace with `False`
 55 | # snapshot: expr-and-false
    - bool(a and [] and False and [])  # SIM223
 56 + bool(False)  # SIM223
-57 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -682,7 +655,6 @@ help: Replace with `False`
 57 | # snapshot: expr-and-false
    - assert a and [] and False and []  # SIM223
 58 + assert False  # SIM223
-59 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -741,7 +713,6 @@ help: Replace with `False`
 63 | # snapshot: expr-and-false
    - 0 if a and [] and False and [] else 1  # SIM223
 64 + 0 if False else 1  # SIM223
-65 | # snapshot: expr-and-false
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -905,7 +876,6 @@ help: Replace with `[]`
 106 | # snapshot: expr-and-false
     - a and [] and False and []  # SIM223
 107 + a and []  # SIM223
-108 | # snapshot: expr-and-false
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -979,7 +949,6 @@ help: Replace with `f"{''}{''}"`
 117 | # snapshot: expr-and-false
     - print(f"{''}{''}" and "bar")
 118 + print(f"{''}{''}")
-119 | print(f"{1}{''}" and "bar")
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1015,7 +984,6 @@ help: Replace with `tuple("")`
 123 | # snapshot: expr-and-false
     - tuple("") and False  # SIM223
 124 + tuple("")  # SIM223
-125 | tuple(t"") and False  # OK
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

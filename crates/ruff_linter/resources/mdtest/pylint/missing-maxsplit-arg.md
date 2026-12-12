@@ -92,7 +92,6 @@ help: Pass `maxsplit=1` into `str.rsplit()`
 19 | # snapshot: missing-maxsplit-arg
    - "1,2,3".rsplit(",")[-1]  # [missing-maxsplit-arg]
 20 + "1,2,3".rsplit(",", maxsplit=1)[-1]  # [missing-maxsplit-arg]
-21 | # snapshot: missing-maxsplit-arg
    |
 ```
 
@@ -294,7 +293,6 @@ help: Pass `maxsplit=1` into `str.rsplit()`
 57 | # snapshot: missing-maxsplit-arg
    - "1,2,3".rsplit(sep=",")[-1]  # [missing-maxsplit-arg]
 58 + "1,2,3".rsplit(maxsplit=1, sep=",")[-1]  # [missing-maxsplit-arg]
-59 | # snapshot: missing-maxsplit-arg
    |
 ```
 
@@ -348,7 +346,6 @@ help: Use `str.split()` and pass `maxsplit=1`
 63 | # snapshot: missing-maxsplit-arg
    - "1,2,3".rsplit("rsplit")[0]  # [missing-maxsplit-arg]
 64 + "1,2,3".split("rsplit", maxsplit=1)[0]  # [missing-maxsplit-arg]
-65 | # snapshot: missing-maxsplit-arg
    |
 ```
 
@@ -427,7 +424,6 @@ help: Pass `maxsplit=1` into `str.split()`
 73 | # snapshot: missing-maxsplit-arg
    - "1,2,3".split(**{"sep": ","})[0]  # [missing-maxsplit-arg]
 74 + "1,2,3".split(maxsplit=1, **{"sep": ","})[0]  # [missing-maxsplit-arg]
-75 | # snapshot: missing-maxsplit-arg
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -514,7 +510,6 @@ help: Pass `maxsplit=1` into `str.split()`
 83 | # snapshot: missing-maxsplit-arg
    - SEQ.split("(")[0].split("[")[0].split(".")[-1]  # [missing-maxsplit-arg]
 84 + SEQ.split("(", maxsplit=1)[0].split("[")[0].split(".")[-1]  # [missing-maxsplit-arg]
-85 | "1,2,3".split(",")[1]
    |
 
 
@@ -528,7 +523,6 @@ help: Use `str.rsplit()` and pass `maxsplit=1`
 83 | # snapshot: missing-maxsplit-arg
    - SEQ.split("(")[0].split("[")[0].split(".")[-1]  # [missing-maxsplit-arg]
 84 + SEQ.split("(")[0].split("[")[0].rsplit(".", maxsplit=1)[-1]  # [missing-maxsplit-arg]
-85 | "1,2,3".split(",")[1]
    |
 
 
@@ -542,7 +536,6 @@ help: Pass `maxsplit=1` into `str.split()`
 83 | # snapshot: missing-maxsplit-arg
    - SEQ.split("(")[0].split("[")[0].split(".")[-1]  # [missing-maxsplit-arg]
 84 + SEQ.split("(")[0].split("[", maxsplit=1)[0].split(".")[-1]  # [missing-maxsplit-arg]
-85 | "1,2,3".split(",")[1]
    |
 ```
 
@@ -712,7 +705,6 @@ help: Pass `maxsplit=1` into `str.split()`
 166 | # snapshot: missing-maxsplit-arg
     - "1,2,3".split(**kwargs_with_maxsplit)[0]  # TODO: false positive
 167 + "1,2,3".split(maxsplit=1, **kwargs_with_maxsplit)[0]  # TODO: false positive
-168 | # snapshot: missing-maxsplit-arg
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

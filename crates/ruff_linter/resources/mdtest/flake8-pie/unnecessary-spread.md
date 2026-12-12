@@ -39,7 +39,6 @@ help: Remove unnecessary dict
 1 | {"foo": 1, **{"bar": 1}}  # snapshot: unnecessary-spread
   - {**{"bar": 10}, "a": "b"}  # snapshot: unnecessary-spread
 2 + {"bar": 10, "a": "b"}  # snapshot: unnecessary-spread
-3 | foo({**foo, **{"bar": True}})  # snapshot: unnecessary-spread
   |
 ```
 
@@ -58,7 +57,6 @@ error[PIE800]: Unnecessary spread `**`
   |               ^^^^^^^^^^^^^
 help: Remove unnecessary dict
   |
-2 | {**{"bar": 10}, "a": "b"}  # snapshot: unnecessary-spread
   - foo({**foo, **{"bar": True}})  # snapshot: unnecessary-spread
 3 + foo({**foo, "bar": True})  # snapshot: unnecessary-spread
 4 | {**foo, **{"bar": 10}}  # snapshot: unnecessary-spread
@@ -75,7 +73,6 @@ help: Remove unnecessary dict
 3 | foo({**foo, **{"bar": True}})  # snapshot: unnecessary-spread
   - {**foo, **{"bar": 10}}  # snapshot: unnecessary-spread
 4 + {**foo, "bar": 10}  # snapshot: unnecessary-spread
-5 | {**foo, **buzz, **{bar: 10}}  # snapshot: unnecessary-spread
   |
 ```
 
@@ -94,7 +91,6 @@ error[PIE800]: Unnecessary spread `**`
   |                   ^^^^^^^^^
 help: Remove unnecessary dict
   |
-4 | {**foo, **{"bar": 10}}  # snapshot: unnecessary-spread
   - {**foo, **buzz, **{bar: 10}}  # snapshot: unnecessary-spread
 5 + {**foo, **buzz, bar: 10}  # snapshot: unnecessary-spread
   |

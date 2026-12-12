@@ -108,7 +108,6 @@ help: Rewrite as bytes literal
 11 | # snapshot: unnecessary-encode-utf8
    - "foo".encode(encoding="utf-8")  # b"foo"
 12 + b"foo"  # b"foo"
-13 | # snapshot: unnecessary-encode-utf8
    |
 ```
 
@@ -153,7 +152,6 @@ help: Rewrite as bytes literal
    -     "utf-8"
    - )
 18 + """
-19 | (
    |
 ```
 
@@ -309,7 +307,6 @@ help: Remove unnecessary `encoding` argument
 49 | # snapshot: unnecessary-encode-utf8
    - "unicode text©".encode(encoding="UTF8")  # "unicode text©".encode()
 50 + "unicode text©".encode()  # "unicode text©".encode()
-51 | # snapshot: unnecessary-encode-utf8
    |
 ```
 
@@ -333,7 +330,6 @@ help: Rewrite as bytes literal
 51 | # snapshot: unnecessary-encode-utf8
    - u"foo".encode("utf-8")  # b"foo"
 52 + b"foo"  # b"foo"
-53 | # snapshot: unnecessary-encode-utf8
    |
 ```
 
@@ -357,7 +353,6 @@ help: Rewrite as bytes literal
 53 | # snapshot: unnecessary-encode-utf8
    - print("foo".encode())  # print(b"foo")
 54 + print(b"foo")  # print(b"foo")
-55 | # snapshot: unnecessary-encode-utf8
    |
 ```
 
@@ -469,7 +464,6 @@ help: Remove unnecessary `encoding` argument
 69 | # snapshot: unnecessary-encode-utf8
    - ("unicode text©").encode(encoding="utf-8")
 70 + ("unicode text©").encode()
-71 | # snapshot: unnecessary-encode-utf8
    |
 ```
 
@@ -492,7 +486,6 @@ help: Rewrite as bytes literal
 71 | # snapshot: unnecessary-encode-utf8
    - x: '"foo".encode("utf-8")'
 72 + x: 'b"foo"'
-73 | # snapshot: unnecessary-encode-utf8
    |
 ```
 
@@ -543,7 +536,6 @@ help: Remove unnecessary `encoding` argument
 2 | # snapshot: unnecessary-encode-utf8
   - f"foo{bar}".encode("utf-8")
 3 + f"foo{bar}".encode()
-4 | encoding = "latin"
   |
 ```
 
@@ -575,7 +567,6 @@ help: Remove unnecessary `encoding` argument
   -     "utf-8",
   - )
 8 + f"{a=} {b=}".encode()
-9 | # snapshot: unnecessary-encode-utf8
   |
 ```
 
@@ -597,7 +588,6 @@ help: Remove unnecessary `encoding` argument
 11 | # snapshot: unnecessary-encode-utf8
    - (f"foo{bar}").encode("utf-8")
 12 + (f"foo{bar}").encode()
-13 | # snapshot: unnecessary-encode-utf8
    |
 ```
 
@@ -617,7 +607,6 @@ help: Remove unnecessary `encoding` argument
 13 | # snapshot: unnecessary-encode-utf8
    - (f"foo{bar}").encode(encoding="utf-8")
 14 + (f"foo{bar}").encode()
-15 | (t"foo{bar}").encode("utf-8")
    |
 ```
 
@@ -649,7 +638,6 @@ help: Rewrite as bytes literal
 1 | # snapshot: unnecessary-encode-utf8
   - r"foo\o".encode("utf-8")  # br"foo\o"
 2 + br"foo\o"  # br"foo\o"
-3 | # snapshot: unnecessary-encode-utf8
   |
 ```
 
@@ -774,7 +762,6 @@ help: Rewrite as bytes literal
 11 | # snapshot: unnecessary-encode-utf8
    - ("\a" r"\b").encode()
 12 + (b"\a" br"\b")
-13 | # snapshot: unnecessary-encode-utf8
    |
 ```
 
@@ -794,7 +781,6 @@ help: Rewrite as bytes literal
 13 | # snapshot: unnecessary-encode-utf8
    - (r"\a" "\b").encode()
 14 + (br"\a" b"\b")
-15 | # snapshot: unnecessary-encode-utf8
    |
 ```
 

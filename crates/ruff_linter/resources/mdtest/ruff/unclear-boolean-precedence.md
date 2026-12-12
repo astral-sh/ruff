@@ -47,7 +47,6 @@ help: Parenthesize the `and` subexpression
 5 | # snapshot: unclear-boolean-precedence
   - x = a or b and c  # looooooooooooooooooooooooooooooong comment but it won't prevent an autofix
 6 + x = a or (b and c)  # looooooooooooooooooooooooooooooong comment but it won't prevent an autofix
-7 | a, b, c = 0, 1, 2
   |
 ```
 
@@ -68,12 +67,11 @@ error[RUF021]: Parenthesize `a and b` expressions when chaining `and` and `or` t
 9 | y = a and b or c  # RUF021: => `(a and b) or c`
   |     ^^^^^^^
 help: Parenthesize the `and` subexpression
-   |
-8  | # snapshot: unclear-boolean-precedence
-   - y = a and b or c  # RUF021: => `(a and b) or c`
-9  + y = (a and b) or c  # RUF021: => `(a and b) or c`
-10 | a, b, c, d = 1, 2, 0, 3
-   |
+  |
+8 | # snapshot: unclear-boolean-precedence
+  - y = a and b or c  # RUF021: => `(a and b) or c`
+9 + y = (a and b) or c  # RUF021: => `(a and b) or c`
+  |
 ```
 
 The same fix makes precedence explicit in an `if` condition.
@@ -185,7 +183,6 @@ help: Parenthesize the `and` subexpression
 27 | # snapshot: unclear-boolean-precedence
    - z = [a for a in range(5) if a or b or c or d and e]
 28 + z = [a for a in range(5) if a or b or c or (d and e)]
-29 | a, b, c, d = 0, 1, 3, 0
    |
 ```
 

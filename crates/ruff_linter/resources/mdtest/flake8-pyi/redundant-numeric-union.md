@@ -238,7 +238,6 @@ help: Remove redundant type
 35 | # snapshot: redundant-numeric-union
    - async def f4(**kwargs: int | int | float) -> None: ...
 36 + async def f4(**kwargs: float) -> None: ...
-37 | # snapshot: redundant-numeric-union
    |
 ```
 
@@ -312,7 +311,6 @@ help: Remove redundant type
 49 | # snapshot: redundant-numeric-union
    - def f8(arg1: int, *args: Union[Union[Union[int | int | float]]]) -> None: ...
 50 + def f8(arg1: int, *args: float) -> None: ...
-51 | def f9(
    |
 ```
 
@@ -476,7 +474,6 @@ help: Remove redundant type
 82 |     # snapshot: redundant-numeric-union
    -     def bad5(self, arg: int | (float | complex)) -> None: ...
 83 +     def bad5(self, arg: complex) -> None: ...
-84 | # https://github.com/astral-sh/ruff/issues/18298
    |
 ```
 
@@ -582,7 +579,6 @@ help: Remove redundant type
 17 | # snapshot: redundant-numeric-union
    - def f0(arg1: float | int) -> None: ...  # PYI041
 18 + def f0(arg1: float) -> None: ...  # PYI041
-19 | # snapshot: redundant-numeric-union
    |
 ```
 
@@ -604,7 +600,6 @@ help: Remove redundant type
 19 | # snapshot: redundant-numeric-union
    - def f1(arg1: float, *, arg2: float | list[str] | type[bool] | complex) -> None: ...  # PYI041
 20 + def f1(arg1: float, *, arg2: list[str] | type[bool] | complex) -> None: ...  # PYI041
-21 | # error: 28 [redundant-numeric-union] "Use `float` instead of `int | float`"
    |
 ```
 
@@ -918,7 +913,6 @@ help: Remove redundant type
 15 | # snapshot: redundant-numeric-union
    - def f0(arg1: "float | int") -> "None": ...
 16 + def f0(arg1: "float") -> "None": ...
-17 | def f1(
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -964,7 +958,6 @@ help: Remove redundant type
 23 | # snapshot: redundant-numeric-union
    - def f2(arg1: "int", /, arg2: "int | int | float") -> "None": ...
 24 + def f2(arg1: "int", /, arg2: "float") -> "None": ...
-25 | # snapshot: redundant-numeric-union
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -987,7 +980,6 @@ help: Remove redundant type
 25 | # snapshot: redundant-numeric-union
    - def f3(arg1: "int", *args: "Union[int | int | float]") -> "None": ...
 26 + def f3(arg1: "int", *args: "float") -> "None": ...
-27 | # error: 25 [redundant-numeric-union] "Use `float` instead of `int | float`"
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1013,7 +1005,6 @@ help: Remove redundant type
 29 | # snapshot: redundant-numeric-union
    - def f5(arg1: "int", *args: "Union[int, int, float]") -> "None": ...
 30 + def f5(arg1: "int", *args: "float") -> "None": ...
-31 | # snapshot: redundant-numeric-union
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1034,7 +1025,6 @@ help: Remove redundant type
 31 | # snapshot: redundant-numeric-union
    - def f6(arg1: "int", *args: "Union[Union[int, int, float]]") -> "None": ...
 32 + def f6(arg1: "int", *args: "float") -> "None": ...
-33 | # error: 29 [redundant-numeric-union] "Use `float` instead of `int | float`"
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1060,7 +1050,6 @@ help: Remove redundant type
 35 | # snapshot: redundant-numeric-union
    - def f8(arg1: "int", *args: "Union[Union[Union[int | int | float]]]") -> "None": ...
 36 + def f8(arg1: "int", *args: "float") -> "None": ...
-37 | def f9(
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1219,7 +1208,6 @@ help: Remove redundant type
 66 |     # snapshot: redundant-numeric-union
    -     def bad5(self, arg: "int | (float | complex)") -> "None": ...
 67 +     def bad5(self, arg: "complex") -> "None": ...
-68 | # https://github.com/astral-sh/ruff/issues/18298
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

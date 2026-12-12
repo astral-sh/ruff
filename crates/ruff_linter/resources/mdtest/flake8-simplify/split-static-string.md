@@ -32,7 +32,6 @@ help: Replace with list literal
 3 | # snapshot: split-static-string
   - "a,b,c,d".split(",")
 4 + ["a", "b", "c", "d"]
-5 | # snapshot: split-static-string
   |
 ```
 
@@ -52,7 +51,6 @@ help: Replace with list literal
 5 | # snapshot: split-static-string
   - "a,b,c,d".split(None)
 6 + ["a,b,c,d"]
-7 | # snapshot: split-static-string
   |
 ```
 
@@ -72,7 +70,6 @@ help: Replace with list literal
 7 | # snapshot: split-static-string
   - "a,b,c,d".split(",", 1)
 8 + ["a", "b,c,d"]
-9 | # snapshot: split-static-string
   |
 ```
 
@@ -92,7 +89,6 @@ help: Replace with list literal
 9  | # snapshot: split-static-string
    - "a,b,c,d".split(None, 1)
 10 + ["a,b,c,d"]
-11 | # snapshot: split-static-string
    |
 ```
 
@@ -112,7 +108,6 @@ help: Replace with list literal
 11 | # snapshot: split-static-string
    - "a,b,c,d".split(sep=",")
 12 + ["a", "b", "c", "d"]
-13 | # snapshot: split-static-string
    |
 ```
 
@@ -132,7 +127,6 @@ help: Replace with list literal
 13 | # snapshot: split-static-string
    - "a,b,c,d".split(sep=None)
 14 + ["a,b,c,d"]
-15 | # snapshot: split-static-string
    |
 ```
 
@@ -152,7 +146,6 @@ help: Replace with list literal
 15 | # snapshot: split-static-string
    - "a,b,c,d".split(sep=",", maxsplit=1)
 16 + ["a", "b,c,d"]
-17 | # snapshot: split-static-string
    |
 ```
 
@@ -172,7 +165,6 @@ help: Replace with list literal
 17 | # snapshot: split-static-string
    - "a,b,c,d".split(sep=None, maxsplit=1)
 18 + ["a,b,c,d"]
-19 | # snapshot: split-static-string
    |
 ```
 
@@ -192,7 +184,6 @@ help: Replace with list literal
 19 | # snapshot: split-static-string
    - "a,b,c,d".split(maxsplit=1, sep=",")
 20 + ["a", "b,c,d"]
-21 | # snapshot: split-static-string
    |
 ```
 
@@ -212,7 +203,6 @@ help: Replace with list literal
 21 | # snapshot: split-static-string
    - "a,b,c,d".split(maxsplit=1, sep=None)
 22 + ["a,b,c,d"]
-23 | # snapshot: split-static-string
    |
 ```
 
@@ -232,7 +222,6 @@ help: Replace with list literal
 23 | # snapshot: split-static-string
    - "a,b,c,d".split(",", maxsplit=1)
 24 + ["a", "b,c,d"]
-25 | # snapshot: split-static-string
    |
 ```
 
@@ -252,7 +241,6 @@ help: Replace with list literal
 25 | # snapshot: split-static-string
    - "a,b,c,d".split(None, maxsplit=1)
 26 + ["a,b,c,d"]
-27 | # snapshot: split-static-string
    |
 ```
 
@@ -272,7 +260,6 @@ help: Replace with list literal
 27 | # snapshot: split-static-string
    - "a,b,c,d".split(maxsplit=1)
 28 + ["a,b,c,d"]
-29 | "a,b,c,d".split(maxsplit=1.0)
    |
 ```
 
@@ -295,7 +282,6 @@ help: Replace with list literal
 32 | # snapshot: split-static-string
    - "a,b,c,d".split(maxsplit=0)
 33 + ["a,b,c,d"]
-34 | # snapshot: split-static-string
    |
 ```
 
@@ -315,7 +301,6 @@ help: Replace with list literal
 34 | # snapshot: split-static-string
    - "VERB AUX PRON ADP DET".split(" ")
 35 + ["VERB", "AUX", "PRON", "ADP", "DET"]
-36 | # snapshot: split-static-string
    |
 ```
 
@@ -337,7 +322,6 @@ help: Replace with list literal
 36 | # snapshot: split-static-string
    - '   1   2   3   '.split()
 37 + ['1', '2', '3']
-38 | # snapshot: split-static-string
    |
 ```
 
@@ -357,7 +341,6 @@ help: Replace with list literal
 38 | # snapshot: split-static-string
    - '1<>2<>3<4'.split('<>')
 39 + ['1', '2', '3<4']
-40 | # snapshot: split-static-string
    |
 ```
 
@@ -381,7 +364,6 @@ help: Replace with list literal
 40 | # snapshot: split-static-string
    - " a*a a*a a ".split("*", -1)  # [" a", "a a", "a a "]
 41 + [" a", "a a", "a a "]  # [" a", "a a", "a a "]
-42 | # snapshot: split-static-string
    |
 ```
 
@@ -401,7 +383,6 @@ help: Replace with list literal
 42 | # snapshot: split-static-string
    - "".split()  # []
 43 + []  # []
-44 | # snapshot: split-static-string
    |
 ```
 
@@ -424,7 +405,6 @@ help: Replace with list literal
    - """
    - """.split()  # []
 45 + []  # []
-46 | # snapshot: split-static-string
    |
 ```
 
@@ -446,7 +426,6 @@ help: Replace with list literal
 47 | # snapshot: split-static-string
    - "/abc/".split() # ["/abc/"]
 48 + ["/abc/"] # ["/abc/"]
-49 | # snapshot: split-static-string
    |
 ```
 
@@ -567,7 +546,6 @@ help: Replace with list literal
 66 | # snapshot: split-static-string
    - u"a b".split()  # [u"a", u"b"]
 67 + [u"a", u"b"]  # [u"a", u"b"]
-68 | # snapshot: split-static-string
    |
 ```
 
@@ -589,7 +567,6 @@ help: Replace with list literal
 68 | # snapshot: split-static-string
    - r"a \n b".split()  # [r"a", r"\n", r"b"]
 69 + [r"a", r"\n", r"b"]  # [r"a", r"\n", r"b"]
-70 | # snapshot: split-static-string
    |
 ```
 
@@ -611,7 +588,6 @@ help: Replace with list literal
 70 | # snapshot: split-static-string
    - ("a " "b").split()  # ["a", "b"]
 71 + ["a", "b"]  # ["a", "b"]
-72 | # snapshot: split-static-string
    |
 ```
 
@@ -631,7 +607,6 @@ help: Replace with list literal
 72 | # snapshot: split-static-string
    - "a " "b".split()  # ["a", "b"]
 73 + ["a", "b"]  # ["a", "b"]
-74 | # snapshot: split-static-string
    |
 ```
 
@@ -651,7 +626,6 @@ help: Replace with list literal
 74 | # snapshot: split-static-string
    - u"a " "b".split()  # [u"a", u"b"]
 75 + [u"a", u"b"]  # [u"a", u"b"]
-76 | # snapshot: split-static-string
    |
 ```
 
@@ -671,7 +645,6 @@ help: Replace with list literal
 76 | # snapshot: split-static-string
    - "a " u"b".split()  # ["a", "b"]
 77 + ["a", "b"]  # ["a", "b"]
-78 | # snapshot: split-static-string
    |
 ```
 
@@ -691,7 +664,6 @@ help: Replace with list literal
 78 | # snapshot: split-static-string
    - u"a " r"\n".split()  # [u"a", u"\\n"]
 79 + [u"a", u"\\n"]  # [u"a", u"\\n"]
-80 | # snapshot: split-static-string
    |
 ```
 
@@ -711,7 +683,6 @@ help: Replace with list literal
 80 | # snapshot: split-static-string
    - r"\n " u"\n".split()  # [r"\n"]
 81 + [r"\n"]  # [r"\n"]
-82 | # snapshot: split-static-string
    |
 ```
 
@@ -733,7 +704,6 @@ help: Replace with list literal
 82 | # snapshot: split-static-string
    - r"\n " "\n".split()  # [r"\n"]
 83 + [r"\n"]  # [r"\n"]
-84 | # snapshot: split-static-string
    |
 ```
 
@@ -753,7 +723,6 @@ help: Replace with list literal
 84 | # snapshot: split-static-string
    - "a " r"\n".split()  # ["a", "\\n"]
 85 + ["a", "\\n"]  # ["a", "\\n"]
-86 | # snapshot: split-static-string
    |
 ```
 
@@ -775,7 +744,6 @@ help: Replace with list literal
 86 | # snapshot: split-static-string
    - "a,b,c".split(',', maxsplit=0) # ["a,b,c"]
 87 + ["a,b,c"] # ["a,b,c"]
-88 | # snapshot: split-static-string
    |
 ```
 
@@ -795,7 +763,6 @@ help: Replace with list literal
 88 | # snapshot: split-static-string
    - "a,b,c".split(',', maxsplit=-1)  # ["a", "b", "c"]
 89 + ["a", "b", "c"]  # ["a", "b", "c"]
-90 | # snapshot: split-static-string
    |
 ```
 
@@ -815,7 +782,6 @@ help: Replace with list literal
 90 | # snapshot: split-static-string
    - "a,b,c".split(',', maxsplit=-2)  # ["a", "b", "c"]
 91 + ["a", "b", "c"]  # ["a", "b", "c"]
-92 | # snapshot: split-static-string
    |
 ```
 
@@ -835,7 +801,6 @@ help: Replace with list literal
 92 | # snapshot: split-static-string
    - "a,b,c".split(',', maxsplit=-0)  # ["a,b,c"]
 93 + ["a,b,c"]  # ["a,b,c"]
-94 | "a,b,c,d".split(maxsplit="hello")
    |
 ```
 
@@ -881,7 +846,6 @@ help: Replace with list literal
 111 | # snapshot: split-static-string
     - print("a,b".rsplit(","))
 112 + print(["a", "b"])
-113 | # snapshot: split-static-string
     |
 ```
 
@@ -901,7 +865,6 @@ help: Replace with list literal
 113 | # snapshot: split-static-string
     - print("a,b,c".rsplit(",", 1))
 114 + print(["a,b", "c"])
-115 | # snapshot: split-static-string
     |
 ```
 
@@ -923,7 +886,6 @@ help: Replace with list literal
 115 | # snapshot: split-static-string
     - print("".split(maxsplit=0))
 116 + print([])
-117 | # snapshot: split-static-string
     |
 ```
 
@@ -943,7 +905,6 @@ help: Replace with list literal
 117 | # snapshot: split-static-string
     - print("".split(sep=None, maxsplit=0))
 118 + print([])
-119 | # snapshot: split-static-string
     |
 ```
 
@@ -963,7 +924,6 @@ help: Replace with list literal
 119 | # snapshot: split-static-string
     - print(" ".split(maxsplit=0))
 120 + print([])
-121 | # snapshot: split-static-string
     |
 ```
 
@@ -983,7 +943,6 @@ help: Replace with list literal
 121 | # snapshot: split-static-string
     - print(" ".split(sep=None, maxsplit=0))
 122 + print([])
-123 | # snapshot: split-static-string
     |
 ```
 
@@ -1003,7 +962,6 @@ help: Replace with list literal
 123 | # snapshot: split-static-string
     - print(" x ".split(maxsplit=0))
 124 + print(["x "])
-125 | # snapshot: split-static-string
     |
 ```
 
@@ -1023,7 +981,6 @@ help: Replace with list literal
 125 | # snapshot: split-static-string
     - print(" x ".split(sep=None, maxsplit=0))
 126 + print(["x "])
-127 | # snapshot: split-static-string
     |
 ```
 
@@ -1043,7 +1000,6 @@ help: Replace with list literal
 127 | # snapshot: split-static-string
     - print("  x  ".split(maxsplit=0))
 128 + print(["x  "])
-129 | # snapshot: split-static-string
     |
 ```
 
@@ -1063,7 +1019,6 @@ help: Replace with list literal
 129 | # snapshot: split-static-string
     - print("  x  ".split(sep=None, maxsplit=0))
 130 + print(["x  "])
-131 | # snapshot: split-static-string
     |
 ```
 
@@ -1083,7 +1038,6 @@ help: Replace with list literal
 131 | # snapshot: split-static-string
     - print("".rsplit(maxsplit=0))
 132 + print([])
-133 | # snapshot: split-static-string
     |
 ```
 
@@ -1103,7 +1057,6 @@ help: Replace with list literal
 133 | # snapshot: split-static-string
     - print("".rsplit(sep=None, maxsplit=0))
 134 + print([])
-135 | # snapshot: split-static-string
     |
 ```
 
@@ -1123,7 +1076,6 @@ help: Replace with list literal
 135 | # snapshot: split-static-string
     - print(" ".rsplit(maxsplit=0))
 136 + print([])
-137 | # snapshot: split-static-string
     |
 ```
 
@@ -1143,7 +1095,6 @@ help: Replace with list literal
 137 | # snapshot: split-static-string
     - print(" ".rsplit(sep=None, maxsplit=0))
 138 + print([])
-139 | # snapshot: split-static-string
     |
 ```
 
@@ -1163,7 +1114,6 @@ help: Replace with list literal
 139 | # snapshot: split-static-string
     - print(" x ".rsplit(maxsplit=0))
 140 + print([" x"])
-141 | # error: 7 [split-static-string] "Consider using a list literal instead of `str.rsplit`"
     |
 ```
 
@@ -1185,7 +1135,6 @@ help: Replace with list literal
 143 | # snapshot: split-static-string
     - print(" x ".rsplit(sep=None, maxsplit=0))
 144 + print([" x"])
-145 | # snapshot: split-static-string
     |
 ```
 
@@ -1205,7 +1154,6 @@ help: Replace with list literal
 145 | # snapshot: split-static-string
     - print("  x  ".rsplit(maxsplit=0))
 146 + print(["  x"])
-147 | # snapshot: split-static-string
     |
 ```
 
@@ -1225,7 +1173,6 @@ help: Replace with list literal
 147 | # snapshot: split-static-string
     - print("  x  ".rsplit(sep=None, maxsplit=0))
 148 + print(["  x"])
-149 | # snapshot: split-static-string
     |
 ```
 
@@ -1256,7 +1203,6 @@ help: Replace with list literal
     - "swap" quote style
     - "use' ugly triple quotes""".split("\n")
 150 + [r"first", r"'no need' to escape", r'"swap" quote style', r""""use' ugly triple quotes"""]
-151 | # snapshot: split-static-string
     |
 ```
 
@@ -1278,7 +1224,6 @@ help: Replace with list literal
 154 | # snapshot: split-static-string
     - " a b c d ".split(maxsplit=2)  # ["a", "b", "c d "]
 155 + ["a", "b", "c d "]  # ["a", "b", "c d "]
-156 | # snapshot: split-static-string
     |
 ```
 
@@ -1298,7 +1243,6 @@ help: Replace with list literal
 156 | # snapshot: split-static-string
     - " a b c d ".rsplit(maxsplit=2)  # [" a b", "c", "d"]
 157 + [" a b", "c", "d"]  # [" a b", "c", "d"]
-158 | # snapshot: split-static-string
     |
 ```
 
@@ -1355,7 +1299,6 @@ help: Replace with list literal
   - 	itemC
   - """.split()
 2 + ["itemA", "itemB", "itemC"]
-3 | # snapshot: split-static-string
   |
 ```
 
@@ -1377,7 +1320,6 @@ help: Replace with list literal
 7 | # snapshot: split-static-string
   - "   	".split()  # []
 8 + []  # []
-9 | # snapshot: split-static-string
   |
 ```
 
@@ -1466,7 +1408,6 @@ help: Replace with list literal
   - "'itemD'"
   - """.split()
 2 + ['"itemA"', "'itemB'", "'''itemC'''", "\"'itemD'\""]
-3 | # snapshot: split-static-string
   |
 ```
 
@@ -1575,7 +1516,6 @@ help: Replace with list literal
 1 | # snapshot: split-static-string
   - print("S\x1cP\x1dL\x1eI\x1fT".split())
 2 + print(["S", "P", "L", "I", "T"])
-3 | # snapshot: split-static-string
   |
 ```
 
@@ -1595,7 +1535,6 @@ help: Replace with list literal
 3 | # snapshot: split-static-string
   - print("\x1c\x1d\x1e\x1f>".split(maxsplit=0))
 4 + print([">"])
-5 | # snapshot: split-static-string
   |
 ```
 

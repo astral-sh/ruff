@@ -154,7 +154,6 @@ help: Flatten nested `max` calls
 16 | # snapshot: nested-min-max
    - max(1, foo("a", "b"), max(3, 4))
 17 + max(1, foo("a", "b"), 3, 4)
-18 | min(1, min(2, 3), key=test)
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -180,7 +179,6 @@ help: Flatten nested `min` calls
 20 | # snapshot: nested-min-max
    - min(1, min(2, 3, key=test), min(4, 5))
 21 + min(1, min(2, 3, key=test), 4, 5)
-22 | # snapshot: nested-min-max
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -212,7 +210,6 @@ help: Flatten nested `min` calls
    -     min(2, 3),
    - )
 23 + min(1, 2, 3)
-24 | # snapshot: nested-min-max
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -286,7 +283,6 @@ help: Flatten nested `max` calls
 33 | # snapshot: nested-min-max
    - max(1, max(i for i in range(10)))
 34 + max(1, *(i for i in range(10)))
-35 | tuples_list = [
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -344,7 +340,6 @@ help: Flatten nested `min` calls
 50 | # snapshot: nested-min-max
    - builtins.min(1, min(2, 3))
 51 + builtins.min(1, 2, 3)
-52 | # snapshot: nested-min-max
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

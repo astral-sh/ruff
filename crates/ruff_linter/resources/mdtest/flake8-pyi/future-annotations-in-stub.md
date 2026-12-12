@@ -27,7 +27,6 @@ help: Remove `from __future__ import annotations`
   |
 1 | # snapshot: future-annotations-in-stub
   - from __future__ import annotations # PYI044.
-2 | import sys
   |
 ```
 

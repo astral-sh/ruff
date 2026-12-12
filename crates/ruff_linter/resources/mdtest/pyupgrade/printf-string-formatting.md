@@ -30,7 +30,6 @@ help: Replace with format specifiers
 3 | # snapshot: printf-string-formatting
   - print('%s %s' % (a, b))
 4 + print('{} {}'.format(a, b))
-5 |
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -56,7 +55,6 @@ help: Replace with format specifiers
 6 | # snapshot: printf-string-formatting
   - print('%s%s' % (a, b))
 7 + print('{}{}'.format(a, b))
-8 | # snapshot: printf-string-formatting
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -77,12 +75,11 @@ error[UP031]: Use format specifiers instead of percent format
 9 | print("trivial" % ())
   |       ^^^^^^^^^^^^^^
 help: Replace with format specifiers
-   |
-8  | # snapshot: printf-string-formatting
-   - print("trivial" % ())
-9  + print("trivial".format())
-10 | # snapshot: printf-string-formatting
-   |
+  |
+8 | # snapshot: printf-string-formatting
+  - print("trivial" % ())
+9 + print("trivial".format())
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -102,7 +99,6 @@ help: Replace with format specifiers
 10 | # snapshot: printf-string-formatting
    - print("%s" % ("simple",))
 11 + print("{}".format("simple"))
-12 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -126,7 +122,6 @@ help: Replace with format specifiers
 13 | # snapshot: printf-string-formatting
    - print("%s" % ("%s" % ("nested",),))
 14 + print("{}".format("%s" % ("nested",)))
-15 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -141,7 +136,6 @@ help: Replace with format specifiers
 13 | # snapshot: printf-string-formatting
    - print("%s" % ("%s" % ("nested",),))
 14 + print("%s" % ("{}".format("nested"),))
-15 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -165,7 +159,6 @@ help: Replace with format specifiers
 15 | # snapshot: printf-string-formatting
    - print("%s%% percent" % (15,))
 16 + print("{}% percent".format(15))
-17 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -186,7 +179,6 @@ help: Replace with format specifiers
 17 | # snapshot: printf-string-formatting
    - print("%f" % (15,))
 18 + print("{:f}".format(15))
-19 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -207,7 +199,6 @@ help: Replace with format specifiers
 19 | # snapshot: printf-string-formatting
    - print("%.f" % (15,))
 20 + print("{:.0f}".format(15))
-21 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -228,7 +219,6 @@ help: Replace with format specifiers
 21 | # snapshot: printf-string-formatting
    - print("%.3f" % (15,))
 22 + print("{:.3f}".format(15))
-23 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -249,7 +239,6 @@ help: Replace with format specifiers
 23 | # snapshot: printf-string-formatting
    - print("%3f" % (15,))
 24 + print("{:3f}".format(15))
-25 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -270,7 +259,6 @@ help: Replace with format specifiers
 25 | # snapshot: printf-string-formatting
    - print("%-5f" % (5,))
 26 + print("{:<5f}".format(5))
-27 | # error: 7 [printf-string-formatting] "Use format specifiers instead of percent format"
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -296,7 +284,6 @@ help: Replace with format specifiers
 29 | # snapshot: printf-string-formatting
    - print("%#o" % (123,))
 30 + print("{:#o}".format(123))
-31 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -319,7 +306,6 @@ help: Replace with format specifiers
 31 | # snapshot: printf-string-formatting
    - print("brace {} %s" % (1,))
 32 + print("brace {{}} {}".format(1))
-33 |
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -408,7 +394,6 @@ help: Replace with format specifiers
 46 | # snapshot: printf-string-formatting
    - print("foo %s " % (x,))
 47 + print("foo {} ".format(x))
-48 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -431,7 +416,6 @@ help: Replace with format specifiers
 48 | # snapshot: printf-string-formatting
    - print("%(k)s" % {"k": "v"})
 49 + print("{k}".format(k="v"))
-50 |
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -470,7 +454,6 @@ help: Replace with format specifiers
 53 +     k="v",
 54 +     i="j",
 55 + ))
-56 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -493,7 +476,6 @@ help: Replace with format specifiers
 56 | # snapshot: printf-string-formatting
    - print("%(to_list)s" % {"to_list": []})
 57 + print("{to_list}".format(to_list=[]))
-58 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -514,7 +496,6 @@ help: Replace with format specifiers
 58 | # snapshot: printf-string-formatting
    - print("%(k)s" % {"k": "v", "i": 1, "j": []})
 59 + print("{k}".format(k="v", i=1, j=[]))
-60 |
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -538,7 +519,6 @@ help: Replace with format specifiers
 61 | # snapshot: printf-string-formatting
    - print("%(ab)s" % {"a" "b": 1})
 62 + print("{ab}".format(ab=1))
-63 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -561,7 +541,6 @@ help: Replace with format specifiers
 63 | # snapshot: printf-string-formatting
    - print("%(a)s" % {"a"  :  1})
 64 + print("{a}".format(a=1))
-65 |
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -657,7 +636,6 @@ help: Replace with format specifiers
 80 | # snapshot: printf-string-formatting
    - print("%s \N{snowman}" % (a,))
 81 + print("{} \N{snowman}".format(a))
-82 |
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -683,7 +661,6 @@ help: Replace with format specifiers
 83 | # snapshot: printf-string-formatting
    - print("%(foo)s \N{snowman}" % {"foo": 1})
 84 + print("{foo} \N{snowman}".format(foo=1))
-85 |
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -709,7 +686,6 @@ help: Replace with format specifiers
 86 | # snapshot: printf-string-formatting
    - print(("foo %s " "bar %s") % (x, y))
 87 + print(("foo {} " "bar {}").format(x, y))
-88 |
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -737,7 +713,6 @@ help: Replace with format specifiers
 89 | # snapshot: printf-string-formatting
    - print('Hello %s' % "World")
 90 + print('Hello {}'.format("World"))
-91 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -762,7 +737,6 @@ help: Replace with format specifiers
 91 | # snapshot: printf-string-formatting
    - print('Hello %s' % f"World")
 92 + print('Hello {}'.format(f"World"))
-93 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -787,7 +761,6 @@ help: Replace with format specifiers
 93 | # snapshot: printf-string-formatting
    - print('Hello %s (%s)' % bar)
 94 + print('Hello {} ({})'.format(*bar))
-95 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -812,7 +785,6 @@ help: Replace with format specifiers
 95 | # snapshot: printf-string-formatting
    - print('Hello %s (%s)' % bar.baz)
 96 + print('Hello {} ({})'.format(*bar.baz))
-97 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -837,7 +809,6 @@ help: Replace with format specifiers
 97 | # snapshot: printf-string-formatting
    - print('Hello %s (%s)' % bar['bop'])
 98 + print('Hello {} ({})'.format(*bar['bop']))
-99 | # snapshot: printf-string-formatting
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -862,7 +833,6 @@ help: Replace with format specifiers
 99  | # snapshot: printf-string-formatting
     - print('Hello %(arg)s' % bar)
 100 + print('Hello {arg}'.format(**bar))
-101 | # snapshot: printf-string-formatting
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -887,7 +857,6 @@ help: Replace with format specifiers
 101 | # snapshot: printf-string-formatting
     - print('Hello %(arg)s' % bar.baz)
 102 + print('Hello {arg}'.format(**bar.baz))
-103 | # snapshot: printf-string-formatting
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -912,7 +881,6 @@ help: Replace with format specifiers
 103 | # snapshot: printf-string-formatting
     - print('Hello %(arg)s' % bar['bop'])
 104 + print('Hello {arg}'.format(**bar['bop']))
-105 |
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -950,7 +918,6 @@ help: Replace with format specifiers
 108 +     "foo {} "
 109 +     "bar {}"
 110 + ).format(x, y)
-111 |
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -986,7 +953,6 @@ help: Replace with format specifiers
 114 +     "foo {foo} "
 115 +     "bar {bar}"
 116 + ).format(foo=x, bar=y)
-117 |
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1142,7 +1108,6 @@ help: Replace with format specifiers
 143 | # snapshot: printf-string-formatting
     - 'Hello %s' % bar
 144 + 'Hello {}'.format(bar)
-145 |
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1168,7 +1133,6 @@ help: Replace with format specifiers
 146 | # snapshot: printf-string-formatting
     - 'Hello %s' % bar.baz
 147 + 'Hello {}'.format(bar.baz)
-148 |
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1194,7 +1158,6 @@ help: Replace with format specifiers
 149 | # snapshot: printf-string-formatting
     - 'Hello %s' % bar['bop']
 150 + 'Hello {}'.format(bar['bop'])
-151 | # snapshot: printf-string-formatting
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1220,7 +1183,6 @@ help: Replace with format specifiers
 151 | # snapshot: printf-string-formatting
     - x: "'%s + %s' % (1, 2)"
 152 + x: "'{} + {}'.format(1, 2)"
-153 | # snapshot: printf-string-formatting
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1244,7 +1206,6 @@ help: Replace with format specifiers
 153 | # snapshot: printf-string-formatting
     - print("%.2X" % 1)
 154 + print("{:02X}".format(1))
-155 | # snapshot: printf-string-formatting
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1265,7 +1226,6 @@ help: Replace with format specifiers
 155 | # snapshot: printf-string-formatting
     - print("%.02X" % 1)
 156 + print("{:02X}".format(1))
-157 | # snapshot: printf-string-formatting
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1286,7 +1246,6 @@ help: Replace with format specifiers
 157 | # snapshot: printf-string-formatting
     - print("%02X" % 1)
 158 + print("{:02X}".format(1))
-159 | # snapshot: printf-string-formatting
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1307,7 +1266,6 @@ help: Replace with format specifiers
 159 | # snapshot: printf-string-formatting
     - print("%.00002X" % 1)
 160 + print("{:02X}".format(1))
-161 | # snapshot: printf-string-formatting
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1328,7 +1286,6 @@ help: Replace with format specifiers
 161 | # snapshot: printf-string-formatting
     - print("%.20X" % 1)
 162 + print("{:020X}".format(1))
-163 | # snapshot: printf-string-formatting
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1349,7 +1306,6 @@ help: Replace with format specifiers
 163 | # snapshot: printf-string-formatting
     - print("%2X" % 1)
 164 + print("{:2X}".format(1))
-165 | # snapshot: printf-string-formatting
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1564,7 +1520,6 @@ help: Replace with format specifiers
 194 | # snapshot: printf-string-formatting
     - (("%s")) % (x,)
 195 + (("{}")).format(x)
-196 | # snapshot: printf-string-formatting
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1589,7 +1544,6 @@ help: Replace with format specifiers
 196 | # snapshot: printf-string-formatting
     - ((("%s" "%s"))) % (x, y)
 197 + ((("{}" "{}"))).format(x, y)
-198 | # snapshot: printf-string-formatting
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

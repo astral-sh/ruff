@@ -619,7 +619,6 @@ help: Replace `failIfEqual(...)` with `assert ...`
 128 |         # snapshot: pytest-unittest-assertion
     -         self.failIfEqual(1, 2)  # Error
 129 +         assert 1 != 2  # Error
-130 | # snapshot: pytest-unittest-assertion
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

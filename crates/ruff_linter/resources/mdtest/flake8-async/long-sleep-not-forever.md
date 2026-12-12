@@ -138,7 +138,6 @@ help: Replace with `trio.sleep_forever()`
 47 |     # also checks that we don't break visit_Call
    -     trio.run(trio.sleep(86401))  # snapshot: long-sleep-not-forever
 48 +     trio.run(trio.sleep_forever())  # snapshot: long-sleep-not-forever
-49 | async def import_from_trio():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -168,7 +167,6 @@ help: Replace with `trio.sleep_forever()`
 53 |     # catch from import
    -     await sleep(86401)  # snapshot: long-sleep-not-forever
 54 +     await sleep_forever()  # snapshot: long-sleep-not-forever
-55 | async def import_anyio():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -252,12 +250,11 @@ error[ASYNC116]: `anyio.sleep()` with >24 hour interval should usually be `anyio
 99 |     anyio.run(anyio.sleep(86401))  # snapshot: long-sleep-not-forever
    |               ^^^^^^^^^^^^^^^^^^
 help: Replace with `anyio.sleep_forever()`
-    |
-98  |     # also checks that we don't break visit_Call
-    -     anyio.run(anyio.sleep(86401))  # snapshot: long-sleep-not-forever
-99  +     anyio.run(anyio.sleep_forever())  # snapshot: long-sleep-not-forever
-100 | async def import_from_anyio():
-    |
+   |
+98 |     # also checks that we don't break visit_Call
+   -     anyio.run(anyio.sleep(86401))  # snapshot: long-sleep-not-forever
+99 +     anyio.run(anyio.sleep_forever())  # snapshot: long-sleep-not-forever
+   |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -286,7 +283,6 @@ help: Replace with `anyio.sleep_forever()`
 104 |     # catch from import
     -     await sleep(86401)  # snapshot: long-sleep-not-forever
 105 +     await sleep_forever()  # snapshot: long-sleep-not-forever
-106 | async def test_anyio_async116_helpers():
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

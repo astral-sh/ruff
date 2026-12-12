@@ -464,7 +464,6 @@ help: Use `NotImplementedError` instead
 2 |     # snapshot: not-callable
   -     raise NotImplemented()
 3 +     raise NotImplementedError()
-4 | def _():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -488,7 +487,6 @@ help: Use `NotImplementedError` instead
 5 |     # snapshot: not-callable
   -     raise NotImplemented("this module is not implemented yet!!!")
 6 +     raise NotImplementedError("this module is not implemented yet!!!")
-7 | def _(NotImplementedError: object):
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

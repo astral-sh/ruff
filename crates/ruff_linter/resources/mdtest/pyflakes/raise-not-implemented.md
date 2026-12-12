@@ -27,7 +27,6 @@ help: Use `raise NotImplementedError`
 2 |     # snapshot: raise-not-implemented
   -     raise NotImplemented()
 3 +     raise NotImplementedError()
-4 | def g() -> None:
   |
 ```
 
@@ -48,7 +47,6 @@ help: Use `raise NotImplementedError`
 5 |     # snapshot: raise-not-implemented
   -     raise NotImplemented
 6 +     raise NotImplementedError
-7 | def h() -> None:
   |
 ```
 

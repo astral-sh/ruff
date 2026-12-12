@@ -738,7 +738,6 @@ error[AIR301]: `airflow.providers.mysql.datasets.mysql.sanitize_uri` is removed 
    | ^^^^^^^^^^^^
 help: Use `sanitize_uri` from `airflow.providers.mysql.assets.mysql` instead.
    |
-56 |
    - from airflow.providers.mysql.datasets.mysql import sanitize_uri
 57 + from airflow.providers.mysql.assets.mysql import sanitize_uri
 58 |
@@ -800,7 +799,6 @@ error[AIR301]: `airflow.notifications.basenotifier.BaseNotifier` is removed in A
    | ^^^^^^^^^^^^
 help: `BaseNotifier` has been moved to `airflow.sdk.bases.notifier` since Airflow 3.0 (with apache-airflow-task-sdk>=1.0.0).
    |
-71 |
    - from airflow.notifications.basenotifier import BaseNotifier
 72 + from airflow.sdk.bases.notifier import BaseNotifier
 73 |
@@ -863,7 +861,6 @@ help: Use `conf.get` from `airflow.configuration` instead.
 102 | # snapshot: airflow3-removal
     - get, getboolean, getfloat, getint, has_option, remove_option, as_dict, set
 103 + conf, getboolean, getfloat, getint, has_option, remove_option, as_dict, set
-104 | from airflow.hooks.base_hook import BaseHook
     |
 
 
@@ -881,7 +878,6 @@ help: Use `conf.getboolean` from `airflow.configuration` instead.
 102 | # snapshot: airflow3-removal
     - get, getboolean, getfloat, getint, has_option, remove_option, as_dict, set
 103 + get, conf, getfloat, getint, has_option, remove_option, as_dict, set
-104 | from airflow.hooks.base_hook import BaseHook
     |
 
 
@@ -899,7 +895,6 @@ help: Use `conf.getfloat` from `airflow.configuration` instead.
 102 | # snapshot: airflow3-removal
     - get, getboolean, getfloat, getint, has_option, remove_option, as_dict, set
 103 + get, getboolean, conf, getint, has_option, remove_option, as_dict, set
-104 | from airflow.hooks.base_hook import BaseHook
     |
 
 
@@ -917,7 +912,6 @@ help: Use `conf.getint` from `airflow.configuration` instead.
 102 | # snapshot: airflow3-removal
     - get, getboolean, getfloat, getint, has_option, remove_option, as_dict, set
 103 + get, getboolean, getfloat, conf, has_option, remove_option, as_dict, set
-104 | from airflow.hooks.base_hook import BaseHook
     |
 
 
@@ -935,7 +929,6 @@ help: Use `conf.has_option` from `airflow.configuration` instead.
 102 | # snapshot: airflow3-removal
     - get, getboolean, getfloat, getint, has_option, remove_option, as_dict, set
 103 + get, getboolean, getfloat, getint, conf, remove_option, as_dict, set
-104 | from airflow.hooks.base_hook import BaseHook
     |
 
 
@@ -953,7 +946,6 @@ help: Use `conf.remove_option` from `airflow.configuration` instead.
 102 | # snapshot: airflow3-removal
     - get, getboolean, getfloat, getint, has_option, remove_option, as_dict, set
 103 + get, getboolean, getfloat, getint, has_option, conf, as_dict, set
-104 | from airflow.hooks.base_hook import BaseHook
     |
 
 
@@ -971,7 +963,6 @@ help: Use `conf.as_dict` from `airflow.configuration` instead.
 102 | # snapshot: airflow3-removal
     - get, getboolean, getfloat, getint, has_option, remove_option, as_dict, set
 103 + get, getboolean, getfloat, getint, has_option, remove_option, conf, set
-104 | from airflow.hooks.base_hook import BaseHook
     |
 
 
@@ -989,7 +980,6 @@ help: Use `conf.set` from `airflow.configuration` instead.
 102 | # snapshot: airflow3-removal
     - get, getboolean, getfloat, getint, has_option, remove_option, as_dict, set
 103 + get, getboolean, getfloat, getint, has_option, remove_option, as_dict, conf
-104 | from airflow.hooks.base_hook import BaseHook
     |
 ```
 
@@ -1018,7 +1008,6 @@ error[AIR301]: `airflow.hooks.base_hook.BaseHook` is removed in Airflow 3.0
     | ^^^^^^^^
 help: `BaseHook` has been moved to `airflow.hooks.base` since Airflow 3.0. Import `BaseHook` from `airflow.hooks.base` is suggested in Airflow 3.0, but it is deprecated in Airflow 3.1+.
     |
-102 | get, getboolean, getfloat, getint, has_option, remove_option, as_dict, set
     - from airflow.hooks.base_hook import BaseHook
 103 + from airflow.hooks.base import BaseHook
 104 |
@@ -1114,7 +1103,6 @@ error[AIR301]: `airflow.utils.file.TemporaryDirectory` is removed in Airflow 3.0
     | ^^^^^^^^^^^^^^^^^^
 help: Use `TemporaryDirectory` from `tempfile` instead.
     |
-122 |
     - from airflow.utils.file import TemporaryDirectory
 123 + from tempfile import TemporaryDirectory
 124 |
@@ -3539,7 +3527,6 @@ help: Use `AvpEntities.ASSET` from `airflow.providers.amazon.aws.auth_manager.av
 11 | # snapshot: airflow3-removal
    - AvpEntities.DATASET
 12 + AvpEntities
-13 | # snapshot: airflow3-removal
    |
 ```
 
@@ -3585,7 +3572,6 @@ help: Use `translate_airflow_asset` from `airflow.providers.openlineage.utils.ut
 16 | # snapshot: airflow3-removal
    - translate_airflow_dataset()
 17 + translate_airflow_asset()
-18 | # snapshot: airflow3-removal
    |
 ```
 
@@ -3634,7 +3620,6 @@ help: Use `RESOURCE_ASSET` from `airflow.security.permissions` instead.
 20 | # snapshot: airflow3-removal
    - RESOURCE_DATASET
 21 + RESOURCE_ASSET
-22 | from airflow.providers.amazon.aws.datasets.s3 import (
    |
 ```
 

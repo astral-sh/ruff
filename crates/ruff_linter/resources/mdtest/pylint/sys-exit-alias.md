@@ -47,7 +47,6 @@ help: Replace `quit` with `sys.exit()`
 4 | # snapshot: sys-exit-alias
   - quit(0)
 5 + sys.exit(0)
-6 | def main():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -121,7 +120,6 @@ help: Replace `quit` with `sys.exit()`
 5 | # snapshot: sys-exit-alias
   - quit(0)
 6 + sys.exit(0)
-7 | def main():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -220,7 +218,6 @@ help: Replace `quit` with `sys.exit()`
 5 | # snapshot: sys-exit-alias
   - quit(0)
 6 + sys2.exit(0)
-7 | def main():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -274,7 +271,6 @@ help: Replace `quit` with `sys.exit()`
 4 | # snapshot: sys-exit-alias
   - quit(0)
 5 + exit(0)
-6 | def main():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -295,12 +291,11 @@ error[PLR1722]: Use `sys.exit()` instead of `quit`
 9 |     quit(1)
   |     ^^^^
 help: Replace `quit` with `sys.exit()`
-   |
-8  |     # snapshot: sys-exit-alias
-   -     quit(1)
-9  +     exit(1)
-10 | def main():
-   |
+  |
+8 |     # snapshot: sys-exit-alias
+  -     quit(1)
+9 +     exit(1)
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -363,7 +358,6 @@ help: Replace `quit` with `sys.exit()`
 5 | # snapshot: sys-exit-alias
   - quit(0)
 6 + exit2(0)
-7 | def main():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -441,7 +435,6 @@ help: Replace `quit` with `sys.exit()`
 6 | # snapshot: sys-exit-alias
   - quit(0)
 7 + sys.exit(0)
-8 | def main():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -517,7 +510,6 @@ help: Replace `quit` with `sys.exit()`
 4 | # snapshot: sys-exit-alias
   - quit(0)
 5 + sys.exit(0)
-6 | def exit(e):
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

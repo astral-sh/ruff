@@ -27,7 +27,6 @@ help: Remove `__metaclass__ = type`
 2 |     # snapshot: useless-metaclass-type
   -     __metaclass__ = type
 3 +     pass
-4 | class B:
   |
 ```
 

@@ -87,7 +87,6 @@ help: Replace `Path().resolve()` with `Path.cwd()`
 16 | # snapshot: implicit-cwd
    - _ = pathlib.Path(".").resolve()
 17 + _ = Path.cwd()
-18 | # snapshot: implicit-cwd
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

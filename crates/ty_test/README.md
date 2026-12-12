@@ -142,10 +142,19 @@ f(2)  # error: [invalid-argument-type]
 ```
 ````
 
+The snippets are joined with a single newline, so `f(2)` is on line 5 of the merged file.
+
 ## Diagnostic Snapshotting
 
 Inline snapshots store the rendered diagnostics directly in the Markdown file. The test compares
 these diagnostics with the contents of the corresponding `snapshot` block.
+
+Diagnostic locations use line numbers from the merged file. The line numbers in a suggested fix
+show where the lines will appear after applying the fix.
+
+Snapshots show each annotation and edit in full, even if it spans multiple code blocks. The
+surrounding context stops at block boundaries. For example, if a fix adds an import in one block
+and changes a call in another, the diff shows both edits separately and skips any blocks in between.
 
 Add `# snapshot` or `# snapshot: <code>` to the lines you want to snapshot. The unqualified form
 matches one unmatched diagnostic on the line to which the assertion applies; the qualified form

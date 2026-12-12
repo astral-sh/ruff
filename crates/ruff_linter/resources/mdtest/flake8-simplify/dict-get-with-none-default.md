@@ -131,7 +131,6 @@ help: Replace `ages.get("Cat", None)` with `ages.get("Cat")`
 29 | # snapshot: dict-get-with-none-default
    - age = ages.get("Cat", None)
 30 + age = ages.get("Cat")
-31 | # OK
    |
 ```
 
@@ -214,7 +213,6 @@ help: Replace `dict.get("Cat", None)` with `dict.get("Cat")`
 58 |     # snapshot: dict-get-with-none-default
    -     age = dict.get("Cat", None)
 59 +     age = dict.get("Cat")
-60 | ages = {"Tom": 23, "Maria": 23, "Dog": 11}
    |
 ```
 
@@ -305,7 +303,6 @@ help: Replace `ages.get(get_key(), None)` with `ages.get(get_key())`
 86 | # snapshot: dict-get-with-none-default
    - age = ages.get(get_key(), None)
 87 + age = ages.get(get_key())
-88 | # snapshot: dict-get-with-none-default
    |
 ```
 

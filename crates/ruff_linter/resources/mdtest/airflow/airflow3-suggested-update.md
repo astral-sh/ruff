@@ -375,7 +375,6 @@ error[AIR311]: `airflow.decorators.teardown` is removed in Airflow 3.0; It still
    | ^^^^^^^^
 help: `teardown` has been moved to `airflow.sdk` since Airflow 3.0 (with apache-airflow-task-sdk>=1.0.0).
    |
-42 | setup()
    - from airflow.decorators import teardown
 43 | from airflow.io.path import ObjectStoragePath
 --------------------------------------------------------------------------------
@@ -789,7 +788,6 @@ error[AIR311]: `airflow.models.Param` is removed in Airflow 3.0; It still works 
     | ^^^^^
 help: `Param` has been moved to `airflow.sdk.definitions.param` since Airflow 3.0 (with apache-airflow-task-sdk>=1.0.0).
     |
-108 |
     - from airflow.models import DagParam, Param, ParamsDict
 109 + from airflow.models import DagParam, ParamsDict
 110 + from airflow.sdk.definitions.param import Param
@@ -805,7 +803,6 @@ error[AIR311]: `airflow.models.DagParam` is removed in Airflow 3.0; It still wor
     | ^^^^^^^^
 help: `DagParam` has been moved to `airflow.sdk.definitions.param` since Airflow 3.0 (with apache-airflow-task-sdk>=1.0.0).
     |
-108 |
     - from airflow.models import DagParam, Param, ParamsDict
 109 + from airflow.models import Param, ParamsDict
 110 + from airflow.sdk.definitions.param import DagParam
@@ -821,7 +818,6 @@ error[AIR311]: `airflow.models.ParamsDict` is removed in Airflow 3.0; It still w
     | ^^^^^^^^^^
 help: `ParamsDict` has been moved to `airflow.sdk.definitions.param` since Airflow 3.0 (with apache-airflow-task-sdk>=1.0.0).
     |
-108 |
     - from airflow.models import DagParam, Param, ParamsDict
 109 + from airflow.models import DagParam, Param
 110 + from airflow.sdk.definitions.param import ParamsDict
@@ -853,7 +849,6 @@ error[AIR311]: `airflow.models.param.Param` is removed in Airflow 3.0; It still 
     | ^^^^^
 help: `Param` has been moved to `airflow.sdk.definitions.param` since Airflow 3.0 (with apache-airflow-task-sdk>=1.0.0).
     |
-118 |
     - from airflow.models.param import DagParam, Param, ParamsDict
 119 + from airflow.models.param import DagParam, ParamsDict
 120 + from airflow.sdk.definitions.param import Param
@@ -869,7 +864,6 @@ error[AIR311]: `airflow.models.param.DagParam` is removed in Airflow 3.0; It sti
     | ^^^^^^^^
 help: `DagParam` has been moved to `airflow.sdk.definitions.param` since Airflow 3.0 (with apache-airflow-task-sdk>=1.0.0).
     |
-118 |
     - from airflow.models.param import DagParam, Param, ParamsDict
 119 + from airflow.models.param import Param, ParamsDict
 120 + from airflow.sdk.definitions.param import DagParam
@@ -885,7 +879,6 @@ error[AIR311]: `airflow.models.param.ParamsDict` is removed in Airflow 3.0; It s
     | ^^^^^^^^^^
 help: `ParamsDict` has been moved to `airflow.sdk.definitions.param` since Airflow 3.0 (with apache-airflow-task-sdk>=1.0.0).
     |
-118 |
     - from airflow.models.param import DagParam, Param, ParamsDict
 119 + from airflow.models.param import DagParam, Param
 120 + from airflow.sdk.definitions.param import ParamsDict

@@ -125,7 +125,6 @@ help: Replace `zip()` with `itertools.pairwise()`
 22 | # snapshot: zip-instead-of-pairwise
    - zip(input[1:-1], input[2:])
 23 + itertools.pairwise(input)
-24 | # snapshot: zip-instead-of-pairwise
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -171,7 +170,6 @@ help: Replace `zip()` with `itertools.pairwise()`
 26 | # snapshot: zip-instead-of-pairwise
    - list(zip(input[:-1], input[1:]))
 27 + list(itertools.pairwise(input))
-28 | # snapshot: zip-instead-of-pairwise
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

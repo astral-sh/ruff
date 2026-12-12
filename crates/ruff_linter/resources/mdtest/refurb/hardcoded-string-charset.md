@@ -27,7 +27,6 @@ help: Replace hardcoded charset with `string.digits`
   - _ = "0123456789"
 2 + import string
 3 + _ = string.digits
-4 | # snapshot: hardcoded-string-charset
   |
 ```
 
@@ -47,10 +46,10 @@ help: Replace hardcoded charset with `string.octdigits`
 1 | # snapshot: hardcoded-string-charset
 2 + import string
 3 | _ = "0123456789"
+--------------------------------------------------------------------------------
 4 | # snapshot: hardcoded-string-charset
   - _ = "01234567"
 5 + _ = string.octdigits
-6 | # snapshot: hardcoded-string-charset
   |
 ```
 
@@ -70,12 +69,10 @@ help: Replace hardcoded charset with `string.hexdigits`
 1 | # snapshot: hardcoded-string-charset
 2 + import string
 3 | _ = "0123456789"
-4 | # snapshot: hardcoded-string-charset
-5 | _ = "01234567"
+--------------------------------------------------------------------------------
 6 | # snapshot: hardcoded-string-charset
   - _ = "0123456789abcdefABCDEF"
 7 + _ = string.hexdigits
-8 | # snapshot: hardcoded-string-charset
   |
 ```
 
@@ -91,16 +88,15 @@ error[FURB156]: Use of hardcoded string charset
 8 | _ = "abcdefghijklmnopqrstuvwxyz"
   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Replace hardcoded charset with `string.ascii_lowercase`
-   |
-1  | # snapshot: hardcoded-string-charset
-2  + import string
-3  | _ = "0123456789"
+  |
+1 | # snapshot: hardcoded-string-charset
+2 + import string
+3 | _ = "0123456789"
 --------------------------------------------------------------------------------
-8  | # snapshot: hardcoded-string-charset
-   - _ = "abcdefghijklmnopqrstuvwxyz"
-9  + _ = string.ascii_lowercase
-10 | # snapshot: hardcoded-string-charset
-   |
+8 | # snapshot: hardcoded-string-charset
+  - _ = "abcdefghijklmnopqrstuvwxyz"
+9 + _ = string.ascii_lowercase
+  |
 ```
 
 ```py
@@ -123,7 +119,6 @@ help: Replace hardcoded charset with `string.ascii_uppercase`
 10 | # snapshot: hardcoded-string-charset
    - _ = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 11 + _ = string.ascii_uppercase
-12 | # snapshot: hardcoded-string-charset
    |
 ```
 
@@ -147,7 +142,6 @@ help: Replace hardcoded charset with `string.ascii_letters`
 12 | # snapshot: hardcoded-string-charset
    - _ = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ"
 13 + _ = string.ascii_letters
-14 | # snapshot: hardcoded-string-charset
    |
 ```
 
@@ -171,7 +165,6 @@ help: Replace hardcoded charset with `string.punctuation`
 14 | # snapshot: hardcoded-string-charset
    - _ = r"""!"#$%&'()*+,-./:;<=>?@[\]^_`{|}~"""
 15 + _ = string.punctuation
-16 | # snapshot: hardcoded-string-charset
    |
 ```
 
@@ -195,7 +188,6 @@ help: Replace hardcoded charset with `string.whitespace`
 16 | # snapshot: hardcoded-string-charset
    - _ = " \t\n\r\v\f"
 17 + _ = string.whitespace
-18 | # snapshot: hardcoded-string-charset
    |
 ```
 
@@ -228,7 +220,6 @@ help: Replace hardcoded charset with `string.digits`
    -        "4567"
    -        "89")
 19 + _ = id(string.digits)
-20 | _ = (
    |
 ```
 
@@ -307,7 +298,6 @@ help: Replace hardcoded charset with `string.digits`
 31 | # snapshot: hardcoded-string-charset # example with augmented assignment
    - _ += "0123456789"
 32 + _ += string.digits
-33 | # OK
    |
 ```
 
@@ -362,7 +352,6 @@ help: Replace hardcoded charset with `string.printable`
   - _ = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~ \t\n\r\x0b\x0c'
 2 + import string
 3 + _ = string.printable
-4 | _ = (
   |
 ```
 
@@ -391,7 +380,7 @@ help: Replace hardcoded charset with `string.printable`
 1 | # snapshot: hardcoded-string-charset
 2 + import string
 3 | _ = '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!"#$%&\'()*+,-./:;<=>?@[\\]^_`{|}~ \t\n\r\x0b\x0c'
-4 | _ = (
+--------------------------------------------------------------------------------
 5 |     # snapshot: hardcoded-string-charset
   -     '0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ!"#$%&'
   -     "'()*+,-./:;<=>?@[\\]^_`{|}~ \t\n\r\x0b\x0c"

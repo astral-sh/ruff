@@ -31,12 +31,11 @@ help: Replace with `Path("file.txt").read_text()`
   |
 1 + import pathlib
 2 | def foo(): ...
-3 | def bar(x): ...
+--------------------------------------------------------------------------------
 4 | # snapshot: manual-path-read
   - with open("file.txt") as f:
   -     x = f.read()
 5 + x = pathlib.Path("file.txt").read_text()
-6 | # snapshot: manual-path-read
   |
 ```
 
@@ -61,7 +60,6 @@ help: Replace with `Path("file.txt").read_bytes()`
   - with open("file.txt", "rb") as f:
   -     x = f.read()
 8 + x = pathlib.Path("file.txt").read_bytes()
-9 | # snapshot: manual-path-read
   |
 ```
 
@@ -86,7 +84,6 @@ help: Replace with `Path("file.txt").read_bytes()`
    - with open("file.txt", mode="rb") as f:
    -     x = f.read()
 11 + x = pathlib.Path("file.txt").read_bytes()
-12 | # snapshot: manual-path-read
    |
 ```
 
@@ -111,7 +108,6 @@ help: Replace with `Path("file.txt").read_text(encoding="utf8")`
    - with open("file.txt", encoding="utf8") as f:
    -     x = f.read()
 14 + x = pathlib.Path("file.txt").read_text(encoding="utf8")
-15 | # snapshot: manual-path-read
    |
 ```
 
@@ -136,7 +132,6 @@ help: Replace with `Path("file.txt").read_text(errors="ignore")`
    - with open("file.txt", errors="ignore") as f:
    -     x = f.read()
 17 + x = pathlib.Path("file.txt").read_text(errors="ignore")
-18 | # snapshot: manual-path-read
    |
 ```
 
@@ -161,7 +156,6 @@ help: Replace with `Path("file.txt").read_text()`
    - with open("file.txt", mode="r") as f:  # noqa: FURB120
    -     x = f.read()
 20 + x = pathlib.Path("file.txt").read_text()
-21 | # snapshot: manual-path-read
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -281,7 +275,6 @@ help: Replace with `Path("file.txt").read_text(newline="b")`
    - with open("file.txt", newline="b") as f:
    -     x = f.read()
 63 + x = pathlib.Path("file.txt").read_text(newline="b")
-64 | # I guess we can possibly also report this case, but the question
    |
 ```
 
@@ -340,7 +333,6 @@ help: Replace with `Path("file.txt").read_text(encoding="utf-8")`
    - with open("file.txt", encoding="utf-8") as f:
    -     contents: str = f.read()
 95 + contents: str = pathlib.Path("file.txt").read_text(encoding="utf-8")
-96 | # snapshot: manual-path-read
    |
 ```
 
@@ -421,7 +413,6 @@ help: Replace with `Path("file.txt").read_text()`
   - with Path("file.txt").open() as f:
   -     contents = f.read()
 3 + contents = Path("file.txt").read_text()
-4 | # error: 6 [manual-path-read] "`Path.open()` followed by `read()` can be replaced by"
   |
 ```
 
@@ -454,7 +445,6 @@ help: Replace with `Path("file.txt").read_text(encoding="utf-8")`
   -     _ = f.read()
 2 + import pathlib
 3 + _ = pathlib.Path("file.txt").read_text(encoding="utf-8")
-4 | f = object()
   |
 ```
 
@@ -489,7 +479,6 @@ help: Replace with `Path("config.yaml").read_text(encoding="utf-8")`
    - with open("config.yaml", encoding="utf-8") as config_file:
    -     config_raw = config_file.read()
 12 + config_raw = pathlib.Path("config.yaml").read_text(encoding="utf-8")
-13 | if "tts:" in config_raw:
    |
 ```
 
@@ -533,7 +522,6 @@ help: Replace with `Path("file.txt").read_text(newline="\r\n")`
   -     x = f.read()
 4 + import pathlib
 5 + x = pathlib.Path("file.txt").read_text(newline="\r\n")
-6 | # snapshot: manual-path-read # FURB101 (newline with encoding)
   |
 ```
 
@@ -554,12 +542,11 @@ help: Replace with `Path("file.txt").read_text(encoding="utf-8", newline="")`
 3 | # snapshot: manual-path-read # FURB101 (newline is supported in read_text on Python 3.13+)
 4 + import pathlib
 5 | with open("file.txt", newline="\r\n") as f:
-6 |     x = f.read()
+--------------------------------------------------------------------------------
 7 | # snapshot: manual-path-read # FURB101 (newline with encoding)
   - with open("file.txt", encoding="utf-8", newline="") as f:
   -     x = f.read()
 8 + x = pathlib.Path("file.txt").read_text(encoding="utf-8", newline="")
-9 | # snapshot: manual-path-read # FURB101 (newline=None is also valid)
   |
 ```
 

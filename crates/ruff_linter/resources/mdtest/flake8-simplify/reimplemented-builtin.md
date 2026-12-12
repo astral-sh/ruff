@@ -113,7 +113,6 @@ help: Replace with `return all(x.is_empty() for x in iterable)`
    -             return False
    -     return True
 31 +     return all(x.is_empty() for x in iterable)
-32 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -529,7 +528,6 @@ help: Replace with `return any(check(x) for x in await iterable)`
    -             return True
    -     return False
 33 +     return any(check(x) for x in await iterable)
-34 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

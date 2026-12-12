@@ -215,10 +215,7 @@ fn run_test(
 
             let file = system_path_to_file(db, full_path).unwrap();
 
-            Some(TestFile {
-                file,
-                code_blocks: embedded.code_blocks.clone(),
-            })
+            Some(TestFile { file, embedded })
         })
         .collect();
 
@@ -309,6 +306,7 @@ fn run_test(
     db.update_mdtest_rule_selection(configuration.rules.as_ref(), options.default_error_rule);
     db.set_verbosity(test.configuration().verbose());
 
+    let display_config = mdtest::diagnostic_display_config(db, "ty", &test_files);
     let mut all_diagnostics = vec![];
 
     // Edits for updating changed inline snapshots.
@@ -351,7 +349,7 @@ fn run_test(
             .and_then(|inline_diagnostics| {
                 mdtest::validate_inline_snapshot(
                     db,
-                    "ty",
+                    &display_config,
                     test_file,
                     &inline_diagnostics,
                     &mut markdown_edits,
@@ -407,7 +405,7 @@ fn run_test(
     mdtest::snapshot_diagnostics(
         test,
         db,
-        "ty",
+        &display_config,
         relative_fixture_path,
         snapshot_path,
         &all_diagnostics,
@@ -453,7 +451,7 @@ fn run_test(
                 OneIndexed::from_zero_indexed(0),
                 vec![Failure::new(format_args!(
                     "Fixing the diagnostics caused a fatal error:\n{}",
-                    mdtest::render_diagnostic(db, "ty", &diagnostic)
+                    diagnostic.display(db, &display_config)
                 ))],
             );
             failures.push(test_file.failures(by_line, options.qualifier));

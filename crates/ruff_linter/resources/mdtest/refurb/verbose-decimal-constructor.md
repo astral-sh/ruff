@@ -27,7 +27,6 @@ help: Replace with `0`
 3 | # snapshot: verbose-decimal-constructor
   - decimal.Decimal("0")
 4 + decimal.Decimal(0)
-5 | decimal.Decimal(0)
   |
 ```
 
@@ -62,7 +61,6 @@ help: Replace with `0`
 2 | # snapshot: verbose-decimal-constructor
   - Decimal("0")
 3 + Decimal(0)
-4 | # snapshot: verbose-decimal-constructor
   |
 ```
 
@@ -82,7 +80,6 @@ help: Replace with `-42`
 4 | # snapshot: verbose-decimal-constructor
   - Decimal("-42")
 5 + Decimal(-42)
-6 | # snapshot: verbose-decimal-constructor
   |
 ```
 
@@ -102,7 +99,6 @@ help: Replace with `"Infinity"`
 6 | # snapshot: verbose-decimal-constructor
   - Decimal(float("Infinity"))
 7 + Decimal("Infinity")
-8 | # snapshot: verbose-decimal-constructor
   |
 ```
 
@@ -118,12 +114,11 @@ error[FURB157]: Verbose expression in `Decimal` constructor
 9 | Decimal(float("-Infinity"))
   |         ^^^^^^^^^^^^^^^^^^
 help: Replace with `"-Infinity"`
-   |
-8  | # snapshot: verbose-decimal-constructor
-   - Decimal(float("-Infinity"))
-9  + Decimal("-Infinity")
-10 | # snapshot: verbose-decimal-constructor
-   |
+  |
+8 | # snapshot: verbose-decimal-constructor
+  - Decimal(float("-Infinity"))
+9 + Decimal("-Infinity")
+  |
 ```
 
 ```py
@@ -142,7 +137,6 @@ help: Replace with `"inf"`
 10 | # snapshot: verbose-decimal-constructor
    - Decimal(float("inf"))
 11 + Decimal("inf")
-12 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -162,7 +156,6 @@ help: Replace with `"-inf"`
 12 | # snapshot: verbose-decimal-constructor
    - Decimal(float("-inf"))
 13 + Decimal("-inf")
-14 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -182,7 +175,6 @@ help: Replace with `"nan"`
 14 | # snapshot: verbose-decimal-constructor
    - Decimal(float("nan"))
 15 + Decimal("nan")
-16 | Decimal(0)
    |
 ```
 
@@ -211,7 +203,6 @@ help: Replace with `1_000`
 18 | # snapshot: verbose-decimal-constructor
    - Decimal("1_000")
 19 + Decimal(1_000)
-20 | Decimal("2e-4")
    |
 ```
 
@@ -256,7 +247,6 @@ help: Replace with `" +nan "`
 32 | # snapshot: verbose-decimal-constructor
    - Decimal(float(" +nan "))  # Decimal(" +nan ")
 33 + Decimal(" +nan ")  # Decimal(" +nan ")
-34 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -276,7 +266,6 @@ help: Replace with `"nan"`
 34 | # snapshot: verbose-decimal-constructor
    - Decimal(float(" -nan "))  # Decimal("nan")
 35 + Decimal("nan")  # Decimal("nan")
-36 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -296,7 +285,6 @@ help: Replace with `" inf "`
 36 | # snapshot: verbose-decimal-constructor
    - Decimal(float(" inf "))  # Decimal(" inf ")
 37 + Decimal(" inf ")  # Decimal(" inf ")
-38 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -316,7 +304,6 @@ help: Replace with `" +inf "`
 38 | # snapshot: verbose-decimal-constructor
    - Decimal(float(" +inf "))  # Decimal(" +inf ")
 39 + Decimal(" +inf ")  # Decimal(" +inf ")
-40 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -336,7 +323,6 @@ help: Replace with `" -inf "`
 40 | # snapshot: verbose-decimal-constructor
    - Decimal(float(" -inf "))  # Decimal(" -inf ")
 41 + Decimal(" -inf ")  # Decimal(" -inf ")
-42 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -356,7 +342,6 @@ help: Replace with `" infinity "`
 42 | # snapshot: verbose-decimal-constructor
    - Decimal(float(" infinity "))  # Decimal(" infinity ")
 43 + Decimal(" infinity ")  # Decimal(" infinity ")
-44 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -376,7 +361,6 @@ help: Replace with `" +infinity "`
 44 | # snapshot: verbose-decimal-constructor
    - Decimal(float(" +infinity "))  # Decimal(" +infinity ")
 45 + Decimal(" +infinity ")  # Decimal(" +infinity ")
-46 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -396,7 +380,6 @@ help: Replace with `" -infinity "`
 46 | # snapshot: verbose-decimal-constructor
    - Decimal(float(" -infinity "))  # Decimal(" -infinity ")
 47 + Decimal(" -infinity ")  # Decimal(" -infinity ")
-48 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -443,7 +426,6 @@ help: Replace with `"nan"`
 51 | # snapshot: verbose-decimal-constructor
    - Decimal(float("-nAn"))
 52 + Decimal("nan")
-53 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -466,7 +448,6 @@ help: Replace with `15_000_000`
 53 | # snapshot: verbose-decimal-constructor
    - Decimal("15_000_000")  # Safe fix: normalizes separators, becomes Decimal(15_000_000)
 54 + Decimal(15_000_000)  # Safe fix: normalizes separators, becomes Decimal(15_000_000)
-55 | # error: 9 [verbose-decimal-constructor] "Verbose expression in `Decimal` constructor"
    |
 ```
 
@@ -491,7 +472,6 @@ help: Replace with `-5_000`
 57 | # snapshot: verbose-decimal-constructor
    - Decimal("-5_000")  # Safe fix: normalizes separators, becomes Decimal(-5_000)
 58 + Decimal(-5_000)  # Safe fix: normalizes separators, becomes Decimal(-5_000)
-59 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -511,7 +491,6 @@ help: Replace with `+9_999`
 59 | # snapshot: verbose-decimal-constructor
    - Decimal("+9_999")  # Safe fix: normalizes separators, becomes Decimal(+9_999)
 60 + Decimal(+9_999)  # Safe fix: normalizes separators, becomes Decimal(+9_999)
-61 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -531,7 +510,6 @@ help: Replace with `12_34_56_78`
 61 | # snapshot: verbose-decimal-constructor
    - Decimal("12_34_56_78")  # Safe fix: preserves non-thousands separators
 62 + Decimal(12_34_56_78)  # Safe fix: preserves non-thousands separators
-63 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -551,7 +529,6 @@ help: Replace with `1234_5678`
 63 | # snapshot: verbose-decimal-constructor
    - Decimal("1234_5678")  # Safe fix: preserves non-thousands separators
 64 + Decimal(1234_5678)  # Safe fix: preserves non-thousands separators
-65 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -571,7 +548,6 @@ help: Replace with `1_2345`
 65 | # snapshot: verbose-decimal-constructor
    - Decimal("0001_2345")
 66 + Decimal(1_2345)
-67 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -591,7 +567,6 @@ help: Replace with `1_2345`
 67 | # snapshot: verbose-decimal-constructor
    - Decimal("000_1_2345")
 68 + Decimal(1_2345)
-69 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -611,7 +586,6 @@ help: Replace with `0`
 69 | # snapshot: verbose-decimal-constructor
    - Decimal("000_000")
 70 + Decimal(0)
-71 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -633,7 +607,6 @@ help: Replace with `-1`
 71 | # snapshot: verbose-decimal-constructor
    - Decimal("_-1")  # Should flag as verbose
 72 + Decimal(-1)  # Should flag as verbose
-73 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -653,7 +626,6 @@ help: Replace with `+1`
 73 | # snapshot: verbose-decimal-constructor
    - Decimal("_+1")  # Should flag as verbose
 74 + Decimal(+1)  # Should flag as verbose
-75 | # snapshot: verbose-decimal-constructor
    |
 ```
 
@@ -673,7 +645,6 @@ help: Replace with `-1_000`
 75 | # snapshot: verbose-decimal-constructor
    - Decimal("_-1_000")  # Should flag as verbose
 76 + Decimal(-1_000)  # Should flag as verbose
-77 | Decimal(
    |
 ```
 
@@ -751,7 +722,6 @@ help: Replace with `"nan"`
 2 | # snapshot: verbose-decimal-constructor
   - Decimal(float("   -" "nan"))
 3 + Decimal("nan")
-4 | # Handle Python's Decimal parsing
   |
 ```
 
@@ -774,7 +744,6 @@ help: Replace with `1_000`
 5 | # snapshot: verbose-decimal-constructor # See https://github.com/astral-sh/ruff/issues/13807
   - Decimal("__1____000")
 6 + Decimal(1_000)
-7 | # Non-finite variants
   |
 ```
 

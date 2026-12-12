@@ -54,7 +54,6 @@ help: Remove unnecessary `...`
 3 |     # snapshot: ellipsis-in-non-empty-class-body
   -     ...  # Error
 4 +     # Error
-5 | class OneAttributeClass2:
   |
 ```
 
@@ -111,7 +110,6 @@ help: Remove unnecessary `...`
 11 |     ...
    -     ...  # snapshot: ellipsis-in-non-empty-class-body # Error
 12 +     # snapshot: ellipsis-in-non-empty-class-body # Error
-13 | class DocstringClass:
    |
 ```
 
@@ -136,7 +134,6 @@ help: Remove unnecessary `...`
 18 |     # snapshot: ellipsis-in-non-empty-class-body
    -     ...  # Error
 19 +     # Error
-20 | class NonEmptyChild(Exception):
    |
 ```
 

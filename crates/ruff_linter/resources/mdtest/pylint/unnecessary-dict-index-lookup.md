@@ -114,7 +114,6 @@ help: Use existing variable
 20 |         # snapshot: unnecessary-dict-index-lookup
    -         assert FRUITS[fruit_name] == "pear"  # PLR1733
 21 +         assert fruit_count == "pear"  # PLR1733
-22 | def dont_fix_these():
    |
 ```
 

@@ -28,7 +28,6 @@ help: Remove unnecessary parentheses
 3 | except TypeError:
   -     raise ValueError()  # snapshot: unnecessary-paren-on-raise-exception
 4 +     raise ValueError  # snapshot: unnecessary-paren-on-raise-exception
-5 | try:
   |
 ```
 
@@ -127,7 +126,6 @@ help: Remove unnecessary parentheses
   -     # Hello, world!
   - )
 2 + raise TypeError
-3 | # snapshot: unnecessary-paren-on-raise-exception
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -182,7 +180,6 @@ help: Remove unnecessary parentheses
   |
   - raise IndexError()from ZeroDivisionError  # snapshot: unnecessary-paren-on-raise-exception
 1 + raise IndexError from ZeroDivisionError  # snapshot: unnecessary-paren-on-raise-exception
-2 | # snapshot: unnecessary-paren-on-raise-exception
   |
 ```
 
@@ -219,10 +216,8 @@ error[RSE102]: Unnecessary parentheses on raised exception
   |                 ^^
 help: Remove unnecessary parentheses
   |
-4 | from ZeroDivisionError
   - raise IndexError() from ZeroDivisionError  # snapshot: unnecessary-paren-on-raise-exception
 5 + raise IndexError from ZeroDivisionError  # snapshot: unnecessary-paren-on-raise-exception
-6 | raise IndexError();  # snapshot: unnecessary-paren-on-raise-exception
   |
 ```
 
@@ -240,7 +235,6 @@ error[RSE102]: Unnecessary parentheses on raised exception
   |                 ^^
 help: Remove unnecessary parentheses
   |
-5 | raise IndexError() from ZeroDivisionError  # snapshot: unnecessary-paren-on-raise-exception
   - raise IndexError();  # snapshot: unnecessary-paren-on-raise-exception
 6 + raise IndexError;  # snapshot: unnecessary-paren-on-raise-exception
   |

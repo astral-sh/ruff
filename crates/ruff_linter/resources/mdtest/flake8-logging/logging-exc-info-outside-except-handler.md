@@ -31,7 +31,6 @@ help: Remove `exc_info=`
 5 | # snapshot: logging-exc-info-outside-except-handler
   - logging.info("", exc_info=True)
 6 + logging.info("")
-7 | # snapshot: logging-exc-info-outside-except-handler
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -54,7 +53,6 @@ help: Remove `exc_info=`
 7 | # snapshot: logging-exc-info-outside-except-handler
   - logger.info("", exc_info=True)
 8 + logger.info("")
-9 | # snapshot: logging-exc-info-outside-except-handler
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

@@ -26,7 +26,6 @@ help: Replace `map()` with a generator expression
 2 | # snapshot: unnecessary-map
   - map(lambda x: x + 1, nums)
 3 + (x + 1 for x in nums)
-4 | # snapshot: unnecessary-map
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -47,7 +46,6 @@ help: Replace `map()` with a generator expression
 4 | # snapshot: unnecessary-map
   - map(lambda x: str(x), nums)
 5 + (str(x) for x in nums)
-6 | # snapshot: unnecessary-map
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -68,7 +66,6 @@ help: Replace `map()` with a list comprehension
 6 | # snapshot: unnecessary-map
   - list(map(lambda x: x * 2, nums))
 7 + [x * 2 for x in nums]
-8 | # snapshot: unnecessary-map
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -85,12 +82,11 @@ error[C417]: Unnecessary `map()` usage (rewrite using a set comprehension)
 9 | set(map(lambda x: x % 2 == 0, nums))
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Replace `map()` with a set comprehension
-   |
-8  | # snapshot: unnecessary-map
-   - set(map(lambda x: x % 2 == 0, nums))
-9  + {x % 2 == 0 for x in nums}
-10 | # snapshot: unnecessary-map
-   |
+  |
+8 | # snapshot: unnecessary-map
+  - set(map(lambda x: x % 2 == 0, nums))
+9 + {x % 2 == 0 for x in nums}
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -110,7 +106,6 @@ help: Replace `map()` with a dict comprehension
 10 | # snapshot: unnecessary-map
    - dict(map(lambda v: (v, v**2), nums))
 11 + {v: v**2 for v in nums}
-12 | # snapshot: unnecessary-map
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -131,7 +126,6 @@ help: Replace `map()` with a dict comprehension
 12 | # snapshot: unnecessary-map
    - dict(map(lambda v: [v, v**2], nums))
 13 + {v: v**2 for v in nums}
-14 | # snapshot: unnecessary-map
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -152,7 +146,6 @@ help: Replace `map()` with a generator expression
 14 | # snapshot: unnecessary-map
    - map(lambda _: 3.0, nums)
 15 + (3.0 for _ in nums)
-16 | # snapshot: unnecessary-map
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -173,7 +166,6 @@ help: Replace `map()` with a generator expression
 16 | # snapshot: unnecessary-map
    - _ = "".join(map(lambda x: x in nums and "1" or "0", range(123)))
 17 + _ = "".join((x in nums and "1" or "0" for x in range(123)))
-18 | # snapshot: unnecessary-map
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -194,7 +186,6 @@ help: Replace `map()` with a generator expression
 18 | # snapshot: unnecessary-map
    - all(map(lambda v: isinstance(v, dict), nums))
 19 + all((isinstance(v, dict) for v in nums))
-20 | # snapshot: unnecessary-map
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -215,7 +206,6 @@ help: Replace `map()` with a generator expression
 20 | # snapshot: unnecessary-map
    - filter(func, map(lambda v: v, nums))
 21 + filter(func, (v for v in nums))
-22 | # snapshot: unnecessary-map
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -238,7 +228,6 @@ help: Replace `map()` with a set comprehension
 22 | # snapshot: unnecessary-map
    - _ = f"{set(map(lambda x: x % 2 == 0, nums))}"
 23 + _ = f"{ {x % 2 == 0 for x in nums} }"
-24 | # snapshot: unnecessary-map
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -259,7 +248,6 @@ help: Replace `map()` with a dict comprehension
 24 | # snapshot: unnecessary-map
    - _ = f"{dict(map(lambda v: (v, v**2), nums))}"
 25 + _ = f"{ {v: v**2 for v in nums} }"
-26 | map(lambda x=2, y=1: x + y, nums, nums)
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -298,7 +286,6 @@ help: Replace `map()` with a generator expression
 37 | # snapshot: unnecessary-map
    - map(lambda x: lambda x: x, range(4))
 38 + (lambda x: x for x in range(4))
-39 | map(lambda x=1: x, nums)
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -329,7 +316,6 @@ help: Replace `map()` with a generator expression
 44 | # snapshot: unnecessary-map
    - map(lambda x: x, y if y else z)
 45 + (x for x in (y if y else z))
-46 | # snapshot: unnecessary-map
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -350,7 +336,6 @@ help: Replace `map()` with a generator expression
 46 | # snapshot: unnecessary-map
    - map(lambda x: x, (y if y else z))
 47 + (x for x in (y if y else z))
-48 | # snapshot: unnecessary-map
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -371,7 +356,6 @@ help: Replace `map()` with a generator expression
 48 | # snapshot: unnecessary-map
    - map(lambda x: x, (x, y, z))
 49 + (x for x in (x, y, z))
-50 | a = [1, 2, 3]
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -419,7 +403,6 @@ help: Replace `map()` with a set comprehension
 65 | # snapshot: unnecessary-map
    - _ = t"{set(map(lambda x: x % 2 == 0, nums))}"
 66 + _ = t"{ {x % 2 == 0 for x in nums} }"
-67 | # snapshot: unnecessary-map
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -440,7 +423,6 @@ help: Replace `map()` with a dict comprehension
 67 | # snapshot: unnecessary-map
    - _ = t"{dict(map(lambda v: (v, v**2), nums))}"
 68 + _ = t"{ {v: v**2 for v in nums} }"
-69 | map(lambda x: (yield x), [1, 2, 3])
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -475,7 +457,6 @@ help: Replace `map()` with a generator expression
 3 |     # snapshot: unnecessary-map
   -     list(map(lambda x: x, []))
 4 +     list((x for x in []))
-5 | dict(map(lambda k: (k,), a))
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

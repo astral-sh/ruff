@@ -43,7 +43,6 @@ help: Convert to `set`
 3 | # snapshot: literal-membership
   - 1 in (1, 2, 3)
 4 + 1 in {1, 2, 3}
-5 | # snapshot: literal-membership
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -76,7 +75,6 @@ help: Convert to `set`
 7 |     1, 2, 3
   - )
 8 + }
-9 | fruits = ["cherry", "grapes"]
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -104,7 +102,6 @@ help: Convert to `set`
 11 | # snapshot: literal-membership
    - _ = {key: value for key, value in {"a": 1, "b": 2}.items() if key in ("a", "b")}
 12 + _ = {key: value for key, value in {"a": 1, "b": 2}.items() if key in {"a", "b"}}
-13 | fruits in [[1, 2, 3], [4, 5, 6]]
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

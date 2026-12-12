@@ -95,6 +95,7 @@ struct Diff<'a> {
     notebook_index: Option<NotebookIndex>,
     stylesheet: &'a DiagnosticStylesheet,
     merge_window: usize,
+    context_breaks: &'a [OneIndexed],
 }
 
 impl<'a> Diff<'a> {
@@ -102,7 +103,7 @@ impl<'a> Diff<'a> {
         diagnostic: &'a Diagnostic,
         stylesheet: &'a DiagnosticStylesheet,
         resolver: &'a dyn FileResolver,
-        config: &DisplayDiagnosticConfig,
+        config: &'a DisplayDiagnosticConfig,
     ) -> Option<Diff<'a>> {
         let file = &diagnostic.primary_span_ref()?.file;
         Some(Diff {
@@ -111,6 +112,7 @@ impl<'a> Diff<'a> {
             notebook_index: resolver.notebook_index(file),
             stylesheet,
             merge_window: config.merge_window,
+            context_breaks: config.context_breaks(file),
         })
     }
 
@@ -172,27 +174,7 @@ impl<'a> Diff<'a> {
 
             let diff = TextDiff::from_lines(input, &output);
 
-            let mut grouped_ops: Vec<Vec<DiffOp>> = Vec::new();
-            for group in diff.grouped_ops(FIX_CONTEXT) {
-                if let Some(previous) = grouped_ops.last_mut()
-                    && let Some(DiffOp::Equal { new_index, len, .. }) = previous.last_mut()
-                    && let [
-                        DiffOp::Equal {
-                            new_index: next_new_index,
-                            len: next_len,
-                            ..
-                        },
-                        rest @ ..,
-                    ] = group.as_slice()
-                    && next_new_index.saturating_sub(*new_index + *len) <= self.merge_window
-                {
-                    // Restore the unchanged lines that `grouped_ops` omitted between the groups.
-                    *len = next_new_index + next_len - *new_index;
-                    previous.extend_from_slice(rest);
-                } else {
-                    grouped_ops.push(group);
-                }
-            }
+            let grouped_ops = self.grouped_ops(diff.ops(), line_offset);
 
             // Find the new line number with the largest number of digits to align all of the line
             // number separators.
@@ -276,6 +258,84 @@ impl<'a> Diff<'a> {
         }
 
         Ok(())
+    }
+
+    /// Groups nearby edits within each section, keeping the line numbers of the full diff.
+    fn grouped_ops(&self, ops: &[DiffOp], line_offset: usize) -> Vec<Vec<DiffOp>> {
+        // The diff can start partway through the file. Its old indices refer to the original
+        // lines in that slice, even when an earlier edit has added or removed lines.
+        let first_break = self
+            .context_breaks
+            .partition_point(|line| line.to_zero_indexed() <= line_offset);
+        let breaks = &self.context_breaks[first_break..];
+        if breaks.is_empty() {
+            return self.group_section(ops.to_vec());
+        }
+
+        let mut breaks = breaks
+            .iter()
+            .map(|line| line.to_zero_indexed() - line_offset)
+            .peekable();
+        let mut groups = Vec::new();
+        let mut section = Vec::new();
+        for mut op in ops.iter().copied() {
+            // An insertion at a break has an empty old range ending at the break. Using
+            // `<` keeps it in the preceding section, so an import added after the last
+            // import appears alongside it.
+            while let Some(line) = breaks.next_if(|&line| line < op.old_range().end) {
+                if line > op.old_range().start {
+                    // Split only unchanged lines. An edit that crosses a break must be
+                    // displayed in full.
+                    let DiffOp::Equal {
+                        old_index,
+                        new_index,
+                        len,
+                    } = &mut op
+                    else {
+                        continue;
+                    };
+                    let prefix = line - *old_index;
+                    section.push(DiffOp::Equal {
+                        old_index: *old_index,
+                        new_index: *new_index,
+                        len: prefix,
+                    });
+                    *old_index += prefix;
+                    *new_index += prefix;
+                    *len -= prefix;
+                }
+                groups.extend(self.group_section(std::mem::take(&mut section)));
+            }
+            section.push(op);
+        }
+        groups.extend(self.group_section(section));
+        groups
+    }
+
+    /// Adds context around edits in one section and merges nearby hunks.
+    fn group_section(&self, ops: Vec<DiffOp>) -> Vec<Vec<DiffOp>> {
+        let mut grouped_ops: Vec<Vec<DiffOp>> = Vec::new();
+        for group in similar::group_diff_ops(ops, FIX_CONTEXT) {
+            if let Some(previous) = grouped_ops.last_mut()
+                && let Some(DiffOp::Equal { new_index, len, .. }) = previous.last_mut()
+                && let [
+                    DiffOp::Equal {
+                        new_index: next_new_index,
+                        len: next_len,
+                        ..
+                    },
+                    rest @ ..,
+                ] = group.as_slice()
+                && next_new_index.saturating_sub(*new_index + *len) <= self.merge_window
+            {
+                // Restore the unchanged lines that `group_diff_ops` omitted between the groups.
+                *len = next_new_index + next_len - *new_index;
+                previous.extend_from_slice(rest);
+            } else {
+                grouped_ops.push(group);
+            }
+        }
+        grouped_ops
     }
 
     fn cell_ranges(&self) -> Vec<(Option<usize>, TextRange)> {

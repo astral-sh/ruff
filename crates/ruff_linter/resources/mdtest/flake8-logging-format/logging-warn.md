@@ -31,7 +31,6 @@ help: Convert to `warning`
 6 | # snapshot: logging-warn
   - logging.warn("Hello World!")
 7 + logging.warning("Hello World!")
-8 | log.warn("Hello world!")  # This shouldn't be considered as a logger candidate
   |
 ```
 
@@ -55,7 +54,6 @@ help: Convert to `warning`
 9  | # snapshot: logging-warn
    - logger.warn("Hello world!")
 10 + logger.warning("Hello world!")
-11 | # fmt: off
    |
 ```
 

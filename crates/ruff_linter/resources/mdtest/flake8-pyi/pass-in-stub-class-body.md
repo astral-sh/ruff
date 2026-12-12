@@ -27,7 +27,6 @@ help: Remove unnecessary `pass`
   |
 3 |     # snapshot: pass-in-stub-class-body
   -     pass  # PYI012 Class body must not contain `pass`
-4 | class OneAttributeClassRev:
   |
 ```
 
@@ -72,7 +71,6 @@ help: Remove unnecessary `pass`
    |
 14 |     # snapshot: pass-in-stub-class-body
    -     pass  # PYI012 Class body must not contain `pass`
-15 | class NonEmptyChild(Exception):
    |
 ```
 

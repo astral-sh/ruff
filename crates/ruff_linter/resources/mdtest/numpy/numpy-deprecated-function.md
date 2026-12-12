@@ -28,7 +28,6 @@ help: Replace with `np.round`
 4 |     # snapshot: numpy-deprecated-function
   -     np.round_(np.random.rand(5, 5), 2)
 5 +     np.round(np.random.rand(5, 5), 2)
-6 | def func():
   |
 ```
 
@@ -51,7 +50,6 @@ help: Replace with `np.prod`
 9  |     # snapshot: numpy-deprecated-function
    -     np.product(np.random.rand(5, 5))
 10 +     np.prod(np.random.rand(5, 5))
-11 | def func():
    |
 ```
 
@@ -74,7 +72,6 @@ help: Replace with `np.cumprod`
 14 |     # snapshot: numpy-deprecated-function
    -     np.cumproduct(np.random.rand(5, 5))
 15 +     np.cumprod(np.random.rand(5, 5))
-16 | def func():
    |
 ```
 
@@ -97,7 +94,6 @@ help: Replace with `np.any`
 19 |     # snapshot: numpy-deprecated-function
    -     np.sometrue(np.random.rand(5, 5))
 20 +     np.any(np.random.rand(5, 5))
-21 | def func():
    |
 ```
 
@@ -150,7 +146,6 @@ help: Replace with `np.round`
 5 |     # snapshot: numpy-deprecated-function
   -     round_(np.random.rand(5, 5), 2)
 6 +     round(np.random.rand(5, 5), 2)
-7 | def func():
   |
 ```
 
@@ -176,7 +171,6 @@ help: Replace with `np.prod`
 10 |     # snapshot: numpy-deprecated-function
    -     product(np.random.rand(5, 5))
 11 +     prod(np.random.rand(5, 5))
-12 | def func():
    |
 ```
 
@@ -202,7 +196,6 @@ help: Replace with `np.cumprod`
 15 |     # snapshot: numpy-deprecated-function
    -     cumproduct(np.random.rand(5, 5))
 16 +     cumprod(np.random.rand(5, 5))
-17 | def func():
    |
 ```
 
@@ -228,7 +221,6 @@ help: Replace with `np.any`
 20 |     # snapshot: numpy-deprecated-function
    -     sometrue(np.random.rand(5, 5))
 21 +     any(np.random.rand(5, 5))
-22 | def func():
    |
 ```
 

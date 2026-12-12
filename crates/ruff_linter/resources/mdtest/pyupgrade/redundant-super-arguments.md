@@ -84,7 +84,6 @@ help: Remove `super()` arguments
    -             self,
    -         ).method()  # wrong
 22 +         super().method()  # wrong
-23 | class BaseClass:
    |
 ```
 
@@ -247,7 +246,6 @@ help: Remove `super()` arguments
 114 |         # snapshot: redundant-super-arguments
     -         super(__class__, self).foo()
 115 +         super().foo()
-116 | class C:
     |
 ```
 
@@ -504,7 +502,6 @@ help: Remove `super()` arguments
 188 |         # snapshot: redundant-super-arguments
     -         builtins.super(ChildD5, self).f()
 189 +         builtins.super().f()
-190 | class ChildD6(ParentD):
     |
 ```
 
@@ -779,7 +776,6 @@ help: Remove `super()` arguments
 373 |                 # snapshot: redundant-super-arguments
     -                 super(A.B.C, self).__init__(foo)  # UP008: matches full chain
 374 +                 super().__init__(foo)  # UP008: matches full chain
-375 | class Outer3:
     |
 ```
 
@@ -814,7 +810,6 @@ help: Remove `super()` arguments
 381 |         # snapshot: redundant-super-arguments
     -         super (Whitespace, self).f()  # can use super()
 382 +         super ().f()  # can use super()
-383 | def function_local():
     |
 ```
 
@@ -842,7 +837,6 @@ help: Remove `super()` arguments
 387 |                 # snapshot: redundant-super-arguments
     -                 super(LocalOuter.LocalInner, self).f()  # can use super()
 388 +                 super().f()  # can use super()
-389 | class LambdaMethod(BaseClass):
     |
 ```
 
@@ -865,7 +859,6 @@ help: Remove `super()` arguments
 390 |     # snapshot: redundant-super-arguments
     -     f = lambda self: super(LambdaMethod, self).f()  # can use super()
 391 +     f = lambda self: super().f()  # can use super()
-392 | class ClassMethod(BaseClass):
     |
 ```
 
@@ -890,7 +883,6 @@ help: Remove `super()` arguments
 395 |         # snapshot: redundant-super-arguments
     -         super(ClassMethod, cls).f()  # can use super()
 396 +         super().f()  # can use super()
-397 | class AsyncMethod(BaseClass):
     |
 ```
 

@@ -134,7 +134,6 @@ help: Convert to `X | Y`
 26 | # snapshot: non-pep604-annotation-union
    - def f(x: typing.Union[()]) -> None: ...
 27 + def f(x: ()) -> None: ...
-28 | # snapshot: non-pep604-annotation-union
    |
 ```
 
@@ -271,7 +270,6 @@ help: Convert to `X | Y`
 51 |     # snapshot: non-pep604-annotation-union
    -     x: Union["str", "int"]
 52 +     x: "str" | "int"
-53 | # snapshot: non-pep604-annotation-union
    |
 ```
 

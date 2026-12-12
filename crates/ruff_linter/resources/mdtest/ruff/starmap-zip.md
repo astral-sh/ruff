@@ -28,7 +28,6 @@ help: Use `map` instead
 3 | # snapshot: starmap-zip
   - starmap(func, zip())
 4 + map(func, [])
-5 | # snapshot: starmap-zip
   |
 ```
 
@@ -50,7 +49,6 @@ help: Use `map` instead
 5 | # snapshot: starmap-zip
   - starmap(func, zip([]))
 6 + map(func, [])
-7 | # snapshot: starmap-zip
   |
 ```
 
@@ -74,7 +72,6 @@ help: Use `map` instead
 7 | # snapshot: starmap-zip
   - starmap(func, zip(a, b, c,),)
 8 + map(func, a, b, c,)
-9 | map = {}
   |
 ```
 

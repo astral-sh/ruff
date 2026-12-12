@@ -229,7 +229,7 @@ struct EmbeddedFileId;
 /// The start is the offset of the first triple-backtick in the code block, and the end is the
 /// offset immediately after the closing triple-backtick.
 #[derive(Debug, Copy, Clone)]
-pub struct BacktickOffsets(TextRange);
+pub(crate) struct BacktickOffsets(TextRange);
 
 impl Ranged for BacktickOffsets {
     fn range(&self) -> TextRange {
@@ -252,91 +252,73 @@ impl Ranged for InlineSnapshotBlock<'_> {
     }
 }
 
-/// Holds information about the position and length of all code blocks that are part of
-/// a single embedded file in a Markdown file. This is used to reconstruct absolute line
-/// numbers (in the Markdown file) from relative line numbers (in the embedded file).
+/// A mapping from lines in an embedded file to their original Markdown lines.
 ///
-/// If we have a Markdown section with multiple code blocks like this:
+/// We find the line's offset within its block in the embedded file, then count
+/// forward from the first line inside the corresponding Markdown fences.
 ///
-///    01   # Test
-///    02
-///    03   Part 1:
-///    04
-///    05   ```py
-///    06   a = 1    # Relative line number: 1
-///    07   b = 2    # Relative line number: 2
-///    08   ```
-///    09
-///    10   Part 2:
-///    11
-///    12   ```py
-///    13   c = 3    # Relative line number: 3
-///    14   ```
+/// In this example, `c = 3` follows `b = 2` on line 3 in the embedded file.
+/// It starts a new code block on line 13 in the Markdown.
 ///
-/// We want to reconstruct the absolute line number (left) from relative
-/// line numbers. The information we have is the start line and the line
-/// count of each code block:
-///
-///    - Block 1: (start =  5, count = 2)
-///    - Block 2: (start = 12, count = 1)
-///
-/// For example, if we see a relative line number of 3, we see that it is
-/// larger than the line count of the first block, so we subtract the line
-/// count of the first block, and then add the new relative line number (1)
-/// to the absolute start line of the second block (12), resulting in an
-/// absolute line number of 13.
+/// ````text
+/// 01   # Test
+/// 02
+/// 03   Part 1:
+/// 04
+/// 05   ```py
+/// 06   a = 1    # Embedded line 1
+/// 07   b = 2    # Embedded line 2
+/// 08   ```
+/// 09
+/// 10   Part 2:
+/// 11
+/// 12   ```py
+/// 13   c = 3    # Embedded line 3
+/// 14   ```
+/// ````
+#[derive(Debug)]
 pub(crate) struct EmbeddedFileSourceMap {
-    start_line_and_line_count: Vec<(usize, usize)>,
+    blocks: Box<[(OneIndexed, BacktickOffsets)]>,
 }
 
 impl EmbeddedFileSourceMap {
-    pub(crate) fn new(
-        md_index: &LineIndex,
-        dimensions: impl IntoIterator<Item = BacktickOffsets>,
-    ) -> EmbeddedFileSourceMap {
-        EmbeddedFileSourceMap {
-            start_line_and_line_count: dimensions
-                .into_iter()
-                .map(|d| {
-                    let start_line = md_index.line_index(d.start()).get();
-                    let end_line = md_index.line_index(d.end()).get();
-                    let code_line_count = (end_line - start_line) - 1;
-                    (start_line, code_line_count)
-                })
+    /// Pairs each block's starting line in the embedded file with its Markdown fence offsets.
+    pub(crate) fn new(file: &EmbeddedFile<'_>) -> Self {
+        let index = LineIndex::from_source_text(&file.code);
+        Self {
+            blocks: file
+                .code_blocks
+                .iter()
+                .map(|block| (block.embedded_start_line(&index), block.backticks))
                 .collect(),
         }
     }
 
-    /// Returns the absolute line number in the markdown file for a given line number
-    /// relative to the concatenated code blocks.
+    /// Returns the Markdown line corresponding to a line in the embedded file.
     ///
-    /// Returns an `Err` if the relative line number is out of bounds where
-    /// the returned value is the absolute line number of the last code block.
-    ///
-    /// # Panics
-    ///  If called when the markdown file has no code blocks.
-    pub(crate) fn to_absolute_line_number(
+    /// For lines past the end of the file, returns `Err` with the Markdown line immediately
+    /// before the final block's closing fence. A standalone assertion on the last line
+    /// targets the next line, so we report it on the line where it was written.
+    pub(crate) fn markdown_line(
         &self,
-        relative_line_number: OneIndexed,
-    ) -> std::result::Result<OneIndexed, OneIndexed> {
-        let mut relative_line_number = relative_line_number.get();
-
-        for (start_line, line_count) in &self.start_line_and_line_count {
-            if relative_line_number > *line_count {
-                relative_line_number -= *line_count;
-            } else {
-                let absolute_line_number = start_line + relative_line_number;
-                return Ok(OneIndexed::new(absolute_line_number)
-                    .expect("absolute line number must be >= 1"));
-            }
+        md_index: &LineIndex,
+        embedded_line: OneIndexed,
+    ) -> Result<OneIndexed, OneIndexed> {
+        // Count the blocks starting at or before this line. The first block starts
+        // on line 1, so there's always at least one.
+        let count = self
+            .blocks
+            .partition_point(|(start, _)| *start <= embedded_line);
+        let (block_start, backticks) = self.blocks[count - 1];
+        let line_offset = embedded_line.get() - block_start.get();
+        let opening_fence = md_index.line_index(backticks.start());
+        let closing_fence = md_index.line_index(backticks.end());
+        let markdown_line = opening_fence.saturating_add(1 + line_offset);
+        if markdown_line >= closing_fence {
+            Err(closing_fence.saturating_sub(1))
+        } else {
+            Ok(markdown_line)
         }
-
-        let last_line_number = self
-            .start_line_and_line_count
-            .last()
-            .and_then(|(start_line, line_count)| OneIndexed::new(start_line + line_count));
-
-        Err(last_line_number.expect("markdown file to have at least one code block"))
     }
 }
 
@@ -371,7 +353,7 @@ impl EmbeddedFilePath<'_> {
     }
 }
 
-/// A single file embedded in a [`Section`] as a fenced code block.
+/// A single file embedded in a [`Section`] as one or more fenced code blocks.
 ///
 /// Currently must be a Python file (`py` language), a type stub (`pyi`), a Jupyter notebook
 /// (`ipynb`), an explicitly named TOML file, or a [typeshed `VERSIONS`] file.
@@ -389,8 +371,8 @@ pub struct EmbeddedFile<'s> {
     path: EmbeddedFilePath<'s>,
     pub lang: &'s str,
     pub code: Cow<'s, str>,
-    /// The checkable code blocks
-    pub code_blocks: Vec<CodeBlock<'s>>,
+    /// The code blocks in source order, starting with the block that created this file.
+    pub(crate) code_blocks: Vec<CodeBlock<'s>>,
 }
 
 impl EmbeddedFile<'_> {
@@ -435,7 +417,7 @@ impl EmbeddedFile<'_> {
 }
 
 #[derive(Debug, Clone)]
-pub struct CodeBlock<'s> {
+pub(crate) struct CodeBlock<'s> {
     /// The offsets of the code block's code fences in the markdown source.
     backticks: BacktickOffsets,
     /// The offset in the concatenated file source at which this code block starts.
@@ -451,6 +433,10 @@ impl<'s> CodeBlock<'s> {
 
     pub(crate) fn embedded_start_offset(&self) -> TextSize {
         self.embedded_start_offset
+    }
+
+    pub(crate) fn embedded_start_line(&self, index: &LineIndex) -> OneIndexed {
+        index.line_index(self.embedded_start_offset)
     }
 
     pub(crate) fn inline_snapshot_block(&self) -> Option<&InlineSnapshotBlock<'s>> {
@@ -1133,12 +1119,12 @@ impl MdtestDirectives {
 mod tests {
     use ruff_python_ast::PySourceType;
     use ruff_python_trivia::textwrap::dedent;
-    use ruff_source_file::OneIndexed;
+    use ruff_source_file::{LineIndex, OneIndexed};
 
     use insta::assert_snapshot;
     use serde::Deserialize;
 
-    use crate::parser::EmbeddedFilePath;
+    use crate::parser::{EmbeddedFilePath, EmbeddedFileSourceMap};
 
     /// A minimal copy of `ty_test::config::MarkdownTestConfig` for testing the
     /// parser.
@@ -1187,31 +1173,6 @@ mod tests {
         let mf = parse("file.md", "").unwrap();
 
         assert!(mf.tests().next().is_none());
-    }
-
-    #[test]
-    fn source_map_to_absolute_line_number() {
-        let map = super::EmbeddedFileSourceMap {
-            start_line_and_line_count: vec![(10, 5), (25, 3)],
-        };
-
-        let absolute = map
-            .to_absolute_line_number(OneIndexed::new(6).unwrap())
-            .unwrap();
-        assert_eq!(absolute.get(), 26);
-    }
-
-    #[test]
-    fn source_map_reports_invalid_relative_line() {
-        let map = super::EmbeddedFileSourceMap {
-            start_line_and_line_count: vec![(9, 2)],
-        };
-
-        let error = map
-            .to_absolute_line_number(OneIndexed::new(3).unwrap())
-            .unwrap_err();
-
-        assert_eq!(error.get(), 11);
     }
 
     #[test]
@@ -1458,6 +1419,8 @@ mod tests {
         assert_eq!(file.code, "y = 2");
     }
 
+    /// Checks that snippets are joined by a single newline and each line maps back to its
+    /// original Markdown block.
     #[test]
     fn merged_snippets() {
         let source = dedent(
@@ -1474,6 +1437,7 @@ mod tests {
 
             ```py
             y = 2
+            print(y)
             ```
 
             And this is the third part:
@@ -1498,7 +1462,23 @@ mod tests {
             EmbeddedFilePath::Autogenerated(PySourceType::Python)
         );
         assert_eq!(file.lang, "py");
-        assert_eq!(file.code, "x = 1\ny = 2\nz = 3");
+        assert_eq!(file.code, "x = 1\ny = 2\nprint(y)\nz = 3");
+
+        let md_index = LineIndex::from_source_text(&source);
+        let map = EmbeddedFileSourceMap::new(file);
+        let line_text = |line| source[md_index.line_range(line, &source)].trim_end();
+        let markdown_line = |line| {
+            map.markdown_line(&md_index, OneIndexed::new(line).unwrap())
+                .map(line_text)
+                .map_err(line_text)
+        };
+        assert_eq!(markdown_line(1), Ok("x = 1"));
+        assert_eq!(markdown_line(2), Ok("y = 2"));
+        assert_eq!(markdown_line(3), Ok("print(y)"));
+        assert_eq!(markdown_line(4), Ok("z = 3"));
+
+        // A standalone assertion on the last line targets the line after the end of the file.
+        assert_eq!(markdown_line(5), Err("z = 3"));
     }
 
     #[test]

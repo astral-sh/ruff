@@ -182,7 +182,6 @@ help: Add `r` prefix
 2 |     # snapshot: escape-sequence-in-docstring
   -     """Sum\\mary."""
 3 +     r"""Sum\\mary."""
-4 | def shouldnt_add_raw_here2():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

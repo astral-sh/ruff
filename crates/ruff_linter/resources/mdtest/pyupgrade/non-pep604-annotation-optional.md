@@ -30,7 +30,6 @@ help: Convert to `X | None`
 5 | # snapshot: non-pep604-annotation-optional
   - def f(x: Optional[str]) -> None: ...
 6 + def f(x: str | None) -> None: ...
-7 | # snapshot: non-pep604-annotation-optional
   |
 ```
 
@@ -52,7 +51,6 @@ help: Convert to `X | None`
 7 | # snapshot: non-pep604-annotation-optional
   - def f(x: typing.Optional[str]) -> None: ...
 8 + def f(x: str | None) -> None: ...
-9 | def f() -> None:
   |
 ```
 
@@ -107,7 +105,6 @@ help: Convert to `X | None`
 14 | # snapshot: non-pep604-annotation-optional
    - def f(x: list[Optional[int]]) -> None: ...
 15 + def f(x: list[int | None]) -> None: ...
-16 | # snapshot: non-pep604-annotation-optional
    |
 ```
 
@@ -189,7 +186,6 @@ help: Convert to `X | None`
    -         | list[ServiceSpecification]
    -     ] = None
 26 +     service_specification: list[ServiceSpecificationRef] | list[ServiceSpecification] | None = None
-27 | class ServiceRefOrValue:
    |
 ```
 
@@ -217,7 +213,6 @@ help: Convert to `X | None`
 31 |     # snapshot: non-pep604-annotation-optional
    -     service_specification: Optional[str]is not True = None
 32 +     service_specification: str | None is not True = None
-33 | # snapshot: non-pep604-annotation-optional
    |
 ```
 
@@ -284,7 +279,6 @@ help: Convert to `X | None`
 54 | # snapshot: non-pep604-annotation-optional
    - nested_optional: Optional[Optional[str]] = None
 55 + nested_optional: str | None = None
-56 | # snapshot: non-pep604-annotation-optional
    |
 
 
@@ -298,7 +292,6 @@ help: Convert to `X | None`
 54 | # snapshot: non-pep604-annotation-optional
    - nested_optional: Optional[Optional[str]] = None
 55 + nested_optional: Optional[str | None] = None
-56 | # snapshot: non-pep604-annotation-optional
    |
 ```
 
@@ -319,7 +312,6 @@ help: Convert to `X | None`
 57 | # snapshot: non-pep604-annotation-optional
    - nested_optional_typing: typing.Optional[Optional[int]] = None
 58 + nested_optional_typing: int | None = None
-59 | # snapshot: non-pep604-annotation-optional
    |
 
 
@@ -333,7 +325,6 @@ help: Convert to `X | None`
 57 | # snapshot: non-pep604-annotation-optional
    - nested_optional_typing: typing.Optional[Optional[int]] = None
 58 + nested_optional_typing: typing.Optional[int | None] = None
-59 | # snapshot: non-pep604-annotation-optional
    |
 ```
 
@@ -355,7 +346,6 @@ help: Convert to `X | None`
 61 | # snapshot: non-pep604-annotation-optional
    - triple_nested_optional: Optional[Optional[Optional[str]]] = None
 62 + triple_nested_optional: str | None = None
-63 | # snapshot: non-pep604-annotation-optional
    |
 
 
@@ -369,7 +359,6 @@ help: Convert to `X | None`
 61 | # snapshot: non-pep604-annotation-optional
    - triple_nested_optional: Optional[Optional[Optional[str]]] = None
 62 + triple_nested_optional: Optional[str | None] = None
-63 | # snapshot: non-pep604-annotation-optional
    |
 
 
@@ -383,7 +372,6 @@ help: Convert to `X | None`
 61 | # snapshot: non-pep604-annotation-optional
    - triple_nested_optional: Optional[Optional[Optional[str]]] = None
 62 + triple_nested_optional: Optional[Optional[str | None]] = None
-63 | # snapshot: non-pep604-annotation-optional
    |
 ```
 
@@ -415,7 +403,6 @@ help: Convert to `X | None`
    -     # text
    - ] = None
 64 + foo: int | None = None
-65 | # snapshot: non-pep604-annotation-optional
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -439,7 +426,6 @@ help: Convert to `X | None`
 68 | # snapshot: non-pep604-annotation-optional
    - bar: None | Optional[None | int] = None
 69 + bar: None | int | None = None
-70 | # snapshot: non-pep604-annotation-optional
    |
 ```
 
@@ -459,7 +445,6 @@ help: Convert to `X | None`
 70 | # snapshot: non-pep604-annotation-optional
    - bar: Optional[None | int] = None
 71 + bar: int | None = None
-72 | # snapshot: non-pep604-annotation-optional
    |
 ```
 
@@ -479,7 +464,6 @@ help: Convert to `X | None`
 72 | # snapshot: non-pep604-annotation-optional
    - bar: Optional[int | None] = None
 73 + bar: int | None = None
-74 | # snapshot: non-pep604-annotation-optional
    |
 ```
 
@@ -499,7 +483,6 @@ help: Convert to `X | None`
 74 | # snapshot: non-pep604-annotation-optional
    - bar: Optional[None | int | str] = None
 75 + bar: int | str | None = None
-76 | # snapshot: non-pep604-annotation-optional
    |
 ```
 
@@ -554,7 +537,6 @@ help: Convert to `X | None`
 10 | # snapshot: non-pep604-annotation-optional
    - x: Optional[str]  # UP045
 11 + x: str | None  # UP045
-12 | # snapshot: non-pep604-annotation-optional
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -577,7 +559,6 @@ help: Convert to `X | None`
 12 | # snapshot: non-pep604-annotation-optional
    - x: "Optional[str]"  # UP045
 13 + x: "str | None"  # UP045
-14 | # snapshot: non-pep604-annotation-optional
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

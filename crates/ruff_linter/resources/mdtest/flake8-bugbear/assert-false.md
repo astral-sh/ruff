@@ -28,7 +28,6 @@ help: Replace `assert False`
 2 | # snapshot: assert-false
   - assert False
 3 + raise AssertionError()
-4 | assert 1 != 2, "message"
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

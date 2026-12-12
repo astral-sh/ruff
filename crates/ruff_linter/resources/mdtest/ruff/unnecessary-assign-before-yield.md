@@ -29,7 +29,6 @@ help: Remove unnecessary assignment
   -     x = 1
   -     yield x  # snapshot: unnecessary-assign-before-yield
 2 +     yield 1
-3 | def foo():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -54,7 +53,6 @@ help: Remove unnecessary assignment
   -     x = [1, 2, 3]
   -     yield from x  # snapshot: unnecessary-assign-before-yield
 5 +     yield from [1, 2, 3]
-6 | def foo():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -102,7 +100,6 @@ help: Remove unnecessary assignment
    -         x = 1
    -         yield x  # snapshot: unnecessary-assign-before-yield
 15 +         yield 1
-16 | def foo():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -198,7 +195,6 @@ help: Remove unnecessary assignment
    -     x = some_generator()
    -     yield from x  # snapshot: unnecessary-assign-before-yield
 35 +     yield from some_generator()
-36 | def foo():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -244,7 +240,6 @@ help: Remove unnecessary assignment
    -     x = (y := 1)
    -     yield x  # snapshot: unnecessary-assign-before-yield
 43 +     yield (y := 1)
-44 | def foo():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -273,7 +268,6 @@ help: Remove unnecessary assignment
    -     x =1
    -     yield x  # snapshot: unnecessary-assign-before-yield
 46 +     yield 1
-47 | def foo():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -298,7 +292,6 @@ help: Remove unnecessary assignment
    -     x = yield 1
    -     yield x  # snapshot: unnecessary-assign-before-yield
 49 +     yield (yield 1)
-50 | def foo():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

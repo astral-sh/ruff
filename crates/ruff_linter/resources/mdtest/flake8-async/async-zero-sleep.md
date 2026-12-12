@@ -32,7 +32,6 @@ help: Replace with `trio.lowlevel.checkpoint()`
 6 |     # snapshot: async-zero-sleep
   -     await trio.sleep(0)  # ASYNC115
 7 +     await trio.lowlevel.checkpoint()  # ASYNC115
-8 | async def func():
   |
 ```
 
@@ -64,7 +63,6 @@ help: Replace with `trio.lowlevel.checkpoint()`
 17 |     # snapshot: async-zero-sleep
    -     trio.sleep(0)  # ASYNC115
 18 +     trio.lowlevel.checkpoint()  # ASYNC115
-19 | async def func():
    |
 ```
 
@@ -96,7 +94,6 @@ help: Replace with `trio.lowlevel.checkpoint()`
 28 |     # snapshot: async-zero-sleep
    -     sleep(0)  # ASYNC115
 29 +     trio.lowlevel.checkpoint()  # ASYNC115
-30 | async def func():
    |
 ```
 
@@ -155,7 +152,6 @@ help: Replace with `trio.lowlevel.checkpoint()`
 61 |     # snapshot: async-zero-sleep
    -     trio.run(trio.sleep(0))  # ASYNC115
 62 +     trio.run(trio.lowlevel.checkpoint())  # ASYNC115
-63 | from trio import Event, sleep
    |
 ```
 
@@ -184,7 +180,6 @@ help: Replace with `trio.lowlevel.checkpoint()`
 67 |     # snapshot: async-zero-sleep
    -     sleep(0)  # ASYNC115
 68 +     trio.lowlevel.checkpoint()  # ASYNC115
-69 | async def func():
    |
 ```
 
@@ -209,7 +204,6 @@ help: Replace with `trio.lowlevel.checkpoint()`
 70 |     # snapshot: async-zero-sleep
    -     await sleep(seconds=0)  # ASYNC115
 71 +     await trio.lowlevel.checkpoint()  # ASYNC115
-72 | def func():
    |
 ```
 
@@ -259,7 +253,6 @@ help: Replace with `anyio.lowlevel.checkpoint()`
 93 |     # snapshot: async-zero-sleep
    -     await anyio.sleep(0)  # ASYNC115
 94 +     await anyio.lowlevel.checkpoint()  # ASYNC115
-95 | async def func():
    |
 ```
 
@@ -292,7 +285,6 @@ help: Replace with `anyio.lowlevel.checkpoint()`
 104 |     # snapshot: async-zero-sleep
     -     anyio.sleep(0)  # ASYNC115
 105 +     anyio.lowlevel.checkpoint()  # ASYNC115
-106 | async def func():
     |
 ```
 
@@ -325,7 +317,6 @@ help: Replace with `anyio.lowlevel.checkpoint()`
 115 |     # snapshot: async-zero-sleep
     -     sleep(0)  # ASYNC115
 116 +     anyio.lowlevel.checkpoint()  # ASYNC115
-117 | async def func():
     |
 ```
 
@@ -382,7 +373,6 @@ help: Replace with `anyio.lowlevel.checkpoint()`
 150 |     # snapshot: async-zero-sleep
     -     anyio.run(anyio.sleep(0))  # ASYNC115
 151 +     anyio.run(anyio.lowlevel.checkpoint())  # ASYNC115
-152 | def func():
     |
 ```
 
@@ -434,7 +424,6 @@ help: Replace with `anyio.lowlevel.checkpoint()`
 175 |     # snapshot: async-zero-sleep
     -     await anyio.sleep(delay=0)  # ASYNC115
 176 +     await anyio.lowlevel.checkpoint()  # ASYNC115
-177 | async def test_anyio_async115_helpers():
     |
 ```
 
@@ -470,7 +459,6 @@ help: Replace with `trio.lowlevel.checkpoint()`
 189 |     # snapshot: async-zero-sleep
     -     await trio.sleep(seconds=0)  # ASYNC115
 190 +     await trio.lowlevel.checkpoint()  # ASYNC115
-191 | async def test_trio_async115_helpers():
     |
 ```
 

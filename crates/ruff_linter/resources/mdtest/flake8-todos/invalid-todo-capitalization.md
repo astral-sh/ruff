@@ -36,7 +36,6 @@ help: Replace `ToDo` with `TODO`
 1 | # snapshot: invalid-todo-capitalization
   - # ToDo (evanrittenhouse): invalid capitalization
 2 + # TODO (evanrittenhouse): invalid capitalization
-3 | # snapshot: invalid-todo-capitalization
   |
 ```
 
@@ -56,7 +55,6 @@ help: Replace `todo` with `TODO`
 3 | # snapshot: invalid-todo-capitalization
   - # todo (evanrittenhouse): another invalid capitalization
 4 + # TODO (evanrittenhouse): another invalid capitalization
-5 | # snapshot: invalid-todo-capitalization
   |
 ```
 

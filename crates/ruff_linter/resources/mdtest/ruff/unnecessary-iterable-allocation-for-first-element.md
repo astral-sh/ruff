@@ -28,7 +28,6 @@ help: Replace with `next(iter(x))`
 3 | # snapshot: unnecessary-iterable-allocation-for-first-element
   - list(x)[0]
 4 + next(iter(x))
-5 | # snapshot: unnecessary-iterable-allocation-for-first-element
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -85,7 +84,6 @@ help: Replace with `next(iter(x))`
 9  | # snapshot: unnecessary-iterable-allocation-for-first-element
    - [i for i in x][0]
 10 + next(iter(x))
-11 | list(x)
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -164,7 +162,6 @@ help: Replace with `next((i, i + 1) for i in x)`
 32 | # snapshot: unnecessary-iterable-allocation-for-first-element
    - [(i, i + 1) for i in x][0]
 33 + next((i, i + 1) for i in x)
-34 | y = range(10)
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -188,7 +185,6 @@ help: Replace with `next(i + j for i in x for j in y)`
 35 | # snapshot: unnecessary-iterable-allocation-for-first-element
    - [i + j for i in x for j in y][0]
 36 + next(i + j for i in x for j in y)
-37 | # snapshot: unnecessary-iterable-allocation-for-first-element
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -245,7 +241,6 @@ help: Replace with `next(iter(x["y"]))`
 41 | # snapshot: unnecessary-iterable-allocation-for-first-element
    - list(x["y"])[0]
 42 + next(iter(x["y"]))
-43 | # snapshot: unnecessary-iterable-allocation-for-first-element
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -306,7 +301,6 @@ help: Replace with `next(iter(x.y))`
 49 | # snapshot: unnecessary-iterable-allocation-for-first-element
    - [* x.y][0]
 50 + next(iter(x.y))
-51 | # snapshot: unnecessary-iterable-allocation-for-first-element
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -339,7 +333,6 @@ help: Replace with `next(iter(x.y))`
    -     *x.y
    - ][0]
 52 + next(iter(x.y))
-53 | # snapshot: unnecessary-iterable-allocation-for-first-element
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -378,7 +371,6 @@ help: Replace with `next(...)`
 59 |     if isinstance(a, ast.Assign) and a.targets[0].id == "REVISION_HEADS_MAP"
    - ][0]
 60 + )
-61 | # snapshot: unnecessary-iterable-allocation-for-first-element
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -418,7 +410,6 @@ help: Replace with `next(zip(x, y))`
 63 | # snapshot: unnecessary-iterable-allocation-for-first-element
    - [*zip(x, y)][0]
 64 + next(zip(x, y))
-65 | # snapshot: unnecessary-iterable-allocation-for-first-element
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -475,7 +466,6 @@ help: Replace with `next(iter(x))`
 69 | # snapshot: unnecessary-iterable-allocation-for-first-element
    - list(i for i in x).pop(0)
 70 + next(iter(x))
-71 | list(x).pop(1)
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -531,7 +521,6 @@ help: Replace with `next(*x for x in xs)`
 3 | # snapshot: unnecessary-iterable-allocation-for-first-element
   - [*x for x in xs][0]
 4 + next(*x for x in xs)
-5 | # snapshot: unnecessary-iterable-allocation-for-first-element
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

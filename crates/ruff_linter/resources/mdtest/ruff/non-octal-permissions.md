@@ -36,7 +36,6 @@ info: Current value of 755 (0o1363) sets permissions: u=-wx, g=rw-, o=-wx
 info: Suggested value of 0o755 sets permissions: u=rwx, g=r-x, o=r-x
 help: Replace with octal literal
   |
-8 | )
   - Path("a/b").mkdir(parents=True, parent_mode=755)  # snapshot: non-octal-permissions
 9 + Path("a/b").mkdir(parents=True, parent_mode=0o755)  # snapshot: non-octal-permissions
   |
@@ -354,7 +353,6 @@ help: Replace with octal literal
 64 | # snapshot: non-octal-permissions
    - os.fchmod(0, 493)  # 0o755
 65 + os.fchmod(0, 0o755)  # 0o755
-66 | # snapshot: non-octal-permissions
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -396,7 +394,6 @@ help: Replace with octal literal
 68 | # snapshot: non-octal-permissions
    - os.chmod("foo", 0000)  # Error
 69 + os.chmod("foo", 0o0000)  # Error
-70 | # snapshot: non-octal-permissions
    |
 ```
 

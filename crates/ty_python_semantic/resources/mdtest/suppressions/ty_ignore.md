@@ -210,7 +210,6 @@ help: Remove the unused suppression comment
 1 | # snapshot
   - a = 10 / 2  # ty: ignore[division-by-zero, unresolved-reference]
 2 + a = 10 / 2
-3 | # snapshot
   |
 ```
 
@@ -231,7 +230,6 @@ help: Remove the unused suppression code
 4 | # snapshot
   - a = 10 / 0  # ty: ignore[invalid-assignment, division-by-zero, unresolved-reference]
 5 + a = 10 / 0  # ty: ignore[division-by-zero, unresolved-reference]
-6 | # snapshot
   |
 
 
@@ -245,7 +243,6 @@ help: Remove the unused suppression code
 4 | # snapshot
   - a = 10 / 0  # ty: ignore[invalid-assignment, division-by-zero, unresolved-reference]
 5 + a = 10 / 0  # ty: ignore[invalid-assignment, division-by-zero]
-6 | # snapshot
   |
 ```
 

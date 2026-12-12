@@ -30,9 +30,9 @@ help: Use `math.pi`
   |
 1 + import math
 2 | r = 3.1  # OK
+--------------------------------------------------------------------------------
   - A = 3.14 * r ** 2  # snapshot: hardcoded-math-constant
 3 + A = math.pi * r ** 2  # snapshot: hardcoded-math-constant
-4 | C = 6.28 * r  # snapshot: hardcoded-math-constant
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -53,10 +53,9 @@ help: Use `math.tau`
   |
 1 + import math
 2 | r = 3.1  # OK
-3 | A = 3.14 * r ** 2  # snapshot: hardcoded-math-constant
+--------------------------------------------------------------------------------
   - C = 6.28 * r  # snapshot: hardcoded-math-constant
 4 + C = math.tau * r  # snapshot: hardcoded-math-constant
-5 | e = 2.71  # snapshot: hardcoded-math-constant
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -75,11 +74,9 @@ help: Use `math.e`
   |
 1 + import math
 2 | r = 3.1  # OK
-3 | A = 3.14 * r ** 2  # snapshot: hardcoded-math-constant
-4 | C = 6.28 * r  # snapshot: hardcoded-math-constant
+--------------------------------------------------------------------------------
   - e = 2.71  # snapshot: hardcoded-math-constant
 5 + e = math.e  # snapshot: hardcoded-math-constant
-6 | r = 3.15  # OK
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -158,7 +155,6 @@ help: Use `math.pi`
 25 | # Full-precision literals are still reported, with the same unsafe fix.
    - r = 3.141592653589793  # snapshot: hardcoded-math-constant
 26 + r = math.pi  # snapshot: hardcoded-math-constant
-27 | e = 2.718281828459045  # error: 5 [hardcoded-math-constant] "Replace `2.718281828459045` with `math.e`"
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

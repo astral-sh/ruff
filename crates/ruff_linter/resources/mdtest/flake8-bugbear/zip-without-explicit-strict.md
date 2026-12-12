@@ -80,7 +80,6 @@ help: Add explicit value for parameter `strict=`
 9  | # snapshot: zip-without-explicit-strict
    - zip(zip("a", strict=True), "b")
 10 + zip(zip("a", strict=True), "b", strict=False)
-11 | zip(range(3), strict=True)
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -136,7 +135,6 @@ help: Add explicit value for parameter `strict=`
 23 | # snapshot: zip-without-explicit-strict
    - zip([1, 2, 3], repeat(1, times=4))
 24 + zip([1, 2, 3], repeat(1, times=4), strict=False)
-25 | import builtins
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

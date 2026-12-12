@@ -58,7 +58,6 @@ help: Remove unused import: `foo3`
   -     import foo3; \
   - x = 1
 3 +     x = 1
-4 | if True:
   |
 ```
 

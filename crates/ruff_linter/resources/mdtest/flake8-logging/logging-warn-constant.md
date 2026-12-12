@@ -30,7 +30,6 @@ help: Replace `logging.WARN` with `logging.WARNING`
   -     logging.WARN
 5 |     logging.WARNING
 6 +     logging.WARNING
-7 | def func():
   |
 ```
 

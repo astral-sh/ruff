@@ -425,7 +425,6 @@ help: Merge `isinstance` calls
 1 | # snapshot: duplicate-isinstance-call
   - isinstance(f"{0:\x22}", int) or isinstance(f"{0:\x22}", str)
 2 + isinstance(f"{0:\x22}", (int, str))
-3 | # snapshot: duplicate-isinstance-call
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

@@ -105,7 +105,6 @@ help: Replace with `True`
 3 | # snapshot: expr-or-true
   - a or "" or True  # SIM222
 4 + a or True  # SIM222
-5 | # snapshot: expr-or-true
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -126,7 +125,6 @@ help: Replace with `"foo"`
 5 | # snapshot: expr-or-true
   - a or "foo" or True or "bar"  # SIM222
 6 + a or "foo"  # SIM222
-7 | # snapshot: expr-or-true
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -147,7 +145,6 @@ help: Replace with `True`
 7 | # snapshot: expr-or-true
   - a or 0 or True  # SIM222
 8 + a or True  # SIM222
-9 | # snapshot: expr-or-true
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -168,7 +165,6 @@ help: Replace with `1`
 9  | # snapshot: expr-or-true
    - a or 1 or True or 2  # SIM222
 10 + a or 1  # SIM222
-11 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -189,7 +185,6 @@ help: Replace with `True`
 11 | # snapshot: expr-or-true
    - a or 0.0 or True  # SIM222
 12 + a or True  # SIM222
-13 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -210,7 +205,6 @@ help: Replace with `0.1`
 13 | # snapshot: expr-or-true
    - a or 0.1 or True or 0.2  # SIM222
 14 + a or 0.1  # SIM222
-15 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -234,7 +228,6 @@ help: Replace with `True`
 15 | # snapshot: expr-or-true
    - a or [] or True  # SIM222
 16 + a or True  # SIM222
-17 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -255,7 +248,6 @@ help: Replace with `True`
 17 | # snapshot: expr-or-true
    - a or list([]) or True  # SIM222
 18 + a or True  # SIM222
-19 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -276,7 +268,6 @@ help: Replace with `[1]`
 19 | # snapshot: expr-or-true
    - a or [1] or True or [2]  # SIM222
 20 + a or [1]  # SIM222
-21 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -297,7 +288,6 @@ help: Replace with `list([1])`
 21 | # snapshot: expr-or-true
    - a or list([1]) or True or list([2])  # SIM222
 22 + a or list([1])  # SIM222
-23 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -320,7 +310,6 @@ help: Replace with `True`
 23 | # snapshot: expr-or-true
    - a or {} or True  # SIM222
 24 + a or True  # SIM222
-25 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -341,7 +330,6 @@ help: Replace with `True`
 25 | # snapshot: expr-or-true
    - a or dict() or True  # SIM222
 26 + a or True  # SIM222
-27 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -362,7 +350,6 @@ help: Replace with `{1: 1}`
 27 | # snapshot: expr-or-true
    - a or {1: 1} or True or {2: 2}  # SIM222
 28 + a or {1: 1}  # SIM222
-29 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -383,7 +370,6 @@ help: Replace with `dict({1: 1})`
 29 | # snapshot: expr-or-true
    - a or dict({1: 1}) or True or dict({2: 2})  # SIM222
 30 + a or dict({1: 1})  # SIM222
-31 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -406,7 +392,6 @@ help: Replace with `True`
 31 | # snapshot: expr-or-true
    - a or set() or True  # SIM222
 32 + a or True  # SIM222
-33 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -427,7 +412,6 @@ help: Replace with `True`
 33 | # snapshot: expr-or-true
    - a or set(set()) or True  # SIM222
 34 + a or True  # SIM222
-35 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -448,7 +432,6 @@ help: Replace with `{1}`
 35 | # snapshot: expr-or-true
    - a or {1} or True or {2}  # SIM222
 36 + a or {1}  # SIM222
-37 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -469,7 +452,6 @@ help: Replace with `set({1})`
 37 | # snapshot: expr-or-true
    - a or set({1}) or True or set({2})  # SIM222
 38 + a or set({1})  # SIM222
-39 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -492,7 +474,6 @@ help: Replace with `True`
 39 | # snapshot: expr-or-true
    - a or () or True  # SIM222
 40 + a or True  # SIM222
-41 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -513,7 +494,6 @@ help: Replace with `True`
 41 | # snapshot: expr-or-true
    - a or tuple(()) or True  # SIM222
 42 + a or True  # SIM222
-43 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -534,7 +514,6 @@ help: Replace with `(1,)`
 43 | # snapshot: expr-or-true
    - a or (1,) or True or (2,)  # SIM222
 44 + a or (1,)  # SIM222
-45 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -555,7 +534,6 @@ help: Replace with `tuple((1,))`
 45 | # snapshot: expr-or-true
    - a or tuple((1,)) or True or tuple((2,))  # SIM222
 46 + a or tuple((1,))  # SIM222
-47 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -578,7 +556,6 @@ help: Replace with `True`
 47 | # snapshot: expr-or-true
    - a or frozenset() or True  # SIM222
 48 + a or True  # SIM222
-49 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -599,7 +576,6 @@ help: Replace with `True`
 49 | # snapshot: expr-or-true
    - a or frozenset(frozenset()) or True  # SIM222
 50 + a or True  # SIM222
-51 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -620,7 +596,6 @@ help: Replace with `frozenset({1})`
 51 | # snapshot: expr-or-true
    - a or frozenset({1}) or True or frozenset({2})  # SIM222
 52 + a or frozenset({1})  # SIM222
-53 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -641,7 +616,6 @@ help: Replace with `frozenset(frozenset({1}))`
 53 | # snapshot: expr-or-true
    - a or frozenset(frozenset({1})) or True or frozenset(frozenset({2}))  # SIM222
 54 + a or frozenset(frozenset({1}))  # SIM222
-55 | # Inside test `a` is simplified.
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -668,7 +642,6 @@ help: Replace with `True`
 57 | # snapshot: expr-or-true
    - bool(a or [1] or True or [2])  # SIM222
 58 + bool(True)  # SIM222
-59 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -689,7 +662,6 @@ help: Replace with `True`
 59 | # snapshot: expr-or-true
    - assert a or [1] or True or [2]  # SIM222
 60 + assert True  # SIM222
-61 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -748,7 +720,6 @@ help: Replace with `True`
 65 | # snapshot: expr-or-true
    - 0 if a or [1] or True or [2] else 1  # SIM222
 66 + 0 if True else 1  # SIM222
-67 | # snapshot: expr-or-true
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1020,7 +991,6 @@ help: Replace with `"bar"`
 127 | # snapshot: expr-or-true
     - print(f"{''}{''}" or "bar")
 128 + print("bar")
-129 | # snapshot: expr-or-true
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1041,7 +1011,6 @@ help: Replace with `f"{1}{''}"`
 129 | # snapshot: expr-or-true
     - print(f"{1}{''}" or "bar")
 130 + print(f"{1}{''}")
-131 | # Regression test for: https://github.com/astral-sh/ruff/issues/14237
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1103,7 +1072,6 @@ help: Replace with `f"{b''}"`
 158 | # snapshot: expr-or-true
     - print(f"{b''}" or "bar")  # SIM222
 159 + print(f"{b''}")  # SIM222
-160 | x = 1
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1128,7 +1096,6 @@ help: Replace with `f"{x=}"`
 161 | # snapshot: expr-or-true
     - print(f"{x=}" or "bar")  # SIM222
 162 + print(f"{x=}")  # SIM222
-163 | # snapshot: expr-or-true
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1149,7 +1116,6 @@ help: Replace with `lambda: 1`
 163 | # snapshot: expr-or-true
     - (lambda: 1) or True  # SIM222
 164 + lambda: 1  # SIM222
-165 | # snapshot: expr-or-true
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1170,7 +1136,6 @@ help: Replace with `(i for i in range(1))`
 165 | # snapshot: expr-or-true
     - (i for i in range(1)) or "bar"  # SIM222
 166 + (i for i in range(1))  # SIM222
-167 | # https://github.com/astral-sh/ruff/issues/21136
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1212,7 +1177,6 @@ help: Replace with `True`
 179 | # snapshot: expr-or-true
     - tuple("") or True  # SIM222
 180 + True  # SIM222
-181 | tuple(t"") or True  # OK
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1248,7 +1212,6 @@ help: Replace with `f"{x}abc"`
 190 | # snapshot: expr-or-true
     - print(f"{x}abc" or "bar")  # SIM222
 191 + print(f"{x}abc")  # SIM222
-192 | # An empty f-string part in an implicit concatenation guarantees nothing
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

@@ -35,7 +35,6 @@ help: Remove assignment to unused variable `x`
 5 |     # snapshot: unused-variable
   -     x, y = 1, 2  # this triggers F841 as it's just a simple assignment where unpacking isn't needed
 6 +     _x, y = 1, 2  # this triggers F841 as it's just a simple assignment where unpacking isn't needed
-7 | def f():
   |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -50,7 +49,6 @@ help: Remove assignment to unused variable `y`
 5 |     # snapshot: unused-variable
   -     x, y = 1, 2  # this triggers F841 as it's just a simple assignment where unpacking isn't needed
 6 +     x, _y = 1, 2  # this triggers F841 as it's just a simple assignment where unpacking isn't needed
-7 | def f():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -103,7 +101,6 @@ help: Remove assignment to unused variable `coords`
 19 |     # snapshot: unused-variable
    -     coords = (x, y) = 1, 2
 20 +     (x, y) = 1, 2
-21 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -816,7 +813,6 @@ help: Remove assignment to unused variable `coords3`
 7 |     # snapshot: unused-variable
   -     coords3 = (x3, y3) = (1, 2)
 8 +     (x3, y3) = (1, 2)
-9 | def f():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -915,7 +911,6 @@ help: Remove assignment to unused variable `toplevel`
 27 |     # snapshot: unused-variable
    -     toplevel = tt = 1
 28 +     tt = 1
-29 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -930,7 +925,6 @@ help: Remove assignment to unused variable `tt`
 27 |     # snapshot: unused-variable
    -     toplevel = tt = 1
 28 +     toplevel = 1
-29 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

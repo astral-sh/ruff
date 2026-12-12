@@ -103,7 +103,6 @@ help: Import from `unittest.mock` instead
 2 |     # snapshot: deprecated-mock-import
   -     import mock
 3 +     from unittest import mock
-4 | if True:
   |
 ```
 
@@ -127,7 +126,6 @@ help: Import from `unittest.mock` instead
   -     import mock, sys
 6 +     import sys
 7 +     from unittest import mock
-8 | if True:
   |
 ```
 
@@ -146,12 +144,11 @@ error[UP026]: `mock` is deprecated, use `unittest.mock`
 9 |     from mock import *
   |     ^^^^^^^^^^^^^^^^^^
 help: Import from `unittest.mock` instead
-   |
-8  |     # snapshot: deprecated-mock-import
-   -     from mock import *
-9  +     from unittest.mock import *
-10 | # snapshot: deprecated-mock-import
-   |
+  |
+8 |     # snapshot: deprecated-mock-import
+  -     from mock import *
+9 +     from unittest.mock import *
+  |
 ```
 
 ```py
@@ -170,7 +167,6 @@ help: Import from `unittest.mock` instead
 10 | # snapshot: deprecated-mock-import
    - import mock.mock
 11 + from unittest import mock
-12 | # snapshot: deprecated-mock-import
    |
 ```
 
@@ -193,7 +189,6 @@ help: Import from `unittest.mock` instead
    - import contextlib, mock, sys
 13 + import contextlib, sys
 14 + from unittest import mock
-15 | # snapshot: deprecated-mock-import
    |
 ```
 
@@ -238,7 +233,6 @@ help: Import from `unittest.mock` instead
 18 | # snapshot: deprecated-mock-import
    - from mock import mock
 19 + from unittest import mock
-20 | # snapshot: deprecated-mock-import
    |
 ```
 
@@ -277,7 +271,6 @@ help: Import from `unittest.mock` instead
 24 |     c,
 25 | )
 26 + from unittest import mock
-27 | # snapshot: deprecated-mock-import
    |
 ```
 
@@ -313,7 +306,6 @@ help: Import from `unittest.mock` instead
    -     mock,
 32 | )
 33 + from unittest import mock
-34 |
    |
 ```
 
@@ -354,7 +346,6 @@ help: Import from `unittest.mock` instead
 39 |     c
 40 | )
 41 + from unittest import mock
-42 | # snapshot: deprecated-mock-import
    |
 ```
 
@@ -395,7 +386,6 @@ help: Import from `unittest.mock` instead
 46 +     c
 47 | )
 48 + from unittest import mock
-49 | # snapshot: deprecated-mock-import
    |
 ```
 
@@ -418,7 +408,6 @@ help: Import from `unittest.mock` instead
    - from mock import mock, a, b, c
 50 + from unittest.mock import a, b, c
 51 + from unittest import mock
-52 | # snapshot: deprecated-mock-import
    |
 ```
 
@@ -439,7 +428,6 @@ help: Import from `unittest.mock` instead
    - from mock import a, b, c, mock
 52 + from unittest.mock import a, b, c
 53 + from unittest import mock
-54 | if True:
    |
 ```
 
@@ -481,7 +469,6 @@ help: Import from `unittest.mock` instead
 59 |             c
 60 |         )
 61 +         from unittest import mock
-62 | # OK
    |
 ```
 
@@ -511,7 +498,6 @@ help: Import from `unittest.mock` instead
    - import mock, mock
 67 + from unittest import mock
 68 + from unittest import mock
-69 | # snapshot: deprecated-mock-import
    |
 ```
 
@@ -533,7 +519,6 @@ help: Import from `unittest.mock` instead
 68 | # snapshot: deprecated-mock-import
    - import mock as foo
 69 + from unittest import mock as foo
-70 | # snapshot: deprecated-mock-import
    |
 ```
 
@@ -553,7 +538,6 @@ help: Import from `unittest.mock` instead
 70 | # snapshot: deprecated-mock-import
    - from mock import mock as foo
 71 + from unittest import mock as foo
-72 | if True:
    |
 ```
 
@@ -602,7 +586,6 @@ help: Import from `unittest.mock` instead
 82 +     from unittest import mock as foo
 83 +     from unittest import mock as bar
 84 +     from unittest import mock
-85 | if True:
    |
 ```
 
@@ -625,7 +608,6 @@ help: Import from `unittest.mock` instead
 84 +     from unittest import mock as foo
 85 +     from unittest import mock as bar
 86 +     from unittest import mock
-87 | # OK.
    |
 ```
 

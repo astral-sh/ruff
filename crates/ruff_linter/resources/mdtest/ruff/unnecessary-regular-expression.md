@@ -62,7 +62,6 @@ help: Replace with `s.replace("abc", "")`
 5 | # snapshot: unnecessary-regular-expression
   - re.sub("abc", "", s)
 6 + s.replace("abc", "")
-7 | def dashrepl(matchobj):
   |
 ```
 
@@ -173,7 +172,6 @@ help: Replace with `s.split("abc")`
 29 | # snapshot: unnecessary-regular-expression
    - re.split("abc", s)
 30 + s.split("abc")
-31 | re.sub("ab[c]", "", s)
    |
 ```
 
@@ -249,7 +247,6 @@ help: Replace with `s.replace("abc", "")`
    -     s,  # string
    - )
 53 + s.replace("abc", "")
-54 | re.sub(r"a", r"\g<0>\g<0>\g<0>", "a")
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -342,7 +339,6 @@ help: Replace with `"a".replace(r"a", r"\?")`
 71 | # snapshot: unnecessary-regular-expression
    - re.sub(r"a", r"\?", "a")
 72 + "a".replace(r"a", r"\?")
-73 | # snapshot: unnecessary-regular-expression
    |
 ```
 
@@ -437,7 +433,6 @@ help: Replace with `haystack.replace(pat1, "")`
 5 | # snapshot: unnecessary-regular-expression
   - re.sub(pat1, "", haystack)
 6 + haystack.replace(pat1, "")
-7 | if pat4 := pat1:
   |
 ```
 
@@ -494,7 +489,6 @@ help: Replace with `"abc" not in s`
 5 | # snapshot: unnecessary-regular-expression
   - re.search("abc", s) is None
 6 + "abc" not in s
-7 | # snapshot: unnecessary-regular-expression
   |
 ```
 
@@ -516,7 +510,6 @@ help: Replace with `"abc" in s`
 7 | # snapshot: unnecessary-regular-expression
   - re.search("abc", s) is not None
 8 + "abc" in s
-9 | # snapshot: unnecessary-regular-expression
   |
 ```
 
@@ -538,7 +531,6 @@ help: Replace with `not s.startswith("abc")`
 9  | # snapshot: unnecessary-regular-expression
    - re.match("abc", s) is None
 10 + not s.startswith("abc")
-11 | # snapshot: unnecessary-regular-expression
    |
 ```
 
@@ -560,7 +552,6 @@ help: Replace with `s.startswith("abc")`
 11 | # snapshot: unnecessary-regular-expression
    - re.match("abc", s) is not None
 12 + s.startswith("abc")
-13 | # snapshot: unnecessary-regular-expression
    |
 ```
 
@@ -582,7 +573,6 @@ help: Replace with `s != "abc"`
 13 | # snapshot: unnecessary-regular-expression
    - re.fullmatch("abc", s) is None
 14 + s != "abc"
-15 | # snapshot: unnecessary-regular-expression
    |
 ```
 
@@ -604,7 +594,6 @@ help: Replace with `s == "abc"`
 15 | # snapshot: unnecessary-regular-expression
    - re.fullmatch("abc", s) is not None
 16 + s == "abc"
-17 | if (
    |
 ```
 
@@ -710,7 +699,6 @@ help: Replace with `b_src.replace(rb"x", b"y")`
 5 | # snapshot: unnecessary-regular-expression
   - re.sub(rb"x", b"y", b_src)
 6 + b_src.replace(rb"x", b"y")
-7 | # snapshot: unnecessary-regular-expression
   |
 ```
 
@@ -778,7 +766,6 @@ help: Replace with `b_src.split(rb"abc")`
 13 | # snapshot: unnecessary-regular-expression
    - re.split(rb"abc", b_src)
 14 + b_src.split(rb"abc")
-15 | re.sub(rb"ab[c]", b"", b_src)
    |
 ```
 

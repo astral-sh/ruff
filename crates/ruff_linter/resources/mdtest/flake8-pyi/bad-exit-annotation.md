@@ -307,7 +307,6 @@ help: Annotate star-args with `object`
 155 |     # snapshot: bad-exit-annotation
     -     async def __aexit__(self, /, typ: type[BaseException] | None, *args: Any) -> Awaitable[None]: ... # PYI036: Bad star-args annotation
 156 +     async def __aexit__(self, /, typ: type[BaseException] | None, *args: object) -> Awaitable[None]: ... # PYI036: Bad star-args annotation
-157 | class BadSix:
     |
 ```
 

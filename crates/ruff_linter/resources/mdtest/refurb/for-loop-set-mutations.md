@@ -33,7 +33,6 @@ help: Replace with `.update()`
   - for x in [1, 2, 3]:
   -     s.add(x)
 3 + s.update([1, 2, 3])
-4 | # snapshot: for-loop-set-mutations
   |
 ```
 
@@ -56,7 +55,6 @@ help: Replace with `.update()`
   - for x in {1, 2, 3}:
   -     s.add(x)
 6 + s.update({1, 2, 3})
-7 | # snapshot: for-loop-set-mutations
   |
 ```
 
@@ -74,13 +72,12 @@ error[FURB142]: Use of `set.add()` in a for loop
 10 | |     s.add(x)
    | |____________^
 help: Replace with `.update()`
-   |
-8  | # snapshot: for-loop-set-mutations
-   - for x in (1, 2, 3):
-   -     s.add(x)
-9  + s.update((1, 2, 3))
-10 | # snapshot: for-loop-set-mutations
-   |
+  |
+8 | # snapshot: for-loop-set-mutations
+  - for x in (1, 2, 3):
+  -     s.add(x)
+9 + s.update((1, 2, 3))
+  |
 ```
 
 ```py
@@ -102,7 +99,6 @@ help: Replace with `.difference_update()`
    - for x in (1, 2, 3):
    -     s.discard(x)
 12 + s.difference_update((1, 2, 3))
-13 | # snapshot: for-loop-set-mutations
    |
 ```
 
@@ -125,7 +121,6 @@ help: Replace with `.update()`
    - for x in (1, 2, 3):
    -     s.add(x + 1)
 15 + s.update(x + 1 for x in (1, 2, 3))
-16 | # snapshot: for-loop-set-mutations
    |
 ```
 
@@ -148,7 +143,6 @@ help: Replace with `.update()`
    - for x, y in ((1, 2), (3, 4)):
    -     s.add((x, y))
 18 + s.update((x, y) for x, y in ((1, 2), (3, 4)))
-19 | num = 123
    |
 ```
 
@@ -175,7 +169,6 @@ help: Replace with `.update()`
    - for x in (1, 2, 3):
    -     s.add(num)
 22 + s.update(num for x in (1, 2, 3))
-23 | # snapshot: for-loop-set-mutations
    |
 ```
 
@@ -198,7 +191,6 @@ help: Replace with `.update()`
    - for x in (1, 2, 3):
    -     s.add((num, x))
 25 + s.update((num, x) for x in (1, 2, 3))
-26 | # snapshot: for-loop-set-mutations
    |
 ```
 
@@ -221,7 +213,6 @@ help: Replace with `.update()`
    - for x in (1, 2, 3):
    -     s.add(x + num)
 28 + s.update(x + num for x in (1, 2, 3))
-29 | # snapshot: for-loop-set-mutations # https://github.com/astral-sh/ruff/issues/15936
    |
 ```
 
@@ -244,7 +235,6 @@ help: Replace with `.update()`
    - for x in 1, 2, 3:
    -     s.add(x)
 31 + s.update((1, 2, 3))
-32 | # snapshot: for-loop-set-mutations
    |
 ```
 
@@ -267,7 +257,6 @@ help: Replace with `.update()`
    - for x in 1, 2, 3:
    -     s.add(f"{x}")
 34 + s.update(f"{x}" for x in (1, 2, 3))
-35 | # snapshot: for-loop-set-mutations
    |
 ```
 
@@ -302,7 +291,6 @@ help: Replace with `.update()`
    - ):
    -     s.add(f"{x}")
 40 + ))
-41 | # False negative
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -363,7 +351,6 @@ help: Replace with `.difference_update()`
    - for x in lambda: 0:
    -     s.discard(-x)
 75 + s.difference_update(-x for x in (lambda: 0))
-76 | # snapshot: for-loop-set-mutations
    |
 ```
 
@@ -386,7 +373,6 @@ help: Replace with `.update()`
    - for x in (1,) if True else (2,):
    -     s.add(-x)
 78 + s.update(-x for x in ((1,) if True else (2,)))
-79 | # snapshot: for-loop-set-mutations # don't add extra parens
    |
 ```
 
@@ -411,7 +397,6 @@ help: Replace with `.difference_update()`
    - for x in (lambda: 0):
    -     s.discard(-x)
 81 + s.difference_update(-x for x in (lambda: 0))
-82 | # snapshot: for-loop-set-mutations
    |
 ```
 
@@ -438,7 +423,6 @@ help: Replace with `.update()`
    - for x in ((1,) if True else (2,)):
    -     s.add(-x)
 84 + s.update(-x for x in ((1,) if True else (2,)))
-85 | # snapshot: for-loop-set-mutations # don't add parens directly in function call
    |
 ```
 
@@ -463,7 +447,6 @@ help: Replace with `.difference_update()`
    - for x in lambda: 0:
    -     s.discard(x)
 87 + s.difference_update(lambda: 0)
-88 | # snapshot: for-loop-set-mutations
    |
 ```
 
@@ -486,7 +469,6 @@ help: Replace with `.update()`
    - for x in (1,) if True else (2,):
    -     s.add(x)
 90 + s.update((1,) if True else (2,))
-91 | # snapshot: for-loop-set-mutations # https://github.com/astral-sh/ruff/issues/21098
    |
 ```
 
@@ -509,7 +491,6 @@ help: Replace with `.update()`
    - for x in ("abc", "def"):
    -     s.add(c for c in x)
 93 + s.update((c for c in x) for x in ("abc", "def"))
-94 | # snapshot: for-loop-set-mutations # don't add extra parens for already parenthesized generators
    |
 ```
 

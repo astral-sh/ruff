@@ -76,7 +76,6 @@ help: Replace with `min(x, y)`
 9  |
    - x if x <= y else y  # snapshot: if-expr-min-max
 10 + min(x, y)  # snapshot: if-expr-min-max
-11 | y if x > y else x  # snapshot: if-expr-min-max
    |
 ```
 
@@ -100,7 +99,6 @@ error[FURB136]: Replace `y if x > y else x` with `min(x, y)`
    | ^^^^^^^^^^^^^^^^^
 help: Replace with `min(x, y)`
    |
-10 | x if x <= y else y  # snapshot: if-expr-min-max
    - y if x > y else x  # snapshot: if-expr-min-max
 11 + min(x, y)  # snapshot: if-expr-min-max
 12 |
@@ -145,7 +143,6 @@ help: Replace with `max(y, x)`
 16 |
    - y if x <= y else x  # snapshot: if-expr-min-max
 17 + max(y, x)  # snapshot: if-expr-min-max
-18 | x + y if x > y else y  # OK
    |
 ```
 

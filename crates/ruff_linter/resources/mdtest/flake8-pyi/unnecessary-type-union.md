@@ -29,7 +29,6 @@ help: Combine multiple `type` members
 4 | # snapshot: unnecessary-type-union
   - s: builtins.type[int] | builtins.type[str] | builtins.type[complex]
 5 + s: type[int | str | complex]
-6 | # error: [unnecessary-type-union] "type[int | str | float]"
   |
 ```
 
@@ -53,7 +52,6 @@ help: Combine multiple `type` members
 10 | # snapshot: unnecessary-type-union
    - v: Union[type[float], type[complex]]
 11 + v: type[Union[float, complex]]
-12 | # snapshot: unnecessary-type-union
    |
 ```
 
@@ -75,7 +73,6 @@ help: Combine multiple `type` members
 12 | # snapshot: unnecessary-type-union
    - w: Union[type[Union[float, int]], type[complex]]
 13 + w: type[Union[Union[float, int], complex]]
-14 | # error: [unnecessary-type-union] "type[Union[Union[float, int], complex]]"
    |
 ```
 
@@ -99,7 +96,6 @@ help: Combine multiple `type` members
 18 | # snapshot: unnecessary-type-union
    - z: Union[type[complex], Union[Union[type[Union[float, int]]]]]
 19 + z: type[Union[complex, Union[float, int]]]
-20 | # snapshot: unnecessary-type-union
    |
 ```
 
@@ -121,7 +117,6 @@ help: Combine multiple `type` members
 20 | # snapshot: unnecessary-type-union
    - def func(arg: type[int] | str | type[float]) -> None: ...
 21 + def func(arg: type[int | float] | str) -> None: ...
-22 | x: type[int | str | float]
    |
 ```
 
@@ -159,7 +154,6 @@ help: Combine multiple `type` members
 3 | # snapshot: unnecessary-type-union
   - item: type[requests_mock.Mocker] | type[httpretty] = requests_mock.Mocker
 4 + item: type[requests_mock.Mocker | httpretty] = requests_mock.Mocker
-5 | def func():
   |
 ```
 
@@ -221,7 +215,6 @@ help: Combine multiple `type` members
    -         type[requests_mock.Mocker], # another comment
    -         type[httpretty], type[str]] = requests_mock.Mocker
 11 +     item3: type[Union[requests_mock.Mocker, httpretty, str]] = requests_mock.Mocker
-12 | w: Union[type[float, int], type[complex]]
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

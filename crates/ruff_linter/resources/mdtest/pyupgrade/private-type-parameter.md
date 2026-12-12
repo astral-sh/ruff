@@ -161,7 +161,6 @@ help: Rename type parameter to remove leading underscores
   -     var: _T
 2 + class Foo[T: str]:
 3 +     var: T
-4 | # snapshot: private-type-parameter
   |
 ```
 
@@ -184,7 +183,6 @@ help: Rename type parameter to remove leading underscores
   -     var: _T
 5 + class Foo[T: (str, bytes)]:
 6 +     var: T
-7 | # snapshot: private-type-parameter
   |
 ```
 
@@ -203,14 +201,13 @@ error[UP049]: Generic class uses private type parameters
 8 | class Foo[_T = int]:
   |           ^^
 help: Rename type parameter to remove leading underscores
-   |
-7  | # snapshot: private-type-parameter
-   - class Foo[_T = int]:
-   -     var: _T
-8  + class Foo[T = int]:
-9  +     var: T
-10 | # snapshot: private-type-parameter
-   |
+  |
+7 | # snapshot: private-type-parameter
+  - class Foo[_T = int]:
+  -     var: _T
+8 + class Foo[T = int]:
+9 +     var: T
+  |
 ```
 
 Variadic tuple parameters retain their `*` marker.
@@ -234,7 +231,6 @@ help: Rename type parameter to remove leading underscores
    -     var: tuple[*_Ts]
 11 + class Foo[*Ts]:
 12 +     var: tuple[*Ts]
-13 | # snapshot: private-type-parameter
    |
 ```
 
@@ -259,7 +255,6 @@ help: Rename type parameter to remove leading underscores
    -     var: _P
 14 + class C[**P]:
 15 +     var: P
-16 | from typing import Callable
    |
 ```
 

@@ -118,7 +118,6 @@ help: Use `Self` as return type
 43 |         self, other: Bad
    -     ) -> Bad: ...
 44 +     ) -> typing.Self: ...
-45 | class AlsoBad(int, builtins.object): ...
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -228,7 +227,6 @@ help: Use `Self` as return type
    -         int
    -     ]: ...
 96 +     ) -> typing.Self: ...
-97 | class BadIterator2(
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -278,7 +276,6 @@ help: Use `Self` as return type
     -         int
     -     ]: ...
 114 +     ) -> typing.Self: ...
-115 | class BadIterator4(Iterator[int]):
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -311,7 +308,6 @@ help: Use `Self` as return type
     -         int
     -     ]: ...
 122 +     ) -> typing.Self: ...
-123 | class IteratorReturningIterable:
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -350,7 +346,6 @@ help: Use `Self` as return type
     -         str
     -     ]: ...
 133 +     ) -> typing.Self: ...
-134 | class AsyncIteratorReturningAsyncIterable:
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -494,7 +489,6 @@ help: Use `Self` as return type
 202 |     # snapshot: non-self-return-type
     -     def __enter__(self: NonGeneric1) -> NonGeneric1: ...
 203 +     def __enter__(self) -> typing.Self: ...
-204 | class NonGeneric2(tuple):
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -516,7 +510,6 @@ help: Use `Self` as return type
 205 |     # snapshot: non-self-return-type
     -     def __new__(cls: Type[NonGeneric2]) -> NonGeneric2: ...
 206 +     def __new__(cls) -> typing.Self: ...
-207 | class Generic1[T](list):
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

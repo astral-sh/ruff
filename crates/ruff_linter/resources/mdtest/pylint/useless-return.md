@@ -32,7 +32,6 @@ help: Remove useless `return` statement
 6 |     # snapshot: useless-return
   -     return None  # [useless-return]
 7 +     # [useless-return]
-8 | class SomeClass:
   |
 ```
 
@@ -57,7 +56,6 @@ help: Remove useless `return` statement
 11 |         # snapshot: useless-return
    -         return None  # [useless-return]
 12 +         # [useless-return]
-13 | def print_python_version():
    |
 ```
 
@@ -108,7 +106,6 @@ help: Remove useless `return` statement
 36 |     # snapshot: useless-return
    -     return None  # [useless-return]
 37 +     # [useless-return]
-38 | class BaseCache:
    |
 ```
 
@@ -137,7 +134,6 @@ help: Remove useless `return` statement
    |
 45 |         # snapshot: useless-return
    -         return None
-46 | def print_python_version():
    |
 ```
 
@@ -184,7 +180,6 @@ help: Remove useless `return` statement
 57 |         # snapshot: useless-return
    -         return None  # trailing comment is preserved
 58 +         # trailing comment is preserved
-59 | def print_python_version():
    |
 ```
 

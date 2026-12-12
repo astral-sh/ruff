@@ -25,7 +25,6 @@ help: Rewrite as a set comprehension
 1 | # snapshot: unnecessary-generator-set
   - even_nums = set(2 * x for x in range(3))
 2 + even_nums = {2 * x for x in range(3)}
-3 | # snapshot: unnecessary-generator-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -58,7 +57,6 @@ help: Rewrite as a set comprehension
 5 |     2 * x + 1 for x in range(3)
   - )
 6 + }
-7 | # snapshot: unnecessary-generator-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -81,7 +79,6 @@ help: Rewrite using `set()`
 7 | # snapshot: unnecessary-generator-set
   - x = set(x for x in range(3))
 8 + x = set(range(3))
-9 | # snapshot: unnecessary-generator-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -113,7 +110,6 @@ help: Rewrite using `set()`
    -     x for x in range(3)
    - )
 10 + x = set(range(3))
-11 | # snapshot: unnecessary-generator-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -136,7 +132,6 @@ help: Rewrite as a set comprehension
 13 | # snapshot: unnecessary-generator-set
    - set((2 * x for x in range(3)))
 14 + {2 * x for x in range(3)}
-15 | # snapshot: unnecessary-generator-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -159,7 +154,6 @@ help: Rewrite as a set comprehension
 15 | # snapshot: unnecessary-generator-set
    - set(((2 * x for x in range(3))))
 16 + {2 * x for x in range(3)}
-17 | # snapshot: unnecessary-generator-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -186,7 +180,6 @@ help: Rewrite as a set comprehension
 17 | # snapshot: unnecessary-generator-set
    - set((((2 * x for x in range(3)))))
 18 + {2 * x for x in range(3)}
-19 | # snapshot: unnecessary-generator-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -211,7 +204,6 @@ help: Rewrite as a set comprehension
 19 | # snapshot: unnecessary-generator-set
    - set((0 for _ in []),)
 20 + {0 for _ in []}
-21 | # snapshot: unnecessary-generator-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -305,7 +297,6 @@ help: Rewrite as a set comprehension
 1 | # snapshot: unnecessary-generator-set
   - small_nums = f"{set(a if a < 6 else 0 for a in range(3))}"
 2 + small_nums = f"{ {a if a < 6 else 0 for a in range(3)} }"
-3 | def f(x):
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -331,7 +322,6 @@ help: Rewrite as a set comprehension
 5 | # snapshot: unnecessary-generator-set
   - print(f"Hello {set(f(a) for a in 'abc')} World")
 6 + print(f"Hello { {f(a) for a in 'abc'} } World")
-7 | # snapshot: unnecessary-generator-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -354,7 +344,6 @@ help: Rewrite as a set comprehension
 7 | # snapshot: unnecessary-generator-set
   - print(f"Hello { set(f(a) for a in 'abc') } World")
 8 + print(f"Hello { {f(a) for a in 'abc'} } World")
-9 | # snapshot: unnecessary-generator-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -377,7 +366,6 @@ help: Rewrite using `set()`
 9  | # snapshot: unnecessary-generator-set
    - print(f"Hello {set(a for a in range(3))} World")
 10 + print(f"Hello {set(range(3))} World")
-11 | # snapshot: unnecessary-generator-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -399,7 +387,6 @@ help: Rewrite using `set()`
 12 | # snapshot: unnecessary-generator-set
    - print(f"{set(a for a in 'abc') - set(a for a in 'ab')}")
 13 + print(f"{set('abc') - set(a for a in 'ab')}")
-14 | # snapshot: unnecessary-generator-set
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -414,7 +401,6 @@ help: Rewrite using `set()`
 12 | # snapshot: unnecessary-generator-set
    - print(f"{set(a for a in 'abc') - set(a for a in 'ab')}")
 13 + print(f"{set(a for a in 'abc') - set('ab')}")
-14 | # snapshot: unnecessary-generator-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -483,7 +469,6 @@ help: Rewrite as a set comprehension
 3 | # snapshot: unnecessary-generator-set
   - print(t"Hello {set(f(a) for a in 'abc')} World")
 4 + print(t"Hello { {f(a) for a in 'abc'} } World")
-5 | # snapshot: unnecessary-generator-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -506,7 +491,6 @@ help: Rewrite as a set comprehension
 5 | # snapshot: unnecessary-generator-set
   - print(t"Hello { set(f(a) for a in 'abc') } World")
 6 + print(t"Hello { {f(a) for a in 'abc'} } World")
-7 | # snapshot: unnecessary-generator-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -529,7 +513,6 @@ help: Rewrite as a set comprehension
 7 | # snapshot: unnecessary-generator-set
   - small_nums = t"{set(a if a < 6 else 0 for a in range(3))}"
 8 + small_nums = t"{ {a if a < 6 else 0 for a in range(3)} }"
-9 | # snapshot: unnecessary-generator-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -550,7 +533,6 @@ help: Rewrite using `set()`
 9  | # snapshot: unnecessary-generator-set
    - print(t"Hello {set(a for a in range(3))} World")
 10 + print(t"Hello {set(range(3))} World")
-11 | # snapshot: unnecessary-generator-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -572,7 +554,6 @@ help: Rewrite using `set()`
 12 | # snapshot: unnecessary-generator-set
    - print(t"{set(a for a in 'abc') - set(a for a in 'ab')}")
 13 + print(t"{set('abc') - set(a for a in 'ab')}")
-14 | # snapshot: unnecessary-generator-set
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -587,7 +568,6 @@ help: Rewrite using `set()`
 12 | # snapshot: unnecessary-generator-set
    - print(t"{set(a for a in 'abc') - set(a for a in 'ab')}")
 13 + print(t"{set(a for a in 'abc') - set('ab')}")
-14 | # snapshot: unnecessary-generator-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

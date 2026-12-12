@@ -274,7 +274,6 @@ help: Remove `.replace()` call
 54 | # snapshot: fromisoformat-replace-z
    - datetime.fromisoformat("Z2025-01-01T00:00:00Z".strip("Z") + "+00:00")
 55 + datetime.fromisoformat("Z2025-01-01T00:00:00Z")
-56 | datetime.fromisoformat(date.replace("Z"))
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

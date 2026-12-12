@@ -153,7 +153,6 @@ help: Remove commented-out code
   |
 3 |     # snapshot:
   -     # b = c
-4 | dictionary = {
   |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```

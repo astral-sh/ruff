@@ -27,7 +27,6 @@ help: Remove `.keys()`
 3 | # snapshot: in-dict-keys
   - key in obj.keys()  # SIM118
 4 + key in obj  # SIM118
-5 | # snapshot: in-dict-keys
   |
 ```
 
@@ -47,7 +46,6 @@ help: Remove `.keys()`
 5 | # snapshot: in-dict-keys
   - key not in obj.keys()  # SIM118
 6 + key not in obj  # SIM118
-7 | # snapshot: in-dict-keys
   |
 ```
 
@@ -67,7 +65,6 @@ help: Remove `.keys()`
 7 | # snapshot: in-dict-keys
   - foo["bar"] in obj.keys()  # SIM118
 8 + foo["bar"] in obj  # SIM118
-9 | # snapshot: in-dict-keys
   |
 ```
 
@@ -87,7 +84,6 @@ help: Remove `.keys()`
 9  | # snapshot: in-dict-keys
    - foo["bar"] not in obj.keys()  # SIM118
 10 + foo["bar"] not in obj  # SIM118
-11 | # snapshot: in-dict-keys
    |
 ```
 
@@ -109,7 +105,6 @@ help: Remove `.keys()`
 11 | # snapshot: in-dict-keys
    - foo['bar'] in obj.keys()  # SIM118
 12 + foo['bar'] in obj  # SIM118
-13 | # snapshot: in-dict-keys
    |
 ```
 
@@ -131,7 +126,6 @@ help: Remove `.keys()`
 13 | # snapshot: in-dict-keys
    - foo['bar'] not in obj.keys()  # SIM118
 14 + foo['bar'] not in obj  # SIM118
-15 | # snapshot: in-dict-keys
    |
 ```
 
@@ -151,7 +145,6 @@ help: Remove `.keys()`
 15 | # snapshot: in-dict-keys
    - foo() in obj.keys()  # SIM118
 16 + foo() in obj  # SIM118
-17 | # snapshot: in-dict-keys
    |
 ```
 
@@ -171,7 +164,6 @@ help: Remove `.keys()`
 17 | # snapshot: in-dict-keys
    - foo() not in obj.keys()  # SIM118
 18 + foo() not in obj  # SIM118
-19 | # snapshot: in-dict-keys
    |
 ```
 
@@ -218,7 +210,6 @@ help: Remove `.keys()`
 26 | # snapshot: in-dict-keys
    - [k for k in obj.keys()]  # SIM118
 27 + [k for k in obj]  # SIM118
-28 | # snapshot: in-dict-keys
    |
 ```
 
@@ -238,7 +229,6 @@ help: Remove `.keys()`
 28 | # snapshot: in-dict-keys
    - {k for k in obj.keys()}  # SIM118
 29 + {k for k in obj}  # SIM118
-30 | # snapshot: in-dict-keys
    |
 ```
 
@@ -258,7 +248,6 @@ help: Remove `.keys()`
 30 | # snapshot: in-dict-keys
    - {k: k for k in obj.keys()}  # SIM118
 31 + {k: k for k in obj}  # SIM118
-32 | # snapshot: in-dict-keys
    |
 ```
 
@@ -278,7 +267,6 @@ help: Remove `.keys()`
 32 | # snapshot: in-dict-keys
    - (k for k in obj.keys())  # SIM118
 33 + (k for k in obj)  # SIM118
-34 | # snapshot: in-dict-keys
    |
 ```
 
@@ -298,7 +286,6 @@ help: Remove `.keys()`
 34 | # snapshot: in-dict-keys
    - key in (obj or {}).keys()  # SIM118
 35 + key in (obj or {})  # SIM118
-36 | # snapshot: in-dict-keys
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -319,7 +306,6 @@ help: Remove `.keys()`
 36 | # snapshot: in-dict-keys
    - (key) in (obj or {}).keys()  # SIM118
 37 + (key) in (obj or {})  # SIM118
-38 | from typing import KeysView
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -357,7 +343,6 @@ help: Remove `.keys()`
 46 | # snapshot: in-dict-keys
    - key in obj.keys()and foo
 47 + key in obj and foo
-48 | # snapshot: in-dict-keys
    |
 ```
 
@@ -377,7 +362,6 @@ help: Remove `.keys()`
 48 | # snapshot: in-dict-keys
    - (key in obj.keys())and foo
 49 + (key in obj)and foo
-50 | # snapshot: in-dict-keys
    |
 ```
 
@@ -399,7 +383,6 @@ help: Remove `.keys()`
 50 | # snapshot: in-dict-keys
    - key in (obj.keys())and foo
 51 + key in (obj)and foo
-52 | from builtins import dict as SneakyDict
    |
 ```
 

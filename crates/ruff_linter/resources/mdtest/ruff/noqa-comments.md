@@ -290,7 +290,6 @@ help: Use `ruff: ignore` instead
 1 | # snapshot: noqa-comments
   - import math  # noqa
 2 + import math  # ruff: ignore[F401]
-3 | # snapshot: noqa-comments
   |
 ```
 

@@ -26,7 +26,6 @@ help: Rewrite as a dict comprehension
 1 | # snapshot: unnecessary-generator-dict
   - dict((x, x) for x in range(3))
 2 + {x: x for x in range(3)}
-3 | # snapshot: unnecessary-generator-dict
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -87,7 +86,6 @@ help: Rewrite as a dict comprehension
 1 | # snapshot: unnecessary-generator-dict
   - y = f'{dict((x, x) for x in range(3))}'
 2 + y = f'{ {x: x for x in range(3)} }'
-3 | # snapshot: unnecessary-generator-dict
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -108,7 +106,6 @@ help: Rewrite as a dict comprehension
 3 | # snapshot: unnecessary-generator-dict
   - print(f'Hello {dict((x, x) for x in range(3))} World')
 4 + print(f'Hello { {x: x for x in range(3)} } World')
-5 | # snapshot: unnecessary-generator-dict
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -131,7 +128,6 @@ help: Rewrite as a dict comprehension
 5 | # snapshot: unnecessary-generator-dict
   - print(f"Hello {dict((x, x) for x in 'abc')} World")
 6 + print(f"Hello { {x: x for x in 'abc'} } World")
-7 | # snapshot: unnecessary-generator-dict
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -154,7 +150,6 @@ help: Rewrite as a dict comprehension
 7 | # snapshot: unnecessary-generator-dict
   - print(f'Hello {dict((x, x) for x in "abc")} World')
 8 + print(f'Hello { {x: x for x in "abc"} } World')
-9 | # snapshot: unnecessary-generator-dict
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -175,7 +170,6 @@ help: Rewrite as a dict comprehension
 9  | # snapshot: unnecessary-generator-dict
    - print(f'Hello {dict((x,x) for x in "abc")} World')
 10 + print(f'Hello { {x: x for x in "abc"} } World')
-11 | # snapshot: unnecessary-generator-dict
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -197,7 +191,6 @@ help: Rewrite as a dict comprehension
 12 | # snapshot: unnecessary-generator-dict
    - f'{dict((x, x) for x in range(3)) | dict((x, x) for x in range(3))}'
 13 + f'{ {x: x for x in range(3)} | dict((x, x) for x in range(3))}'
-14 | # snapshot: unnecessary-generator-dict
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -212,7 +205,6 @@ help: Rewrite as a dict comprehension
 12 | # snapshot: unnecessary-generator-dict
    - f'{dict((x, x) for x in range(3)) | dict((x, x) for x in range(3))}'
 13 + f'{dict((x, x) for x in range(3)) | {x: x for x in range(3)} }'
-14 | # snapshot: unnecessary-generator-dict
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -234,7 +226,6 @@ help: Rewrite as a dict comprehension
 15 | # snapshot: unnecessary-generator-dict
    - f'{ dict((x, x) for x in range(3)) | dict((x, x) for x in range(3)) }'
 16 + f'{ {x: x for x in range(3)} | dict((x, x) for x in range(3)) }'
-17 | def f(x):
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -249,7 +240,6 @@ help: Rewrite as a dict comprehension
 15 | # snapshot: unnecessary-generator-dict
    - f'{ dict((x, x) for x in range(3)) | dict((x, x) for x in range(3)) }'
 16 + f'{ dict((x, x) for x in range(3)) | {x: x for x in range(3)} }'
-17 | def f(x):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

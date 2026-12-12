@@ -78,7 +78,6 @@ help: Use the `type` keyword
 6 | # snapshot: non-pep695-type-alias
   - x: TypeAlias = int
 7 + type x = int
-8 | # snapshot: non-pep695-type-alias
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

@@ -310,7 +310,6 @@ help: Remove unnecessary assignment
   -     a = 1
   -     return a  # snapshot: unnecessary-assign
 2 +     return 1
-3 | def x(y):
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -417,7 +416,6 @@ help: Remove unnecessary assignment
    -     queryset = Model.filter(a=1)
    -     return queryset  # snapshot: unnecessary-assign
 62 +     return Model.filter(a=1)
-63 | def str_to_bool(val):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -457,7 +455,6 @@ help: Remove unnecessary assignment
    -     val = 1
    -     return val  # snapshot: unnecessary-assign
 75 +     return 1
-76 | def str_to_bool(val):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -492,7 +489,6 @@ help: Remove unnecessary assignment
    -         x = f.read()
    -     return x  # snapshot: unnecessary-assign
 83 +         return f.read()
-84 | def foo():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -538,7 +534,6 @@ help: Remove unnecessary assignment
   -     formatted = formatted.replace("()", "").replace("  ", " ").strip()
   -     return formatted  # snapshot: unnecessary-assign
 4 +     return formatted.replace("()", "").replace("  ", " ").strip()
-5 | def get_queryset():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -915,7 +910,6 @@ help: Remove unnecessary assignment
   -         services = a["services"]
   -         return services  # snapshot: unnecessary-assign
 3 +         return a["services"]
-4 | def func(a: dict[str, int]) -> list[dict[str, int]]:
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -994,7 +988,6 @@ help: Remove unnecessary assignment
   -     x) = 1
   -     return x  # snapshot: unnecessary-assign
 2 +     return 1
-3 | def f():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1056,7 +1049,6 @@ help: Remove unnecessary assignment
   -     b=a
   -     return b  # snapshot: unnecessary-assign
 3 +     return a
-4 | def foo():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1080,7 +1072,6 @@ help: Remove unnecessary assignment
   -     b =a
   -     return b  # snapshot: unnecessary-assign
 7 +     return a
-8 | def foo():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1104,7 +1095,6 @@ help: Remove unnecessary assignment
    -     b= a
    -     return b  # snapshot: unnecessary-assign
 11 +     return a
-12 | def mavko_debari(P_kbar):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

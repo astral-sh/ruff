@@ -98,7 +98,6 @@ help: Remove unnecessary `else`
    -         raise Exception(z)
 30 +     b = 2
 31 +     raise Exception(z)
-32 | def foo3(x, y, z):
    |
 ```
 
@@ -234,7 +233,6 @@ help: Remove unnecessary `else`
 73 +         raise Exception(False)
 74 +     except ValueError:
 75 +         raise Exception(None)
-76 | def bar1(x, y, z):
    |
 ```
 

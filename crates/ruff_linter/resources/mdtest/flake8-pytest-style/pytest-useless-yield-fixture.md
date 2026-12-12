@@ -42,7 +42,6 @@ help: Replace `yield` with `return`
 17 |     # snapshot: pytest-useless-yield-fixture
    -     yield resource
 18 +     return resource
-19 | import typing
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

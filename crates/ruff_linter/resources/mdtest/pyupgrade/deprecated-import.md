@@ -634,7 +634,6 @@ help: Import from `collections.abc`
 97 | # snapshot: deprecated-import
    - from typing import KeysView
 98 + from collections.abc import KeysView
-99 | # snapshot: deprecated-import
    |
 ```
 
@@ -1053,7 +1052,6 @@ help: Import from `types`
 170 | # snapshot: deprecated-import
     - from typing_extensions import get_original_bases
 171 + from types import get_original_bases
-172 | # snapshot: deprecated-import
     |
 ```
 
@@ -1234,7 +1232,6 @@ help: Import from `typing`
     - from typing_extensions import no_type_check, no_type_check_decorator
 205 + from typing_extensions import no_type_check_decorator
 206 + from typing import no_type_check
-207 | # snapshot: deprecated-import
     |
 ```
 
@@ -1262,7 +1259,6 @@ help: Import from `collections.abc`
     -     Awaitable as Awaitable,
     - )
 207 + from collections.abc import Awaitable as Awaitable
-208 | # snapshot: deprecated-import
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1292,7 +1288,6 @@ help: Import from `collections.abc`
     -     Callable,
     - )
 211 + from collections.abc import Awaitable, Callable
-212 | # snapshot: deprecated-import
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1323,7 +1318,6 @@ help: Import from `collections.abc`
 218 |     cast,
 219 | )
 220 + from collections.abc import Awaitable
-221 | # snapshot: deprecated-import
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

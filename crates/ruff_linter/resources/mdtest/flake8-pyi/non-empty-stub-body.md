@@ -31,7 +31,6 @@ help: Replace function body with `...`
 6 |     # snapshot: non-empty-stub-body
   -     print("buzz")  # ERROR PYI010
 7 +     ...  # ERROR PYI010
-8 | def foo2():
   |
 ```
 
@@ -52,7 +51,6 @@ help: Replace function body with `...`
 9  |     # snapshot: non-empty-stub-body
    -     123  # ERROR PYI010
 10 +     ...  # ERROR PYI010
-11 | def bizz():
    |
 ```
 
@@ -73,7 +71,6 @@ help: Replace function body with `...`
 12 |     # snapshot: non-empty-stub-body
    -     x = 123  # ERROR PYI010
 13 +     ...  # ERROR PYI010
-14 | def foo3():
    |
 ```
 

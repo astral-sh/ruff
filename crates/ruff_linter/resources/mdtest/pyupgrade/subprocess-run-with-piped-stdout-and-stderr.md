@@ -31,7 +31,6 @@ help: Replace with `capture_output` keyword argument
 4 | # snapshot: subprocess-run-with-piped-stdout-and-stderr
   - output = run(["foo"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 5 + output = run(["foo"], capture_output=True)
-6 | # snapshot: subprocess-run-with-piped-stdout-and-stderr
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -52,7 +51,6 @@ help: Replace with `capture_output` keyword argument
 6 | # snapshot: subprocess-run-with-piped-stdout-and-stderr
   - output = subprocess.run(["foo"], stdout=subprocess.PIPE, stderr=subprocess.PIPE)
 7 + output = subprocess.run(["foo"], capture_output=True)
-8 | # snapshot: subprocess-run-with-piped-stdout-and-stderr
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -73,12 +71,11 @@ error[UP022]: Prefer `capture_output` over sending `stdout` and `stderr` to `PIP
 9 | output = subprocess.run(stdout=subprocess.PIPE, args=["foo"],  stderr=subprocess.PIPE)
   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Replace with `capture_output` keyword argument
-   |
-8  | # snapshot: subprocess-run-with-piped-stdout-and-stderr
-   - output = subprocess.run(stdout=subprocess.PIPE, args=["foo"],  stderr=subprocess.PIPE)
-9  + output = subprocess.run(capture_output=True, args=["foo"])
-10 | # snapshot: subprocess-run-with-piped-stdout-and-stderr
-   |
+  |
+8 | # snapshot: subprocess-run-with-piped-stdout-and-stderr
+  - output = subprocess.run(stdout=subprocess.PIPE, args=["foo"],  stderr=subprocess.PIPE)
+9 + output = subprocess.run(capture_output=True, args=["foo"])
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -292,7 +289,6 @@ help: Replace with `capture_output` keyword argument
 52 | # snapshot: subprocess-run-with-piped-stdout-and-stderr
    - subprocess.run(["foo"], stdout=subprocess.PIPE, stderr=(subprocess.PIPE), text=True)
 53 + subprocess.run(["foo"], capture_output=True, text=True)
-54 | # snapshot: subprocess-run-with-piped-stdout-and-stderr
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -313,7 +309,6 @@ help: Replace with `capture_output` keyword argument
 54 | # snapshot: subprocess-run-with-piped-stdout-and-stderr
    - subprocess.run(["foo"], stdout=(subprocess.PIPE), stderr=subprocess.PIPE, text=True)
 55 + subprocess.run(["foo"], capture_output=True, text=True)
-56 | # OK
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

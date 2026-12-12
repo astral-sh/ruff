@@ -25,7 +25,6 @@ help: Remove unnecessary builtin import
   |
 1 | # snapshot: unnecessary-builtin-import
   - from builtins import *
-2 | # snapshot: unnecessary-builtin-import
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -46,7 +45,6 @@ help: Remove unnecessary builtin import
 3 | # snapshot: unnecessary-builtin-import
   - from builtins import ascii, bytes, compile
 4 + from builtins import compile
-5 | from builtins import str as _str
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -69,7 +67,6 @@ help: Remove unnecessary builtin import
 7 | # snapshot: unnecessary-builtin-import
   - from six.moves import filter, zip, zip_longest
 8 + from six.moves import zip_longest
-9 | # snapshot: unnecessary-builtin-import
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -86,11 +83,10 @@ error[UP029]: Unnecessary builtin import: `open`
 10 | from io import open
    | ^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary builtin import
-   |
-9  | # snapshot: unnecessary-builtin-import
-   - from io import open
-10 | import io
-   |
+  |
+9 | # snapshot: unnecessary-builtin-import
+  - from io import open
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 

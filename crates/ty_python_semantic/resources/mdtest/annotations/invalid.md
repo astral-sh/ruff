@@ -869,7 +869,6 @@ help: Replace with `tuple[...]`
 4 | single: (((int)),)  # snapshot: invalid-type-form
   - outer: (((int), (str)))  # snapshot: invalid-type-form
 5 + outer: (tuple[(int), (str)])  # snapshot: invalid-type-form
-6 | # fmt: off
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1728,7 +1727,6 @@ help: Wrap in `Literal[...]`
 3 |     # snapshot: invalid-type-form
   -     value: True
 4 +     value: typing.Literal[True]
-5 | def unavailable(Literal: int, typing: int):
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

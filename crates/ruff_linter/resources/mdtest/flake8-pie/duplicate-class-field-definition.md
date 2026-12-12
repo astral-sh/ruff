@@ -63,7 +63,6 @@ help: Remove duplicate field definition for `bar`
    |
 19 |     # ...
    -     bar = StringField()  # snapshot: duplicate-class-field-definition
-20 | class User(BaseModel):  # ok
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

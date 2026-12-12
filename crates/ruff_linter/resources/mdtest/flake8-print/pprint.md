@@ -30,7 +30,6 @@ help: Remove `pprint`
   |
 4 |
   - pprint("Hello, world!")  # snapshot: pprint
-5 | pprint("Hello, world!", stream=None)  # error: [pprint]
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -65,7 +64,6 @@ help: Remove `pprint`
    |
 13 |
    - pprint.pprint("Hello, world!")  # snapshot: pprint
-14 | pprint.pprint("Hello, world!", stream=None)  # error: [pprint]
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -91,9 +89,7 @@ error[T203]: `pprint` found
    | ^^^^^^^^^^^^^
 help: Remove `pprint`
    |
-16 | pprint.pprint("Hello, world!", stream=sys.stdout)  # error: [pprint]
    - pprint.pprint("Hello, world!", stream=sys.stderr)  # snapshot: pprint
-17 | with tempfile.NamedTemporaryFile() as fp:
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

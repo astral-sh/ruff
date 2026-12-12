@@ -97,7 +97,6 @@ help: Remove unnecessary dict
 1 | # snapshot: unnecessary-spread
   - {"a": [], **{},}
 2 + {"a": [], }
-3 | # snapshot: unnecessary-spread
   |
 ```
 
@@ -117,7 +116,6 @@ help: Remove unnecessary dict
 3 | # snapshot: unnecessary-spread
   - {"a": [], **({}),}
 4 + {"a": [], }
-5 | # snapshot: unnecessary-spread
   |
 ```
 
@@ -137,7 +135,6 @@ help: Remove unnecessary dict
 5 | # snapshot: unnecessary-spread
   - {"a": [], **{}, 6: 3}
 6 + {"a": [],  6: 3}
-7 | # snapshot: unnecessary-spread
   |
 ```
 
@@ -157,7 +154,6 @@ help: Remove unnecessary dict
 7 | # snapshot: unnecessary-spread
   - {"a": [], **({}), 6: 3}
 8 + {"a": [],  6: 3}
-9 | # snapshot: unnecessary-spread
   |
 ```
 
@@ -185,7 +181,6 @@ help: Remove unnecessary dict
 11 |     # Comment
    - }, 6: 3}
 12 +  6: 3}
-13 | # snapshot: unnecessary-spread
    |
 ```
 

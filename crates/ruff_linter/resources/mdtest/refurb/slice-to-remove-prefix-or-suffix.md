@@ -84,7 +84,6 @@ help: Use removesuffix instead of ternary expression conditional upon endswith.
 15 |     # snapshot: slice-to-remove-prefix-or-suffix
    -     return filename[:-4] if filename.endswith(".txt") else filename
 16 +     return filename.removesuffix(".txt")
-17 | def remove_extension_via_ternary_with_len(filename: str, extension: str) -> str:
    |
 ```
 
@@ -105,7 +104,6 @@ help: Use removesuffix instead of ternary expression conditional upon endswith.
 18 |     # snapshot: slice-to-remove-prefix-or-suffix
    -     return filename[: -len(extension)] if filename.endswith(extension) else filename
 19 +     return filename.removesuffix(extension)
-20 | def remove_prefix(filename: str) -> str:
    |
 ```
 
@@ -128,7 +126,6 @@ help: Use removeprefix instead of ternary expression conditional upon startswith
 21 |     # snapshot: slice-to-remove-prefix-or-suffix
    -     return filename[4:] if filename.startswith("abc-") else filename
 22 +     return filename.removeprefix("abc-")
-23 | def remove_prefix_via_len(filename: str, prefix: str) -> str:
    |
 ```
 
@@ -289,7 +286,6 @@ help: Use removesuffix instead of ternary expression conditional upon endswith.
 6 |     # snapshot: slice-to-remove-prefix-or-suffix
   -     x = foo.bar.baz[: -len(SUFFIX)] if foo.bar.baz.endswith(SUFFIX) else foo.bar.baz
 7 +     x = foo.bar.baz.removesuffix(SUFFIX)
-8 | def remove_prefix_comparable_literal_expr() -> None:
   |
 ```
 

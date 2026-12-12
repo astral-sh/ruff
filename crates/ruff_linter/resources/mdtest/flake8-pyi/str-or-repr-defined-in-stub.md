@@ -38,7 +38,6 @@ help: Remove definition of `__str__`
 9  |     # snapshot: str-or-repr-defined-in-stub
    -     def __str__(self) -> builtins.str: ...  # Error: PYI029
 10 +     pass  # Error: PYI029
-11 | class ShouldRemove:
    |
 ```
 
@@ -73,7 +72,6 @@ help: Remove definition of `__str__`
    |
 14 |     # snapshot: str-or-repr-defined-in-stub
    -     def __str__(self) -> builtins.str: ...  # Error: PYI029
-15 | class NoReturnSpecified:
    |
 ```
 

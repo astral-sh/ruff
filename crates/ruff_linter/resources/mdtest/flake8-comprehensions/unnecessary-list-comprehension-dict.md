@@ -59,7 +59,6 @@ help: Rewrite as a dict comprehension
 3 | # snapshot: unnecessary-list-comprehension-dict
   - f'{dict([(s,s) for s in "ab"])}'
 4 + f'{ {s: s for s in "ab"} }'
-5 | # snapshot: unnecessary-list-comprehension-dict
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -80,7 +79,6 @@ help: Rewrite as a dict comprehension
 5 | # snapshot: unnecessary-list-comprehension-dict
   - f"{dict([(s,s) for s in 'ab'])}"
 6 + f"{ {s: s for s in 'ab'} }"
-7 | # snapshot: unnecessary-list-comprehension-dict
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -103,7 +101,6 @@ help: Rewrite as a dict comprehension
 7 | # snapshot: unnecessary-list-comprehension-dict
   - f"{dict([(s, s) for s in 'ab'])}"
 8 + f"{ {s: s for s in 'ab'} }"
-9 | # snapshot: unnecessary-list-comprehension-dict
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -126,7 +123,6 @@ help: Rewrite as a dict comprehension
 9  | # snapshot: unnecessary-list-comprehension-dict
    - f"{dict([(s,f(s)) for s in 'ab'])}"
 10 + f"{ {s: f(s) for s in 'ab'} }"
-11 | # snapshot: unnecessary-list-comprehension-dict
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -148,7 +144,6 @@ help: Rewrite as a dict comprehension
 12 | # snapshot: unnecessary-list-comprehension-dict
    - f'{dict([(s,s) for s in "ab"]) | dict([(s,s) for s in "ab"])}'
 13 + f'{ {s: s for s in "ab"} | dict([(s,s) for s in "ab"])}'
-14 | # snapshot: unnecessary-list-comprehension-dict
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -163,7 +158,6 @@ help: Rewrite as a dict comprehension
 12 | # snapshot: unnecessary-list-comprehension-dict
    - f'{dict([(s,s) for s in "ab"]) | dict([(s,s) for s in "ab"])}'
 13 + f'{dict([(s,s) for s in "ab"]) | {s: s for s in "ab"} }'
-14 | # snapshot: unnecessary-list-comprehension-dict
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

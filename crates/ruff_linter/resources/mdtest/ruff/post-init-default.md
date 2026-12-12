@@ -79,7 +79,6 @@ help: Use `dataclasses.InitVar` instead
    -     def __post_init__(self, bar = 11, baz = 11) -> None: ...
 22 +     bar: InitVar = 11
 23 +     def __post_init__(self, bar, baz = 11) -> None: ...
-24 | @dataclass
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -95,7 +94,6 @@ help: Use `dataclasses.InitVar` instead
    -     def __post_init__(self, bar = 11, baz = 11) -> None: ...
 22 +     baz: InitVar = 11
 23 +     def __post_init__(self, bar = 11, baz) -> None: ...
-24 | @dataclass
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -142,7 +140,6 @@ help: Use `dataclasses.InitVar` instead
    -     def __post_init__(self, bar: int = 11, baz: Something[Whatever | None] = 11) -> None: ...
 37 +     bar: InitVar[int] = 11
 38 +     def __post_init__(self, bar: int, baz: Something[Whatever | None] = 11) -> None: ...
-39 | @dataclass
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -158,7 +155,6 @@ help: Use `dataclasses.InitVar` instead
    -     def __post_init__(self, bar: int = 11, baz: Something[Whatever | None] = 11) -> None: ...
 37 +     baz: InitVar[Something[Whatever | None]] = 11
 38 +     def __post_init__(self, bar: int = 11, baz: Something[Whatever | None]) -> None: ...
-39 | @dataclass
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -193,7 +189,6 @@ help: Use `dataclasses.InitVar` instead
    -     def __post_init__(self, bar: int = 11, baz: int = 12) -> None: ...
 49 +     bar: InitVar[int] = 11
 50 +     def __post_init__(self, bar: int, baz: int = 12) -> None: ...
-51 | @dataclass
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -209,7 +204,6 @@ help: Use `dataclasses.InitVar` instead
    -     def __post_init__(self, bar: int = 11, baz: int = 12) -> None: ...
 49 +     baz: InitVar[int] = 12
 50 +     def __post_init__(self, bar: int = 11, baz: int) -> None: ...
-51 | @dataclass
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

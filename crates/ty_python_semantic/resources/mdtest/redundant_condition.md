@@ -3501,7 +3501,6 @@ help: Replace with `func()`
 27 |     # snapshot: redundant-condition
    -     selected = not func if flag else not func
 28 +     selected = not func() if flag else not func
-29 | def enclosing_scope_after_lambda():
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -3516,7 +3515,6 @@ help: Replace with `func()`
 27 |     # snapshot: redundant-condition
    -     selected = not func if flag else not func
 28 +     selected = not func if flag else not func()
-29 | def enclosing_scope_after_lambda():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -3707,15 +3705,14 @@ error[redundant-condition-strict]: Condition is always true
 4 |     elif isinstance(value, int):  # snapshot: redundant-condition-strict
   |          ^^^^^^^^^^^^^^^^^^^^^^ Inferred type is `Literal[True]`
 help: Add an `else` branch that calls `assert_never`
-   |
-1  + from typing import assert_never
-2  | def exhaustive(value: str | int):
+  |
+1 + from typing import assert_never
+2 | def exhaustive(value: str | int):
 --------------------------------------------------------------------------------
-7  |         print(value + 1)
-8  +     else:
-9  +         assert_never(value)
-10 | # fmt: off
-   |
+7 |         print(value + 1)
+8 +     else:
+9 +         assert_never(value)
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -3781,7 +3778,6 @@ help: Add an `else` branch that calls `assert_never`
 24 |         # Preserve this trailing body comment.
 25 +     else:
 26 +         assert_never(value)
-27 | def assignment_expression(value: str | int):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

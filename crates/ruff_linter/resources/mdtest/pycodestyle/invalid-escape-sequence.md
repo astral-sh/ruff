@@ -116,7 +116,6 @@ help: Use a raw string literal
 1 | # snapshot: invalid-escape-sequence
   - regex = '\.png$'
 2 + regex = r'\.png$'
-3 | # snapshot: invalid-escape-sequence
   |
 ```
 
@@ -136,7 +135,6 @@ help: Add backslash to escape sequence
 3 | # snapshot: invalid-escape-sequence
   - value = 'new line\nand invalid escape \_ here'
 4 + value = 'new line\nand invalid escape \\_ here'
-5 | def f():
   |
 ```
 
@@ -159,7 +157,6 @@ help: Use a raw string literal
 6 |     # snapshot: invalid-escape-sequence
   -     return'\.png$'
 7 +     return r'\.png$'
-8 | # snapshot: invalid-escape-sequence
   |
 ```
 

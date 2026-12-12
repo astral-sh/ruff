@@ -176,7 +176,6 @@ help: Replace with `None`; initialize within function
 21 |     import itertools
 22 +     if value is None:
 23 +         value = {}
-24 | # snapshot: mutable-parameter-default
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -253,7 +252,6 @@ help: Replace with `None`; initialize within function
 36 |     from sys import version_info
 37 +     if value is None:
 38 +         value = {}
-39 | # snapshot: mutable-parameter-default
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -282,7 +280,6 @@ help: Replace with `None`; initialize within function
 40 |     import os
 41 +     if value is None:
 42 +         value = {}
-43 | # snapshot: mutable-parameter-default
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

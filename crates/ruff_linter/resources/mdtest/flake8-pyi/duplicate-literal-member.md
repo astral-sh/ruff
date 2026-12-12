@@ -30,7 +30,6 @@ help: Remove duplicates
 6 | # error: 31 [duplicate-literal-member] "Duplicate literal member `False`"
   - x: Literal[True, False, True, False]  # PYI062 twice here
 7 + x: Literal[True, False]  # PYI062 twice here
-8 | # snapshot: duplicate-literal-member
   |
 ```
 
@@ -48,12 +47,11 @@ error[PYI062]: Duplicate literal member `1`
 9 | y: Literal[1, print("hello"), 3, Literal[4, 1]]  # PYI062 on the last 1
   |                                             ^
 help: Remove duplicates
-   |
-8  | # snapshot: duplicate-literal-member
-   - y: Literal[1, print("hello"), 3, Literal[4, 1]]  # PYI062 on the last 1
-9  + y: Literal[1, print("hello"), 3, 4]  # PYI062 on the last 1
-10 | # snapshot: duplicate-literal-member
-   |
+  |
+8 | # snapshot: duplicate-literal-member
+  - y: Literal[1, print("hello"), 3, Literal[4, 1]]  # PYI062 on the last 1
+9 + y: Literal[1, print("hello"), 3, 4]  # PYI062 on the last 1
+  |
 ```
 
 <!-- fmt:off -->
@@ -74,7 +72,6 @@ help: Remove duplicates
 10 | # snapshot: duplicate-literal-member
    - z: Literal[{1, 3, 5}, "foobar", {1,3,5}]  # PYI062 on the set literal
 11 + z: Literal[{1, 3, 5}, "foobar"]  # PYI062 on the set literal
-12 | # snapshot: duplicate-literal-member
    |
 ```
 
@@ -96,7 +93,6 @@ help: Remove duplicates
 12 | # snapshot: duplicate-literal-member
    - Literal[1, Literal[1]]  # once
 13 + Literal[1]  # once
-14 | # error: 23 [duplicate-literal-member] "Duplicate literal member `1`"
    |
 ```
 
@@ -129,7 +125,6 @@ help: Remove duplicates
 22 | # snapshot: duplicate-literal-member
    - t.Literal[1, t.Literal[2, t.Literal[1]]]  # once
 23 + t.Literal[1, 2]  # once
-24 | # snapshot: duplicate-literal-member
    |
 ```
 
@@ -176,7 +171,6 @@ help: Remove duplicates
 3 | # snapshot: duplicate-literal-member
   - MyType = Literal["foo", Literal[True, False, True], "bar"]  # PYI062
 4 + MyType = Literal["foo", True, False, "bar"]  # PYI062
-5 | n: Literal["No", "duplicates", "here", 1, "1"]
   |
 ```
 
@@ -198,7 +192,6 @@ help: Remove duplicates
 7 | # snapshot: duplicate-literal-member
   - Literal[Literal[Literal[1], Literal[1]]]  # once
 8 + Literal[1]  # once
-9 | # error: 45 [duplicate-literal-member] "Duplicate literal member `1`"
   |
 ```
 

@@ -50,7 +50,6 @@ help: Replace with `nums.extend((1, 2))`
    - nums.append(1)
    - nums.append(2)
 18 + nums.extend((1, 2))
-19 | pass
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -183,7 +182,6 @@ help: Replace with `nums.extend((1, 2, 3))`
    - nums.append(2)
    - nums.append(3)
 48 + nums.extend((1, 2, 3))
-49 | if True:
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -208,7 +206,6 @@ help: Replace with `nums.extend((1, 2))`
    -     nums.append(1)
    -     nums.append(2)
 53 +     nums.extend((1, 2))
-54 | if True:
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -280,7 +277,6 @@ help: Replace with `x.extend((1, 2))`
    -     x.append(1)
    -     x.append(2)
 68 +     x.extend((1, 2))
-69 | def yes_two(x: List[int]):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

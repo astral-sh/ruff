@@ -42,7 +42,6 @@ help: Remove unnecessary comprehension
 3 | # snapshot: unnecessary-comprehension-in-call
   - all([x.id for x in bar])
 4 + all(x.id for x in bar)
-5 | # snapshot: unnecessary-comprehension-in-call
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -65,7 +64,6 @@ help: Remove unnecessary comprehension
 5 | # snapshot: unnecessary-comprehension-in-call
   - any({x.id for x in bar})
 6 + any(x.id for x in bar)
-7 | # snapshot: unnecessary-comprehension-in-call
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -180,7 +178,6 @@ help: Remove unnecessary comprehension
 3 | # snapshot: unnecessary-comprehension-in-call
   - sum([x.val for x in bar], 0)
 4 + sum((x.val for x in bar), 0)
-5 | sum(x.val for x in bar)
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

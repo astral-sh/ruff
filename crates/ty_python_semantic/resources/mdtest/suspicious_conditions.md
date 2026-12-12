@@ -735,7 +735,6 @@ help: Alternatively, test the length of the iterable instead of its truthiness
 1 + from collections.abc import Iterable, Collection
 2 |
 --------------------------------------------------------------------------------
-7 | class Later: ...
   - def check_element(items: Iterable["Another"]):
 8 + def check_element(items: Collection["Another"]):
 9 |     if items:  # snapshot: truthiness-test-of-iterable
@@ -1246,7 +1245,6 @@ help: Alternatively, test the length of the iterable instead of its truthiness
 1  + from collections.abc import Callable, Iterable, Collection
 2  |
 --------------------------------------------------------------------------------
-18 |         pass
    - def check_mixed(predicate: Callable[[], bool], items: Iterable[int]):
 19 + def check_mixed(predicate: Callable[[], bool], items: Collection[int]):
 20 |     # snapshot: truthiness-test-of-callable

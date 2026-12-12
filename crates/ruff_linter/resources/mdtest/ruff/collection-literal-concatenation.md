@@ -143,7 +143,6 @@ help: Replace with `(7, 8, 9, *zoob)`
 37 | # snapshot: collection-literal-concatenation
    - quux = (7, 8, 9) + zoob
 38 + quux = (7, 8, 9, *zoob)
-39 | # snapshot: collection-literal-concatenation
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -184,7 +183,6 @@ help: Replace with `[*spom, 13, 14, 15]`
 42 | # snapshot: collection-literal-concatenation
    - eggs = spom + [13, 14, 15]
 43 + eggs = [*spom, 13, 14, 15]
-44 | # snapshot: collection-literal-concatenation
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -241,7 +239,6 @@ help: Replace with `("we all feel", *Fun.words)`
 48 | # snapshot: collection-literal-concatenation
    - astonishment = ("we all feel",) + Fun.words
 49 + astonishment = ("we all feel", *Fun.words)
-50 | # snapshot: collection-literal-concatenation
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -265,7 +262,6 @@ help: Replace with iterable unpacking
 51 | # snapshot: collection-literal-concatenation
    - chain = ["a", "b", "c"] + eggs + list(("yes", "no", "pants") + zoob)
 52 + chain = ["a", "b", "c", *eggs, *list(("yes", "no", "pants") + zoob)]
-53 |
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -280,7 +276,6 @@ help: Replace with `("yes", "no", "pants", *zoob)`
 51 | # snapshot: collection-literal-concatenation
    - chain = ["a", "b", "c"] + eggs + list(("yes", "no", "pants") + zoob)
 52 + chain = ["a", "b", "c"] + eggs + list(("yes", "no", "pants", *zoob))
-53 |
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -327,7 +322,6 @@ help: Replace with `[*foo]`
    - [] + foo + [
    - ]
 58 + [*foo]
-59 | # snapshot: collection-literal-concatenation
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -386,7 +380,6 @@ help: Replace with `[*a, 2, 3, 4]`
 64 | # snapshot: collection-literal-concatenation
    - b = a + [2, 3] + [4]
 65 + b = [*a, 2, 3, 4]
-66 | # snapshot: collection-literal-concatenation
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -409,7 +402,6 @@ help: Replace with `[*a(), 'b']`
 66 | # snapshot: collection-literal-concatenation
    - f"{a() + ['b']}"
 67 + f"{[*a(), 'b']}"
-68 | a = (1,) + [2]
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

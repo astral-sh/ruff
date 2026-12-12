@@ -158,7 +158,6 @@ help: Rewrite using `list()`
 28 | # snapshot: unnecessary-comprehension
    - any(len(symbol_table.get_by_type(symbol_type)) > 0 for symbol_type in[t for t in SymbolType])
 29 + any(len(symbol_table.get_by_type(symbol_type)) > 0 for symbol_type in list(SymbolType))
-30 | zz = [[1], [2], [3]]
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

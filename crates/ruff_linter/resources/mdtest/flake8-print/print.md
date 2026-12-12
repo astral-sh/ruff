@@ -26,7 +26,6 @@ help: Remove `print`
   |
 2 |
   - print("Hello, world!")  # snapshot: print
-3 | print("Hello, world!", file=None)  # error: [print]
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

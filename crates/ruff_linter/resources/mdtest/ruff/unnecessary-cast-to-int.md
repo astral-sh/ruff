@@ -83,7 +83,6 @@ help: Remove unnecessary `int` call
 12 | # snapshot: unnecessary-cast-to-int
    - int(hash(foo, bar))
 13 + hash(foo, bar)
-14 | # snapshot: unnecessary-cast-to-int
    |
 ```
 
@@ -107,7 +106,6 @@ help: Remove unnecessary `int` call
 14 | # snapshot: unnecessary-cast-to-int
    - int(int(''))
 15 + int('')
-16 | # snapshot: unnecessary-cast-to-int
    |
 ```
 
@@ -211,7 +209,6 @@ help: Remove unnecessary `int` call
 26 | # snapshot: unnecessary-cast-to-int
    - int(math.perm())
 27 + math.perm()
-28 | # snapshot: unnecessary-cast-to-int
    |
 ```
 
@@ -303,7 +300,6 @@ help: Remove unnecessary `int` call
 40 | # snapshot: unnecessary-cast-to-int
    - int(round(1., None))
 41 + round(1., None)
-42 | # snapshot: unnecessary-cast-to-int
    |
 ```
 
@@ -428,7 +424,6 @@ help: Remove unnecessary `int` call
 60 | # snapshot: unnecessary-cast-to-int
    - int(1 ** 1)
 61 + 1 ** 1
-62 | # snapshot: unnecessary-cast-to-int
    |
 ```
 
@@ -488,7 +483,6 @@ help: Remove unnecessary `int` call
 72 | # snapshot: unnecessary-cast-to-int
    - int(1 // 1)
 73 + 1 // 1
-74 | # snapshot: unnecessary-cast-to-int
    |
 ```
 
@@ -620,7 +614,6 @@ help: Remove unnecessary `int` call
 90 | # snapshot: unnecessary-cast-to-int
    - int(math.trunc())
 91 + math.trunc()
-92 | # snapshot: unnecessary-cast-to-int
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -751,7 +744,6 @@ help: Remove unnecessary `int` call
 109 | # snapshot: unnecessary-cast-to-int
     - int(round(unknown, None))
 110 + round(unknown, None)
-111 | int(round(1, unknown))
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1252,7 +1244,6 @@ help: Remove unnecessary `int` call
 249 | # snapshot: unnecessary-cast-to-int
     - int(1).real
 250 + (1).real
-251 | # snapshot: unnecessary-cast-to-int
     |
 ```
 

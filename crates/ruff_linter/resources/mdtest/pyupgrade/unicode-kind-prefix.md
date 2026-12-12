@@ -188,7 +188,6 @@ help: Remove unicode prefix
 25 | # snapshot: unicode-kind-prefix
    - x = u'hello'  # UP025
 26 + x = 'hello'  # UP025
-27 | # snapshot: unicode-kind-prefix
    |
 ```
 
@@ -208,7 +207,6 @@ help: Remove unicode prefix
 27 | # snapshot: unicode-kind-prefix
    - x = u"""hello"""  # UP025
 28 + x = """hello"""  # UP025
-29 | # snapshot: unicode-kind-prefix
    |
 ```
 
@@ -228,7 +226,6 @@ help: Remove unicode prefix
 29 | # snapshot: unicode-kind-prefix
    - x = u'''hello'''  # UP025
 30 + x = '''hello'''  # UP025
-31 | # error: 5 [unicode-kind-prefix] "Remove unicode literals from strings"
    |
 ```
 
@@ -261,10 +258,8 @@ error[UP025]: Remove unicode literals from strings
    |       ^^^^^^
 help: Remove unicode prefix
    |
-39 |
    - f"foo"u"bar"  # snapshot: unicode-kind-prefix
 40 + f"foo" "bar"  # snapshot: unicode-kind-prefix
-41 | f"foo" u"bar"  # snapshot: unicode-kind-prefix
    |
 ```
 
@@ -281,7 +276,6 @@ error[UP025]: Remove unicode literals from strings
    |        ^^^^^^
 help: Remove unicode prefix
    |
-40 | f"foo"u"bar"  # snapshot: unicode-kind-prefix
    - f"foo" u"bar"  # snapshot: unicode-kind-prefix
 41 + f"foo" "bar"  # snapshot: unicode-kind-prefix
 42 |
@@ -307,7 +301,6 @@ help: Remove unicode prefix
 44 | # snapshot: unicode-kind-prefix
    - ""u""
 45 + "" ""
-46 | # error: 3 [unicode-kind-prefix] "Remove unicode literals from strings"
    |
 ```
 
@@ -332,7 +325,6 @@ help: Remove unicode prefix
 48 | # snapshot: unicode-kind-prefix
    - """"""""""""""""""""u"hi"
 49 + """""""""""""""""""" "hi"
-50 | # snapshot: unicode-kind-prefix
    |
 ```
 

@@ -876,7 +876,6 @@ help: Move `Generic[K, V]` to the end of the bases list
 6 | # error: [missing-type-argument]
   - class Foo1(Generic[K, V], dict): ...  # snapshot: inconsistent-mro
 7 + class Foo1(dict, Generic[K, V]): ...  # snapshot: inconsistent-mro
-8 | # fmt: off
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -937,7 +936,6 @@ help: Move `Generic[K, V]` to the end of the bases list
 18 | # error: [missing-type-argument]
    - class Foo3(Generic[K, V], dict, metaclass=type): ...  # snapshot: inconsistent-mro
 19 + class Foo3(dict, Generic[K, V], metaclass=type): ...  # snapshot: inconsistent-mro
-20 | class Foo4(  # snapshot: inconsistent-mro
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

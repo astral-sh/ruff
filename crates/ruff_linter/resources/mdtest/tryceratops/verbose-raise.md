@@ -37,7 +37,6 @@ help: Remove exception name
 13 |         # snapshot: verbose-raise
    -         raise e
 14 +         raise
-15 | def good():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -100,7 +99,6 @@ help: Remove exception name
 50 |             # snapshot: verbose-raise
    -             raise e
 51 +             raise
-52 | def bad_that_needs_recursion_2():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

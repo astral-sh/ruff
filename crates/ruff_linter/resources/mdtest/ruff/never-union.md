@@ -43,7 +43,6 @@ help: Remove `NoReturn`
 5 | # snapshot: never-union
   - Union[NoReturn, int]
 6 + int
-7 | # snapshot: never-union
   |
 ```
 
@@ -81,7 +80,6 @@ help: Remove `NoReturn`
 9  | # snapshot: never-union
    - NoReturn | int
 10 + int
-11 | # snapshot: never-union
    |
 ```
 
@@ -134,7 +132,6 @@ help: Remove `NoReturn`
 14 | # snapshot: never-union
    - Union[NoReturn, int, float]
 15 + Union[int, float]
-16 | # snapshot: never-union
    |
 ```
 

@@ -129,7 +129,6 @@ help: Remove extraneous `f` prefix
 9  |     c = 1
    -     f"attribute docstring in a class body"  # snapshot: f-string-missing-placeholders
 10 +     "attribute docstring in a class body"  # snapshot: f-string-missing-placeholders
-11 | class Class:
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -543,7 +542,6 @@ help: Remove extraneous `f` prefix
 47 | # snapshot: f-string-missing-placeholders
    - f"{{{{x}}}}"
 48 + "{{x}}"
-49 | # snapshot: f-string-missing-placeholders
    |
 ```
 

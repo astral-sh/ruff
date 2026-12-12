@@ -75,7 +75,6 @@ help: Replace with raw string
 4 | # snapshot: unraw-re-pattern
   - re.compile('single free-spacing', flags=re.X)
 5 + re.compile(r'single free-spacing', flags=re.X)
-6 | # snapshot: unraw-re-pattern
   |
 ```
 
@@ -113,12 +112,11 @@ error[RUF039]: First argument to `re.split()` is not raw string
 9 | re.split("raw", r'second')
   |          ^^^^^
 help: Replace with raw string
-   |
-8  | # snapshot: unraw-re-pattern
-   - re.split("raw", r'second')
-9  + re.split(r"raw", r'second')
-10 | # snapshot: unraw-re-pattern
-   |
+  |
+8 | # snapshot: unraw-re-pattern
+  - re.split("raw", r'second')
+9 + re.split(r"raw", r'second')
+  |
 ```
 
 <!-- fmt:on -->
@@ -163,7 +161,6 @@ help: Replace with raw string
 12 | # snapshot: unraw-re-pattern
    - regex.compile('single free-spacing', flags=regex.X)
 13 + regex.compile(r'single free-spacing', flags=regex.X)
-14 | # snapshot: unraw-re-pattern
    |
 ```
 
@@ -205,7 +202,6 @@ help: Replace with raw string
 16 | # snapshot: unraw-re-pattern
    - regex.split("raw", r'second')
 17 + regex.split(r"raw", r'second')
-18 | # snapshot: unraw-re-pattern
    |
 ```
 
@@ -431,7 +427,6 @@ help: Replace with raw string
 9  | # snapshot: unraw-re-pattern
    - re.split(''U"""w"""U'')
 10 + re.split(r''U"""w"""U'')
-11 | # snapshot: unraw-re-pattern
    |
 
 
@@ -474,7 +469,6 @@ help: Replace with raw string
 12 | # snapshot: unraw-re-pattern
    - re.subn("()"r' am I'"??")
 13 + re.subn(r"()"r' am I'"??")
-14 | import regex
    |
 
 
@@ -488,7 +482,6 @@ help: Replace with raw string
 12 | # snapshot: unraw-re-pattern
    - re.subn("()"r' am I'"??")
 13 + re.subn("()"r' am I'r"??")
-14 | import regex
    |
 ```
 
@@ -546,7 +539,6 @@ help: Replace with raw string
 22 | # snapshot: unraw-re-pattern
    - regex.split(''U"""w"""U'')
 23 + regex.split(r''U"""w"""U'')
-24 | # snapshot: unraw-re-pattern
    |
 
 

@@ -79,7 +79,6 @@ help: Remove `readlines()`
 13 |     # snapshot: readlines-in-for
    -     c = {line.lower(): line.upper() for line in f.readlines()}
 14 +     c = {line.lower(): line.upper() for line in f}
-15 | with Path("FURB129.py").open() as f:
    |
 ```
 

@@ -37,7 +37,6 @@ help: Replace with `f.writelines`
   -         for line in lines:
   -             f.write(line)
 7 +         f.writelines(lines)
-8 | def _():
   |
 ```
 
@@ -63,7 +62,6 @@ help: Replace with `f.writelines`
    -         for line in lines:
    -             f.write(other_line)
 13 +         f.writelines(other_line for line in lines)
-14 | def _():
    |
 ```
 
@@ -99,7 +97,6 @@ help: Replace with `f.writelines`
    -         for line in lines:
    -             f.write(line.encode())
 23 +         f.writelines(line.encode() for line in lines)
-24 | def _():
    |
 ```
 
@@ -124,7 +121,6 @@ help: Replace with `f.writelines`
    -         for line in lines:
    -             f.write(line.upper())
 28 +         f.writelines(line.upper() for line in lines)
-29 | def _():
    |
 ```
 
@@ -165,7 +161,6 @@ help: Replace with `f.writelines`
    -             # a really important comment
    -             f.write(line)
 40 +         f.writelines(lines)
-41 | def _():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -193,7 +188,6 @@ help: Replace with `f.writelines`
    -         for () in a:
    -             f.write(())
 46 +         f.writelines(() for () in a)
-47 | def _():
    |
 ```
 
@@ -218,7 +212,6 @@ help: Replace with `f.writelines`
    -         for a, b, c in d:
    -             f.write((a, b))
 51 +         f.writelines((a, b) for a, b, c in d)
-52 | def _():
    |
 ```
 
@@ -243,7 +236,6 @@ help: Replace with `f.writelines`
    -         for [(), [a.b], (c,)] in d:
    -             f.write(())
 56 +         f.writelines(() for [(), [a.b], (c,)] in d)
-57 | def _():
    |
 ```
 
@@ -268,7 +260,6 @@ help: Replace with `f.writelines`
    -         for [([([a[b]],)],), [], (c[d],)] in e:
    -             f.write(())
 61 +         f.writelines(() for [([([a[b]],)],), [], (c[d],)] in e)
-62 | def _():
    |
 ```
 
@@ -297,7 +288,6 @@ help: Replace with `f.writelines`
    -         for char in "a", "b":
    -             f.write(char)
 66 +         f.writelines(("a", "b"))
-67 | def _():
    |
 ```
 
@@ -322,7 +312,6 @@ help: Replace with `f.writelines`
    -         for char in "a", "b":
    -             f.write(f"{char}")
 71 +         f.writelines(f"{char}" for char in ("a", "b"))
-72 | def _():
    |
 ```
 
@@ -477,7 +466,6 @@ help: Replace with `f.writelines`
     -         for l in lambda: 0:
     -             f.write(f"[{l}]")
 159 +         f.writelines(f"[{l}]" for l in (lambda: 0))
-160 | def _():
     |
 ```
 
@@ -502,7 +490,6 @@ help: Replace with `f.writelines`
     -         for l in (1,) if True else (2,):
     -             f.write(f"[{l}]")
 164 +         f.writelines(f"[{l}]" for l in ((1,) if True else (2,)))
-165 | def _():
     |
 ```
 
@@ -527,7 +514,6 @@ help: Replace with `f.writelines`
     -         for line in lambda: 0:
     -             f.write(line)
 169 +         f.writelines(lambda: 0)
-170 | def _():
     |
 ```
 
@@ -552,7 +538,6 @@ help: Replace with `f.writelines`
     -         for line in (1,) if True else (2,):
     -             f.write(line)
 174 +         f.writelines((1,) if True else (2,))
-175 | def _():
     |
 ```
 

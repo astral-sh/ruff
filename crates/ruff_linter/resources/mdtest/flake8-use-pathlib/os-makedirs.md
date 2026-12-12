@@ -29,7 +29,6 @@ help: Replace with `Path(...).mkdir(parents=True)`
 3 |
   - os.makedirs("a/b", 0o700, True, parent_mode=0o755)  # snapshot: os-makedirs
 4 + Path("a/b").mkdir(0o700, True, True, parent_mode=0o755)  # snapshot: os-makedirs
-5 | os.makedirs("a/b", parent_mode=0o755)  # snapshot: os-makedirs
   |
 ```
 
@@ -47,10 +46,8 @@ error[PTH103]: `os.makedirs()` should be replaced by `Path.mkdir(parents=True)`
   | ^^^^^^^^^^^
 help: Replace with `Path(...).mkdir(parents=True)`
   |
-4 | os.makedirs("a/b", 0o700, True, parent_mode=0o755)  # snapshot: os-makedirs
   - os.makedirs("a/b", parent_mode=0o755)  # snapshot: os-makedirs
 5 + Path("a/b").mkdir(parents=True, parent_mode=0o755)  # snapshot: os-makedirs
-6 | os.makedirs("a/b", 0o700, True, 0o755)  # snapshot: os-makedirs
   |
 ```
 

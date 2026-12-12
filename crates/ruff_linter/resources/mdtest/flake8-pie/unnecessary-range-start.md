@@ -23,7 +23,6 @@ help: Remove `start` argument
   |
   - range(0, 10)  # snapshot: unnecessary-range-start
 1 + range(10)  # snapshot: unnecessary-range-start
-2 | import builtins
   |
 ```
 
@@ -45,7 +44,6 @@ help: Remove `start` argument
 2 | import builtins
   - builtins.range(0, 10)  # snapshot: unnecessary-range-start
 3 + builtins.range(10)  # snapshot: unnecessary-range-start
-4 | range(x, 10)
   |
 ```
 
@@ -77,10 +75,8 @@ error[PIE808]: Unnecessary `start` argument in `range`
    |        ^
 help: Remove `start` argument
    |
-12 | range(0, stop=10)
    - range((0), 42)  # snapshot: unnecessary-range-start
 13 + range(42)  # snapshot: unnecessary-range-start
-14 | def f():
    |
 ```
 

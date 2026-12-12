@@ -32,7 +32,6 @@ help: Combine `if` statements using `and`
   -         c
 2 + if a and b:
 3 +     c
-4 | if a:
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -56,15 +55,14 @@ error[SIM102]: Use a single `if` statement instead of nested `if` statements
 9 | |     if c:
   | |_________^
 help: Combine `if` statements using `and`
-   |
-7  | # snapshot: collapsible-if
-   - elif b:
-   -     if c:
-   -         d
-8  + elif b and c:
-9  +     d
-10 | # snapshot: collapsible-if
-   |
+  |
+7 | # snapshot: collapsible-if
+  - elif b:
+  -     if c:
+  -         d
+8 + elif b and c:
+9 +     d
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -112,7 +110,6 @@ help: Combine `if` statements using `and`
 18 + if a and b:
 19 +     # Fixable due to placement of this comment.
 20 +     c
-21 | # OK
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

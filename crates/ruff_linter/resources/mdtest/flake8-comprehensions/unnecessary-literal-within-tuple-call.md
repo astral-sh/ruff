@@ -26,7 +26,6 @@ help: Rewrite as a tuple literal
 1 | # snapshot: unnecessary-literal-within-tuple-call
   - t1 = tuple([])
 2 + t1 = ()
-3 | # snapshot: unnecessary-literal-within-tuple-call
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -47,7 +46,6 @@ help: Rewrite as a tuple literal
 3 | # snapshot: unnecessary-literal-within-tuple-call
   - t2 = tuple([1, 2])
 4 + t2 = (1, 2)
-5 | # snapshot: unnecessary-literal-within-tuple-call
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -68,7 +66,6 @@ help: Remove the outer call to `tuple()`
 5 | # snapshot: unnecessary-literal-within-tuple-call
   - t3 = tuple((1, 2))
 6 + t3 = (1, 2)
-7 | # snapshot: unnecessary-literal-within-tuple-call
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -102,7 +99,6 @@ help: Rewrite as a tuple literal
 10 |     2
    - ])
 11 + )
-12 | # snapshot: unnecessary-literal-within-tuple-call
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -136,7 +132,6 @@ help: Remove the outer call to `tuple()`
    -     (1, 2)
    - )
 13 + t5 = (1, 2)
-14 | # snapshot: unnecessary-literal-within-tuple-call
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -166,7 +161,6 @@ help: Rewrite as a tuple literal
    -     [1, 2]
    - )
 17 + (1, 2)
-18 | # snapshot: unnecessary-literal-within-tuple-call
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -198,7 +192,6 @@ help: Rewrite as a tuple literal
 22 |     1, 2
    - ])
 23 + )
-24 | # snapshot: unnecessary-literal-within-tuple-call
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -230,7 +223,6 @@ help: Remove the outer call to `tuple()`
 26 |     1,
    - ))
 27 + )
-28 | # snapshot: unnecessary-literal-within-tuple-call
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -253,7 +245,6 @@ help: Rewrite as a tuple literal
 28 | # snapshot: unnecessary-literal-within-tuple-call
    - t6 = tuple([1])
 29 + t6 = (1,)
-30 | # snapshot: unnecessary-literal-within-tuple-call
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -274,7 +265,6 @@ help: Remove the outer call to `tuple()`
 30 | # snapshot: unnecessary-literal-within-tuple-call
    - t7 = tuple((1,))
 31 + t7 = (1,)
-32 | # snapshot: unnecessary-literal-within-tuple-call
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -299,7 +289,6 @@ help: Rewrite as a tuple literal
 32 | # snapshot: unnecessary-literal-within-tuple-call
    - t8 = tuple([1,])
 33 + t8 = (1,)
-34 | tuple([x for x in range(5)])
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -342,7 +331,6 @@ help: Rewrite as a tuple literal
 47 | # snapshot: unnecessary-literal-within-tuple-call
    - t9 = tuple([1],)
 48 + t9 = (1,)
-49 | # snapshot: unnecessary-literal-within-tuple-call
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

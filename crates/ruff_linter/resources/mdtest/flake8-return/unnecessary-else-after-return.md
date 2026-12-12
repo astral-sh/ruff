@@ -177,7 +177,6 @@ help: Remove unnecessary `else`
    -         return z
 48 +     b = 2
 49 +     return z
-50 | def foo3(x, y, z):
    |
 ```
 
@@ -313,7 +312,6 @@ help: Remove unnecessary `else`
 91 +         return False
 92 +     except ValueError:
 93 +         return None
-94 | def bar1(x, y, z):
    |
 ```
 
@@ -369,7 +367,6 @@ help: Remove unnecessary `else`
     -         pass
 120 +     # comment
 121 +     pass
-122 | def bar5():
     |
 ```
 
@@ -397,7 +394,6 @@ help: Remove unnecessary `else`
     -         pass
 127 +     # comment
 128 +     pass
-129 | def bar8():
     |
 ```
 
@@ -426,7 +422,6 @@ help: Remove unnecessary `else`
 132 |     # snapshot: unnecessary-else-after-return
     -     else: pass
 133 +     pass
-134 | x = 0
     |
 ```
 
@@ -472,7 +467,6 @@ help: Remove unnecessary `else`
     -         return z
 148 +     c = 3
 149 +     return z
-150 | def indent(x, y, w, z):
     |
 ```
 
@@ -577,7 +571,6 @@ help: Remove unnecessary `else`
   -         pass
 5 +     # comment
 6 +     pass
-7 | def bar7():
   |
 ```
 
@@ -607,7 +600,6 @@ help: Remove unnecessary `else`
    -         pass
 13 +     # comment
 14 +     pass
-15 | def bar9():
    |
 ```
 
@@ -673,7 +665,6 @@ help: Remove unnecessary `else`
 6 +       # comment
 7 +     c = 3
 8 +     return z
-9 | def indent(x, y, w, z):
   |
 ```
 

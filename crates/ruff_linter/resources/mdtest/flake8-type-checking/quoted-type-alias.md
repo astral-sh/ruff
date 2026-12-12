@@ -48,7 +48,6 @@ help: Remove quotes
 14 | # snapshot: quoted-type-alias
    - a: TypeAlias = 'int'  # TC008
 15 + a: TypeAlias = int  # TC008
-16 | b: TypeAlias = "Dict"  # OK
    |
 ```
 
@@ -77,7 +76,6 @@ help: Remove quotes
 21 | # snapshot: quoted-type-alias
    - f: TypeAlias = "Foo | None"  # TC008
 22 + f: TypeAlias = Foo | None  # TC008
-23 | g: TypeAlias = "OptStr"  # OK
    |
 ```
 
@@ -102,7 +100,6 @@ help: Remove quotes
 26 | # snapshot: quoted-type-alias
    - i: TypeAlias = Foo["str"]  # TC008
 27 + i: TypeAlias = Foo[str]  # TC008
-28 | j: TypeAlias = "Baz"  # OK
    |
 ```
 
@@ -126,7 +123,6 @@ help: Remove quotes
 30 | # snapshot: quoted-type-alias
    - l: TypeAlias = "int" | None  # TC008 (because TC010 is not enabled)
 31 + l: TypeAlias = int | None  # TC008 (because TC010 is not enabled)
-32 | # snapshot: quoted-type-alias
    |
 ```
 
@@ -181,7 +177,6 @@ help: Remove quotes
    - n: TypeAlias = ('int'  # TC008 (fix removes comment currently)
    -     ' | None')
 36 + n: TypeAlias = (int | None)
-37 | # snapshot: quoted-type-alias
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -296,7 +291,6 @@ help: Remove quotes
 52 | # snapshot: quoted-type-alias
    - type L = "int" | None  # TC008 (because TC010 is not enabled)
 53 + type L = int | None  # TC008 (because TC010 is not enabled)
-54 | # snapshot: quoted-type-alias
    |
 ```
 
@@ -351,7 +345,6 @@ help: Remove quotes
    - type N = ('int'  # TC008 (fix removes comment currently)
    -     ' | None')
 58 + type N = (int | None)
-59 | class Baz:
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -432,7 +425,6 @@ help: Remove quotes
    - | None"""
 74 + type O = (int
 75 + | None)
-76 |
    |
 ```
 
@@ -484,7 +476,6 @@ help: Remove quotes
    - | None""")
 82 + type P = (int
 83 + | None)
-84 | # snapshot: quoted-type-alias
    |
 ```
 

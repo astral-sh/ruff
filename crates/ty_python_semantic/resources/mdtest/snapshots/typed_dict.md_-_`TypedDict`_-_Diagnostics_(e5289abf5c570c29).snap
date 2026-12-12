@@ -208,7 +208,6 @@ help: Replace with 'name'
 42 |     # error: [invalid-typed-dict-key]
    -     person['nane'] = "Alice"  # fmt: skip
 43 +     person['name'] = "Alice"  # fmt: skip
-44 | class MovieBase(TypedDict):
    |
 note: This is an unsafe fix and may change runtime behavior
 

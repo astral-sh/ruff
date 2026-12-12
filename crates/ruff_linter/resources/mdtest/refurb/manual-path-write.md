@@ -32,7 +32,6 @@ help: Replace with `Path("file.txt").write_text("test")`
   - with Path("file.txt").open("w") as f:
   -     f.write("test")
 3 + Path("file.txt").write_text("test")
-4 | # snapshot: manual-path-write
   |
 ```
 
@@ -54,7 +53,6 @@ help: Replace with `Path("file.txt").write_bytes(b"test")`
   - with Path("file.txt").open("wb") as f:
   -     f.write(b"test")
 6 + Path("file.txt").write_bytes(b"test")
-7 | # error: 6 [manual-path-write] "`Path.open()` followed by `write()` can be replaced by"
   |
 ```
 
@@ -82,7 +80,6 @@ help: Replace with `Path("file.txt").write_text("test", encoding="utf8")`
    - with Path("file.txt").open("w", encoding="utf8") as f:
    -     f.write("test")
 12 + Path("file.txt").write_text("test", encoding="utf8")
-13 | # snapshot: manual-path-write
    |
 ```
 
@@ -104,7 +101,6 @@ help: Replace with `Path("file.txt").write_text("test", errors="ignore")`
    - with Path("file.txt").open("w", errors="ignore") as f:
    -     f.write("test")
 15 + Path("file.txt").write_text("test", errors="ignore")
-16 | # snapshot: manual-path-write
    |
 ```
 
@@ -126,7 +122,6 @@ help: Replace with `Path(foo()).write_text("test")`
    - with Path(foo()).open("w") as f:
    -     f.write("test")
 18 + Path(foo()).write_text("test")
-19 | p = Path("file.txt")
    |
 ```
 
@@ -152,7 +147,6 @@ help: Replace with `p.write_text("test")`
    - with p.open("w") as f:
    -     f.write("test")
 22 + p.write_text("test")
-23 | # snapshot: manual-path-write
    |
 ```
 
@@ -200,7 +194,6 @@ help: Replace with `Path("file.txt").write_text("\n", encoding="utf-8")`
   -     f.write("\n")
 2 + import pathlib
 3 + pathlib.Path("file.txt").write_text("\n", encoding="utf-8")
-4 | f = object()
   |
 ```
 

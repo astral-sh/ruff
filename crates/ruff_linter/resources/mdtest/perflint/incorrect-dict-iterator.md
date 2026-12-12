@@ -385,7 +385,6 @@ help: Replace `.items()` with `.keys()`
 3 | # snapshot(preview): incorrect-dict-iterator
   - _ = {k for k, _ in some_dict.items()}  # PERF102
 4 + _ = {k for k in some_dict.keys()}  # PERF102
-5 | # snapshot(preview): incorrect-dict-iterator
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -406,7 +405,6 @@ help: Replace `.items()` with `.keys()`
 5 | # snapshot(preview): incorrect-dict-iterator
   - _ = {k: "v" for k, _ in some_dict.items()}  # PERF102
 6 + _ = {k: "v" for k in some_dict.keys()}  # PERF102
-7 | # snapshot(preview): incorrect-dict-iterator
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -427,7 +425,6 @@ help: Replace `.items()` with `.keys()`
 7 | # snapshot(preview): incorrect-dict-iterator
   - _ = (k for k, _ in some_dict.items())  # PERF102
 8 + _ = (k for k in some_dict.keys())  # PERF102
-9 | # snapshot(preview): incorrect-dict-iterator
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -481,7 +478,6 @@ help: Replace `.items()` with `.keys()`
 2 | # snapshot: incorrect-dict-iterator
   - _ = [k for k, _ in some_dict.items()]  # PERF102
 3 + _ = [k for k in some_dict.keys()]  # PERF102
-4 | # snapshot: incorrect-dict-iterator
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -504,7 +500,6 @@ help: Replace `.items()` with `.keys()`
 4 | # snapshot: incorrect-dict-iterator
   - _ = [k for k, v in some_dict.items()]  # PERF102 (v unused)
 5 + _ = [k for k in some_dict.keys()]  # PERF102 (v unused)
-6 | # snapshot: incorrect-dict-iterator
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

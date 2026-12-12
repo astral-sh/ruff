@@ -8,7 +8,7 @@ use path_slash::PathExt;
 use similar::{ChangeTag, TextDiff};
 
 use ruff_db::Db;
-use ruff_db::diagnostic::{Diagnostic, DisplayDiagnosticConfig};
+use ruff_db::diagnostic::{Diagnostic, DisplayDiagnosticConfig, UnifiedFile};
 use ruff_db::files::File;
 use ruff_db::panic::{PanicError, catch_unwind};
 use ruff_db::source::line_index;
@@ -17,7 +17,7 @@ use ruff_source_file::{LineIndex, OneIndexed};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::matcher::Failure;
-use crate::parser::{BacktickOffsets, EmbeddedFileSourceMap, MarkdownTest};
+use crate::parser::{EmbeddedFile, EmbeddedFileSourceMap, MarkdownTest};
 
 /// Filter which tests to run in mdtest.
 ///
@@ -105,37 +105,34 @@ pub fn run<C>(
                 let md_index = LineIndex::from_source_text(source);
 
                 for test_failures in failures {
-                    let source_map =
-                        EmbeddedFileSourceMap::new(&md_index, test_failures.backtick_offsets);
-
-                    for (relative_line_number, failures) in test_failures.by_line.iter() {
+                    let source_map = &test_failures.source_map;
+                    for (embedded_line, failures) in test_failures.by_line.iter() {
                         let file = relative_fixture_path.as_str();
 
-                        let absolute_line_number =
-                            match source_map.to_absolute_line_number(relative_line_number) {
-                                Ok(line_number) => line_number,
-                                Err(last_line_number) => {
-                                    output_format.write_error(
-                                        &mut assertion,
-                                        file,
-                                        last_line_number,
-                                        test_failures.qualifier,
-                                        &Failure::new(
-                                            "Found a trailing assertion comment \
-                                            (e.g., `# revealed:` or `# error:`) \
-                                            not followed by any statement.",
-                                        ),
-                                    );
+                        let line = match source_map.markdown_line(&md_index, embedded_line) {
+                            Ok(line_number) => line_number,
+                            Err(last_line_number) => {
+                                output_format.write_error(
+                                    &mut assertion,
+                                    file,
+                                    last_line_number,
+                                    test_failures.qualifier,
+                                    &Failure::new(
+                                        "Found a trailing assertion comment \
+                                        (e.g., `# revealed:` or `# error:`) \
+                                        not followed by any statement.",
+                                    ),
+                                );
 
-                                    continue;
-                                }
-                            };
+                                continue;
+                            }
+                        };
 
                         for failure in failures {
                             output_format.write_error(
                                 &mut assertion,
                                 file,
-                                absolute_line_number,
+                                line,
                                 test_failures.qualifier,
                                 failure,
                             );
@@ -301,8 +298,8 @@ pub struct FileFailures {
     /// Qualifier of the run that produced these failures.
     qualifier: Option<&'static str>,
 
-    /// Positional information about the code block(s) to reconstruct absolute line numbers.
-    backtick_offsets: Vec<BacktickOffsets>,
+    /// Maps the lines in `by_line` back to the Markdown fixture.
+    source_map: EmbeddedFileSourceMap,
 
     /// The failures by lines in the file.
     by_line: matcher::FailuresByLine,
@@ -312,12 +309,13 @@ pub struct FileFailures {
 pub struct TestFile<'a> {
     pub file: ruff_db::files::File,
 
-    /// Information about the checkable code block(s) that compose this file.
-    pub code_blocks: Vec<parser::CodeBlock<'a>>,
+    /// The source and code blocks from which the test file was created.
+    pub embedded: &'a EmbeddedFile<'a>,
 }
 
 impl TestFile<'_> {
-    /// Associate failures in this run with the file's code blocks for reporting in Markdown.
+    /// Associates failures with their code blocks so reports can point to the original
+    /// lines in the Markdown fixture.
     pub fn failures(
         &self,
         by_line: matcher::FailuresByLine,
@@ -325,38 +323,51 @@ impl TestFile<'_> {
     ) -> FileFailures {
         FileFailures {
             qualifier,
-            backtick_offsets: self
-                .code_blocks
-                .iter()
-                .map(parser::CodeBlock::backtick_offsets)
-                .collect(),
+            source_map: EmbeddedFileSourceMap::new(self.embedded),
             by_line,
         }
     }
 }
 
-fn diagnostic_display_config(tool_name: &'static str) -> DisplayDiagnosticConfig {
-    DisplayDiagnosticConfig::new(tool_name)
+/// Configures snapshot rendering so that context lines come from the same Markdown block
+/// as the annotation or edit they surround.
+pub fn diagnostic_display_config(
+    db: &dyn Db,
+    tool_name: &'static str,
+    files: &[TestFile<'_>],
+) -> DisplayDiagnosticConfig {
+    let mut config = DisplayDiagnosticConfig::new(tool_name)
         .color(false)
         .with_fix_applicability(Applicability::DisplayOnly)
-        // Surrounding context in source annotations can be confusing in mdtests,
-        // since you may get to see context from the *subsequent* code block (all
-        // code blocks are merged into a single file). It also leads to a lot of
-        // duplication in general. So we just set it to zero here for concise
-        // and clear snapshots.
-        .context(0)
+        // The annotated code usually appears just above the snapshot. Omit extra lines
+        // around annotations to keep snapshots concise.
+        .context(0);
+
+    for TestFile { file, embedded } in files {
+        // Notebook diagnostics refer to the extracted Python code. The block offsets
+        // refer to the notebook JSON, and the renderer already respects cell boundaries.
+        if embedded.code_blocks.len() <= 1 || embedded.lang == "ipynb" {
+            continue;
+        }
+        let index = line_index(db, *file);
+        let starts = embedded
+            .code_blocks
+            .iter()
+            .skip(1)
+            .map(|block| block.embedded_start_line(&index));
+        config = config.with_context_breaks(UnifiedFile::Ty(*file), starts);
+    }
+    config
 }
 
-pub fn render_diagnostic(db: &dyn Db, tool_name: &'static str, diagnostic: &Diagnostic) -> String {
-    diagnostic
-        .display(&db, &diagnostic_display_config(tool_name))
-        .to_string()
-}
-
-fn render_diagnostics(db: &dyn Db, tool_name: &'static str, diagnostics: &[Diagnostic]) -> String {
+fn render_diagnostics(
+    db: &dyn Db,
+    config: &DisplayDiagnosticConfig,
+    diagnostics: &[Diagnostic],
+) -> String {
     let mut rendered = String::new();
     for diag in diagnostics {
-        writeln!(rendered, "{}", render_diagnostic(db, tool_name, diag)).unwrap();
+        writeln!(rendered, "{}", diag.display(&db, config)).unwrap();
     }
 
     rendered.trim_end_matches('\n').to_string()
@@ -431,7 +442,7 @@ fn normalize_windows_snapshot_paths(rendered: &str) -> std::borrow::Cow<'_, str>
 
 pub fn validate_inline_snapshot(
     db: &dyn Db,
-    tool_name: &'static str,
+    config: &DisplayDiagnosticConfig,
     test_file: &TestFile<'_>,
     snapshots: &matcher::InlineSnapshots,
     markdown_edits: &mut MarkdownEdits,
@@ -444,9 +455,9 @@ pub fn validate_inline_snapshot(
 
     // Group the inline diagnostics by code block. We do this by using the code blocks
     // start offsets. All diagnostics between the current's and next code blocks offset belong to the current code block.
-    for (index, code_block) in test_file.code_blocks.iter().enumerate() {
-        let next_block_start_offset = test_file
-            .code_blocks
+    let code_blocks = &test_file.embedded.code_blocks;
+    for (index, code_block) in code_blocks.iter().enumerate() {
+        let next_block_start_offset = code_blocks
             .get(index + 1)
             .map_or(TextSize::new(u32::MAX), |next_code_block| {
                 next_code_block.embedded_start_offset()
@@ -468,7 +479,7 @@ pub fn validate_inline_snapshot(
             inline_diagnostics.split_at(diagnostics_end);
         inline_diagnostics = remaining_diagnostics;
 
-        let failure_line = line_index.line_index(code_block.embedded_start_offset());
+        let failure_line = code_block.embedded_start_line(&line_index);
 
         let Some(first_diagnostic) = block_diagnostics.first() else {
             // If the code block has a diagnostics section but no usages of `# snapshot`,
@@ -503,7 +514,7 @@ pub fn validate_inline_snapshot(
             continue;
         };
 
-        let rendered = render_diagnostics(db, tool_name, block_diagnostics);
+        let rendered = render_diagnostics(db, config, block_diagnostics);
         let actual = snapshot_filter(&apply_snapshot_filters(&rendered));
 
         let Some(snapshot_code_block) = code_block.inline_snapshot_block() else {
@@ -656,7 +667,7 @@ struct MarkdownEdit {
 
 fn create_diagnostic_snapshot<'d, C>(
     db: &dyn Db,
-    tool_name: &'static str,
+    config: &DisplayDiagnosticConfig,
     relative_fixture_path: &Utf8Path,
     test: &parser::MarkdownTest<'_, '_, C>,
     diagnostics: impl IntoIterator<Item = &'d Diagnostic>,
@@ -710,7 +721,7 @@ fn create_diagnostic_snapshot<'d, C>(
             writeln!(snapshot).unwrap();
         }
         writeln!(snapshot, "```").unwrap();
-        write!(snapshot, "{}", render_diagnostic(db, tool_name, diagnostic)).unwrap();
+        write!(snapshot, "{}", diagnostic.display(&db, config)).unwrap();
         writeln!(snapshot, "```").unwrap();
     }
     snapshot
@@ -830,7 +841,7 @@ pub fn check_panic<C>(test: &MarkdownTest<'_, '_, C>, panic_info: Option<PanicEr
 pub fn snapshot_diagnostics<C>(
     test: &MarkdownTest<'_, '_, C>,
     db: &dyn Db,
-    tool_name: &'static str,
+    config: &DisplayDiagnosticConfig,
     relative_fixture_path: &Utf8Path,
     snapshot_path: &Utf8Path,
     diagnostics: &[Diagnostic],
@@ -845,7 +856,7 @@ pub fn snapshot_diagnostics<C>(
 
         let snapshot = crate::create_diagnostic_snapshot(
             db,
-            tool_name,
+            config,
             relative_fixture_path,
             test,
             diagnostics

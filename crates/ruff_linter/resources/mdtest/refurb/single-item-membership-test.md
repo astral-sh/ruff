@@ -207,7 +207,6 @@ help: Convert to equality test
   -     b,
   - )
 2 + _ = a == b
-3 | # snapshot: single-item-membership-test
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -749,7 +748,6 @@ help: Convert to inequality test
   -         # After
   -     ]: ...
 4 +     if foo != bar: ...
-5 | def _():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

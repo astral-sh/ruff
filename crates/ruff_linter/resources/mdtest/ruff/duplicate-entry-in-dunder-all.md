@@ -121,7 +121,6 @@ help: Remove duplicate entries from `__all__`
 25 | # snapshot: duplicate-entry-in-dunder-all
    - __all__ = ["A", "A", "B", "B"]
 26 + __all__ = ["A", "B", "B"]
-27 | # snapshot: duplicate-entry-in-dunder-all
    |
 
 
@@ -137,7 +136,6 @@ help: Remove duplicate entries from `__all__`
 25 | # snapshot: duplicate-entry-in-dunder-all
    - __all__ = ["A", "A", "B", "B"]
 26 + __all__ = ["A", "A", "B"]
-27 | # snapshot: duplicate-entry-in-dunder-all
    |
 ```
 

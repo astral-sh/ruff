@@ -97,7 +97,6 @@ help: Remove `else`
    - else:  # [useless-else-on-loop]
    -     print("or else!")
 26 + print("or else!")
-27 | while True:
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -125,7 +124,6 @@ help: Remove `else`
    - else:  # [useless-else-on-loop]
    -     print("or else!")
 32 + print("or else!")
-33 | for j in range(10):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -158,7 +156,6 @@ help: Remove `else`
 37 + print("fat chance")
 38 + for j in range(10):
 39 +     break
-40 | def test_return_for2():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -345,7 +342,6 @@ help: Remove `else`
 129 +     print("fat chance")
 130 +     for j in range(10):
 131 +         break
-132 | def test_delete_else_line_comment_retain_block_comment():
     |
 ```
 
@@ -377,7 +373,6 @@ help: Remove `else`
     -         print("fat chance")
 138 +     # comment within the `else` block
 139 +     print("fat chance")
-140 | def test_retain_inline_else_body_comment():
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

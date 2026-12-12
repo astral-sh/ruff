@@ -65,7 +65,6 @@ help: Replace with `s3.discard("x")`
    - if "x" in s3:
    -     s3.remove("x")
 20 + s3.discard("x")
-21 | var = "y"
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -114,7 +113,6 @@ help: Replace with `s.discard(f"{var}:{var}")`
    - if f"{var}:{var}" in s:
    -     s.remove(f"{var}:{var}")
 29 + s.discard(f"{var}:{var}")
-30 | def identity(x):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

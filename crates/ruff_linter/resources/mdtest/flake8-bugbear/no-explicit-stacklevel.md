@@ -46,7 +46,6 @@ help: Set `stacklevel=2`
 5 | # snapshot: no-explicit-stacklevel
   - warnings.warn("test", DeprecationWarning, source=None)
 6 + warnings.warn("test", DeprecationWarning, stacklevel=2, source=None)
-7 | warnings.warn("test", DeprecationWarning, source=None, stacklevel=2)
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

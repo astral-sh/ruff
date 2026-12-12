@@ -36,7 +36,6 @@ help: Replace with `defaultdict(default_factory=int)`
 7 |     # snapshot: default-factory-kwarg
   -     defaultdict(default_factory=int)  # RUF026
 8 +     defaultdict(int)  # RUF026
-9 | def func():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -86,7 +85,6 @@ help: Replace with `defaultdict(default_factory=foo)`
 31 |     # snapshot: default-factory-kwarg
    -     defaultdict(default_factory=foo)  # RUF026
 32 +     defaultdict(foo)  # RUF026
-33 | def func():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -108,7 +106,6 @@ help: Replace with `defaultdict(default_factory=lambda: 1)`
 34 |     # snapshot: default-factory-kwarg
    -     defaultdict(default_factory=lambda: 1)  # RUF026
 35 +     defaultdict(lambda: 1)  # RUF026
-36 | def func():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -132,7 +129,6 @@ help: Replace with `defaultdict(default_factory=deque)`
 39 |     # snapshot: default-factory-kwarg
    -     defaultdict(default_factory=deque)  # RUF026
 40 +     defaultdict(deque)  # RUF026
-41 | def func():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -158,7 +154,6 @@ help: Replace with `defaultdict(default_factory=MyCallable())`
 46 |     # snapshot: default-factory-kwarg
    -     defaultdict(default_factory=MyCallable())  # RUF026
 47 +     defaultdict(MyCallable())  # RUF026
-48 | def func():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -182,7 +177,6 @@ help: Replace with `defaultdict(default_factory=tuple)`
 49 |     # snapshot: default-factory-kwarg
    -     defaultdict(default_factory=tuple, member=1)  # RUF026
 50 +     defaultdict(tuple, member=1)  # RUF026
-51 | def func():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -204,7 +198,6 @@ help: Replace with `defaultdict(default_factory=tuple)`
 52 |     # snapshot: default-factory-kwarg
    -     defaultdict(member=1, default_factory=tuple)  # RUF026
 53 +     defaultdict(tuple, member=1)  # RUF026
-54 |
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -232,7 +225,6 @@ help: Replace with `defaultdict(default_factory=tuple)`
 57 |     # snapshot: default-factory-kwarg
    -     defaultdict(member=1, default_factory=tuple,)  # RUF026
 58 +     defaultdict(tuple, member=1,)  # RUF026
-59 | def func():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

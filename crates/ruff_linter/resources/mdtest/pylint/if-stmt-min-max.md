@@ -57,7 +57,6 @@ help: Replace with `a = max(b, a)`
   - if a <= b:
   -     a = b
 7 + a = max(b, a)
-8 | # snapshot: if-stmt-min-max
   |
 ```
 
@@ -102,7 +101,6 @@ help: Replace with `b = max(a, b)`
    - if a >= b:
    -     b = a
 14 + b = max(a, b)
-15 | # snapshot: if-stmt-min-max
    |
 ```
 
@@ -147,7 +145,6 @@ help: Replace with `a = max(a, b)`
    - if a < b:
    -     a = b
 21 + a = max(a, b)
-22 | # snapshot: if-stmt-min-max
    |
 ```
 
@@ -192,7 +189,6 @@ help: Replace with `b = max(b, a)`
    - if a > b:
    -     b = a
 28 + b = max(b, a)
-29 | value = 10
    |
 ```
 
@@ -241,7 +237,6 @@ help: Replace with `value = max(10, value)`
    - if value <= 10:
    -     value = 10
 39 + value = max(10, value)
-40 | # error: 1 [if-stmt-min-max] "Replace `if` statement with `value = max(value, value2)`"
    |
 ```
 
@@ -347,7 +342,6 @@ help: Replace with `A1.value = min(A1.value, 10)`
    - if A1.value > 10:
    -     A1.value = 10
 69 + A1.value = min(A1.value, 10)
-70 | class AA:
    |
 ```
 
@@ -527,7 +521,6 @@ help: Replace with `min` call
 165 |         attr
     -     ) = 3
 166 +     ) = min(value.attr, 3)
-167 | class Foo:
     |
 ```
 
@@ -617,7 +610,6 @@ help: Replace with `self._max = min(self._max, value)`
     -         if self._max > value:
     -             self._max = value
 184 +         self._max = min(self._max, value)
-185 | class Foo:
     |
 ```
 
@@ -709,7 +701,6 @@ help: Replace with `counter["b"] = max(counter["b"], counter["a"])`
     - if counter["a"] > counter["b"]:
     -     counter["b"] = counter["a"]
 216 + counter["b"] = max(counter["b"], counter["a"])
-217 | a, b = [], []
     |
 ```
 
@@ -739,7 +730,6 @@ help: Replace with `a = min(b, a)`
     -     # very important comment
     -     a = b
 220 + a = min(b, a)
-221 | # snapshot: if-stmt-min-max
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

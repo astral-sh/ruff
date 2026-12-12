@@ -37,7 +37,6 @@ help: Remove outdated version block
   - else:
   -     print("py3")
 3 + print("py3")
-4 | # snapshot: outdated-version-block
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -72,7 +71,6 @@ help: Remove outdated version block
   - else:
   -     print("py3")
 8 + print("py3")
-9 | # snapshot: outdated-version-block
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -128,7 +126,6 @@ help: Remove outdated version block
    -     else:
    -         print("PY3")
 21 +     print("PY3")
-22 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -199,7 +196,6 @@ help: Remove outdated version block
 31 + def f():
 32 +     print("py3")
 33 +     print("This the next")
-34 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -228,7 +224,6 @@ help: Remove outdated version block
    - else:
    -     print("py2")
 41 + print("py3")
-42 | x = 1
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -324,7 +319,6 @@ help: Remove outdated version block
    - else:
    -     print("py2")
 58 + print("py3")
-59 | if True:
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -352,7 +346,6 @@ help: Remove outdated version block
    -     else:
    -         print("py2")
 64 +     print("py3")
-65 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -379,7 +372,6 @@ help: Remove outdated version block
    - else:
    -     print("py3")
 69 + print("py3")
-70 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -415,7 +407,6 @@ help: Remove outdated version block
    -     else:
    -         yield
 75 +     yield
-76 | class C:
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -540,7 +531,6 @@ help: Remove outdated version block
     -         print("py3")
 110 + def g():
 111 +     print("py3")
-112 | if True:
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -938,7 +928,6 @@ help: Remove outdated version block
 197 | # snapshot: outdated-version-block
     - if sys.version_info < (3, 13):
     -     print("py3")
-198 | # snapshot: outdated-version-block
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -960,7 +949,6 @@ help: Remove outdated version block
 200 | # snapshot: outdated-version-block
     - if sys.version_info <= (3, 13):
     -     print("py3")
-201 | # snapshot: outdated-version-block
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1025,7 +1013,6 @@ help: Remove outdated version block
     - if sys.version_info > (3, 13):
     -     print("py3")
 213 + print("py3")
-214 | # snapshot: outdated-version-block
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1076,7 +1063,6 @@ help: Remove outdated version block
     - if sys.version_info[:2] >= (3, 0):
     -     print("py3")
 221 + print("py3")
-222 | # snapshot: outdated-version-block
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1099,7 +1085,6 @@ help: Remove outdated version block
     - if sys.version_info[:3] >= (3, 0):
     -     print("py3")
 224 + print("py3")
-225 | if sys.version_info[:2] > (3, 15):
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1176,7 +1161,6 @@ help: Remove outdated version block
     - if sys.version_info[0] == 3:
     -     print("py3")
 241 + print("py3")
-242 | # snapshot: outdated-version-block
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1199,7 +1183,6 @@ help: Remove outdated version block
     - if sys.version_info[0] <= 3:
     -     print("py3")
 244 + print("py3")
-245 | # snapshot: outdated-version-block
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1221,7 +1204,6 @@ help: Remove outdated version block
 246 | # snapshot: outdated-version-block
     - if sys.version_info[0] < 3:
     -     print("py3")
-247 | # snapshot: outdated-version-block
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1244,7 +1226,6 @@ help: Remove outdated version block
     - if sys.version_info[0] >= 3:
     -     print("py3")
 250 + print("py3")
-251 | # snapshot: outdated-version-block
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1266,7 +1247,6 @@ help: Remove outdated version block
 252 | # snapshot: outdated-version-block
     - if sys.version_info[0] > 3:
     -     print("py3")
-253 | # snapshot: outdated-version-block
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1288,7 +1268,6 @@ help: Remove outdated version block
 255 | # snapshot: outdated-version-block
     - if sys.version_info[0] == 2:
     -     print("py3")
-256 | # snapshot: outdated-version-block
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1310,7 +1289,6 @@ help: Remove outdated version block
 258 | # snapshot: outdated-version-block
     - if sys.version_info[0] <= 2:
     -     print("py3")
-259 | # snapshot: outdated-version-block
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1332,7 +1310,6 @@ help: Remove outdated version block
 261 | # snapshot: outdated-version-block
     - if sys.version_info[0] < 2:
     -     print("py3")
-262 | # snapshot: outdated-version-block
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1355,7 +1332,6 @@ help: Remove outdated version block
     - if sys.version_info[0] >= 2:
     -     print("py3")
 265 + print("py3")
-266 | # snapshot: outdated-version-block
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1413,7 +1389,6 @@ help: Remove outdated version block
   - else:
   -     3
 3 + 3
-4 | # snapshot: outdated-version-block
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1440,7 +1415,6 @@ help: Remove outdated version block
   - else:
   -     3
 8 + 3
-9 | # snapshot: outdated-version-block
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1467,7 +1441,6 @@ help: Remove outdated version block
    - else:
    -     3
 13 + 3
-14 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1494,7 +1467,6 @@ help: Remove outdated version block
    - else:
    -     2
 18 + 3
-19 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1521,7 +1493,6 @@ help: Remove outdated version block
    - else:
    -     2
 23 + 3
-24 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1548,7 +1519,6 @@ help: Remove outdated version block
    - else:
    -     2
 28 + 3
-29 | from sys import version_info
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1581,7 +1551,6 @@ help: Remove outdated version block
    - else:
    -     2
 34 + 3
-35 | if True:
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1638,7 +1607,6 @@ help: Remove outdated version block
 49 |     print(3)
    - else:
    -     print(2)
-50 | if True:
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1730,7 +1698,6 @@ help: Remove outdated version block
   - else:
   -     3-5
 4 + 3+6
-5 | # snapshot: outdated-version-block
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1752,15 +1719,14 @@ error[UP036]: Version block is outdated for minimum Python version
 9 | if version_info > (3, 5):
   |    ^^^^^^^^^^^^^^^^^^^^^
 help: Remove outdated version block
-   |
-8  | # snapshot: outdated-version-block
-   - if version_info > (3, 5):
-   -     3 + 6
-   - else:
-   -     3 - 5
-9  + 3 + 6
-10 | # snapshot: outdated-version-block
-   |
+  |
+8 | # snapshot: outdated-version-block
+  - if version_info > (3, 5):
+  -     3 + 6
+  - else:
+  -     3 - 5
+9 + 3 + 6
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -1786,7 +1752,6 @@ help: Remove outdated version block
    - else:
    -     3 - 5
 14 + 3 + 6
-15 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1813,7 +1778,6 @@ help: Remove outdated version block
    - else:
    -     3 - 5
 19 + 3 + 6
-20 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1843,7 +1807,6 @@ help: Remove outdated version block
    - else:
    -     3 + 6
 24 + 3 + 6
-25 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1870,7 +1833,6 @@ help: Remove outdated version block
    - else:
    -     3 + 6
 29 + 3 + 6
-30 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1899,7 +1861,6 @@ help: Remove outdated version block
    - else:
    -     3+6
 34 + 3+6
-35 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1926,7 +1887,6 @@ help: Remove outdated version block
    - if sys.version_info >= (3, 5):
    -     pass
 39 + pass
-40 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1948,7 +1908,6 @@ help: Remove outdated version block
 41 | # snapshot: outdated-version-block
    - if sys.version_info < (3, 0):
    -     pass
-42 | if True:
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1972,7 +1931,6 @@ help: Remove outdated version block
    -     if sys.version_info < (3, 0):
    -         pass
 46 +     pass
-47 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -2028,7 +1986,6 @@ help: Remove outdated version block
    - elif False:
    -     pass
 54 + pass
-55 | if sys.version_info[0] > "2":
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -2190,7 +2147,6 @@ help: Remove outdated version block
   -     if sys.version_info < (3, 3):
   -         cmd = [sys.executable, "-m", "test.regrtest"]
 4 +     pass
-5 | if True:
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -2359,7 +2315,6 @@ help: Remove outdated version block
   - else:
   -     pass
 3 + pass
-4 | import sys
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -2415,7 +2370,6 @@ help: Remove outdated version block
 21 +     else:
 22 +         print(3)
 23 +     return None
-24 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -2440,7 +2394,6 @@ help: Remove outdated version block
 29 | # snapshot: outdated-version-block
    - if sys.version_info < (3, 12, 0):
    -     print()
-30 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -2462,7 +2415,6 @@ help: Remove outdated version block
 32 | # snapshot: outdated-version-block
    - if sys.version_info <= (3, 12, 0):
    -     print()
-33 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -2484,7 +2436,6 @@ help: Remove outdated version block
 35 | # snapshot: outdated-version-block
    - if sys.version_info < (3, 12, 11):
    -     print()
-36 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -2506,7 +2457,6 @@ help: Remove outdated version block
 38 | # snapshot: outdated-version-block
    - if sys.version_info < (3, 13, 0):
    -     print()
-39 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -2564,7 +2514,6 @@ help: Remove outdated version block
 49 | # snapshot: outdated-version-block
    - if sys.version_info <= (3, 13, 0):
    -     print()
-50 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -2586,7 +2535,6 @@ help: Remove outdated version block
 52 | # snapshot: outdated-version-block
    - if sys.version_info < (3, 13, 37):
    -     print()
-53 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -2608,7 +2556,6 @@ help: Remove outdated version block
 55 | # snapshot: outdated-version-block
    - if sys.version_info <= (3, 13, 37):
    -     print()
-56 | if sys.version_info <= (3, 15, 0):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -2648,7 +2595,6 @@ help: Remove outdated version block
    - else:
    -     print("2")
 63 + print("3")
-64 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -2675,7 +2621,6 @@ help: Remove outdated version block
    - else:
    -     print("2")
 68 + print("2")
-69 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -2702,7 +2647,6 @@ help: Remove outdated version block
    - else:
    -     print("2")
 73 + print("3")
-74 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -2729,7 +2673,6 @@ help: Remove outdated version block
    - else:
    -     print("2")
 78 + print("2")
-79 | # snapshot: outdated-version-block
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -2756,7 +2699,6 @@ help: Remove outdated version block
    - else:
    -     print("2")
 83 + print("3")
-84 | if sys.version_info.major[1] > 3:
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -2793,7 +2735,6 @@ help: Remove outdated version block
    - else:
    -     print(2)
 92 + print(3)
-93 | if sys.version_info.major[:2] > (3, 13):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

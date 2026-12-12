@@ -69,7 +69,6 @@ help: Replace `old-rule-name` with `new-rule-name`
 1 | # snapshot
   - x = 1  # ty: ignore[old-rule-name, new-rule-name]
 2 + x = 1  # ty: ignore[new-rule-name, new-rule-name]
-3 | # snapshot
   |
 ```
 

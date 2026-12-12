@@ -28,7 +28,6 @@ help: Replace with `list`
 4 | # snapshot: non-pep585-annotation
   - def f(x: typing.List[str]) -> None: ...
 5 + def f(x: list[str]) -> None: ...
-6 | from typing import List
   |
 ```
 
@@ -53,7 +52,6 @@ help: Replace with `list`
 9  | # snapshot: non-pep585-annotation
    - def f(x: List[str]) -> None: ...
 10 + def f(x: list[str]) -> None: ...
-11 | import typing as t
    |
 ```
 
@@ -76,7 +74,6 @@ help: Replace with `list`
 14 | # snapshot: non-pep585-annotation
    - def f(x: t.List[str]) -> None: ...
 15 + def f(x: list[str]) -> None: ...
-16 | from typing import List as IList
    |
 ```
 
@@ -99,7 +96,6 @@ help: Replace with `list`
 19 | # snapshot: non-pep585-annotation
    - def f(x: IList[str]) -> None: ...
 20 + def f(x: list[str]) -> None: ...
-21 | # snapshot: non-pep585-annotation
    |
 ```
 
@@ -121,7 +117,6 @@ help: Replace with `list`
 21 | # snapshot: non-pep585-annotation
    - def f(x: "List[str]") -> None: ...
 22 + def f(x: "list[str]") -> None: ...
-23 | # snapshot: non-pep585-annotation
    |
 ```
 
@@ -141,7 +136,6 @@ help: Replace with `list`
 23 | # snapshot: non-pep585-annotation
    - def f(x: r"List[str]") -> None: ...
 24 + def f(x: r"list[str]") -> None: ...
-25 | # snapshot: non-pep585-annotation
    |
 ```
 
@@ -161,7 +155,6 @@ help: Replace with `list`
 25 | # snapshot: non-pep585-annotation
    - def f(x: """List[str]""") -> None: ...
 26 + def f(x: """list[str]""") -> None: ...
-27 | # snapshot: non-pep585-annotation
    |
 ```
 
@@ -207,7 +200,6 @@ help: Replace with `list`
 33 | # snapshot: non-pep585-annotation
    - def f(x: "List['List[str]']") -> None: ...
 34 + def f(x: "list['List[str]']") -> None: ...
-35 | # snapshot: non-pep585-annotation
    |
 
 
@@ -221,7 +213,6 @@ help: Replace with `list`
 33 | # snapshot: non-pep585-annotation
    - def f(x: "List['List[str]']") -> None: ...
 34 + def f(x: "List['list[str]']") -> None: ...
-35 | # snapshot: non-pep585-annotation
    |
 ```
 
@@ -242,7 +233,6 @@ help: Replace with `list`
 36 | # snapshot: non-pep585-annotation
    - def f(x: "List['Li' 'st[str]']") -> None: ...
 37 + def f(x: "list['Li' 'st[str]']") -> None: ...
-38 | # snapshot: non-pep585-annotation
    |
 
 
@@ -298,7 +288,6 @@ help: Replace with `collections.deque`
 45 | # snapshot: non-pep585-annotation
    - def f(x: typing.Deque[str]) -> None: ...
 46 + def f(x: deque[str]) -> None: ...
-47 | # snapshot: non-pep585-annotation
    |
 ```
 

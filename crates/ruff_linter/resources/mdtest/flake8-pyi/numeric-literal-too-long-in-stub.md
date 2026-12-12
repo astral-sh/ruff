@@ -27,7 +27,6 @@ help: Replace with `...`
 2 | # snapshot: numeric-literal-too-long-in-stub
   - field02: int = 0xFFFFFFFFF  # Error: PYI054
 3 + field02: int = ...  # Error: PYI054
-4 | field03: int = -0xFFFFFFFF
   |
 ```
 
@@ -48,7 +47,6 @@ help: Replace with `...`
 5 | # snapshot: numeric-literal-too-long-in-stub
   - field04: int = -0xFFFFFFFFF  # Error: PYI054
 6 + field04: int = -...  # Error: PYI054
-7 | field05: int = 1234567890
   |
 ```
 
@@ -73,7 +71,6 @@ help: Replace with `...`
 12 | # snapshot: numeric-literal-too-long-in-stub
    - field09: int = -234_567_890  # Error: PYI054
 13 + field09: int = -...  # Error: PYI054
-14 | field10: float = 123.456789
    |
 ```
 

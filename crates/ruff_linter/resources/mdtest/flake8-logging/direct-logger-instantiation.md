@@ -27,7 +27,6 @@ help: Replace with `logging.getLogger()`
 3 | # snapshot: direct-logger-instantiation
   - logging.Logger(__name__)
 4 + logging.getLogger(__name__)
-5 | # snapshot: direct-logger-instantiation
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

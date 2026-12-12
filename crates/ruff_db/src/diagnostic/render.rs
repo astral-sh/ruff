@@ -7,7 +7,7 @@ use annotate_snippets::{
     Level as AnnotateLevel, Snippet as AnnotateSnippet,
 };
 use ruff_notebook::{Notebook, NotebookIndex};
-use ruff_source_file::{LineIndex, OneIndexed, SourceCode};
+use ruff_source_file::{LineIndex, OneIndexed};
 use ruff_text_size::{TextLen, TextRange, TextSize};
 
 use crate::{
@@ -134,7 +134,9 @@ impl<'a> Resolved<'a> {
         let mut diagnostics = vec![];
         diagnostics.push(ResolvedDiagnostic::from_diagnostic(resolver, config, diag));
         for sub in &diag.inner.subs {
-            diagnostics.push(ResolvedDiagnostic::from_sub_diagnostic(resolver, sub));
+            diagnostics.push(ResolvedDiagnostic::from_sub_diagnostic(
+                resolver, config, sub,
+            ));
         }
         Resolved { diagnostics }
     }
@@ -178,16 +180,7 @@ impl<'a> ResolvedDiagnostic<'a> {
             .inner
             .annotations
             .iter()
-            .filter_map(|ann| {
-                let path = ann
-                    .span
-                    .file
-                    .relative_path(resolver)
-                    .to_str()
-                    .unwrap_or_else(|| ann.span.file.path(resolver));
-                let diagnostic_source = ann.span.file.diagnostic_source(resolver);
-                ResolvedAnnotation::new(path, &diagnostic_source, ann, resolver)
-            })
+            .map(|ann| ResolvedAnnotation::new(resolver, config, ann))
             .collect();
 
         let use_code = !config.preview || config.prefer_rule_codes;
@@ -224,22 +217,14 @@ impl<'a> ResolvedDiagnostic<'a> {
     /// Resolve a single sub-diagnostic.
     fn from_sub_diagnostic(
         resolver: &'a dyn FileResolver,
+        config: &DisplayDiagnosticConfig,
         diag: &'a SubDiagnostic,
     ) -> ResolvedDiagnostic<'a> {
         let annotations: Vec<_> = diag
             .inner
             .annotations
             .iter()
-            .filter_map(|ann| {
-                let path = ann
-                    .span
-                    .file
-                    .relative_path(resolver)
-                    .to_str()
-                    .unwrap_or_else(|| ann.span.file.path(resolver));
-                let diagnostic_source = ann.span.file.diagnostic_source(resolver);
-                ResolvedAnnotation::new(path, &diagnostic_source, ann, resolver)
-            })
+            .map(|ann| ResolvedAnnotation::new(resolver, config, ann))
             .collect();
         ResolvedDiagnostic {
             level: diag.inner.severity.to_annotate(),
@@ -281,20 +266,8 @@ impl<'a> ResolvedDiagnostic<'a> {
                     continue;
                 };
 
-                let prev_context_ends = context_after(
-                    &prev.diagnostic_source.as_source_code(),
-                    merge_window,
-                    prev.line_end,
-                    prev.notebook_index.as_ref(),
-                )
-                .get();
-                let this_context_begins = context_before(
-                    &ann.diagnostic_source.as_source_code(),
-                    merge_window,
-                    ann.line_start,
-                    ann.notebook_index.as_ref(),
-                )
-                .get();
+                let prev_context_ends = context_after(prev, merge_window).get();
+                let this_context_begins = context_before(ann, merge_window).get();
 
                 // For notebooks, check whether the end of the
                 // previous annotation and the start of the current
@@ -324,10 +297,12 @@ impl<'a> ResolvedDiagnostic<'a> {
                 // should fall through below to add this annotation to
                 // the existing snippet.
                 //
-                // For notebooks, also check that the context windows
-                // are in the same cell. Windows from different cells
-                // should never be considered adjacent.
-                if in_different_cells || this_context_begins.saturating_sub(prev_context_ends) > 1 {
+                // Windows in different notebook cells or on opposite sides of a
+                // context break stay separate, even when they're adjacent.
+                if in_different_cells
+                    || prev.section_end < ann.line_start
+                    || this_context_begins.saturating_sub(prev_context_ends) > 1
+                {
                     snippet_by_path
                         .entry(path)
                         .or_default()
@@ -371,6 +346,11 @@ struct ResolvedAnnotation<'a> {
     range: TextRange,
     line_start: OneIndexed,
     line_end: OneIndexed,
+    /// First line of the section where this annotation starts.
+    section_start: OneIndexed,
+    /// Last line of the section where this annotation ends, or `OneIndexed::MAX`
+    /// if there are no more breaks.
+    section_end: OneIndexed,
     message: Option<&'a str>,
     is_primary: bool,
     hide_snippet: bool,
@@ -378,17 +358,18 @@ struct ResolvedAnnotation<'a> {
 }
 
 impl<'a> ResolvedAnnotation<'a> {
-    /// Resolve an annotation.
-    ///
-    /// `path` is the path of the file that this annotation points to.
-    ///
-    /// `input` is the contents of the file that this annotation points to.
+    /// Resolves the source lines and context limits for an annotation.
     fn new(
-        path: &'a str,
-        diagnostic_source: &DiagnosticSource,
-        ann: &'a Annotation,
         resolver: &'a dyn FileResolver,
-    ) -> Option<ResolvedAnnotation<'a>> {
+        config: &DisplayDiagnosticConfig,
+        ann: &'a Annotation,
+    ) -> Self {
+        let file = ann.span.file();
+        let path = file
+            .relative_path(resolver)
+            .to_str()
+            .unwrap_or_else(|| file.path(resolver));
+        let diagnostic_source = file.diagnostic_source(resolver);
         let source = diagnostic_source.as_source_code();
         let (range, line_start, line_end) = match (ann.span.range(), ann.message.is_some()) {
             // An annotation with no range AND no message is probably(?)
@@ -413,17 +394,28 @@ impl<'a> ResolvedAnnotation<'a> {
                 (range, line_start, line_end)
             }
         };
-        Some(ResolvedAnnotation {
+        // A single annotation can span a break. Only trim the context outside its range.
+        let breaks = config.context_breaks(file);
+        let (before, after) = breaks.split_at(breaks.partition_point(|line| *line <= line_start));
+        let section_start = before.last().copied().unwrap_or(OneIndexed::MIN);
+        let section_end = after
+            .iter()
+            .find(|&&line| line > line_end)
+            .map_or(OneIndexed::MAX, |line| line.saturating_sub(1));
+
+        Self {
             path,
-            diagnostic_source: diagnostic_source.clone(),
+            diagnostic_source,
             range,
             line_start,
             line_end,
+            section_start,
+            section_end,
             message: ann.get_message(),
             is_primary: ann.is_primary,
             hide_snippet: ann.hide_snippet,
-            notebook_index: resolver.notebook_index(&ann.span.file),
-        })
+            notebook_index: resolver.notebook_index(file),
+        }
     }
 }
 
@@ -549,8 +541,8 @@ impl<'r> RenderableSnippets<'r> {
 
 /// A single snippet of code that is rendered as part of a diagnostic message.
 ///
-/// The intent is that a snippet for one diagnostic does not overlap (or is
-/// even directly adjacent to) any other snippets for that same diagnostic.
+/// Snippets for the same diagnostic should never overlap. They may be adjacent
+/// only at notebook cell boundaries or explicit context breaks.
 /// Callers creating a `RenderableSnippet` should enforce this guarantee by
 /// grouping annotations according to the lines on which they start and stop.
 ///
@@ -584,13 +576,11 @@ impl<'r> RenderableSnippet<'r> {
     /// is the largest line number on which one of the annotations ends, plus
     /// the context window size.
     ///
-    /// For Jupyter notebooks, the context window may also be truncated at cell
-    /// boundaries. If multiple annotations are present, and they point to
-    /// different cells, these will have already been split into separate
-    /// snippets by `ResolvedDiagnostic::to_renderable`.
+    /// The context window stops at notebook cell boundaries and explicit context breaks.
+    /// `ResolvedDiagnostic::to_renderable` has already split annotations on opposite sides
+    /// of a boundary into separate snippets.
     ///
-    /// Callers should guarantee that the `input` on every `ResolvedAnnotation`
-    /// given is identical.
+    /// Callers should provide annotations from the same file in source order.
     ///
     /// The lifetime of the snippet returned is only tied to the lifetime of
     /// the borrowed resolved annotation given (which is no longer than the
@@ -604,20 +594,20 @@ impl<'r> RenderableSnippet<'r> {
             !anns.is_empty(),
             "creating a renderable snippet requires a non-zero number of annotations",
         );
-        let diagnostic_source = &anns[0].diagnostic_source;
-        let notebook_index = anns[0].notebook_index.as_ref();
+        let first = anns[0];
+        let diagnostic_source = &first.diagnostic_source;
+        let notebook_index = first.notebook_index.as_ref();
         let source = diagnostic_source.as_source_code();
         let has_primary = anns.iter().any(|ann| ann.is_primary);
 
-        let content_start_index = anns.iter().map(|ann| ann.line_start).min().unwrap();
-        let line_start = context_before(&source, context, content_start_index, notebook_index);
+        let line_start = context_before(first, context);
 
-        let start = source.line_column(anns[0].range.start());
+        let start = source.line_column(first.range.start());
         let cell_index = notebook_index
             .map(|notebook_index| notebook_index.cell(start.line).unwrap_or_default().get());
 
-        let content_end_index = anns.iter().map(|ann| ann.line_end).max().unwrap();
-        let line_end = context_after(&source, context, content_end_index, notebook_index);
+        let last = anns.iter().max_by_key(|ann| ann.line_end).unwrap();
+        let line_end = context_after(last, context);
 
         let snippet_start = source.line_start(line_start);
         let snippet_end = source.line_end(line_end);
@@ -853,21 +843,12 @@ pub struct Input {
     pub(crate) line_index: LineIndex,
 }
 
-/// Returns the line number accounting for the given `len`
-/// number of preceding context lines.
-///
-/// The line number returned is guaranteed to be less than
-/// or equal to `start`.
-///
-/// In Jupyter notebooks, lines outside the cell containing
-/// `start` will be omitted.
-fn context_before(
-    source: &SourceCode<'_, '_>,
-    len: usize,
-    start: OneIndexed,
-    notebook_index: Option<&NotebookIndex>,
-) -> OneIndexed {
-    let mut line = start.saturating_sub(len);
+/// Returns the first line to display, including up to `len` lines of context before the
+/// annotation within the same section or notebook cell.
+fn context_before(ann: &ResolvedAnnotation<'_>, len: usize) -> OneIndexed {
+    let source = ann.diagnostic_source.as_source_code();
+    let start = ann.line_start;
+    let mut line = start.saturating_sub(len).max(ann.section_start);
     // Trim leading empty lines.
     while line < start {
         if !source.line_text(line).trim().is_empty() {
@@ -876,7 +857,7 @@ fn context_before(
         line = line.saturating_add(1);
     }
 
-    if let Some(index) = notebook_index {
+    if let Some(index) = &ann.notebook_index {
         let content_start_cell = index.cell(start).unwrap_or(OneIndexed::MIN);
         while line < start {
             if index.cell(line).unwrap_or(OneIndexed::MIN) == content_start_cell {
@@ -889,23 +870,16 @@ fn context_before(
     line
 }
 
-/// Returns the line number accounting for the given `len`
-/// number of following context lines.
-///
-/// The line number returned is guaranteed to be greater
-/// than or equal to `start` and no greater than the
-/// number of lines in `source`.
-///
-/// In Jupyter notebooks, lines outside the cell containing
-/// `start` will be omitted.
-fn context_after(
-    source: &SourceCode<'_, '_>,
-    len: usize,
-    start: OneIndexed,
-    notebook_index: Option<&NotebookIndex>,
-) -> OneIndexed {
+/// Returns the last line to display, including up to `len` lines of context after the
+/// annotation within the same section or notebook cell.
+fn context_after(ann: &ResolvedAnnotation<'_>, len: usize) -> OneIndexed {
+    let source = ann.diagnostic_source.as_source_code();
+    let start = ann.line_end;
     let max_lines = OneIndexed::from_zero_indexed(source.line_count());
-    let mut line = start.saturating_add(len).min(max_lines);
+    let mut line = start
+        .saturating_add(len)
+        .min(max_lines)
+        .min(ann.section_end);
     // Trim trailing empty lines.
     while line > start {
         if !source.line_text(line).trim().is_empty() {
@@ -914,7 +888,7 @@ fn context_after(
         line = line.saturating_sub(1);
     }
 
-    if let Some(index) = notebook_index {
+    if let Some(index) = &ann.notebook_index {
         let content_end_cell = index.cell(start).unwrap_or(OneIndexed::MIN);
         while line > start {
             if index.cell(line).unwrap_or(OneIndexed::MIN) == content_end_cell {
@@ -1080,6 +1054,7 @@ impl FileResolver for DummyFileResolver {
 mod tests {
 
     use ruff_diagnostics::{Applicability, Edit, Fix};
+    use ruff_source_file::SourceCode;
 
     #[cfg(feature = "serde")]
     use crate::diagnostic::RuleMetadata;
@@ -1399,6 +1374,64 @@ watermelon
            |
         ",
         );
+
+        // Adjacent annotations in different sections each keep their own context.
+        let file = env.path("animals").file().clone();
+        env.config = env
+            .config
+            .with_context_breaks(file, [3, 5, 7].map(|line| OneIndexed::new(line).unwrap()));
+        env.context(2);
+        let diag = env
+            .err()
+            .primary("animals", "4", "4", "")
+            .primary("animals", "5", "5", "")
+            .build();
+        insta::assert_snapshot!(env.render(&diag), @"
+        error[test-diagnostic]: main diagnostic message
+         --> animals:4:1
+          |
+        3 | canary
+        4 | dog
+          | ^^^
+          |
+         ::: animals:5:1
+          |
+        5 | elephant
+          | ^^^^^^^^
+        6 | finch
+          |
+        ");
+
+        // An annotation and an edit spanning a break should both appear in full.
+        let range = env.span("animals", "4", "5").range().unwrap();
+        let diag = env
+            .err()
+            .primary("animals", "4", "5", "")
+            .help("Replace both lines with a single animal")
+            .fix(Fix::safe_edit(Edit::range_replacement(
+                "dolphin".into(),
+                range,
+            )))
+            .build();
+        insta::assert_snapshot!(env.render(&diag), @"
+        error[test-diagnostic]: main diagnostic message
+         --> animals:4:1
+          |
+        3 |   canary
+        4 | / dog
+        5 | | elephant
+          | |________^
+        6 |   finch
+          |
+        help: Replace both lines with a single animal
+          |
+        3 | canary
+          - dog
+          - elephant
+        4 + dolphin
+        5 | finch
+          |
+        ");
     }
 
     #[test]

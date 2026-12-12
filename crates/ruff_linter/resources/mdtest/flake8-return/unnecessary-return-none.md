@@ -27,7 +27,6 @@ help: Remove explicit `return None`
 3 |         return
   -     return None  # snapshot: unnecessary-return-none
 4 +     return  # snapshot: unnecessary-return-none
-5 | class BaseCache:
   |
 ```
 

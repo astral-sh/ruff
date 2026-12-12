@@ -29,7 +29,6 @@ help: Remove `object` inheritance
 4 | # snapshot: useless-object-inheritance
   - class A(object): ...
 5 + class A: ...
-6 | # snapshot: useless-object-inheritance
   |
 ```
 
@@ -51,7 +50,6 @@ help: Remove `object` inheritance
 6 | # snapshot: useless-object-inheritance
   - class B(A, object): ...
 7 + class B(A): ...
-8 | # snapshot: useless-object-inheritance
   |
 ```
 
@@ -67,12 +65,11 @@ error[UP004]: Class `B` inherits from `object`
 9 | class B(object, A): ...
   |         ^^^^^^
 help: Remove `object` inheritance
-   |
-8  | # snapshot: useless-object-inheritance
-   - class B(object, A): ...
-9  + class B(A): ...
-10 | class B(
-   |
+  |
+8 | # snapshot: useless-object-inheritance
+  - class B(object, A): ...
+9 + class B(A): ...
+  |
 ```
 
 A multiline first base is removed without changing the other base.
@@ -153,7 +150,6 @@ help: Remove `object` inheritance
 6 | # snapshot: useless-object-inheritance
   - class A(object, object): ...
 7 + class A(object): ...
-8 | @decorator()
   |
 
 
@@ -167,7 +163,6 @@ help: Remove `object` inheritance
 6 | # snapshot: useless-object-inheritance
   - class A(object, object): ...
 7 + class A(object): ...
-8 | @decorator()
   |
 ```
 
@@ -190,7 +185,6 @@ help: Remove `object` inheritance
 9  | # snapshot: useless-object-inheritance
    - class A(object): ...
 10 + class A: ...
-11 | @decorator()  # class A(object):
    |
 ```
 
@@ -213,7 +207,6 @@ help: Remove `object` inheritance
 12 | # snapshot: useless-object-inheritance
    - class A(object): ...
 13 + class A: ...
-14 | object = A
    |
 ```
 
@@ -298,7 +291,6 @@ error[UP004]: Class `A` inherits from `object`
   |     ^^^^^^
 help: Remove `object` inheritance
   |
-5 |     ...
   - class A(
   -     # snapshot: useless-object-inheritance
   -     object
@@ -326,7 +318,6 @@ error[UP004]: Class `A` inherits from `object`
    |     ^^^^^^
 help: Remove `object` inheritance
    |
-10 |     ...
    - class A(
    -     # snapshot: useless-object-inheritance
    -     object,
@@ -364,7 +355,6 @@ error[UP004]: Class `A` inherits from `object`
    |     ^^^^^^
 help: Remove `object` inheritance
    |
-22 |     ...
    - class A(
    -     # snapshot: useless-object-inheritance
    -     object
@@ -400,7 +390,6 @@ error[UP004]: Class `A` inherits from `object`
    |     ^^^^^^
 help: Remove `object` inheritance
    |
-34 |     ...
    - class A(
    -     object,  # snapshot: useless-object-inheritance # )
    - ):
@@ -426,7 +415,6 @@ error[UP004]: Class `A` inherits from `object`
    |     ^^^^^^
 help: Remove `object` inheritance
    |
-38 |     ...
    - class A(
    -     object  # snapshot: useless-object-inheritance # )
    -     ,

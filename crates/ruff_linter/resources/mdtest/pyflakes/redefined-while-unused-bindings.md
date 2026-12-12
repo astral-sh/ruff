@@ -39,11 +39,13 @@ class fu:
 error[F811]: Redefinition of unused `fu` from line 1
  --> src/mdtest_snippet.py:3:7
   |
-1 | import fu
-  |        -- previous definition of `fu` here
-2 | # snapshot: redefined-while-unused
 3 | class fu:
   |       ^^ `fu` redefined here
+  |
+ ::: src/mdtest_snippet.py:1:8
+  |
+1 | import fu
+  |        -- previous definition of `fu` here
 help: Remove definition: `fu`
 ```
 
@@ -300,7 +302,6 @@ help: Remove unused import: `os`
   |
 1 | # snapshot: unused-import
   - import os
-2 | def f():
   |
 ```
 
@@ -319,12 +320,13 @@ def f():
 error[F811]: Redefinition of unused `os` from line 2
  --> src/mdtest_snippet.py:5:12
   |
-2 | import os
-  |        -- previous definition of `os` here
-3 | def f():
-4 |     # snapshot: redefined-while-unused
 5 |     import os
   |            ^^ `os` redefined here
+  |
+ ::: src/mdtest_snippet.py:2:8
+  |
+2 | import os
+  |        -- previous definition of `os` here
 help: Remove definition: `os`
   |
 4 |     # snapshot: redefined-while-unused
@@ -362,12 +364,13 @@ def f():
 error[F811]: Redefinition of unused `os` from line 2
  --> src/mdtest_snippet.py:5:5
   |
-2 | import os
-  |        -- previous definition of `os` here
-3 | def f():
-4 |     # snapshot: redefined-while-unused
 5 |     os = 1
   |     ^^ `os` redefined here
+  |
+ ::: src/mdtest_snippet.py:2:8
+  |
+2 | import os
+  |        -- previous definition of `os` here
 help: Remove definition: `os`
 ```
 

@@ -138,7 +138,6 @@ help: Replace with `Path(...).stat()`
 3 |
   - os.stat("foo", follow_symlinks=False)  # snapshot: os-stat
 4 + pathlib.Path("foo").stat(follow_symlinks=False)  # snapshot: os-stat
-5 | follow = True
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -162,8 +161,7 @@ help: Replace with `Path(...).stat()`
 1 | import os
 2 + import pathlib
 3 |
-4 | os.stat("foo", follow_symlinks=False)  # snapshot: os-stat
-5 | follow = True
+--------------------------------------------------------------------------------
 6 |
   - os.stat("foo", follow_symlinks=follow)  # snapshot: os-stat
 7 + pathlib.Path("foo").stat(follow_symlinks=follow)  # snapshot: os-stat

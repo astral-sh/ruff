@@ -149,12 +149,11 @@ error[C414]: Unnecessary `tuple()` call within `tuple()`
 9 | tuple(tuple(x))
   | ^^^^^^^^^^^^^^^
 help: Remove the inner `tuple()` call
-   |
-8  | # snapshot: unnecessary-double-cast-or-process
-   - tuple(tuple(x))
-9  + tuple(x)
-10 | # snapshot: unnecessary-double-cast-or-process
-   |
+  |
+8 | # snapshot: unnecessary-double-cast-or-process
+  - tuple(tuple(x))
+9 + tuple(x)
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -244,7 +243,6 @@ help: Remove the inner `sorted()` call
 18 | # snapshot: unnecessary-double-cast-or-process
    - set(sorted(x, key=lambda y: y))
 19 + set(x)
-20 | # snapshot: unnecessary-double-cast-or-process
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -318,7 +316,6 @@ help: Remove the inner `sorted()` call
 26 | # snapshot: unnecessary-double-cast-or-process
    - sorted(sorted(x))
 27 + sorted(x)
-28 | # snapshot: unnecessary-double-cast-or-process
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -392,7 +389,6 @@ help: Remove the inner `list()` call
 34 | # snapshot: unnecessary-double-cast-or-process
    - sorted(list(x), key=lambda y: y)
 35 + sorted(x, key=lambda y: y)
-36 | # snapshot: unnecessary-double-cast-or-process
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

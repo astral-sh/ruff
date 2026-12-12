@@ -74,7 +74,6 @@ help: Replace with `...`
 16 | # snapshot: string-or-bytes-too-long-in-stub
    - bar: str = "51 character stringgggggggggggggggggggggggggggggggg"  # Error: PYI053
 17 + bar: str = ...  # Error: PYI053
-18 | baz: bytes = b"50 character byte stringgggggggggggggggggggggggggg"  # OK
    |
 ```
 
@@ -99,7 +98,6 @@ help: Replace with `...`
 20 | # snapshot: string-or-bytes-too-long-in-stub
    - fbar: str = f"51 character stringgggggggggggggggggggggggggggggggg"  # Error: PYI053
 21 + fbar: str = ...  # Error: PYI053
-22 | class Demo:
    |
 ```
 
@@ -169,7 +167,6 @@ help: Replace with `...`
 45 | # snapshot: string-or-bytes-too-long-in-stub
    - fbaz: str = f"51 character {foo} stringgggggggggggggggggggggggggg"  # Error: PYI053
 46 + fbaz: str = ...  # Error: PYI053
-47 | from typing import TypeAlias, Literal, Annotated
    |
 ```
 

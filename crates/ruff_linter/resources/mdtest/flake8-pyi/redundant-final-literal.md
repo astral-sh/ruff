@@ -44,7 +44,6 @@ help: Replace with `Final`
 5 | # snapshot: redundant-final-literal
   - y: Final[Literal[None]] = None  # PYI064
 6 + y: Final = None  # PYI064
-7 | # snapshot: redundant-final-literal
   |
 ```
 
@@ -68,7 +67,6 @@ help: Replace with `Final`
 7 | # snapshot: redundant-final-literal
   - z: Final[Literal["this is a really long literal, that won't be rendered in the issue text"]]  # PYI064
 8 + z: Final = "this is a really long literal, that won't be rendered in the issue text"  # PYI064
-9 | # snapshot: redundant-final-literal
   |
 ```
 
@@ -158,7 +156,6 @@ help: Replace with `Final`
 5 | # snapshot: redundant-final-literal
   - y: Final[Literal[None]] = None  # PYI064
 6 + y: Final = None  # PYI064
-7 | # snapshot: redundant-final-literal
   |
 ```
 
@@ -186,7 +183,6 @@ help: Replace with `Final`
   -     "this is a really long literal, that won't be rendered in the issue text"
   - ]] = "this is a really long literal, that won't be rendered in the issue text"
 8 + z: Final = "this is a really long literal, that won't be rendered in the issue text"
-9 | # This should be fixable, and marked as safe
   |
 ```
 

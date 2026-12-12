@@ -65,7 +65,6 @@ help: Replace with `return a == b`
    -     else:
    -         return False
 11 +     return a == b
-12 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -132,7 +131,6 @@ help: Replace with `return bool(b)`
    -         else:
    -             return False
 30 +         return bool(b)
-31 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -319,7 +317,6 @@ help: Replace with `return not a`
    -         return False
    -     return True
 10 +     return not a
-11 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -428,7 +425,6 @@ help: Replace with `return 10 in a`
    -         return False
    -     return True
 36 +     return 10 in a
-37 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

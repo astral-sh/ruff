@@ -308,7 +308,6 @@ help: Add `raise` keyword
 118 |     # snapshot(preview): useless-exception-statement
     -     x = 1; (MyError("This is an exception")); y = 2  # PLW0133
 119 +     x = 1; raise (MyError("This is an exception")); y = 2  # PLW0133
-120 | def func():
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -336,7 +335,6 @@ help: Add `raise` keyword
 123 |     # snapshot(preview): useless-exception-statement
     -     MyUserWarning("This is a custom user warning")  # PLW0133
 124 +     raise MyUserWarning("This is a custom user warning")  # PLW0133
-125 | import builtins
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

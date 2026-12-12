@@ -995,7 +995,6 @@ help: Remove the redundant `cast`
 4 | # snapshot: redundant-cast
   - cast(int, secrets.randbelow(10))
 5 + secrets.randbelow(10)
-6 | # snapshot: redundant-cast
   |
 ```
 
@@ -1015,7 +1014,6 @@ help: Remove the redundant `cast`
 6 | # snapshot: redundant-cast
   - cast(val=secrets.randbelow(10), typ=int)
 7 + secrets.randbelow(10)
-8 | def f(x: int, y: int, z: int) -> int:
   |
 ```
 
@@ -1036,7 +1034,6 @@ help: Remove the redundant `cast`
 9  |     # snapshot: redundant-cast
    -     return cast(int, x + y) * z
 10 +     return (x + y) * z
-11 | def g(x: int, y: int) -> int:
    |
 ```
 
@@ -1057,7 +1054,6 @@ help: Remove the redundant `cast`
 12 |     # snapshot: redundant-cast
    -     return -cast(int, x + y)
 13 +     return -(x + y)
-14 | def h(x: int, y: int) -> None:
    |
 ```
 

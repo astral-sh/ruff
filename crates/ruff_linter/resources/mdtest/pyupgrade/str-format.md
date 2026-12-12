@@ -71,7 +71,6 @@ help: Convert to f-string
   |
   - "" "{}".format(x)  # snapshot: str-format
 1 + "" f"{x}"  # snapshot: str-format
-2 | "a" "" "{}".format(x)  # snapshot: str-format
   |
 ```
 
@@ -91,10 +90,8 @@ error[UP032]: Use f-string instead of `format` call
   | ^^^^^^^^^^^^^^^^^^^^^
 help: Convert to f-string
   |
-1 | "" "{}".format(x)  # snapshot: str-format
   - "a" "" "{}".format(x)  # snapshot: str-format
 2 + "a" f"{x}"  # snapshot: str-format
-3 | x = ("" "{}").format(value)  # snapshot: str-format
   |
 ```
 
@@ -117,10 +114,8 @@ error[UP032]: Use f-string instead of `format` call
   |     ^^^^^^^^^^^^^^^^^^^^^^^
 help: Convert to f-string
   |
-2 | "a" "" "{}".format(x)  # snapshot: str-format
   - x = ("" "{}").format(value)  # snapshot: str-format
 3 + x = ("" f"{value}")  # snapshot: str-format
-4 | foo(
   |
 ```
 
@@ -170,7 +165,6 @@ error[UP032]: Use f-string instead of `format` call
   |     ^^^^^^^^^^^^^^^^^^^^^
 help: Convert to f-string
   |
-8 | )
   - y = ("" "").format(value)  # snapshot: str-format
 9 + y = ("" "")  # snapshot: str-format
   |
@@ -292,7 +286,6 @@ help: Convert to f-string
 1 | # snapshot: str-format
   - "{} {}".format(a, b)
 2 + f"{a} {b}"
-3 | # snapshot: str-format
   |
 ```
 
@@ -312,7 +305,6 @@ help: Convert to f-string
 3 | # snapshot: str-format
   - "{1} {0}".format(a, b)
 4 + f"{b} {a}"
-5 | # snapshot: str-format
   |
 ```
 
@@ -332,7 +324,6 @@ help: Convert to f-string
 5 | # snapshot: str-format
   - "{0} {1} {0}".format(a, b)
 6 + f"{a} {b} {a}"
-7 | # snapshot: str-format
   |
 ```
 
@@ -354,7 +345,6 @@ help: Convert to f-string
 7 | # snapshot: str-format
   - "{x.y}".format(x=z)
 8 + f"{z.y}"
-9 | # snapshot: str-format
   |
 ```
 
@@ -374,7 +364,6 @@ help: Convert to f-string
 9  | # snapshot: str-format
    - "{x} {y} {x}".format(x=a, y=b)
 10 + f"{a} {b} {a}"
-11 | # snapshot: str-format
    |
 ```
 
@@ -394,7 +383,6 @@ help: Convert to f-string
 11 | # snapshot: str-format
    - "{.x} {.y}".format(a, b)
 12 + f"{a.x} {b.y}"
-13 | # snapshot: str-format
    |
 ```
 
@@ -416,7 +404,6 @@ help: Convert to f-string
 13 | # snapshot: str-format
    - "{} {}".format(a.b, c.d)
 14 + f"{a.b} {c.d}"
-15 | # snapshot: str-format
    |
 ```
 
@@ -436,7 +423,6 @@ help: Convert to f-string
 15 | # snapshot: str-format
    - "{}".format(a())
 16 + f"{a()}"
-17 | # snapshot: str-format
    |
 ```
 
@@ -456,7 +442,6 @@ help: Convert to f-string
 17 | # snapshot: str-format
    - "{}".format(a.b())
 18 + f"{a.b()}"
-19 | # error: 1 [str-format] "Use f-string instead of `format` call"
    |
 ```
 
@@ -481,7 +466,6 @@ help: Convert to f-string
 21 | # snapshot: str-format
    - "hello {}!".format(name)
 22 + f"hello {name}!"
-23 | # snapshot: str-format
    |
 ```
 
@@ -501,7 +485,6 @@ help: Convert to f-string
 23 | # snapshot: str-format
    - "{}{b}{}".format(a, c, b=b)
 24 + f"{a}{b}{c}"
-25 | # snapshot: str-format
    |
 ```
 
@@ -523,7 +506,6 @@ help: Convert to f-string
 25 | # snapshot: str-format
    - "{}".format(0x0)
 26 + f"{0x0}"
-27 | # snapshot: str-format
    |
 ```
 
@@ -543,7 +525,6 @@ help: Convert to f-string
 27 | # snapshot: str-format
    - """{} {}""".format(a, b)
 28 + f"""{a} {b}"""
-29 | # snapshot: str-format
    |
 ```
 
@@ -563,7 +544,6 @@ help: Convert to f-string
 29 | # snapshot: str-format
    - "foo{}".format(1)
 30 + f"foo{1}"
-31 | # snapshot: str-format
    |
 ```
 
@@ -583,7 +563,6 @@ help: Convert to f-string
 31 | # snapshot: str-format
    - r"foo{}".format(1)
 32 + rf"foo{1}"
-33 | # snapshot: str-format
    |
 ```
 
@@ -605,7 +584,6 @@ help: Convert to f-string
 33 | # snapshot: str-format
    - x = "{a}".format(a=1)
 34 + x = f"{1}"
-35 | # snapshot: str-format
    |
 ```
 
@@ -625,7 +603,6 @@ help: Convert to f-string
 35 | # snapshot: str-format
    - print("foo {} ".format(x))
 36 + print(f"foo {x} ")
-37 | # snapshot: str-format
    |
 ```
 
@@ -647,7 +624,6 @@ help: Convert to f-string
 37 | # snapshot: str-format
    - "{a[b]}".format(a=a)
 38 + f"{a['b']}"
-39 | # snapshot: str-format
    |
 ```
 
@@ -667,7 +643,6 @@ help: Convert to f-string
 39 | # snapshot: str-format
    - "{a.a[b]}".format(a=a)
 40 + f"{a.a['b']}"
-41 | # snapshot: str-format
    |
 ```
 
@@ -689,7 +664,6 @@ help: Convert to f-string
 41 | # snapshot: str-format
    - "{}{{}}{}".format(escaped, y)
 42 + f"{escaped}{{}}{y}"
-43 | # snapshot: str-format
    |
 ```
 
@@ -709,7 +683,6 @@ help: Convert to f-string
 43 | # snapshot: str-format
    - "{}".format(a)
 44 + f"{a}"
-45 |
    |
 ```
 
@@ -732,7 +705,6 @@ help: Convert to f-string
 46 | # snapshot: str-format
    - '({}={{0!e}})'.format(a)
 47 + f'({a}={{0!e}})'
-48 | # snapshot: str-format
    |
 ```
 
@@ -756,7 +728,6 @@ help: Convert to f-string
 48 | # snapshot: str-format
    - "{[b]}".format(a)
 49 + f"{a['b']}"
-50 |
    |
 ```
 
@@ -779,7 +750,6 @@ help: Convert to f-string
 51 | # snapshot: str-format
    - '{[b]}'.format(a)
 52 + f'{a["b"]}'
-53 | # snapshot: str-format
    |
 ```
 
@@ -801,7 +771,6 @@ help: Convert to f-string
 53 | # snapshot: str-format
    - """{[b]}""".format(a)
 54 + f"""{a["b"]}"""
-55 |
    |
 ```
 
@@ -824,7 +793,6 @@ help: Convert to f-string
 56 | # snapshot: str-format
    - '''{[b]}'''.format(a)
 57 + f'''{a["b"]}'''
-58 |
    |
 ```
 
@@ -857,7 +825,6 @@ help: Convert to f-string
    -     1
    - )
 60 + f"{1}"
-61 | # snapshot: str-format
    |
 ```
 
@@ -885,7 +852,6 @@ help: Convert to f-string
    -     1111111111111111111111111111111111111111111111111111111111111111111111111,
    - )
 64 + f"123456789 {1111111111111111111111111111111111111111111111111111111111111111111111111}"
-65 | # snapshot: str-format
    |
 ```
 
@@ -912,7 +878,6 @@ help: Convert to f-string
 70 | """
    - {}
    - """.format(1)
-71 |
    |
 ```
 
@@ -950,7 +915,6 @@ help: Convert to f-string
 73 + aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa = f"""
 74 + {111111}
 75 + """
-76 |
    |
 ```
 
@@ -978,7 +942,6 @@ help: Convert to f-string
 79 | # snapshot: str-format
    - "{a}" "{b}".format(a=1, b=1)
 80 + f"{1}" f"{1}"
-81 |
    |
 ```
 
@@ -1013,7 +976,6 @@ help: Convert to f-string
 84 +     f"{1}"
 85 +     f"{1}"
 86 + )
-87 |
    |
 ```
 
@@ -1054,7 +1016,6 @@ help: Convert to f-string
 90 +     f"{1}"
 91 +     f"{1}"
 92 + )
-93 |
    |
 ```
 
@@ -1088,7 +1049,6 @@ help: Convert to f-string
 99  |     "b"
     - ).format(a=1)
 100 + )
-101 |
     |
 ```
 
@@ -1117,7 +1077,6 @@ help: Convert to f-string
 104 |     # snapshot: str-format
     -     return"{}-{}.{}".format(osname, version, release)
 105 +     return f"{osname}-{version}.{release}"
-106 |
     |
 ```
 
@@ -1144,7 +1103,6 @@ help: Convert to f-string
 109 |     # snapshot: str-format
     -     yield"{}".format(1)
 110 +     yield f"{1}"
-111 |
     |
 ```
 
@@ -1170,7 +1128,6 @@ help: Convert to f-string
 113 | # snapshot: str-format
     - assert"{}".format(1)
 114 + assert f"{1}"
-115 | async def c():
     |
 ```
 
@@ -1195,7 +1152,6 @@ help: Convert to f-string
 116 |     # snapshot: str-format
     -     return "{}".format(await 3)
 117 +     return f"{await 3}"
-118 | async def c():
     |
 ```
 
@@ -1216,7 +1172,6 @@ help: Convert to f-string
 119 |     # snapshot: str-format
     -     return "{}".format(1 + await 3)
 120 +     return f"{1 + await 3}"
-121 | # snapshot: str-format
     |
 ```
 
@@ -1238,7 +1193,6 @@ help: Convert to f-string
 121 | # snapshot: str-format
     - "{}".format(1 * 2)
 122 + f"{1 * 2}"
-123 |
     |
 ```
 
@@ -1263,7 +1217,6 @@ help: Convert to f-string
 124 | # snapshot: str-format
     - "\N{snowman} {}".format(a)
 125 + f"\N{snowman} {a}"
-126 | "{".format(a)
     |
 ```
 
@@ -1321,7 +1274,6 @@ help: Convert to f-string
     -     11111111111111111111111111111111111111111111111111111111111111111111111111,
     - )
 139 + f"123456789 {11111111111111111111111111111111111111111111111111111111111111111111111111}"
-140 |
     |
 ```
 
@@ -1371,7 +1323,6 @@ help: Convert to f-string
     - 2,
     - 111111111111111111111111111111111111111111111111111111111111111111111111111111111111111,
     - )
-149 |
     |
 ```
 
@@ -1407,7 +1358,6 @@ help: Convert to f-string
     - )
 155 + aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa = f"""{111111}
 156 + """
-157 | "{}".format(
     |
 ```
 
@@ -1492,7 +1442,6 @@ help: Convert to f-string
 187 | # snapshot: str-format
     - "<Customer: {}, {}, {}, {}, {}>".format(self.internal_ids, self.external_ids, self.properties, self.tags, self.others)
 188 + f"<Customer: {self.internal_ids}, {self.external_ids}, {self.properties}, {self.tags}, {self.others}>"
-189 |
     |
 ```
 
@@ -1524,7 +1473,6 @@ help: Convert to f-string
     - raise ValueError("Conflicting configuration dicts: {!r} {!r}"
     -                  "".format(new_dict, d))
 192 + raise ValueError(f"Conflicting configuration dicts: {new_dict!r} {d!r}")
-193 |
     |
 ```
 
@@ -1555,7 +1503,6 @@ help: Convert to f-string
     -                  .format(new_dict, d))
 197 + raise ValueError(f"Conflicting configuration dicts: {new_dict!r} {d!r}"
 198 +                  )
-199 |
     |
 ```
 
@@ -1653,7 +1600,6 @@ help: Convert to f-string
     -     "{{}}"
     - ).format(a)
 218 + )
-219 |
     |
 ```
 
@@ -1678,7 +1624,6 @@ help: Convert to f-string
 220 | # snapshot: str-format
     - ("{}" "{{}}").format(a)
 221 + (f"{a}" "{}")
-222 |
     |
 ```
 
@@ -1715,7 +1660,6 @@ help: Convert to f-string
 227 +     f"{a}"
 228 +     f"{{{b}}}"
 229 + )
-230 |
     |
 ```
 
@@ -1740,7 +1684,6 @@ help: Convert to f-string
 231 | # snapshot: str-format
     - ("{}" "{{{}}}").format(a, b)
 232 + (f"{a}" f"{{{b}}}")
-233 | # The dictionary should be parenthesized.
     |
 ```
 
@@ -1765,7 +1708,6 @@ help: Convert to f-string
 234 | # snapshot: str-format
     - "{}".format({0: 1}[0])
 235 + f"{({0: 1}[0])}"
-236 | # The dictionary should be parenthesized.
     |
 ```
 
@@ -1786,7 +1728,6 @@ help: Convert to f-string
 237 | # snapshot: str-format
     - "{}".format({0: 1}.bar)
 238 + f"{({0: 1}.bar)}"
-239 | # The dictionary should be parenthesized.
     |
 ```
 
@@ -1807,7 +1748,6 @@ help: Convert to f-string
 240 | # snapshot: str-format
     - "{}".format({0: 1}())
 241 + f"{({0: 1}())}"
-242 | # The string shouldn't be converted, since it would require repeating the function call.
     |
 ```
 
@@ -1837,7 +1777,6 @@ help: Convert to f-string
 246 | # snapshot: str-format
     - "{0} {1}".format(foo(), foo())
 247 + f"{foo()} {foo()}"
-248 |
     |
 ```
 
@@ -1863,7 +1802,6 @@ help: Convert to f-string
 250 | # snapshot: str-format
     - ''.format(self.project)
 251 + ''
-252 | # The call should be removed, but the string itself should remain.
     |
 ```
 
@@ -1886,7 +1824,6 @@ help: Convert to f-string
 253 | # snapshot: str-format
     - "".format(self.project)
 254 + ""
-255 | # Not a valid type annotation but this test shouldn't result in a panic.
     |
 ```
 
@@ -1910,7 +1847,6 @@ help: Convert to f-string
 257 | # snapshot: str-format
     - x: "'{} + {}'.format(x, y)"
 258 + x: "f'{x} + {y}'"
-259 | # Regression https://github.com/astral-sh/ruff/issues/21000
     |
 ```
 
@@ -1964,7 +1900,6 @@ help: Convert to f-string
 268 | # snapshot: str-format
     - "\N{angle}AOB = {angle}°".format(angle=180)
 269 + f"\N{angle}AOB = {180}°"
-270 | # Raw string with \N{...}
     |
 ```
 
@@ -2045,7 +1980,6 @@ help: Convert to f-string
 1 | # snapshot: str-format
   - "{.real}".format(1)
 2 + f"{(1).real}"
-3 | # snapshot: str-format
   |
 ```
 
@@ -2065,7 +1999,6 @@ help: Convert to f-string
 3 | # snapshot: str-format
   - "{0.real}".format(1)
 4 + f"{(1).real}"
-5 | # snapshot: str-format
   |
 ```
 
@@ -2085,7 +2018,6 @@ help: Convert to f-string
 5 | # snapshot: str-format
   - "{a.real}".format(a=1)
 6 + f"{(1).real}"
-7 | # snapshot: str-format
   |
 ```
 
@@ -2105,7 +2037,6 @@ help: Convert to f-string
 7 | # snapshot: str-format
   - "{.real}".format(1.0)
 8 + f"{1.0.real}"
-9 | # error: 1 [str-format] "Use f-string instead of `format` call"
   |
 ```
 
@@ -2135,7 +2066,6 @@ help: Convert to f-string
 13 | # snapshot: str-format
    - "{.real}".format(1j)
 14 + f"{1j.real}"
-15 | # error: 1 [str-format] "Use f-string instead of `format` call"
    |
 ```
 
@@ -2165,7 +2095,6 @@ help: Convert to f-string
 19 | # snapshot: str-format
    - "{.real}".format(0b01)
 20 + f"{0b01.real}"
-21 | # error: 1 [str-format] "Use f-string instead of `format` call"
    |
 ```
 
@@ -2197,7 +2126,6 @@ help: Convert to f-string
 25 | # snapshot: str-format
    - "{}".format(1 + 2)
 26 + f"{1 + 2}"
-27 | # snapshot: str-format
    |
 ```
 
@@ -2217,7 +2145,6 @@ help: Convert to f-string
 27 | # snapshot: str-format
    - "{}".format([1, 2])
 28 + f"{[1, 2]}"
-29 | # snapshot: str-format
    |
 ```
 
@@ -2237,7 +2164,6 @@ help: Convert to f-string
 29 | # snapshot: str-format
    - "{}".format({1, 2})
 30 + f"{({1, 2})}"
-31 | # snapshot: str-format
    |
 ```
 
@@ -2257,7 +2183,6 @@ help: Convert to f-string
 31 | # snapshot: str-format
    - "{}".format({1: 2, 3: 4})
 32 + f"{({1: 2, 3: 4})}"
-33 | # snapshot: str-format
    |
 ```
 
@@ -2277,7 +2202,6 @@ help: Convert to f-string
 33 | # snapshot: str-format
    - "{}".format((i for i in range(2)))
 34 + f"{(i for i in range(2))}"
-35 | # snapshot: str-format
    |
 ```
 
@@ -2299,7 +2223,6 @@ help: Convert to f-string
 35 | # snapshot: str-format
    - "{.real}".format(1 + 2)
 36 + f"{(1 + 2).real}"
-37 | # snapshot: str-format
    |
 ```
 
@@ -2319,7 +2242,6 @@ help: Convert to f-string
 37 | # snapshot: str-format
    - "{.real}".format([1, 2])
 38 + f"{[1, 2].real}"
-39 | # snapshot: str-format
    |
 ```
 
@@ -2339,7 +2261,6 @@ help: Convert to f-string
 39 | # snapshot: str-format
    - "{.real}".format({1, 2})
 40 + f"{({1, 2}).real}"
-41 | # snapshot: str-format
    |
 ```
 
@@ -2359,7 +2280,6 @@ help: Convert to f-string
 41 | # snapshot: str-format
    - "{.real}".format({1: 2, 3: 4})
 42 + f"{({1: 2, 3: 4}).real}"
-43 | # https://github.com/astral-sh/ruff/issues/21017
    |
 ```
 
@@ -2382,7 +2302,6 @@ help: Convert to f-string
 44 | # snapshot: str-format
    - "{.real}".format(1_2)
 45 + f"{(1_2).real}"
-46 | # error: 1 [str-format] "Use f-string instead of `format` call"
    |
 ```
 

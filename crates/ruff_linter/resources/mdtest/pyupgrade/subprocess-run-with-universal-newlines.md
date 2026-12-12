@@ -29,7 +29,6 @@ help: Replace with `text` keyword argument
 5 | # snapshot: subprocess-run-with-universal-newlines
   - subprocess.run(["foo"], universal_newlines=True, check=True)
 6 + subprocess.run(["foo"], text=True, check=True)
-7 | # snapshot: subprocess-run-with-universal-newlines
   |
 ```
 
@@ -51,7 +50,6 @@ help: Replace with `text` keyword argument
 7 | # snapshot: subprocess-run-with-universal-newlines
   - subprocess.run(["foo"], universal_newlines=True, text=True)
 8 + subprocess.run(["foo"], text=True)
-9 | # snapshot: subprocess-run-with-universal-newlines
   |
 ```
 
@@ -73,7 +71,6 @@ help: Replace with `text` keyword argument
 9  | # snapshot: subprocess-run-with-universal-newlines
    - run(["foo"], universal_newlines=True, check=False)
 10 + run(["foo"], text=True, check=False)
-11 | # OK
    |
 ```
 

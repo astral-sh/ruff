@@ -91,7 +91,6 @@ help: Replace with `Path(...).iterdir()`
 14 | # snapshot: os-listdir
    - os.listdir(string_path)
 15 + pathlib.Path(string_path).iterdir()
-16 | bytes_path = b"."
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
@@ -120,7 +119,6 @@ help: Replace with `Path(...).iterdir()`
 18 | # snapshot: os-listdir
    - os.listdir(bytes_path)
 19 + pathlib.Path(bytes_path).iterdir()
-20 | from pathlib import Path
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
@@ -147,7 +145,6 @@ help: Replace with `Path(...).iterdir()`
 23 | # snapshot: os-listdir
    - os.listdir(path_path)
 24 + Path(path_path).iterdir()
-25 | # snapshot: os-listdir
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```

@@ -35,7 +35,6 @@ help: Replace `if`-`else`-block with `b = c if a else d`
   - else:
   -     b = d
 3 + b = c if a else d
-4 | # OK
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -90,7 +89,6 @@ help: Replace `if`-`else`-block with `b = 1 if a else 2`
    -     else:
    -         b = 2
 31 +     b = 1 if a else 2
-32 | import sys
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -186,7 +184,6 @@ help: Replace `if`-`else`-block with `b = "cccccccccccccccccccccccccccccccccß" 
    - else:
    -     b = "ddddddddddddddddddddddddddddddddd💣"
 81 + b = "cccccccccccccccccccccccccccccccccß" if a else "ddddddddddddddddddddddddddddddddd💣"
-82 | # OK (too long)
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -317,7 +314,6 @@ help: Replace `if`-`else`-block with `z = cond and other_cond`
   - else:
   -     z = other_cond
 2 + z = cond and other_cond
-3 | # snapshot: if-else-assignment-to-same-variable
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -347,7 +343,6 @@ help: Replace `if`-`else`-block with `z = not cond and other_cond`
   - else:
   -     z = other_cond
 7 + z = not cond and other_cond
-8 | # snapshot: if-else-assignment-to-same-variable
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -379,7 +374,6 @@ help: Replace `if`-`else`-block with `z = 1 if True else other`
    - else:
    -     z = other
 12 + z = 1 if True else other
-13 | # snapshot: if-else-assignment-to-same-variable
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -409,7 +403,6 @@ help: Replace `if`-`else`-block with `z = 1 if False else other`
    - else:
    -     z = other
 17 + z = 1 if False else other
-18 | # snapshot: if-else-assignment-to-same-variable
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -439,7 +432,6 @@ help: Replace `if`-`else`-block with `z = True if 1 else other`
    - else:
    -     z = other
 22 + z = True if 1 else other
-23 | # snapshot: if-else-assignment-to-same-variable
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -471,7 +463,6 @@ help: Replace `if`-`else`-block with `z = foo() if foo() else other`
    - else:
    -     z = other
 27 + z = foo() if foo() else other
-28 | # snapshot: if-else-assignment-to-same-variable
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -501,7 +492,6 @@ help: Replace `if`-`else`-block with `z = not foo() if foo() else other`
    - else:
    -     z = other
 32 + z = not foo() if foo() else other
-33 | # snapshot: if-else-assignment-to-same-variable
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -533,7 +523,6 @@ help: Replace `if`-`else`-block with `var = "str" if cond else f"{first}-{second
    - else:
    -     var = f"{first}-{second}"
 37 + var = "str" if cond else f"{first}-{second}"
-38 | # snapshot: if-else-assignment-to-same-variable
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

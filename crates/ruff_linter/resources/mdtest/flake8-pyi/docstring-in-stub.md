@@ -26,7 +26,6 @@ help: Remove docstring
 1 | # snapshot: docstring-in-stub
   - """foo"""  # ERROR PYI021
 2 +   # ERROR PYI021
-3 | def foo():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -48,7 +47,6 @@ help: Remove docstring
 4 |     # snapshot: docstring-in-stub
   -     """foo"""  # ERROR PYI021
 5 +     ...  # ERROR PYI021
-6 | class Bar:
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -70,7 +68,6 @@ help: Remove docstring
 7 |     # snapshot: docstring-in-stub
   -     """bar"""  # ERROR PYI021
 8 +     ...  # ERROR PYI021
-9 | def bar():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -177,7 +174,6 @@ help: Remove unnecessary `...`
 4 |     """Will report both, but only fix the first."""  # snapshot: docstring-in-stub # ERROR PYI021
   -     ...  # snapshot: unnecessary-placeholder # ERROR PIE790
 5 +     # snapshot: unnecessary-placeholder # ERROR PIE790
-6 | with nullcontext():
   |
 ```
 

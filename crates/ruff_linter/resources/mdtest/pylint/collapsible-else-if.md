@@ -69,7 +69,6 @@ help: Convert to `elif`
    -             pass
 29 +     elif 2:
 30 +         pass
-31 | def not_ok1():
    |
 ```
 
@@ -105,7 +104,6 @@ help: Convert to `elif`
    -         else:
    -             pass
 39 +         pass
-40 | def not_ok1_with_comments():
    |
 ```
 
@@ -145,7 +143,6 @@ help: Convert to `elif`
    -         else:
    -             pass  # final pass comment
 49 +         pass  # final pass comment
-50 | def not_ok2():
    |
 ```
 
@@ -184,7 +181,6 @@ help: Convert to `elif`
    -         else:
    -             print(4)
 60 +         print(4)
-61 | def not_ok3():
    |
 ```
 
@@ -344,7 +340,6 @@ help: Convert to `elif`
     -         else:
     -             pass  # final pass comment
 100 +         pass  # final pass comment
-101 | def not_ok1_with_deep_indented_comments():
     |
 ```
 
@@ -527,7 +522,6 @@ help: Convert to `elif`
 145 +         return 2
 146 +     else:
 147 +         return 3
-148 | def not_ok1_with_else_line_and_inner_comments():
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

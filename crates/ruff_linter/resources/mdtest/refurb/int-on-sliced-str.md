@@ -60,7 +60,6 @@ help: Replace with `base=0`
 5 | # snapshot: int-on-sliced-str
   - _ = int("0xFFFF"[2:], 16)
 6 + _ = int("0xFFFF", 0)
-7 | b = "0b11"
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -120,7 +119,6 @@ help: Replace with `base=0`
 14 | # snapshot: int-on-sliced-str
    - _ = int(b"0xFFFF"[2:], 16)
 15 + _ = int(b"0xFFFF", 0)
-16 | def get_str():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -147,7 +145,6 @@ help: Replace with `base=0`
 20 | # snapshot: int-on-sliced-str
    - _ = int(get_str()[2:], 16)
 21 + _ = int(get_str(), 0)
-22 | _ = int("0b1100", 0)
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

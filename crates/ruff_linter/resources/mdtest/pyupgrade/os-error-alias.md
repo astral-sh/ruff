@@ -119,7 +119,6 @@ help: Replace `socket.error` with builtin `OSError`
 12 | # snapshot: os-error-alias
    - raise socket.error
 13 + raise OSError
-14 | # snapshot: os-error-alias
    |
 ```
 
@@ -139,7 +138,6 @@ help: Replace `mmap.error` with builtin `OSError`
 14 | # snapshot: os-error-alias
    - raise mmap.error
 15 + raise OSError
-16 | # snapshot: os-error-alias
    |
 ```
 
@@ -159,7 +157,6 @@ help: Replace `select.error` with builtin `OSError`
 16 | # snapshot: os-error-alias
    - raise select.error
 17 + raise OSError
-18 | # snapshot: os-error-alias
    |
 ```
 
@@ -179,7 +176,6 @@ help: Replace `resource.error` with builtin `OSError`
 18 | # snapshot: os-error-alias
    - raise resource.error
 19 + raise OSError
-20 | # snapshot: os-error-alias
    |
 ```
 
@@ -255,7 +251,6 @@ help: Replace `error` with builtin `OSError`
 36 | # snapshot: os-error-alias
    - raise error
 37 + raise OSError
-38 | from socket import error
    |
 ```
 
@@ -295,7 +290,6 @@ help: Replace `EnvironmentError` with builtin `OSError`
 53 | # snapshot: os-error-alias
    - raise EnvironmentError
 54 + raise OSError
-55 | # snapshot: os-error-alias
    |
 ```
 
@@ -315,7 +309,6 @@ help: Replace `IOError` with builtin `OSError`
 55 | # snapshot: os-error-alias
    - raise IOError
 56 + raise OSError
-57 | # snapshot: os-error-alias
    |
 ```
 
@@ -335,7 +328,6 @@ help: Replace `WindowsError` with builtin `OSError`
 57 | # snapshot: os-error-alias
    - raise WindowsError
 58 + raise OSError
-59 | # snapshot: os-error-alias
    |
 ```
 

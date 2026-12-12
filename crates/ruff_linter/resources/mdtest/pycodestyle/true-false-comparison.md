@@ -164,7 +164,6 @@ help: Replace with `cond`
 20 | # snapshot: true-false-comparison
    - var = 1 if cond == True else -1 if cond == False else cond
 21 + var = 1 if cond else -1 if cond == False else cond
-22 | # snapshot: true-false-comparison
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -179,7 +178,6 @@ help: Replace with `not cond`
 20 | # snapshot: true-false-comparison
    - var = 1 if cond == True else -1 if cond == False else cond
 21 + var = 1 if cond == True else -1 if not cond else cond
-22 | # snapshot: true-false-comparison
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

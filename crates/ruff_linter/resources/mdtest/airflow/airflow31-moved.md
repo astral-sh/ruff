@@ -94,7 +94,6 @@ help: `TaskGroup` has been moved to `airflow.sdk` since Airflow 3.1 (with apache
 1 | from __future__ import annotations
   - from airflow.utils.task_group import TaskGroup
 2 + from airflow.sdk import TaskGroup
-3 | # snapshot: airflow31-moved
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -405,7 +404,6 @@ help: `BaseOperator` has been moved to `airflow.sdk` since Airflow 3.1 (with apa
 1 | from __future__ import annotations
   - from airflow.models.baseoperator import BaseOperator
 2 + from airflow.sdk import BaseOperator
-3 | # snapshot: airflow31-moved
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -438,16 +436,15 @@ error[AIR321]: `airflow.macros.ds_add` is moved in Airflow 3.1
 11 | ds_add("2026-01-01", 5)
    | ^^^^^^
 help: `ds_add` has been moved to `airflow.sdk.execution_time.macros` since Airflow 3.1. Requires `apache-airflow-task-sdk>=1.1.0,<=1.1.6`. For `apache-airflow-task-sdk>=1.1.7`, import from `airflow.sdk` instead.
-   |
-4  | from airflow.macros import (
-   -     ds_add,
-5  |     ds_format,
-6  |     datetime_diff_for_humans,
-7  |     ds_format_locale,
-8  | )
-9  + from airflow.sdk.execution_time.macros import ds_add
-10 | # snapshot: airflow31-moved
-   |
+  |
+4 | from airflow.macros import (
+  -     ds_add,
+5 |     ds_format,
+6 |     datetime_diff_for_humans,
+7 |     ds_format_locale,
+8 | )
+9 + from airflow.sdk.execution_time.macros import ds_add
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -463,15 +460,14 @@ error[AIR321]: `airflow.macros.ds_format` is moved in Airflow 3.1
 13 | ds_format("2026-01-01", "%Y-%m-%d", "%m-%d-%y")
    | ^^^^^^^^^
 help: `ds_format` has been moved to `airflow.sdk.execution_time.macros` since Airflow 3.1. Requires `apache-airflow-task-sdk>=1.1.0,<=1.1.6`. For `apache-airflow-task-sdk>=1.1.7`, import from `airflow.sdk` instead.
-   |
-5  |     ds_add,
-   -     ds_format,
-6  |     datetime_diff_for_humans,
-7  |     ds_format_locale,
-8  | )
-9  + from airflow.sdk.execution_time.macros import ds_format
-10 | # snapshot: airflow31-moved
-   |
+  |
+5 |     ds_add,
+  -     ds_format,
+6 |     datetime_diff_for_humans,
+7 |     ds_format_locale,
+8 | )
+9 + from airflow.sdk.execution_time.macros import ds_format
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -490,14 +486,13 @@ error[AIR321]: `airflow.macros.datetime_diff_for_humans` is moved in Airflow 3.1
 15 | datetime_diff_for_humans(
    | ^^^^^^^^^^^^^^^^^^^^^^^^
 help: `datetime_diff_for_humans` has been moved to `airflow.sdk.execution_time.macros` since Airflow 3.1. Requires `apache-airflow-task-sdk>=1.1.0,<=1.1.6`. For `apache-airflow-task-sdk>=1.1.7`, import from `airflow.sdk` instead.
-   |
-6  |     ds_format,
-   -     datetime_diff_for_humans,
-7  |     ds_format_locale,
-8  | )
-9  + from airflow.sdk.execution_time.macros import datetime_diff_for_humans
-10 | # snapshot: airflow31-moved
-   |
+  |
+6 |     ds_format,
+  -     datetime_diff_for_humans,
+7 |     ds_format_locale,
+8 | )
+9 + from airflow.sdk.execution_time.macros import datetime_diff_for_humans
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -513,13 +508,12 @@ error[AIR321]: `airflow.macros.ds_format_locale` is moved in Airflow 3.1
 20 | ds_format_locale("01/01/2026", "%d/%m/%Y", "EEEE dd MMMM yyyy", "en_US")
    | ^^^^^^^^^^^^^^^^
 help: `ds_format_locale` has been moved to `airflow.sdk.execution_time.macros` since Airflow 3.1. Requires `apache-airflow-task-sdk>=1.1.0,<=1.1.6`. For `apache-airflow-task-sdk>=1.1.7`, import from `airflow.sdk` instead.
-   |
-7  |     datetime_diff_for_humans,
-   -     ds_format_locale,
-8  | )
-9  + from airflow.sdk.execution_time.macros import ds_format_locale
-10 | # snapshot: airflow31-moved
-   |
+  |
+7 |     datetime_diff_for_humans,
+  -     ds_format_locale,
+8 | )
+9 + from airflow.sdk.execution_time.macros import ds_format_locale
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -555,7 +549,6 @@ help: `get_fs` has been moved to `airflow.sdk.io` since Airflow 3.1 (with apache
 4 |     Properties,
 5 | )
 6 + from airflow.sdk.io import get_fs
-7 | # snapshot: airflow31-moved
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -578,7 +571,6 @@ help: `has_fs` has been moved to `airflow.sdk.io` since Airflow 3.1 (with apache
 4 |     Properties,
 5 | )
 6 + from airflow.sdk.io import has_fs
-7 | # snapshot: airflow31-moved
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -600,7 +592,6 @@ help: `Properties` has been moved to `airflow.sdk.io` since Airflow 3.1 (with ap
   -     Properties,
 5 | )
 6 + from airflow.sdk.io import Properties
-7 | # snapshot: airflow31-moved
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -630,7 +621,6 @@ help: `SecretCache` has been moved to `airflow.sdk` since Airflow 3.1 (with apac
 1 | from __future__ import annotations
   - from airflow.secrets.cache import SecretCache
 2 + from airflow.sdk import SecretCache
-3 | # snapshot: airflow31-moved
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -652,10 +642,8 @@ error[AIR321]: `airflow.hooks.base.BaseHook` is moved in Airflow 3.1
   | ^^^^^^^^
 help: `BaseHook` has been moved to `airflow.sdk` since Airflow 3.1 (with apache-airflow-task-sdk>=1.1.0).
   |
-4 | SecretCache()
   - from airflow.hooks.base import BaseHook
 5 + from airflow.sdk import BaseHook
-6 | # snapshot: airflow31-moved
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

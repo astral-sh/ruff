@@ -28,7 +28,6 @@ help: Capitalize `this` to `This`
 2 |     # snapshot: docstring-starts-with-lowercase-letter
   -     """this docstring is not capitalized"""
 3 +     """This docstring is not capitalized"""
-4 | def good_function():
   |
 ```
 
@@ -112,7 +111,6 @@ help: Capitalize `singleword` to `Singleword`
 38 |     # snapshot: docstring-starts-with-lowercase-letter
    -     """singleword"""
 39 +     """Singleword"""
-40 | def single_word_newline():
    |
 ```
 

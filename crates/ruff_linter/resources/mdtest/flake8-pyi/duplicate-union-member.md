@@ -30,7 +30,6 @@ help: Remove duplicate union member `str`
 2 | # snapshot: duplicate-union-member
   - field2: str | str  # PYI016: Duplicate union member `str`
 3 + field2: str  # PYI016: Duplicate union member `str`
-4 | # snapshot: duplicate-union-member
   |
 ```
 
@@ -94,7 +93,6 @@ help: Remove duplicate union member `str`
 10 | # snapshot: duplicate-union-member
    - field3: str | str | int  # PYI016: Duplicate union member `str`
 11 + field3: str | int  # PYI016: Duplicate union member `str`
-12 | # error: [duplicate-union-member] "Duplicate union member `int`"
    |
 ```
 
@@ -119,7 +117,6 @@ help: Remove duplicate union member `str`
 14 | # snapshot: duplicate-union-member
    - field5: str | int | str  # PYI016: Duplicate union member `str`
 15 + field5: str | int  # PYI016: Duplicate union member `str`
-16 | # error: [duplicate-union-member] "Duplicate union member `int`"
    |
 ```
 
@@ -150,7 +147,6 @@ help: Remove duplicate union member `int`
 19 | # snapshot: duplicate-union-member
    - field8: int | (str | int)  # PYI016: Duplicate union member `int`
 20 + field8: int | str  # PYI016: Duplicate union member `int`
-21 | # snapshot: duplicate-union-member
    |
 ```
 
@@ -170,7 +166,6 @@ help: Remove duplicate union member `int`
 21 | # snapshot: duplicate-union-member
    - field9: int | (int | str)  # PYI016: Duplicate union member `int`
 22 + field9: int | str  # PYI016: Duplicate union member `int`
-23 | # snapshot: duplicate-union-member
    |
 ```
 
@@ -190,7 +185,6 @@ help: Remove duplicate union member `str`
 23 | # snapshot: duplicate-union-member
    - field10: (str | int) | str  # PYI016: Duplicate union member `str`
 24 + field10: str | int  # PYI016: Duplicate union member `str`
-25 | # snapshot: duplicate-union-member
    |
 ```
 
@@ -210,7 +204,6 @@ help: Remove duplicate union member `int`
 25 | # snapshot: duplicate-union-member
    - field11: dict[int | int, str]
 26 + field11: dict[int, str]
-27 | import typing
    |
 ```
 
@@ -237,7 +230,6 @@ help: Remove duplicate union member `typing.Literal[1]`
 28 | # snapshot: duplicate-union-member
    - field15: typing.Literal[1] | typing.Literal[1]  # Error
 29 + field15: typing.Literal[1]  # Error
-30 | field16: int | dict[int, str]  # OK
    |
 ```
 
@@ -270,7 +262,6 @@ help: Remove duplicate union member `int`
 2 | # snapshot: duplicate-union-member
   - field19: typing.Union[int, int]  # Error
 3 + field19: int  # Error
-4 | # snapshot: duplicate-union-member
   |
 ```
 
@@ -290,7 +281,6 @@ help: Remove duplicate union member `int`
 4 | # snapshot: duplicate-union-member
   - field20: typing.Union[int, typing.Union[int, str]]  # Error
 5 + field20: typing.Union[int, str]  # Error
-6 | # snapshot: duplicate-union-member
   |
 ```
 
@@ -310,7 +300,6 @@ help: Remove duplicate union member `int`
 6 | # snapshot: duplicate-union-member
   - field21: typing.Union[int, int | str]  # Error
 7 + field21: int | str  # Error
-8 | # snapshot: duplicate-union-member
   |
 ```
 
@@ -326,12 +315,11 @@ error[PYI016]: Duplicate union member `int`
 9 | field26: typing.Union[typing.Union[int, int]]  # PYI016: Duplicate union member `int`
   |                                         ^^^
 help: Remove duplicate union member `int`
-   |
-8  | # snapshot: duplicate-union-member
-   - field26: typing.Union[typing.Union[int, int]]  # PYI016: Duplicate union member `int`
-9  + field26: int  # PYI016: Duplicate union member `int`
-10 | # snapshot: duplicate-union-member
-   |
+  |
+8 | # snapshot: duplicate-union-member
+  - field26: typing.Union[typing.Union[int, int]]  # PYI016: Duplicate union member `int`
+9 + field26: int  # PYI016: Duplicate union member `int`
+  |
 ```
 
 <!-- fmt:off -->
@@ -352,7 +340,6 @@ help: Remove duplicate union member `int`
 10 | # snapshot: duplicate-union-member
    - field27: typing.Union[typing.Union[typing.Union[int, int]]]  # PYI016: Duplicate union member `int`
 11 + field27: int  # PYI016: Duplicate union member `int`
-12 | # snapshot: duplicate-union-member
    |
 ```
 
@@ -374,7 +361,6 @@ help: Remove duplicate union member `int`
 12 | # snapshot: duplicate-union-member
    - field28: typing.Union[int | int]  # Error
 13 + field28: int  # Error
-14 | # snapshot: duplicate-union-member
    |
 ```
 
@@ -394,7 +380,6 @@ help: Remove duplicate union member `int`
 14 | # snapshot: duplicate-union-member
    - field30: typing.Union[int, typing.Union[typing.Union[int, str]]]  # Error
 15 + field30: typing.Union[int, str]  # Error
-16 | # snapshot: duplicate-union-member
    |
 ```
 
@@ -414,7 +399,6 @@ help: Remove duplicate union member `int`
 16 | # snapshot: duplicate-union-member
    - field31: typing.Union[float, typing.Union[int | int]]  # Error
 17 + field31: float | int  # Error
-18 | # snapshot: duplicate-union-member
    |
 ```
 
@@ -467,7 +451,6 @@ help: Remove duplicate union member `None`
 4 | # snapshot: duplicate-union-member
   - field39: typing.Optional[None]
 5 + field39: None
-6 | # snapshot: duplicate-union-member
   |
 ```
 
@@ -487,7 +470,6 @@ help: Remove duplicate union member `None`
 6 | # snapshot: duplicate-union-member
   - field40: typing.Union[typing.Optional[int], None]
 7 + field40: typing.Union[None, int]
-8 | # snapshot: duplicate-union-member
   |
 ```
 
@@ -503,12 +485,11 @@ error[PYI016]: Duplicate union member `None`
 9 | field41: typing.Optional[typing.Union[int, None]]
   |                                            ^^^^
 help: Remove duplicate union member `None`
-   |
-8  | # snapshot: duplicate-union-member
-   - field41: typing.Optional[typing.Union[int, None]]
-9  + field41: typing.Union[None, int]
-10 | # snapshot: duplicate-union-member
-   |
+  |
+8 | # snapshot: duplicate-union-member
+  - field41: typing.Optional[typing.Union[int, None]]
+9 + field41: typing.Union[None, int]
+  |
 ```
 
 ```pyi
@@ -527,7 +508,6 @@ help: Remove duplicate union member `None`
 10 | # snapshot: duplicate-union-member
    - field43: typing.Optional[int] | None
 11 + field43: None | int
-12 | # snapshot: duplicate-union-member
    |
 ```
 
@@ -547,7 +527,6 @@ help: Remove duplicate union member `None`
 12 | # snapshot: duplicate-union-member
    - field44: typing.Optional[int | None]
 13 + field44: None | int
-14 | # snapshot: duplicate-union-member
    |
 ```
 
@@ -567,7 +546,6 @@ help: Remove duplicate union member `None`
 14 | # snapshot: duplicate-union-member
    - field46: typing.Union[typing.Optional[int], typing.Optional[dict]]
 15 + field46: typing.Union[None, int, dict]
-16 | # snapshot: duplicate-union-member
    |
 ```
 
@@ -636,7 +614,6 @@ help: Remove duplicate union member `int`
 2 | # error: 22 [duplicate-union-member] "Duplicate union member `int`"
   - field12: int | int | int  # Error
 3 + field12: int  # Error
-4 | # error: 16 [duplicate-union-member] "Duplicate union member `int`"
   |
 ```
 
@@ -693,7 +670,6 @@ help: Remove duplicate union member `int`
 4 | # error: 64 [duplicate-union-member] "Duplicate union member `int`"
   - field22: typing.Union[int, typing.Union[int, typing.Union[int, int]]]  # Error
 5 + field22: int  # Error
-6 | # error: 41 [duplicate-union-member] "Duplicate union member `int`"
   |
 ```
 
@@ -724,7 +700,6 @@ help: Remove duplicate union member `int`
 10 | # error: 34 [duplicate-union-member] "Duplicate union member `int`"
    - field25: typing.Union[int, int | int]  # PYI016: Duplicate union member `int`
 11 + field25: int  # PYI016: Duplicate union member `int`
-12 | # snapshot: duplicate-union-member
    |
 ```
 
@@ -745,7 +720,6 @@ help: Remove duplicate union member `int`
 13 | # error: 59 [duplicate-union-member] "Duplicate union member `int`"
    - field29: typing.Union[int, typing.Union[typing.Union[int, int]]]  # Error
 14 + field29: int  # Error
-15 | # snapshot: duplicate-union-member
    |
 ```
 
@@ -766,7 +740,6 @@ help: Remove duplicate union member `int`
 16 | # error: 55 [duplicate-union-member] "Duplicate union member `int`"
    - field32: typing.Union[float, typing.Union[int | int | int]]  # Error
 17 + field32: float | int  # Error
-18 | # snapshot: duplicate-union-member
    |
 ```
 
@@ -820,7 +793,6 @@ help: Remove duplicate union member `None`
 3 | # error: 61 [duplicate-union-member] "Duplicate union member `int`"
   - field42: typing.Union[typing.Optional[int], typing.Optional[int]]
 4 + field42: typing.Union[None, int]
-5 | # snapshot: duplicate-union-member
   |
 ```
 
@@ -841,7 +813,6 @@ help: Remove duplicate union member `None`
 6 | # error: 49 [duplicate-union-member] "Duplicate union member `int`"
   - field45: typing.Optional[int] | typing.Optional[int]
 7 + field45: typing.Union[None, int]
-8 | # snapshot: duplicate-union-member
   |
 ```
 
@@ -862,7 +833,6 @@ help: Remove duplicate union member `complex`
 9  | # error: 72 [duplicate-union-member] "Duplicate union member `complex`"
    - field48: typing.Union[typing.Optional[typing.Union[complex, complex]], complex]
 10 + field48: typing.Union[None, complex]
-11 | # snapshot: duplicate-union-member
    |
 ```
 

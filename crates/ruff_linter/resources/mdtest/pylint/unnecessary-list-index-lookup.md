@@ -163,7 +163,6 @@ help: Use the loop variable directly
 27 |         # snapshot: unnecessary-list-index-lookup
    -         assert letters[index] == "d"  # PLR1736
 28 +         assert letter == "d"  # PLR1736
-29 | def dont_fix_these():
    |
 ```
 
@@ -259,7 +258,6 @@ help: Use the loop variable directly
 84 |         # snapshot: unnecessary-list-index-lookup
    -         print(some_list[index])
 85 +         print(list_item)
-86 | def nested_index_lookup():
    |
 ```
 
@@ -285,7 +283,6 @@ help: Use the loop variable directly
 90 |         # snapshot: unnecessary-list-index-lookup
    -         _ = data[column_names[index]]  # PLR1736
 91 +         _ = data[column_name]  # PLR1736
-92 | def while_loop_mutation():
    |
 ```
 

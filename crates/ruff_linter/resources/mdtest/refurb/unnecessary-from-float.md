@@ -28,7 +28,6 @@ help: Replace with `Fraction` constructor
 4 | # snapshot: unnecessary-from-float
   - _ = fractions.Fraction.from_float(4.2)
 5 + _ = fractions.Fraction(4.2)
-6 | # snapshot: unnecessary-from-float
   |
 ```
 
@@ -50,7 +49,6 @@ help: Replace with `Decimal` constructor
 6 | # snapshot: unnecessary-from-float
   - _ = decimal.Decimal.from_float(4.2)
 7 + _ = decimal.Decimal(4.2)
-8 | _ = fractions.Fraction(4.2)
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -88,7 +86,6 @@ help: Replace with `Fraction` constructor
 3 | # snapshot: unnecessary-from-float
   - _ = Fraction.from_float(0.1)
 4 + _ = Fraction(0.1)
-5 | # snapshot: unnecessary-from-float
   |
 ```
 
@@ -108,7 +105,6 @@ help: Replace with `Fraction` constructor
 5 | # snapshot: unnecessary-from-float
   - _ = Fraction.from_float(-0.5)
 6 + _ = Fraction(-0.5)
-7 | # error: 5 [unnecessary-from-float] "Verbose method `from_float` in `Fraction` construction"
   |
 ```
 
@@ -133,7 +129,6 @@ help: Replace with `Fraction` constructor
 9  | # snapshot: unnecessary-from-float
    - _ = Fraction.from_decimal(Decimal("4.2"))
 10 + _ = Fraction(Decimal("4.2"))
-11 | # error: 5 [unnecessary-from-float] "Verbose method `from_decimal` in `Fraction` construction"
    |
 ```
 
@@ -159,7 +154,6 @@ help: Replace with `Fraction` constructor
 14 | # snapshot: unnecessary-from-float
    - _ = Fraction.from_decimal(Decimal.from_float(4.2))
 15 + _ = Fraction(Decimal.from_float(4.2))
-16 | # snapshot: unnecessary-from-float
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -174,7 +168,6 @@ help: Replace with `Decimal` constructor
 14 | # snapshot: unnecessary-from-float
    - _ = Fraction.from_decimal(Decimal.from_float(4.2))
 15 + _ = Fraction.from_decimal(Decimal(4.2))
-16 | # snapshot: unnecessary-from-float
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -195,7 +188,6 @@ help: Replace with `Decimal` constructor
 16 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float(0.1)
 17 + _ = Decimal(0.1)
-18 | # snapshot: unnecessary-from-float
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -216,7 +208,6 @@ help: Replace with `Decimal` constructor
 18 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float(-0.5)
 19 + _ = Decimal(-0.5)
-20 | # snapshot: unnecessary-from-float
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -239,7 +230,6 @@ help: Replace with `Decimal` constructor
 20 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float(5.0)
 21 + _ = Decimal(5.0)
-22 | # snapshot: unnecessary-from-float
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -260,7 +250,6 @@ help: Replace with `Decimal` constructor
 22 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float(float("inf"))
 23 + _ = Decimal("inf")
-24 | # snapshot: unnecessary-from-float
    |
 ```
 
@@ -280,7 +269,6 @@ help: Replace with `Decimal` constructor
 24 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float(float("-inf"))
 25 + _ = Decimal("-inf")
-26 | # snapshot: unnecessary-from-float
    |
 ```
 
@@ -300,7 +288,6 @@ help: Replace with `Decimal` constructor
 26 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float(float("Infinity"))
 27 + _ = Decimal("infinity")
-28 | # snapshot: unnecessary-from-float
    |
 ```
 
@@ -320,7 +307,6 @@ help: Replace with `Decimal` constructor
 28 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float(float("-Infinity"))
 29 + _ = Decimal("-infinity")
-30 | # snapshot: unnecessary-from-float
    |
 ```
 
@@ -340,7 +326,6 @@ help: Replace with `Decimal` constructor
 30 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float(float("nan"))
 31 + _ = Decimal("nan")
-32 | # snapshot: unnecessary-from-float
    |
 ```
 
@@ -360,7 +345,6 @@ help: Replace with `Decimal` constructor
 32 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float(float("-NaN "))
 33 + _ = Decimal("nan")
-34 | # snapshot: unnecessary-from-float
    |
 ```
 
@@ -380,7 +364,6 @@ help: Replace with `Decimal` constructor
 34 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float(float(" \n+nan   \t"))
 35 + _ = Decimal("+nan")
-36 | # snapshot: unnecessary-from-float
    |
 ```
 
@@ -400,7 +383,6 @@ help: Replace with `Decimal` constructor
 36 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float(float("  iNf \n\t "))
 37 + _ = Decimal("inf")
-38 | # snapshot: unnecessary-from-float
    |
 ```
 
@@ -420,7 +402,6 @@ help: Replace with `Decimal` constructor
 38 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float(float("   -inF\n \t"))
 39 + _ = Decimal("-inf")
-40 | # snapshot: unnecessary-from-float
    |
 ```
 
@@ -440,7 +421,6 @@ help: Replace with `Decimal` constructor
 40 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float(float("  InfinIty \n\t "))
 41 + _ = Decimal("infinity")
-42 | # snapshot: unnecessary-from-float
    |
 ```
 
@@ -460,7 +440,6 @@ help: Replace with `Decimal` constructor
 42 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float(float("   -InfinIty\n \t"))
 43 + _ = Decimal("-infinity")
-44 | # snapshot: unnecessary-from-float
    |
 ```
 
@@ -483,7 +462,6 @@ help: Replace with `Fraction` constructor
 44 | # snapshot: unnecessary-from-float
    - _ = Fraction.from_decimal(dec=Decimal("4.2"))
 45 + _ = Fraction(Decimal("4.2"))
-46 | # snapshot: unnecessary-from-float
    |
 ```
 
@@ -577,7 +555,6 @@ help: Replace with `Decimal` constructor
 56 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float("4.2")  # Invalid type for from_float
 57 + _ = Decimal("4.2")  # Invalid type for from_float
-58 | # snapshot: unnecessary-from-float
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -598,7 +575,6 @@ help: Replace with `Fraction` constructor
 58 | # snapshot: unnecessary-from-float
    - _ = Fraction.from_decimal(4.2)  # Invalid type for from_decimal
 59 + _ = Fraction(4.2)  # Invalid type for from_decimal
-60 | # snapshot: unnecessary-from-float
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -619,7 +595,6 @@ help: Replace with `Fraction` constructor
 60 | # snapshot: unnecessary-from-float
    - _ = Fraction.from_float("4.2")  # Invalid type for from_float
 61 + _ = Fraction("4.2")  # Invalid type for from_float
-62 | _ = Fraction(0.1)
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -656,7 +631,6 @@ help: Replace with `Decimal` constructor
 70 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float(1)
 71 + _ = Decimal(1)
-72 | # snapshot: unnecessary-from-float
    |
 ```
 
@@ -676,7 +650,6 @@ help: Replace with `Decimal` constructor
 72 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float(True)
 73 + _ = Decimal(True)
-74 | # snapshot: unnecessary-from-float
    |
 ```
 
@@ -696,7 +669,6 @@ help: Replace with `Decimal` constructor
 74 | # snapshot: unnecessary-from-float
    - _ = Decimal.from_float(float("-nan"))
 75 + _ = Decimal("nan")
-76 | # snapshot: unnecessary-from-float
    |
 ```
 
@@ -718,7 +690,6 @@ help: Replace with `Fraction` constructor
 76 | # snapshot: unnecessary-from-float
    - _ = Fraction.from_float(f=4.2)
 77 + _ = Fraction(4.2)
-78 | # snapshot: unnecessary-from-float
    |
 ```
 
@@ -738,7 +709,6 @@ help: Replace with `Fraction` constructor
 78 | # snapshot: unnecessary-from-float
    - _ = Fraction.from_decimal(dec=4)
 79 + _ = Fraction(4)
-80 | _ = (
    |
 ```
 

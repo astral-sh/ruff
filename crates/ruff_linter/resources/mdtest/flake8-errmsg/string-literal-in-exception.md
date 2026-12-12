@@ -28,7 +28,6 @@ help: Assign to variable; remove string literal
   -     raise RuntimeError(b"This is an example exception")
 3 +     msg = b"This is an example exception"
 4 +     raise RuntimeError(msg)
-5 | def f_byte_empty():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

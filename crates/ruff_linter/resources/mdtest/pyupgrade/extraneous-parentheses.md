@@ -25,7 +25,6 @@ help: Remove extraneous parentheses
 1 | # snapshot: extraneous-parentheses
   - print(("foo"))
 2 + print("foo")
-3 | # snapshot: extraneous-parentheses
   |
 ```
 
@@ -47,7 +46,6 @@ help: Remove extraneous parentheses
 3 | # snapshot: extraneous-parentheses
   - print(("hell((goodbye))o"))
 4 + print("hell((goodbye))o")
-5 |
   |
 ```
 
@@ -72,7 +70,6 @@ help: Remove extraneous parentheses
 6 | # snapshot: extraneous-parentheses
   - print((("foo")))
 7 + print(("foo"))
-8 |
   |
 ```
 
@@ -97,7 +94,6 @@ help: Remove extraneous parentheses
 9  | # snapshot: extraneous-parentheses
    - print((((1))))
 10 + print(((1)))
-11 | # snapshot: extraneous-parentheses
    |
 ```
 
@@ -121,7 +117,6 @@ help: Remove extraneous parentheses
 11 | # snapshot: extraneous-parentheses
    - print(("foo{}".format(1)))
 12 + print("foo{}".format(1))
-13 |
    |
 ```
 
@@ -176,7 +171,6 @@ help: Remove extraneous parentheses
 20 |     # snapshot: extraneous-parentheses
    -     x = int(((yield 1)))
 21 +     x = int((yield 1))
-22 |
    |
 ```
 
@@ -230,7 +224,6 @@ help: Remove extraneous parentheses
 28 | # snapshot: extraneous-parentheses
    - print((x for x in range(3)))
 29 + print(x for x in range(3))
-30 | # OK
    |
 ```
 

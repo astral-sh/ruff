@@ -31,7 +31,6 @@ help: Use `os.path.commonpath()` to compare path components
 6 | # snapshot: os-path-commonprefix
   - os.path.commonprefix(["/usr/lib", "/usr/local/lib"])
 7 + os.path.commonpath(["/usr/lib", "/usr/local/lib"])
-8 | # snapshot: os-path-commonprefix
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -50,12 +49,11 @@ error[RUF071]: `os.path.commonprefix()` compares strings character-by-character
 9 | commonprefix(["/usr/lib", "/usr/local/lib"])
   | ^^^^^^^^^^^^
 help: Use `os.path.commonpath()` to compare path components
-   |
-8  | # snapshot: os-path-commonprefix
-   - commonprefix(["/usr/lib", "/usr/local/lib"])
-9  + os.path.commonpath(["/usr/lib", "/usr/local/lib"])
-10 | # snapshot: os-path-commonprefix
-   |
+  |
+8 | # snapshot: os-path-commonprefix
+  - commonprefix(["/usr/lib", "/usr/local/lib"])
+9 + os.path.commonpath(["/usr/lib", "/usr/local/lib"])
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -76,6 +74,7 @@ help: Use `os.path.commonpath()` to compare path components
    |
 10 | # snapshot: os-path-commonprefix
    - path.commonprefix(["/usr/lib", "/usr/local/lib"])
+--------------------------------------------------------------------------------
 11 | os.path.commonpath(["/usr/lib", "/usr/local/lib"])
 12 + os.path.commonpath(["/usr/lib", "/usr/local/lib"])
 13 |

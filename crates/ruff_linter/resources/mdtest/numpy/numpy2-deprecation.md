@@ -33,7 +33,6 @@ help: Replace with `numpy.lib.add_docstring`
 5 |     # snapshot: numpy2-deprecation
   -     np.add_docstring
 6 +     add_docstring
-7 | def func():
   |
 ```
 
@@ -200,7 +199,6 @@ help: Replace with `numpy.complex128`
 37 |     # snapshot: numpy2-deprecation
    -     np.complex_(12 + 34j)
 38 +     np.complex128(12 + 34j)
-39 | def func():
    |
 ```
 
@@ -385,7 +383,6 @@ help: Replace with `numpy.inf`
 79 |     # snapshot: numpy2-deprecation
    -     np.infty
 80 +     np.inf
-81 | def func():
    |
 ```
 
@@ -535,7 +532,6 @@ help: Replace with `-0.0`
 110 |     # snapshot: numpy2-deprecation
     -     np.NZERO
 111 +     -0.0
-112 | def func():
     |
 ```
 
@@ -605,7 +601,6 @@ help: Replace with `numpy.nan`
 124 |     # snapshot: numpy2-deprecation
     -     np.NAN
 125 +     np.nan
-126 | def func():
     |
 ```
 
@@ -759,7 +754,6 @@ help: Replace with `ast.literal_eval`
 27 |     # snapshot: numpy2-deprecation
    -     np.safe_eval
 28 +     literal_eval
-29 | def func():
    |
 ```
 
@@ -910,7 +904,6 @@ help: Replace with `numpy.str_`
 59 |     # snapshot: numpy2-deprecation
    -     np.unicode_("asf")
 60 +     np.str_("asf")
-61 | def func():
    |
 ```
 
@@ -1014,7 +1007,6 @@ help: Replace with `numpy.prod`
 79 |     # snapshot: numpy2-deprecation
    -     np.product([1, 2, 3])
 80 +     np.prod([1, 2, 3])
-81 | def func():
    |
 ```
 
@@ -1113,12 +1105,11 @@ error[NPY201]: `np.compare_chararrays` will be removed in NumPy 2.0. Use `numpy.
 99 |     np.compare_chararrays
    |     ^^^^^^^^^^^^^^^^^^^^^
 help: Replace with `numpy.char.compare_chararrays`
-    |
-98  |     # snapshot: numpy2-deprecation
-    -     np.compare_chararrays
-99  +     np.char.compare_chararrays
-100 | def func():
-    |
+   |
+98 |     # snapshot: numpy2-deprecation
+   -     np.compare_chararrays
+99 +     np.char.compare_chararrays
+   |
 ```
 
 A deprecated access remains reported if a fallback catches the wrong exception or if the `try`
@@ -1215,7 +1206,6 @@ help: Replace with `numpy.exceptions.DTypePromotionError`
 5 |     # snapshot: numpy2-deprecation
   -     np.DTypePromotionError
 6 +     DTypePromotionError
-7 | def func():
   |
 ```
 
@@ -1241,7 +1231,6 @@ help: Replace with `numpy.exceptions.ModuleDeprecationWarning`
 10 |     # snapshot: numpy2-deprecation
    -     np.ModuleDeprecationWarning
 11 +     ModuleDeprecationWarning
-12 | def func():
    |
 ```
 
@@ -1267,7 +1256,6 @@ help: Replace with `numpy.exceptions.RankWarning` (requires NumPy 2.0 or greater
 15 |     # snapshot: numpy2-deprecation
    -     np.RankWarning
 16 +     RankWarning
-17 | def func():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -1294,7 +1282,6 @@ help: Replace with `numpy.exceptions.TooHardError`
 20 |     # snapshot: numpy2-deprecation
    -     np.TooHardError
 21 +     TooHardError
-22 | def func():
    |
 ```
 
@@ -1320,7 +1307,6 @@ help: Replace with `numpy.exceptions.VisibleDeprecationWarning`
 25 |     # snapshot: numpy2-deprecation
    -     np.VisibleDeprecationWarning
 26 +     VisibleDeprecationWarning
-27 | def func():
    |
 ```
 
@@ -1345,7 +1331,6 @@ help: Replace with `numpy.char.chararray`
 29 |     # snapshot: numpy2-deprecation
    -     np.chararray
 30 +     np.char.chararray
-31 | def func():
    |
 ```
 

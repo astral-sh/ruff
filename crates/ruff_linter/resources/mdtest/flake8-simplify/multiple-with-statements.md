@@ -100,7 +100,6 @@ help: Combine `with` statements
 19 + with A() as a, B() as b:
 20 +     # Fixable due to placement of this comment.
 21 +     print("hello")
-22 | # OK
    |
 ```
 
@@ -266,7 +265,6 @@ help: Combine `with` statements
    -     ):
    -         print("hello")
 23 +     print("hello")
-24 | # snapshot: multiple-with-statements
    |
 ```
 
@@ -461,7 +459,6 @@ help: Combine `with` statements
    -         pass
 25 + async with asyncio.timeout(1), A(), B():
 26 +     pass
-27 | with A() as a:
    |
 ```
 

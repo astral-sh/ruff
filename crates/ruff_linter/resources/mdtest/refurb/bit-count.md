@@ -63,7 +63,6 @@ help: Replace with `0b1010.bit_count()`
 9  | count = bin(10).count("1")  # snapshot: bit-count
    - count = bin(0b1010).count("1")  # snapshot: bit-count
 10 + count = 0b1010.bit_count()  # snapshot: bit-count
-11 | count = bin(0xA).count("1")  # snapshot: bit-count
    |
 ```
 
@@ -82,7 +81,6 @@ error[FURB161]: Use of `bin(0xA).count('1')`
    |         ^^^^^^^^^^^^^^^^^^^
 help: Replace with `0xA.bit_count()`
    |
-10 | count = bin(0b1010).count("1")  # snapshot: bit-count
    - count = bin(0xA).count("1")  # snapshot: bit-count
 11 + count = 0xA.bit_count()  # snapshot: bit-count
 12 | count = bin(0o12).count("1")  # snapshot: bit-count
@@ -99,7 +97,6 @@ help: Replace with `0o12.bit_count()`
 11 | count = bin(0xA).count("1")  # snapshot: bit-count
    - count = bin(0o12).count("1")  # snapshot: bit-count
 12 + count = 0o12.bit_count()  # snapshot: bit-count
-13 | count = bin(0x10 + 0x1000).count("1")  # snapshot: bit-count
    |
 ```
 
@@ -127,7 +124,6 @@ error[FURB161]: Use of `bin(0x10 + 0x1000).count('1')`
    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Replace with `(0x10 + 0x1000).bit_count()`
    |
-12 | count = bin(0o12).count("1")  # snapshot: bit-count
    - count = bin(0x10 + 0x1000).count("1")  # snapshot: bit-count
 13 + count = (0x10 + 0x1000).bit_count()  # snapshot: bit-count
 14 | count = bin(ten()).count("1")  # snapshot: bit-count

@@ -88,7 +88,6 @@ help: Assign to variable; remove `inplace` arg
 7 | # snapshot: pandas-use-of-inplace-argument
   - x.y.drop(["a"], axis=1, inplace=True)
 8 + x.y = x.y.drop(["a"], axis=1)
-9 | # snapshot: pandas-use-of-inplace-argument
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -109,7 +108,6 @@ help: Assign to variable; remove `inplace` arg
 9  | # snapshot: pandas-use-of-inplace-argument
    - x["y"].drop(["a"], axis=1, inplace=True)
 10 + x["y"] = x["y"].drop(["a"], axis=1)
-11 | # snapshot: pandas-use-of-inplace-argument
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -132,7 +130,6 @@ help: Assign to variable; remove `inplace` arg
 11 | # snapshot: pandas-use-of-inplace-argument
    - x.drop(["a"], axis=1, **kwargs, inplace=True)
 12 + x = x.drop(["a"], axis=1, **kwargs)
-13 | # snapshot: pandas-use-of-inplace-argument
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -201,7 +198,6 @@ help: Assign to variable; remove `inplace` arg
 19 | # snapshot: pandas-use-of-inplace-argument
    - (x.drop(["a"], axis=1, inplace=True))
 20 + x = (x.drop(["a"], axis=1))
-21 | import torch
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

@@ -131,7 +131,6 @@ help: Remove falsy fallback from `dict.get()`
 2 | # snapshot: falsy-dict-get-fallback
   - value = "not found" if my_dict.get("key", False) else "default"  # [RUF056]
 3 + value = "not found" if my_dict.get("key") else "default"  # [RUF056]
-4 | # error: 23 [falsy-dict-get-fallback]
   |
 ```
 
@@ -182,7 +181,6 @@ help: Remove falsy fallback from `dict.get()`
 27 | # snapshot: falsy-dict-get-fallback
    - value = not my_dict.get("key", [])  # [RUF056]
 28 + value = not my_dict.get("key")  # [RUF056]
-29 | # snapshot: falsy-dict-get-fallback
    |
 ```
 

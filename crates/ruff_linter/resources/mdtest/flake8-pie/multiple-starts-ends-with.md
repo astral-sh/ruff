@@ -40,7 +40,6 @@ help: Merge into a single `endswith` call
 2 |
   - obj.endswith("foo") or obj.endswith("bar")  # snapshot: multiple-starts-ends-with
 3 + obj.endswith(("foo", "bar"))  # snapshot: multiple-starts-ends-with
-4 | obj.startswith(foo) or obj.startswith(bar)  # snapshot: multiple-starts-ends-with
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -61,7 +60,6 @@ error[PIE810]: Call `startswith` once with a `tuple`
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Merge into a single `startswith` call
   |
-3 | obj.endswith("foo") or obj.endswith("bar")  # snapshot: multiple-starts-ends-with
   - obj.startswith(foo) or obj.startswith(bar)  # snapshot: multiple-starts-ends-with
 4 + obj.startswith((foo, bar))  # snapshot: multiple-starts-ends-with
 5 |
@@ -84,7 +82,6 @@ error[PIE810]: Call `startswith` once with a `tuple`
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Merge into a single `startswith` call
   |
-6 | obj.startswith(foo) or obj.startswith("foo")  # error: [multiple-starts-ends-with] "startswith"
   - obj.endswith(foo) or obj.startswith(foo) or obj.startswith("foo")  # snapshot: multiple-starts-ends-with
 7 + obj.endswith(foo) or obj.startswith((foo, "foo"))  # snapshot: multiple-starts-ends-with
   |

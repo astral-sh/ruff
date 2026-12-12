@@ -32,7 +32,6 @@ help: Inherit from `enum.StrEnum`
 4 | # snapshot: manual-str-enum
   - class A(str, Enum): ...
 5 + class A(StrEnum): ...
-6 | # snapshot: manual-str-enum
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -59,7 +58,6 @@ help: Inherit from `enum.StrEnum`
 6 | # snapshot: manual-str-enum
   - class B(Enum, str): ...
 7 + class B(StrEnum): ...
-8 | # snapshot: manual-str-enum
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

@@ -111,7 +111,6 @@ error[TC001]: Move application import `.foo` into a type-checking block
    |                   ^^^
 help: Move into type-checking block
    |
-38 |     type Alias = foo.Ty
    - from typing import Union
 39 + from typing import Union, TYPE_CHECKING
 40 +

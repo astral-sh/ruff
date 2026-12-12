@@ -42,7 +42,6 @@ help: Remove mode argument
 3 | # snapshot: redundant-open-modes
   - open("foo", "Ur")
 4 + open("foo")
-5 | # snapshot: redundant-open-modes
   |
 ```
 
@@ -80,7 +79,6 @@ help: Replace with `rb`
 7 | # snapshot: redundant-open-modes
   - open("foo", "rUb")
 8 + open("foo", "rb")
-9 | # snapshot: redundant-open-modes
   |
 ```
 
@@ -134,7 +132,6 @@ help: Remove mode argument
 13 | # snapshot: redundant-open-modes
    - open("f", "r", encoding="UTF-8")
 14 + open("f", encoding="UTF-8")
-15 | # snapshot: redundant-open-modes
    |
 ```
 
@@ -172,7 +169,6 @@ help: Replace with `w`
 17 | # snapshot: redundant-open-modes
    - open("f", "tw")
 18 + open("f", "w")
-19 | # snapshot: redundant-open-modes
    |
 ```
 
@@ -272,7 +268,6 @@ help: Replace with `rb`
 45 | # snapshot: redundant-open-modes
    - open(f("a", "b", "c"), "Ub")
 46 + open(f("a", "b", "c"), "rb")
-47 | # error: 29 [redundant-open-modes] "Unnecessary mode argument"
    |
 ```
 
@@ -410,7 +405,6 @@ help: Remove mode argument
 65 | # snapshot: redundant-open-modes
    - open(mode="U", name="foo")
 66 + open(name="foo")
-67 | # error: 23 [redundant-open-modes] "Unnecessary mode argument"
    |
 ```
 
@@ -476,7 +470,6 @@ help: Replace with `rb`
 80 | # snapshot: redundant-open-modes
    - open(mode="Ub", name="foo")
 81 + open(mode="rb", name="foo")
-82 | # error: 23 [redundant-open-modes] "Unnecessary modes, use `rb`"
    |
 ```
 
@@ -528,7 +521,6 @@ help: Remove mode argument
 93 | # snapshot: redundant-open-modes
    - open(file="foo", buffering=-1, encoding=None, errors=None, newline=None, closefd=True, opener=None, mode='U')
 94 + open(file="foo", buffering=-1, encoding=None, errors=None, newline=None, closefd=True, opener=None)
-95 | # snapshot: redundant-open-modes
    |
 ```
 
@@ -648,7 +640,6 @@ help: Remove mode argument
 115 | # snapshot: redundant-open-modes
     - aiofiles.open("foo", mode="r")
 116 + aiofiles.open("foo")
-117 | open("foo", "r+")
     |
 ```
 

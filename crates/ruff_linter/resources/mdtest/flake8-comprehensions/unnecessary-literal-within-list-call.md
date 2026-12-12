@@ -77,7 +77,6 @@ help: Rewrite as a single list literal
 7 | # snapshot: unnecessary-literal-within-list-call
   - l4 = list(())
 8 + l4 = []
-9 | # snapshot: unnecessary-literal-within-list-call
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -106,7 +105,6 @@ help: Remove outer `list()` call
    -     [1, 2]
    - )
 10 + [1, 2]
-11 | # snapshot: unnecessary-literal-within-list-call
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -140,7 +138,6 @@ help: Remove outer `list()` call
 15 |     1, 2
    - ])
 16 + ]
-17 | # Skip when too many positional arguments
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

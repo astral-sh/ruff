@@ -42,7 +42,6 @@ help: Add quotes
 15 | # snapshot: unquoted-type-alias
    - c: TypeAlias = Foo  # TC007
 16 + c: TypeAlias = "Foo"  # TC007
-17 | # snapshot: unquoted-type-alias
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -87,7 +86,6 @@ help: Add quotes
 24 | # snapshot: unquoted-type-alias
    - g: TypeAlias = Foo | Bar  # TC007 x2
 25 + g: TypeAlias = "Foo | Bar"  # TC007 x2
-26 | # snapshot: unquoted-type-alias
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -102,7 +100,6 @@ help: Add quotes
 24 | # snapshot: unquoted-type-alias
    - g: TypeAlias = Foo | Bar  # TC007 x2
 25 + g: TypeAlias = "Foo | Bar"  # TC007 x2
-26 | # snapshot: unquoted-type-alias
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -125,7 +122,6 @@ help: Add quotes
 26 | # snapshot: unquoted-type-alias
    - h: TypeAlias = Foo[str]  # TC007
 27 + h: TypeAlias = "Foo[str]"  # TC007
-28 | # snapshot: unquoted-type-alias
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -154,7 +150,6 @@ help: Add quotes
    -     # error: 5 [unquoted-type-alias]
    -     Bar)
 29 + i: TypeAlias = ("Foo | Bar")
-30 | type C = Foo  # OK
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

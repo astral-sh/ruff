@@ -30,7 +30,6 @@ help: Replace with `yield from`
   -     for x in y:
   -         yield x
 3 +     yield from y
-4 | def g():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -57,7 +56,6 @@ help: Replace with `yield from`
   -     for x, y in z:
   -         yield (x, y)
 7 +     yield from z
-8 | def h():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -84,7 +82,6 @@ help: Replace with `yield from`
    -     for x in [1, 2, 3]:
    -         yield x
 11 +     yield from [1, 2, 3]
-12 | def i():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -109,7 +106,6 @@ help: Replace with `yield from`
    -     for x in {x for x in y}:
    -         yield x
 15 +     yield from {x for x in y}
-16 | def j():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -134,7 +130,6 @@ help: Replace with `yield from`
    -     for x in (1, 2, 3):
    -         yield x
 19 +     yield from (1, 2, 3)
-20 | def k():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -161,7 +156,6 @@ help: Replace with `yield from`
    -     for x, y in {3: "x", 6: "y"}:
    -         yield x, y
 23 +     yield from {3: "x", 6: "y"}
-24 | def f():  # Comment one\n'
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -232,7 +226,6 @@ help: Replace with `yield from`
    -     for x, y in [{3: (3, [44, "long ss"]), 6: "y"}]:
    -         yield x, y
 38 +     yield from [{3: (3, [44, "long ss"]), 6: "y"}]
-39 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -259,7 +252,6 @@ help: Replace with `yield from`
    -     for x, y in z():
    -         yield x, y
 42 +     yield from z()
-43 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -328,7 +320,6 @@ help: Replace with `yield from`
    -     for z in x:
    -         yield z
 61 +     yield from x
-62 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

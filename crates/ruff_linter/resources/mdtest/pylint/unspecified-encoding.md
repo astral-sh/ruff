@@ -181,7 +181,6 @@ help: Add explicit `encoding` argument
 19 | # snapshot: unspecified-encoding
    - tempfile.SpooledTemporaryFile(0, "w")
 20 + tempfile.SpooledTemporaryFile(0, "w", encoding="utf-8")
-21 | open("test.txt", encoding="utf-8")
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -487,12 +486,11 @@ error[PLW1514]: `pathlib.Path(...).write_text` without explicit `encoding` argum
 99 | Path("foo.txt").write_text(text)
    | ^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Add explicit `encoding` argument
-    |
-98  | # snapshot: unspecified-encoding
-    - Path("foo.txt").write_text(text)
-99  + Path("foo.txt").write_text(text, encoding="utf-8")
-100 | Path("foo.txt").open(encoding="utf-8")
-    |
+   |
+98 | # snapshot: unspecified-encoding
+   - Path("foo.txt").write_text(text)
+99 + Path("foo.txt").write_text(text, encoding="utf-8")
+   |
 note: This is an unsafe fix and may change runtime behavior
 ```
 

@@ -45,7 +45,6 @@ help: Replace `np.int` with builtin type
 7 | # snapshot: numpy-deprecated-type-alias
   - npy.int
 8 + int
-9 | # snapshot: numpy-deprecated-type-alias
   |
 ```
 
@@ -91,7 +90,6 @@ help: Replace `np.int` with builtin type
 13 | # snapshot: numpy-deprecated-type-alias
    - result = result.select_dtypes([np.byte, np.ubyte, np.short, np.ushort, np.int, np.complex])
 14 + result = result.select_dtypes([np.byte, np.ubyte, np.short, np.ushort, int, np.complex])
-15 | pdf = pd.DataFrame(
    |
 
 
@@ -105,7 +103,6 @@ help: Replace `np.complex` with builtin type
 13 | # snapshot: numpy-deprecated-type-alias
    - result = result.select_dtypes([np.byte, np.ubyte, np.short, np.ushort, np.int, np.complex])
 14 + result = result.select_dtypes([np.byte, np.ubyte, np.short, np.ushort, np.int, complex])
-15 | pdf = pd.DataFrame(
    |
 ```
 
@@ -153,7 +150,6 @@ help: Replace `np.int` with builtin type
 21 | # snapshot: numpy-deprecated-type-alias
    - _ = arr.astype(np.int)
 22 + _ = arr.astype(int)
-23 | from numpy import float
    |
 ```
 

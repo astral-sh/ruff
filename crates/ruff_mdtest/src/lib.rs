@@ -83,13 +83,11 @@ fn run_test(
 
             let file = system_path_to_file(db, full_path).unwrap();
 
-            Some(TestFile {
-                file,
-                code_blocks: embedded.code_blocks.clone(),
-            })
+            Some(TestFile { file, embedded })
         })
         .collect();
 
+    let display_config = mdtest::diagnostic_display_config(db, "ruff", &test_files);
     let configuration = Configuration::from_options(
         test.configuration().clone(),
         None,
@@ -193,7 +191,7 @@ fn run_test(
                     .and_then(|inline_diagnostics| {
                         mdtest::validate_inline_snapshot(
                             db,
-                            "ruff",
+                            &display_config,
                             test_file,
                             &inline_diagnostics,
                             &mut markdown_edits,
@@ -210,7 +208,7 @@ fn run_test(
         mdtest::snapshot_diagnostics(
             test,
             db,
-            "ruff",
+            &display_config,
             relative_fixture_path,
             snapshot_path,
             &all_diagnostics,

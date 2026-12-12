@@ -30,11 +30,10 @@ help: Replace with `itertools.starmap`
   |
 1 + from itertools import starmap
 2 | def zipped():
-3 |     return zip([1, 2, 3], "ABC")
+--------------------------------------------------------------------------------
 4 | # snapshot: reimplemented-starmap
   - [print(x, y) for x, y in zipped()]
 5 + list(starmap(print, zipped()))
-6 | # snapshot: reimplemented-starmap
   |
 ```
 
@@ -57,7 +56,6 @@ help: Replace with `itertools.starmap`
 6 | # snapshot: reimplemented-starmap
   - (print(x, y) for x, y in zipped())
 7 + starmap(print, zipped())
-8 | # snapshot: reimplemented-starmap
   |
 ```
 
@@ -73,15 +71,14 @@ error[FURB140]: Use `itertools.starmap` instead of the generator
 8 | {print(x, y) for x, y in zipped()}
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Replace with `itertools.starmap`
-   |
-1  + from itertools import starmap
-2  | def zipped():
+  |
+1 + from itertools import starmap
+2 | def zipped():
 --------------------------------------------------------------------------------
-8  | # snapshot: reimplemented-starmap
-   - {print(x, y) for x, y in zipped()}
-9  + set(starmap(print, zipped()))
-10 | from itertools import starmap as sm
-   |
+8 | # snapshot: reimplemented-starmap
+  - {print(x, y) for x, y in zipped()}
+9 + set(starmap(print, zipped()))
+  |
 ```
 
 ```py
@@ -104,7 +101,6 @@ help: Replace with `itertools.starmap`
 10 | # snapshot: reimplemented-starmap
    - [print(x, y) for x, y in zipped()]
 11 + list(sm(print, zipped()))
-12 | # snapshot: reimplemented-starmap
    |
 ```
 
@@ -124,7 +120,6 @@ help: Replace with `itertools.starmap`
 12 | # snapshot: reimplemented-starmap
    - (print(x, y) for x, y in zipped())
 13 + sm(print, zipped())
-14 | # snapshot: reimplemented-starmap
    |
 ```
 
@@ -144,7 +139,6 @@ help: Replace with `itertools.starmap`
 14 | # snapshot: reimplemented-starmap
    - {print(x, y) for x, y in zipped()}
 15 + set(sm(print, zipped()))
-16 | # snapshot: reimplemented-starmap # See https://github.com/astral-sh/ruff/issues/7636
    |
 ```
 
@@ -166,7 +160,6 @@ help: Replace with `itertools.starmap`
 16 | # snapshot: reimplemented-starmap # See https://github.com/astral-sh/ruff/issues/7636
    - [foo(*t) for t in [(85, 60), (100, 80)]]
 17 + list(sm(foo, [(85, 60), (100, 80)]))
-18 | # snapshot: reimplemented-starmap
    |
 ```
 
@@ -186,7 +179,6 @@ help: Replace with `itertools.starmap`
 18 | # snapshot: reimplemented-starmap
    - (foo(*t) for t in [(85, 60), (100, 80)])
 19 + sm(foo, [(85, 60), (100, 80)])
-20 | # snapshot: reimplemented-starmap
    |
 ```
 
@@ -206,7 +198,6 @@ help: Replace with `itertools.starmap`
 20 | # snapshot: reimplemented-starmap
    - {foo(*t) for t in [(85, 60), (100, 80)]}
 21 + set(sm(foo, [(85, 60), (100, 80)]))
-22 | [print(x, int) for x, _ in zipped()]
    |
 ```
 

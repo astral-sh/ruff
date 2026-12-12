@@ -75,7 +75,6 @@ help: Prefix it with an underscore or any other dummy variable pattern
 25 |     # error: 9 [unused-unpacked-variable] "Unpacked variable `y` is never used"
    -     (x, y) = baz = bar
 26 +     (_x, y) = baz = bar
-27 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -260,7 +259,6 @@ help: Prefix it with an underscore or any other dummy variable pattern
 3 |     # error: 8 [unused-unpacked-variable] "Unpacked variable `y` is never used"
   -     x, y = tup
 4 +     _x, y = tup
-5 | def f():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -319,7 +317,6 @@ help: Prefix it with an underscore or any other dummy variable pattern
 14 |     # error: 9 [unused-unpacked-variable] "Unpacked variable `y` is never used"
    -     (x, y) = coords = 1, 2
 15 +     (_x, y) = coords = 1, 2
-16 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -344,7 +341,6 @@ help: Prefix it with an underscore or any other dummy variable pattern
 18 |     # error: 18 [unused-unpacked-variable] "Unpacked variable `y` is never used"
    -     coords = (x, y) = 1, 2
 19 +     coords = (_x, y) = 1, 2
-20 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -438,7 +434,6 @@ help: Prefix it with an underscore or any other dummy variable pattern
 21 |     # error: 20 [unused-unpacked-variable] "Unpacked variable `y3` is never used"
    -     coords3 = (x3, y3) = (1, 2)
 22 +     coords3 = (_x3, y3) = (1, 2)
-23 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -489,7 +484,6 @@ help: Prefix it with an underscore or any other dummy variable pattern
 30 |     # error: 20 [unused-unpacked-variable] "Unpacked variable `b` is never used"
    -     toplevel = (a, b) = lexer.get_token()
 31 +     toplevel = (_a, b) = lexer.get_token()
-32 | def f():
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -545,7 +539,6 @@ help: Prefix it with an underscore or any other dummy variable pattern
 7 |     # error: 8 [unused-unpacked-variable] "Unpacked variable `c` is never used"
   -     b, c = foo()
 8 +     _b, c = foo()
-9 | def baz():
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

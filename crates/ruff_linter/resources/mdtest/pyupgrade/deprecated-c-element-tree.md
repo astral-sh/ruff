@@ -97,7 +97,6 @@ help: Replace with `ElementTree`
 2 | # snapshot: deprecated-c-element-tree
   - from xml.etree.cElementTree import XML, Element, SubElement
 3 + from xml.etree.ElementTree import XML, Element, SubElement
-4 | # snapshot: deprecated-c-element-tree
   |
 ```
 
@@ -117,7 +116,6 @@ help: Replace with `ElementTree`
 4 | # snapshot: deprecated-c-element-tree
   - import xml.etree.cElementTree as ET
 5 + import xml.etree.ElementTree as ET
-6 | # Weird spacing should not cause issues.
   |
 ```
 
@@ -140,7 +138,6 @@ help: Replace with `ElementTree`
 7 | # snapshot: deprecated-c-element-tree
   - from   xml.etree.cElementTree    import  XML
 8 + from   xml.etree.ElementTree    import  XML
-9 | # snapshot: deprecated-c-element-tree
   |
 ```
 
@@ -220,7 +217,6 @@ help: Replace with `ElementTree`
 23 |     # snapshot: deprecated-c-element-tree
    -     from xml.etree import cElementTree as CET
 24 +     from xml.etree import ElementTree as CET
-25 | # error: 23 [deprecated-c-element-tree] "`cElementTree` is deprecated, use `ElementTree`"
    |
 ```
 
@@ -245,7 +241,6 @@ help: Replace with `ElementTree`
 27 | # snapshot: deprecated-c-element-tree
    - import contextlib, xml.etree.cElementTree as ET
 28 + import contextlib, xml.etree.ElementTree as ET
-29 | # This should fix the second, but not the first invocation.
    |
 ```
 
@@ -266,7 +261,6 @@ help: Replace with `ElementTree`
 30 | # snapshot: deprecated-c-element-tree
    - import xml.etree.cElementTree, xml.etree.cElementTree as ET
 31 + import xml.etree.cElementTree, xml.etree.ElementTree as ET
-32 | # The below items should NOT be changed.
    |
 ```
 

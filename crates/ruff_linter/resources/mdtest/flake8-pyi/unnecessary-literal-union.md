@@ -36,7 +36,6 @@ help: Replace with a single `Literal`
 5 | # snapshot: unnecessary-literal-union
   - field2: Literal[1] | Literal[2]  # Error
 6 + field2: Literal[1, 2]  # Error
-7 | # snapshot: unnecessary-literal-union
   |
 ```
 
@@ -159,7 +158,6 @@ help: Replace with a single `Literal`
 21 | # snapshot: unnecessary-literal-union
    - field7 = Literal[1] | Literal[2]  # Error
 22 + field7 = Literal[1, 2]  # Error
-23 | # snapshot: unnecessary-literal-union
    |
 ```
 
@@ -179,7 +177,6 @@ help: Replace with a single `Literal`
 23 | # snapshot: unnecessary-literal-union
    - field8: Literal[1] | (Literal[2] | str)  # Error
 24 + field8: Literal[1, 2] | str  # Error
-25 | # error: [unnecessary-literal-union]
    |
 ```
 
@@ -201,7 +198,6 @@ help: Replace with a single `Literal`
 27 | # snapshot: unnecessary-literal-union
    - field10: (Literal[1] | str) | Literal[2]  # Error
 28 + field10: Literal[1, 2] | str  # Error
-29 | # snapshot: unnecessary-literal-union
    |
 ```
 
@@ -221,7 +217,6 @@ help: Replace with a single `Literal`
 29 | # snapshot: unnecessary-literal-union
    - field11: dict[Literal[1] | Literal[2], str]  # Error
 30 + field11: dict[Literal[1, 2], str]  # Error
-31 | # snapshot: unnecessary-literal-union
    |
 ```
 
@@ -266,7 +261,6 @@ help: Replace with a single `Literal`
 35 | # snapshot: unnecessary-literal-union
    - field14: Literal[1] | Literal[2] | str | Literal[3]  # Error
 36 + field14: Literal[1, 2, 3] | str  # Error
-37 | # snapshot: unnecessary-literal-union
    |
 ```
 
@@ -286,7 +280,6 @@ help: Replace with a single `Literal`
 37 | # snapshot: unnecessary-literal-union
    - field15: Literal[1] | Literal["foo"] | Literal[True]  # Error
 38 + field15: Literal[1, "foo", True]  # Error
-39 | # snapshot: unnecessary-literal-union
    |
 ```
 
@@ -308,7 +301,6 @@ help: Replace with a single `Literal`
 39 | # snapshot: unnecessary-literal-union
    - field16: Literal[1] | Literal[1]  # OK
 40 + field16: Literal[1, 1]  # OK
-41 | field17: Literal[1] | dict[Literal[2], str]  # OK
    |
 ```
 
@@ -337,7 +329,6 @@ help: Replace with a single `Literal`
 45 | # snapshot: unnecessary-literal-union
    - field19: typing.Literal[1] | typing.Literal[2]  # Error
 46 + field19: typing.Literal[1, 2]  # Error
-47 | # snapshot: unnecessary-literal-union
    |
 ```
 
@@ -375,7 +366,6 @@ help: Replace with a single `Literal`
    -     Literal[2],
    - ]  # Error, newline and comment will not be emitted in message
 48 + field20: Literal[1, 2]  # Error, newline and comment will not be emitted in message
-49 | # snapshot: unnecessary-literal-union
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -398,7 +388,6 @@ help: Replace with a single `Literal`
 54 | # snapshot: unnecessary-literal-union
    - field21: Literal[1, 2] | Literal[3, 4]  # Error
 55 + field21: Literal[1, 2, 3, 4]  # Error
-56 | # snapshot: unnecessary-literal-union
    |
 ```
 
@@ -418,7 +407,6 @@ help: Replace with a single `Literal`
 56 | # snapshot: unnecessary-literal-union
    - field22: typing.Union[Literal[1], Literal[2]]  # Error
 57 + field22: Literal[1, 2]  # Error
-58 | # snapshot: unnecessary-literal-union
    |
 ```
 
@@ -438,7 +426,6 @@ help: Replace with a single `Literal`
 58 | # snapshot: unnecessary-literal-union
    - field23: typing_extensions.Literal[1] | typing_extensions.Literal[2]  # Error
 59 + field23: typing_extensions.Literal[1, 2]  # Error
-60 | # snapshot: unnecessary-literal-union
    |
 ```
 
@@ -461,7 +448,6 @@ help: Replace with a single `Literal`
 60 | # snapshot: unnecessary-literal-union
    - field24: typing.Union[Literal[1], typing.Union[Literal[2], str]]  # Error
 61 + field24: typing.Union[Literal[1, 2], str]  # Error
-62 | # snapshot: unnecessary-literal-union
    |
 ```
 
@@ -481,7 +467,6 @@ help: Replace with a single `Literal`
 62 | # snapshot: unnecessary-literal-union
    - field25: typing.Union[Literal[1], Literal[2] | str]  # Error
 63 + field25: typing.Union[Literal[1, 2], str]  # Error
-64 | # snapshot: unnecessary-literal-union
    |
 ```
 
@@ -503,7 +488,6 @@ help: Replace with a single `Literal`
 64 | # snapshot: unnecessary-literal-union
    - field24: typing.Union[Literal[1], typing.Union[Literal[2], typing.Union[Literal[3], Literal[4]]]]  # Error
 65 + field24: Literal[1, 2, 3, 4]  # Error
-66 | # snapshot: unnecessary-literal-union
    |
 ```
 
@@ -527,7 +511,6 @@ help: Replace with a single `Literal`
 66 | # snapshot: unnecessary-literal-union
    - field25: typing.Union[typing_extensions.Literal[1], typing.Union[Literal[2], typing.Union[Literal[3], Literal[4]]], str]  # Error
 67 + field25: typing.Union[typing_extensions.Literal[1, 2, 3, 4], str]  # Error
-68 | field26: (
    |
 ```
 

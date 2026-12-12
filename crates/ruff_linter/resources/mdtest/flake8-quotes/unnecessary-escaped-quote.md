@@ -411,7 +411,6 @@ help: Remove backslash
 1 | # snapshot: unnecessary-escaped-quote
   - this_should_raise_Q004 = 'This is a \"string\"'
 2 + this_should_raise_Q004 = 'This is a "string"'
-3 | # snapshot: unnecessary-escaped-quote
   |
 ```
 
@@ -431,7 +430,6 @@ help: Remove backslash
 3 | # snapshot: unnecessary-escaped-quote
   - this_should_raise_Q004 = 'This is \\ a \\\"string\"'
 4 + this_should_raise_Q004 = 'This is \\ a \\"string"'
-5 | # error: 16 [unnecessary-escaped-quote]
   |
 ```
 
@@ -502,7 +500,6 @@ help: Remove backslash
 1 | # snapshot: unnecessary-escaped-quote
   - f'This is a \"string\"'  # Q004
 2 + f'This is a "string"'  # Q004
-3 | # snapshot: unnecessary-escaped-quote
   |
 ```
 
@@ -522,7 +519,6 @@ help: Remove backslash
 3 | # snapshot: unnecessary-escaped-quote
   - f'This is \\ a \\\"string\"'  # Q004
 4 + f'This is \\ a \\"string"'  # Q004
-5 | # error: 1 [unnecessary-escaped-quote]
   |
 ```
 
@@ -574,7 +570,6 @@ help: Remove backslash
 1 | # snapshot: unnecessary-escaped-quote
   - f'\"foo\" {'nested'}'  # Q004
 2 + f'"foo" {'nested'}'  # Q004
-3 | # error: 1 [unnecessary-escaped-quote]
   |
 ```
 
@@ -600,7 +595,6 @@ help: Remove backslash
 6 | # snapshot: unnecessary-escaped-quote
   - f'\"foo\" {f'\"nested\"'} \"\"'  # Q004
 7 + f'"foo" {f'\"nested\"'} ""'  # Q004
-8 | # error: 1 [unnecessary-escaped-quote]
   |
 
 
@@ -614,7 +608,6 @@ help: Remove backslash
 6 | # snapshot: unnecessary-escaped-quote
   - f'\"foo\" {f'\"nested\"'} \"\"'  # Q004
 7 + f'\"foo\" {f'"nested"'} \"\"'  # Q004
-8 | # error: 1 [unnecessary-escaped-quote]
   |
 ```
 
@@ -645,7 +638,6 @@ help: Remove backslash
 13 | # snapshot: unnecessary-escaped-quote
    - f'\"normal\" {f'\"nested\" {'other'} normal'} "double quotes"'  # Q004
 14 + f'"normal" {f'\"nested\" {'other'} normal'} "double quotes"'  # Q004
-15 | # snapshot: unnecessary-escaped-quote
    |
 
 
@@ -659,7 +651,6 @@ help: Remove backslash
 13 | # snapshot: unnecessary-escaped-quote
    - f'\"normal\" {f'\"nested\" {'other'} normal'} "double quotes"'  # Q004
 14 + f'\"normal\" {f'"nested" {'other'} normal'} "double quotes"'  # Q004
-15 | # snapshot: unnecessary-escaped-quote
    |
 ```
 

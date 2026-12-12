@@ -37,7 +37,6 @@ help: Replace with conversion flag
 9  | # snapshot: explicit-f-string-type-conversion
    - f"{str(bla)}, {repr(bla)}, {ascii(bla)}"  # RUF010
 10 + f"{bla!s}, {repr(bla)}, {ascii(bla)}"  # RUF010
-11 | # snapshot: explicit-f-string-type-conversion
    |
 
 
@@ -51,7 +50,6 @@ help: Replace with conversion flag
 9  | # snapshot: explicit-f-string-type-conversion
    - f"{str(bla)}, {repr(bla)}, {ascii(bla)}"  # RUF010
 10 + f"{str(bla)}, {bla!r}, {ascii(bla)}"  # RUF010
-11 | # snapshot: explicit-f-string-type-conversion
    |
 
 
@@ -65,7 +63,6 @@ help: Replace with conversion flag
 9  | # snapshot: explicit-f-string-type-conversion
    - f"{str(bla)}, {repr(bla)}, {ascii(bla)}"  # RUF010
 10 + f"{str(bla)}, {repr(bla)}, {bla!a}"  # RUF010
-11 | # snapshot: explicit-f-string-type-conversion
    |
 ```
 
@@ -89,7 +86,6 @@ help: Replace with conversion flag
 13 | # error: 35 [explicit-f-string-type-conversion] "Use explicit conversion flag"
    - f"{str(d['a'])}, {repr(d['b'])}, {ascii(d['c'])}"  # RUF010
 14 + f"{d['a']!s}, {repr(d['b'])}, {ascii(d['c'])}"  # RUF010
-15 | # snapshot: explicit-f-string-type-conversion
    |
 ```
 
@@ -132,7 +128,6 @@ help: Replace with conversion flag
 21 | # error: 29 [explicit-f-string-type-conversion] "Use explicit conversion flag"
    - f"{bla!s}, {(repr(bla))}, {(ascii(bla))}"  # RUF010
 22 + f"{bla!s}, {bla!r}, {(ascii(bla))}"  # RUF010
-23 | f"{foo(bla)}"  # OK
    |
 ```
 
@@ -218,7 +213,6 @@ help: Replace with conversion flag
 46 | # snapshot: explicit-f-string-type-conversion
    - f"{str({} | {})}"
 47 + f"{ {} | {}!s}"
-48 | import builtins
    |
 ```
 
@@ -242,7 +236,6 @@ help: Replace with conversion flag
 50 | # snapshot: explicit-f-string-type-conversion
    - f"{builtins.repr(1)}"
 51 + f"{1!r}"
-52 | # snapshot: explicit-f-string-type-conversion
    |
 ```
 
@@ -333,7 +326,6 @@ help: Replace with conversion flag
 64 | # snapshot: explicit-f-string-type-conversion
    - f"{str((x for x in []))}"
 65 + f"{(x for x in [])!s}"
-66 | f"{str(1)=}"
    |
 ```
 

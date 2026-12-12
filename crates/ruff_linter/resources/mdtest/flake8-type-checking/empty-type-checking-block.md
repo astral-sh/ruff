@@ -107,7 +107,6 @@ help: Delete empty type-checking block
 23 |
    - if TYPE_CHECKING:
    -     pass  # snapshot: empty-type-checking-block
-24 | # https://github.com/astral-sh/ruff/issues/11368
    |
 ```
 

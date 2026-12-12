@@ -30,6 +30,7 @@ help: Add return type annotation: `builtins.str`
   |
 2 | from typing import override
 3 + import builtins
+--------------------------------------------------------------------------------
 4 | # snapshot: missing-return-annotation-for-public-function
   - def foo():
 5 + def foo() -> builtins.str:
@@ -54,9 +55,7 @@ help: Add return type annotation: `builtins.str`
   |
 2 | from typing import override
 3 + import builtins
-4 | # snapshot: missing-return-annotation-for-public-function
-5 | def foo():
-6 |     return "!"
+--------------------------------------------------------------------------------
 7 | # snapshot: missing-return-annotation-for-private-function
   - def _foo():
 8 + def _foo() -> builtins.str:
@@ -93,7 +92,6 @@ help: Add return type annotation: `str`
    |
 2  | from typing import override
 3  + import builtins
-4  | # snapshot: missing-return-annotation-for-public-function
 --------------------------------------------------------------------------------
 12 |     # snapshot: missing-return-annotation-for-special-method
    -     def __str__(self):
@@ -112,7 +110,6 @@ help: Add return type annotation: `builtins.str`
    |
 2  | from typing import override
 3  + import builtins
-4  | # snapshot: missing-return-annotation-for-public-function
 --------------------------------------------------------------------------------
 17 |     # snapshot: missing-return-annotation-for-static-method
    -     def foo():
@@ -131,7 +128,6 @@ help: Add return type annotation: `builtins.str`
    |
 2  | from typing import override
 3  + import builtins
-4  | # snapshot: missing-return-annotation-for-public-function
 --------------------------------------------------------------------------------
 22 |     # snapshot: missing-return-annotation-for-class-method
    -     def bar(cls):

@@ -148,7 +148,6 @@ help: Remove duplicate item
 14 | # snapshot: duplicate-value
    - incorrect_set = {False, 1, 0}
 15 + incorrect_set = {False, 1}
-16 | # snapshot: duplicate-value
    |
 ```
 

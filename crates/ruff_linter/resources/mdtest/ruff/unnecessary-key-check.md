@@ -26,7 +26,6 @@ help: Replace with `dict.get`
 1 | # snapshot: unnecessary-key-check
   - not ("key" in dct and dct["key"])
 2 + not (dct.get("key"))
-3 | # snapshot: unnecessary-key-check
   |
 ```
 

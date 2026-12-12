@@ -297,14 +297,13 @@ class Sub17(Super2):
 error[incompatible-method-override]: Invalid override of method `method2`
   --> src/mdtest_snippet.pyi:48:9
    |
-43 |     def method2(self, x): ...
-   |         ---------------- `Super2.method2` defined here
-44 |
-45 | class Sub16(Super2):
-46 |     def method2(self, x, /): ...  # snapshot: lost-keyword-for-regular-parameter
-47 | class Sub17(Super2):
 48 |     def method2(self, *, x): ...  # snapshot: incompatible-method-override
    |         ^^^^^^^^^^^^^^^^^^^ Definition is incompatible with `Super2.method2`
+   |
+  ::: src/mdtest_snippet.pyi:43:9
+   |
+43 |     def method2(self, x): ...
+   |         ---------------- `Super2.method2` defined here
 info: parameter `x` is keyword-only but must also accept positional arguments
 info: This violates the Liskov Substitution Principle
 ```
@@ -330,14 +329,13 @@ class Sub19(Super3):
 error[incompatible-method-override]: Invalid override of method `method3`
   --> src/mdtest_snippet.pyi:55:9
    |
-50 |     def method3(self, *, x): ...
-   |         ------------------- `Super3.method3` defined here
-51 |
-52 | class Sub18(Super3):
-53 |     def method3(self, x): ...  # fine: `x` can still be used as a keyword argument
-54 | class Sub19(Super3):
 55 |     def method3(self, x, /): ...  # snapshot: incompatible-method-override
    |         ^^^^^^^^^^^^^^^^^^^ Definition is incompatible with `Super3.method3`
+   |
+  ::: src/mdtest_snippet.pyi:50:9
+   |
+50 |     def method3(self, *, x): ...
+   |         ------------------- `Super3.method3` defined here
 info: parameter `x` is positional-only but must also accept keyword arguments
 info: This violates the Liskov Substitution Principle
 ```
@@ -363,14 +361,13 @@ class Sub21(Super4):
 error[incompatible-method-override]: Invalid override of method `method`
   --> src/mdtest_snippet.pyi:62:9
    |
-57 |     def method(self, *args: int, **kwargs: str): ...
-   |         --------------------------------------- `Super4.method` defined here
-58 |
-59 | class Sub20(Super4):
-60 |     def method(self, *args: object, **kwargs: object): ...  # fine
-61 | class Sub21(Super4):
 62 |     def method(self, *args): ...  # snapshot: incompatible-method-override
    |         ^^^^^^^^^^^^^^^^^^^ Definition is incompatible with `Super4.method`
+   |
+  ::: src/mdtest_snippet.pyi:57:9
+   |
+57 |     def method(self, *args: int, **kwargs: str): ...
+   |         --------------------------------------- `Super4.method` defined here
 info: the signature must accept arbitrary keyword arguments
 info: This violates the Liskov Substitution Principle
 ```
@@ -748,14 +745,13 @@ class ChildWithDifferentKeyword(Parent):
 error[incompatible-method-override]: Invalid override of method `method`
  --> src/mdtest_snippet.pyi:7:9
   |
-2 |     def method(self, *, value: int) -> None: ...
-  |         ----------------------------------- `Parent.method` defined here
-3 |
-4 | class Child(Parent):
-5 |     def method(self) -> None: ...  # snapshot: incompatible-method-override
-6 | class ChildWithDifferentKeyword(Parent):
 7 |     def method(self, *, other: int = 0) -> None: ...  # snapshot: incompatible-method-override
   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Definition is incompatible with `Parent.method`
+  |
+ ::: src/mdtest_snippet.pyi:2:9
+  |
+2 |     def method(self, *, value: int) -> None: ...
+  |         ----------------------------------- `Parent.method` defined here
 info: parameter `value` is missing
 info: This violates the Liskov Substitution Principle
 ```

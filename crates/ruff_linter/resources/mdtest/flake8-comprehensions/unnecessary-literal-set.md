@@ -74,13 +74,12 @@ error[C405]: Unnecessary tuple literal (rewrite as a set literal)
 8 | set(())
   | ^^^^^^^
 help: Rewrite as a set literal
-   |
-7  | # snapshot: unnecessary-literal-set
-   - set(())
-8  | set()
-9  + set()
-10 | # snapshot: unnecessary-literal-set
-   |
+  |
+7 | # snapshot: unnecessary-literal-set
+  - set(())
+8 | set()
+9 + set()
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -102,7 +101,6 @@ help: Rewrite as a set literal
 10 | # snapshot: unnecessary-literal-set
    - set((1,))
 11 + {1}
-12 | # snapshot: unnecessary-literal-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -132,7 +130,6 @@ help: Rewrite as a set literal
 14 |     1,
    - ))
 15 + }
-16 | # snapshot: unnecessary-literal-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -166,7 +163,6 @@ help: Rewrite as a set literal
 18 |     1,
    - ])
 19 + }
-20 | # snapshot: unnecessary-literal-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -197,7 +193,6 @@ help: Rewrite as a set literal
    -     (1,)
    - )
 21 + {1}
-22 | # snapshot: unnecessary-literal-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -256,7 +251,6 @@ help: Rewrite as a set literal
 1 | # snapshot: unnecessary-literal-set
   - f"{set([1,2,3])}"
 2 + f"{ {1,2,3} }"
-3 | # snapshot: unnecessary-literal-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -279,7 +273,6 @@ help: Rewrite as a set literal
 3 | # snapshot: unnecessary-literal-set
   - f"{set(['a', 'b'])}"
 4 + f"{ {'a', 'b'} }"
-5 | # snapshot: unnecessary-literal-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -302,7 +295,6 @@ help: Rewrite as a set literal
 5 | # snapshot: unnecessary-literal-set
   - f'{set(["a", "b"])}'
 6 + f'{ {"a", "b"} }'
-7 | # snapshot: unnecessary-literal-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -322,12 +314,11 @@ error[C405]: Unnecessary list literal (rewrite as a set literal)
 9 | f"{set(['a', 'b']) - set(['a'])}"
   |    ^^^^^^^^^^^^^^^
 help: Rewrite as a set literal
-   |
-8  | # snapshot: unnecessary-literal-set
-   - f"{set(['a', 'b']) - set(['a'])}"
-9  + f"{ {'a', 'b'} - set(['a'])}"
-10 | # snapshot: unnecessary-literal-set
-   |
+  |
+8 | # snapshot: unnecessary-literal-set
+  - f"{set(['a', 'b']) - set(['a'])}"
+9 + f"{ {'a', 'b'} - set(['a'])}"
+  |
 note: This is an unsafe fix and may change runtime behavior
 
 
@@ -337,12 +328,11 @@ error[C405]: Unnecessary list literal (rewrite as a set literal)
 9 | f"{set(['a', 'b']) - set(['a'])}"
   |                      ^^^^^^^^^^
 help: Rewrite as a set literal
-   |
-8  | # snapshot: unnecessary-literal-set
-   - f"{set(['a', 'b']) - set(['a'])}"
-9  + f"{set(['a', 'b']) - {'a'} }"
-10 | # snapshot: unnecessary-literal-set
-   |
+  |
+8 | # snapshot: unnecessary-literal-set
+  - f"{set(['a', 'b']) - set(['a'])}"
+9 + f"{set(['a', 'b']) - {'a'} }"
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -365,7 +355,6 @@ help: Rewrite as a set literal
 11 | # snapshot: unnecessary-literal-set
    - f"{ set(['a', 'b']) - set(['a']) }"
 12 + f"{ {'a', 'b'} - set(['a']) }"
-13 | # snapshot: unnecessary-literal-set
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -380,7 +369,6 @@ help: Rewrite as a set literal
 11 | # snapshot: unnecessary-literal-set
    - f"{ set(['a', 'b']) - set(['a']) }"
 12 + f"{ set(['a', 'b']) - {'a'} }"
-13 | # snapshot: unnecessary-literal-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -404,7 +392,6 @@ help: Rewrite as a set literal
 14 | # snapshot: unnecessary-literal-set
    - f"a {set(['a', 'b']) - set(['a'])} b"
 15 + f"a { {'a', 'b'} - set(['a'])} b"
-16 | # snapshot: unnecessary-literal-set
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -419,7 +406,6 @@ help: Rewrite as a set literal
 14 | # snapshot: unnecessary-literal-set
    - f"a {set(['a', 'b']) - set(['a'])} b"
 15 + f"a {set(['a', 'b']) - {'a'} } b"
-16 | # snapshot: unnecessary-literal-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -485,7 +471,6 @@ help: Rewrite as a set literal
 1 | # snapshot: unnecessary-literal-set
   - t"{set([1,2,3])}"
 2 + t"{ {1,2,3} }"
-3 | # snapshot: unnecessary-literal-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -508,7 +493,6 @@ help: Rewrite as a set literal
 3 | # snapshot: unnecessary-literal-set
   - t"{set(['a', 'b'])}"
 4 + t"{ {'a', 'b'} }"
-5 | # snapshot: unnecessary-literal-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -531,7 +515,6 @@ help: Rewrite as a set literal
 5 | # snapshot: unnecessary-literal-set
   - t'{set(["a", "b"])}'
 6 + t'{ {"a", "b"} }'
-7 | # snapshot: unnecessary-literal-set
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -551,12 +534,11 @@ error[C405]: Unnecessary list literal (rewrite as a set literal)
 9 | t"{set(['a', 'b']) - set(['a'])}"
   |    ^^^^^^^^^^^^^^^
 help: Rewrite as a set literal
-   |
-8  | # snapshot: unnecessary-literal-set
-   - t"{set(['a', 'b']) - set(['a'])}"
-9  + t"{ {'a', 'b'} - set(['a'])}"
-10 | # snapshot: unnecessary-literal-set
-   |
+  |
+8 | # snapshot: unnecessary-literal-set
+  - t"{set(['a', 'b']) - set(['a'])}"
+9 + t"{ {'a', 'b'} - set(['a'])}"
+  |
 note: This is an unsafe fix and may change runtime behavior
 
 
@@ -566,12 +548,11 @@ error[C405]: Unnecessary list literal (rewrite as a set literal)
 9 | t"{set(['a', 'b']) - set(['a'])}"
   |                      ^^^^^^^^^^
 help: Rewrite as a set literal
-   |
-8  | # snapshot: unnecessary-literal-set
-   - t"{set(['a', 'b']) - set(['a'])}"
-9  + t"{set(['a', 'b']) - {'a'} }"
-10 | # snapshot: unnecessary-literal-set
-   |
+  |
+8 | # snapshot: unnecessary-literal-set
+  - t"{set(['a', 'b']) - set(['a'])}"
+9 + t"{set(['a', 'b']) - {'a'} }"
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
@@ -594,7 +575,6 @@ help: Rewrite as a set literal
 11 | # snapshot: unnecessary-literal-set
    - t"{ set(['a', 'b']) - set(['a']) }"
 12 + t"{ {'a', 'b'} - set(['a']) }"
-13 | # snapshot: unnecessary-literal-set
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -609,7 +589,6 @@ help: Rewrite as a set literal
 11 | # snapshot: unnecessary-literal-set
    - t"{ set(['a', 'b']) - set(['a']) }"
 12 + t"{ set(['a', 'b']) - {'a'} }"
-13 | # snapshot: unnecessary-literal-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -633,7 +612,6 @@ help: Rewrite as a set literal
 14 | # snapshot: unnecessary-literal-set
    - t"a {set(['a', 'b']) - set(['a'])} b"
 15 + t"a { {'a', 'b'} - set(['a'])} b"
-16 | # snapshot: unnecessary-literal-set
    |
 note: This is an unsafe fix and may change runtime behavior
 
@@ -648,7 +626,6 @@ help: Rewrite as a set literal
 14 | # snapshot: unnecessary-literal-set
    - t"a {set(['a', 'b']) - set(['a'])} b"
 15 + t"a {set(['a', 'b']) - {'a'} } b"
-16 | # snapshot: unnecessary-literal-set
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

@@ -35,7 +35,6 @@ help: Remove quotes
 6 | # snapshot: quoted-annotation-in-stub
   - def f(x: "int"): ...  # Y020 Quoted annotations should never be used in stubs
 7 + def f(x: int): ...  # Y020 Quoted annotations should never be used in stubs
-8 | # snapshot: quoted-annotation-in-stub
   |
 ```
 
@@ -51,12 +50,11 @@ error[PYI020]: Quoted annotations should not be included in stubs
 9 | def g(x: list["int"]): ...  # Y020 Quoted annotations should never be used in stubs
   |               ^^^^^
 help: Remove quotes
-   |
-8  | # snapshot: quoted-annotation-in-stub
-   - def g(x: list["int"]): ...  # Y020 Quoted annotations should never be used in stubs
-9  + def g(x: list[int]): ...  # Y020 Quoted annotations should never be used in stubs
-10 | # snapshot: quoted-annotation-in-stub
-   |
+  |
+8 | # snapshot: quoted-annotation-in-stub
+  - def g(x: list["int"]): ...  # Y020 Quoted annotations should never be used in stubs
+9 + def g(x: list[int]): ...  # Y020 Quoted annotations should never be used in stubs
+  |
 ```
 
 ```pyi
@@ -75,7 +73,6 @@ help: Remove quotes
 10 | # snapshot: quoted-annotation-in-stub
    - _T = TypeVar("_T", bound="int")  # Y020 Quoted annotations should never be used in stubs
 11 + _T = TypeVar("_T", bound=int)  # Y020 Quoted annotations should never be used in stubs
-12 | def h(
    |
 ```
 
@@ -104,7 +101,6 @@ help: Remove quotes
 18 | # snapshot: quoted-annotation-in-stub
    - def j() -> "int": ...  # Y020 Quoted annotations should never be used in stubs
 19 + def j() -> int: ...  # Y020 Quoted annotations should never be used in stubs
-20 | # snapshot: quoted-annotation-in-stub
    |
 ```
 
@@ -124,7 +120,6 @@ help: Remove quotes
 20 | # snapshot: quoted-annotation-in-stub
    - Alias: TypeAlias = list["int"]  # Y020 Quoted annotations should never be used in stubs
 21 + Alias: TypeAlias = list[int]  # Y020 Quoted annotations should never be used in stubs
-22 | # snapshot: quoted-annotation-in-stub
    |
 ```
 

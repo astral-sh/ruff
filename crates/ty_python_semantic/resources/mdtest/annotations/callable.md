@@ -85,10 +85,8 @@ info: See the following page for a reference on valid type expressions:
 info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
 help: Replace `[...]` with `...`
    |
-16 |     reveal_type(c)  # revealed: (...) -> int
    - def fixable(callback: Callable[[...], int]): ...  # snapshot: invalid-type-form
 17 + def fixable(callback: Callable[..., int]): ...  # snapshot: invalid-type-form
-18 | def with_comments(
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

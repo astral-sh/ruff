@@ -114,7 +114,6 @@ help: Replace with integer literal
 35 | # snapshot: unnecessary-literal-constructor
    - int().denominator
 36 + (0).denominator
-37 | # snapshot: unnecessary-literal-constructor
    |
 ```
 
@@ -152,7 +151,6 @@ help: Replace with string literal
 39 | # snapshot: unnecessary-literal-constructor
    - str("foo")
 40 + "foo"
-41 | # snapshot: unnecessary-literal-constructor
    |
 ```
 
@@ -178,7 +176,6 @@ help: Replace with string literal
    - foo""")
 42 + """
 43 + foo"""
-44 | # snapshot: unnecessary-literal-constructor
    |
 ```
 
@@ -234,7 +231,6 @@ help: Replace with bytes literal
    - foo""")
 49 + b"""
 50 + foo"""
-51 | # snapshot: unnecessary-literal-constructor
    |
 ```
 
@@ -321,7 +317,6 @@ help: Replace with float literal
 59 | # snapshot: unnecessary-literal-constructor
    - float(1.0)
 60 + 1.0
-61 | # snapshot: unnecessary-literal-constructor
    |
 ```
 
@@ -375,7 +370,6 @@ help: Replace with boolean literal
 65 | # snapshot: unnecessary-literal-constructor
    - bool(False)
 66 + False
-67 | # snapshot: unnecessary-literal-constructor
    |
 ```
 
@@ -397,7 +391,6 @@ help: Replace with integer literal
 67 | # snapshot: unnecessary-literal-constructor
    - int(1).denominator
 68 + (1).denominator
-69 | # snapshot: unnecessary-literal-constructor
    |
 ```
 
@@ -467,7 +460,6 @@ help: Replace with float literal
 75 | # snapshot: unnecessary-literal-constructor
    - float(-1.0)
 76 + -1.0
-77 | # snapshot: unnecessary-literal-constructor
    |
 ```
 
@@ -506,7 +498,6 @@ help: Replace with integer literal
 79 | # snapshot: unnecessary-literal-constructor
    - 2 ** int(-1)  # 2 ** -1
 80 + 2 ** (-1)  # 2 ** -1
-81 | # snapshot: unnecessary-literal-constructor
    |
 ```
 
@@ -544,7 +535,6 @@ help: Replace with integer literal
 83 | # snapshot: unnecessary-literal-constructor
    - 2[int(-1)]  # 2[-1]
 84 + 2[(-1)]  # 2[-1]
-85 | # snapshot: unnecessary-literal-constructor
    |
 ```
 
@@ -582,7 +572,6 @@ help: Replace with integer literal
 87 | # snapshot: unnecessary-literal-constructor
    - 2(int(-1))  # 2(-1)
 88 + 2((-1))  # 2(-1)
-89 | # snapshot: unnecessary-literal-constructor
    |
 ```
 
@@ -621,7 +610,6 @@ help: Replace with integer literal
 92 | # snapshot: unnecessary-literal-constructor
    - await int(-1)  # await (-1)
 93 + await (-1)  # await (-1)
-94 | # snapshot: unnecessary-literal-constructor
    |
 ```
 
@@ -659,7 +647,6 @@ help: Replace with float literal
 96 | # snapshot: unnecessary-literal-constructor
    - float(+1.0)()
 97 + (+1.0)()
-98 |
    |
 ```
 
@@ -695,7 +682,6 @@ help: Replace with string literal
     - ).foo
 101 + '''Lorem
 102 +     ipsum'''.foo
-103 |
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -772,7 +758,6 @@ help: Replace with boolean literal
 112 | # snapshot: unnecessary-literal-constructor
     - bool(True)and()
 113 + True and()
-114 | str(t"hey")
     |
 ```
 
@@ -821,7 +806,6 @@ help: Replace with string literal
 118 | # snapshot: unnecessary-literal-constructor
     - str("A" "B").lower()
 119 + "A" "B".lower()
-120 | # snapshot: unnecessary-literal-constructor
     |
 ```
 
@@ -873,7 +857,6 @@ help: Replace with string literal
 125 | # snapshot: unnecessary-literal-constructor
     - str(object="!")
 126 + "!"
-127 | # snapshot: unnecessary-literal-constructor
     |
 ```
 

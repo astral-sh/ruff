@@ -162,7 +162,6 @@ help: Replace with `callable()`
    -     # comment 5
    - )
 33 + callable(obj)
-34 | import operator
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

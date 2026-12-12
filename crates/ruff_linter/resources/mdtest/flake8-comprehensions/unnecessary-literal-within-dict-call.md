@@ -25,7 +25,6 @@ help: Remove outer `dict()` call
 1 | # snapshot: unnecessary-literal-within-dict-call
   - dict({})
 2 + {}
-3 | # snapshot: unnecessary-literal-within-dict-call
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -50,7 +49,6 @@ help: Remove outer `dict()` call
 3 | # snapshot: unnecessary-literal-within-dict-call
   - dict({'a': 1})
 4 + {'a': 1}
-5 | # snapshot: unnecessary-literal-within-dict-call
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -75,7 +73,6 @@ help: Remove outer `dict()` call
 5 | # snapshot: unnecessary-literal-within-dict-call
   - dict({'x': 1 for x in range(10)})
 6 + {'x': 1 for x in range(10)}
-7 | # snapshot: unnecessary-literal-within-dict-call
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -108,7 +105,6 @@ help: Remove outer `dict()` call
   -     {'x': 1 for x in range(10)}
   - )
 8 + {'x': 1 for x in range(10)}
-9 | dict({}, a=1)
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

@@ -42,7 +42,6 @@ help: Replace with `lambda` with `dict`
 3 |     foo: List[str] = field(default_factory=lambda: [])  # snapshot: reimplemented-container-builtin
   -     bar: Dict[str, int] = field(default_factory=lambda: {})  # snapshot: reimplemented-container-builtin
 4 +     bar: Dict[str, int] = field(default_factory=dict)  # snapshot: reimplemented-container-builtin
-5 | class FooTable(BaseTable):
   |
 ```
 

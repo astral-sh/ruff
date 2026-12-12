@@ -72,7 +72,6 @@ help: Add missing colon
 17 | # snapshot: blanket-noqa
    - x = 2  # noqa X100
 18 + x = 2  # noqa: X100
-19 | # snapshot: blanket-noqa
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -95,7 +94,6 @@ help: Add missing colon
 19 | # snapshot: blanket-noqa
    - x = 2  # noqa X100, X200
 20 + x = 2  # noqa: X100, X200
-21 | x = 2  # noqa : X300
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

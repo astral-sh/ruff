@@ -67,7 +67,7 @@ fn run_test(
             db.write_file(&path, &embedded.code)?;
             let test_file = TestFile {
                 file: system_path_to_file(db, &path)?,
-                code_blocks: embedded.code_blocks.clone(),
+                embedded,
             };
             if let Err(error) =
                 attempt_test(|file| pull_types(db, db.program_file(file)), &test_file)

@@ -94,7 +94,6 @@ help: Remove unnecessary `else`
    -         else:
    -             a = z
 29 +         a = z
-30 | def foo3(x, y, z):
    |
 ```
 
@@ -234,7 +233,6 @@ help: Remove unnecessary `else`
 75 +             return
 76 +         except ValueError:
 77 +             break
-78 | def bar1(x, y, z):
    |
 ```
 

@@ -78,7 +78,6 @@ help: Replace with `S307`
 3 | eval(command)
   - # ruff: enable[F401, PGH001]
 4 + # ruff: enable[F401, S307]
-5 | # error: [renamed-rule-in-suppression-comment]
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -195,7 +194,6 @@ help: Replace with `RUF950`
 1 | # snapshot: renamed-rule-in-suppression-comment
   - x = 2 # noqa: RUF940
 2 + x = 2 # noqa: RUF950
-3 | x = 2  # noqa: RUF950
   |
 ```
 

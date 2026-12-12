@@ -25,7 +25,6 @@ help: Rewrite as a list comprehension
 1 | # snapshot: unnecessary-generator-list
   - even_nums = list(2 * x for x in range(3))
 2 + even_nums = [2 * x for x in range(3)]
-3 | # snapshot: unnecessary-generator-list
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -58,7 +57,6 @@ help: Rewrite as a list comprehension
 5 |     2 * x + 1 for x in range(3)
   - )
 6 + ]
-7 | # snapshot: unnecessary-generator-list
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -81,7 +79,6 @@ help: Rewrite using `list()`
 7 | # snapshot: unnecessary-generator-list
   - x = list(x for x in range(3))
 8 + x = list(range(3))
-9 | # snapshot: unnecessary-generator-list
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -113,7 +110,6 @@ help: Rewrite using `list()`
    -     x for x in range(3)
    - )
 10 + x = list(range(3))
-11 | # snapshot: unnecessary-generator-list
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -136,7 +132,6 @@ help: Rewrite as a list comprehension
 13 | # snapshot: unnecessary-generator-list
    - list((2 * x for x in range(3)))
 14 + [2 * x for x in range(3)]
-15 | # snapshot: unnecessary-generator-list
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -159,7 +154,6 @@ help: Rewrite as a list comprehension
 15 | # snapshot: unnecessary-generator-list
    - list(((2 * x for x in range(3))))
 16 + [2 * x for x in range(3)]
-17 | # snapshot: unnecessary-generator-list
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -186,7 +180,6 @@ help: Rewrite as a list comprehension
 17 | # snapshot: unnecessary-generator-list
    - list((((2 * x for x in range(3)))))
 18 + [2 * x for x in range(3)]
-19 | # snapshot: unnecessary-generator-list
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -211,7 +204,6 @@ help: Rewrite as a list comprehension
 19 | # snapshot: unnecessary-generator-list
    - list((0 for _ in []),)
 20 + [0 for _ in []]
-21 | # snapshot: unnecessary-generator-list
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -255,7 +247,6 @@ help: Rewrite as a list comprehension
    -      # some more
    -  )
 25 +      ]
-26 | def list(*args, **kwargs):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

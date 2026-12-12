@@ -81,7 +81,6 @@ help: Merge multiple comparisons
 10 | # snapshot: repeated-equality-comparison
    - foo != "a" and foo != "b" and foo != "c"
 11 + foo not in {"a", "b", "c"}
-12 | # snapshot: repeated-equality-comparison
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -177,7 +176,6 @@ help: Merge multiple comparisons
 24 | # snapshot: repeated-equality-comparison
    - foo == bar or baz == foo or qux == foo
 25 + foo in (bar, baz, qux)
-26 | # snapshot: repeated-equality-comparison
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -271,7 +269,6 @@ help: Merge multiple comparisons
 36 | # snapshot: repeated-equality-comparison
    - foo.bar == "a" or foo.bar == "b"  # Attributes.
 37 + foo.bar in {"a", "b"}  # Attributes.
-38 | foo == "a" and foo == "b" and foo == "c"  # `and` mixed with `==`.
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

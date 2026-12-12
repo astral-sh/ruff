@@ -245,7 +245,6 @@ help: Replace default value with `...`
 67 | # snapshot: complex-default-for-unannotated-parameter-in-stub
    - def f16(x=frozenset({b"foo", b"bar", b"baz"})) -> None: ...  # Error PYI014
 68 + def f16(x=...) -> None: ...  # Error PYI014
-69 | def f17(
    |
 ```
 

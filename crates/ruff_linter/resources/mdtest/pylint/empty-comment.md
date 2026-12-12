@@ -28,7 +28,6 @@ help: Delete the empty comment
 2 |     # snapshot: empty-comment
   -     pass  #
 3 +     pass
-4 | α = 1
   |
 ```
 

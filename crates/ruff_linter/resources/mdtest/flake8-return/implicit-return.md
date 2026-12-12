@@ -59,7 +59,6 @@ help: Add explicit `return` statement
    |
 11 |         return 2
 12 +     return None
-13 | # snapshot: implicit-return
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -89,7 +88,6 @@ help: Add explicit `return` statement
    |
 17 |     print()  # trailing comment
 18 +     return None
-19 | # snapshot: implicit-return
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -150,7 +148,6 @@ help: Add explicit `return` statement
    |
 30 |         print()  # trailing comment
 31 +     return None
-32 | # snapshot: implicit-return
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -178,7 +175,6 @@ help: Add explicit `return` statement
    |
 35 |     no_such_function()  # trailing comment
 36 +     return None
-37 | # snapshot: implicit-return
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -206,7 +202,6 @@ help: Add explicit `return` statement
    |
 40 |     print("", end="")  # trailing comment
 41 +     return None
-42 | def x(y):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -245,7 +240,6 @@ help: Add explicit `return` statement
    |
 50 |         y += 1
 51 +     return None
-52 | def x(y):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -295,7 +289,6 @@ help: Add explicit `return` statement
    |
 71 |         return z
 72 +     return None
-73 | # snapshot: implicit-return
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -331,7 +324,6 @@ help: Add explicit `return` statement
    |
 80 |         return None
 81 +     return None
-82 | # snapshot: implicit-return
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -361,7 +353,6 @@ help: Add explicit `return` statement
    |
 86 |         return z
 87 +     return None
-88 | # snapshot: implicit-return
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -397,7 +388,6 @@ help: Add explicit `return` statement
    |
 95 |         return None
 96 +     return None
-97 | def prompts(self, foo):
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -441,7 +431,6 @@ help: Add explicit `return` statement
     |
 109 |         print(value)
 110 +     return None
-111 | def while_true():
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -483,7 +472,6 @@ help: Add explicit `return` statement
     |
 121 |             print()  # trailing comment
 122 +     return None
-123 | def foo(baz: str) -> str:
     |
 note: This is an unsafe fix and may change runtime behavior
 ```

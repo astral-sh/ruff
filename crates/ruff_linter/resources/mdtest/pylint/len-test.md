@@ -374,7 +374,6 @@ help: Remove `len`
 115 |     # snapshot: len-test
     -     assert z and len(args), args  # [PLC1802]
 116 +     assert z and args, args  # [PLC1802]
-117 | # snapshot: len-test
     |
 ```
 
@@ -396,7 +395,6 @@ help: Remove `len`
 117 | # snapshot: len-test
     - b = bool(len(z))  # [PLC1802]
 118 + b = bool(z)  # [PLC1802]
-119 | # snapshot: len-test
     |
 ```
 
@@ -420,7 +418,6 @@ help: Remove `len`
 119 | # snapshot: len-test
     - c = bool(len('TEST') or 42)  # [PLC1802]
 120 + c = bool('TEST' or 42)  # [PLC1802]
-121 | def github_issue_1879():
     |
 ```
 
@@ -495,7 +492,6 @@ help: Remove `len`
 145 |     # snapshot: len-test
     -     assert len(set((w + 1) for w in set()))  # [PLC1802]
 146 +     assert set((w + 1) for w in set())  # [PLC1802]
-147 | def github_issue_1879():
     |
 ```
 
@@ -520,7 +516,6 @@ help: Remove `len`
 148 |     # snapshot: len-test
     -     assert len({"1":(v + 1) for v in {}})  # [PLC1802]
 149 +     assert {"1":(v + 1) for v in {}}  # [PLC1802]
-150 | def github_issue_1879():
     |
 ```
 
@@ -748,7 +743,6 @@ help: Remove `len`
 262 | # snapshot: len-test
     - bool(len(sorted("")))
 263 + bool(sorted(""))
-264 | fruits = []
     |
 ```
 

@@ -42,7 +42,6 @@ help: Remove unnecessary kwargs
 3 | Foo.objects.create(**{"bar": True})  # error: 20 [unnecessary-dict-kwargs] "Unnecessary `dict` kwargs"
   - Foo.objects.create(**{"_id": some_id})  # snapshot: unnecessary-dict-kwargs
 4 + Foo.objects.create(_id=some_id)  # snapshot: unnecessary-dict-kwargs
-5 | Foo.objects.create(**{**bar})  # snapshot: unnecessary-dict-kwargs
   |
 ```
 
@@ -60,10 +59,8 @@ error[PIE804]: Unnecessary `dict` kwargs
   |                    ^^^^^^^^^
 help: Remove unnecessary kwargs
   |
-4 | Foo.objects.create(**{"_id": some_id})  # snapshot: unnecessary-dict-kwargs
   - Foo.objects.create(**{**bar})  # snapshot: unnecessary-dict-kwargs
 5 + Foo.objects.create(**bar)  # snapshot: unnecessary-dict-kwargs
-6 | foo(**{})  # snapshot: unnecessary-dict-kwargs
   |
 ```
 
@@ -81,10 +78,8 @@ error[PIE804]: Unnecessary `dict` kwargs
   |     ^^^^
 help: Remove unnecessary kwargs
   |
-5 | Foo.objects.create(**{**bar})  # snapshot: unnecessary-dict-kwargs
   - foo(**{})  # snapshot: unnecessary-dict-kwargs
 6 + foo()  # snapshot: unnecessary-dict-kwargs
-7 | foo(**{**data, "foo": "buzz"})
   |
 ```
 
@@ -115,7 +110,6 @@ help: Remove unnecessary kwargs
 15 | abc(**{"for": 3})
    - foo(**{},)  # snapshot: unnecessary-dict-kwargs
 16 + foo()  # snapshot: unnecessary-dict-kwargs
-17 | # snapshot: unnecessary-dict-kwargs
    |
 ```
 
@@ -166,7 +160,6 @@ help: Remove unnecessary kwargs
 21 | # snapshot: unnecessary-dict-kwargs
    - abc(a=1, **{'a': c}, **{'b': c})  # preserved comment
 22 + abc(a=1, **{'a': c}, b=c)  # preserved comment
-23 | def foo():
    |
 ```
 
@@ -203,7 +196,6 @@ help: Remove unnecessary kwargs
 24 |     abc(foo=1, **{'bar': (bar := 1)})  # snapshot: unnecessary-dict-kwargs
    -     abc(foo=1, **{'bar': (yield 1)})  # snapshot: unnecessary-dict-kwargs
 25 +     abc(foo=1, bar=(yield 1))  # snapshot: unnecessary-dict-kwargs
-26 | foo(
    |
 ```
 
@@ -263,7 +255,6 @@ error[PIE804]: Unnecessary `dict` kwargs
    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove unnecessary kwargs
    |
-34 | )
    - foo(**{**(options := defaults)})  # snapshot: unnecessary-dict-kwargs
 35 + foo(**(options := defaults))  # snapshot: unnecessary-dict-kwargs
    |

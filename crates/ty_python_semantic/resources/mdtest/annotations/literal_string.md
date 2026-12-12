@@ -265,7 +265,6 @@ help: Replace `LiteralString` with `Literal`
 6 | # snapshot: invalid-type-form
   - alias: "LiteralString[Alias]"
 7 + alias: "typing.Literal[Alias]"
-8 | MultipleValues = Literal["a", "b"]
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -295,7 +294,6 @@ help: Replace `LiteralString` with `Literal`
 10 | # snapshot: invalid-type-form
    - multiple_values: "LiteralString[MultipleValues]"
 11 + multiple_values: "typing.Literal[MultipleValues]"
-12 | value = "value"
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

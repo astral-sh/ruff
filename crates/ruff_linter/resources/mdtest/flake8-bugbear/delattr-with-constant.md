@@ -105,7 +105,6 @@ help: Replace `delattr` with `del` statement
 1 | # snapshot: delattr-with-constant
   - delattr(foo, "\u017f")
 2 + del foo.ſ
-3 | # snapshot: delattr-with-constant
   |
 note: This is an unsafe fix and may change runtime behavior
 ```

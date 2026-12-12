@@ -354,7 +354,6 @@ error[AIR312]: `airflow.sensors.date_time.DateTimeSensorAsync` is deprecated and
    | ^^^^^^^^^^^^^^^^^^^
 help: Install `apache-airflow-providers-standard>=0.0.1` and use `DateTimeSensorAsync` from `airflow.providers.standard.sensors.date_time` instead.
    |
-52 | DateTimeSensor()
    - from airflow.sensors.date_time import DateTimeSensorAsync
 53 | from airflow.sensors.external_task import (
 --------------------------------------------------------------------------------

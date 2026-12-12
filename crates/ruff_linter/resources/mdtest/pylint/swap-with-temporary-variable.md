@@ -34,7 +34,6 @@ help: Use `x, y = y, x` instead
   -     x = y
   -     y = temp
 4 +     x, y = y, x
-5 | # safe fix inside an if condition
   |
 ```
 
@@ -65,7 +64,6 @@ help: Use `x, y = y, x` instead
    -         x = y
    -         y = temp
 11 +         x, y = y, x
-12 | # unsafe fix because the swap statements contain a comment
    |
 ```
 
@@ -95,7 +93,6 @@ help: Use `x, y = y, x` instead
    -     x = y
    -     y = temp
 17 +     x, y = y, x
-18 | # not a swap statement
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

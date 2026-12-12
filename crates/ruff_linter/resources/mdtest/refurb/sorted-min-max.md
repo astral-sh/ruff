@@ -146,7 +146,6 @@ help: Replace with `min`
 24 | # snapshot: sorted-min-max
    - sorted(l, reverse=True)[-1]
 25 + min(l)
-26 | sorted(l, reverse=foo())[0]
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
