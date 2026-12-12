@@ -42,9 +42,10 @@ distinguish blockers from non-blocking improvements. Number each review point
 for easy reference in subsequent review discussion.
 
 During code review, check the proposed changes against all applicable code, test,
-documentation, and architectural conventions in this `AGENTS.md`. Report
-meaningful violations introduced by the changes; do not apply agent-only workflow
-instructions to PR authors or flag unrelated pre-existing issues.
+documentation, and architectural conventions in this `AGENTS.md` and any relevant
+skills in this repo. Report meaningful violations introduced by the changes; do not
+apply agent-only workflow instructions to PR authors or flag unrelated pre-existing
+issues.
 
 For security reviews of repository, CI, and release changes, use the
 [repository threat model](.agents/references/repository-threat-model.md) to assess
@@ -185,7 +186,8 @@ The guidance in this section applies to edits to `ty*` crates, reviews of ty PRs
 
 When the task matches a more specific ty workflow, also read and follow that skill from the repository root:
 
-- Adding new ty rules, changing diagnostics or diagnostic messages, or reviewing diagnostics: `.agents/skills/adding-ty-diagnostics/SKILL.md`.
+- Reviewing ty changes: `.agents/skills/review-ty-changes/SKILL.md`.
+- Adding new ty rules or changing or reviewing diagnostics or their documentation: `.agents/skills/ty-diagnostics/SKILL.md`.
 - Ecosystem report summaries: `.agents/skills/summarise-ecosystem-results/SKILL.md`.
 - Reproducing, investigating, or minimizing ecosystem or primer differences: `.agents/skills/minimizing-ty-ecosystem-changes/SKILL.md`.
 

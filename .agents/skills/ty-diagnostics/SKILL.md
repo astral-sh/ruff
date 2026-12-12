@@ -1,17 +1,21 @@
 ---
-name: adding-ty-diagnostics
-description: Use when a user says "add a ty rule", "add a ty diagnostic", "write this new ty diagnostic", "change a ty error message", "review ty diagnostics", or asks to add, update, or review ty checks, diagnostic messages, subdiagnostics, or concise output behavior.
+name: ty-diagnostics
+description: Use when a user says "add a ty rule", "add a ty diagnostic", "write this new ty diagnostic", "change a ty error message", "review ty diagnostics", or asks to add, update, or review ty checks, rule documentation, diagnostic messages, subdiagnostics, or concise output behavior.
 ---
 
-# Adding Ty Diagnostics
+# ty diagnostics
 
-Use this skill when adding a ty rule or adding, changing, or reviewing a ty diagnostic.
+Use this skill when adding a ty rule or adding, changing, or reviewing a ty diagnostic or its documentation.
 
 **Keep error messages concise.** Think about how the diagnostic will look on a narrow terminal screen.
 
 Put extra detail in subdiagnostics or secondary annotations when that helps, but make sure the primary diagnostic is understandable on its own.
 
 Always check that the diagnostic still makes sense when the user passes `--output-format=concise`.
+
+Ensure that the documentation for each affected rule accurately describes when ty reports the diagnostic.
+Include examples covering every materially different situation in which ty reports it. Verify that the examples
+produce the documented results, including any alternatives shown to avoid the diagnostic.
 
 If the error code is entirely new or if you have changed the documentation for the error code,
 you will need to run `cargo dev generate-all` after making your changes, to update the generated schema for ty
@@ -22,7 +26,14 @@ you should usually add your tests to a pre-existing `.md` file; otherwise, it ma
 `.md` file for your tests. A new ty diagnostic should normally have at least one snapshot test showing how ty renders
 it. For changes to existing diagnostics, snapshot tests are only usually necessary for diagnostics that use secondary
 annotations or subdiagnostics. If you want to add a snapshot, inline `# snapshot` comments are preferred over the legacy
-`<!-- snapshot-annotations -->` directive.
+`<!-- snapshot-diagnostics -->` directive.
+
+Choose snapshot examples that demonstrate distinct aspects of the diagnostic's presentation. Consider differences in
+secondary annotations, suggestions, version-specific notes, and how multiple diagnostics appear together on the same
+code. Use ordinary `# error` assertions for additional examples that exercise the same presentation.
+
+When asserting diagnostic text with an `# error` assertion, prefer the full message if a short substring would make
+it unclear what behaviour the test is checking.
 
 Each removed rule should generally have at least one snapshot showing the warning and its subdiagnostics,
 including the reason for removal. Prefer an inline snapshot in an mdtest that names the removed rule in
@@ -38,10 +49,10 @@ already cover those cases.
 When adding a ty rule that is disabled by default, normally enable it at `warn` in `.github/ty-ecosystem.toml` so the
 ecosystem-analyzer workflows report its effects.
 
-When declaring a new stable rule with `declare_lint!`, set `status` to `LintStatus::stable(<next version of ty>)`.
+When declaring a new stable rule with `declare_lint!`, set `status` to `LintStatus::stable(<next minor version of ty>)`.
 This also applies to a new rule split out of an existing rule.
 You should determine what the next version of ty will be by inspecting https://pypi.org/pypi/ty/json, finding what
-the latest release of ty is, and incrementing the patch version by one. For example, if the latest release of ty is `0.5.3`, the status should be `LintStatus::stable("0.5.4")`.
+the latest release of ty is, and incrementing the minor version by one. For example, if the latest release of ty is `1.2.3`, the status should be `LintStatus::stable("1.3.0")`.
 
 When renaming a rule, keep the version from its existing declaration.
 
