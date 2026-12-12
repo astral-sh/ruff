@@ -147,11 +147,11 @@ use crate::types::{
     CallableType, ClassType, DeclaredType, DynamicType, GeneratorTypeMode, InferenceFlags,
     InternedConstraintSet, InternedType, IntersectionBuilder, IntersectionType,
     KnownBoundMethodType, KnownClass, KnownInstanceType, KnownUnion, LiteralValueType,
-    LiteralValueTypeKind, MemberLookupPolicy, ParamSpecAttrKind, Parameter, Parameters,
-    ProgramEnvironment, PropertyDeprecations, SentinelInstance, Signature, SpecialFormType,
-    SubclassOfType, Type, TypeAliasType, TypeAndQualifiers, TypeContext, TypeQualifiers,
-    TypeVarBoundOrConstraints, TypeVarKind, TypeVarVariance, TypingModule, UnionAccumulator,
-    UnionBuilder, UnionType, any_over_type, binding_type,
+    LiteralValueTypeKind, MemberLookupPolicy, NominalInstanceType, ParamSpecAttrKind, Parameter,
+    Parameters, ProgramEnvironment, PropertyDeprecations, SentinelInstance, Signature,
+    SpecialFormType, SubclassOfType, Type, TypeAliasType, TypeAndQualifiers, TypeContext,
+    TypeQualifiers, TypeVarBoundOrConstraints, TypeVarKind, TypeVarVariance, TypingModule,
+    UnionAccumulator, UnionBuilder, UnionType, any_over_type, binding_type,
     extract_fixed_length_iterable_element_types, infer_complete_scope_types, infer_scope_types,
     is_discarded_dict_key_assignment, todo_type,
 };
@@ -7272,12 +7272,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         expression: &ast::Expr,
         tcx: TypeContext<'db>,
     ) -> Type<'db> {
-        // A nominal target other than `tuple` supplies no element types to a tuple
-        // literal. Drop it before the cache lookup so overloads expecting, for
-        // example, `list[str]` and `list[bytes]` can share the same inference.
+        // A nominal target other than `tuple` or `Sequence` supplies no element types
+        // to a tuple literal. Drop it before the cache lookup so overloads expecting,
+        // for example, `list[str]` and `list[bytes]` can share the same inference.
         let tcx = if expression.is_tuple_expr()
             && let Some(Type::NominalInstance(expected)) = tcx.expected_type()
             && !expected.is_exact_tuple()
+            && !expected.has_known_class(self.db(), KnownClass::Sequence)
         {
             tcx.with_expected_type(None)
         } else {
@@ -7929,7 +7930,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let env = self.program_environment();
 
         let Some(narrowed_tys) = tcx.narrow_targets(db, env) else {
-            return self.infer_tuple_expression_impl(tuple, tcx);
+            return self.infer_tuple_expression_impl(tuple, tcx, None);
         };
 
         // Cache expressions inferred across speculative inference attempts, to avoid
@@ -7937,10 +7938,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let teardown_expression_cache = self.setup_expression_cache();
         let mut narrowed = Vec::new();
         let mode = TupleInferenceMode::for_literal(tuple);
-        for &candidate in narrowed_tys.iter().filter(|ty| {
-            ty.known_specialization(db, env, KnownClass::Tuple)
-                .is_some()
-        }) {
+        for &candidate in narrowed_tys.iter() {
             let mut speculative_builder = self.speculate();
             if let Some(inferred_ty) =
                 speculative_builder.infer_tuple_for_union_member(tuple, tcx, candidate, mode)
@@ -7952,7 +7950,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let result = if narrowed.len() > 1 {
             // If there are multiple applicable type contexts, infer the elements without
             // type context as the default inference.
-            self.infer_tuple_expression_impl(tuple, TypeContext::default());
+            self.infer_tuple_expression_impl(tuple, TypeContext::default(), None);
             Some(self.union_narrowed_types(narrowed))
         } else {
             narrowed.pop().map(|(ty, builder)| {
@@ -7965,7 +7963,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             self.teardown_expression_cache();
         }
 
-        result.unwrap_or_else(|| self.infer_tuple_expression_impl(tuple, tcx))
+        result.unwrap_or_else(|| self.infer_tuple_expression_impl(tuple, tcx, None))
     }
 
     /// Infers a tuple literal against one member of its expected union. Returns `None` when
@@ -7987,9 +7985,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     ) -> Option<Type<'db>> {
         let db = self.db();
         let env = self.program_environment();
+        let tcx = tcx.with_expected_type(Some(candidate));
+        let expected = self.expected_tuple_spec(tcx)?;
+
         let inferred = if let TupleInferenceMode::FixedElements = mode
-            && let Some(spec) = candidate.exact_tuple_instance_spec(db)
-            && let Tuple::Fixed(expected) = spec.as_ref()
+            && candidate
+                .as_nominal_instance()
+                .is_some_and(NominalInstanceType::is_exact_tuple)
+            && let Tuple::Fixed(expected) = expected.as_ref()
         {
             if expected.len() != tuple.elts.len() {
                 return None;
@@ -8025,17 +8028,52 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
             inferred
         } else {
-            self.infer_tuple_expression_impl(tuple, tcx.with_expected_type(Some(candidate)))
+            self.infer_tuple_expression_impl(tuple, tcx, Some(&expected))
         };
         inferred
             .is_assignable_to(db, env, candidate)
             .then_some(inferred)
     }
 
+    /// Constructs a tuple type that is assignable to the declared type context.
+    fn expected_tuple_spec(&self, tcx: TypeContext<'db>) -> Option<Cow<'db, TupleSpec<'db>>> {
+        let db = self.db();
+        let env = self.program_environment();
+        if let Some(specialization) = tcx.known_specialization(db, env, KnownClass::Tuple) {
+            return specialization.tuple(db).map(Cow::Borrowed);
+        }
+
+        let expected = tcx.expected_type()?;
+        let class = KnownClass::Tuple.try_to_class_literal(db, env)?;
+        let generic_context = class.generic_context(db)?;
+        let element_typevar = generic_context.variables(db).next()?;
+
+        // Solve for `T` such that `tuple[T, ...]` is assignable to the expected type.
+        let tuple = Type::homogeneous_tuple(db, env, Type::TypeVar(element_typevar));
+        let bounds = tuple.assignable_solutions_with_inferable(
+            db,
+            env,
+            expected,
+            generic_context.inferable_typevars(db),
+        );
+
+        let Solutions::Constrained(solutions) = bounds.solve(db, env, &ConstraintSetBuilder::new())
+        else {
+            return None;
+        };
+
+        // Don't combine unrelated constraints for `T`, which can lead to incompatible solutions.
+        let solution = solutions.as_slice().iter().exactly_one().ok()?;
+        let binding = solution.solved_typevars.iter().exactly_one().ok()?;
+
+        Some(Cow::Owned(TupleSpec::homogeneous(binding.solution)))
+    }
+
     fn infer_tuple_expression_impl(
         &mut self,
         tuple: &ast::ExprTuple,
         tcx: TypeContext<'db>,
+        expected: Option<&TupleSpec<'db>>,
     ) -> Type<'db> {
         let db = self.db();
         let env = self.program_environment();
@@ -8054,6 +8092,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 .and_then(|class| class.generic_context(db))
                 .map(|generic_context| generic_context.inferable_typevars(db))
                 .unwrap_or(TypeVarSet::None);
+
             annotation
                 .discard_disjoint_union_elements(
                     db,
@@ -8066,14 +8105,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         let mut is_homogeneous_tuple_annotation = false;
 
-        let annotated_tuple = tcx
-            .known_specialization(db, env, KnownClass::Tuple)
-            .and_then(|specialization| {
-                let spec = specialization
-                    .tuple(self.db())
-                    .expect("the specialization of `KnownClass::Tuple` must have a tuple spec");
-
-                if let Tuple::Variable(tuple) = spec
+        let annotated_tuple = expected
+            .map(Cow::Borrowed)
+            .or_else(|| self.expected_tuple_spec(tcx))
+            .and_then(|spec| {
+                if let Tuple::Variable(tuple) = spec.as_ref()
                     && tuple.prefix_elements().is_empty()
                     && tuple.suffix_elements().is_empty()
                     && matches!(tuple.variable(), VariableSegment::Homogeneous(_))
