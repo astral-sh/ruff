@@ -2,12 +2,12 @@ use std::borrow::Cow;
 use std::time::Instant;
 
 use lsp_types::{
-    Command, CompletionItem, CompletionItemKind, CompletionItemLabelDetails, CompletionList,
-    CompletionParams, CompletionRequest, CompletionResponse, Documentation, InsertTextFormat,
-    TextEdit, Uri,
+    Command, CompletionItem, CompletionItemKind, CompletionItemLabelDetails,
+    CompletionItemTextEdit, CompletionList, CompletionParams, CompletionRequest,
+    CompletionResponse, Documentation, InsertReplaceEdit, InsertTextFormat, TextEdit, Uri,
 };
 use ruff_source_file::OneIndexed;
-use ruff_text_size::Ranged;
+use ruff_text_size::{Ranged, TextRange};
 use ty_ide::{
     CompletionCapabilities, CompletionCommand, CompletionInsertTextFormat, CompletionKind,
     MarkupKind, completion,
@@ -95,6 +95,33 @@ impl BackgroundDocumentRequestHandler for CompletionRequestHandler {
                     })
                 });
 
+                // When the cursor is inside a name, send an explicit edit so
+                // that accepting the completion replaces the whole name, and
+                // not only the part of it before the cursor.
+                let text_edit = comp.replace_range.and_then(|replace_range| {
+                    let new_text = comp.insert.as_deref().unwrap_or(comp.label()).to_string();
+                    let replace = replace_range
+                        .to_lsp_range(db, file, snapshot.encoding())?
+                        .local_range();
+                    if client_capabilities.supports_completion_item_insert_replace() {
+                        let insert = TextRange::new(replace_range.start(), offset)
+                            .to_lsp_range(db, file, snapshot.encoding())?
+                            .local_range();
+                        Some(CompletionItemTextEdit::InsertReplaceEdit(
+                            InsertReplaceEdit {
+                                new_text,
+                                insert,
+                                replace,
+                            },
+                        ))
+                    } else {
+                        Some(CompletionItemTextEdit::TextEdit(TextEdit {
+                            range: replace,
+                            new_text,
+                        }))
+                    }
+                });
+
                 let label = comp.label().to_string();
                 let import_suffix = comp
                     .module_name
@@ -133,7 +160,11 @@ impl BackgroundDocumentRequestHandler for CompletionRequestHandler {
 
                     Documentation::MarkupContent(lsp_types::MarkupContent { kind, value })
                 });
-                let insert_text = comp.insert.map(String::from);
+                let insert_text = if text_edit.is_some() {
+                    None
+                } else {
+                    comp.insert.map(String::from)
+                };
                 let insert_text_format = match comp.insert_text_format {
                     CompletionInsertTextFormat::PlainText => None,
                     CompletionInsertTextFormat::Snippet => Some(InsertTextFormat::Snippet),
@@ -147,6 +178,7 @@ impl BackgroundDocumentRequestHandler for CompletionRequestHandler {
                     label_details,
                     insert_text,
                     insert_text_format,
+                    text_edit,
                     additional_text_edits: import_edit.map(|edit| vec![edit]),
                     documentation,
                     command: comp

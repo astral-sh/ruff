@@ -114,6 +114,117 @@ fn external_file_uses_fallback_workspace_auto_import_setting() {
     }
 }
 
+/// Tests that accepting a completion with the cursor inside a name
+/// replaces the whole name, not only the part before the cursor.
+#[test]
+fn cursor_inside_name_replaces_whole_name() -> Result<()> {
+    let workspace_root = SystemPath::new("src");
+    let foo = SystemPath::new("src/foo.py");
+    let foo_content = "\
+def complete_parentheses() -> None: ...
+
+complete_parentheses_old
+";
+
+    let mut server = TestServerBuilder::new()?
+        .with_initialization_options(&ClientOptions::default().with_auto_import(false))
+        .with_workspace(workspace_root, None)?
+        .with_file(foo, foo_content)?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_text_document(foo, foo_content, 1);
+
+    let completions = server.completion_request(&server.file_uri(foo), Position::new(2, 16));
+
+    insta::assert_json_snapshot!(completions, @r#"
+    [
+      {
+        "label": "complete_parentheses",
+        "kind": 3,
+        "detail": "def complete_parentheses() -> None",
+        "sortText": "0",
+        "textEdit": {
+          "range": {
+            "start": {
+              "line": 2,
+              "character": 0
+            },
+            "end": {
+              "line": 2,
+              "character": 24
+            }
+          },
+          "newText": "complete_parentheses"
+        }
+      }
+    ]
+    "#);
+
+    Ok(())
+}
+
+/// Tests that clients supporting insert/replace edits get both ranges,
+/// so that the editor's own insert/replace setting decides.
+#[test]
+fn cursor_inside_name_insert_replace_support() -> Result<()> {
+    let workspace_root = SystemPath::new("src");
+    let foo = SystemPath::new("src/foo.py");
+    let foo_content = "\
+def complete_parentheses() -> None: ...
+
+complete_parentheses_old
+";
+
+    let mut server = TestServerBuilder::new()?
+        .with_initialization_options(&ClientOptions::default().with_auto_import(false))
+        .enable_completion_insert_replace(true)
+        .with_workspace(workspace_root, None)?
+        .with_file(foo, foo_content)?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_text_document(foo, foo_content, 1);
+
+    let completions = server.completion_request(&server.file_uri(foo), Position::new(2, 16));
+
+    insta::assert_json_snapshot!(completions, @r#"
+    [
+      {
+        "label": "complete_parentheses",
+        "kind": 3,
+        "detail": "def complete_parentheses() -> None",
+        "sortText": "0",
+        "textEdit": {
+          "newText": "complete_parentheses",
+          "insert": {
+            "start": {
+              "line": 2,
+              "character": 0
+            },
+            "end": {
+              "line": 2,
+              "character": 16
+            }
+          },
+          "replace": {
+            "start": {
+              "line": 2,
+              "character": 0
+            },
+            "end": {
+              "line": 2,
+              "character": 24
+            }
+          }
+        }
+      }
+    ]
+    "#);
+
+    Ok(())
+}
+
 #[test]
 fn complete_function_parentheses_disabled_by_default() -> Result<()> {
     let workspace_root = SystemPath::new("src");
@@ -302,8 +413,20 @@ is_typedd
         "label": "typing.is_typeddict",
         "kind": 3,
         "sortText": "0",
-        "insertText": "typing.is_typeddict($0)",
         "insertTextFormat": 2,
+        "textEdit": {
+          "range": {
+            "start": {
+              "line": 2,
+              "character": 0
+            },
+            "end": {
+              "line": 2,
+              "character": 9
+            }
+          },
+          "newText": "typing.is_typeddict($0)"
+        },
         "command": {
           "title": "Trigger parameter hints",
           "command": "ty.triggerParameterHints"
@@ -313,8 +436,20 @@ is_typedd
         "label": "is_typeddict (import typing_extensions)",
         "kind": 3,
         "sortText": "1",
-        "insertText": "is_typeddict($0)",
         "insertTextFormat": 2,
+        "textEdit": {
+          "range": {
+            "start": {
+              "line": 2,
+              "character": 0
+            },
+            "end": {
+              "line": 2,
+              "character": 9
+            }
+          },
+          "newText": "is_typeddict($0)"
+        },
         "additionalTextEdits": [
           {
             "range": {

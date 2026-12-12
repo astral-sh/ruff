@@ -128,7 +128,13 @@ pub fn completion<'db>(
         },
     }
 
-    completions.into_completions()
+    let mut completions = completions.into_completions();
+    if let Some(replace_range) = context.cursor.replace_range() {
+        for completion in &mut completions {
+            completion.replace_range = Some(replace_range);
+        }
+    }
+    completions
 }
 
 #[derive(Copy, Clone, Debug, Default)]
@@ -336,6 +342,15 @@ pub struct Completion<'db> {
     pub insert: Option<CompactString>,
     /// The format of [`Self::insert`].
     pub insert_text_format: CompletionInsertTextFormat,
+    /// The range of existing source text that accepting this completion
+    /// should replace.
+    ///
+    /// This is only set when the cursor is inside a name, e.g.,
+    /// `foo.ba<CURSOR>z`. In that case, the range covers the whole
+    /// name (`baz`), so that accepting `bar` produces `foo.bar` rather
+    /// than `foo.barz`. When this is not set, the completion is meant
+    /// to replace only the text typed before the cursor.
+    pub replace_range: Option<TextRange>,
     /// An editor action the client should perform after applying this
     /// completion, if any. See [`CompletionCommand`].
     pub command: Option<CompletionCommand>,
@@ -563,6 +578,7 @@ impl<'db> CompletionBuilder<'db> {
             qualified: self.qualified,
             insert,
             insert_text_format,
+            replace_range: None,
             command,
             ty: self.ty,
             kind,
@@ -1008,6 +1024,18 @@ impl<'m> ContextCursor<'m> {
         Some(TextRange::new(last.start(), offset))
     }
 
+    /// Returns the range of the name containing the cursor when the
+    /// cursor is strictly inside it.
+    ///
+    /// For example, given `foo.ba<CURSOR>z`, this returns the range
+    /// of `baz`. If the cursor is at the end of the name (or there
+    /// is no name under the cursor), then `None` is returned.
+    fn replace_range(&self) -> Option<TextRange> {
+        self.typed?;
+        let name = self.tokens_before.last()?;
+        (name.end() > self.offset).then(|| TextRange::new(self.range.start(), name.end()))
+    }
+
     /// Convenience method for `covering_node(cursor.parsed.syntax().into(), ...)`.
     fn covering_node(&self, range: TextRange) -> CoveringNode<'m> {
         covering_node(self.parsed.syntax().into(), range)
@@ -1091,8 +1119,12 @@ impl<'m> ContextCursor<'m> {
     }
 
     fn next_token_is_open_parenthesis(&self) -> bool {
+        // When the cursor is inside a name, the completion replaces the
+        // whole name, so look at what follows the name rather than at
+        // the name itself. e.g., `ca<CURSOR>ll()`.
+        let offset = self.replace_range().map_or(self.offset, TextRange::end);
         self.tokens
-            .at_offset(self.offset)
+            .at_offset(offset)
             .last()
             .is_some_and(|token| token.kind() == TokenKind::Lpar)
     }
@@ -3374,6 +3406,7 @@ impl PartialOrd for CompletionRanker<'_> {
 #[cfg(test)]
 mod tests {
     use insta::assert_snapshot;
+    use ruff_db::source::source_text;
     use ruff_python_ast::helpers::is_dunder;
     use ruff_python_ast::token::{TokenKind, Tokens};
     use ruff_python_parser::{Mode, ParseOptions};
@@ -5931,6 +5964,38 @@ Re<CURSOR>
             let completions = builder.build();
 
             assert_eq!(completions.snapshot(), "client", "{expression}");
+        }
+    }
+
+    #[test]
+    fn replace_range_cursor_inside_name() {
+        for (expression, expected) in [
+            ("service.cl<CURSOR>ose", Some("close")),
+            ("service.cl<CURSOR>ose().upper()", Some("close")),
+            ("serv<CURSOR>ice", Some("service")),
+            // Nothing is replaced when the cursor isn't inside a name.
+            ("service.close<CURSOR>", None),
+            ("service.<CURSOR>close", None),
+        ] {
+            let source = format!(
+                "
+                class Service:
+                    def call(self) -> str: ...
+                    def close(self) -> str: ...
+
+                service = Service()
+                {expression}
+                ",
+            );
+            let builder = completion_test_builder(&source).skip_auto_import();
+            let test = builder.build();
+            let text = source_text(builder.db(), builder.cursor_test.cursor.file);
+
+            assert!(!test.completions().is_empty(), "{expression}");
+            for completion in test.completions() {
+                let replaced = completion.replace_range.map(|range| &text[range]);
+                assert_eq!(replaced, expected, "{expression}: {}", completion.name);
+            }
         }
     }
 
@@ -10865,6 +10930,29 @@ call<CURSOR>
                 .build()
                 .snapshot(),
             @"callable($0)",
+        );
+    }
+
+    #[test]
+    fn complete_function_parentheses_cursor_inside_name() {
+        let builder = completion_test_builder(
+            "\
+def callable():
+    pass
+
+ca<CURSOR>llable()
+",
+        );
+        assert_snapshot!(
+            builder
+                .skip_auto_import()
+                .skip_builtins()
+                .filter(|c| c.name == "callable")
+                .complete_function_parentheses()
+                .snippets_support(true)
+                .build()
+                .snapshot(),
+            @"callable",
         );
     }
 
