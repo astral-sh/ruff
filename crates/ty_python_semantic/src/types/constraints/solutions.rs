@@ -1110,11 +1110,22 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         ControlFlow::Continue(!has_counterexample)
     }
 
+    /// Give a skipped choice the source position it would get in `visit_constraints_and_then`.
+    /// A later path may admit this choice alongside others. Its solutions must not be ordered
+    /// by which choices happened to pass validation on earlier paths.
+    fn record_skipped_choice(&mut self, choice: &DeclaredConstraint<'db>) {
+        if let Some(assignments) = &choice.constraints {
+            for &assignment in assignments {
+                self.source_orders.insert(assignment);
+            }
+        }
+    }
+
     /// Returns the assignments for a declared choice that admits the original evidence.
     /// This check is independent of extending the path with those assignments. In particular,
     /// selecting a choice must not specialize a caller's fixed typevar to make it fit.
     fn compatible_assignments<'a, B: From<ProjectionError>>(
-        &self,
+        &mut self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
@@ -1136,6 +1147,9 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                     .iter_evidence_without_validity(EvidenceSource::All),
             ),
         )?;
+        if !compatible {
+            self.record_skipped_choice(choice);
+        }
         ControlFlow::Continue(compatible.then_some(assignments))
     }
 
@@ -1572,6 +1586,10 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 
             let mut potentially_satisfied_constraint_count = 0;
             for declared_constraint in &constrained_typevar.declared_constraints {
+                if potentially_satisfied_constraint_count > 1 {
+                    self.record_skipped_choice(declared_constraint);
+                    continue;
+                }
                 let Some(constraints) = declared_constraint.constraints.as_deref() else {
                     continue;
                 };
@@ -1595,9 +1613,6 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 
                 if satisfied.into_inner() {
                     potentially_satisfied_constraint_count += 1;
-                    if potentially_satisfied_constraint_count > 1 {
-                        break;
-                    }
                 }
             }
 
@@ -2066,6 +2081,10 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 
             let satisfied = Cell::new(false);
             for declared_constraint in &constrained_typevar.declared_constraints {
+                if satisfied.get() {
+                    self.record_skipped_choice(declared_constraint);
+                    continue;
+                }
                 let assignments =
                     self.compatible_assignments(db, env, storage, &evidence, declared_constraint)?;
                 if let Some(constraints) = assignments {
@@ -2084,9 +2103,6 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                             ControlFlow::Continue(())
                         },
                     )?;
-                }
-                if satisfied.get() {
-                    break;
                 }
             }
             if !satisfied.into_inner()

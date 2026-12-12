@@ -80,6 +80,44 @@ def bindings_absorbed[T, U, X]() -> None:
     reveal_type(constraints.solutions(inferable=tuple[T, U, X]))
 ```
 
+## Declared choices keep their order across alternatives
+
+The upper bound `int | str` admits both choices for `T`. Even if the solver visits the `str` bound
+first, the solutions for the wider bound should still follow declaration order.
+
+```py
+from ty_extensions._internal import ConstraintSet
+
+def choices[T: (int, str)]() -> None:
+    both = ConstraintSet.upper_bound(T, int | str)
+    narrow = ConstraintSet.upper_bound(T, str)
+
+    # revealed: tuple[Solution[T=int], Solution[T=str], Solution[T=str]]
+    reveal_type((both | narrow).solutions(inferable=tuple[T]))
+    # revealed: tuple[Solution[T=str], Solution[T=int], Solution[T=str]]
+    reveal_type((narrow | both).solutions(inferable=tuple[T]))
+```
+
+Each of `bytes` and `None` pairs with both choices for `U`. The solver can stop checking choices
+early when it preserves `Any` or explains a failure for `V`. Neither shortcut should change the
+order of the four concrete solutions.
+
+```py
+from typing import Any
+
+def alternatives[V: (int, bytes), T: (int, str, bytes, None), U: (int, str)]() -> None:
+    concrete = (
+        ConstraintSet.upper_bound(V, int) & ConstraintSet.upper_bound(T, bytes | None) & ConstraintSet.upper_bound(U, int | str)
+    )
+    family = ConstraintSet.upper_bound(T, Any)
+    rejected = ConstraintSet.upper_bound(V, str)
+
+    # revealed: tuple[Solution[T=bytes], Solution[T=bytes], Solution[T=None], Solution[T=None], Solution[T=Any]]
+    reveal_type((concrete | family).solutions_for(T, inferable=tuple[T, U, V]))
+    # revealed: tuple[Solution[T=bytes], Solution[T=bytes], Solution[T=None], Solution[T=None]]
+    reveal_type((concrete | rejected).solutions_for(T, inferable=tuple[T, U, V]))
+```
+
 ## Nested transitive constraints and an unrelated alternative
 
 In `((T ≤ list[U]) ∧ (U ≤ int) ∧ (list[int] ≤ T)) | (bytes ≤ V)`, the two sides of the union are
