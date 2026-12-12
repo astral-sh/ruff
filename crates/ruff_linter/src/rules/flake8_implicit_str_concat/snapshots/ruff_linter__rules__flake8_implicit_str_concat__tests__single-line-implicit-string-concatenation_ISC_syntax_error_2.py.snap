@@ -112,6 +112,7 @@ invalid-syntax: f-string: unterminated string
 6 | f"" f"
   |       ^
 7 | f"" f"" f"
+8 | f"""{f"☃
   |
 
 ISC001 Implicitly concatenated string literals on one line
@@ -121,6 +122,9 @@ ISC001 Implicitly concatenated string literals on one line
 6 | f"" f"
 7 | f"" f"" f"
   | ^^^^^^^
+8 | f"""{f"☃
+9 | """f""""""
+  |
 help: Combine string literals
 
 invalid-syntax: f-string: unterminated string
@@ -130,3 +134,37 @@ invalid-syntax: f-string: unterminated string
 6 | f"" f"
 7 | f"" f"" f"
   |           ^
+8 | f"""{f"☃
+9 | """f""""""
+  |
+
+ISC001 Implicitly concatenated string literals on one line
+ --> ISC_syntax_error_2.py:8:6
+  |
+6 |   f"" f"
+7 |   f"" f"" f"
+8 |   f"""{f"☃
+  |  ______^
+9 | | """f""""""
+  | |__________^
+help: Combine string literals
+
+invalid-syntax: f-string: unterminated string
+ --> ISC_syntax_error_2.py:8:8
+  |
+6 | f"" f"
+7 | f"" f"" f"
+8 | f"""{f"☃
+  |        ^
+9 | """f""""""
+  |
+
+invalid-syntax: Expected FStringEnd, found FStringMiddle
+ --> ISC_syntax_error_2.py:8:9
+  |
+6 | f"" f"
+7 | f"" f"" f"
+8 | f"""{f"☃
+  |         ^
+9 | """f""""""
+  |

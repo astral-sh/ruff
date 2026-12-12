@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::ops::Range;
 
 use itertools::Itertools;
 use ruff_macros::{ViolationMetadata, derive_message_formats};
@@ -217,9 +218,14 @@ fn concatenate_strings(
     let opener_len = a_string_flags.opener_len();
     let closer_len = a_string_flags.closer_len();
 
-    let mut a_body =
-        Cow::Borrowed(&a_text[TextRange::new(opener_len, a_text.text_len() - closer_len)]);
-    let b_body = &b_text[TextRange::new(opener_len, b_text.text_len() - closer_len)];
+    // The opener and closer lengths come from the token's string flags, while the
+    // text comes from the range of the enclosing string. For nested f-strings the
+    // two can belong to different levels, which makes the body range land inside a
+    // character or run past the end; there is no sane concatenation to build then.
+    let a_body_range = TextRange::new(opener_len, a_text.text_len().checked_sub(closer_len)?);
+    let b_body_range = TextRange::new(opener_len, b_text.text_len().checked_sub(closer_len)?);
+    let mut a_body = Cow::Borrowed(a_text.get(Range::from(a_body_range))?);
+    let b_body = b_text.get(Range::from(b_body_range))?;
 
     if !a_string_flags.is_raw_string() && matches!(b_body.bytes().next(), Some(b'0'..=b'7')) {
         normalize_ending_octal(&mut a_body);
