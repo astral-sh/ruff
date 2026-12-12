@@ -732,7 +732,10 @@ fn builtins_symbol_impl<'db>(
 
 /// Resolves the optional `__builtins__` scope shared by builtin name lookups in this program.
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
-fn project_builtins_scope<'db>(db: &'db dyn Db, program: Program<'db>) -> Option<ScopeId<'db>> {
+pub(crate) fn project_builtins_scope<'db>(
+    db: &'db dyn Db,
+    program: Program<'db>,
+) -> Option<ScopeId<'db>> {
     let module = resolve_module_confident(
         db,
         program.resolver_environment(db),
