@@ -1,8 +1,8 @@
 use ruff_formatter::{format_args, write};
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::PatternMatchMapping;
+use ruff_python_ast::token::{TokenKind, Tokens};
 use ruff_python_ast::{Expr, Identifier, Pattern};
-use ruff_python_trivia::{SimpleTokenKind, SimpleTokenizer};
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::comments::{SourceComment, leading_comments, trailing_comments};
@@ -48,23 +48,25 @@ impl FormatNodeRule<PatternMatchMapping> for FormatPatternMatchMapping {
         //    # own-line "after rest comment"
         // }
         // ```
-        let (open_parenthesis_comments, double_star_comments, after_rest_comments) =
-            if let Some((double_star, rest)) = find_double_star(item, f.context().source()) {
-                let (open_parenthesis_comments, dangling) =
-                    dangling.split_at(dangling.partition_point(|comment| {
-                        comment.line_position().is_end_of_line()
-                            && comment.start() < double_star.start()
-                    }));
-                let (double_star_comments, after_rest_comments) = dangling
-                    .split_at(dangling.partition_point(|comment| comment.start() < rest.start()));
-                (
-                    open_parenthesis_comments,
-                    double_star_comments,
-                    after_rest_comments,
-                )
-            } else {
-                (dangling, [].as_slice(), [].as_slice())
-            };
+        let (open_parenthesis_comments, double_star_comments, after_rest_comments) = if !dangling
+            .is_empty()
+            && let Some((double_star, rest)) = find_double_star(item, f.context().tokens())
+        {
+            let (open_parenthesis_comments, dangling) =
+                dangling.split_at(dangling.partition_point(|comment| {
+                    comment.line_position().is_end_of_line()
+                        && comment.start() < double_star.start()
+                }));
+            let (double_star_comments, after_rest_comments) = dangling
+                .split_at(dangling.partition_point(|comment| comment.start() < rest.start()));
+            (
+                open_parenthesis_comments,
+                double_star_comments,
+                after_rest_comments,
+            )
+        } else {
+            (dangling, [].as_slice(), [].as_slice())
+        };
 
         let format_pairs = format_with(|f| {
             let mut joiner = f.join_comma_separated(item.end());
@@ -156,23 +158,16 @@ impl Format<PyFormatContext<'_>> for KeyPatternPair<'_> {
     }
 }
 
-/// Given a [`PatternMatchMapping`], finds the range of the `**` element in the `rest` pattern,
-/// if it exists.
-fn find_double_star(pattern: &PatternMatchMapping, source: &str) -> Option<(TextRange, TextRange)> {
-    let PatternMatchMapping {
-        keys: _,
-        patterns,
-        rest,
-        range: _,
-        node_index: _,
-    } = pattern;
-
-    // If there's no `rest` element, there's no `**`.
-    let rest = rest.as_ref()?;
-
-    let mut tokenizer =
-        SimpleTokenizer::starts_at(patterns.last().map_or(pattern.start(), Ranged::end), source);
-    let double_star = tokenizer.find(|token| token.kind() == SimpleTokenKind::DoubleStar)?;
-
+/// Returns the ranges of the `**` token and the capture name.
+fn find_double_star(
+    pattern: &PatternMatchMapping,
+    tokens: &Tokens,
+) -> Option<(TextRange, TextRange)> {
+    let rest = pattern.rest.as_ref()?;
+    let double_star = tokens
+        .before(rest.start())
+        .iter()
+        .rfind(|token| !token.kind().is_trivia())
+        .filter(|token| token.kind() == TokenKind::DoubleStar)?;
     Some((double_star.range(), rest.range()))
 }

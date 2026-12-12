@@ -1,14 +1,17 @@
 //! Analysis of a module's `__all__` before semantic indexing.
 
 use ruff_db::parsed::parsed_module;
+use ruff_db::source::source_text;
 use ruff_python_ast::{
     self as ast,
     name::Name,
+    token::{TokenFlags, TokenKind},
     visitor::source_order::{
         SourceOrderVisitor, walk_expr as walk_source_order_expr,
         walk_stmt as walk_source_order_stmt,
     },
 };
+use ruff_python_parser::{Mode, lexer::lex, parse_module};
 
 use crate::{Db, ProgramFile};
 
@@ -44,20 +47,90 @@ fn literal_dunder_all_assignment(stmt: &ast::Stmt) -> Option<&[ast::Expr]> {
 /// a large namespace. Other uses of `__all__` fall back to collecting all potentially exported names.
 #[salsa::tracked(returns(as_deref), heap_size=ruff_memory_usage::heap_size)]
 pub fn static_dunder_all(db: &dyn Db, file: ProgramFile<'_>) -> Option<Box<[Name]>> {
+    let source_file = file.file(db);
+    // A wildcard import may visit hundreds of dependencies just to discover their exports.
+    // Checked files need a complete AST anyway, and bundled stubs can be parsed without
+    // caching their decompressed source.
+    if !source_file.path(db).is_vendored_path() && !db.should_check_file(source_file) {
+        let source = source_text(db, source_file);
+        if source.as_notebook().is_none()
+            && let Some(names) = isolated_dunder_all(source.as_str())
+        {
+            return Some(names);
+        }
+    }
+
     let module = parsed_module(db, file.python_file(db)).load(db);
-    let (position, elements) = module
-        .suite()
-        .iter()
-        .enumerate()
-        .find_map(|(position, stmt)| {
-            literal_dunder_all_assignment(stmt).map(|elements| (position, elements))
-        })?;
+    literal_exports(module.suite())
+}
+
+/// If `__all__` occurs just once, at the start of a module-level statement, parse only
+/// that logical line. Fall back to the full AST whenever the tokens can't rule out other uses.
+fn isolated_dunder_all(source: &str) -> Option<Box<[Name]>> {
+    if !source.contains("__all__") {
+        return None;
+    }
+
+    let mut lexer = lex(source, Mode::Module);
+    let mut previous = TokenKind::Newline;
+    let mut indent = 0;
+    let mut start = None;
+    let mut end = None;
+
+    loop {
+        let kind = lexer.next_token();
+        match kind {
+            TokenKind::EndOfFile => break,
+            TokenKind::Unknown => return None,
+            TokenKind::Indent => {
+                indent += 1;
+                continue;
+            }
+            TokenKind::Dedent => {
+                indent -= 1;
+                continue;
+            }
+            TokenKind::NonLogicalNewline | TokenKind::Comment => continue,
+            TokenKind::Identifier => {
+                // Python normalizes identifiers, so a different spelling could refer to __all__.
+                if lexer
+                    .current_flags()
+                    .contains(TokenFlags::NON_ASCII_IDENTIFIER)
+                {
+                    return None;
+                }
+                let range = lexer.current_range();
+                if &source[range] == "__all__" {
+                    if start.is_some() || indent != 0 || previous != TokenKind::Newline {
+                        return None;
+                    }
+                    start = Some(range.start().to_usize());
+                }
+            }
+            TokenKind::Newline if start.is_some() && end.is_none() => {
+                end = Some(lexer.current_range().end().to_usize());
+            }
+            // A later wildcard import could overwrite __all__ without naming it.
+            TokenKind::Star if start.is_some() && previous == TokenKind::Import => return None,
+            _ => {}
+        }
+        previous = kind;
+    }
+
+    let line = parse_module(&source[start?..end?]).ok()?;
+    literal_exports(line.suite())
+}
+
+fn literal_exports(suite: &[ast::Stmt]) -> Option<Box<[Name]>> {
+    let (position, elements) = suite.iter().enumerate().find_map(|(position, stmt)| {
+        literal_dunder_all_assignment(stmt).map(|elements| (position, elements))
+    })?;
     let mut names = elements
         .iter()
         .map(|element| Some(Name::new(element.as_string_literal_expr()?.value.to_str())))
         .collect::<Option<Vec<_>>>()?;
 
-    for (index, stmt) in module.suite().iter().enumerate() {
+    for (index, stmt) in suite.iter().enumerate() {
         let mut finder = UnknownDunderAllUse {
             initialized: index > position,
             found: false,

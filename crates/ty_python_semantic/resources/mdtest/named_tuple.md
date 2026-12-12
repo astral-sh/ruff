@@ -217,9 +217,9 @@ class Partial(NamedTuple):
 Metadata = Closure | Partial
 
 def check(closure: Closure, partial: Partial) -> None:
-    # revealed: int | Leaf | str | bytes | range | bytearray | Exception | memoryview[int] | list[int]
+    # revealed: int | Leaf | str | bytes | range | bytearray | Exception | memoryview[Any] | list[int]
     reveal_type(closure.entries)
-    # revealed: int | Leaf | str | bytes | range | bytearray | Exception | memoryview[int] | set[int]
+    # revealed: int | Leaf | str | bytes | range | bytearray | Exception | memoryview[Any] | set[int]
     reveal_type(partial.entries)
 ```
 

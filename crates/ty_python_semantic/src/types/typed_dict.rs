@@ -12,9 +12,7 @@ use ruff_python_ast::{self as ast, AnyNodeRef, StmtClassDef, name::Name};
 use ruff_text_size::Ranged;
 use rustc_hash::FxHashMap;
 
-use super::class::{
-    ClassLiteral, ClassType, CodeGeneratorKind, DynamicTypedDictLiteral, Field, KnownClass,
-};
+use super::class::{ClassLiteral, ClassType, DynamicTypedDictLiteral, KnownClass};
 use super::context::InferContext;
 use super::diagnostic::{
     self, INVALID_ARGUMENT_TYPE, INVALID_ASSIGNMENT, INVALID_TYPED_DICT_KEY,
@@ -23,13 +21,13 @@ use super::diagnostic::{
 };
 use super::infer::{TypeExpressionFlags, infer_deferred_types};
 use super::{
-    ApplyTypeMappingVisitor, BoundTypeVarIdentity, ErrorContext, IntersectionType, Type,
-    TypeMapping, TypeQualifiers, TypeVarVariance, UnionBuilder, VarianceInferable, VarianceTerm,
-    definition_expression_annotation, definition_expression_type, visitor,
+    ApplyTypeMappingVisitor, ErrorContext, IntersectionType, SpecialFormType, StaticClassLiteral,
+    StringLiteralType, Type, TypeMapping, TypeQualifiers, TypeVarVariance, UnionBuilder,
+    VarianceContext, VarianceInferable, VarianceTerm, definition_expression_annotation,
+    definition_expression_type, visitor,
 };
 use crate::types::TypeContext;
 use crate::types::TypeDefinition;
-use crate::types::class::FieldKind;
 use crate::types::constraints::{ConstraintSet, IteratorConstraintsExtension};
 use crate::types::relation::{
     DisjointnessChecker, TypeRelation, TypeRelationChecker, try_constraint,
@@ -47,6 +45,8 @@ bitflags! {
     pub struct TypedDictParams: u8 {
         /// Whether keys are required by default (`total=True`)
         const TOTAL = 1 << 0;
+        /// Whether the class header specifies `closed` or `extra_items`.
+        const EXPLICIT_OPENNESS = 1 << 1;
     }
 }
 
@@ -270,6 +270,50 @@ impl<'db> TypedDictType<'db> {
         }
     }
 
+    /// Whether both schemas require distinct string literals under the same key.
+    /// Retain one candidate per direct, non-generic subclass to avoid scanning the fields
+    /// for each pair of variants. Inherited schemas need the nominal subtype check first.
+    pub(super) fn has_conflicting_tag(self, db: &'db dyn Db, other: Self) -> bool {
+        #[salsa::tracked(returns(ref), cycle_result=|_, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+        fn typed_dict_tag<'db>(
+            db: &'db dyn Db,
+            class: StaticClassLiteral<'db>,
+        ) -> Option<(Name, StringLiteralType<'db>)> {
+            let [Type::SpecialForm(SpecialFormType::TypedDict(_))] = class.explicit_bases(db)
+            else {
+                return None;
+            };
+            class
+                .typed_dict_fields(db, None)
+                .iter()
+                .find_map(|(name, field)| {
+                    if !field.is_required() {
+                        return None;
+                    }
+                    let tag = field.declared_ty.as_string_literal()?;
+                    Some((name.clone(), tag))
+                })
+        }
+
+        let (
+            Self::Class(ClassType::NonGeneric(ClassLiteral::Static(left))),
+            Self::Class(ClassType::NonGeneric(ClassLiteral::Static(right))),
+        ) = (self, other)
+        else {
+            return false;
+        };
+        if left == right {
+            return false;
+        }
+        let Some((name, tag)) = typed_dict_tag(db, left) else {
+            return false;
+        };
+        let Some((other_name, other_tag)) = typed_dict_tag(db, right) else {
+            return false;
+        };
+        name == other_name && tag != other_tag
+    }
+
     /// Returns whether this `TypedDict` is implicitly open, closed, or has explicit extra items.
     ///
     /// A class-based `TypedDict` inherits the first explicit policy from its bases unless it
@@ -297,18 +341,22 @@ impl<'db> TypedDictType<'db> {
                 }
             };
 
-            let program_file = static_class.program_file(db);
-            let python_file = program_file.python_file(db);
-            let env = ProgramEnvironment::from_file(program_file);
-            let module = parsed_module(db, python_file).load(db);
-            let class_definition = static_class.definition(db);
-            let class_stmt = class_definition
-                .kind(db)
-                .as_class()
-                .expect("StaticClassLiteral definition should be a class")
-                .node(&module);
+            if static_class
+                .header(db)
+                .typed_dict_params
+                .contains(TypedDictParams::EXPLICIT_OPENNESS)
+            {
+                let module = parsed_module(db, static_class.python_file(db)).load(db);
+                let class_definition = static_class.definition(db);
+                let arguments = class_definition
+                    .kind(db)
+                    .as_class()
+                    .expect("StaticClassLiteral definition should be a class")
+                    .node(&module)
+                    .arguments
+                    .as_deref()
+                    .expect("Explicit openness requires a class keyword");
 
-            if let Some(arguments) = &class_stmt.arguments {
                 if let Some(extra_items) = arguments.find_keyword("extra_items") {
                     let annotation =
                         definition_expression_annotation(db, class_definition, &extra_items.value)
@@ -321,6 +369,7 @@ impl<'db> TypedDictType<'db> {
                 }
 
                 if let Some(closed) = arguments.find_keyword("closed") {
+                    let env = ProgramEnvironment::from_file(static_class.program_file(db));
                     let closed_ty = definition_expression_type(db, class_definition, &closed.value);
                     return if closed_ty.bool(db, &env).is_always_true() {
                         TypedDictOpenness::Closed
@@ -558,27 +607,9 @@ impl<'db> TypedDictType<'db> {
                 return TypedDictSchema::default();
             };
             class_literal
-                .fields(db, specialization, CodeGeneratorKind::TypedDict)
-                .into_iter()
-                .map(|(name, field)| {
-                    let field = match field {
-                        Field {
-                            first_declaration,
-                            declared_ty,
-                            kind:
-                                FieldKind::TypedDict {
-                                    is_required,
-                                    is_read_only,
-                                },
-                        } => TypedDictFieldBuilder::new(*declared_ty)
-                            .required(*is_required)
-                            .read_only(*is_read_only)
-                            .first_declaration(*first_declaration)
-                            .build(),
-                        _ => unreachable!("TypedDict field expected"),
-                    };
-                    (name.clone(), field)
-                })
+                .typed_dict_fields(db, specialization)
+                .iter()
+                .cloned()
                 .collect()
         }
 
@@ -595,12 +626,8 @@ impl<'db> TypedDictType<'db> {
         }
     }
 
-    pub(super) fn variance_of_items(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    pub(super) fn variance_of_items(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        let db = context.db;
         let variances = self
             .items(db)
             .values()
@@ -615,7 +642,7 @@ impl<'db> TypedDictType<'db> {
                 } else {
                     TypeVarVariance::Invariant
                 };
-                ty.with_polarity(polarity).variance_of(db, env, typevar)
+                ty.with_polarity(polarity).build_variance_term(context)
             });
         VarianceTerm::join(db, variances)
     }
@@ -1421,23 +1448,20 @@ pub(super) fn walk_typed_dict_fields<'db, V: visitor::TypeVisitor<'db> + ?Sized>
 }
 
 impl<'db> VarianceInferable<'db> for TypedDictType<'db> {
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
         match self {
-            Self::Class(class) if class.static_class_literal(db).is_some() => {
+            Self::Class(class) if class.static_class_literal(context.db).is_some() => {
                 // Compose each type parameter's variance with its type argument. Inferred variance
                 // is computed on the unspecialized class: expanding specialized fields here would
                 // not terminate for a recursive item such as `child: Node[list[T]]`.
-                class.variance_of(db, env, typevar)
+                class.build_variance_term(context)
             }
-            Self::Class(class) => {
-                VarianceTerm::variable(db, VarianceOrigin::TypedDict(class), typevar)
-            }
-            Self::Synthesized(_) => self.variance_of_items(db, env, typevar),
+            Self::Class(class) => VarianceTerm::variable(
+                context.db,
+                VarianceOrigin::TypedDict(class),
+                context.typevar,
+            ),
+            Self::Synthesized(_) => self.variance_of_items(context),
         }
     }
 }
@@ -1557,19 +1581,17 @@ pub(super) fn deferred_functional_typed_dict_openness<'db>(
 pub(super) fn typed_dict_params_from_class_def(class_stmt: &StmtClassDef) -> TypedDictParams {
     let mut typed_dict_params = TypedDictParams::default();
 
-    // Check for `total` keyword argument in the class definition
-    // Note that it is fine to only check for Boolean literals here
-    // (https://typing.python.org/en/latest/spec/typeddict.html#totality)
-    if let Some(arguments) = &class_stmt.arguments {
-        for keyword in &arguments.keywords {
-            if keyword.arg.as_deref() == Some("total")
-                && matches!(
-                    &keyword.value,
-                    ast::Expr::BooleanLiteral(ast::ExprBooleanLiteral { value: false, .. })
-                )
-            {
+    for keyword in class_stmt.keywords() {
+        match (keyword.arg.as_deref(), &keyword.value) {
+            // The typing spec only allows boolean literals for `total`.
+            // https://typing.python.org/en/latest/spec/typeddict.html#totality
+            (Some("total"), ast::Expr::BooleanLiteral(value)) if !value.value => {
                 typed_dict_params.remove(TypedDictParams::TOTAL);
             }
+            (Some("closed" | "extra_items"), _) => {
+                typed_dict_params.insert(TypedDictParams::EXPLICIT_OPENNESS);
+            }
+            _ => {}
         }
     }
 
@@ -3238,7 +3260,7 @@ impl<'db> TypedDictField<'db> {
         self.first_declaration
     }
 
-    /// Create a `TypedDictField` from a [`Field`] with `FieldKind::TypedDict`.
+    /// Create a `TypedDictField` from a [`Field`](super::class::Field) with `FieldKind::TypedDict`.
     pub(crate) fn from_field(field: &super::class::Field<'db>) -> Self {
         TypedDictFieldBuilder::new(field.declared_ty)
             .required(field.is_required())

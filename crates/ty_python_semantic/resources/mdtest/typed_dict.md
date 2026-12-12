@@ -2548,6 +2548,44 @@ class NamedNode(Parent):
 static_assert(not is_assignable_to(Tree, Other | NamedNode | Parent))
 ```
 
+## Comparing recursive tagged variants
+
+Distinct literal tags rule out assignability even when both variants have the same recursive field.
+For a shared tag we still need to check the other fields. A read-only view can accept multiple
+variants.
+
+```py
+from typing import Literal, TypedDict
+from typing_extensions import ReadOnly, assert_type
+from ty_extensions import static_assert
+from ty_extensions._internal import is_assignable_to, is_subtype_of
+
+class ListNode(TypedDict):
+    children: list["Node"]
+    tag: Literal["list"]
+
+class SetNode(TypedDict):
+    children: list["Node"]
+    tag: Literal["set"]
+
+Node = ListNode | SetNode
+
+class EmptySet(TypedDict):
+    children: None
+    tag: Literal["set"]
+
+class NodeView(TypedDict):
+    tag: ReadOnly[Literal["list", "set"]]
+
+static_assert(is_subtype_of(SetNode, Node))
+static_assert(not is_assignable_to(ListNode, SetNode))
+static_assert(not is_assignable_to(SetNode, EmptySet))
+static_assert(is_subtype_of(Node, NodeView))
+
+def copy_node(node: Node) -> None:
+    assert_type(node.copy(), ListNode | SetNode)
+```
+
 ## Recursively-specialized generic `TypedDict`s
 
 ```toml
@@ -3426,6 +3464,80 @@ def _(u: IntX | StrX) -> None:
     reveal_type(u.setdefault("x", 1))  # revealed: int | str
 ```
 
+## Nested defaults on a union of `TypedDict` types
+
+When both lookups use the same literal key, each default still gets the type context of that field
+on each union member. In particular, the empty dictionary is inferred as `Metadata`.
+
+```py
+from typing import Literal, TypedDict
+
+class Metadata(TypedDict, total=False):
+    title: str
+
+class Number(TypedDict, total=False):
+    type: Literal["number"]
+    metadata: Metadata
+    value: int
+    previous: int
+
+class Text(TypedDict, total=False):
+    type: Literal["text"]
+    metadata: Metadata
+    value: str
+    previous: str
+
+def nested(child: Number | Text, parent: Number | Text):
+    reveal_type(child.get("metadata", parent.get("metadata", {})))  # revealed: Metadata
+    reveal_type(child.get("value", parent.get("previous", 0)))  # revealed: int | str
+```
+
+## Callable defaults for `get()`
+
+A bound method used as the default keeps its generic overload. For a lambda, the expected return
+type of the enclosing function can supply the parameter type.
+
+```py
+from typing import Callable, TypedDict
+
+class Options(TypedDict, total=False):
+    count: int
+    parser: type[int] | None
+    pop_hook: Callable[[str, str], str]
+
+def take_count(options: Options):
+    pop = options.get("pop_hook", options.pop)
+    reveal_type(pop("count", "missing"))  # revealed: str | int
+
+def choose_parser(options: Options) -> Callable[[str], int]:
+    return options.get("parser", lambda text: int(reveal_type(text), 16)) or int  # revealed: str
+```
+
+## Defaults containing a `partial` of `get()`
+
+Both defaults should match a generic `get()` overload (TODO). The conditional default currently has
+different inferred types across overloads, preventing argument expansion. For the undeclared key,
+error recovery takes the lambda's parameter type from `callbacks`.
+
+```py
+from collections.abc import Callable, Sequence
+from functools import partial
+from typing import TypedDict
+
+Handler = Callable[[str], object]
+
+class Options(TypedDict, total=False):
+    callbacks: list[Handler]
+    handlers: Sequence[Handler]
+
+def defaults(options: Options, enabled: bool):
+    handler = partial(options.get)
+    # error: [no-matching-overload]
+    reveal_type(options.get("handlers", [handler] if enabled else None))  # revealed: Unknown
+    # error: [no-matching-overload]
+    options.get("other", [handler, lambda key: reveal_type(key)])  # revealed: str
+```
+
 ## `get()` with an overloaded method on another union member
 
 Both alternatives of the default are valid for `Row`. When checking `Other.get`, we expand the
@@ -4260,6 +4372,111 @@ bad_child1 = Child(c=[1])
 
 # error: [missing-typed-dict-key] "Missing required key 'c' in TypedDict `Child` constructor"
 bad_child2 = Child(b="test")
+```
+
+## Subclassing an imported recursive `TypedDict`
+
+Checking a subclass can be the first time ty needs the fields of its base. Here, resolving
+`Node.parent` leads back to `Node` itself. We should still diagnose the incompatible override.
+
+```toml
+[environment]
+extra-paths = ["/packages"]
+```
+
+`/packages/model.py`:
+
+```py
+from __future__ import annotations
+from typing_extensions import ReadOnly, TypedDict
+
+class Base(TypedDict, extra_items=ReadOnly[object]):
+    parent: Node | None
+
+class Linked(Base):
+    next: Linked | None
+
+class Node(Linked): ...
+```
+
+`app.py`:
+
+```py
+from model import Node
+
+class Leaf(Node):
+    parent: str  # error: [invalid-typed-dict-field] "Inherited mutable field type `Node | None` is incompatible with `str`"
+```
+
+## Imported fields that refer back to sibling subclasses
+
+To check `Child`, ty needs the fields of `Node`. Resolving their annotations leads back to `Child`
+and `Sibling`. We should still infer both alternatives for the inherited `extra` field.
+
+```toml
+[environment]
+python-version = "3.12"
+extra-paths = ["/packages"]
+```
+
+`/packages/model.py`:
+
+```py
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Self
+from typing_extensions import ReadOnly, TypedDict
+
+if TYPE_CHECKING:
+    from child import Child, Sibling
+
+class Base(TypedDict, extra_items=ReadOnly[object]):
+    value: Self | Sibling
+
+class Linked(Base):
+    target: Sibling | None
+
+class Node(Linked):
+    tag: Sibling | Self
+    extra: Child | Sibling
+```
+
+`child.py`:
+
+```py
+from model import Node
+
+class Child(Node): ...
+class Sibling(Node): ...
+
+def check(child: Child):
+    reveal_type(child["extra"])  # revealed: Child | Sibling
+```
+
+## Calling `get` on a recursive `TypedDict`
+
+To infer the return type of `Left.get`, ty collects the inherited fields of `Left`. Resolving
+`Base.value` can lead back to those fields through `Child`.
+
+```py
+from __future__ import annotations
+from typing_extensions import ReadOnly, TypedDict
+
+class Base(TypedDict, extra_items=ReadOnly[object]):
+    value: Child | None
+
+class Left(Base):
+    left: Left | None
+
+class Right(Base):
+    right: int | Child
+
+class Child(Left, Right): ...
+
+def make_left() -> Left:
+    return {"value": None, "left": None}
+
+reveal_type(make_left().get("value"))  # revealed: Child | None
 ```
 
 ## Incompatible field overrides

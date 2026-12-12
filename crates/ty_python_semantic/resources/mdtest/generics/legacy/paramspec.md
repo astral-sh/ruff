@@ -2720,6 +2720,32 @@ def apply(transform: Callable[[F], F | R], fn: F) -> F | R:
 apply(run, lambda *args, **kwargs: 1)  # ok
 ```
 
+### Result types of captured overloads
+
+Although `log` accepts any `int`, the wrapped one-argument overload preserves the literal type of
+its argument.
+
+```pyi
+from collections.abc import Callable
+from typing import ParamSpec, TypeVar, overload
+from typing_extensions import TypeAliasType
+
+Flag = TypeAliasType("Flag", bool)
+P = ParamSpec("P")
+R = TypeVar("R")
+V = TypeVar("V", int, bool)
+U = TypeVar("U", bound=int)
+
+def wrap(f: Callable[P, R], observe: Callable[[R], object]) -> Callable[P, R]: ...
+@overload
+def echo(value: V, flag: Flag) -> V: ...
+@overload
+def echo(value: U) -> U: ...
+def log(value: int) -> None: ...
+
+reveal_type(wrap(echo, log)(True))  # revealed: Literal[True]
+```
+
 ### A fixed type variable in the callback's parameter and return types
 
 The callback can return `None`, but it only accepts `T` as an argument. Capturing its parameter list
@@ -3072,4 +3098,59 @@ class Box(Generic[C]):
             callback(1)
 
         raise NotImplementedError
+```
+
+## Inferring a shared `ParamSpec` from overloaded methods
+
+The methods in each pair accept some of the same calls, but we currently fail to infer a shared `P`
+for `choose`.
+
+`overloaded.pyi`:
+
+```pyi
+from typing import Callable, Generic, ParamSpec, TypeVar, overload
+
+P = ParamSpec("P")
+T = TypeVar("T")
+
+class A: ...
+class B(A): ...
+
+def choose(a: Callable[P, int], b: Callable[P, int]) -> Callable[P, int]: ...
+
+class Scope(Generic[T]):
+    @overload
+    def left(self, x: int, /) -> int: ...
+    @overload
+    def left(self, x: T, /) -> int: ...
+    @overload
+    def left(self, x: A, /) -> int: ...
+    @overload
+    def right(self, x: int, /) -> int: ...
+    @overload
+    def right(self, x: B, /) -> int: ...
+    @overload
+    def right(self, x: str, /) -> int: ...
+    @overload
+    def other(self, x: str, /) -> int: ...
+    @overload
+    def other(self, x: A, /) -> int: ...
+    @overload
+    def other(self, x: bytes, /) -> int: ...
+```
+
+```py
+from typing import TypeVar
+from overloaded import Scope, choose
+
+T = TypeVar("T")
+
+def f(s: Scope[T]):
+    # Both first overloads accept `int`. Only `left` accepts every `A`, and only
+    # `right` is guaranteed to accept `str`.
+    choose(s.left, s.right)  # error: [invalid-argument-type]
+
+    # The first overloads differ, but both methods accept `A` in a later overload.
+    # `other` rejects `int`, and `left` need not accept `bytes`.
+    choose(s.left, s.other)  # error: [invalid-argument-type]
 ```

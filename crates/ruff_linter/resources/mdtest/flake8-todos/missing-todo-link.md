@@ -127,3 +127,21 @@ error[TD003]: Missing issue link for this TODO
 5 | # TODO: A todo with a random number, 5431
   |   ^^^^
 ```
+
+## TODO on the final line
+
+A TODO on the final line is reported when no issue reference follows it.
+
+```py
+# snapshot: missing-todo-link
+# TODO: here's a TODO on the last line with no link
+
+```
+
+```snapshot
+error[TD003]: Missing issue link for this TODO
+ --> src/mdtest_snippet.py:2:3
+  |
+2 | # TODO: here's a TODO on the last line with no link
+  |   ^^^^
+```

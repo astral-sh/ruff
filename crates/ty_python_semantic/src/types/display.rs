@@ -13,6 +13,7 @@ use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_db::source::{line_index, source_text};
 use ruff_python_ast::str::{Quote, TripleQuotes};
 use ruff_python_literal::escape::{AsciiEscape, UnicodeEscape};
+use ruff_python_stdlib::identifiers::is_identifier;
 use ruff_source_file::LineColumn;
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -414,6 +415,13 @@ impl<'a, 'b, 'db> TypeWriter<'a, 'b, 'db> {
     /// Convenience for `with_detail(TypeDetail::Type(ty))`
     fn with_type<'c>(&'c mut self, ty: Type<'db>) -> TypeDetailGuard<'a, 'b, 'c, 'db> {
         self.with_detail(TypeDetail::Type(ty))
+    }
+
+    fn write_string_literal(&mut self, value: &str) -> fmt::Result {
+        UnicodeEscape::with_preferred_quote(value, Quote::Double)
+            .escape_for_display()
+            .str_repr(TripleQuotes::No)
+            .write(self)
     }
 
     fn set_invalid_type_annotation(&mut self) {
@@ -1692,14 +1700,7 @@ impl<'db> FmtDetailed<'db> for DisplayRepresentation<'_, 'db> {
                         .write_str(if boolean { "True" } else { "False" })
                 }
                 LiteralValueTypeKind::String(string) => {
-                    let escape =
-                        UnicodeEscape::with_preferred_quote(string.value(db), Quote::Double)
-                            .escape_for_display();
-                    write!(
-                        f.with_type(self.ty),
-                        "{}",
-                        escape.str_repr(TripleQuotes::No)
-                    )
+                    f.with_type(self.ty).write_string_literal(string.value(db))
                 }
                 // We used to return `str` as the type here because that feels generally more useful.
                 // However, the inconsistency between the type shown in the inlay hint and its hover, and the
@@ -1722,12 +1723,19 @@ impl<'db> FmtDetailed<'db> for DisplayRepresentation<'_, 'db> {
                         .enum_class(db)
                         .display_with(db, self.settings.clone())
                         .fmt_detailed(f)?;
-                    f.write_char('.')?;
-                    write!(
-                        f.with_type(Type::enum_literal(enum_literal)),
-                        "{}",
-                        enum_literal.name(db)
-                    )
+                    let ty = Type::enum_literal(enum_literal);
+                    let name = enum_literal.name(db);
+                    if is_identifier(name) {
+                        f.write_char('.')?;
+                        f.with_type(ty).write_str(name)
+                    } else {
+                        // `Color["not-green"]` looks up the member at runtime, but it isn't a
+                        // valid argument to `Literal` in a type annotation.
+                        f.set_invalid_type_annotation();
+                        f.write_char('[')?;
+                        f.with_type(ty).write_string_literal(name)?;
+                        f.write_char(']')
+                    }
                 }
             },
             Type::TypeVar(bound_typevar) => {

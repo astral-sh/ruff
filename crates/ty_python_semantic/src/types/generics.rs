@@ -4009,6 +4009,11 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
         result.ok()
     }
 
+    /// Has the conjunction of the constraints collected so far reduced to `never`?
+    pub(super) fn is_trivially_never_satisfied(&self) -> bool {
+        self.pending.is_trivially_never_satisfied()
+    }
+
     pub(super) fn record_return_context(
         &mut self,
         return_ty: Type<'db>,

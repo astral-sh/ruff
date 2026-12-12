@@ -1,6 +1,6 @@
 [package]
 name = "ruff_db"
-version = "0.0.23"
+version = "0.0.24"
 description = "This is an internal component crate of Ruff"
 authors = { workspace = true }
 edition = { workspace = true }
@@ -35,7 +35,7 @@ ignore = { workspace = true, optional = true }
 matchit = { workspace = true }
 memchr = { workspace = true }
 path-slash = { workspace = true }
-pathdiff = { workspace = true }
+pathdiff = { workspace = true, optional = true }
 quick-xml = { workspace = true, optional = true }
 rustc-hash = { workspace = true }
 salsa = { workspace = true }
@@ -72,6 +72,7 @@ serde = [
     "dep:serde",
     "dep:serde_json",
     "dep:url",
+    "dep:pathdiff",
     "ruff_diagnostics/serde",
 ]
 # Exposes testing utilities.

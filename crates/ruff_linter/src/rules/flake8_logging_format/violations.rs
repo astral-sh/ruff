@@ -589,7 +589,7 @@ impl Violation for LoggingErrorWithExcInfo {
 /// - [Python documentation: `logging.error`](https://docs.python.org/3/library/logging.html#logging.error)
 /// - [Python documentation: `error`](https://docs.python.org/3/library/logging.html#logging.Logger.error)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.236", category = Category::Style)]
+#[violation_metadata(stable_since = "v0.0.236", category = Category::Complexity)]
 pub(crate) struct LoggingRedundantExcInfo;
 
 impl Violation for LoggingRedundantExcInfo {

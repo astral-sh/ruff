@@ -406,12 +406,12 @@ pub const DEFAULT_SELECTORS: &[RuleSelector] = &[
     RuleSelector::rule(Rule::UnnecessaryLiteralWithinTupleCall), // C409
     RuleSelector::rule(Rule::UnnecessaryLiteralWithinListCall), // C410
     RuleSelector::rule(Rule::UnnecessaryListCall), // C411
-    RuleSelector::rule(Rule::UnnecessaryCallAroundSorted), // C413
+    RuleSelector::rule(Rule::UnnecessaryListCallAroundSorted), // C413
     RuleSelector::rule(Rule::UnnecessaryDoubleCastOrProcess), // C414
     RuleSelector::rule(Rule::UnnecessarySubscriptReversal), // C415
     RuleSelector::rule(Rule::UnnecessaryMap), // C417
     RuleSelector::rule(Rule::UnnecessaryLiteralWithinDictCall), // C418
-    RuleSelector::rule(Rule::UnnecessaryComprehensionInCall), // C419
+    RuleSelector::rule(Rule::UnnecessaryComprehensionInAnyOrAll), // C419
     RuleSelector::rule(Rule::EmptyDocstring), // D419
     RuleSelector::rule(Rule::CallDatetimeToday), // DTZ002
     RuleSelector::rule(Rule::CallDatetimeUtcnow), // DTZ003
@@ -956,6 +956,7 @@ mod tests {
         let preview_options = PreviewOptions {
             mode: PreviewMode::Enabled,
             require_explicit: false,
+            ..PreviewOptions::default()
         };
         let preview_defaults = Category::default_categories()
             .map(RuleSelector::Category)
@@ -991,7 +992,6 @@ mod tests {
         	loop-iterator-mutation (B909),
         	trailing-comma-on-bare-tuple (COM818),
         	unnecessary-dict-comprehension-for-iterable (C420),
-        	django-model-without-dunder-str (DJ008),
         	django-unordered-body-content-in-model (DJ012),
         	django-non-leading-receiver-decorator (DJ013),
         	pytest-patch-with-lambda (PT008),
@@ -1065,6 +1065,7 @@ mod tests {
         	renamed-rule (RUF202),
         	shared-clock-mock,
         	unnecessary-regular-expression-compile,
+        	unnecessary-reversed-call-around-sorted,
         ]
 
         Removed in preview:

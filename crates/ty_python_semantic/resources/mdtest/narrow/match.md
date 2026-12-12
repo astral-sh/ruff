@@ -3812,6 +3812,30 @@ def guard_with_changing_flag(value: int | str, again: bool) -> None:
                 flag = True
 ```
 
+The guard reads `prev`, which a later case also binds. Every assignment to `prev` is a string, so
+the guard always succeeds and the final capture excludes integers.
+
+```py
+def guard_with_later_capture(x: int | str) -> None:
+    prev = ""
+    while x and not prev:
+        match x:
+            case int() if prev is not None:  # error: [redundant-condition-strict] "always true"
+                return
+            case "a":
+                return
+            case "b":
+                return
+            case "c":
+                return
+            case "d" as prev:
+                continue
+            case "e":
+                return
+            case x:
+                prev = x.upper()
+```
+
 ## Value patterns
 
 Value patterns are evaluated by equality, which is overridable. Apart from the optimistic treatment
@@ -4040,6 +4064,22 @@ def test_match_value_sequence(value: object) -> None:
     match value:
         case [1]:
             reveal_type(value[0])  # revealed: object
+```
+
+## Ruling out a boolean with an integer pattern
+
+The pattern `0` matches both `0` and `False`. If both alternatives fail, the only remaining value is
+`True`.
+
+```py
+from typing import Literal
+
+def match_zero(value: bool | Literal[0, "stop"]) -> None:
+    match value:
+        case 0 | "stop":
+            pass
+        case other:
+            reveal_type(other)  # revealed: Literal[True]
 ```
 
 ## String-literal origin in value patterns

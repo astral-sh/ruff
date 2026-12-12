@@ -960,3 +960,90 @@ class Child(Base):
     def read(self):
         reveal_type(self)  # revealed: Self@read
 ```
+
+## Recursive function decorators
+
+When checking whether we can instantiate `C`, ty looks at method decorators to find abstract
+methods. This can start an inference cycle in the decorator itself if it refers back to the
+decorated method. See <https://github.com/astral-sh/ty/issues/5228>.
+
+### Returning a callable
+
+The default argument refers back to the decorated method. We can still tell that the bound method
+takes no arguments.
+
+```py
+class C:
+    @lambda _: lambda self: lambda y=C.f: y
+    def f(self): ...
+
+reveal_type(C().f)  # revealed: () -> Divergent
+C().f(1)  # error: [too-many-positional-arguments]
+```
+
+### Using a dictionary lookup as a decorator
+
+`main.pyi`:
+
+```pyi
+import main
+
+class C:
+    @{0: [main.C.f]}.get
+    def f(self): ...
+
+reveal_type(C().f)  # revealed: list[Divergent] | None
+```
+
+### Widening a growing tuple
+
+```py
+class C:
+    @lambda _: (*C.f, 1)
+    def f(self): ...
+
+reveal_type(C().f)  # revealed: tuple[Divergent, ...]
+C.f = ()
+```
+
+## Excluding nodes handled by an AST visitor
+
+The base of `DeferredBlock` depends on `Pending`, which itself excludes `DeferredBlock`. During
+inference, ty can retain both `~stmt` and `~DeferredBlock`. By the time we check for an expression,
+the hierarchy is known and `~stmt` also excludes `DeferredBlock`.
+
+The 16 classes in `Handled` plus `ast.stmt` give us 17 exclusions. With more than 16 exclusions, ty
+checks the whole group for classes that inherit from another excluded class.
+
+```py
+import ast
+from collections.abc import Sequence
+from typing import TypeAlias
+from ty_extensions import Intersection, Not
+
+class DeferredBlock(ast.stmt, Sequence["Pending"]): ...
+
+Handled: TypeAlias = (
+    ast.Name
+    | ast.Constant
+    | ast.Attribute
+    | ast.Subscript
+    | ast.List
+    | ast.Tuple
+    | ast.Set
+    | ast.Dict
+    | ast.Starred
+    | ast.BinOp
+    | ast.UnaryOp
+    | ast.BoolOp
+    | ast.Compare
+    | ast.Call
+    | ast.IfExp
+    | DeferredBlock
+)
+Pending: TypeAlias = Intersection[ast.AST, Not[Handled], Not[ast.stmt]]
+
+def visit(node: Pending):
+    if not isinstance(node, ast.expr):
+        reveal_type(node)  # revealed: AST & ~stmt & ~expr
+```

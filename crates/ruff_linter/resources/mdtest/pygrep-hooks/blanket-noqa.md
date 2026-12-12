@@ -162,3 +162,25 @@ A file-level suppression for `PGH004` suppresses all of these diagnostics.
 import math as m
 
 ```
+
+## Final directive without a newline
+
+A blanket directive on the last line is reported even when the file has no final newline
+([#11108](https://github.com/astral-sh/ruff/pull/11108)).
+
+<!-- fmt:off -->
+
+```py
+# snapshot: blanket-noqa
+#noqa
+```
+
+```snapshot
+error[PGH004]: Use specific rule codes when using `noqa`
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | #noqa
+  | ^^^^^
+```
+
+<!-- fmt:on -->

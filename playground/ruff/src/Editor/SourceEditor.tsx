@@ -115,10 +115,11 @@ export default function SourceEditor({
         scrollBeyondLastLine: false,
         contextmenu: true,
       }}
+      path="main.py"
       language={"python"}
       wrapperProps={visible ? {} : { style: { display: "none" } }}
       theme={theme === "light" ? "Ayu-Light" : "Ayu-Dark"}
-      value={source}
+      defaultValue={source}
       onChange={handleChange}
     />
   );

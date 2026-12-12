@@ -268,6 +268,25 @@ def cleanup_before_suppression() -> None:
     reveal_type(result)  # revealed: Literal["cleaned"]
 ```
 
+The manager can suppress a failed lookup before, inside, or after the `try`. If the inner lookup
+fails, cleanup replaces `"busy"` before the exception reaches the manager.
+
+```py
+def cleanup_between_lookups(row: dict[str, int]) -> None:
+    state = "before"
+    with suppress(KeyError):
+        row["first"]
+        try:
+            state = "busy"
+            row[state]
+        finally:
+            state = "cleaned"
+        state = "after"
+        row["third"]
+        state = "done"
+    reveal_type(state)  # revealed: Literal["before", "cleaned", "after", "done"]
+```
+
 ## Eager expressions inside a suppressing context manager
 
 A list comprehension evaluates its body eagerly, so a context manager can suppress an exception

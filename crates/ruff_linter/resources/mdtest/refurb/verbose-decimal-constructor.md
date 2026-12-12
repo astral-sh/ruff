@@ -801,3 +801,96 @@ help: Replace with `" nan "`
 ```
 
 <!-- fmt:on -->
+
+## Escaped signs in NaN literals
+
+Escapes and leading whitespace are decoded before Ruff simplifies a decimal NaN constructor ([#16771](https://github.com/astral-sh/ruff/issues/16771)).
+
+<!-- fmt:off -->
+
+```py
+from decimal import Decimal
+
+# snapshot: verbose-decimal-constructor
+Decimal(float("\x2dnan"))
+# snapshot: verbose-decimal-constructor
+Decimal(float("\x20\x2dnan"))
+# snapshot: verbose-decimal-constructor
+Decimal(float("\x20\u002dnan"))
+# snapshot: verbose-decimal-constructor
+Decimal(float("\x20\U0000002dnan"))
+# snapshot: verbose-decimal-constructor
+Decimal(float("\x20\N{character tabulation}\N{hyphen-minus}nan"))
+```
+
+```snapshot
+error[FURB157]: Verbose expression in `Decimal` constructor
+ --> src/mdtest_snippet.py:4:9
+  |
+4 | Decimal(float("\x2dnan"))
+  |         ^^^^^^^^^^^^^^^^
+help: Replace with `"nan"`
+  |
+3 | # snapshot: verbose-decimal-constructor
+  - Decimal(float("\x2dnan"))
+4 + Decimal("nan")
+5 | # snapshot: verbose-decimal-constructor
+  |
+
+
+error[FURB157]: Verbose expression in `Decimal` constructor
+ --> src/mdtest_snippet.py:6:9
+  |
+6 | Decimal(float("\x20\x2dnan"))
+  |         ^^^^^^^^^^^^^^^^^^^^
+help: Replace with `"nan"`
+  |
+5 | # snapshot: verbose-decimal-constructor
+  - Decimal(float("\x20\x2dnan"))
+6 + Decimal("nan")
+7 | # snapshot: verbose-decimal-constructor
+  |
+
+
+error[FURB157]: Verbose expression in `Decimal` constructor
+ --> src/mdtest_snippet.py:8:9
+  |
+8 | Decimal(float("\x20\u002dnan"))
+  |         ^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `"nan"`
+  |
+7 | # snapshot: verbose-decimal-constructor
+  - Decimal(float("\x20\u002dnan"))
+8 + Decimal("nan")
+9 | # snapshot: verbose-decimal-constructor
+  |
+
+
+error[FURB157]: Verbose expression in `Decimal` constructor
+  --> src/mdtest_snippet.py:10:9
+   |
+10 | Decimal(float("\x20\U0000002dnan"))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `"nan"`
+   |
+9  | # snapshot: verbose-decimal-constructor
+   - Decimal(float("\x20\U0000002dnan"))
+10 + Decimal("nan")
+11 | # snapshot: verbose-decimal-constructor
+   |
+
+
+error[FURB157]: Verbose expression in `Decimal` constructor
+  --> src/mdtest_snippet.py:12:9
+   |
+12 | Decimal(float("\x20\N{character tabulation}\N{hyphen-minus}nan"))
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `"nan"`
+   |
+11 | # snapshot: verbose-decimal-constructor
+   - Decimal(float("\x20\N{character tabulation}\N{hyphen-minus}nan"))
+12 + Decimal("nan")
+   |
+```
+
+<!-- fmt:on -->

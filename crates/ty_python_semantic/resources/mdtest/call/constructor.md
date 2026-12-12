@@ -131,6 +131,21 @@ reveal_type(Foo())  # revealed: Foo
 reveal_type(Foo(1, 2))  # revealed: Foo
 ```
 
+## Constructing a `datetime` subclass
+
+Both the inherited constructor and `now` return instances of the subclass.
+
+Regression test for <https://github.com/astral-sh/ty/issues/5273>.
+
+```py
+from datetime import datetime, timezone
+
+class MyDateTime(datetime): ...
+
+reveal_type(MyDateTime(2000, 1, 1))  # revealed: MyDateTime
+reveal_type(MyDateTime.now(timezone.utc))  # revealed: MyDateTime
+```
+
 ## `__new__` present but `__init__` missing
 
 `object.__init__` allows arbitrary arguments when a custom `__new__` exists. This should not trigger

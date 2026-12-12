@@ -16,7 +16,9 @@ import {
   useTheme,
   downloadZip,
 } from "shared";
+import { configureToml } from "shared/tomlEditor";
 import { FileHandle, PositionEncoding, Workspace } from "ty_wasm";
+import defaultSettings from "./defaultSettings.toml?raw";
 import {
   copyAsMarkdown,
   copyAsMarkdownLink,
@@ -99,25 +101,7 @@ export default function Playground() {
     const serialized = serializeFiles(files, session);
 
     if (serialized != null) {
-      const downloadFiles = { ...serialized.files };
-
-      if (
-        SETTINGS_FILE_NAME in downloadFiles &&
-        !Object.keys(downloadFiles).some(isConfigurationFile)
-      ) {
-        try {
-          const toml = await import("smol-toml");
-          const tomlContent = toml.stringify(
-            JSON.parse(downloadFiles[SETTINGS_FILE_NAME]),
-          );
-          delete downloadFiles[SETTINGS_FILE_NAME];
-          downloadFiles["ty.toml"] = tomlContent;
-        } catch {
-          // Keep the original JSON file if conversion fails.
-        }
-      }
-
-      await downloadZip(downloadFiles, "ty-playground");
+      await downloadZip(serialized.files, "ty-playground");
     }
   }, [session, files]);
 
@@ -302,24 +286,7 @@ function isConfigurationFile(name: string): boolean {
   return name === "ty.toml" || name === "pyproject.toml";
 }
 
-export const DEFAULT_SETTINGS = JSON.stringify(
-  {
-    environment: {
-      "python-version": "3.14",
-    },
-    analysis: {
-      "return-type-inference": "never",
-      "strict-equality-semantics": false,
-      "strict-generic-narrowing": false,
-    },
-    rules: {
-      "experimental-syntax": "ignore",
-      "undefined-reveal": "ignore",
-    },
-  },
-  null,
-  4,
-);
+declare const TY_DEFAULT_OPTIONS: object;
 
 const DEFAULT_PROGRAM = `from typing import Literal
 
@@ -346,7 +313,7 @@ print(with_style("ty is a fast type checker for Python.", "fast", "underlined"))
 const DEFAULT_WORKSPACE = {
   files: {
     "main.py": DEFAULT_PROGRAM,
-    "ty.json": DEFAULT_SETTINGS,
+    "ty.toml": defaultSettings,
   },
   current: "main.py",
 };
@@ -633,6 +600,7 @@ async function startPlayground(): Promise<InitializedPlayground> {
     fileMatch: ["ty.json"],
     schema: tySchema,
   });
+  configureToml("ty.toml", tySchema);
 
   const restored = await restore();
 
@@ -650,14 +618,12 @@ function updateOptions(
   content: string | null,
   setError: (error: string | null) => void,
 ) {
-  content = content ?? DEFAULT_SETTINGS;
-
   try {
-    const settings = JSON.parse(content);
+    const settings = content == null ? TY_DEFAULT_OPTIONS : JSON.parse(content);
     workspace?.updateOptions(settings);
     setError(null);
   } catch (error) {
-    setError(`Failed to update 'ty.json' options: ${formatError(error)}`);
+    setError(`Failed to update options: ${formatError(error)}`);
   }
 }
 

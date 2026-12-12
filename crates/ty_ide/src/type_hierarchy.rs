@@ -232,7 +232,7 @@ mod tests {
         let supertypes = test.supertypes();
         insta::assert_snapshot!(
             snapshot(&test.db, &supertypes),
-            @"vendored://stdlib/builtins.pyi:3672:3678 object :: builtins",
+            @"vendored://stdlib/builtins.pyi:4128:4134 object :: builtins",
         );
     }
 
@@ -446,12 +446,12 @@ mod tests {
         let item = test.prepare().unwrap();
         insta::assert_snapshot!(
             snapshot(&test.db, &[item]),
-            @"vendored://stdlib/builtins.pyi:8572:8576 type :: builtins",
+            @"vendored://stdlib/builtins.pyi:9028:9032 type :: builtins",
         );
         let supertypes = test.supertypes();
         insta::assert_snapshot!(
             snapshot(&test.db, &supertypes),
-            @"vendored://stdlib/builtins.pyi:3672:3678 object :: builtins",
+            @"vendored://stdlib/builtins.pyi:4128:4134 object :: builtins",
         );
     }
 
@@ -503,7 +503,7 @@ mod tests {
         let supertypes = test.supertypes();
         insta::assert_snapshot!(
             snapshot(&test.db, &supertypes),
-            @"vendored://stdlib/builtins.pyi:105195:105200 tuple :: builtins",
+            @"vendored://stdlib/builtins.pyi:106885:106890 tuple :: builtins",
         );
     }
 

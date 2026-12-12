@@ -886,7 +886,10 @@ pub(crate) fn expression(expr: &Expr, checker: &Checker) {
             if checker.is_rule_enabled(Rule::UnnecessaryListCall) {
                 flake8_comprehensions::rules::unnecessary_list_call(checker, expr, call);
             }
-            if checker.is_rule_enabled(Rule::UnnecessaryCallAroundSorted) {
+            if checker.any_rule_enabled(&[
+                Rule::UnnecessaryListCallAroundSorted,
+                Rule::UnnecessaryReversedCallAroundSorted,
+            ]) {
                 flake8_comprehensions::rules::unnecessary_call_around_sorted(
                     checker, expr, func, args,
                 );
@@ -902,8 +905,13 @@ pub(crate) fn expression(expr: &Expr, checker: &Checker) {
             if checker.is_rule_enabled(Rule::UnnecessaryMap) {
                 flake8_comprehensions::rules::unnecessary_map(checker, call);
             }
-            if checker.is_rule_enabled(Rule::UnnecessaryComprehensionInCall) {
-                flake8_comprehensions::rules::unnecessary_comprehension_in_call(
+            if checker.is_rule_enabled(Rule::UnnecessaryComprehensionInAnyOrAll) {
+                flake8_comprehensions::rules::unnecessary_comprehension_in_any_or_all(
+                    checker, expr, func, args, keywords,
+                );
+            }
+            if checker.is_rule_enabled(Rule::UnnecessaryComprehensionInReduction) {
+                flake8_comprehensions::rules::unnecessary_comprehension_in_reduction(
                     checker, expr, func, args, keywords,
                 );
             }

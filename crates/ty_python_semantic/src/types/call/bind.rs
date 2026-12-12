@@ -15,7 +15,8 @@ use std::borrow::Cow;
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
 use std::fmt;
-use std::ops::Range;
+use std::num::NonZeroU32;
+use std::ops::ControlFlow;
 
 use itertools::{Either, Itertools};
 use ruff_db::parsed::parsed_module;
@@ -73,7 +74,7 @@ use crate::types::signatures::{
     CallableSignature, Parameter, ParameterDisplayName, ParameterKind, Parameters, ParametersKind,
     PartialApplication,
 };
-use crate::types::tuple::{TupleLength, TupleSpec, TupleSpecBuilder, TupleType, VariableSegment};
+use crate::types::tuple::{TupleLength, TupleSpec, TupleSpecBuilder, TupleType};
 use crate::types::type_alias::walk_type_alias_arguments;
 use crate::types::typed_dict::TypedDictOpenness;
 use crate::types::typevar::{
@@ -93,7 +94,7 @@ use crate::types::{
     TypeVarBoundOrConstraints, TypeVarVariance, UnionAccumulator, UnionBuilder, UnionType,
     WrapperDescriptorKind, enums, factory_name_literal, is_property_method, list_members,
 };
-use crate::{DisplaySettings, FxOrderSet};
+use crate::{DisplaySettings, FxIndexSet, FxOrderSet};
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span, SubDiagnostic, SubDiagnosticSeverity};
 use ruff_python_ast::{self as ast, AnyNodeRef, ArgOrKeyword, PythonVersion};
 use ty_python_core::definition::Definition;
@@ -518,6 +519,11 @@ impl<'db> BindingsElement<'db> {
         self.items.iter_mut().map(CallableItem::callable_mut)
     }
 
+    fn iter_constructor_items_mut(&mut self) -> impl Iterator<Item = &mut ConstructorBinding<'db>> {
+        self.items_mut()
+            .filter_map(CallableItem::as_constructor_mut)
+    }
+
     /// Returns true if this element is an intersection of multiple callables.
     fn is_intersection(&self) -> bool {
         self.items.len() > 1
@@ -538,7 +544,28 @@ impl<'db> BindingsElement<'db> {
         }
     }
 
+    /// Whether this finalized element rules out narrowing the call to a non-generic class.
+    fn rules_out_target(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        target: NominalInstanceType<'db>,
+    ) -> bool {
+        if self.as_result(db).is_err() {
+            return true;
+        }
+
+        // Forming the union can remove a subtype that fails a structural check.
+        // For a non-generic class target, an unrelated class rules out the entire call.
+        let result = self.return_type(db, env);
+        result
+            .as_nominal_instance()
+            .is_some_and(|ty| ty.has_unrelated_class(db, target))
+            && !result.is_assignable_to(db, env, Type::NominalInstance(target))
+    }
+
     /// Check types for all bindings in this element.
+    #[expect(clippy::too_many_arguments)]
     fn check_types(
         &mut self,
         db: &'db dyn Db,
@@ -546,6 +573,7 @@ impl<'db> BindingsElement<'db> {
         constraints: &ConstraintSetBuilder<'db>,
         call_arguments: &CallArguments<'_, 'db>,
         call_expression_tcx: TypeContext<'db>,
+        dataclass_field_specifiers: &[Type<'db>],
         mode: CheckTypesMode,
     ) {
         for item in &mut self.items {
@@ -558,6 +586,31 @@ impl<'db> BindingsElement<'db> {
                 mode,
             );
         }
+
+        // Keep the set of overloads stable until the final round of fixpoint iteration.
+        if mode.is_provisional() {
+            return;
+        }
+
+        self.evaluate_known_cases(db, env, call_arguments, dataclass_field_specifiers);
+
+        // For constructor bindings with deferred downstream checks, validate downstream
+        // bindings if the matched overload is instance-returning.
+        for downstream in self
+            .iter_constructor_items_mut()
+            .filter_map(ConstructorBinding::downstream_constructor_mut)
+        {
+            downstream.check_types_impl(
+                db,
+                env,
+                constraints,
+                call_arguments,
+                call_expression_tcx,
+                dataclass_field_specifiers,
+                mode,
+            );
+        }
+        self.retain_successful(db);
     }
 
     /// Returns the result of calling this element.
@@ -694,6 +747,137 @@ pub(crate) struct Bindings<'db> {
 /// that all inferred argument types are available during overload evaluation.
 pub(crate) type OverloadSet = SmallVec<[SmallVec<[usize; 1]>; 1]>;
 
+/// The contexts set aside when narrowing overloads for one argument.
+#[derive(Default)]
+pub(crate) struct DeferredArgumentContexts<'db> {
+    /// Contexts to infer if the binder needs argument expansion or error recovery.
+    pub(crate) contexts: Vec<Option<ArgumentTypeContext<'db>>>,
+    /// The first raw parameter type, if retained only to preserve inference order.
+    inference_only: Option<Type<'db>>,
+}
+
+impl<'db> DeferredArgumentContexts<'db> {
+    /// Whether a retained context can supply completion candidates.
+    pub(crate) fn allows_completions(&self, context: Option<&ArgumentTypeContext<'db>>) -> bool {
+        match context {
+            Some(ArgumentTypeContext::Standard {
+                raw_parameter_type, ..
+            }) => self.inference_only != Some(*raw_parameter_type),
+            Some(ArgumentTypeContext::ParamSpec { .. }) | None => true,
+        }
+    }
+}
+
+/// Arity-compatible overloads, narrowed by each positional argument as it is inferred.
+pub(crate) struct DirectCandidates<'a, 'db> {
+    bindings: &'a Bindings<'db>,
+    candidates: &'a OverloadSet,
+    remaining: OverloadSet,
+}
+
+impl<'db> DirectCandidates<'_, 'db> {
+    pub(crate) fn observe_argument(
+        &mut self,
+        db: &'db dyn Db,
+        index: usize,
+        arg: &CallArgument<'_, 'db>,
+    ) {
+        for ((callable, candidates), remaining) in self
+            .bindings
+            .iter_flat()
+            .zip(self.candidates)
+            .zip(&mut self.remaining)
+        {
+            // An overload that wins on arity is checked as a regular call, even on a mismatch.
+            if candidates.len() == 1 {
+                continue;
+            }
+            remaining.retain(|candidate| {
+                let overload = &callable.overloads[*candidate];
+                let matched = overload
+                    .matched_argument_for_call_argument(callable, index)
+                    .unwrap();
+                !overload.is_disjoint_literal_argument(db, matched, arg)
+            });
+        }
+    }
+
+    /// Defer additional contexts needed only by overloads ruled out so far.
+    /// Inference stores results by raw parameter type. Keep all writers to a
+    /// required type in their original order across all callables.
+    pub(crate) fn defer_contexts(
+        &self,
+        index: usize,
+        contexts: &mut Vec<Option<ArgumentTypeContext<'db>>>,
+    ) -> DeferredArgumentContexts<'db> {
+        if self.remaining == *self.candidates
+            // A callable with no direct candidates will need all contexts for recovery.
+            || self.remaining.iter().any(SmallVec::is_empty)
+        {
+            return DeferredArgumentContexts::default();
+        }
+        let Some(Some(ArgumentTypeContext::Standard {
+            raw_parameter_type: first,
+            ..
+        })) = contexts.first()
+        else {
+            return DeferredArgumentContexts::default();
+        };
+        let mut has_other_type = false;
+        for context in &contexts[1..] {
+            let Some(ArgumentTypeContext::Standard {
+                raw_parameter_type, ..
+            }) = context
+            else {
+                return DeferredArgumentContexts::default();
+            };
+            has_other_type |= raw_parameter_type != first;
+        }
+        if !has_other_type {
+            return DeferredArgumentContexts::default();
+        }
+
+        let mut required = FxHashSet::default();
+        for (callable, remaining) in self.bindings.iter_flat().zip(&self.remaining) {
+            for &candidate in remaining {
+                let overload = &callable.overloads[candidate];
+                let matched = overload
+                    .matched_argument_for_call_argument(callable, index)
+                    .unwrap();
+                let [parameter] = matched.parameters.as_slice() else {
+                    return DeferredArgumentContexts::default();
+                };
+                // A projected or context-free lookup can depend on the full set of types.
+                let raw = overload.signature.parameters()[parameter.index].annotated_type();
+                if parameter.expected_type.is_some()
+                    || TypeContext::from(raw).expected_type().is_none()
+                {
+                    return DeferredArgumentContexts::default();
+                }
+                required.insert(raw);
+            }
+        }
+        // The first context determines the initial traversal of the argument,
+        // including which loop-carried definitions start inference cycles. If no
+        // remaining overload needs it, keep it without offering its completions.
+        let inference_only = required.insert(*first).then_some(*first);
+        let deferred = contexts
+            .extract_if(.., |context| {
+                matches!(context, Some(ArgumentTypeContext::Standard { raw_parameter_type, .. })
+                if !required.contains(raw_parameter_type))
+            })
+            .collect();
+        DeferredArgumentContexts {
+            contexts: deferred,
+            inference_only,
+        }
+    }
+
+    pub(crate) fn finish(self) -> OverloadSet {
+        self.remaining
+    }
+}
+
 /// Returns whether overload evaluation is required for the given set of overload candidates.
 pub(crate) fn requires_overload_evaluation(candidates: &OverloadSet) -> bool {
     // TODO: This only recognizes overloads within the same callable binding, ignoring intersections
@@ -728,7 +912,8 @@ impl CheckTypesMode {
 }
 
 impl<'db> Bindings<'db> {
-    fn as_result(&self, db: &'db dyn Db) -> Result<(), CallErrorKind> {
+    /// Return the outcome of the call after all bindings have been finalized.
+    pub(in crate::types) fn as_result(&self, db: &'db dyn Db) -> Result<(), CallErrorKind> {
         let mut all_ok = true;
         let mut any_binding_error = false;
         let mut all_not_callable = true;
@@ -1123,8 +1308,9 @@ impl<'db> Bindings<'db> {
     }
 
     fn iter_constructor_items_mut(&mut self) -> impl Iterator<Item = &mut ConstructorBinding<'db>> {
-        self.iter_callable_items_mut()
-            .filter_map(CallableItem::as_constructor_mut)
+        self.elements
+            .iter_mut()
+            .flat_map(BindingsElement::iter_constructor_items_mut)
     }
 
     /// Return `true` if `argument_index` is matched to the keyword-variadic parameter of an
@@ -1191,6 +1377,41 @@ impl<'db> Bindings<'db> {
                 }
             }
         });
+    }
+
+    /// Track overloads that may match without argument expansion. Constructor chains and
+    /// forwarded calls need contexts from additional signatures. Arity failures may also
+    /// use the full set of contexts for diagnostics.
+    pub(crate) fn direct_candidates<'a>(
+        &'a self,
+        candidates: &'a OverloadSet,
+        arguments: &CallArguments<'_, 'db>,
+    ) -> Option<DirectCandidates<'a, 'db>> {
+        // Splats can change arity on expansion, and special handling of keyword arguments
+        // (e.g. dataclass field specifiers) may consult their context-independent type.
+        if arguments.len() < 2
+            || !arguments
+                .iter()
+                .all(|arg| matches!(arg, CallArgument::Positional(_)))
+        {
+            return None;
+        }
+        for (item, indices) in self.iter_callable_items().zip(candidates) {
+            if item.as_constructor().is_some() || indices.is_empty() {
+                return None;
+            }
+            for &index in indices {
+                let overload = &item.callable().overloads[index];
+                if !overload.can_defer_literal_mismatches() {
+                    return None;
+                }
+            }
+        }
+        Some(DirectCandidates {
+            bindings: self,
+            candidates,
+            remaining: candidates.clone(),
+        })
     }
 
     /// Whether the solver retried without the declared type for any selected overload.
@@ -1439,7 +1660,7 @@ impl<'db> Bindings<'db> {
         call_expression_tcx: TypeContext<'db>,
         dataclass_field_specifiers: &[Type<'db>],
     ) -> Result<Self, CallError<'db>> {
-        match self.check_types_impl(
+        self.check_types_impl(
             db,
             env,
             constraints,
@@ -1447,7 +1668,12 @@ impl<'db> Bindings<'db> {
             call_expression_tcx,
             dataclass_field_specifiers,
             CheckTypesMode::Finalize,
-        ) {
+        );
+        self.into_result(db)
+    }
+
+    pub(in crate::types) fn into_result(self, db: &'db dyn Db) -> Result<Self, CallError<'db>> {
+        match self.as_result(db) {
             Ok(()) => Ok(self),
             Err(err) => Err(CallError(err, Box::new(self))),
         }
@@ -1463,34 +1689,40 @@ impl<'db> Bindings<'db> {
         call_expression_tcx: TypeContext<'db>,
         dataclass_field_specifiers: &[Type<'db>],
         mode: CheckTypesMode,
-    ) -> Result<(), CallErrorKind> {
-        // Check types for each element (union variant)
+    ) {
+        let _ = self.check_union_elements(
+            db,
+            env,
+            constraints,
+            call_arguments,
+            call_expression_tcx,
+            dataclass_field_specifiers,
+            mode,
+            None,
+        );
+    }
+
+    /// Check each union element, stopping if one rules out a required return type.
+    /// On an early exit, the caller must discard these bindings.
+    #[expect(clippy::too_many_arguments)]
+    pub(in crate::types) fn check_union_elements(
+        &mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        constraints: &ConstraintSetBuilder<'db>,
+        call_arguments: &CallArguments<'_, 'db>,
+        call_expression_tcx: TypeContext<'db>,
+        dataclass_field_specifiers: &[Type<'db>],
+        mode: CheckTypesMode,
+        required_return_ty: Option<Type<'db>>,
+    ) -> ControlFlow<()> {
+        debug_assert!(required_return_ty.is_none() || mode == CheckTypesMode::Finalize);
+        let target = required_return_ty
+            .and_then(Type::as_nominal_instance)
+            .filter(|ty| self.elements.len() > 1 && !ty.is_definition_generic(db));
+
         for element in &mut self.elements {
             element.check_types(
-                db,
-                env,
-                constraints,
-                call_arguments,
-                call_expression_tcx,
-                mode,
-            );
-        }
-
-        // Generic call inference must maintain a stable set of overloads until the final round
-        // of fixpoint iteration.
-        if mode.is_provisional() {
-            return Ok(());
-        }
-
-        self.evaluate_known_cases(db, env, call_arguments, dataclass_field_specifiers);
-
-        // For constructor bindings with deferred downstream checks: validate downstream bindings
-        // if the matched overload is instance-returning.
-        for downstream in self
-            .iter_constructor_items_mut()
-            .filter_map(ConstructorBinding::downstream_constructor_mut)
-        {
-            let _ = downstream.check_types_impl(
                 db,
                 env,
                 constraints,
@@ -1499,15 +1731,49 @@ impl<'db> Bindings<'db> {
                 dataclass_field_specifiers,
                 mode,
             );
+
+            if target.is_some_and(|target| element.rules_out_target(db, env, target)) {
+                return ControlFlow::Break(());
+            }
         }
 
-        // For intersection elements with at least one successful binding,
-        // filter out the failing bindings after deferred constructor checks.
-        for element in &mut self.elements {
-            element.retain_successful(db);
-        }
+        ControlFlow::Continue(())
+    }
 
-        self.as_result(db)
+    /// Check callables in order until one needs complete arguments for expansion or recovery.
+    pub(crate) fn check_direct_overloads<'a>(
+        &'a mut self,
+        db: &'db dyn Db,
+        env: &'a ProgramEnvironment<'db>,
+        constraints: &'a ConstraintSetBuilder<'db>,
+        arguments: &CallArguments<'_, 'db>,
+        call_expression_tcx: TypeContext<'db>,
+        direct_candidates: &OverloadSet,
+    ) -> Option<PendingOverloadChecks<'a, 'db>> {
+        debug_assert!(self.iter_constructor_items().next().is_none());
+        debug_assert_eq!(self.iter_flat().count(), direct_candidates.len());
+        let check = OverloadCheckContext {
+            db,
+            env,
+            constraints,
+            call_expression_tcx,
+        };
+        let mut bindings = self.iter_flat_mut();
+        let pending =
+            bindings
+                .by_ref()
+                .zip(direct_candidates)
+                .find_map(|(binding, candidates)| {
+                    let arguments = arguments.with_self(binding.bound_type);
+                    let mut candidates = candidates.iter().copied().peekable();
+                    binding.check_direct_overloads(check, &arguments, false, |index, _| {
+                        candidates.next_if_eq(&index).is_some()
+                    })
+                })?;
+        Some(PendingOverloadChecks {
+            pending: Box::new(pending),
+            remaining: bindings.collect(),
+        })
     }
 
     /// Finalize the bindings after a provisional check, retaining only those that contribute
@@ -1518,14 +1784,16 @@ impl<'db> Bindings<'db> {
         env: &ProgramEnvironment<'db>,
         call_arguments: &CallArguments<'_, 'db>,
         dataclass_field_specifiers: &[Type<'db>],
-    ) -> Result<(), CallErrorKind> {
-        self.evaluate_known_cases(db, env, call_arguments, dataclass_field_specifiers);
+    ) {
+        for element in &mut self.elements {
+            element.evaluate_known_cases(db, env, call_arguments, dataclass_field_specifiers);
+        }
 
         for constructor in self.iter_constructor_items_mut() {
             if constructor.discard_downstream_constructor(db, env)
                 && let Some(downstream) = constructor.downstream_constructor_mut()
             {
-                let _ = downstream.finalize_argument_inference(
+                downstream.finalize_argument_inference(
                     db,
                     env,
                     call_arguments,
@@ -1537,8 +1805,6 @@ impl<'db> Bindings<'db> {
         for element in &mut self.elements {
             element.retain_successful(db);
         }
-
-        self.as_result(db)
     }
 
     /// Returns true if this is a single callable (not a union or intersection).
@@ -1689,7 +1955,9 @@ impl<'db> Bindings<'db> {
             downstream_bindings.report_diagnostics_impl(context, node);
         }
     }
+}
 
+impl<'db> BindingsElement<'db> {
     /// Evaluates the return type of certain known callables, where we have special-case logic to
     /// determine the return type in a way that isn't directly expressible in the type system.
     fn evaluate_known_cases(
@@ -1707,7 +1975,7 @@ impl<'db> Bindings<'db> {
         };
 
         // Each special case listed here should have a corresponding clause in `Type::bindings`.
-        for binding in self.iter_flat_mut() {
+        for binding in self.callables_mut() {
             let binding_type = binding.callable_type;
             for (overload_index, overload) in binding.matching_overloads_mut() {
                 match binding_type {
@@ -3493,6 +3761,90 @@ impl<'db> From<Binding<'db>> for Bindings<'db> {
     }
 }
 
+#[derive(Clone, Copy)]
+struct OverloadCheckContext<'a, 'db> {
+    db: &'db dyn Db,
+    env: &'a ProgramEnvironment<'db>,
+    constraints: &'a ConstraintSetBuilder<'db>,
+    call_expression_tcx: TypeContext<'db>,
+}
+
+/// Resume with the same callable after inferring the outstanding argument contexts.
+/// Checking another callable first can change which definition starts an inference cycle.
+pub(crate) struct PendingOverloadChecks<'a, 'db> {
+    pending: Box<PendingOverloadCheck<'a, 'db>>,
+    remaining: Vec<&'a mut CallableBinding<'db>>,
+}
+
+impl<'db> PendingOverloadChecks<'_, 'db> {
+    pub(crate) fn finish(self, arguments: &CallArguments<'_, 'db>) {
+        let check = self.pending.check;
+        let bound = arguments.with_self(self.pending.binding.bound_type);
+        let expansions = bound.expansions(check.db, check.env);
+        self.pending.finish_bound(&bound, &expansions);
+        for binding in self.remaining {
+            binding.check_types(
+                check.db,
+                check.env,
+                check.constraints,
+                arguments,
+                check.call_expression_tcx,
+                CheckTypesMode::Finalize,
+            );
+        }
+    }
+}
+
+/// The state needed to resume overload resolution after direct checking.
+///
+/// We keep the partially checked binding but leave the arguments with
+/// the caller, so it can infer additional argument types before resuming.
+struct PendingOverloadCheck<'a, 'db> {
+    binding: &'a mut CallableBinding<'db>,
+    check: OverloadCheckContext<'a, 'db>,
+
+    /// Overloads that we skipped during direct checking. We still need
+    /// their inferred types and diagnostics for error recovery.
+    deferred: SmallVec<[usize; 4]>,
+
+    /// Overloads whose binding state we must preserve across argument
+    /// expansion. This includes overloads that failed direct checking
+    /// and, if arity matching was provisional, all overloads.
+    overloads_for_expansion: Vec<usize>,
+}
+
+impl<'db> PendingOverloadCheck<'_, 'db> {
+    fn finish_bound(
+        self,
+        arguments: &CallArguments<'_, 'db>,
+        expansions: &CallArgumentExpansions<'_, '_, 'db>,
+    ) {
+        let Self {
+            binding,
+            check,
+            deferred,
+            overloads_for_expansion,
+        } = self;
+        // If we deferred any overloads, checking them might give us a direct
+        // match. When arity matching is provisional, we never defer overloads
+        // and must try expansion even if we already have a direct match.
+        if !deferred.is_empty() {
+            for index in deferred {
+                binding.overloads[index].check_types(
+                    check.db,
+                    check.env,
+                    arguments,
+                    check.call_expression_tcx,
+                );
+            }
+            if binding.resolve_direct_match(check, arguments) {
+                return;
+            }
+        }
+        binding.expand_arguments(check, arguments, expansions, overloads_for_expansion);
+    }
+}
+
 /// Binding information for a single callable. If the callable is overloaded, there is a separate
 /// [`Binding`] for each overload.
 ///
@@ -3698,9 +4050,7 @@ impl<'db> OverloadFilter<'db> {
 
         // Each overload adds its parameter types to the same prefix. Keep the builders so
         // earlier parameters don't need to be compared for redundancy again at every step.
-        let mut union_parameter_types = std::iter::repeat_with(|| UnionBuilder::new(db, env))
-            .take(max_slot_count)
-            .collect::<Vec<_>>();
+        let mut union_parameter_types = Vec::with_capacity(max_slot_count);
         // Inspect each position only as far as needed. A failure in the first
         // position can spare us from expanding recursive aliases in the others.
         let mut coverage = vec![(0, ParameterCoverage::ExcludesObject); max_slot_count];
@@ -3733,10 +4083,11 @@ impl<'db> OverloadFilter<'db> {
                 }
             }
 
+            // Every argument slot occurs in at least one candidate. Even an empty union
+            // (`Never`) occupies a position in the tuple.
             let argument_types = TupleSpec::heterogeneous(
                 union_argument_type_builders
                     .into_iter()
-                    .filter(|builder| !builder.is_empty())
                     .map(UnionBuilder::build),
             );
 
@@ -3757,26 +4108,31 @@ impl<'db> OverloadFilter<'db> {
                     *known
                 };
 
-                // Both tuples omit empty slots. If all arguments are present, either
-                // the parameters line up or this prefix is too short to cover them.
-                let arguments = argument_types.fixed_elements();
-                if arguments.len() == max_slot_count {
-                    if arguments.enumerate().any(|(index, &arg)| {
+                if argument_types
+                    .fixed_elements()
+                    .enumerate()
+                    .any(|(index, &arg)| {
                         requires_plain_object(db, arg)
                             && coverage_at(index) == ParameterCoverage::ExcludesObject
-                    }) {
-                        continue;
-                    }
-                    if (0..max_slot_count)
-                        .all(|index| coverage_at(index) == ParameterCoverage::Universal)
-                    {
-                        return prefix_len;
-                    }
+                    })
+                {
+                    continue;
+                }
+                if (0..max_slot_count)
+                    .all(|index| coverage_at(index) == ParameterCoverage::Universal)
+                {
+                    return prefix_len;
                 }
                 let top_materialized_argument_type = *materialized
                     .get_or_insert_with(|| Type::tuple(TupleType::new(db, env, &argument_types)));
                 // Earlier overloads still contribute, even when the argument context changes.
                 for candidate in &candidates[built..prefix_len] {
+                    // Only include parameter slots seen in this prefix, even if a later
+                    // overload matches more parameters to an unpacked argument.
+                    if candidate.slots.len() > union_parameter_types.len() {
+                        union_parameter_types
+                            .resize_with(candidate.slots.len(), || UnionBuilder::new(db, env));
+                    }
                     for (builder, slot) in union_parameter_types.iter_mut().zip(&candidate.slots) {
                         builder.add_in_place(slot.parameter);
                     }
@@ -3788,7 +4144,6 @@ impl<'db> OverloadFilter<'db> {
                     env,
                     union_parameter_types
                         .iter()
-                        .filter(|builder| !builder.is_empty())
                         .cloned()
                         .map(UnionBuilder::build),
                 );
@@ -4163,6 +4518,55 @@ impl<'db> CallableBinding<'db> {
         )
         .entered();
 
+        let argument_expansions = call_arguments.expansions(db, env);
+        let should_retry_after_provisional_arity =
+            self.should_retry_after_provisional_arity(&argument_expansions);
+        // Signature details and provisional inference need the types of losing candidates too.
+        // An expandable `*args` can also change which parameters the arguments match.
+        let defer_mismatches =
+            mode == CheckTypesMode::Finalize && !should_retry_after_provisional_arity;
+        let check = OverloadCheckContext {
+            db,
+            env,
+            constraints,
+            call_expression_tcx,
+        };
+        if let Some(pending) = self.check_direct_overloads(
+            check,
+            &call_arguments,
+            should_retry_after_provisional_arity,
+            |_, overload| {
+                !defer_mismatches || !overload.has_disjoint_literal_argument(db, &call_arguments)
+            },
+        ) {
+            pending.finish_bound(&call_arguments, &argument_expansions);
+        }
+    }
+
+    /// Check whether we can resolve this call without checking every overload
+    /// or expanding the arguments.
+    ///
+    /// `is_direct_candidate` can exclude overloads that we know cannot match
+    /// the unexpanded arguments, such as overloads with incompatible literal
+    /// parameters. If another overload matches, we can skip checking those
+    /// overloads entirely.
+    ///
+    /// Returns `None` if overload resolution is complete, even if the call
+    /// failed. Otherwise, the caller must finish the pending check, which
+    /// may require argument types inferred under additional type contexts.
+    fn check_direct_overloads<'a>(
+        &'a mut self,
+        check: OverloadCheckContext<'a, 'db>,
+        call_arguments: &CallArguments<'_, 'db>,
+        should_retry_after_provisional_arity: bool,
+        mut is_direct_candidate: impl FnMut(usize, &Binding<'db>) -> bool,
+    ) -> Option<PendingOverloadCheck<'a, 'db>> {
+        let OverloadCheckContext {
+            db,
+            env,
+            call_expression_tcx,
+            ..
+        } = check;
         tracing::trace!(
             target: "ty_python_semantic::types::call::bind",
             matching_overload_index = ?self.matching_overload_index(),
@@ -4175,12 +4579,9 @@ impl<'db> CallableBinding<'db> {
         // provisional. If we have an arity-2 overload and an arity-3 overload, and the call has
         // `*arg` where `arg` is a union of a 2-tuple and a 3-tuple, we shouldn't eliminate any
         // overload for arity reasons before trying argument expansion.
-        let argument_expansions = call_arguments.expansions(db, env);
-        let (should_retry_after_provisional_arity, overloads_for_expansion) = if self
-            .should_retry_after_provisional_arity(&argument_expansions)
-        {
+        let overloads_for_expansion = if should_retry_after_provisional_arity {
             // We will retry all overloads after argument expansion.
-            (true, (0..self.overloads.len()).collect())
+            (0..self.overloads.len()).collect()
         } else {
             match self.matching_overload_index() {
                 MatchingOverloadIndex::None => {
@@ -4188,85 +4589,99 @@ impl<'db> CallableBinding<'db> {
                     // still perform type checking for non-overloaded function to provide better
                     // user experience.
                     if let [overload] = self.overloads.as_mut_slice() {
-                        overload.check_types(db, env, call_arguments.as_ref(), call_expression_tcx);
+                        overload.check_types(db, env, call_arguments, call_expression_tcx);
                     }
-                    return;
+                    return None;
                 }
                 MatchingOverloadIndex::Single(index) => {
                     // If only one candidate overload remains, it is the winning match. Evaluate
                     // it as a regular (non-overloaded) call.
                     self.matching_overload_before_type_checking = Some(index);
-                    self.overloads[index].check_types(
-                        db,
-                        env,
-                        call_arguments.as_ref(),
-                        call_expression_tcx,
-                    );
-                    return;
+                    self.overloads[index].check_types(db, env, call_arguments, call_expression_tcx);
+                    return None;
                 }
-                MatchingOverloadIndex::Multiple(indexes) => (false, indexes),
+                MatchingOverloadIndex::Multiple(indexes) => indexes,
             }
         };
 
         // Step 2: Evaluate each remaining overload as a regular (non-overloaded) call to determine
         // whether it is compatible with the supplied argument list.
-        let check_types = |overload: &mut Binding<'db>| {
-            overload.check_types(db, env, call_arguments.as_ref(), call_expression_tcx);
-        };
-        // Signature details and provisional inference need the types of losing candidates too.
-        // An expandable `*args` can also change which parameters the arguments match.
-        if mode == CheckTypesMode::Finalize && !should_retry_after_provisional_arity {
-            self.check_overloads_deferring_literal_mismatches(
-                db,
-                call_arguments.as_ref(),
-                check_types,
-            );
-        } else {
-            for (_, overload) in self.matching_overloads_mut() {
-                check_types(overload);
+        let mut deferred = SmallVec::<[usize; 4]>::new();
+        let mut found_match = false;
+        for (index, overload) in self.matching_overloads_mut() {
+            if is_direct_candidate(index, overload) {
+                overload.check_types(db, env, call_arguments, call_expression_tcx);
+                found_match = found_match || !overload.has_errors_affecting_overload_resolution();
+            } else {
+                deferred.push(index);
             }
         }
+        if found_match && !should_retry_after_provisional_arity {
+            for index in deferred {
+                self.overloads[index].mark_as_unmatched_overload();
+            }
+            self.resolve_direct_match(check, call_arguments);
+            return None;
+        }
+        Some(PendingOverloadCheck {
+            binding: self,
+            check,
+            deferred,
+            overloads_for_expansion,
+        })
+    }
 
+    fn resolve_direct_match(
+        &mut self,
+        check: OverloadCheckContext<'_, 'db>,
+        call_arguments: &CallArguments<'_, 'db>,
+    ) -> bool {
         tracing::trace!(
             target: "ty_python_semantic::types::call::bind",
             matching_overload_index = ?self.matching_overload_index(),
             "after step 2",
         );
 
-        let constraints = constraints.unlimited();
-
-        // If we are in the "retry for provisional arity" case, we have to try argument expansion
-        // before deciding we are done or moving on to step 4+.
-        if !should_retry_after_provisional_arity {
-            match self.matching_overload_index() {
-                MatchingOverloadIndex::None => {
-                    // If all overloads result in errors, proceed to step 3.
-                }
-                MatchingOverloadIndex::Single(_) => {
-                    // If only one overload evaluates without error, it is the winning match.
-                    return;
-                }
-                MatchingOverloadIndex::Multiple(indexes) => {
-                    self.disambiguate_overloads(db, env, constraints, &call_arguments, &indexes);
-                    return;
-                }
+        match self.matching_overload_index() {
+            MatchingOverloadIndex::None => false,
+            MatchingOverloadIndex::Single(_) => true,
+            MatchingOverloadIndex::Multiple(indexes) => {
+                self.disambiguate_overloads(
+                    check.db,
+                    check.env,
+                    check.constraints.unlimited(),
+                    call_arguments,
+                    &indexes,
+                );
+                true
             }
         }
+    }
+
+    fn expand_arguments(
+        &mut self,
+        check: OverloadCheckContext<'_, 'db>,
+        call_arguments: &CallArguments<'_, 'db>,
+        argument_expansions: &CallArgumentExpansions<'_, '_, 'db>,
+        overloads_for_expansion: Vec<usize>,
+    ) {
+        let OverloadCheckContext {
+            db,
+            env,
+            constraints,
+            call_expression_tcx,
+        } = check;
+        let constraints = constraints.unlimited();
 
         // Step 3: Perform "argument type expansion". Reference:
         // https://typing.python.org/en/latest/spec/overload.html#argument-type-expansion
-        let mut expansions = argument_expansions.iter().peekable();
-
-        // Return early if there are no argument types to expand.
-        if expansions.peek().is_none() {
+        if !(0..call_arguments.len()).any(|index| argument_expansions.is_expandable(index)) {
             return;
         }
 
-        // At this point, there's at least one argument that can be expanded.
-        //
-        // This heuristic tries to detect if there's any need to perform argument type expansion or
-        // not by checking whether there are any non-expandable argument type that cannot be
-        // assigned to any of the overloads.
+        // An argument that no overload accepts must expand for the call to succeed.
+        // Defer splitting other bounds so generic overloads can preserve those type variables.
+        let mut deferred_bounds = FxIndexSet::default();
         for (argument_index, call_argument) in call_arguments.iter().enumerate() {
             let argument = call_argument.kind();
             // TODO: Remove `Keywords` once `**kwargs` support is added
@@ -4278,48 +4693,16 @@ impl<'db> CallableBinding<'db> {
             let Some(argument_type) = call_argument.source_type() else {
                 continue;
             };
-            if argument_expansions
-                .argument_alternatives(argument_index)
-                .is_some()
-            {
-                continue;
-            }
-            let is_argument_assignable_to_any_overload = self.overloads.iter().any(|overload| {
-                let matched_parameters = &overload.argument_matches[argument_index].parameters;
-                if matched_parameters.is_empty() {
-                    return matches!(call_argument, CallArgument::Variadic(variadic)
-                        if variadic.sequence(db, env).is_some_and(|sequence| sequence.len().minimum() == 0));
-                }
-
-                // A starred argument contributes its individual element types, not the type of
-                // the iterable itself, and each element must match its corresponding parameter.
-                matched_parameters.iter().all(|matched_parameter| {
-                    let parameter = &overload.signature.parameters()[matched_parameter.index];
-                    if parameter.has_starred_annotation()
-                        && matched_parameter.expected_type.is_none()
-                    {
-                        return true;
-                    }
-
-                    let declared_type = matched_parameter
-                        .expected_type
-                        .or_else(|| parameter.argument_context_type());
-                    let argument_type = call_argument
-                        .matched_type(declared_type, matched_parameter.argument_type)
-                        .unwrap_or(Type::unknown());
-
-                    argument_type
-                        .when_assignable_to(
-                            db,
-                            env,
-                            declared_type.unwrap_or_else(|| parameter.annotated_type()),
-                            constraints,
-                            overload.inferable_typevars,
-                        )
-                        .is_always_satisfied(db, env, overload.inferable_typevars)
+            let matches_any_overload = |argument: &CallArgument<'_, 'db>| {
+                self.overloads.iter().any(|overload| {
+                    overload.accepts_argument(db, env, constraints, argument_index, argument)
                 })
-            });
-            if !is_argument_assignable_to_any_overload {
+            };
+            if argument_expansions.can_defer_bounds(argument_index, matches_any_overload) {
+                deferred_bounds.insert(argument_index);
+            } else if !argument_expansions.is_expandable(argument_index)
+                && !matches_any_overload(call_argument)
+            {
                 tracing::debug!(
                     "Argument at {argument_index} (`{}`) is not assignable to any of the \
                     remaining overloads, skipping argument type expansion",
@@ -4335,7 +4718,7 @@ impl<'db> CallableBinding<'db> {
         // the non-expanded argument types.
         let post_evaluation_snapshot = snapshotter.take(self);
 
-        for expansion in expansions {
+        for expansion in argument_expansions.iter(&deferred_bounds) {
             let expanded_argument_lists = match expansion {
                 Expansion::LimitReached(index) => {
                     snapshotter.restore(self, post_evaluation_snapshot);
@@ -4460,37 +4843,6 @@ impl<'db> CallableBinding<'db> {
         // argument types. This is necessary because we restore the state to the pre-evaluation
         // snapshot when processing the expanded argument lists.
         snapshotter.restore(self, post_evaluation_snapshot);
-    }
-
-    /// Defer type checking for overloads ruled out by a literal argument. If another candidate
-    /// matches, we can skip inference for those overloads entirely.
-    fn check_overloads_deferring_literal_mismatches(
-        &mut self,
-        db: &'db dyn Db,
-        arguments: &CallArguments<'_, 'db>,
-        check_types: impl Fn(&mut Binding<'db>),
-    ) {
-        let mut literal_mismatches = SmallVec::<[_; 4]>::new();
-        let mut found_match = false;
-        for (_, overload) in self.matching_overloads_mut() {
-            if overload.has_disjoint_literal_argument(db, arguments) {
-                literal_mismatches.push(overload);
-            } else {
-                check_types(overload);
-                found_match = found_match || !overload.has_errors_affecting_overload_resolution();
-            }
-        }
-
-        if found_match {
-            for overload in literal_mismatches {
-                overload.mark_as_unmatched_overload();
-            }
-        } else {
-            // A failed call needs each candidate's diagnostics and inferred return type for recovery.
-            for overload in literal_mismatches {
-                check_types(overload);
-            }
-        }
     }
 
     /// Returns the set of overload candidates that may contribute to the call evaluation.
@@ -5308,6 +5660,25 @@ bitflags::bitflags! {
     }
 }
 
+/// The pack and its fixed prefix and suffix lengths in a starred variadic annotation.
+fn typevartuple_parameter<'db>(
+    db: &'db dyn Db,
+    annotation: Type<'db>,
+) -> Option<(BoundTypeVarInstance<'db>, usize, usize)> {
+    if let Type::TypeVar(ts) = annotation {
+        return ts.is_typevartuple(db).then_some((ts, 0, 0));
+    }
+    let tuple = annotation.exact_tuple_instance_spec(db)?;
+    let TupleSpec::Variable(tuple) = tuple.as_ref() else {
+        return None;
+    };
+    Some((
+        tuple.variable().typevartuple()?,
+        tuple.prefix_elements().len(),
+        tuple.suffix_elements().len(),
+    ))
+}
+
 struct ArgumentMatcher<'a, 'db> {
     arguments: &'a CallArguments<'a, 'db>,
     parameters: &'a Parameters<'db>,
@@ -5867,22 +6238,25 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
         if !parameter.has_starred_annotation() {
             return;
         }
-        let Some(tuple) = parameter.annotated_type().exact_tuple_instance_spec(db) else {
+        let annotation = parameter.annotated_type();
+        let tuple = annotation.exact_tuple_instance_spec(db);
+        let pack = typevartuple_parameter(db, annotation);
+        if tuple.is_none() && pack.is_none() {
             return;
-        };
+        }
 
-        let maximum = tuple.len().maximum();
+        let mut fixed_arguments = SmallVec::<[usize; 4]>::new();
+        let maximum = tuple.as_ref().and_then(|tuple| tuple.len().maximum());
         let mut argument_count = 0;
         let mut first_variable = None;
         let mut last_variable = None;
         let mut first_excess_argument_index = None;
 
+        let mut variable_arguments = self.variable_length_positional_arguments.iter().peekable();
         for (argument_index, argument) in self.argument_matches.iter().enumerate() {
             let match_count = argument.parameters.len();
-            let variable_segment = self
-                .variable_length_positional_arguments
-                .iter()
-                .find(|(index, _, _)| *index == argument_index);
+            let variable_segment =
+                variable_arguments.next_if(|(index, _, _)| *index == argument_index);
 
             for (position, matched) in argument.parameters.iter().enumerate() {
                 if matched.index != parameter_index {
@@ -5900,12 +6274,44 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
                         first_variable = Some(argument_count);
                     }
                     last_variable = Some(argument_count);
+                } else if pack.is_some() {
+                    fixed_arguments.push(argument_index);
                 }
 
                 argument_count += 1;
             }
         }
 
+        let match_pack = |arguments: &mut [MatchedArgument<'db>]| {
+            let Some((_, prefix, suffix)) = pack else {
+                return;
+            };
+            // Only guaranteed elements count toward the fixed boundaries. Even if the
+            // variable part of a splat matched an earlier parameter, that splat can still
+            // change the position of every argument after it.
+            let first_open = self
+                .variable_length_positional_arguments
+                .first()
+                .map(|&(index, _, _)| index);
+            fixed_arguments.truncate(fixed_arguments.len().saturating_sub(suffix));
+            for (position, index) in fixed_arguments.into_iter().skip(prefix).enumerate() {
+                let argument = &mut arguments[index];
+                if self.arguments.is_variadic(index) {
+                    continue;
+                }
+                // Tuple resizing uses `object` for a symbolic pack element. Keep the raw
+                // annotation as the lookup key for this argument's inferred type.
+                argument.parameters[0].expected_type = None;
+                if first_open.is_none_or(|open| index < open) {
+                    argument.typevartuple_index =
+                        u32::try_from(position + 1).ok().and_then(NonZeroU32::new);
+                }
+            }
+        };
+        let Some(tuple) = tuple else {
+            match_pack(&mut self.argument_matches);
+            return;
+        };
         let argument_length = first_variable
             .zip(last_variable)
             .map_or(TupleLength::Fixed(argument_count), |(first, last)| {
@@ -5951,6 +6357,7 @@ impl<'a, 'db> ArgumentMatcher<'a, 'db> {
                 expected_types.next()
             };
         }
+        match_pack(&mut self.argument_matches);
     }
 
     fn finish(
@@ -6490,6 +6897,11 @@ fn infer_generic_arguments<'db>(
     }
     let return_ty = arguments.return_ty(db);
     let tcx = arguments.tcx(db);
+    // Intersecting with return constraints cannot make the argument constraints satisfiable.
+    // Retry without the expected type to recover a specialization for diagnostics.
+    if tcx.expected_type().is_some() && builder.is_trivially_never_satisfied() {
+        return Some(GenericSolution::Retry);
+    }
     let return_context = infer_return_constraints(
         db,
         env,
@@ -8027,24 +8439,14 @@ impl<'db> CallInference<'_, 'db> {
             return true;
         }
 
-        let (formal, typevartuple) = match parameter.annotated_type() {
-            Type::TypeVar(typevar) if typevar.is_typevartuple(db) => (
-                Type::tuple(TupleType::unpacked_typevartuple(db, self.env, typevar)),
-                typevar,
-            ),
-            annotation => {
-                let Some(typevartuple) =
-                    annotation.exact_tuple_instance_spec(db).and_then(|tuple| {
-                        match tuple.as_ref() {
-                            TupleSpec::Variable(variable) => variable.variable().typevartuple(),
-                            TupleSpec::Fixed(_) => None,
-                        }
-                    })
-                else {
-                    return true;
-                };
-                (annotation, typevartuple)
-            }
+        let annotation = parameter.annotated_type();
+        let Some((typevartuple, _, _)) = typevartuple_parameter(db, annotation) else {
+            return true;
+        };
+        let formal = if annotation.is_type_var() {
+            Type::tuple(TupleType::unpacked_typevartuple(db, self.env, typevartuple))
+        } else {
+            annotation
         };
 
         if !self.can_infer_typevartuple_arguments(parameter_index, typevartuple) {
@@ -8275,17 +8677,7 @@ impl<'db> CallInference<'_, 'db> {
             // Fixed elements can infer normally; the complete variadic pack is inferred below.
             if relation.has_starred_annotation
                 && relation.matched_parameter.expected_type.is_none()
-                && (matches!(
-                    relation.declared_type,
-                    Type::TypeVar(typevar) if typevar.is_typevartuple(db)
-                ) || matches!(
-                    relation.declared_type.exact_tuple_instance_spec(db).as_deref(),
-                    Some(TupleSpec::Variable(variable))
-                        if matches!(
-                            variable.variable(),
-                            VariableSegment::TypeVarTuple(_)
-                        )
-                ))
+                && typevartuple_parameter(db, relation.declared_type).is_some()
             {
                 continue;
             }
@@ -8932,6 +9324,10 @@ pub struct MatchedArgument<'db> {
     /// elements must have been successfully matched. (That means that this can be `false` while
     /// the `parameters` field is non-empty.)
     pub matched: bool,
+
+    /// One-based position of a direct argument in a `TypeVarTuple`, when known.
+    /// The nonzero index fits alongside `matched` without enlarging every argument.
+    typevartuple_index: Option<NonZeroU32>,
 }
 
 /// One parameter matched to an argument.
@@ -9347,6 +9743,51 @@ pub(crate) struct Binding<'db> {
 }
 
 impl<'db> Binding<'db> {
+    /// Could this argument match on its own, ignoring the other arguments?
+    fn accepts_argument(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        constraints: Construction<'_, '_, 'db>,
+        argument_index: usize,
+        call_argument: &CallArgument<'_, 'db>,
+    ) -> bool {
+        let matched_parameters = &self.argument_matches[argument_index].parameters;
+        if matched_parameters.is_empty() {
+            return matches!(
+                call_argument,
+                CallArgument::Variadic(variadic)
+                    if variadic.sequence(db, env).is_some_and(|sequence| sequence.len().minimum() == 0)
+            );
+        }
+
+        // A starred argument contributes its individual element types, not the type of
+        // the iterable itself, and each element must match its corresponding parameter.
+        matched_parameters.iter().all(|matched_parameter| {
+            let parameter = &self.signature.parameters()[matched_parameter.index];
+            if parameter.has_starred_annotation() && matched_parameter.expected_type.is_none() {
+                return true;
+            }
+
+            let declared_type = matched_parameter
+                .expected_type
+                .or_else(|| parameter.argument_context_type());
+            let argument_type = call_argument
+                .matched_type(declared_type, matched_parameter.argument_type)
+                .unwrap_or(Type::unknown());
+
+            argument_type
+                .when_assignable_to(
+                    db,
+                    env,
+                    declared_type.unwrap_or_else(|| parameter.annotated_type()),
+                    constraints,
+                    self.inferable_typevars,
+                )
+                .is_always_satisfied(db, env, self.inferable_typevars)
+        })
+    }
+
     // TODO: Move the `inferable` parameter from `ConstraintSet.solutions` to each of the
     // various constructors.
     fn constraint_solver_scope(
@@ -9509,7 +9950,7 @@ impl<'db> Binding<'db> {
             callable
                 .bindings(db, env)
                 .match_parameters(db, env, &sub_arguments);
-        let _ = specialized_bindings.check_types_impl(
+        specialized_bindings.check_types_impl(
             db,
             env,
             constraints,
@@ -9553,45 +9994,48 @@ impl<'db> Binding<'db> {
         (!contexts.is_empty()).then(|| UnionType::from_elements(db, env, contexts))
     }
 
-    /// Returns the expected tuple element for an argument matched to a `TypeVarTuple`.
-    ///
-    /// For `result: tuple[Payload, list[int]] = collect({"value": 1}, [])`, the arguments
-    /// receive `Payload` and `list[int]` as context without overriding their inferred types.
+    /// Prefer the corresponding element of an expected tuple return type. Otherwise,
+    /// use the pack inferred from the receiver or arguments in the previous pass.
     fn typevartuple_argument_context(
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        binding: &CallableBinding<'db>,
-        arguments_types: &CallArguments<'_, 'db>,
-        argument_index: usize,
+        typevartuple: BoundTypeVarInstance<'db>,
+        index: Option<NonZeroU32>,
+        call_expression_tcx: TypeContext<'db>,
+    ) -> TypeContext<'db> {
+        // The entire pack is never a useful hint for a single argument.
+        let Some(index) = index else {
+            return TypeContext::default();
+        };
+        let index = index.get() as usize - 1;
+        if let Some(expected_return_ty) = call_expression_tcx.expected_type()
+            && let Some(element) =
+                self.typevartuple_return_element(db, env, typevartuple, index, expected_return_ty)
+        {
+            return call_expression_tcx.with_expected_type(Some(element));
+        }
+
+        // The argument itself may have supplied this element. Feeding the promoted
+        // parameter type back into it would widen literals on the next inference pass.
+        let element = self
+            .merged_specialization(db)
+            .and_then(|specialization| specialization.get(db, typevartuple))
+            .and_then(|ty| ty.exact_tuple_instance_spec(db))
+            .and_then(|tuple| tuple.py_index(db, env, i32::try_from(index).ok()?).ok());
+        TypeContext::new(element, TypeContextKind::Inferred)
+    }
+
+    /// For `result: tuple[Payload, list[int]] = collect({"value": 1}, [])`, the arguments
+    /// receive `Payload` and `list[int]` as context without overriding their inferred types.
+    fn typevartuple_return_element(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        typevartuple: BoundTypeVarInstance<'db>,
+        pack_index: usize,
         expected_return_ty: Type<'db>,
     ) -> Option<Type<'db>> {
-        let [matched_parameter] = self
-            .matched_argument_for_call_argument(binding, argument_index)?
-            .parameters
-            .as_slice()
-        else {
-            return None;
-        };
-        let parameter = &self.signature.parameters()[matched_parameter.index];
-        if !parameter.is_variadic() || !parameter.has_starred_annotation() {
-            return None;
-        }
-        let (typevartuple, prefix, suffix) = match parameter.annotated_type() {
-            Type::TypeVar(ts) if ts.is_typevartuple(db) => (ts, 0, 0),
-            annotation => {
-                let tuple = annotation.exact_tuple_instance_spec(db)?;
-                let TupleSpec::Variable(tuple) = tuple.as_ref() else {
-                    return None;
-                };
-                (
-                    tuple.variable().typevartuple()?,
-                    tuple.prefix_elements().len(),
-                    tuple.suffix_elements().len(),
-                )
-            }
-        };
-
         let return_tuple = self.signature.return_ty.exact_tuple_instance_spec(db)?;
         let TupleSpec::Variable(return_tuple) = return_tuple.as_ref() else {
             return None;
@@ -9600,28 +10044,6 @@ impl<'db> Binding<'db> {
             return None;
         }
 
-        let matched_elements = |indices: Range<usize>| {
-            let mut count = 0usize;
-            for index in indices {
-                if let CallArgument::Variadic(variadic) = arguments_types.get(index)?
-                    && variadic
-                        .sequence(db, env)
-                        .is_none_or(|sequence| sequence.len().maximum().is_none())
-                {
-                    return None;
-                }
-                let matches = self.matched_argument_for_call_argument(binding, index)?;
-                count += matches
-                    .iter()
-                    .filter(|matched| matched.index == matched_parameter.index)
-                    .count();
-            }
-            Some(count)
-        };
-        let pack_index = matched_elements(0..argument_index)?.checked_sub(prefix)?;
-        if suffix > 0 && matched_elements(argument_index + 1..arguments_types.len())? < suffix {
-            return None;
-        }
         let tuple_index = return_tuple.prefix_elements().len() + pack_index;
         let expected = expected_return_ty.exact_tuple_instance_spec(db)?;
         if expected
@@ -9668,6 +10090,24 @@ impl<'db> Binding<'db> {
 
         let parameter = &self.signature.parameters()[matched_parameter.index];
         let original_parameter_type = parameter.annotated_type();
+
+        if parameter.has_starred_annotation()
+            && matched_parameter.expected_type.is_none()
+            && let Some((ts, _, _)) = typevartuple_parameter(db, original_parameter_type)
+        {
+            let context = self.typevartuple_argument_context(
+                db,
+                env,
+                ts,
+                argument_matches.typevartuple_index,
+                call_expression_tcx,
+            );
+            return Some(ArgumentTypeContext::standard(
+                original_parameter_type,
+                context,
+            ));
+        }
+
         let mut parameter_type = matched_parameter
             .expected_type
             .or_else(|| parameter.argument_context_type())?;
@@ -9692,15 +10132,34 @@ impl<'db> Binding<'db> {
         // If this is a generic call, specialize the parameter type using the computed constraints.
         if let Some(generic_context) = self.signature.generic_context {
             let ordinary_context = || {
-                cache.ordinary.get_or_init(|| {
+                if let Some(context) = cache.ordinary.get() {
+                    return Cow::Borrowed(context.as_ref());
+                }
+                let specialize = |tcx| {
                     self.argument_type_context_specialization(
                         db,
                         env,
                         generic_context,
                         self.inference,
-                        call_expression_tcx,
+                        tcx,
                     )
-                })
+                };
+                let uses_initial_annotation =
+                    self.inference.is_none() && matched_parameter.expected_type.is_none();
+                if uses_initial_annotation
+                    && call_expression_tcx.expected_type().is_some()
+                    && !parameter_type.may_depend_on_specialization(db, env)
+                {
+                    // An annotation such as `list[str] | None` can use the same specialization
+                    // for every expected result. Leave the per-overload cache empty here,
+                    // since another parameter may need this call's return constraints.
+                    return specialize(TypeContext::default());
+                }
+                Cow::Borrowed(
+                    cache
+                        .ordinary
+                        .get_or_init(|| specialize(call_expression_tcx)),
+                )
             };
 
             // A `P.args`/`P.kwargs` parameter receives context from the `ParamSpec` specialization
@@ -9803,19 +10262,6 @@ impl<'db> Binding<'db> {
                 }
                 _ => specialize(parameter_type),
             };
-            if let Some(expected_return_ty) = call_expression_tcx.expected_type()
-                && let Some(expected) = self.typevartuple_argument_context(
-                    db,
-                    env,
-                    binding,
-                    arguments_types,
-                    argument_index,
-                    expected_return_ty,
-                )
-            {
-                parameter_type = expected;
-                tcx_kind = call_expression_tcx.kind();
-            }
         }
 
         // A parameter specialized from type context that supplies no preference should preserve
@@ -10136,6 +10582,7 @@ impl<'db> Binding<'db> {
                     provenance: InvalidArgumentTypeProvenance::Argument,
                 }],
                 matched: true,
+                typevartuple_index: None,
             })
             .collect();
         self.parameter_tys = vec![None; parameters.len()].into_boxed_slice();
@@ -10195,52 +10642,61 @@ impl<'db> Binding<'db> {
         db: &'db dyn Db,
         arguments: &CallArguments<'_, 'db>,
     ) -> bool {
-        if self.is_partial_application
-            || self
+        self.can_defer_literal_mismatches()
+            && self
+                .argument_matches
+                .iter()
+                .zip(arguments.iter())
+                .any(|(matched, argument)| self.is_disjoint_literal_argument(db, matched, argument))
+    }
+
+    fn can_defer_literal_mismatches(&self) -> bool {
+        !self.is_partial_application
+            && self
                 .signature
                 .parameters()
                 .as_paramspec_with_prefix()
-                .is_some()
+                .is_none()
+    }
+
+    fn is_disjoint_literal_argument(
+        &self,
+        db: &'db dyn Db,
+        matched: &MatchedArgument<'db>,
+        argument: &CallArgument<'_, 'db>,
+    ) -> bool {
+        if !matches!(
+            argument,
+            CallArgument::Positional(_) | CallArgument::Keyword { .. }
+        ) {
+            return false;
+        }
+        let [matched] = matched.parameters.as_slice() else {
+            return false;
+        };
+        let parameter = &self.signature.parameters()[matched.index];
+        if parameter.is_variadic()
+            || parameter.is_keyword_variadic()
+            || matched.expected_type.is_some()
         {
             return false;
         }
-        self.argument_matches
-            .iter()
-            .zip(arguments.iter())
-            .any(|(matched, argument)| {
-                if !matches!(
-                    argument,
-                    CallArgument::Positional(_) | CallArgument::Keyword { .. }
-                ) {
-                    return false;
-                }
-                let [matched] = matched.parameters.as_slice() else {
-                    return false;
-                };
-                let parameter = &self.signature.parameters()[matched.index];
-                if parameter.is_variadic()
-                    || parameter.is_keyword_variadic()
-                    || matched.expected_type.is_some()
-                {
-                    return false;
-                }
-                let declared = parameter.annotated_type();
-                let Some(actual) = argument
-                    .matched_type(declared, matched.argument_type)
-                    .and_then(Type::as_literal_value)
-                else {
-                    return false;
-                };
-                match declared {
-                    Type::LiteralValue(expected) => actual.is_disjoint_from(db, expected),
-                    Type::Union(union) => union.elements(db).iter().all(|element| {
-                        element
-                            .as_literal_value()
-                            .is_some_and(|expected| actual.is_disjoint_from(db, expected))
-                    }),
-                    _ => false,
-                }
-            })
+        let declared = parameter.annotated_type();
+        let Some(actual) = argument
+            .matched_type(declared, matched.argument_type)
+            .and_then(Type::as_literal_value)
+        else {
+            return false;
+        };
+        match declared {
+            Type::LiteralValue(expected) => actual.is_disjoint_from(db, expected),
+            Type::Union(union) => union.elements(db).iter().all(|element| {
+                element
+                    .as_literal_value()
+                    .is_some_and(|expected| actual.is_disjoint_from(db, expected))
+            }),
+            _ => false,
+        }
     }
 
     fn check_types(
@@ -10504,7 +10960,7 @@ impl<'db> Binding<'db> {
     /// that parameter.
     ///
     /// Returns an error if the parameter name is not found.
-    fn parameter_type_by_name(
+    pub(crate) fn parameter_type_by_name(
         &self,
         db: &'db dyn Db,
         parameter_name: &str,

@@ -1,6 +1,6 @@
 # Django
 
-Django support in ty currently relies on the stubs from [django-types]:
+Django support in ty currently relies on the stubs from [django-stubs]:
 
 ```toml
 [environment]
@@ -8,7 +8,7 @@ python-version = "3.13"
 python-platform = "linux"
 
 [project]
-dependencies = ["django-types==0.24.0"]
+dependencies = ["django-stubs==6.1.3"]
 ```
 
 ## Basic model
@@ -51,8 +51,7 @@ Attribute assignments are checked against the field's *input* type:
 book.title = "The Restaurant at the End of the Universe"
 book.pages = 208
 
-# TODO: django-types should allow ISO-formatted date strings as input.
-book.published = "1980-10-12"  # error: [invalid-assignment]
+book.published = "1980-10-12"
 
 book.pages = models.F("pages") + 1
 
@@ -155,7 +154,8 @@ def _(book: Book):
     reveal_type(book.pk)  # revealed: int
 
     book.pk = models.F("id")
-    book.pk = "invalid"  # error: [invalid-assignment]
+    book.pk = "42"
+    book.pk = b"invalid"  # error: [invalid-assignment]
     book.id = object()  # error: [invalid-assignment]
 ```
 
@@ -163,8 +163,7 @@ To save a copy of a model instance, Django lets you clear its automatic primary 
 
 ```py
 def copy_book(book: Book):
-    # TODO: Allow clearing the automatic primary key. See https://github.com/astral-sh/ty/issues/4932
-    book.pk = None  # error: [invalid-assignment]
+    book.pk = None
     book._state.adding = True
     book.save()
 
@@ -172,9 +171,8 @@ def copy_book(book: Book):
     reveal_type(book.id)  # revealed: int
 
 def _(book: Book, key: int | None):
-    # TODO: Allow clearing the key through `id` and assigning an optional integer.
-    book.id = None  # error: [invalid-assignment]
-    book.pk = key  # error: [invalid-assignment]
+    book.id = None
+    book.pk = key
 ```
 
 A subclass inherits the primary key behavior of its parent.
@@ -260,6 +258,8 @@ def _(ebook: Ebook, review: Review):
     reveal_type(ebook.book_id)  # revealed: UUID
     reveal_type(ebook.pk)  # revealed: UUID
     ebook.pk = ebook.book_id
+    ebook.pk = models.F("book_id")
+    ebook.book_id = 42  # error: [invalid-assignment]
     ebook.pk = ebook.book  # error: [invalid-assignment]
     ebook.id  # error: [missing-attribute]
 
@@ -310,6 +310,7 @@ def _(review: EbookReview):
     reveal_type(review.ebook)  # revealed: Ebook
     reveal_type(review.ebook_id)  # revealed: UUID
     reveal_type(review.pk)  # revealed: UUID
+    review.ebook_id = str(review.ebook_id)
 ```
 
 ## Foreign key IDs
@@ -340,8 +341,23 @@ def _(book: Book):
     book.author = None  # error: [invalid-assignment]
 ```
 
-A `ForeignKey` adds a reverse accessor to the related model. By default, its name is the lowercase
-source model name followed by `_set`. The `related_name` parameter overrides this name:
+The ID accepts the target field's input types. Only a nullable relation accepts `None`, even though
+Django lets us reset an author's automatic primary key to `None`.
+
+```py
+def _(book: Book):
+    book.author_id = "1"
+    book.author_id = models.F("author_id")
+    book.author_id = book.author  # error: [invalid-assignment]
+    book.author_id = None  # error: [invalid-assignment]
+
+    book.editor_id = None
+    book.editor_id = object()  # error: [invalid-assignment]
+```
+
+A `ForeignKey` adds a [reverse accessor](django_reverse_relations.md) to the related model. By
+default, its name is the lowercase source model name followed by `_set`. The `related_name`
+parameter overrides this name:
 
 ```py
 def _(author: Author):
@@ -375,25 +391,28 @@ class Book(models.Model):
     isbn = models.CharField(max_length=13, primary_key=True)
 
 class Review(models.Model):
-    book = models.ForeignKey(Book, on_delete=models.CASCADE)
+    book = models.ForeignKey(Book, on_delete=models.SET_NULL, null=True)
 
 def _(review: Review):
-    reveal_type(review.book)  # revealed: Book
+    reveal_type(review.book)  # revealed: Book | None
 
-    reveal_type(review.book_id)  # revealed: str
+    reveal_type(review.book_id)  # revealed: str | None
+    review.book_id = 123
+    review.book_id = None
 ```
 
 ### Explicit target field
 
 With `to_field`, `<field>_id` contains the value of that field instead of the primary key. In the
-following example, the foreign key refers to the `isbn` field, not to `Book`'s primary key (`id`):
+following example, the foreign key refers to the nullable `isbn` field. Every review must reference
+a book, so `review.book_id` cannot be `None`.
 
 ```py
 from django.db import models
 
 class Book(models.Model):
-    id = models.IntegerField(primary_key=True)
-    isbn = models.CharField(max_length=13, unique=True)
+    id = models.UUIDField(primary_key=True)
+    isbn = models.CharField(max_length=13, unique=True, null=True)
 
 class Review(models.Model):
     book = models.ForeignKey(Book, to_field="isbn", on_delete=models.CASCADE)
@@ -402,6 +421,8 @@ def _(review: Review):
     reveal_type(review.book)  # revealed: Book
 
     reveal_type(review.book_id)  # revealed: str
+    review.book_id = 123
+    review.book_id = None  # error: [invalid-assignment]
 ```
 
 ## Choices
@@ -585,6 +606,18 @@ def _(not_abstract: NotAbstract, abstract: Abstract):
     abstract.id  # error: [missing-attribute]
 ```
 
+A model can replace the inherited `Meta` with a new nested class, but an incompatible attribute
+still triggers an override error.
+
+```py
+class Book(AbstractBook):
+    class Meta:  # ok
+        ordering = ["id"]
+
+class InvalidBook(AbstractBook):
+    Meta: int = 0  # error: [incompatible-attribute-override]
+```
+
 Configuration inherited from an ordinary class retains its `abstract` setting.
 
 ```py
@@ -636,6 +669,46 @@ def _(book1: Book1, book2: Book2):
     reveal_type(book2.title)  # revealed: str
 ```
 
+## Model forms
+
+A model form is configured through a nested `Meta` class. Like a model's `Meta`, it does not have to
+inherit from the `Meta` of a base form.
+
+```py
+from django import forms
+from django.contrib.auth.forms import UserCreationForm
+from django.contrib.auth.models import User
+from django.db import models
+
+class Book(models.Model):
+    title = models.CharField(max_length=200)
+
+class BookForm(forms.ModelForm[Book]):
+    class Meta:
+        model = Book
+        fields = ["title"]
+
+class ChildForm(BookForm):
+    class Meta:  # ok
+        model = Book
+        fields = ["title"]
+
+class SignUpForm(UserCreationForm[User]):
+    class Meta:  # ok
+        model = User
+        fields = ["username"]
+```
+
+The `Meta` class of other forms has no special meaning.
+
+```py
+class PlainForm(forms.Form):
+    class Meta: ...
+
+class ChildPlainForm(PlainForm):
+    class Meta: ...  # error: [incompatible-attribute-override]
+```
+
 ## Completions for generated members
 
 Completions on a model and its instances include the attributes and methods Django generates,
@@ -682,4 +755,4 @@ def _(article: NewsArticle):
     static_assert(not has_member(Author, "id"))
 ```
 
-[django-types]: https://github.com/sbdchd/django-types
+[django-stubs]: https://github.com/typeddjango/django-stubs

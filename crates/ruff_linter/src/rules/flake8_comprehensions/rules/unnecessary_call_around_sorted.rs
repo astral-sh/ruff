@@ -4,13 +4,13 @@ use ruff_text_size::Ranged;
 
 use crate::checkers::ast::Checker;
 use crate::codes::Category;
+use crate::preview::is_reversed_sorted_split_enabled;
+use crate::rules::flake8_comprehensions::fixes;
 use crate::{AlwaysFixableViolation, Applicability, Fix};
 
-use crate::rules::flake8_comprehensions::fixes;
-
 /// ## What it does
-/// Checks for unnecessary `list()` or `reversed()` calls around `sorted()`
-/// calls.
+/// Checks for unnecessary `list()` calls around `sorted()`. In stable mode,
+/// this rule also checks for `reversed()` calls around `sorted()`.
 ///
 /// ## Why is this bad?
 /// It is unnecessary to use `list()` around `sorted()`, as the latter already
@@ -20,16 +20,17 @@ use crate::rules::flake8_comprehensions::fixes;
 /// has a `reverse` argument that can be used in lieu of an additional
 /// `reversed()` call.
 ///
-/// In both cases, it's clearer and more efficient to avoid the redundant call.
+/// In both cases, it's clearer to avoid the redundant call. Removing `list()`
+/// also avoids copying the entire list.
 ///
 /// ## Example
 /// ```python
-/// reversed(sorted(iterable))
+/// list(sorted(iterable))
 /// ```
 ///
 /// Use instead:
 /// ```python
-/// sorted(iterable, reverse=True)
+/// sorted(iterable)
 /// ```
 ///
 /// ## Fix safety
@@ -42,26 +43,73 @@ use crate::rules::flake8_comprehensions::fixes;
 ///
 /// The fix is marked as safe for `list()` cases, as removing `list()` around
 /// `sorted()` does not change the behavior.
+///
+/// ## See also
+/// In [preview], this rule only checks for `list()` calls. See
+/// [`unnecessary-reversed-call-around-sorted`] for `reversed()` calls.
+///
+/// [preview]: https://docs.astral.sh/ruff/preview/
+/// [`unnecessary-reversed-call-around-sorted`]: https://docs.astral.sh/ruff/rules/unnecessary-reversed-call-around-sorted/
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.73", category = Category::Complexity)]
-pub(crate) struct UnnecessaryCallAroundSorted {
+#[violation_metadata(stable_since = "v0.0.73", category = Category::Performance)]
+pub(crate) struct UnnecessaryListCallAroundSorted {
     func: UnnecessaryFunction,
 }
 
-impl AlwaysFixableViolation for UnnecessaryCallAroundSorted {
+impl AlwaysFixableViolation for UnnecessaryListCallAroundSorted {
     #[derive_message_formats]
     fn message(&self) -> String {
-        let UnnecessaryCallAroundSorted { func } = self;
+        let UnnecessaryListCallAroundSorted { func } = self;
         format!("Unnecessary `{func}()` call around `sorted()`")
     }
 
     fn fix_title(&self) -> String {
-        let UnnecessaryCallAroundSorted { func } = self;
+        let UnnecessaryListCallAroundSorted { func } = self;
         format!("Remove unnecessary `{func}()` call")
     }
 }
 
-/// C413
+/// ## What it does
+/// Checks for `reversed()` calls around `sorted()` calls.
+///
+/// ## Why is this bad?
+/// `sorted()` can sort in descending order directly via its `reverse` argument.
+///
+/// ## Example
+/// ```python
+/// reversed(sorted(iterable))
+/// ```
+///
+/// Use instead:
+/// ```python
+/// sorted(iterable, reverse=True)
+/// ```
+///
+/// ## Fix safety
+/// This fix is marked as unsafe because `reversed()` returns an iterator, while
+/// `sorted()` returns a list. In addition, `reverse=True` preserves the relative
+/// order of elements with equal sort keys, while `reversed()` reverses it.
+///
+/// ## See also
+/// In stable mode, [`unnecessary-list-call-around-sorted`] (`C413`) covers this case.
+///
+/// [`unnecessary-list-call-around-sorted`]: https://docs.astral.sh/ruff/rules/unnecessary-list-call-around-sorted/
+#[derive(ViolationMetadata)]
+#[violation_metadata(preview_since = "NEXT_RUFF_VERSION", category = Category::Complexity)]
+pub(crate) struct UnnecessaryReversedCallAroundSorted;
+
+impl AlwaysFixableViolation for UnnecessaryReversedCallAroundSorted {
+    #[derive_message_formats]
+    fn message(&self) -> String {
+        "Unnecessary `reversed()` call around `sorted()`".to_string()
+    }
+
+    fn fix_title(&self) -> String {
+        "Remove unnecessary `reversed()` call".to_string()
+    }
+}
+
+/// `C413`, `unnecessary-reversed-call-around-sorted`
 pub(crate) fn unnecessary_call_around_sorted(
     checker: &Checker,
     expr: &Expr,
@@ -84,12 +132,16 @@ pub(crate) fn unnecessary_call_around_sorted(
     if !semantic.match_builtin_expr(inner_func, "sorted") {
         return;
     }
-    let mut diagnostic = checker.report_diagnostic(
-        UnnecessaryCallAroundSorted {
-            func: unnecessary_function,
-        },
-        expr.range(),
-    );
+    let diagnostic = match unnecessary_function {
+        UnnecessaryFunction::Reversed if is_reversed_sorted_split_enabled(checker.settings()) => {
+            checker.report_diagnostic_if_enabled(UnnecessaryReversedCallAroundSorted, expr.range())
+        }
+        func => checker
+            .report_diagnostic_if_enabled(UnnecessaryListCallAroundSorted { func }, expr.range()),
+    };
+    let Some(mut diagnostic) = diagnostic else {
+        return;
+    };
     diagnostic.try_set_fix(|| {
         let edit =
             fixes::fix_unnecessary_call_around_sorted(expr, checker.locator(), checker.stylist())?;

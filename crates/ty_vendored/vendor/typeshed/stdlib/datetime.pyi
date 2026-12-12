@@ -5,9 +5,10 @@ time zone and DST data sources.
 """
 
 import sys
+from _typeshed import FloatInt
 from abc import abstractmethod
 from time import struct_time
-from typing import ClassVar, Final, SupportsIndex, TypeAlias, final, overload, type_check_only
+from typing import ClassVar, Final, Literal, SupportsIndex, TypeAlias, final, overload, type_check_only
 from typing_extensions import CapsuleType, Never, Self, deprecated, disjoint_base
 
 if sys.version_info >= (3, 11):
@@ -86,7 +87,7 @@ class date:
     resolution: ClassVar[timedelta]
     def __new__(cls, year: SupportsIndex, month: SupportsIndex, day: SupportsIndex) -> Self: ...
     @classmethod
-    def fromtimestamp(cls, timestamp: float, /) -> Self:
+    def fromtimestamp(cls, timestamp: FloatInt, /) -> Self:
         """Create a date from a POSIX timestamp.
 
         The timestamp is a number, e.g. created via time.time(), that is
@@ -255,7 +256,7 @@ class time:
     def __gt__(self, value: time, /) -> bool: ...
     def __eq__(self, value: object, /) -> bool: ...
     def __hash__(self) -> int: ...
-    def isoformat(self, timespec: str = "auto") -> str:
+    def isoformat(self, timespec: Literal["auto", "hours", "minutes", "seconds", "milliseconds", "microseconds"] = "auto") -> str:
         """Return the time formatted according to ISO.
 
         The full format is 'HH:MM:SS.mmmmmm+zz:zz'. By default, the
@@ -361,13 +362,13 @@ class timedelta:
     resolution: ClassVar[timedelta]
     def __new__(
         cls,
-        days: float = 0,
-        seconds: float = 0,
-        microseconds: float = 0,
-        milliseconds: float = 0,
-        minutes: float = 0,
-        hours: float = 0,
-        weeks: float = 0,
+        days: FloatInt = 0,
+        seconds: FloatInt = 0,
+        microseconds: FloatInt = 0,
+        milliseconds: FloatInt = 0,
+        minutes: FloatInt = 0,
+        hours: FloatInt = 0,
+        weeks: FloatInt = 0,
     ) -> Self: ...
     @property
     def days(self) -> int:
@@ -405,10 +406,10 @@ class timedelta:
     def __abs__(self) -> timedelta:
         """abs(self)"""
 
-    def __mul__(self, value: float, /) -> timedelta:
+    def __mul__(self, value: FloatInt, /) -> timedelta:
         """Return self*value."""
 
-    def __rmul__(self, value: float, /) -> timedelta:
+    def __rmul__(self, value: FloatInt, /) -> timedelta:
         """Return value*self."""
 
     @overload
@@ -421,7 +422,7 @@ class timedelta:
     def __truediv__(self, value: timedelta, /) -> float:
         """Return self/value."""
     @overload
-    def __truediv__(self, value: float, /) -> timedelta: ...
+    def __truediv__(self, value: FloatInt, /) -> timedelta: ...
 
     def __mod__(self, value: timedelta, /) -> timedelta:
         """Return self%value."""
@@ -479,7 +480,7 @@ class datetime(date):
     # meaning it is only *safe* to pass it as a keyword argument on 3.12+
     if sys.version_info >= (3, 12):
         @classmethod
-        def fromtimestamp(cls, timestamp: float, tz: _TzInfo | None = None) -> Self:
+        def fromtimestamp(cls, timestamp: FloatInt, tz: _TzInfo | None = None) -> Self:
             """Create a datetime from a POSIX timestamp.
 
             The timestamp is a number, e.g. created via time.time(), that is
@@ -487,12 +488,12 @@ class datetime(date):
             """
     else:
         @classmethod
-        def fromtimestamp(cls, timestamp: float, /, tz: _TzInfo | None = None) -> Self:
+        def fromtimestamp(cls, timestamp: FloatInt, /, tz: _TzInfo | None = None) -> Self:
             """timestamp[, tz] -> tz's local time from POSIX timestamp."""
 
     @classmethod
-    @deprecated("Use timezone-aware objects to represent datetimes in UTC; e.g. by calling .fromtimestamp(datetime.timezone.utc)")
-    def utcfromtimestamp(cls, t: float, /) -> Self:
+    @deprecated("Use timezone-aware objects to represent datetimes in UTC; e.g. by calling .fromtimestamp(datetime.UTC)")
+    def utcfromtimestamp(cls, t: FloatInt, /) -> Self:
         """Create a naive UTC datetime from a POSIX timestamp."""
 
     @classmethod
@@ -506,7 +507,7 @@ class datetime(date):
         """
 
     @classmethod
-    @deprecated("Use timezone-aware objects to represent datetimes in UTC; e.g. by calling .now(datetime.timezone.utc)")
+    @deprecated("Use timezone-aware objects to represent datetimes in UTC; e.g. by calling .now(datetime.UTC)")
     def utcnow(cls) -> Self:
         """Return a new datetime representing UTC day and time."""
 
@@ -569,7 +570,9 @@ class datetime(date):
     def astimezone(self, tz: _TzInfo | None = None) -> Self:
         """Convert to local time in new timezone tz."""
 
-    def isoformat(self, sep: str = "T", timespec: str = "auto") -> str:
+    def isoformat(
+        self, sep: str = "T", timespec: Literal["auto", "hours", "minutes", "seconds", "milliseconds", "microseconds"] = "auto"
+    ) -> str:
         """Return the time formatted according to ISO.
 
         The full format looks like 'YYYY-MM-DD HH:MM:SS.mmmmmm'.

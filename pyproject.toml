@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "ruff"
-version = "0.17.6"
+version = "0.17.7"
 description = "An extremely fast Python linter and code formatter, written in Rust."
 authors = [
     { name = "Astral Software Inc." },
@@ -70,7 +70,7 @@ dev = [
     "astral-dev-toolchain-cargo-nextest>=0.9.143",
     "astral-dev-toolchain-cargo-shear>=1.13.4",
     "astral-dev-toolchain-hyperfine>=2.0.0",
-    "prek==0.5.9",
+    "prek==0.5.10",
 ]
 jaq = [
     "astral-dev-toolchain-jaq>=3.1.1",

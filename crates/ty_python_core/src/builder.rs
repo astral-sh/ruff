@@ -808,7 +808,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         let Some(snapshots) = self.lazy_snapshots.get(name) else {
             return;
         };
-        for &(key, snapshot_id) in snapshots {
+        // Scope IDs are assigned on entry, and snapshots are appended on exit. While
+        // the current scope is open, snapshots from its descendants form a suffix.
+        // Earlier snapshots can't see a binding in this scope.
+        let start = snapshots.partition_point(|(key, _)| key.nested_scope < current_scope);
+        for &(key, snapshot_id) in &snapshots[start..] {
             // A binding between the snapshot and this scope shadows the reassignment.
             let first_binding =
                 self.visible_ancestor_scopes(key.enclosing_scope)
@@ -1517,8 +1521,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 );
             }
             Some(CurrentAssignment::Named(named)) => {
-                self.mark_comprehension_named_target(place_id, named.target.range());
-                self.add_definition(place_id, named);
+                // See https://peps.python.org/pep-0572/#differences-between-assignment-expressions-and-assignment-statements
+                if named.target.is_name_expr() {
+                    self.mark_comprehension_named_target(place_id, named.target.range());
+                    self.add_definition(place_id, named);
+                }
             }
             Some(CurrentAssignment::Comprehension {
                 unpack,
@@ -2757,6 +2764,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         pattern: &ast::Pattern,
         guard: Option<&ast::Expr>,
         previous_pattern: Option<PatternPredicate<'db>>,
+        binding_checkpoint: Option<PatternPredicate<'db>>,
+        reachability_checkpoint: Option<PatternPredicate<'db>>,
     ) -> PatternPredicate<'db> {
         // This is called for the top-level pattern of each match arm. We need to create a
         // standalone expression for each arm of a match statement, since they can introduce
@@ -2782,7 +2791,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             subject,
             kind,
             guard,
-            previous_pattern.map(Box::new),
+            previous_pattern,
+            binding_checkpoint,
+            reachability_checkpoint,
         )
     }
 
@@ -3391,7 +3402,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             })
             .collect();
 
+        let python_file = self.file.python_file(self.db);
         SemanticIndex {
+            program_file: self.file,
+            program: self.file.program(self.db),
+            python_file,
+            file: python_file.file(self.db),
             deferred_parameters: FrozenMap::from_entries(self.deferred_parameters),
             place_tables,
             scopes: self.scopes.into(),
@@ -3552,14 +3568,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             ast::Expr::Named(node) => {
                 self.visit_expr(&node.value);
 
-                // See https://peps.python.org/pep-0572/#differences-between-assignment-expressions-and-assignment-statements
-                if node.target.is_name_expr() {
-                    self.push_assignment(CurrentAssignment::Named(node));
-                    self.visit_expr(&node.target);
-                    self.pop_assignment();
-                } else {
-                    self.visit_expr(&node.target);
-                }
+                // In `items[[key] := 1] = 2`, the parser marks `key` as a store. Even this
+                // invalid target needs its own assignment context so we don't bind `key` to `2`.
+                self.push_assignment(CurrentAssignment::Named(node));
+                self.visit_expr(&node.target);
+                self.pop_assignment();
             }
             ast::Expr::Lambda(lambda) => {
                 self.current_statement_mut()
@@ -4938,19 +4951,14 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     .is_some_and(|case| case.guard.is_none() && case.pattern.is_wildcard());
 
                 let mut post_case_snapshots = vec![];
-                let mut previous_pattern: Option<PatternPredicate<'_>> = None;
+                let mut predicates = MatchPredicateBuilder::new(subject_expr);
 
                 for (i, case) in cases.iter().enumerate() {
                     let is_catchall = has_catchall && i == cases.len() - 1;
                     // Keep pattern bindings on the successful path. A final catch-all
                     // serves as the base for the merge and has no unmatched path.
                     let no_case_matched = (!is_catchall).then(|| self.flow_snapshot());
-                    let match_pattern_predicate = self.create_pattern_predicate(
-                        subject_expr,
-                        &case.pattern,
-                        case.guard.as_deref(),
-                        previous_pattern,
-                    );
+                    let match_pattern_predicate = predicates.push(self, case);
                     self.current_match_case = Some(CurrentMatchCase::new(
                         &case.pattern,
                         match_pattern_predicate,
@@ -4971,7 +4979,6 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             &sequence_subject_targets,
                             is_catchall,
                         );
-                    previous_pattern = Some(match_pattern_predicate);
                     let reachability_constraint =
                         self.record_reachability_constraint_id(match_narrowing_id);
 
@@ -5665,33 +5672,9 @@ impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {
             return;
         }
 
-        if let ast::Pattern::MatchStar(ast::PatternMatchStar {
-            name: Some(name),
-            range: _,
-            node_index: _,
-        }) = pattern
-        {
-            let symbol = self.add_symbol(name.id().clone());
-            let state = self.current_match_case.as_ref().unwrap();
-            self.add_definition(
-                symbol.into(),
-                MatchPatternDefinitionNodeRef {
-                    pattern: state.pattern,
-                    identifier: name,
-                    predicate: state.predicate,
-                },
-            );
-        }
-
         walk_pattern(self, pattern);
 
-        if let ast::Pattern::MatchAs(ast::PatternMatchAs {
-            name: Some(name), ..
-        })
-        | ast::Pattern::MatchMapping(ast::PatternMatchMapping {
-            rest: Some(name), ..
-        }) = pattern
-        {
+        if let Some(name) = pattern.capture_name() {
             let symbol = self.add_symbol(name.id().clone());
             let state = self.current_match_case.as_ref().unwrap();
             self.add_definition(
@@ -5994,6 +5977,103 @@ impl<'ast> CurrentStatement<'ast, '_> {
                 .is_some_and(|attr| std::ptr::eq(attr.value.as_ref(), expr)),
             _ => false,
         }
+    }
+}
+
+/// Groups the cases of a `match` so ty can narrow the subject without
+/// recursing through every case at once.
+///
+/// ```python
+/// match x:
+///     case 1: ...
+///     case 2: ...
+///     case 3: ...
+///     case 4: ...
+///     case 5: ...
+///     case 6: ...
+///     case rest: ...
+/// ```
+///
+/// If `x` is one of the integers 1 through 7, only 7 can reach `rest`.
+/// To infer that, ty needs the type left after `case 6`. Its checkpoint
+/// is `case 3`, so we cache the type left after `case 3` first. Then
+/// `case 4` can reuse it. We still apply all six patterns in order.
+///
+/// Each case starts a group of one unless the last two groups have the same
+/// size. Then it joins them. Here, `case 6` joins `[4]` and `[5]` to form
+/// `[4, 5, 6]`. The checkpoint is the last case of the preceding group,
+/// if there is one.
+struct MatchPredicateBuilder<'db> {
+    subject: Expression<'db>,
+    /// Each group forms a balanced tree. We store only its size and last case.
+    /// Sizes (1, 3, 7, 15, ...) decrease from left to right, except that
+    /// the last two can be equal.
+    trees: SmallVec<[(usize, PatternPredicate<'db>); 4]>,
+    /// Number of cases starting with the most recent capture, or all cases so far.
+    binding_span: usize,
+}
+
+impl<'db> MatchPredicateBuilder<'db> {
+    fn new(subject: Expression<'db>) -> Self {
+        Self {
+            subject,
+            trees: SmallVec::new(),
+            binding_span: 0,
+        }
+    }
+
+    /// Adds a case. Binding inference must visit the case before each capture.
+    ///
+    /// ```python
+    /// prev = 0
+    /// for x in values:
+    ///     match x:
+    ///         case 1 if prev is not None: ...
+    ///         case 2: ...
+    ///         case 3: ...
+    ///         case 4: ...
+    ///         case 5 as prev: ...
+    ///         case 6: ...
+    ///         case rest: ...
+    /// ```
+    ///
+    /// To infer `prev`, ty needs the type left after `case 4`. That depends
+    /// on the first guard, which can read `prev` from an earlier iteration.
+    ///
+    /// If binding inference jumped from `case 6` to `case 3`, ty could reach
+    /// the guard before asking for the type left after `case 4`. This can
+    /// change where Salsa detects the cycle and cause ty to miss that
+    /// `prev` is never `None`.
+    fn push(
+        &mut self,
+        builder: &mut SemanticIndexBuilder<'db, '_>,
+        case: &ast::MatchCase,
+    ) -> PatternPredicate<'db> {
+        let previous = self.trees.last().map(|(_, last)| *last);
+        if SemanticIndexBuilder::pattern_has_bindings(&case.pattern) {
+            self.binding_span = 0;
+        }
+        self.binding_span += 1;
+
+        let (size, checkpoint) = match self.trees.as_slice() {
+            [prefix @ .., (left, _), (right, _)] if left == right => {
+                let size = left + right + 1;
+                let checkpoint = prefix.last().map(|(_, last)| *last);
+                self.trees.truncate(self.trees.len() - 2);
+                (size, checkpoint)
+            }
+            _ => (1, None),
+        };
+        let predicate = builder.create_pattern_predicate(
+            self.subject,
+            &case.pattern,
+            case.guard.as_deref(),
+            previous,
+            checkpoint.filter(|_| size <= self.binding_span),
+            checkpoint,
+        );
+        self.trees.push((size, predicate));
+        predicate
     }
 }
 

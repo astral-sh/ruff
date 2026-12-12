@@ -343,7 +343,7 @@ Module(
    |
 12 | # Dictionary element in a list
 13 | (1: 2)
-   |   ^ Syntax Error: Expected `)`, found `:`
+   |  ^ Syntax Error: Invalid annotated assignment target
 14 |
 15 | # Missing expression
    |
@@ -352,7 +352,7 @@ Module(
    |
 12 | # Dictionary element in a list
 13 | (1: 2)
-   |  ^ Syntax Error: Invalid annotated assignment target
+   |   ^ Syntax Error: Expected `)`, found `:`
 14 |
 15 | # Missing expression
    |

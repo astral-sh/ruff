@@ -84,8 +84,8 @@ use crate::types::variance::{VarianceInferable, VarianceOrigin, VarianceTerm};
 use crate::types::{
     ApplyTypeMappingVisitor, BoundMethodType, BoundTypeVarIdentity, BoundTypeVarInstance,
     CallableType, ClassType, DataclassFlags, DataclassParams, FindLegacyTypeVarsVisitor,
-    KnownClass, MemberLookupPolicy, SubclassOfInner, SubclassOfType, Type, TypeContext,
-    TypeMapping, UnionType, binding_type, definition_expression_type,
+    KnownClass, MemberLookupPolicy, RecursiveTypeNormalizer, SubclassOfInner, SubclassOfType, Type,
+    TypeContext, TypeMapping, UnionType, binding_type, definition_expression_type,
 };
 use crate::{Db, FxOrderSet, ProgramEnvironment};
 use ty_python_core::ast_ids::HasScopedUseId;
@@ -475,6 +475,13 @@ impl<'db> OverloadLiteral<'db> {
         index.expect_single_definition(db, node)
     }
 
+    /// Walk the preceding overload declarations, newest first.
+    fn previous_overloads(self, db: &'db dyn Db) -> impl Iterator<Item = Self> + 'db {
+        std::iter::successors(self.previous_overload_in_chain(db), move |current| {
+            current.previous_overload_in_chain(db)
+        })
+    }
+
     /// Overload sets ending at different declarations share their earlier links.
     #[salsa::tracked(
         returns(copy),
@@ -569,26 +576,20 @@ impl<'db> OverloadLiteral<'db> {
     /// over-invalidation.
     pub(crate) fn signature(self, db: &'db dyn Db) -> Signature<'db> {
         let scope = self.body_scope(db);
-        let program_file = scope.program_file(db);
-        let python_file = program_file.python_file(db);
         let mut signature = if self.is_overload(db) {
             self.public_overload_signature(db).clone()
         } else {
             self.raw_signature(db, ReturnCallableTypeVarScope::Public)
         };
-        let module = parsed_module(db, python_file).load(db);
-        let index = semantic_index(db, program_file);
+        let index = semantic_index(db, scope.program_file(db));
+        let module = parsed_module(db, index.python_file).load(db);
         let file_scope_id = scope.file_scope_id(db);
         let function_node = function_node_ref(index, file_scope_id).node(&module);
         let is_generator = file_scope_id.is_generator_function(index);
 
         if function_node.is_async && !is_generator {
-            let env = ProgramEnvironment::from_file(program_file);
-            signature.return_ty = KnownClass::CoroutineType.to_specialized_instance(
-                db,
-                &env,
-                &[Type::any(), Type::any(), signature.return_ty],
-            );
+            let env = ProgramEnvironment::from_program(index.program);
+            signature.return_ty = signature.return_ty.wrap_in_coroutine(db, &env);
         }
 
         signature
@@ -691,11 +692,9 @@ impl<'db> OverloadLiteral<'db> {
         }
 
         let scope = self.body_scope(db);
-        let env = &ProgramEnvironment::from_scope(scope);
-        let program_file = scope.program_file(db);
-        let python_file = program_file.python_file(db);
-        let module = parsed_module(db, python_file).load(db);
-        let index = semantic_index(db, program_file);
+        let index = semantic_index(db, scope.program_file(db));
+        let env = &ProgramEnvironment::from_program(index.program);
+        let module = parsed_module(db, index.python_file).load(db);
         let file_scope_id = scope.file_scope_id(db);
         let function_stmt_node = function_node_ref(index, file_scope_id).node(&module);
         let definition = index.expect_single_definition(db, function_stmt_node);
@@ -984,6 +983,20 @@ impl<'db> FunctionLiteral<'db> {
         self.last_definition.spans(db)
     }
 
+    pub(super) fn declarations_rev(
+        self,
+        db: &'db dyn Db,
+    ) -> impl Iterator<Item = Definition<'db>> + 'db {
+        let previous = self
+            .overloaded
+            .then_some(self.last_definition)
+            .into_iter()
+            .flat_map(move |last| last.previous_overloads(db));
+        std::iter::once(self.last_definition)
+            .chain(previous)
+            .map(move |overload| overload.definition(db))
+    }
+
     fn overloads_and_implementation(
         self,
         db: &'db dyn Db,
@@ -997,13 +1010,7 @@ impl<'db> FunctionLiteral<'db> {
             db: &'db dyn Db,
             self_overload: OverloadLiteral<'db>,
         ) -> (Box<[OverloadLiteral<'db>]>, Option<OverloadLiteral<'db>>) {
-            let mut current = self_overload;
-            let mut overloads = vec![];
-
-            while let Some(previous) = current.previous_overload_in_chain(db) {
-                overloads.push(previous);
-                current = previous;
-            }
+            let mut overloads: Vec<_> = self_overload.previous_overloads(db).collect();
 
             // Overloads are inserted in reverse order, from bottom to top.
             overloads.reverse();
@@ -1841,7 +1848,9 @@ impl<'db> FunctionType<'db> {
         };
 
         // Decorators and signature transformations can supply a return type without an annotation.
-        if !overload.return_ty.is_unknown()
+        // For an async function, the missing annotation appears inside the coroutine.
+        let coroutine_result = overload.return_ty.coroutine_return_type(db);
+        if !coroutine_result.unwrap_or(overload.return_ty).is_unknown()
             || !db.analysis_settings(self.file(db)).return_type_inference.is_active()
             || self.has_explicit_return_annotation(db)
             // We never infer return types in stubs
@@ -1875,6 +1884,10 @@ impl<'db> FunctionType<'db> {
             .inferred_return_type(db)
             .apply_optional_specialization(db, method_renaming)
             .apply_optional_specialization(db, self.class_specialization(db));
+        if coroutine_result.is_some() {
+            let env = ProgramEnvironment::from_file(self.program_file(db));
+            overload.return_ty = overload.return_ty.wrap_in_coroutine(db, &env);
+        }
         Cow::Owned(CallableSignature::single(overload))
     }
 
@@ -1900,8 +1913,8 @@ impl<'db> FunctionType<'db> {
             return Type::unknown();
         }
 
-        // TODO: Infer return types for async functions and generator functions
-        if function.node(&module).is_async || scope.file_scope_id(db).is_generator_function(index) {
+        // TODO: Support return type inference for generators
+        if scope.file_scope_id(db).is_generator_function(index) {
             return Type::unknown();
         }
 
@@ -1953,7 +1966,16 @@ impl<'db> FunctionType<'db> {
 
         let mut return_type = infer_complete_scope_types(db, scope).return_type();
         if let Some(inherited) = self.inherited_return_annotation(db) {
-            return_type = inherited;
+            return_type = if function.node(&module).is_async {
+                // An async method can override a synchronous method like
+                // `def future(self) -> Awaitable[int]`. Use `try_await` to recover
+                // `int` even when the inherited return type isn't a `CoroutineType`.
+                inherited
+                    .try_await(db, &env)
+                    .unwrap_or_else(|_| Type::unknown())
+            } else {
+                inherited
+            };
         } else if !self.has_known_decorator(db, FunctionDecorators::FINAL)
             && !class.is_some_and(|class| class.is_final(db))
         {
@@ -2167,13 +2189,13 @@ impl<'db> FunctionType<'db> {
         }
     }
 
-    pub(crate) fn recursive_type_normalized_impl(
+    pub(super) fn normalize_recursive(
         self,
         db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        div: Type<'db>,
+        normalizer: &mut RecursiveTypeNormalizer<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
+        let env = normalizer.env;
         visit_recursive_type_normalization(
             self.literal(db),
             nested,
@@ -2182,15 +2204,23 @@ impl<'db> FunctionType<'db> {
                 let mut literal = self.literal(db);
                 // A field specifier may refer back to this function or its result.
                 if let Some(params) = literal.last_definition.dataclass_transformer_params(db) {
-                    let params = params.recursive_type_normalized_impl(db, env, div, nested)?;
+                    let params = params.recursive_type_normalized_impl(
+                        db,
+                        env,
+                        normalizer.marker(),
+                        nested,
+                    )?;
                     literal.last_definition = literal
                         .last_definition
                         .with_dataclass_transformer_params(db, params);
                 }
                 let updated_signature = match self.updated_signature(db) {
-                    Some(signature) => {
-                        Some(signature.recursive_type_normalized_impl(db, env, div, nested)?)
-                    }
+                    Some(signature) => Some(signature.recursive_type_normalized_impl(
+                        db,
+                        env,
+                        normalizer.marker(),
+                        nested,
+                    )?),
                     None => None,
                 };
                 let updated_implementation_callables =
@@ -2199,7 +2229,12 @@ impl<'db> FunctionType<'db> {
                             callables
                                 .iter()
                                 .map(|callable| {
-                                    callable.recursive_type_normalized_impl(db, env, div, nested)
+                                    callable.recursive_type_normalized_impl(
+                                        db,
+                                        env,
+                                        normalizer.marker(),
+                                        nested,
+                                    )
                                 })
                                 .collect::<Option<Box<_>>>()?,
                         ),
@@ -2212,10 +2247,14 @@ impl<'db> FunctionType<'db> {
                         updated_signature,
                         updated_implementation_callables,
                         match self.class_specialization(db) {
-                            Some(specialization) => Some(
-                                specialization
-                                    .recursive_type_normalized_impl(db, env, div, nested)?,
-                            ),
+                            Some(specialization) => {
+                                Some(specialization.recursive_type_normalized_impl(
+                                    db,
+                                    env,
+                                    normalizer.marker(),
+                                    nested,
+                                )?)
+                            }
                             None => None,
                         },
                     ),
@@ -2290,7 +2329,15 @@ pub(super) fn function_body_kind<'db>(
             range: _,
         } = raise
     {
-        if infer_type(exc).is_subtype_of(
+        let exception = infer_type(exc);
+
+        // `Never` is a subtype of every exception. An operand of this type
+        // cannot produce an exception for `raise` to raise.
+        if exception.is_equivalent_to(db, env, Type::Never) {
+            return FunctionBodyKind::Regular;
+        }
+
+        if exception.is_subtype_of(
             db,
             env,
             UnionType::from_two_elements(
@@ -2418,9 +2465,12 @@ pub enum KnownFunction {
     #[strum(serialize = "field_validator")]
     PydanticFieldValidator,
 
-    /// `_pytest.fixtures.fixture`
+    /// `_pytest.fixtures.fixture` and `pytest_asyncio.plugin.fixture`
     #[strum(serialize = "fixture")]
     PytestFixture,
+    /// `_pytest.outcomes.importorskip`, re-exported as `pytest.importorskip`.
+    #[strum(serialize = "importorskip")]
+    PytestImportOrSkip,
     /// `_pytest.fixtures.yield_fixture`
     #[strum(serialize = "yield_fixture")]
     PytestYieldFixture,
@@ -2548,9 +2598,14 @@ impl KnownFunction {
             Self::PydanticFieldValidator => {
                 matches!(module, KnownModule::PydanticFunctionalValidators)
             }
-            Self::PytestFixture | Self::PytestYieldFixture => {
-                matches!(module, KnownModule::PytestFixtures)
+            Self::PytestFixture => {
+                matches!(
+                    module,
+                    KnownModule::PytestFixtures | KnownModule::PytestAsyncioPlugin
+                )
             }
+            Self::PytestImportOrSkip => matches!(module, KnownModule::PytestOutcomes),
+            Self::PytestYieldFixture => matches!(module, KnownModule::PytestFixtures),
             Self::TotalOrdering => module.is_functools(),
             Self::GetattrStatic => module.is_inspect(),
             Self::StaticAssert => module.is_ty_extensions(),
@@ -2646,6 +2701,7 @@ pub(crate) mod tests {
                 KnownFunction::PytestFixture | KnownFunction::PytestYieldFixture => {
                     KnownModule::PytestFixtures
                 }
+                KnownFunction::PytestImportOrSkip => KnownModule::PytestOutcomes,
 
                 KnownFunction::GetattrStatic => KnownModule::Inspect,
 

@@ -21,6 +21,8 @@ on:
       - "crates/ruff_python_edits/**"
       - "crates/ruff_python_parser/**"
       - "scripts/memory_report.py"
+      - "scripts/setup_primer_project.py"
+      - "scripts/setup_primer_project.py.lock"
       - ".github/workflows/memory_report.yaml"
       - ".github/actions/setup-ruff-workspace/action.yml"
       - "Cargo.lock"

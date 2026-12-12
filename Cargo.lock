@@ -170,9 +170,9 @@ dependencies = [
 
 [[package]]
 name = "arc-swap"
-version = "1.9.3"
+version = "1.9.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "380962b3d93b99642e50b9febf72c071e97e8b32d86eae9cf4ef582bb960ae6e"
+checksum = "db4c94f57a570fce5d381be3289b3f79aef6332d72948fe82ab5772e423ccf92"
 dependencies = [
  "rustversion",
 ]
@@ -394,9 +394,9 @@ checksum = "613afe47fcd5fac7ccf1db93babcb082c5994d996f20b8b159f2ad1658eb5724"
 
 [[package]]
 name = "chacha20"
-version = "0.10.0"
+version = "0.10.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "6f8d983286843e49675a4b7a2d174efe136dc93a18d69130dd18198a6c167601"
+checksum = "65c35e4b699c7e15ccbe7ee35c005e4fc0a278d22238a2857e6ce2dadeda1b06"
 dependencies = [
  "cfg-if",
  "cpufeatures 0.3.0",
@@ -904,38 +904,6 @@ dependencies = [
  "fancy-regex",
  "libtest-mimic",
  "walkdir",
-]
-
-[[package]]
-name = "defmt"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "a6e524506490a1953d237cb87b1cfc1e46f88c18f10a22dfe0f507dc6bfc7f7f"
-dependencies = [
- "bitflags 1.3.2",
- "defmt-macros",
-]
-
-[[package]]
-name = "defmt-macros"
-version = "1.1.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0a27770e9c8f719a79d8b638281f4d828f77d8fd61e0bd94451b9b85e576a0b"
-dependencies = [
- "defmt-parser",
- "proc-macro-error2",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
-]
-
-[[package]]
-name = "defmt-parser"
-version = "1.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "10d60334b3b2e7c9d91ef8150abfb6fa4c1c39ebbcf4a81c2e346aad939fee3e"
-dependencies = [
- "thiserror 2.0.21",
 ]
 
 [[package]]
@@ -1711,11 +1679,10 @@ checksum = "4a5f13b858c8d314ee3e8f639011f7ccefe71f97f96e50151fb991f267928e2c"
 
 [[package]]
 name = "jiff"
-version = "0.2.38"
+version = "0.2.41"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "b2b005715dcbeb0089a3c0dab99f2ff1cc3b2525323552703d648585d342a383"
+checksum = "fcefdcefac59ac8f8401852e3427d55610481fc41e6625c39bac62d2d771623a"
 dependencies = [
- "defmt",
  "jiff-core",
  "jiff-static",
  "jiff-tzdb-platform",
@@ -1728,18 +1695,18 @@ dependencies = [
 
 [[package]]
 name = "jiff-core"
-version = "0.1.0"
+version = "0.1.8"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "7feca88439efe53da3754500c1851dedf3cb36c524dd5cf8225cc0794de95d09"
+checksum = "e599b80292e597019b8b3e392de3f4bea2959ddfb8c7dff60e035e9e311a2c1b"
 dependencies = [
- "defmt",
+ "log",
 ]
 
 [[package]]
 name = "jiff-static"
-version = "0.2.38"
+version = "0.2.41"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2cc9817253cf7c7ee4684451bd327e88d6f3658014e54a29198625590650695c"
+checksum = "203edf9b0ce4083ec8fbf4adc823eac89768ea994b4953fc0dab1b90083234dd"
 dependencies = [
  "jiff-core",
  "proc-macro2",
@@ -1997,7 +1964,7 @@ dependencies = [
  "similar 3.2.1",
  "smallvec",
  "thiserror 2.0.21",
- "toml 1.1.8+spec-1.1.0",
+ "toml 1.2.1+spec-1.1.0",
  "toml_parser",
  "tracing",
 ]
@@ -2119,9 +2086,9 @@ checksum = "61807f77802ff30975e01f4f071c8ba10c022052f98b3294119f3e615d13e5be"
 
 [[package]]
 name = "notify"
-version = "8.2.1"
+version = "8.2.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "82f812702fbc75d35416d3f884e04925be7e9498f4eceea2e24ba34559284674"
+checksum = "c41a04a5f59df9322cc657286dd2d79f90816119b22c5f847607c850110205ab"
 dependencies = [
  "bitflags 2.13.2",
  "inotify",
@@ -2545,9 +2512,9 @@ dependencies = [
 
 [[package]]
 name = "pin-project-lite"
-version = "0.2.16"
+version = "0.2.19"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3b3cff922bd51709b605d9ead9aa71031d81447142d828eb4a6eba76fe619f9b"
+checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pkg-config"
@@ -2633,28 +2600,6 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e67ba7e9b2b56446f1d419b1d807906278ffa1a658a8a5d8a39dcb1f5a78614f"
 dependencies = [
  "toml_edit",
-]
-
-[[package]]
-name = "proc-macro-error-attr2"
-version = "2.0.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "96de42df36bb9bba5542fe9f1a054b8cc87e172759a1868aa05c1f3acc89dfc5"
-dependencies = [
- "proc-macro2",
- "quote",
-]
-
-[[package]]
-name = "proc-macro-error2"
-version = "2.0.1"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "11ec05c52be0a07b08061f7dd003e7d7092e0472bc731b4af7bb1ef876109802"
-dependencies = [
- "proc-macro-error-attr2",
- "proc-macro2",
- "quote",
- "syn 2.0.119",
 ]
 
 [[package]]
@@ -2966,7 +2911,7 @@ dependencies = [
 
 [[package]]
 name = "ruff"
-version = "0.17.6"
+version = "0.17.7"
 dependencies = [
  "anyhow",
  "assert_fs",
@@ -3022,7 +2967,7 @@ dependencies = [
  "test-case",
  "thiserror 2.0.21",
  "tikv-jemallocator",
- "toml 1.1.8+spec-1.1.0",
+ "toml 1.2.1+spec-1.1.0",
  "tracing",
  "walkdir",
  "wild",
@@ -3030,7 +2975,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_annotate_snippets"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "anstream 1.0.0",
  "anstyle",
@@ -3076,7 +3021,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_cache"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "char_str",
  "filetime",
@@ -3090,7 +3035,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_command_line"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "argfile",
  "clap",
@@ -3099,7 +3044,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_db"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "anstyle",
  "arc-swap",
@@ -3182,7 +3127,7 @@ dependencies = [
  "similar 3.2.1",
  "strum",
  "tempfile",
- "toml 1.1.8+spec-1.1.0",
+ "toml 1.2.1+spec-1.1.0",
  "tracing",
  "tracing-indicatif",
  "tracing-subscriber",
@@ -3195,7 +3140,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_diagnostics"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "get-size2",
  "is-macro",
@@ -3205,7 +3150,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_formatter"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "drop_bomb",
  "ruff_cache",
@@ -3221,7 +3166,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_graph"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "anyhow",
  "clap",
@@ -3242,7 +3187,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_index"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "get-size2",
  "ruff_macros",
@@ -3252,7 +3197,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_linter"
-version = "0.17.6"
+version = "0.17.7"
 dependencies = [
  "aho-corasick",
  "anyhow",
@@ -3306,7 +3251,7 @@ dependencies = [
  "tempfile",
  "test-case",
  "thiserror 2.0.21",
- "toml 1.1.8+spec-1.1.0",
+ "toml 1.2.1+spec-1.1.0",
  "typed-arena",
  "unicode-normalization",
  "unicode-width",
@@ -3314,7 +3259,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_macros"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "heck",
  "itertools 0.15.0",
@@ -3327,7 +3272,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_markdown"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "insta",
  "regex",
@@ -3358,14 +3303,14 @@ dependencies = [
 
 [[package]]
 name = "ruff_memory_usage"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "get-size2",
 ]
 
 [[package]]
 name = "ruff_notebook"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "anyhow",
  "rand 0.10.3",
@@ -3381,14 +3326,14 @@ dependencies = [
 
 [[package]]
 name = "ruff_options_metadata"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "serde",
 ]
 
 [[package]]
 name = "ruff_python_ast"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "aho-corasick",
  "arrayvec",
@@ -3424,7 +3369,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_python_codegen"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "ruff_python_ast",
  "ruff_python_literal",
@@ -3436,7 +3381,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_python_edits"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "ruff_python_ast",
  "ruff_python_parser",
@@ -3446,7 +3391,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_python_formatter"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "anyhow",
  "clap",
@@ -3479,7 +3424,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_python_importer"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "anyhow",
  "insta",
@@ -3494,7 +3439,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_python_index"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "ruff_python_ast",
  "ruff_python_parser",
@@ -3505,7 +3450,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_python_literal"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "bitflags 2.13.2",
  "icu_normalizer",
@@ -3516,7 +3461,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_python_parser"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",
@@ -3547,7 +3492,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_python_semantic"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "bitflags 2.13.2",
  "insta",
@@ -3568,7 +3513,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_python_stdlib"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "bitflags 2.13.2",
  "unicode-ident",
@@ -3576,7 +3521,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_python_trivia"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "bstr",
  "itertools 0.15.0",
@@ -3600,7 +3545,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_ranged_value"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "get-size2",
  "ruff_db",
@@ -3608,12 +3553,12 @@ dependencies = [
  "ruff_text_size",
  "schemars",
  "serde",
- "toml 1.1.8+spec-1.1.0",
+ "toml 1.2.1+spec-1.1.0",
 ]
 
 [[package]]
 name = "ruff_server"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "anyhow",
  "crossbeam",
@@ -3651,7 +3596,7 @@ dependencies = [
  "tempfile",
  "test-case",
  "thiserror 2.0.21",
- "toml 1.1.8+spec-1.1.0",
+ "toml 1.2.1+spec-1.1.0",
  "tracing",
  "tracing-log",
  "tracing-subscriber",
@@ -3659,7 +3604,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_source_file"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "get-size2",
  "memchr",
@@ -3669,7 +3614,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_text_size"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "get-size2",
  "schemars",
@@ -3680,7 +3625,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_unicode_names2"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "phf 0.14.0",
  "rand 0.10.3",
@@ -3689,7 +3634,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_unicode_names2_generator"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "phf_codegen 0.14.0",
  "rand 0.10.3",
@@ -3697,7 +3642,7 @@ dependencies = [
 
 [[package]]
 name = "ruff_wasm"
-version = "0.17.6"
+version = "0.17.7"
 dependencies = [
  "console_error_panic_hook",
  "console_log",
@@ -3718,13 +3663,14 @@ dependencies = [
  "ruff_workspace",
  "serde",
  "serde-wasm-bindgen",
+ "toml 1.2.1+spec-1.1.0",
  "wasm-bindgen",
  "wasm-bindgen-test",
 ]
 
 [[package]]
 name = "ruff_workspace"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "anyhow",
  "colored",
@@ -3761,7 +3707,7 @@ dependencies = [
  "shellexpand",
  "strum",
  "tempfile",
- "toml 1.1.8+spec-1.1.0",
+ "toml 1.2.1+spec-1.1.0",
  "unicode-normalization",
 ]
 
@@ -3909,9 +3855,9 @@ checksum = "d767eb0aabc880b29956c35734170f26ed551a859dbd361d140cdbeca61ab1e2"
 
 [[package]]
 name = "serde"
-version = "1.0.229"
+version = "1.0.228"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4148590afebada386688f18773da617792bf2ef03ffc1e4cbd2b1d45b023e0ba"
+checksum = "9a8e94ea7f378bd32cbbd37198a4a91436180c5bb472411e48b5ec2e2124ae9e"
 dependencies = [
  "serde_core",
  "serde_derive",
@@ -3930,22 +3876,22 @@ dependencies = [
 
 [[package]]
 name = "serde_core"
-version = "1.0.229"
+version = "1.0.228"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "67dca2c9c51e58a4791a4b1ed58308b39c64224d349a935ab5039aa360942a48"
+checksum = "41d385c7d4ca58e59fc732af25c3983b67ac852c1a25000afe1175de458b67ad"
 dependencies = [
  "serde_derive",
 ]
 
 [[package]]
 name = "serde_derive"
-version = "1.0.229"
+version = "1.0.228"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "e7a5d71263a5a7d47b41f6b3f06ba276f10cc18b0931f1799f710578e2309348"
+checksum = "d540f220d3187173da220f885ab66608367b6574e925011a9353e4badda91d79"
 dependencies = [
  "proc-macro2",
  "quote",
- "syn 3.0.9",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -3974,9 +3920,9 @@ dependencies = [
 
 [[package]]
 name = "serde_spanned"
-version = "1.1.2"
+version = "1.1.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4e7523beb55eece201a2356bee0bbca0d1ab466c14c07703b2e0ee6d42cb0c2c"
+checksum = "9c187e0a369471c550af028cba56d4f4fa2a489ad28151ae95a4d340a2a8b782"
 dependencies = [
  "serde_core",
 ]
@@ -4060,9 +4006,9 @@ checksum = "0c790de23124f9ab44544d7ac05d60440adc586479ce501c1d6d7da3cd8c9cf5"
 
 [[package]]
 name = "smallvec"
-version = "1.16.4"
+version = "1.16.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d0d5d4b1981b8bbbb7aed204cae5726d683d5d6ac7e74ec54122ea28f315e7c8"
+checksum = "149309498a5f7334b12ddae0cad8aba81ce785fe91755068867e017cf98fee46"
 
 [[package]]
 name = "snapbox"
@@ -4424,14 +4370,14 @@ dependencies = [
 
 [[package]]
 name = "toml"
-version = "1.1.8+spec-1.1.0"
+version = "1.2.1+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "20489e00e4d8741d6be680764cc12e270655e375a20d1011e844a9c3379e678d"
+checksum = "d5755c51863cdac711f1956baf8eb9588e060755f7d3c4c979e70ea1e1f32cd7"
 dependencies = [
  "indexmap",
  "serde_core",
  "serde_spanned",
- "toml_datetime 1.1.2+spec-1.1.0",
+ "toml_datetime 1.1.3+spec-1.1.0",
  "toml_parser",
  "toml_writer",
  "winnow 1.0.0",
@@ -4448,9 +4394,9 @@ dependencies = [
 
 [[package]]
 name = "toml_datetime"
-version = "1.1.2+spec-1.1.0"
+version = "1.1.3+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "2b86d767906c6c42421dcba507eb9d203e779497710a47782a224bb871653053"
+checksum = "173f25c883cd2176a2d8212155638c0a60d484a9d84546d270866f40f56b6e49"
 dependencies = [
  "serde_core",
 ]
@@ -4462,7 +4408,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d2153edc6955a6c354fad8f5efd38b6a8769bdccf9fe50f8e1329f81b0baa5d7"
 dependencies = [
  "indexmap",
- "toml_datetime 1.1.2+spec-1.1.0",
+ "toml_datetime 1.1.3+spec-1.1.0",
  "toml_parser",
  "winnow 1.0.0",
 ]
@@ -4477,10 +4423,21 @@ dependencies = [
 ]
 
 [[package]]
+name = "toml_wasm"
+version = "0.0.0"
+dependencies = [
+ "serde",
+ "serde-wasm-bindgen",
+ "toml 1.2.1+spec-1.1.0",
+ "toml_parser",
+ "wasm-bindgen",
+]
+
+[[package]]
 name = "toml_writer"
-version = "1.1.3+spec-1.1.0"
+version = "1.2.0+spec-1.1.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "06bdbd8cfc056b8d2e2e85f29b56a3bdbecb527cef81eb39e3e7b98af4652770"
+checksum = "009dbb7700f11c55ef83aebbe4c0e9cf1f1ac0844bd8d6f00dc38f302026e13a"
 
 [[package]]
 name = "tracing"
@@ -4600,7 +4557,7 @@ dependencies = [
  "tempfile",
  "test-case",
  "tikv-jemallocator",
- "toml 1.1.8+spec-1.1.0",
+ "toml 1.2.1+spec-1.1.0",
  "tracing",
  "tracing-flame",
  "tracing-subscriber",
@@ -4618,7 +4575,7 @@ dependencies = [
 
 [[package]]
 name = "ty_combine"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "ordermap",
  "ruff_db",
@@ -4652,7 +4609,7 @@ dependencies = [
  "ruff_text_size",
  "serde",
  "tempfile",
- "toml 1.1.8+spec-1.1.0",
+ "toml 1.2.1+spec-1.1.0",
  "ty_ide",
  "ty_module_resolver",
  "ty_project",
@@ -4699,7 +4656,7 @@ dependencies = [
 
 [[package]]
 name = "ty_module_resolver"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "anyhow",
  "camino",
@@ -4768,7 +4725,7 @@ dependencies = [
  "strum_macros",
  "tempfile",
  "thiserror 2.0.21",
- "toml 1.1.8+spec-1.1.0",
+ "toml 1.2.1+spec-1.1.0",
  "tracing",
  "ty_combine",
  "ty_module_resolver",
@@ -4780,7 +4737,7 @@ dependencies = [
 
 [[package]]
 name = "ty_python_core"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",
@@ -4815,7 +4772,7 @@ dependencies = [
 
 [[package]]
 name = "ty_python_semantic"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "anyhow",
  "bitflags 2.13.2",
@@ -4917,7 +4874,7 @@ dependencies = [
 
 [[package]]
 name = "ty_site_packages"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "camino",
  "colored",
@@ -4938,7 +4895,7 @@ dependencies = [
 
 [[package]]
 name = "ty_static"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "ruff_macros",
 ]
@@ -4962,7 +4919,7 @@ dependencies = [
  "salsa",
  "serde",
  "tempfile",
- "toml 1.1.8+spec-1.1.0",
+ "toml 1.2.1+spec-1.1.0",
  "tracing",
  "ty_module_resolver",
  "ty_python_core",
@@ -4972,7 +4929,7 @@ dependencies = [
 
 [[package]]
 name = "ty_vendored"
-version = "0.0.23"
+version = "0.0.24"
 dependencies = [
  "path-slash",
  "ruff_db",
@@ -5121,9 +5078,9 @@ checksum = "06abde3611657adf66d383f00b093d7faecc7fa57071cce2578660c9f1010821"
 
 [[package]]
 name = "uuid"
-version = "1.29.0"
+version = "1.29.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a0e2d11620c50695fe12bbbfde96b3477fe606e7284c22d505c12ce51214514"
+checksum = "bed99139f7dac9b5cfe5f17be4d66dc7079a34dee1d74bcc77217119240e267c"
 dependencies = [
  "js-sys",
  "wasm-bindgen",

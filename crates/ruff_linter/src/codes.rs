@@ -566,13 +566,13 @@ pub fn code_to_rule(linter: Linter, code: &str) -> Option<(RuleStatus, Rule)> {
         (Flake8Comprehensions, "09") => rules::flake8_comprehensions::rules::UnnecessaryLiteralWithinTupleCall,
         (Flake8Comprehensions, "10") => rules::flake8_comprehensions::rules::UnnecessaryLiteralWithinListCall,
         (Flake8Comprehensions, "11") => rules::flake8_comprehensions::rules::UnnecessaryListCall,
-        (Flake8Comprehensions, "13") => rules::flake8_comprehensions::rules::UnnecessaryCallAroundSorted,
+        (Flake8Comprehensions, "13") => rules::flake8_comprehensions::rules::UnnecessaryListCallAroundSorted,
         (Flake8Comprehensions, "14") => rules::flake8_comprehensions::rules::UnnecessaryDoubleCastOrProcess,
         (Flake8Comprehensions, "15") => rules::flake8_comprehensions::rules::UnnecessarySubscriptReversal,
         (Flake8Comprehensions, "16") => rules::flake8_comprehensions::rules::UnnecessaryComprehension,
         (Flake8Comprehensions, "17") => rules::flake8_comprehensions::rules::UnnecessaryMap,
         (Flake8Comprehensions, "18") => rules::flake8_comprehensions::rules::UnnecessaryLiteralWithinDictCall,
-        (Flake8Comprehensions, "19") => rules::flake8_comprehensions::rules::UnnecessaryComprehensionInCall,
+        (Flake8Comprehensions, "19") => rules::flake8_comprehensions::rules::UnnecessaryComprehensionInAnyOrAll,
         (Flake8Comprehensions, "20") => rules::flake8_comprehensions::rules::UnnecessaryDictComprehensionForIterable,
 
         // flake8-debugger
@@ -1373,10 +1373,13 @@ pub fn code_to_rule(linter: Linter, code: &str) -> Option<(RuleStatus, Rule)> {
         (Flake8Logging, "015") => rules::flake8_logging::rules::RootLoggerCall,
 
         // Rules that belong only to categories, without linter groups or codes.
+        () => rules::ruff::rules::EmptyPercentFormatCell,
         () => rules::ruff::rules::PytestFixtureAutouse,
         () => rules::ruff::rules::SharedClockMock,
         () => rules::ruff::rules::TarfileIgnoreZerosTrue,
+        () => rules::flake8_comprehensions::rules::UnnecessaryComprehensionInReduction,
         () => rules::ruff::rules::UnnecessaryRegularExpressionCompile,
+        () => rules::flake8_comprehensions::rules::UnnecessaryReversedCallAroundSorted,
 
         _ => return None,
     })

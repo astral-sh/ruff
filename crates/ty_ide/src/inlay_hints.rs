@@ -1218,7 +1218,6 @@ mod tests {
             return "a" if isinstance(x, str) else 0
         "#);
 
-        // TODO: Show a `str` return-type hint once async return-type inference is supported.
         let mut test = return_type_hint_test(
             r#"
         async def asynchronous(x: int):
@@ -1227,8 +1226,30 @@ mod tests {
         );
         assert_snapshot!(test.inlay_hints(), @r#"
 
-        async def asynchronous(x: int):
+        async def asynchronous(x: int)[ -> str]:
             return f"{x}"
+
+        ---------------------------------------------
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/builtins.pyi:LL:7
+           |
+        LL | class str(Sequence[str]):
+           |       ^^^
+        info: Source
+          --> main2.py:LL:36
+           |
+        LL | async def asynchronous(x: int)[ -> str]:
+           |                                    ^^^
+
+        ---------------------------------------------
+        info[inlay-hint-edit]: Inlay hint edits
+        --> main.py:1:1
+          |
+        1 |
+          - async def asynchronous(x: int):
+        2 + async def asynchronous(x: int) -> str:
+        3 |     return f"{x}"
+          |
         "#);
     }
 
@@ -3309,6 +3330,35 @@ Source with applied edits:
         8 | x[: Literal[Color.RED]] = Color.RED
           |                   ^^^
         ");
+    }
+
+    #[test]
+    fn enum_member_name_that_is_not_an_identifier() {
+        // Both branches get a hint. Only the first offers an edit because `Color["not-green"]`
+        // isn't a valid argument to `Literal` in a type annotation.
+        let test = inlay_hint_test(
+            r#"
+            from enum import Enum
+
+            Color = Enum("Color", ["RED", "not-green"])
+
+            def f(color: Color) -> None:
+                <START>if color is Color.RED:
+                    red = color
+                else:
+                    other = color<END>
+            "#,
+        );
+
+        let hints = test.collect_hints(&InlayHintSettings::default());
+        assert_eq!(hints.len(), 2);
+        assert_eq!(hints[0].display().to_string(), ": Literal[Color.RED]");
+        assert!(!hints[0].text_edits.is_empty());
+        assert_eq!(
+            hints[1].display().to_string(),
+            r#": Literal[Color["not-green"]]"#
+        );
+        assert!(hints[1].text_edits.is_empty());
     }
 
     #[test]

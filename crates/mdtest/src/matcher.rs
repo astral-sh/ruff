@@ -3,11 +3,11 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::LazyLock;
 
 use colored::Colorize;
-use path_slash::PathExt;
 use ruff_db::Db;
 use ruff_db::PythonFile;
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId};
@@ -16,6 +16,7 @@ use ruff_db::parsed::parsed_module;
 use ruff_db::source::{SourceText, line_index, source_text};
 use ruff_python_ast::PythonVersion;
 use ruff_source_file::{LineIndex, OneIndexed};
+use ruff_text_size::TextSize;
 use smallvec::SmallVec;
 
 use crate::RunOptions;
@@ -92,18 +93,27 @@ struct LineFailures {
     range: Range<usize>,
 }
 
+#[derive(Debug)]
+pub struct InlineSnapshots {
+    /// Diagnostics matched by `# snapshot` assertions in this run, in rendering order.
+    pub(super) diagnostics: Vec<Diagnostic>,
+    /// Start offsets of lines in the embedded file targeted by `# snapshot` assertions
+    /// qualified for another run.
+    pub(super) inactive: BTreeSet<TextSize>,
+}
+
 pub fn match_file(
     db: &dyn Db,
     file: File,
     python_version: PythonVersion,
     diagnostics: &[Diagnostic],
     options: RunOptions,
-) -> Result<Vec<Diagnostic>, FailuresByLine> {
+) -> Result<InlineSnapshots, FailuresByLine> {
     // Parse assertions from comments in the file, and get diagnostics from the file; both
     // ordered by line number.
     let source = source_text(db, file);
     let line_index = line_index(db, file);
-    let (assertions, diagnostics) = if file.path(db).extension() == Some("toml") {
+    let (mut assertions, diagnostics) = if file.path(db).extension() == Some("toml") {
         let assertions =
             InlineFileAssertions::from_file(source.as_str(), AssertionSource::Toml, &line_index);
         let diagnostics = SortedDiagnostics::new(diagnostics, &|diagnostic_range| {
@@ -129,6 +139,36 @@ pub fn match_file(
         (assertions, diagnostics)
     };
 
+    // An assertion qualified for another run is inactive in this run. For example,
+    // `# snapshot(preview)` is inactive in stable mode. Group stacked comments before
+    // filtering so a `# error(stable)` above it still targets the statement below it.
+    let mut failures = FailuresByLine::default();
+    let mut inactive = BTreeSet::new();
+    let qualifiers = options.qualifiers.unwrap_or(options.qualifier.as_slice());
+    assertions.retain(|line_number, assertion| {
+        let (UnparsedAssertion::Error(_, Some(qualifier))
+        | UnparsedAssertion::Snapshot(_, Some(qualifier))) = assertion
+        else {
+            return true;
+        };
+        if Some(*qualifier) == options.qualifier {
+            return true;
+        }
+        if options.qualifier.is_none() {
+            return false;
+        }
+        if !qualifiers.contains(qualifier) {
+            let message = format!(
+                "No run matches `({qualifier})`. Available qualifiers: {}.",
+                qualifiers.join(", ")
+            );
+            failures.push(line_number, vec![Failure::new(message)]);
+        } else if matches!(assertion, UnparsedAssertion::Snapshot(..)) {
+            inactive.insert(line_index.line_start(line_number, source.as_str()));
+        }
+        false
+    });
+
     let mut line_diagnostics = diagnostics.iter_lines();
 
     // Get iterators over assertions and diagnostics grouped by line, in ascending line order.
@@ -137,7 +177,6 @@ pub fn match_file(
     let mut current_diagnostics = line_diagnostics.next();
 
     let matcher = Matcher::from_file(db, file, options);
-    let mut failures = FailuresByLine::default();
     let mut snapshot_diagnostics: Vec<Diagnostic> = Vec::new();
 
     loop {
@@ -195,7 +234,10 @@ pub fn match_file(
         // We need to re-sort the diagnostics because matching uses `swap_remove` internally, which can change ordering.
         snapshot_diagnostics
             .sort_unstable_by(|a, b| a.rendering_sort_key(&db).cmp(&b.rendering_sort_key(&db)));
-        Ok(snapshot_diagnostics)
+        Ok(InlineSnapshots {
+            diagnostics: snapshot_diagnostics,
+            inactive,
+        })
     } else {
         Err(failures)
     }
@@ -292,14 +334,12 @@ fn discard_todo_metadata(ty: &str) -> Cow<'_, str> {
 /// tests, since in some edge cases the display of a type can include a path to the
 /// file in which the type was defined (e.g. `foo.bar.A @ src/foo/bar.py:10:5` on Unix,
 /// but `foo.bar.A @ src\foo\bar.py:10:5` on Windows).
-fn normalize_paths(ty: &str) -> Cow<'_, str> {
+pub(crate) fn normalize_paths(ty: &str) -> Cow<'_, str> {
     static PATH_IN_CLASS_DISPLAY_REGEX: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"( @ )([^\.]+?)(\.pyi?:\d)").unwrap());
+        LazyLock::new(|| regex::Regex::new(r"( @ )(.+?)(\.pyi?:\d)").unwrap());
 
     fn normalize_path_captures(path_captures: &regex::Captures) -> String {
-        let normalized_path = std::path::Path::new(&path_captures[2])
-            .to_slash()
-            .expect("Python module paths should be valid UTF-8");
+        let normalized_path = path_captures[2].replace('\\', "/");
 
         format!(
             "{}{}{}",
@@ -591,6 +631,7 @@ mod tests {
             .map(|diagnostic| diagnostic.into_diagnostic(file))
             .collect();
         super::match_file(&db, file, PythonVersion::latest_ty(), &diagnostics, options)
+            .map(|s| s.diagnostics)
     }
 
     fn assert_fail(result: Result<Vec<Diagnostic>, FailuresByLine>, messages: &[(usize, &[&str])]) {
@@ -647,6 +688,7 @@ mod tests {
         };
         let options = RunOptions {
             default_error_rule: Some("example-rule"),
+            ..RunOptions::default()
         };
 
         assert_ok(&get_result_with_options(
