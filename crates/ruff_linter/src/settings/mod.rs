@@ -1020,6 +1020,8 @@ mod tests {
         	swap-with-temporary-variable (PLR1712),
         	unnecessary-lambda (PLW0108),
         	redefined-slots-in-subclass (PLW0244),
+        	functional-typed-dict (UP013),
+        	redundant-open-modes (UP015),
         	manual-str-enum (UP042),
         	while-one (UP048),
         	deprecated-abc-decorator (UP051),
@@ -1071,6 +1073,9 @@ mod tests {
         Removed in preview:
         [
         	exec (S102),
+        	lru-cache-call-without-arguments (UP011),
+        	extraneous-parentheses (UP034),
+        	unnecessary-class-parentheses (UP039),
         ]
         ");
     }
