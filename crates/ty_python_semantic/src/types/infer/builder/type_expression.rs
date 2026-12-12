@@ -8,6 +8,7 @@ use ruff_python_ast::token::parenthesized_range;
 use ruff_python_ast::{self as ast, PythonVersion};
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextRange};
+use ty_module_resolver::KnownModule;
 
 use super::{DeferredExpressionState, InferenceRegion, TypeInferenceBuilder};
 use crate::types::call::CallArguments;
@@ -39,7 +40,10 @@ use crate::types::{
     TypeContext, TypeFormType, TypeGuardType, TypeIsType, TypeMapping, TypeVarKind, UnionBuilder,
     UnionType, any_over_type, binding_type, todo_type,
 };
-use crate::{FxOrderSet, SemanticModel, add_inferred_python_version_hint_to_diagnostic};
+use crate::{
+    Db, FxOrderSet, ProgramEnvironment, SemanticModel,
+    add_inferred_python_version_hint_to_diagnostic,
+};
 
 /// The type an annotation denotes and, when valid in the enclosing `|`'s context, its runtime value.
 /// For example, `bool | int` denotes `int` but evaluates to a union object.
@@ -1334,6 +1338,62 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         left_type_value: Type<'db>,
         right_type_value: Type<'db>,
     ) {
+        /// Typeshed annotates `__or__` and `__ror__` on `type` and `types.GenericAlias` as
+        /// accepting `Any`, so dunder lookup can miss invalid unions with non-enum literals,
+        /// including strings bound to PEP 613 aliases.
+        fn rejects_literal<'db>(
+            db: &'db dyn Db,
+            env: &ProgramEnvironment<'db>,
+            ty: Type<'db>,
+        ) -> bool {
+            match ty {
+                // `typing._GenericAlias`es are actually more lenient than `types.GenericAlias`es.
+                // We don't generally try to distinguish between the two, but we do happen to know
+                // that everything in these specific modules is implemented in C, so it'll be a
+                // `types.GenericAlias` when parametrized rather than a `typing._GenericAlias`.
+                Type::GenericAlias(alias) => alias.origin(db).known(db).is_some_and(|class| {
+                    matches!(
+                        class.canonical_module(env.python_version(db)),
+                        KnownModule::Builtins | KnownModule::Types
+                    )
+                }),
+
+                // `typing.Type[]` is actually more lenient than `type[]` here:
+                // the first can be unioned with strings using `|`, while the
+                // second cannot. But `typing.Type[]` is deprecated since 3.9,
+                // so we don't try to account for that here.
+                Type::KnownInstance(KnownInstanceType::TypeGenericAlias(_)) => true,
+
+                Type::KnownInstance(KnownInstanceType::TypeAliasType(_)) => true,
+
+                Type::KnownInstance(KnownInstanceType::UnionType(instance)) => {
+                    // if `rejects_literal` returns `false` for any element, it probably means
+                    // that the element is a `TypeVar` or similar. If that's the case, the union
+                    // will be a `typing.py` union rather than a `types.UnionType` union, and
+                    // `typing.py` unions can be `|`'d with a string literal even on Python <3.14
+                    env.python_version(db) < PythonVersion::PY314
+                        && instance
+                            .value_expression_types(db, env)
+                            .all(|element| rejects_literal(db, env, element))
+                }
+
+                Type::ClassLiteral(class) => matches!(
+                    class
+                        .inferred_metaclass(db)
+                        .for_inheritance(db, env)
+                        .to_class_type(db)
+                        .and_then(|metaclass| metaclass.known(db)),
+                    Some(
+                        KnownClass::Type
+                            | KnownClass::ABCMeta
+                            | KnownClass::ProtocolMeta
+                            | KnownClass::EnumType
+                    )
+                ),
+                _ => false,
+            }
+        }
+
         let db = self.db();
         let env = self.program_environment();
         let dunder_fails = Type::try_call_bin_op(
@@ -1345,35 +1405,20 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         )
         .is_err();
 
-        // As well as trying the normal dunder lookup,
-        // we also check for the case where one of the operands is a class-literal type
-        // or generic-alias type and the other is a string literal. The normal dunder lookup
-        // fails to catch this error, since typeshed annotates `type.__(r)or__` as accepting `Any`.
-        // ABCMeta and _ProtocolMeta inherit these operators unchanged. The typeshed
-        // protocol fallback does not establish a custom operator either.
-        let should_emit_error = if dunder_fails {
-            true
-        } else {
-            let literal = match (left_type_value, right_type_value) {
-                (Type::ClassLiteral(class), Type::LiteralValue(literal))
-                | (Type::LiteralValue(literal), Type::ClassLiteral(class))
-                    if matches!(
-                        class
-                            .inferred_metaclass(db)
-                            .for_inheritance(db, env)
-                            .to_class_type(db)
-                            .and_then(|metaclass| metaclass.known(db)),
-                        Some(KnownClass::Type | KnownClass::ABCMeta | KnownClass::ProtocolMeta)
-                    ) =>
-                {
-                    Some(literal)
+        let should_emit_error = dunder_fails
+            || match (left_type_value, right_type_value) {
+                (Type::LiteralValue(literal), other) | (other, Type::LiteralValue(literal)) => {
+                    // arbitrary enum members can overload `__(r)or__`, so we don't know that they definitely
+                    // cannot be combined with other literal types using `|` (and `dunder_fails` will probably
+                    // already be `false` in the earlier check if their custom `__(r)or__` rejects strings)
+                    !literal.is_enum() && rejects_literal(db, env, other)
                 }
-                (Type::GenericAlias(_), Type::LiteralValue(literal))
-                | (Type::LiteralValue(literal), Type::GenericAlias(_)) => Some(literal),
-                _ => None,
+                (Type::KnownInstance(KnownInstanceType::LiteralStringAlias(_)), other)
+                | (other, Type::KnownInstance(KnownInstanceType::LiteralStringAlias(_))) => {
+                    rejects_literal(db, env, other)
+                }
+                _ => false,
             };
-            literal.is_some_and(|literal| !literal.is_enum())
-        };
 
         if should_emit_error
             && let Some(builder) = self.context.report_lint(&UNSUPPORTED_OPERATOR, binary)
@@ -1422,9 +1467,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     accessed",
                 ),
                 _ => {
-                    let python_version = self.program_environment().python_version(db);
-
-                    if python_version < PythonVersion::PY314 {
+                    if env.python_version(db) < PythonVersion::PY314 {
                         diagnostic.info(format_args!(
                             "All {}s are evaluated at \
                             runtime by default on Python <3.14",
@@ -1436,14 +1479,21 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                             &mut diagnostic,
                             "inferring types",
                         );
-                        if binary.left.is_string_literal_expr()
-                            || binary.right.is_string_literal_expr()
-                        {
-                            diagnostic.help(
-                                "Put quotes around the whole union \
+                    }
+                    let is_likely_stringized_annotation = |expr: &ast::Expr, ty: Type<'db>| {
+                        expr.is_string_literal_expr()
+                            || matches!(
+                                ty,
+                                Type::KnownInstance(KnownInstanceType::LiteralStringAlias(_))
+                            )
+                    };
+                    if is_likely_stringized_annotation(&binary.left, left_type_value)
+                        || is_likely_stringized_annotation(&binary.right, right_type_value)
+                    {
+                        diagnostic.help(
+                            "Put quotes around the whole union \
                                 rather than just certain elements",
-                            );
-                        }
+                        );
                     }
                 }
             }
