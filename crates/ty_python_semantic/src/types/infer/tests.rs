@@ -1449,6 +1449,41 @@ value.bit_count()
 }
 
 #[test]
+fn variadic_and_literal_overload_filters_skip_generic_inference() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_dedented(
+        "/src/api.pyi",
+        r#"
+from typing import Literal, overload
+
+@overload
+def f(mode: Literal[0, 1], x: int) -> int: ...
+@overload
+def f[T](mode: Literal[2], x: T) -> T: ...
+@overload
+def f(mode: Literal[0, 2], *xs: str) -> str: ...
+"#,
+    )?;
+    db.write_dedented(
+        "/src/main.py",
+        r#"
+from api import f
+
+def test(xs: list[int], ys: list[str]) -> tuple[int, int, str]:
+    return f(0, *xs), f(1, *xs), f(2, *ys)
+"#,
+    )?;
+
+    // The variadic overload fails on the element type for mode 0 and on the literal
+    // for mode 1. The literal rules out the generic overload in both cases.
+    // For mode 2, the variadic match itself rules out the generic overload.
+    assert_file_diagnostics(&db, "/src/main.py", &[]);
+    let events = db.take_salsa_events();
+    assert_function_query_was_not_run_by_name(&db, "infer_generic_arguments", None, &events);
+    Ok(())
+}
+
+#[test]
 fn suppressed_call_error_skips_callable_description() -> anyhow::Result<()> {
     let mut db = setup_db();
     let path = "/src/main.py";
