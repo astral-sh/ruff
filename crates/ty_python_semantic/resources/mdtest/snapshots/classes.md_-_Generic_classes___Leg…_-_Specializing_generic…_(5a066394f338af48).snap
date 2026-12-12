@@ -13,91 +13,212 @@ mdtest path: crates/ty_python_semantic/resources/mdtest/generics/legacy/classes.
 ## mdtest_snippet.py
 
 ```
- 1 | from typing_extensions import Generic, Literal, TypeVar
- 2 | 
- 3 | T = TypeVar("T")
- 4 | 
- 5 | class C(Generic[T]):
- 6 |     x: T
- 7 | 
- 8 | reveal_type(C[int]())  # revealed: C[int]
- 9 | reveal_type(C[Literal[5]]())  # revealed: C[Literal[5]]
-10 | # error: [invalid-type-arguments] "Too many type arguments to class `C`: expected 1, got 2"
-11 | reveal_type(C[int, int]())  # revealed: C[Unknown]
-12 | from typing import Union
-13 | 
-14 | BoundedT = TypeVar("BoundedT", bound=int)
-15 | BoundedByUnionT = TypeVar("BoundedByUnionT", bound=Union[int, str])
-16 | 
-17 | class Bounded(Generic[BoundedT]): ...
-18 | class BoundedByUnion(Generic[BoundedByUnionT]): ...
-19 | class IntSubclass(int): ...
-20 | 
-21 | reveal_type(Bounded[int]())  # revealed: Bounded[int]
-22 | reveal_type(Bounded[IntSubclass]())  # revealed: Bounded[IntSubclass]
-23 | 
-24 | # error: [invalid-type-arguments] "Type `str` is not assignable to upper bound `int` of type variable `BoundedT@Bounded`"
-25 | reveal_type(Bounded[str]())  # revealed: Bounded[Unknown]
-26 | 
-27 | # error:  [invalid-type-arguments] "Type `int | str` is not assignable to upper bound `int` of type variable `BoundedT@Bounded`"
-28 | reveal_type(Bounded[int | str]())  # revealed: Bounded[Unknown]
-29 | 
-30 | reveal_type(BoundedByUnion[int]())  # revealed: BoundedByUnion[int]
-31 | reveal_type(BoundedByUnion[IntSubclass]())  # revealed: BoundedByUnion[IntSubclass]
-32 | reveal_type(BoundedByUnion[str]())  # revealed: BoundedByUnion[str]
-33 | reveal_type(BoundedByUnion[int | str]())  # revealed: BoundedByUnion[int | str]
-34 | ConstrainedT = TypeVar("ConstrainedT", int, str)
-35 | 
-36 | class Constrained(Generic[ConstrainedT]): ...
-37 | 
-38 | reveal_type(Constrained[int]())  # revealed: Constrained[int]
-39 | 
-40 | # TODO: error: [invalid-argument-type]
-41 | # TODO: revealed: Constrained[Unknown]
-42 | reveal_type(Constrained[IntSubclass]())  # revealed: Constrained[IntSubclass]
-43 | 
-44 | reveal_type(Constrained[str]())  # revealed: Constrained[str]
-45 | 
-46 | # TODO: error: [invalid-argument-type]
-47 | # TODO: revealed: Unknown
-48 | reveal_type(Constrained[int | str]())  # revealed: Constrained[int | str]
-49 | 
-50 | # error: [invalid-type-arguments] "Type `object` does not satisfy constraints `int`, `str` of type variable `ConstrainedT@Constrained`"
-51 | reveal_type(Constrained[object]())  # revealed: Constrained[Unknown]
-52 | WithDefaultU = TypeVar("WithDefaultU", default=int)
-53 | 
-54 | class WithDefault(Generic[T, WithDefaultU]): ...
-55 | 
-56 | reveal_type(WithDefault[str, str]())  # revealed: WithDefault[str, str]
-57 | reveal_type(WithDefault[str]())  # revealed: WithDefault[str, int]
-58 | 
-59 | # error: [invalid-type-arguments] "Too many type arguments to class `WithDefault`: expected between 1 and 2, got 3"
-60 | reveal_type(WithDefault[str, str, str]())  # revealed: WithDefault[Unknown, Unknown]
-61 | from typing_extensions import TypeVar, Generic
-62 | 
-63 | WithDefaultT1 = TypeVar("WithDefaultT1", default=int)
-64 | WithDefaultT2 = TypeVar("WithDefaultT2", default=WithDefaultT1)
-65 | 
-66 | # This is fine: WithDefaultT2's default references WithDefaultT1, which comes before it
-67 | class GoodOrder(Generic[WithDefaultT1, WithDefaultT2]): ...
-68 | 
-69 | # error: [invalid-generic-class] "Default of `WithDefaultT2` cannot reference later type parameter `WithDefaultT1`"
-70 | class BadOrder(Generic[WithDefaultT2, WithDefaultT1]): ...
-71 | 
-72 | WithDefaultU2 = TypeVar("WithDefaultU2", default=int)
-73 | 
-74 | # error: [invalid-generic-class]
-75 | class AlsoBadOrder(Generic[WithDefaultT2, WithDefaultT1, WithDefaultU2]): ...
-76 | from typing_extensions import TypeVar, Generic
-77 | 
-78 | StartT = TypeVar("StartT", default=int)
-79 | StopT = TypeVar("StopT", default=StartT)
-80 | StepT = TypeVar("StepT", default=int | None)
-81 | Start2T = TypeVar("Start2T", default="StopT")
-82 | Stop2T = TypeVar("Stop2T", default=int)
-83 | 
-84 | # error: [invalid-generic-class] "Default of `Start2T` cannot reference out-of-scope type variable `StopT`"
-85 | class Bad(Generic[Start2T, Stop2T, StepT]): ...
+  1 | from typing_extensions import Generic, Literal, TypeVar
+  2 | 
+  3 | T = TypeVar("T")
+  4 | 
+  5 | class C(Generic[T]):
+  6 |     x: T
+  7 | 
+  8 | reveal_type(C[int]())  # revealed: C[int]
+  9 | reveal_type(C[Literal[5]]())  # revealed: C[Literal[5]]
+ 10 | # error: [invalid-type-arguments] "Too many type arguments to class `C`: expected 1, got 2"
+ 11 | reveal_type(C[int, int]())  # revealed: C[Unknown]
+ 12 | from typing import Union
+ 13 | 
+ 14 | BoundedT = TypeVar("BoundedT", bound=int)
+ 15 | BoundedByUnionT = TypeVar("BoundedByUnionT", bound=Union[int, str])
+ 16 | 
+ 17 | class Bounded(Generic[BoundedT]): ...
+ 18 | class BoundedByUnion(Generic[BoundedByUnionT]): ...
+ 19 | class IntSubclass(int): ...
+ 20 | 
+ 21 | reveal_type(Bounded[int]())  # revealed: Bounded[int]
+ 22 | reveal_type(Bounded[IntSubclass]())  # revealed: Bounded[IntSubclass]
+ 23 | 
+ 24 | # error: [invalid-type-arguments] "Type `str` is not assignable to upper bound `int` of type variable `BoundedT@Bounded`"
+ 25 | reveal_type(Bounded[str]())  # revealed: Bounded[Unknown]
+ 26 | 
+ 27 | # error:  [invalid-type-arguments] "Type `int | str` is not assignable to upper bound `int` of type variable `BoundedT@Bounded`"
+ 28 | reveal_type(Bounded[int | str]())  # revealed: Bounded[Unknown]
+ 29 | 
+ 30 | reveal_type(BoundedByUnion[int]())  # revealed: BoundedByUnion[int]
+ 31 | reveal_type(BoundedByUnion[IntSubclass]())  # revealed: BoundedByUnion[IntSubclass]
+ 32 | reveal_type(BoundedByUnion[str]())  # revealed: BoundedByUnion[str]
+ 33 | reveal_type(BoundedByUnion[int | str]())  # revealed: BoundedByUnion[int | str]
+ 34 | ConstrainedT = TypeVar("ConstrainedT", int, str)
+ 35 | 
+ 36 | class Constrained(Generic[ConstrainedT]): ...
+ 37 | 
+ 38 | reveal_type(Constrained[int]())  # revealed: Constrained[int]
+ 39 | 
+ 40 | # error: [invalid-type-arguments] "Type `IntSubclass` does not satisfy constraints `int`, `str` of type variable `ConstrainedT@Constrained`"
+ 41 | reveal_type(Constrained[IntSubclass]())  # revealed: Constrained[Unknown]
+ 42 | 
+ 43 | reveal_type(Constrained[str]())  # revealed: Constrained[str]
+ 44 | 
+ 45 | # error: [invalid-type-arguments] "Type `int | str` does not satisfy constraints `int`, `str` of type variable `ConstrainedT@Constrained`"
+ 46 | reveal_type(Constrained[int | str]())  # revealed: Constrained[Unknown]
+ 47 | 
+ 48 | # error: [invalid-type-arguments] "Type `object` does not satisfy constraints `int`, `str` of type variable `ConstrainedT@Constrained`"
+ 49 | reveal_type(Constrained[object]())  # revealed: Constrained[Unknown]
+ 50 | from typing import Any, Literal, NewType
+ 51 | from typing_extensions import Never
+ 52 | 
+ 53 | ExactT = TypeVar("ExactT", int, str)
+ 54 | GradualT = TypeVar("GradualT", tuple[Any, ...], str)
+ 55 | 
+ 56 | class Exact(Generic[ExactT]): ...
+ 57 | class GradualConstraint(Generic[GradualT]): ...
+ 58 | class TupleSubclass(tuple[int, ...]): ...
+ 59 | 
+ 60 | # error: [invalid-type-arguments] "Type `bool` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+ 61 | reveal_type(Exact[bool]())  # revealed: Exact[Unknown]
+ 62 | 
+ 63 | StrNewType = NewType("StrNewType", str)
+ 64 | 
+ 65 | # error: [invalid-type-arguments] "Type `StrNewType` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+ 66 | reveal_type(Exact[StrNewType]())  # revealed: Exact[Unknown]
+ 67 | 
+ 68 | # error: [invalid-type-arguments] "Type `Literal["a"]` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+ 69 | reveal_type(Exact[Literal["a"]]())  # revealed: Exact[Unknown]
+ 70 | 
+ 71 | # error: [invalid-type-arguments] "Type `Never` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+ 72 | reveal_type(Exact[Never]())  # revealed: Exact[Unknown]
+ 73 | 
+ 74 | reveal_type(Exact[Any]())  # revealed: Exact[Any]
+ 75 | reveal_type(GradualConstraint[tuple[int, ...]]())  # revealed: GradualConstraint[tuple[int, ...]]
+ 76 | 
+ 77 | # error: [invalid-type-arguments] "Type `TupleSubclass` does not satisfy constraints `tuple[Any, ...]`, `str` of type variable `GradualT@GradualConstraint`"
+ 78 | reveal_type(GradualConstraint[TupleSubclass]())  # revealed: GradualConstraint[Unknown]
+ 79 | SameConstraintsT = TypeVar("SameConstraintsT", str, int)
+ 80 | SubtypeConstraintT = TypeVar("SubtypeConstraintT", bool, str)
+ 81 | BoundedStrT = TypeVar("BoundedStrT", bound=str)
+ 82 | 
+ 83 | def same_constraints(x: Exact[SameConstraintsT]) -> None:
+ 84 |     reveal_type(x)  # revealed: Exact[SameConstraintsT@same_constraints]
+ 85 | 
+ 86 | # error: [invalid-type-arguments] "Type `SubtypeConstraintT@subtype_constraint` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+ 87 | def subtype_constraint(x: Exact[SubtypeConstraintT]) -> None: ...
+ 88 | 
+ 89 | # error: [invalid-type-arguments] "Type `BoundedStrT@bounded` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+ 90 | def bounded(x: Exact[BoundedStrT]) -> None: ...
+ 91 | 
+ 92 | WiderConstraintsT = TypeVar("WiderConstraintsT", int, str, bytes)
+ 93 | 
+ 94 | # error: [invalid-type-arguments] "Type `WiderConstraintsT@wider_constraints` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+ 95 | def wider_constraints(x: Exact[WiderConstraintsT]) -> None: ...
+ 96 | 
+ 97 | WideT = TypeVar("WideT", int, str, bytes)
+ 98 | 
+ 99 | class Wide(Generic[WideT]): ...
+100 | 
+101 | def fewer_constraints(x: Wide[SameConstraintsT]) -> None:
+102 |     reveal_type(x)  # revealed: Wide[SameConstraintsT@fewer_constraints]
+103 | from typing import Self, final
+104 | 
+105 | @final
+106 | class Closed:
+107 |     def method(self, x: "ClosedOrStr[Self]") -> None:
+108 |         reveal_type(x)  # revealed: ClosedOrStr[Self@method]
+109 | 
+110 | class Open:
+111 |     # error: [invalid-type-arguments] "Type `Self@method` does not satisfy constraints `Open`, `str` of type variable `OpenOrStrT@OpenOrStr`"
+112 |     def method(self, x: "OpenOrStr[Self]") -> None: ...
+113 | 
+114 | ClosedOrStrT = TypeVar("ClosedOrStrT", Closed, str)
+115 | OpenOrStrT = TypeVar("OpenOrStrT", Open, str)
+116 | 
+117 | class ClosedOrStr(Generic[ClosedOrStrT]): ...
+118 | class OpenOrStr(Generic[OpenOrStrT]): ...
+119 | from typing_extensions import TypeAliasType
+120 | 
+121 | X = TypeVar("X")
+122 | Identity = TypeAliasType("Identity", X, type_params=(X,))
+123 | 
+124 | def through_alias(x: Exact[Identity[SameConstraintsT]]) -> None:
+125 |     reveal_type(x)  # revealed: Exact[Identity[SameConstraintsT@through_alias]]
+126 | OverlapT = TypeVar("OverlapT", int, int | str)
+127 | 
+128 | class Overlap(Generic[OverlapT]): ...
+129 | 
+130 | def aliased_union(x: Overlap[int | Identity[SameConstraintsT]]) -> None:
+131 |     reveal_type(x)  # revealed: Overlap[int | Identity[SameConstraintsT@aliased_union]]
+132 | 
+133 | class Outer(Generic[SameConstraintsT]):
+134 |     Captured = TypeAliasType("Captured", SameConstraintsT)
+135 | 
+136 |     def method(self, x: Overlap[int | Captured]) -> None:
+137 |         reveal_type(x)  # revealed: Overlap[int | Captured]
+138 | from typing import Protocol, TypedDict
+139 | from typing_extensions import ReadOnly
+140 | 
+141 | V = TypeVar("V")
+142 | VCo = TypeVar("VCo", covariant=True)
+143 | 
+144 | class Readable(Protocol[VCo]):
+145 |     def get(self) -> VCo: ...
+146 | 
+147 | class ReadableDict(TypedDict, Generic[V]):
+148 |     value: ReadOnly[V]
+149 | 
+150 | ProtocolBoxT = TypeVar("ProtocolBoxT", Readable[int], Readable[int | str])
+151 | DictBoxT = TypeVar("DictBoxT", ReadableDict[int], ReadableDict[int | str])
+152 | MetaBoxT = TypeVar("MetaBoxT", type[Readable[int]], type[Readable[int | str]])
+153 | 
+154 | class ProtocolBox(Generic[ProtocolBoxT]): ...
+155 | class DictBox(Generic[DictBoxT]): ...
+156 | class MetaBox(Generic[MetaBoxT]): ...
+157 | 
+158 | def members(u: SameConstraintsT) -> None:
+159 |     class CapturedProtocol(Protocol):
+160 |         def get(self) -> int | SameConstraintsT: ...
+161 | 
+162 |     class CapturedDict(TypedDict):
+163 |         value: ReadOnly[int | SameConstraintsT]
+164 | 
+165 |     def protocol(x: ProtocolBox[CapturedProtocol]) -> None:
+166 |         reveal_type(x)  # revealed: ProtocolBox[CapturedProtocol]
+167 | 
+168 |     def typed_dict(x: DictBox[CapturedDict]) -> None:
+169 |         reveal_type(x)  # revealed: DictBox[CapturedDict]
+170 | 
+171 |     def protocol_class(x: MetaBox[type[CapturedProtocol]]) -> None:
+172 |         reveal_type(x)  # revealed: MetaBox[type[CapturedProtocol]]
+173 | WithDefaultU = TypeVar("WithDefaultU", default=int)
+174 | 
+175 | class WithDefault(Generic[T, WithDefaultU]): ...
+176 | 
+177 | reveal_type(WithDefault[str, str]())  # revealed: WithDefault[str, str]
+178 | reveal_type(WithDefault[str]())  # revealed: WithDefault[str, int]
+179 | 
+180 | # error: [invalid-type-arguments] "Too many type arguments to class `WithDefault`: expected between 1 and 2, got 3"
+181 | reveal_type(WithDefault[str, str, str]())  # revealed: WithDefault[Unknown, Unknown]
+182 | from typing_extensions import TypeVar, Generic
+183 | 
+184 | WithDefaultT1 = TypeVar("WithDefaultT1", default=int)
+185 | WithDefaultT2 = TypeVar("WithDefaultT2", default=WithDefaultT1)
+186 | 
+187 | # This is fine: WithDefaultT2's default references WithDefaultT1, which comes before it
+188 | class GoodOrder(Generic[WithDefaultT1, WithDefaultT2]): ...
+189 | 
+190 | # error: [invalid-generic-class] "Default of `WithDefaultT2` cannot reference later type parameter `WithDefaultT1`"
+191 | class BadOrder(Generic[WithDefaultT2, WithDefaultT1]): ...
+192 | 
+193 | WithDefaultU2 = TypeVar("WithDefaultU2", default=int)
+194 | 
+195 | # error: [invalid-generic-class]
+196 | class AlsoBadOrder(Generic[WithDefaultT2, WithDefaultT1, WithDefaultU2]): ...
+197 | from typing_extensions import TypeVar, Generic
+198 | 
+199 | StartT = TypeVar("StartT", default=int)
+200 | StopT = TypeVar("StopT", default=StartT)
+201 | StepT = TypeVar("StepT", default=int | None)
+202 | Start2T = TypeVar("Start2T", default="StopT")
+203 | Stop2T = TypeVar("Stop2T", default=int)
+204 | 
+205 | # error: [invalid-generic-class] "Default of `Start2T` cannot reference out-of-scope type variable `StopT`"
+206 | class Bad(Generic[Start2T, Stop2T, StepT]): ...
 ```
 
 # Diagnostics
@@ -141,10 +262,40 @@ info: element `str` of union `int | str` is not assignable to `int`
 ```
 
 ```
-error[invalid-type-arguments]: Type `object` does not satisfy constraints `int`, `str` of type variable `ConstrainedT@Constrained`
-  --> src/mdtest_snippet.py:51:25
+error[invalid-type-arguments]: Type `IntSubclass` does not satisfy constraints `int`, `str` of type variable `ConstrainedT@Constrained`
+  --> src/mdtest_snippet.py:41:25
    |
-51 | reveal_type(Constrained[object]())  # revealed: Constrained[Unknown]
+41 | reveal_type(Constrained[IntSubclass]())  # revealed: Constrained[Unknown]
+   |                         ^^^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:34:1
+   |
+34 | ConstrainedT = TypeVar("ConstrainedT", int, str)
+   | ------------ Type variable defined here
+info: A constrained type variable must be specialized to exactly one of its constraints, not to a subtype or a union of them
+
+```
+
+```
+error[invalid-type-arguments]: Type `int | str` does not satisfy constraints `int`, `str` of type variable `ConstrainedT@Constrained`
+  --> src/mdtest_snippet.py:46:25
+   |
+46 | reveal_type(Constrained[int | str]())  # revealed: Constrained[Unknown]
+   |                         ^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:34:1
+   |
+34 | ConstrainedT = TypeVar("ConstrainedT", int, str)
+   | ------------ Type variable defined here
+info: A constrained type variable must be specialized to exactly one of its constraints, not to a subtype or a union of them
+
+```
+
+```
+error[invalid-type-arguments]: Type `object` does not satisfy constraints `int`, `str` of type variable `ConstrainedT@Constrained`
+  --> src/mdtest_snippet.py:49:25
+   |
+49 | reveal_type(Constrained[object]())  # revealed: Constrained[Unknown]
    |                         ^^^^^^
    |
   ::: src/mdtest_snippet.py:34:1
@@ -155,56 +306,189 @@ error[invalid-type-arguments]: Type `object` does not satisfy constraints `int`,
 ```
 
 ```
+error[invalid-type-arguments]: Type `bool` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`
+  --> src/mdtest_snippet.py:61:19
+   |
+61 | reveal_type(Exact[bool]())  # revealed: Exact[Unknown]
+   |                   ^^^^
+   |
+  ::: src/mdtest_snippet.py:53:1
+   |
+53 | ExactT = TypeVar("ExactT", int, str)
+   | ------ Type variable defined here
+info: A constrained type variable must be specialized to exactly one of its constraints, not to a subtype or a union of them
+
+```
+
+```
+error[invalid-type-arguments]: Type `StrNewType` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`
+  --> src/mdtest_snippet.py:66:19
+   |
+66 | reveal_type(Exact[StrNewType]())  # revealed: Exact[Unknown]
+   |                   ^^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:53:1
+   |
+53 | ExactT = TypeVar("ExactT", int, str)
+   | ------ Type variable defined here
+info: A constrained type variable must be specialized to exactly one of its constraints, not to a subtype or a union of them
+
+```
+
+```
+error[invalid-type-arguments]: Type `Literal["a"]` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`
+  --> src/mdtest_snippet.py:69:19
+   |
+69 | reveal_type(Exact[Literal["a"]]())  # revealed: Exact[Unknown]
+   |                   ^^^^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:53:1
+   |
+53 | ExactT = TypeVar("ExactT", int, str)
+   | ------ Type variable defined here
+info: A constrained type variable must be specialized to exactly one of its constraints, not to a subtype or a union of them
+
+```
+
+```
+error[invalid-type-arguments]: Type `Never` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`
+  --> src/mdtest_snippet.py:72:19
+   |
+72 | reveal_type(Exact[Never]())  # revealed: Exact[Unknown]
+   |                   ^^^^^
+   |
+  ::: src/mdtest_snippet.py:53:1
+   |
+53 | ExactT = TypeVar("ExactT", int, str)
+   | ------ Type variable defined here
+info: A constrained type variable must be specialized to exactly one of its constraints, not to a subtype or a union of them
+
+```
+
+```
+error[invalid-type-arguments]: Type `TupleSubclass` does not satisfy constraints `tuple[Any, ...]`, `str` of type variable `GradualT@GradualConstraint`
+  --> src/mdtest_snippet.py:78:31
+   |
+78 | reveal_type(GradualConstraint[TupleSubclass]())  # revealed: GradualConstraint[Unknown]
+   |                               ^^^^^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:54:1
+   |
+54 | GradualT = TypeVar("GradualT", tuple[Any, ...], str)
+   | -------- Type variable defined here
+info: A constrained type variable must be specialized to exactly one of its constraints, not to a subtype or a union of them
+
+```
+
+```
+error[invalid-type-arguments]: Type `SubtypeConstraintT@subtype_constraint` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`
+  --> src/mdtest_snippet.py:87:33
+   |
+87 | def subtype_constraint(x: Exact[SubtypeConstraintT]) -> None: ...
+   |                                 ^^^^^^^^^^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:53:1
+   |
+53 | ExactT = TypeVar("ExactT", int, str)
+   | ------ Type variable defined here
+info: A constrained type variable must be specialized to exactly one of its constraints, not to a subtype or a union of them
+
+```
+
+```
+error[invalid-type-arguments]: Type `BoundedStrT@bounded` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`
+  --> src/mdtest_snippet.py:90:22
+   |
+90 | def bounded(x: Exact[BoundedStrT]) -> None: ...
+   |                      ^^^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:53:1
+   |
+53 | ExactT = TypeVar("ExactT", int, str)
+   | ------ Type variable defined here
+info: A constrained type variable must be specialized to exactly one of its constraints, not to a subtype or a union of them
+
+```
+
+```
+error[invalid-type-arguments]: Type `WiderConstraintsT@wider_constraints` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`
+  --> src/mdtest_snippet.py:95:32
+   |
+95 | def wider_constraints(x: Exact[WiderConstraintsT]) -> None: ...
+   |                                ^^^^^^^^^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:53:1
+   |
+53 | ExactT = TypeVar("ExactT", int, str)
+   | ------ Type variable defined here
+
+```
+
+```
+error[invalid-type-arguments]: Type `Self@method` does not satisfy constraints `Open`, `str` of type variable `OpenOrStrT@OpenOrStr`
+   --> src/mdtest_snippet.py:112:36
+    |
+112 |     def method(self, x: "OpenOrStr[Self]") -> None: ...
+    |                                    ^^^^
+113 |
+114 | ClosedOrStrT = TypeVar("ClosedOrStrT", Closed, str)
+115 | OpenOrStrT = TypeVar("OpenOrStrT", Open, str)
+    | ---------- Type variable defined here
+info: A constrained type variable must be specialized to exactly one of its constraints, not to a subtype or a union of them
+
+```
+
+```
 error[invalid-type-arguments]: Too many type arguments to class `WithDefault`: expected between 1 and 2, got 3
-  --> src/mdtest_snippet.py:60:35
-   |
-60 | reveal_type(WithDefault[str, str, str]())  # revealed: WithDefault[Unknown, Unknown]
-   |                                   ^^^
+   --> src/mdtest_snippet.py:181:35
+    |
+181 | reveal_type(WithDefault[str, str, str]())  # revealed: WithDefault[Unknown, Unknown]
+    |                                   ^^^
 
 ```
 
 ```
 error[invalid-generic-class]: Default of `WithDefaultT2` cannot reference later type parameter `WithDefaultT1`
-  --> src/mdtest_snippet.py:70:7
-   |
-70 | class BadOrder(Generic[WithDefaultT2, WithDefaultT1]): ...
-   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   |
-  ::: src/mdtest_snippet.py:63:1
-   |
-63 | WithDefaultT1 = TypeVar("WithDefaultT1", default=int)
-   | ----------------------------------------------------- `WithDefaultT1` defined here
-64 | WithDefaultT2 = TypeVar("WithDefaultT2", default=WithDefaultT1)
-   | --------------------------------------------------------------- `WithDefaultT2` defined here
+   --> src/mdtest_snippet.py:191:7
+    |
+191 | class BadOrder(Generic[WithDefaultT2, WithDefaultT1]): ...
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+   ::: src/mdtest_snippet.py:184:1
+    |
+184 | WithDefaultT1 = TypeVar("WithDefaultT1", default=int)
+    | ----------------------------------------------------- `WithDefaultT1` defined here
+185 | WithDefaultT2 = TypeVar("WithDefaultT2", default=WithDefaultT1)
+    | --------------------------------------------------------------- `WithDefaultT2` defined here
 
 ```
 
 ```
 error[invalid-generic-class]: Default of `WithDefaultT2` cannot reference later type parameter `WithDefaultT1`
-  --> src/mdtest_snippet.py:75:7
-   |
-75 | class AlsoBadOrder(Generic[WithDefaultT2, WithDefaultT1, WithDefaultU2]): ...
-   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   |
-  ::: src/mdtest_snippet.py:63:1
-   |
-63 | WithDefaultT1 = TypeVar("WithDefaultT1", default=int)
-   | ----------------------------------------------------- `WithDefaultT1` defined here
-64 | WithDefaultT2 = TypeVar("WithDefaultT2", default=WithDefaultT1)
-   | --------------------------------------------------------------- `WithDefaultT2` defined here
+   --> src/mdtest_snippet.py:196:7
+    |
+196 | class AlsoBadOrder(Generic[WithDefaultT2, WithDefaultT1, WithDefaultU2]): ...
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+   ::: src/mdtest_snippet.py:184:1
+    |
+184 | WithDefaultT1 = TypeVar("WithDefaultT1", default=int)
+    | ----------------------------------------------------- `WithDefaultT1` defined here
+185 | WithDefaultT2 = TypeVar("WithDefaultT2", default=WithDefaultT1)
+    | --------------------------------------------------------------- `WithDefaultT2` defined here
 
 ```
 
 ```
 error[invalid-generic-class]: Default of `Start2T` cannot reference out-of-scope type variable `StopT`
-  --> src/mdtest_snippet.py:85:7
-   |
-85 | class Bad(Generic[Start2T, Stop2T, StepT]): ...
-   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-   |
-  ::: src/mdtest_snippet.py:81:1
-   |
-81 | Start2T = TypeVar("Start2T", default="StopT")
-   | --------------------------------------------- `Start2T` defined here
+   --> src/mdtest_snippet.py:206:7
+    |
+206 | class Bad(Generic[Start2T, Stop2T, StepT]): ...
+    |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    |
+   ::: src/mdtest_snippet.py:202:1
+    |
+202 | Start2T = TypeVar("Start2T", default="StopT")
+    | --------------------------------------------- `Start2T` defined here
 
 ```

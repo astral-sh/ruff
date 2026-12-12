@@ -14,7 +14,7 @@ use crate::place::{DefinedPlace, Definedness, Place};
 use crate::place_load::ConstraintKeys;
 use crate::types::call::CallErrorKind;
 use crate::types::call::bind::CallableDescription;
-use crate::types::constraints::ConstraintSetBuilder;
+use crate::types::constraints::{ConstraintSetBuilder, IteratorConstraintsExtension};
 use crate::types::diagnostic::{
     INVALID_ARGUMENT_TYPE, INVALID_ASSIGNMENT, INVALID_TYPE_ARGUMENTS, INVALID_TYPE_FORM,
     INVALID_TYPED_DICT_KEY, NOT_CALLABLE, NOT_SUBSCRIPTABLE, POSSIBLY_MISSING_IMPLICIT_CALL,
@@ -32,6 +32,7 @@ use crate::types::typed_dict::{
     TypedDictAssignmentKind, TypedDictExtraItems, TypedDictField, TypedDictKeyAssignment,
 };
 use crate::types::typevar::{BindingContext, TypeVarKind, TypeVarSet};
+use crate::types::visitor::any_over_type;
 use crate::types::{
     BoundTypeVarInstance, CallArguments, CallDunderError, CallableBinding, ClassType,
     CycleDetector, DisplaySettings, DynamicType, InternedType, KnownClass, KnownInstanceType,
@@ -1154,20 +1155,88 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             }
                         }
                         Some(TypeVarBoundOrConstraints::Constraints(typevar_constraints)) => {
-                            // TODO: this is wrong, the given specialization needs to be assignable
-                            // to _at least one_ of the individual constraints, not to the union of
-                            // all of them. `int | str` is not a valid specialization of a typevar
-                            // constrained to `(int, str)`.
-                            if type_to_check
-                                .when_assignable_to(
-                                    db,
-                                    env,
-                                    typevar_constraints.as_type(db, env),
-                                    build,
-                                    TypeVarSet::None,
-                                )
-                                .is_never_satisfied(db, env, TypeVarSet::None)
+                            // A constrained type variable must be specialized to exactly one of
+                            // its constraints: for `T: (int, str)`, neither `bool` nor `int | str`
+                            // is valid. We check assignability in both directions rather than
+                            // equivalence, so that gradual types such as `Any` are still accepted.
+                            let is_one_of_the_constraints = |ty: Type<'db>| {
+                                let constraints = typevar_constraints.elements(db).iter();
+                                let when = constraints.when_any(db, build, |&constraint| {
+                                    let forward = ty.when_assignable_to(
+                                        db,
+                                        env,
+                                        constraint,
+                                        build,
+                                        TypeVarSet::None,
+                                    );
+                                    forward.and(db, build, || {
+                                        constraint.when_assignable_to(
+                                            db,
+                                            env,
+                                            ty,
+                                            build,
+                                            TypeVarSet::None,
+                                        )
+                                    })
+                                });
+                                !when.is_never_satisfied(db, env, TypeVarSet::None)
+                            };
+                            // A type variable constrained to `(int, str)` is a valid argument,
+                            // since each of the types it can be specialized to is valid.
+                            // Look through a transparent alias such as `type Identity[X] = X`,
+                            // so that `Identity[U]` is checked like `U`.
+                            let argument_to_check = type_to_check.resolve_type_alias(db);
+                            let unsatisfied = if let Type::TypeVar(argument) = argument_to_check
+                                && let Some(argument_constraints) =
+                                    argument.typevar(db).constraints(db, env)
                             {
+                                !argument_constraints
+                                    .iter()
+                                    .all(|constraint| is_one_of_the_constraints(*constraint))
+                            } else if let Type::TypeVar(argument) = argument_to_check
+                                && argument.typevar(db).is_self(db)
+                                && let Some(bound @ Type::NominalInstance(instance)) =
+                                    argument.typevar(db).upper_bound(db, env)
+                                && instance.class(db, env).is_final(db)
+                            {
+                                // In a `@final` class, `Self` can only be the class itself.
+                                !is_one_of_the_constraints(bound)
+                            } else if !matches!(argument_to_check, Type::TypeVar(_))
+                                && (any_over_type(db, env, argument_to_check, false, |ty| {
+                                    matches!(
+                                        ty,
+                                        Type::TypeVar(_)
+                                            | Type::TypeAlias(_)
+                                            | Type::Recursive(_)
+                                            | Type::RecursiveVar(_)
+                                    )
+                                }) || argument_to_check.free_typevars(db, env).1)
+                            {
+                                // A type variable can hide inside the argument, either directly
+                                // (`int | U`), behind an alias (`int | Identity[U]`, or an alias
+                                // that captures `U` from an enclosing scope), or in the members
+                                // of a protocol or `TypedDict` class. We don't expand aliases or
+                                // members to find out, since that can be exponential when
+                                // aliases are shared: `free_typevars` reports whether it skipped
+                                // them.
+                                //
+                                // TODO: `tuple[U, U]` is not a valid specialization of
+                                // `T: (int, tuple[object, ...])` either, but for now we only check
+                                // that such an argument is assignable to the union of the
+                                // constraints.
+                                type_to_check
+                                    .when_assignable_to(
+                                        db,
+                                        env,
+                                        typevar_constraints.as_type(db, env),
+                                        build,
+                                        TypeVarSet::None,
+                                    )
+                                    .is_never_satisfied(db, env, TypeVarSet::None)
+                            } else {
+                                !is_one_of_the_constraints(type_to_check)
+                            };
+                            if unsatisfied {
                                 if let Some(builder) = self
                                     .context
                                     .report_lint(&INVALID_TYPE_ARGUMENTS, type_argument.node)
@@ -1184,6 +1253,17 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                         typevar.identity(db).display(db),
                                     ));
                                     add_typevar_definition(db, &mut diagnostic, typevar);
+                                    if type_to_check.is_assignable_to(
+                                        db,
+                                        env,
+                                        typevar_constraints.as_type(db, env),
+                                    ) {
+                                        diagnostic.info(
+                                            "A constrained type variable must be specialized \
+                                                to exactly one of its constraints, not to a \
+                                                subtype or a union of them",
+                                        );
+                                    }
                                 }
                                 error = Some(ExplicitSpecializationError::UnsatisfiedConstraints);
                                 specialization_types.push(Some(Type::unknown()));

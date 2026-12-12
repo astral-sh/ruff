@@ -249,18 +249,226 @@ class Constrained[T: (int, str)]: ...
 
 reveal_type(Constrained[int]())  # revealed: Constrained[int]
 
-# TODO: error: [invalid-argument-type]
-# TODO: revealed: Constrained[Unknown]
-reveal_type(Constrained[IntSubclass]())  # revealed: Constrained[IntSubclass]
+# error: [invalid-type-arguments] "Type `IntSubclass` does not satisfy constraints `int`, `str` of type variable `T@Constrained`"
+reveal_type(Constrained[IntSubclass]())  # revealed: Constrained[Unknown]
 
 reveal_type(Constrained[str]())  # revealed: Constrained[str]
 
-# TODO: error: [invalid-argument-type]
-# TODO: revealed: Unknown
-reveal_type(Constrained[int | str]())  # revealed: Constrained[int | str]
+# error: [invalid-type-arguments] "Type `int | str` does not satisfy constraints `int`, `str` of type variable `T@Constrained`"
+reveal_type(Constrained[int | str]())  # revealed: Constrained[Unknown]
 
 # error: [invalid-type-arguments] "Type `object` does not satisfy constraints `int`, `str` of type variable `T@Constrained`"
 reveal_type(Constrained[object]())  # revealed: Constrained[Unknown]
+```
+
+A constrained type variable can only be specialized to exactly one of its constraints, not to a
+subtype of one. In a call, an argument whose type is a subtype of a constraint is solved to that
+constraint. An explicit specialization to the subtype would instead let it flow out of methods that
+were only checked against the constraints themselves:
+
+```py
+class Exact[T: (int, str)]:
+    def twice(self, value: T) -> T:
+        return value + value
+
+class StrSubclass(str):
+    def shout(self) -> str:
+        return self.upper()
+
+# error: [invalid-type-arguments] "Type `StrSubclass` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
+result = Exact[StrSubclass]().twice(StrSubclass("x"))
+# At runtime, `result` is a `str`, not a `StrSubclass`.
+reveal_type(result)  # revealed: Unknown
+```
+
+Other subtypes of a constraint are rejected in the same way:
+
+```py
+from typing import Literal, Never, NewType
+
+StrNewType = NewType("StrNewType", str)
+
+# error: [invalid-type-arguments] "Type `bool` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
+reveal_type(Exact[bool]())  # revealed: Exact[Unknown]
+
+# error: [invalid-type-arguments] "Type `StrNewType` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
+reveal_type(Exact[StrNewType]())  # revealed: Exact[Unknown]
+
+# error: [invalid-type-arguments] "Type `Literal["a"]` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
+reveal_type(Exact[Literal["a"]]())  # revealed: Exact[Unknown]
+
+# error: [invalid-type-arguments] "Type `Never` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
+reveal_type(Exact[Never]())  # revealed: Exact[Unknown]
+```
+
+A gradual type argument is accepted if a constraint is assignable to it and it is assignable to that
+constraint. This also applies to gradual constraints: a subclass of `tuple[int, ...]` is not a valid
+specialization of a type variable constrained to `tuple[Any, ...]`.
+
+```py
+from typing import Any
+
+class GradualConstraint[T: (tuple[Any, ...], str)]: ...
+class TupleSubclass(tuple[int, ...]): ...
+
+reveal_type(Exact[Any]())  # revealed: Exact[Any]
+reveal_type(GradualConstraint[tuple[int, ...]]())  # revealed: GradualConstraint[tuple[int, ...]]
+
+# error: [invalid-type-arguments] "Type `TupleSubclass` does not satisfy constraints `tuple[Any, ...]`, `str` of type variable `T@GradualConstraint`"
+reveal_type(GradualConstraint[TupleSubclass]())  # revealed: GradualConstraint[Unknown]
+```
+
+A type variable is a valid type argument if each of its own constraints is one of the constraints. A
+bounded type variable is not, since it can be specialized to a subtype of its bound:
+
+```py
+def same_constraints[U: (str, int)](x: Exact[U]) -> None:
+    reveal_type(x)  # revealed: Exact[U@same_constraints]
+
+# error: [invalid-type-arguments] "Type `U@wider_constraints` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
+def wider_constraints[U: (int, str, bytes)](x: Exact[U]) -> None: ...
+
+# error: [invalid-type-arguments] "Type `U@subtype_constraint` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
+def subtype_constraint[U: (bool, str)](x: Exact[U]) -> None: ...
+
+# error: [invalid-type-arguments] "Type `U@bounded` does not satisfy constraints `int`, `str` of type variable `T@Exact`"
+def bounded[U: str](x: Exact[U]) -> None: ...
+
+class Wide[T: (int, str, bytes)]: ...
+
+def fewer_constraints[U: (int, str)](x: Wide[U]) -> None:
+    reveal_type(x)  # revealed: Wide[U@fewer_constraints]
+```
+
+In a `@final` class, `Self` can only be the class itself, so it is checked like the class. In other
+classes, `Self` can be a subclass. A `@final` protocol can still be implemented structurally by
+other classes, so its `Self` is not checked like the protocol:
+
+```py
+from typing import Protocol, Self, final
+
+@final
+class Closed:
+    def method(self, x: "ClosedOrStr[Self]") -> None:
+        reveal_type(x)  # revealed: ClosedOrStr[Self@method]
+
+class Open:
+    # error: [invalid-type-arguments] "Type `Self@method` does not satisfy constraints `Open`, `str` of type variable `T@OpenOrStr`"
+    def method(self, x: "OpenOrStr[Self]") -> None: ...
+
+@final
+class ClosedProtocol(Protocol):
+    # error: [invalid-type-arguments] "Type `Self@method` does not satisfy constraints `ClosedProtocol`, `str` of type variable `T@ClosedProtocolOrStr`"
+    def method(self, x: "ClosedProtocolOrStr[Self]") -> None: ...
+
+class ClosedOrStr[T: (Closed, str)]: ...
+class OpenOrStr[T: (Open, str)]: ...
+class ClosedProtocolOrStr[T: (ClosedProtocol, str)]: ...
+```
+
+A type variable passed through a transparent type alias is checked like the type variable itself,
+and an alias that discards its argument is checked like the type it stands for:
+
+```py
+type Identity[X] = X
+type AlwaysBool[X] = bool
+
+def through_alias[U: (int, str)](x: Exact[Identity[U]]) -> None:
+    reveal_type(x)  # revealed: Exact[Identity[U@through_alias]]
+
+# error: [invalid-type-arguments]
+def discards_argument[U: (int, str)](x: Exact[AlwaysBool[U]]) -> None: ...
+```
+
+A type argument that contains a type variable is currently only checked against the union of the
+constraints:
+
+```py
+class TupleConstraint[T: (int, tuple[object, ...])]: ...
+
+# TODO: error: [invalid-type-arguments]
+def nested[U](x: TupleConstraint[tuple[U, U]]) -> None: ...
+
+type Pair[X] = tuple[X, X]
+
+# TODO: error: [invalid-type-arguments]
+def nested_alias[U](x: TupleConstraint[Pair[U]]) -> None: ...
+
+# TODO: error: [invalid-type-arguments]
+def nested_inner_alias[U](x: TupleConstraint[tuple[Identity[U], Identity[U]]]) -> None: ...
+```
+
+Type variables are found through aliases nested inside the argument, so these two arguments are
+checked the same way. Whichever of its constraints `U` takes, `int | U` is `int` or `int | str`:
+
+```py
+class Overlap[T: (int, int | str)]: ...
+
+def direct_union[U: (int, str)](x: Overlap[int | U]) -> None:
+    reveal_type(x)  # revealed: Overlap[int | U@direct_union]
+
+def aliased_union[U: (int, str)](x: Overlap[int | Identity[U]]) -> None:
+    reveal_type(x)  # revealed: Overlap[int | Identity[U@aliased_union]]
+```
+
+An alias can also capture a type variable from an enclosing scope:
+
+```py
+class Outer[U: (int, str)]:
+    type Captured = U
+
+    def method(self, x: Overlap[int | Captured]) -> None:
+        reveal_type(x)  # revealed: Overlap[int | Captured]
+
+def outer[U: (int, str)]() -> None:
+    type Captured = U
+
+    def inner(x: Overlap[int | Captured]) -> None:
+        reveal_type(x)  # revealed: Overlap[int | Captured]
+```
+
+So can the members of a protocol or a `TypedDict`. We don't infer these members to find out, so such
+an argument is also only checked against the union of the constraints. Whichever of its constraints
+`U` takes, `Captured` below is equivalent to `Readable[int]` or to `Readable[int | str]`:
+
+```py
+from typing import Protocol, TypedDict
+from typing_extensions import ReadOnly
+
+class Readable[V](Protocol):
+    def get(self) -> V: ...
+
+class ReadableDict[V](TypedDict):
+    value: ReadOnly[V]
+
+class ProtocolBox[T: (Readable[int], Readable[int | str])]: ...
+class DictBox[T: (ReadableDict[int], ReadableDict[int | str])]: ...
+class MetaBox[T: (type[Readable[int]], type[Readable[int | str]])]: ...
+
+def members[U: (int, str)]() -> None:
+    class CapturedProtocol(Protocol):
+        def get(self) -> int | U: ...
+
+    class CapturedDict(TypedDict):
+        value: ReadOnly[int | U]
+
+    def protocol(x: ProtocolBox[CapturedProtocol]) -> None:
+        reveal_type(x)  # revealed: ProtocolBox[CapturedProtocol]
+
+    def typed_dict(x: DictBox[CapturedDict]) -> None:
+        reveal_type(x)  # revealed: DictBox[CapturedDict]
+
+    def protocol_class(x: MetaBox[type[CapturedProtocol]]) -> None:
+        reveal_type(x)  # revealed: MetaBox[type[CapturedProtocol]]
+```
+
+We don't expand aliases nested inside a type argument, since that can be exponential when aliases
+are shared. An argument that contains an alias is therefore only checked against the union of the
+constraints, even if the alias doesn't use its type parameter:
+
+```py
+# TODO: error: [invalid-type-arguments]
+def discarded_in_union[U: (int, str)](x: Overlap[str | AlwaysBool[U]]) -> None: ...
 ```
 
 If the type variable has a default, it can be omitted:
