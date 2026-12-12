@@ -63,6 +63,7 @@ use salsa::plumbing::AsId;
 use ty_module_resolver::{KnownModule, file_to_module};
 
 use crate::place::{DefinedPlace, Definedness, Place, place_from_bindings};
+use crate::reachability::is_range_reachable;
 use crate::types::callable::CallableTypeKind;
 use crate::types::constraints::ConstraintSet;
 use crate::types::context::InferContext;
@@ -1337,19 +1338,18 @@ enum InferredReturnType<'db> {
     /// The type of `await f()` for an async function `f`. Calling `f` returns
     /// a coroutine with this type as its third type argument.
     Coroutine { return_ty: Type<'db> },
-    /// The type of `yield from f()` for a generator function `f`. In a generator
-    /// that yields a string and returns an integer, this is the integer's type.
-    Generator { return_ty: Type<'db> },
-    /// Calling an async generator function returns an async generator.
-    /// Python only allows a bare `return` in an async generator, so there is
-    /// no return type to store.
-    AsyncGenerator,
+    /// The types of values yielded by `f()` and of the result of `yield from f()`.
+    Generator {
+        yield_ty: Type<'db>,
+        return_ty: Type<'db>,
+    },
+    /// The type of values yielded by an async generator. Python only allows
+    /// a bare `return` in an async generator, so there is no return type to store.
+    AsyncGenerator { yield_ty: Type<'db> },
 }
 
 impl<'db> InferredReturnType<'db> {
     fn into_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
-        // We use `Any` for yield and send types we don't plan to infer and `Unknown`
-        // for generator yield types we plan to infer later.
         match self {
             Self::Plain(ty) => ty,
             Self::Coroutine { return_ty } => KnownClass::CoroutineType.to_specialized_instance(
@@ -1357,24 +1357,16 @@ impl<'db> InferredReturnType<'db> {
                 env,
                 &[Type::any(), Type::any(), return_ty],
             ),
-            Self::Generator { return_ty } => {
-                // TODO: Infer the yield type.
-                let yield_ty = Type::unknown();
-                KnownClass::GeneratorType.to_specialized_instance(
-                    db,
-                    env,
-                    &[yield_ty, Type::any(), return_ty],
-                )
-            }
-            Self::AsyncGenerator => {
-                // TODO: Infer the yield type.
-                let yield_ty = Type::unknown();
-                KnownClass::AsyncGeneratorType.to_specialized_instance(
-                    db,
-                    env,
-                    &[yield_ty, Type::any()],
-                )
-            }
+            Self::Generator {
+                yield_ty,
+                return_ty,
+            } => KnownClass::GeneratorType.to_specialized_instance(
+                db,
+                env,
+                &[yield_ty, Type::any(), return_ty],
+            ),
+            Self::AsyncGenerator { yield_ty } => KnownClass::AsyncGeneratorType
+                .to_specialized_instance(db, env, &[yield_ty, Type::any()]),
         }
     }
 
@@ -1385,22 +1377,32 @@ impl<'db> InferredReturnType<'db> {
         previous: Self,
         cycle: &salsa::Cycle,
     ) -> Self {
-        let previous = match previous {
-            Self::Plain(ty)
-            | Self::Coroutine { return_ty: ty }
-            | Self::Generator { return_ty: ty } => ty,
-            Self::AsyncGenerator => return self,
+        let (previous_yield, previous_return) = match previous {
+            // The initial cycle value is `Plain(Divergent)` for every function kind.
+            Self::Plain(ty) | Self::Coroutine { return_ty: ty } => (ty, ty),
+            Self::Generator {
+                yield_ty,
+                return_ty,
+            } => (yield_ty, return_ty),
+            Self::AsyncGenerator { yield_ty } => (yield_ty, yield_ty),
         };
-        let normalize = |ty: Type<'db>| ty.cycle_normalized(db, env, previous, cycle);
+        let normalize_return = |ty: Type<'db>| ty.cycle_normalized(db, env, previous_return, cycle);
+        let normalize_yield = |ty: Type<'db>| ty.cycle_normalized(db, env, previous_yield, cycle);
         match self {
-            Self::Plain(ty) => Self::Plain(normalize(ty)),
+            Self::Plain(ty) => Self::Plain(normalize_return(ty)),
             Self::Coroutine { return_ty } => Self::Coroutine {
-                return_ty: normalize(return_ty),
+                return_ty: normalize_return(return_ty),
             },
-            Self::Generator { return_ty } => Self::Generator {
-                return_ty: normalize(return_ty),
+            Self::Generator {
+                yield_ty,
+                return_ty,
+            } => Self::Generator {
+                yield_ty: normalize_yield(yield_ty),
+                return_ty: normalize_return(return_ty),
             },
-            Self::AsyncGenerator => self,
+            Self::AsyncGenerator { yield_ty } => Self::AsyncGenerator {
+                yield_ty: normalize_yield(yield_ty),
+            },
         }
     }
 }
@@ -1999,7 +2001,9 @@ impl<'db> FunctionType<'db> {
         let index = semantic_index(db, scope.program_file(db));
         let module = parsed_module(db, self.python_file(db)).load(db);
         let function = scope.node(db).expect_function().node(&module);
-        let is_generator = scope.file_scope_id(db).is_generator_function(index);
+        let scope_id = scope.file_scope_id(db);
+        let yields = index.yield_expressions(scope_id);
+        let is_generator = !yields.is_empty();
         let is_coroutine = function.is_async && !is_generator;
         let wrap_if_coroutine = |return_ty| {
             if is_coroutine {
@@ -2010,7 +2014,7 @@ impl<'db> FunctionType<'db> {
         };
 
         // Do not perform return type inference for functions in `if TYPE_CHECKING` blocks.
-        if index.is_in_type_checking_block(scope.file_scope_id(db), function.range()) {
+        if index.is_in_type_checking_block(scope_id, function.range()) {
             return wrap_if_coroutine(Type::unknown());
         }
 
@@ -2032,25 +2036,51 @@ impl<'db> FunctionType<'db> {
         };
 
         let infer_from_body = |kind: FunctionKind| {
-            if function.is_async && is_generator {
-                return InferredReturnType::AsyncGenerator;
+            let inference = infer_complete_scope_types(db, scope);
+            let generalize = |mut ty| {
+                if matches!(kind, FunctionKind::OverridableMethod) {
+                    // Subclasses can widen both yield and return types.
+                    ty = UnionType::from_two_elements(db, &env, ty, Type::unknown());
+                }
+                generalize_local_types(ty)
+            };
+            if !is_generator {
+                return wrap_if_coroutine(generalize(inference.return_type()));
             }
 
-            let mut ty = infer_complete_scope_types(db, scope).return_type();
-            if matches!(kind, FunctionKind::OverridableMethod) {
-                // Include `Unknown` to allow subclasses to widen the return type.
-                ty = UnionType::from_two_elements(db, &env, ty, Type::unknown());
-            }
-            let return_ty = generalize_local_types(ty);
-            if is_generator {
-                InferredReturnType::Generator { return_ty }
+            // The type of a `yield` expression describes what is sent back into the
+            // generator. Look up its operand to find out what the generator yields.
+            let yielded = yields.iter().filter_map(|node| {
+                let expr = node.node(&module);
+                if !is_range_reachable(db, index, scope_id, expr.range()) {
+                    return None;
+                }
+                match expr {
+                    ast::Expr::Yield(yield_expr) => Some(yield_expr.value.as_deref().map_or_else(
+                        || Type::none(db, &env),
+                        |value| inference.expression_type(value),
+                    )),
+                    ast::Expr::YieldFrom(delegate) => Some(
+                        inference
+                            .expression_type(delegate.value.as_ref())
+                            .iterate(db, &env)
+                            .homogeneous_element_type(db, &env),
+                    ),
+                    _ => None,
+                }
+            });
+            let yield_ty = generalize(UnionType::from_elements(db, &env, yielded));
+            if function.is_async {
+                InferredReturnType::AsyncGenerator { yield_ty }
             } else {
-                wrap_if_coroutine(return_ty)
+                InferredReturnType::Generator {
+                    yield_ty,
+                    return_ty: generalize(inference.return_type()),
+                }
             }
         };
 
-        let Some(class_definition) = index.class_definition_of_method(db, scope.file_scope_id(db))
-        else {
+        let Some(class_definition) = index.class_definition_of_method(db, scope_id) else {
             return infer_from_body(FunctionKind::FreeFunction);
         };
         if self
