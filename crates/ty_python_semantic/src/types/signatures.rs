@@ -881,7 +881,22 @@ impl<'db> SignatureRelationKey<'db> {
 
 pub(crate) type SignatureRelationVisitor<'db> = ActiveRecursionDetector<SignatureRelationKey<'db>>;
 
+#[inline]
 pub(super) fn walk_signature<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
+    db: &'db dyn Db,
+    signature: &Signature<'db>,
+    visitor: &V,
+) {
+    walk_signature_inputs(db, signature, visitor);
+    if !signature.is_paramspec_value() {
+        visitor.visit_type(db, signature.return_ty);
+    }
+}
+
+// Walking the receiver constraints needs a large iterator. Release its stack space
+// before descending into a return type, which can itself contain nested callables.
+#[inline(never)]
+fn walk_signature_inputs<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
     db: &'db dyn Db,
     signature: &Signature<'db>,
     visitor: &V,
@@ -894,9 +909,6 @@ pub(super) fn walk_signature<'db, V: super::visitor::TypeVisitor<'db> + ?Sized>(
     }
     for parameter in &signature.parameters {
         visitor.visit_parameter(db, parameter);
-    }
-    if !signature.is_paramspec_value() {
-        visitor.visit_type(db, signature.return_ty);
     }
 }
 
