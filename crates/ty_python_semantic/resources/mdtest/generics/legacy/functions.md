@@ -5841,6 +5841,42 @@ def _(
     reveal_type(invariant_correlated(x, y))  # revealed: A | B
 ```
 
+## Returning an overloaded callback with a gradual parameter
+
+A gradual parameter in one overload does not prevent calling the other overload with an `int`.
+
+```py
+from typing import Any, Callable, TypeVar, overload
+
+T = TypeVar("T")
+R = TypeVar("R")
+
+def keep(f: Callable[[T], R]) -> Callable[[T], R]:
+    return f
+
+@overload
+def f(x: list[Any], /) -> str: ...
+@overload
+def f(x: int, /) -> bytes: ...
+def f(x: list[Any] | int, /) -> str | bytes:
+    return str(x) if isinstance(x, list) else bytes(x)
+
+reveal_type(keep(f)(1))  # revealed: bytes
+```
+
+The same holds when `T` is the first parameter and `P` captures an empty list in both overloads.
+
+```py
+from typing import Concatenate, ParamSpec
+
+P = ParamSpec("P")
+
+def keep_with_tail(f: Callable[Concatenate[T, P], R]) -> Callable[Concatenate[T, P], R]:
+    return f
+
+reveal_type(keep_with_tail(f)(1))  # revealed: bytes
+```
+
 ## Overlapping overloads in generic callbacks
 
 Overlapping overloads do not promise all of their return types simultaneously. A generic wrapper

@@ -1814,7 +1814,7 @@ reveal_type(with_empty())  # revealed: bytes
 reveal_type(with_empty(1))  # revealed: bytes
 ```
 
-A `ParamSpec` wrapper should preserve the combined callable's supported signatures.
+A `ParamSpec` wrapper preserves the combined callable's supported signatures.
 
 ```py
 def preserve(callback: Callable[P, bytes]) -> Callable[P, bytes]:
@@ -1822,11 +1822,24 @@ def preserve(callback: Callable[P, bytes]) -> Callable[P, bytes]:
 
 reveal_type(callback)  # revealed: ((int, /) -> bytes) & ((str, /) -> bytes)
 preserved = preserve(callback)
-# TODO: ((int, /) -> bytes) & ((str, /) -> bytes)
-reveal_type(preserved)  # revealed: (int, /) -> bytes
+reveal_type(preserved)  # revealed: ((int, /) -> bytes) & ((str, /) -> bytes)
 preserved(1)
-# TODO: no error
-preserved("text")  # error: [invalid-argument-type]
+preserved("text")
+```
+
+`twice` returns a function that ignores its arguments and returns the original callback.
+
+```py
+def twice(f: Callable[P, bytes]) -> Callable[P, Callable[P, bytes]]:
+    return lambda *args, **kwargs: f
+
+g = twice(callback)
+reveal_type(g(1)(2))  # revealed: bytes
+reveal_type(g("a")("b"))  # revealed: bytes
+
+# TODO: The returned callback should accept either argument type regardless of the first call.
+g(1)("b")  # error: [invalid-argument-type]
+g("a")(2)  # error: [invalid-argument-type]
 ```
 
 A `Concatenate` prefix is required for every signature in the result.
@@ -1865,7 +1878,7 @@ run(accepts_object, 1)  # ok
 run(accepts_str, "text")
 ```
 
-A returned callback accepts either argument regardless of which one the outer call used.
+When we infer `P` from both consumers, the inner and outer calls can use different signatures.
 
 ```py
 def nested(
@@ -2143,6 +2156,79 @@ forward(left, right, value=1)  # error: [invalid-argument-type]
 forward(left, right, value="bad")  # error: [invalid-argument-type]
 # error: [invalid-argument-type]
 forward(left, right, value=b"bad")  # error: [invalid-argument-type]
+```
+
+### Deferring a call to an overloaded callback
+
+Without a default, only the overload that can return `None` applies to the deferred lookup.
+
+```py
+from typing import Callable, Concatenate, ParamSpec, TypeVar, overload
+
+P = ParamSpec("P")
+R = TypeVar("R")
+
+@overload
+def lookup(key: str, /) -> str | None: ...
+@overload
+def lookup(key: str, default: str, /) -> str: ...
+def lookup(key: str, default: str | None = None, /) -> str | None:
+    return default
+
+def defer(fn: Callable[Concatenate[str, P], R], /, *args: P.args, **kwargs: P.kwargs) -> Callable[[], R]:
+    return lambda: fn("missing", *args, **kwargs)
+
+reveal_type(defer(lookup)())  # revealed: str | None
+```
+
+The same applies to a bound method such as `dict.get`.
+
+```py
+values: dict[str, str] = {}
+reveal_type(defer(values.get)())  # revealed: str | None
+```
+
+### Binding a prefix of an overloaded callback
+
+After binding `n`, the callback still accepts `x` when its type is `Any` or omitted.
+
+```py
+from typing import Any, Callable, Concatenate, ParamSpec, overload
+
+P = ParamSpec("P")
+
+def bind(f: Callable[Concatenate[int, P], None]) -> Callable[P, None]:
+    return lambda *args, **kwargs: f(0, *args, **kwargs)
+
+@overload
+def explicit(n: int, x: Any, /) -> None: ...
+@overload
+def explicit(n: int, /) -> None: ...
+def explicit(n: int, x: object = None, /) -> None: ...
+
+bind(explicit)(1)  # ok
+
+@overload
+def unannotated(n: int, x, /) -> None: ...
+@overload
+def unannotated(n: int, /) -> None: ...
+def unannotated(n: int, x: object = None, /) -> None: ...
+
+bind(unannotated)(1)  # ok
+```
+
+With `object`, both signatures are preserved.
+
+```py
+@overload
+def concrete(n: int, x: object, /) -> None: ...
+@overload
+def concrete(n: int, /) -> None: ...
+def concrete(n: int, x: object = None, /) -> None: ...
+
+bound = bind(concrete)
+bound()  # ok
+bound(1)  # ok
 ```
 
 ### Combined parameter lists with gradual forwarding
