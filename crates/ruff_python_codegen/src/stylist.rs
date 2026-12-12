@@ -167,7 +167,11 @@ impl Indentation {
     }
 
     pub fn as_char(&self) -> char {
-        self.0.chars().next().unwrap()
+        // A formfeed at the end of the leading whitespace resets the indentation to
+        // zero, so the detected indentation can be empty. Report a space for it:
+        // callers use the character to tell whether a line is indented the way the
+        // file is, and a line with no indentation is not tab-indented.
+        self.0.chars().next().unwrap_or(' ')
     }
 }
 
@@ -253,6 +257,15 @@ class FormFeedIndent:
         let parsed = parse_module(contents).unwrap();
         let stylist = Stylist::from_tokens(parsed.tokens(), contents);
         assert_eq!(stylist.indentation(), &Indentation(" ".to_string()));
+
+        // A formfeed that ends the leading whitespace resets the indentation to
+        // zero, leaving the detected indentation empty. Asking for its character
+        // used to panic, which took down every rule that reads the indent style.
+        let contents = " \\\n\x0Ca";
+        let parsed = parse_unchecked(contents, ParseOptions::from(Mode::Module));
+        let stylist = Stylist::from_tokens(parsed.tokens(), contents);
+        assert_eq!(stylist.indentation(), &Indentation(String::new()));
+        assert_eq!(stylist.indentation().as_char(), ' ');
     }
 
     #[test]
