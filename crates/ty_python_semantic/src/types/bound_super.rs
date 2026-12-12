@@ -614,6 +614,16 @@ impl<'db> BoundSuperType<'db> {
             Type::SpecialForm(SpecialFormType::TypedDict(module)) => ClassBase::TypedDict(module),
             Type::Dynamic(dynamic) => ClassBase::Dynamic(dynamic),
             Type::Divergent(divergent) => ClassBase::Divergent(divergent),
+            // An instance of `type` (or of a metaclass) is a class object, but we don't know which.
+            Type::NominalInstance(_)
+                if pivot_class_type.is_subtype_of(
+                    db,
+                    env,
+                    KnownClass::Type.to_instance(db, env),
+                ) =>
+            {
+                ClassBase::Dynamic(DynamicType::Unknown)
+            }
             _ => {
                 return Err(BoundSuperError::InvalidPivotClassType {
                     pivot_class: pivot_class_type,

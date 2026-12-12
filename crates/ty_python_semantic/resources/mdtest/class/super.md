@@ -416,6 +416,20 @@ def f(x):
     reveal_type(super(x, A()).a)  # revealed: Unknown
 ```
 
+The same applies when the first argument is a class object whose class is unknown, such as a value
+annotated as `type`:
+
+```py
+class Meta(type): ...
+
+def g(owner: type, meta: Meta, cls: type, obj: object):
+    reveal_type(super(owner, cls))  # revealed: <super: Unknown, type>
+    reveal_type(super(owner, obj))  # revealed: <super: Unknown, object>
+    reveal_type(super(meta, obj))  # revealed: <super: Unknown, object>
+
+    super(owner, cls).__init_subclass__()
+```
+
 ## Implicit `super()` in Complex Structure
 
 ```py
