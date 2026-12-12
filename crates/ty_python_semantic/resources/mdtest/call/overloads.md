@@ -2985,6 +2985,39 @@ reveal_type(result)  # revealed: int
 choose(reveal_type(first()), "x")  # revealed: Never
 ```
 
+## Names in different positions of an unpacked tuple
+
+The second `list` matches the head of `Args` in the second overload, but not the
+`GenericAlias` tail in the first. The same overload should match inside a generic call.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from __future__ import annotations
+
+from types import GenericAlias
+from typing import overload
+
+type Args = tuple[type[list[str]], *tuple[GenericAlias, ...]]
+
+@overload
+def f(*args: *Args) -> int: ...
+@overload
+def f(prefix: type[list[str]], /, *args: *Args) -> str: ...
+def f(*args) -> int | str:
+    raise NotImplementedError
+
+def identity[T: object](x: T) -> T:
+    return x
+
+reveal_type(f(list, list))  # revealed: str
+reveal_type(identity(f(list, list)))  # revealed: str
+x: int = identity(f(list, list))  # error: [invalid-assignment]
+```
+
 ## Bidirectional Type Inference
 
 ```toml

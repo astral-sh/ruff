@@ -10172,7 +10172,11 @@ impl<'db> Binding<'db> {
             ));
         }
 
-        if !expected_type_use.needs_parameter_type(db, parameter_type) {
+        // Overloads can project different elements from the same unpacked tuple.
+        // They share a lookup key, so preserve the context kind for each projection.
+        if matched_parameter.expected_type.is_none()
+            && !expected_type_use.needs_parameter_type(db, parameter_type)
+        {
             return Some(ArgumentTypeContext::standard(
                 original_parameter_type,
                 TypeContext::default(),
