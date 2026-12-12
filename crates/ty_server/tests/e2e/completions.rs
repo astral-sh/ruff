@@ -114,8 +114,8 @@ fn external_file_uses_fallback_workspace_auto_import_setting() {
     }
 }
 
-/// Tests that accepting a completion with the cursor inside a name
-/// replaces the whole name, not only the part before the cursor.
+/// Tests that accepting a completion with the cursor inside a name replaces
+/// the whole name, including for clients that support insert/replace edits.
 #[test]
 fn cursor_inside_name_replaces_whole_name() -> Result<()> {
     let workspace_root = SystemPath::new("src");
@@ -126,92 +126,46 @@ def complete_parentheses() -> None: ...
 complete_parentheses_old
 ";
 
-    let mut server = TestServerBuilder::new()?
-        .with_initialization_options(&ClientOptions::default().with_auto_import(false))
-        .with_workspace(workspace_root, None)?
-        .with_file(foo, foo_content)?
-        .build()
-        .wait_until_workspaces_are_initialized();
+    for insert_replace in [false, true] {
+        let mut server = TestServerBuilder::new()?
+            .with_initialization_options(&ClientOptions::default().with_auto_import(false))
+            .enable_completion_insert_replace(insert_replace)
+            .with_workspace(workspace_root, None)?
+            .with_file(foo, foo_content)?
+            .build()
+            .wait_until_workspaces_are_initialized();
 
-    server.open_text_document(foo, foo_content, 1);
+        server.open_text_document(foo, foo_content, 1);
 
-    let completions = server.completion_request(&server.file_uri(foo), Position::new(2, 16));
+        let completions = server.completion_request(&server.file_uri(foo), Position::new(2, 16));
 
-    insta::assert_json_snapshot!(completions, @r#"
-    [
-      {
-        "label": "complete_parentheses",
-        "kind": 3,
-        "detail": "def complete_parentheses() -> None",
-        "sortText": "0",
-        "textEdit": {
-          "range": {
-            "start": {
-              "line": 2,
-              "character": 0
-            },
-            "end": {
-              "line": 2,
-              "character": 24
-            }
-          },
-          "newText": "complete_parentheses"
+        // Both client kinds get the same response, so they share one snapshot.
+        insta::allow_duplicates! {
+            insta::assert_json_snapshot!(completions, @r#"
+            [
+              {
+                "label": "complete_parentheses",
+                "kind": 3,
+                "detail": "def complete_parentheses() -> None",
+                "sortText": "0",
+                "textEdit": {
+                  "range": {
+                    "start": {
+                      "line": 2,
+                      "character": 0
+                    },
+                    "end": {
+                      "line": 2,
+                      "character": 24
+                    }
+                  },
+                  "newText": "complete_parentheses"
+                }
+              }
+            ]
+            "#);
         }
-      }
-    ]
-    "#);
-
-    Ok(())
-}
-
-/// Tests that clients supporting insert/replace edits still get a single
-/// edit over the whole name. With separate insert and replace ranges,
-/// VS Code's default `insert` mode would keep the rest of the name.
-#[test]
-fn cursor_inside_name_replaces_whole_name_with_insert_replace_support() -> Result<()> {
-    let workspace_root = SystemPath::new("src");
-    let foo = SystemPath::new("src/foo.py");
-    let foo_content = "\
-def complete_parentheses() -> None: ...
-
-complete_parentheses_old
-";
-
-    let mut server = TestServerBuilder::new()?
-        .with_initialization_options(&ClientOptions::default().with_auto_import(false))
-        .enable_completion_insert_replace(true)
-        .with_workspace(workspace_root, None)?
-        .with_file(foo, foo_content)?
-        .build()
-        .wait_until_workspaces_are_initialized();
-
-    server.open_text_document(foo, foo_content, 1);
-
-    let completions = server.completion_request(&server.file_uri(foo), Position::new(2, 16));
-
-    insta::assert_json_snapshot!(completions, @r#"
-    [
-      {
-        "label": "complete_parentheses",
-        "kind": 3,
-        "detail": "def complete_parentheses() -> None",
-        "sortText": "0",
-        "textEdit": {
-          "range": {
-            "start": {
-              "line": 2,
-              "character": 0
-            },
-            "end": {
-              "line": 2,
-              "character": 24
-            }
-          },
-          "newText": "complete_parentheses"
-        }
-      }
-    ]
-    "#);
+    }
 
     Ok(())
 }

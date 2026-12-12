@@ -342,14 +342,10 @@ pub struct Completion<'db> {
     pub insert: Option<CompactString>,
     /// The format of [`Self::insert`].
     pub insert_text_format: CompletionInsertTextFormat,
-    /// The range of existing source text that accepting this completion
-    /// should replace.
+    /// The range of source text that accepting this completion replaces.
     ///
-    /// This is only set when the cursor is inside a name, e.g.,
-    /// `foo.ba<CURSOR>z`. In that case, the range covers the whole
-    /// name (`baz`), so that accepting `bar` produces `foo.bar` rather
-    /// than `foo.barz`. When this is not set, the completion is meant
-    /// to replace only the text typed before the cursor.
+    /// This is only set when the cursor is inside a name, e.g. the range of
+    /// `baz` for `foo.ba<CURSOR>z`.
     pub replace_range: Option<TextRange>,
     /// An editor action the client should perform after applying this
     /// completion, if any. See [`CompletionCommand`].
@@ -1024,16 +1020,10 @@ impl<'m> ContextCursor<'m> {
         Some(TextRange::new(last.start(), offset))
     }
 
-    /// Returns the range of the name containing the cursor when the
-    /// cursor is strictly inside it.
-    ///
-    /// For example, given `foo.ba<CURSOR>z`, this returns the range
-    /// of `baz`. If the cursor is at the end of the name (or there
-    /// is no name under the cursor), then `None` is returned.
+    /// Returns the range of the name the cursor is strictly inside, if any.
     fn replace_range(&self) -> Option<TextRange> {
-        self.typed?;
         let name = self.tokens_before.last()?;
-        (name.end() > self.offset).then(|| TextRange::new(self.range.start(), name.end()))
+        (self.typed.is_some() && name.end() > self.offset).then(|| name.range())
     }
 
     /// Convenience method for `covering_node(cursor.parsed.syntax().into(), ...)`.

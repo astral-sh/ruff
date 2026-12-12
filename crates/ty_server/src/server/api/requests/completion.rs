@@ -95,15 +95,9 @@ impl BackgroundDocumentRequestHandler for CompletionRequestHandler {
                     })
                 });
 
-                // When the cursor is inside a name, send an explicit edit so
-                // that accepting the completion replaces the whole name, and
-                // not only the part of it before the cursor. For example,
-                // accepting `max` at `m<CURSOR>in(scores)` gives `max(scores)`.
-                //
-                // This is deliberately a plain `TextEdit`, even for clients
-                // that support `InsertReplaceEdit`: with an insert/replace
-                // pair, VS Code's default `insert` mode applies the insert
-                // range and leaves `in` behind, producing `maxin(scores)`.
+                // A plain `TextEdit`, even for clients that support
+                // `InsertReplaceEdit`: VS Code's default `insert` mode would
+                // apply only the insert range, turning `m<CURSOR>in` into `maxin`.
                 let text_edit = comp.replace_range.and_then(|replace_range| {
                     let range = replace_range
                         .to_lsp_range(db, file, snapshot.encoding())?
@@ -152,11 +146,10 @@ impl BackgroundDocumentRequestHandler for CompletionRequestHandler {
 
                     Documentation::MarkupContent(lsp_types::MarkupContent { kind, value })
                 });
-                let insert_text = if text_edit.is_some() {
-                    None
-                } else {
-                    comp.insert.map(String::from)
-                };
+                let insert_text = comp
+                    .insert
+                    .filter(|_| text_edit.is_none())
+                    .map(String::from);
                 let insert_text_format = match comp.insert_text_format {
                     CompletionInsertTextFormat::PlainText => None,
                     CompletionInsertTextFormat::Snippet => Some(InsertTextFormat::Snippet),
