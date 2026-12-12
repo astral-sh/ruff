@@ -560,6 +560,38 @@ impl<'db> GenericContext<'db> {
         TypeVarSet::from_typevars(db, self.variables(db))
     }
 
+    /// Returns whether omitting this argument preserves inference and diagnostic recovery.
+    ///
+    /// Structural inference can extract bounds from a matching union member or replace
+    /// a literal with its fallback instance. Even when inference has nothing to do,
+    /// recovery still needs the original pair if it can fail or constrain a variable.
+    pub(super) fn is_unconstrained_argument(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        formal: Type<'db>,
+        actual: Type<'db>,
+    ) -> bool {
+        if formal == actual {
+            return true;
+        }
+
+        match inference_step(db, env, self, formal, actual) {
+            InferenceStep::Structural(..) => false,
+            InferenceStep::Skip | InferenceStep::Relate => actual
+                .inference_relation(
+                    db,
+                    env,
+                    formal,
+                    self.inferable_typevars(db),
+                    ConstraintProvenance::INFERRED,
+                )
+                .is_some_and(|relation| {
+                    relation.query(|_, when| when.is_trivially_always_satisfied())
+                }),
+        }
+    }
+
     pub(crate) fn variables(
         self,
         db: &'db dyn Db,
@@ -2747,21 +2779,25 @@ impl<'db> HasIdentity<'db> for InferSpecialization<'db> {
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
-enum UnionInference<'db> {
-    Whole,
-    Filtered(Type<'db>, Type<'db>),
+enum InferenceStep<'db> {
+    /// The pair contributes no bounds. Argument validation still checks compatibility.
+    Skip,
+    /// Use the assignability relation between the original types.
+    Relate,
+    /// Infer structurally, possibly after filtering disjoint union members.
+    Structural(Type<'db>, Type<'db>),
 }
 
 /// Decide how to infer from these types without adding constraints to the caller's specialization.
 /// Overloads can share this decision even when they accumulate different constraints.
 #[expect(clippy::unnecessary_wraps, reason = "Salsa returns None during cycles")]
-fn union_inference<'db>(
+fn inference_step<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     generic_context: GenericContext<'db>,
     formal: Type<'db>,
     actual: Type<'db>,
-) -> UnionInference<'db> {
+) -> InferenceStep<'db> {
     #[salsa::tracked(returns(copy), cycle_result=|_, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
     fn cached_union_inference<'db>(
         db: &'db dyn Db,
@@ -2769,7 +2805,7 @@ fn union_inference<'db>(
         generic_context: GenericContext<'db>,
         formal: Type<'db>,
         actual: Type<'db>,
-    ) -> Option<UnionInference<'db>> {
+    ) -> Option<InferenceStep<'db>> {
         let env = ProgramEnvironment::from_program(program);
         Some(compute(db, &env, generic_context, formal, actual))
     }
@@ -2780,7 +2816,7 @@ fn union_inference<'db>(
         generic_context: GenericContext<'db>,
         formal: Type<'db>,
         actual: Type<'db>,
-    ) -> UnionInference<'db> {
+    ) -> InferenceStep<'db> {
         let inferable = generic_context.inferable_typevars(db);
         // Keep alternative matches in one constraint set until all arguments have contributed
         // their evidence. Filtering either union first can discard an obligation or apply a
@@ -2795,7 +2831,7 @@ fn union_inference<'db>(
                 .any(|typevar| typevar.is_typevartuple(db))
             && !SpecializationBuilder::requires_memberwise_union_inference(db, env, formal, actual)
         {
-            return UnionInference::Whole;
+            return InferenceStep::Relate;
         }
 
         // Remove the union elements from `actual` that are not related to `formal`, and vice
@@ -2832,7 +2868,30 @@ fn union_inference<'db>(
                 .is_always_satisfied(db, env, inferable)
         });
 
-        UnionInference::Filtered(formal, actual)
+        InferenceStep::Structural(formal, actual)
+    }
+
+    match (formal, actual) {
+        (Type::Dynamic(_), Type::NominalInstance(_) | Type::LiteralValue(_) | Type::Dynamic(_)) => {
+            return InferenceStep::Skip;
+        }
+        // Nominal inference matches tuple elements or the formal class's type arguments.
+        // Even a non-generic subclass of tuple can have a tuple shape. A literal
+        // would retry this same step with its fallback instance.
+        (Type::NominalInstance(instance), Type::NominalInstance(_) | Type::LiteralValue(_))
+            if !instance.is_definition_generic(db)
+                && instance.tuple_spec(db, env).is_none()
+                && actual.as_literal_value().is_none_or(|literal| {
+                    literal.fallback_instance(db, env).is_nominal_instance()
+                }) =>
+        {
+            return InferenceStep::Skip;
+        }
+        _ => {}
+    }
+
+    if !formal.resolve_type_alias(db).is_union() && !actual.resolve_type_alias(db).is_union() {
+        return InferenceStep::Structural(formal, actual);
     }
 
     // Recompute against the current provisional types while resolving a cycle.
@@ -4584,18 +4643,12 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
         // possible when adding any new heuristics here. See the `Callable` clause below for an
         // example.
 
-        let (formal, actual) = if formal.resolve_type_alias(db).is_union()
-            || actual.resolve_type_alias(db).is_union()
-        {
-            match union_inference(db, self.env, self.generic_context, formal, actual) {
-                UnionInference::Whole => {
-                    return self.infer_relation(formal, actual, polarity);
-                }
-                UnionInference::Filtered(formal, actual) => (formal, actual),
-            }
-        } else {
-            (formal, actual)
-        };
+        let (formal, actual) =
+            match inference_step(db, self.env, self.generic_context, formal, actual) {
+                InferenceStep::Skip => return Ok(()),
+                InferenceStep::Relate => return self.infer_relation(formal, actual, polarity),
+                InferenceStep::Structural(formal, actual) => (formal, actual),
+            };
 
         // Parameter-list inference extracts the actual signature's shape, including a
         // Concatenate tail. Argument validation separately checks the enclosing variance.

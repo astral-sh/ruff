@@ -7814,20 +7814,13 @@ impl<'db> CallInference<'_, 'db> {
                 .variadic()
                 .is_none_or(|(_, parameter)| !parameter.has_starred_annotation())
         {
-            // Equal types need no inference and assignability is reflexive in recovery.
-            // Concrete values passed to an untyped parameter cannot constrain a variable.
-            // Keep type variables, aliases and compound types, which can add evidence.
+            // Each call still validates all arguments against its own overloads.
             let relations: SmallVec<[_; 4]> = self
                 .argument_relations()
-                .filter(|r| {
-                    r.declared_type != r.argument_type
-                        && !(matches!(r.declared_type, Type::Dynamic(_))
-                            && matches!(
-                                r.argument_type,
-                                Type::NominalInstance(_) | Type::LiteralValue(_) | Type::Dynamic(_)
-                            ))
-                })
                 .map(|r| (r.declared_type, r.argument_type))
+                .filter(|&(formal, actual)| {
+                    !generic_context.is_unconstrained_argument(db, self.env, formal, actual)
+                })
                 .collect();
             let context = self.call_expression_tcx;
             // Inferred and preferred contexts produce the same constraints. A validity
