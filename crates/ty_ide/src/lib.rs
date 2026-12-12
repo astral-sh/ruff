@@ -19,6 +19,7 @@ mod goto_implementation;
 mod goto_type_definition;
 mod hints;
 mod hover;
+mod importable;
 #[cfg(test)]
 mod importer;
 mod inlay_hints;
