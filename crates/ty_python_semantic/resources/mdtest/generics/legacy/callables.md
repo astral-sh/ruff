@@ -550,9 +550,9 @@ def check(value: Words, other: Callable[[], str]) -> None:
     consume(other=other, value=value)  # error: [invalid-argument-type] "does not satisfy upper bound `int`"
 ```
 
-The same comparison arises when we infer the return type of `make`. Since `0` already rules out
-the call, we skip that comparison and recover `T` from `fallback`. The resulting callable doesn't
-accept strings.
+The same comparison arises when we infer the return type of `make`. Since `0` already rules out the
+call, we skip that comparison and recover `T` from `fallback`. The resulting callable doesn't accept
+strings.
 
 ```py
 def make(values: list[T] | None, fallback: T) -> Callable[[T | Sequence[T]], T]:
