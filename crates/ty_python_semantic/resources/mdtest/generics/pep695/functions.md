@@ -980,6 +980,26 @@ def _(narrow: Intersection[Sink[SubA], Marker], unrelated: Intersection[Sink[C],
     reveal_type(constrained_sink(unrelated))  # revealed: Unknown
 ```
 
+## Declared choices with lower and upper bounds
+
+A value and its callback can preserve the caller's constrained variable. For concrete arguments, the
+same declared choice must accept the value and be accepted by the callback.
+
+```py
+from collections.abc import Callable
+
+def send[T: (int, str, bytes)](value: T, sink: Callable[[T], None]) -> T:
+    sink(value)
+    return value
+
+def forward[S: (int, str, bytes)](value: S, sink: Callable[[S], None]) -> None:
+    reveal_type(send(value, sink))  # revealed: S@forward
+
+def concrete(sink: Callable[[bytes], None]) -> None:
+    reveal_type(send(b"ok", sink))  # revealed: bytes
+    send("wrong", sink)  # error: [invalid-argument-type]
+```
+
 ## Fixed outer variables in intersection inference
 
 A caller's type variable must satisfy the callee's declaration for every type the caller permits. An

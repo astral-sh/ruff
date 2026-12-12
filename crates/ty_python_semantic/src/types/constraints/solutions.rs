@@ -1110,26 +1110,33 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         ControlFlow::Continue(!has_counterexample)
     }
 
-    fn evidence_satisfies_declared_constraint<B: From<ProjectionError>>(
+    /// Returns the assignments for a declared choice that admits the original evidence.
+    /// This check is independent of extending the path with those assignments. In particular,
+    /// selecting a choice must not specialize a caller's fixed typevar to make it fit.
+    fn compatible_assignments<'a, B: From<ProjectionError>>(
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
         evidence: &CandidateTypeVarSolution<'db>,
-        constrained_ty: Type<'db>,
-    ) -> ControlFlow<B, bool> {
-        continue_if_ok(
+        choice: &'a DeclaredConstraint<'db>,
+    ) -> ControlFlow<B, Option<&'a [AtomicConstraintId]>> {
+        let Some(assignments) = choice.constraints.as_deref() else {
+            return ControlFlow::Continue(None);
+        };
+        let compatible = continue_if_ok(
             self.declared_constraint_accepts_bounds(
                 db,
                 env,
                 storage,
-                constrained_ty,
+                choice.constrained_ty,
                 evidence.evidence_lower,
                 evidence
                     .upper
                     .iter_evidence_without_validity(EvidenceSource::All),
             ),
-        )
+        )?;
+        ControlFlow::Continue(compatible.then_some(assignments))
     }
 
     fn declared_constraint_accepts_bounds(
@@ -1150,6 +1157,9 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             Some(lower) => assignable(storage, lower, constrained_ty.top_materialization(db, env))?,
             None => (ALWAYS_TRUE, None),
         };
+        if when_lower == ALWAYS_FALSE {
+            return Ok(false);
+        }
         let mut uppers = uppers.peekable();
         let (mut when_upper, mut upper_order) = (ALWAYS_TRUE, None);
         if uppers.peek().is_some() {
@@ -1157,6 +1167,9 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             for upper in uppers {
                 let (next, next_order) = assignable(storage, constraint_lower, upper)?;
                 when_upper = when_upper.and(storage, next, construction)?;
+                if when_upper == ALWAYS_FALSE {
+                    return Ok(false);
+                }
                 upper_order = storage.ordered_source_order(upper_order, next_order);
             }
         }
@@ -1582,6 +1595,9 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 
                 if satisfied.into_inner() {
                     potentially_satisfied_constraint_count += 1;
+                    if potentially_satisfied_constraint_count > 1 {
+                        break;
+                    }
                 }
             }
 
@@ -1607,7 +1623,18 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                         let mut satisfied_constraint_count = 0;
                         for declared_constraint in &constrained_typevar.declared_constraints {
                             let satisfied = Cell::new(false);
-                            if let Some(constraints) = declared_constraint.constraints.as_deref() {
+                            let assignments = if has_preservable_typevar_evidence {
+                                declared_constraint.constraints.as_deref()
+                            } else {
+                                this.compatible_assignments(
+                                    db,
+                                    env,
+                                    storage,
+                                    &evidence,
+                                    declared_constraint,
+                                )?
+                            };
+                            if let Some(constraints) = assignments {
                                 this.visit_constraints_and_then(
                                     db,
                                     env,
@@ -1615,17 +1642,6 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                                     path,
                                     constraints,
                                     &|this, storage, path| {
-                                        if !has_preservable_typevar_evidence
-                                            && !this.evidence_satisfies_declared_constraint(
-                                                db,
-                                                env,
-                                                storage,
-                                                &evidence,
-                                                declared_constraint.constrained_ty,
-                                            )?
-                                        {
-                                            return ControlFlow::Continue(());
-                                        }
                                         let solution = this.pending_candidate_solution(
                                             db, env, storage, path, None,
                                         )?;
@@ -1638,6 +1654,9 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                             }
                             if satisfied.into_inner() {
                                 satisfied_constraint_count += 1;
+                                if satisfied_constraint_count > 1 {
+                                    break;
+                                }
                             }
                         }
 
@@ -1810,7 +1829,9 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         process_satisfied: &ProcessSatisfied<'_, 'db, 'budget, Break>,
     ) -> ControlFlow<Break, bool> {
         let satisfied = Cell::new(false);
-        if let Some(constraints) = declared_constraint.constraints.as_deref() {
+        let assignments =
+            self.compatible_assignments(db, env, storage, evidence, declared_constraint)?;
+        if let Some(constraints) = assignments {
             self.with_declared_constraint_solution(
                 db,
                 bound_typevar,
@@ -1823,18 +1844,6 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                         path,
                         constraints,
                         &|this, storage, path| {
-                            // Selecting a concrete constraint must not specialize a caller's fixed
-                            // typevar: `S & str <= int` may hold for some `S`, but not for every `S`.
-                            if !this.evidence_satisfies_declared_constraint(
-                                db,
-                                env,
-                                storage,
-                                evidence,
-                                declared_constraint.constrained_ty,
-                            )? {
-                                return ControlFlow::Continue(());
-                            }
-
                             // The candidate solution satisfies this declared constraint, but we still
                             // need to check any remaining constrained typevars.
                             this.validate_constrained(
@@ -2057,7 +2066,9 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
 
             let satisfied = Cell::new(false);
             for declared_constraint in &constrained_typevar.declared_constraints {
-                if let Some(constraints) = declared_constraint.constraints.as_deref() {
+                let assignments =
+                    self.compatible_assignments(db, env, storage, &evidence, declared_constraint)?;
+                if let Some(constraints) = assignments {
                     self.visit_constraints_and_then(
                         db,
                         env,
@@ -2065,15 +2076,6 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                         path,
                         constraints,
                         &|this, storage, path| {
-                            if !this.evidence_satisfies_declared_constraint(
-                                db,
-                                env,
-                                storage,
-                                &evidence,
-                                declared_constraint.constrained_ty,
-                            )? {
-                                return ControlFlow::Continue(());
-                            }
                             let pending =
                                 this.pending_candidate_solution(db, env, storage, path, None)?;
                             if pending.is_some() {
@@ -2082,6 +2084,9 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                             ControlFlow::Continue(())
                         },
                     )?;
+                }
+                if satisfied.get() {
+                    break;
                 }
             }
             if !satisfied.into_inner()
