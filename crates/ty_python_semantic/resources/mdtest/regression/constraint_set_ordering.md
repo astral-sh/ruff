@@ -98,9 +98,8 @@ def choices[T: (int, str)]() -> None:
     reveal_type((narrow | both).solutions(inferable=tuple[T]))
 ```
 
-Each of `bytes` and `None` pairs with both choices for `U`. The solver can stop checking choices
-early when it preserves `Any` or explains a failure for `V`. Neither shortcut should change the
-order of the four concrete solutions.
+Each of `bytes` and `None` pairs with both choices for `U`. Preserving `Any` on one alternative or
+explaining a failure for `V` should leave the four concrete solutions in the same order.
 
 ```py
 from typing import Any

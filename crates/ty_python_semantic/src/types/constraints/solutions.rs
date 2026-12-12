@@ -1584,12 +1584,10 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 })
             });
 
+            // Visit all choices in both family checks, even after two match. Walking a choice
+            // can discover implications that affect solutions on later paths.
             let mut potentially_satisfied_constraint_count = 0;
             for declared_constraint in &constrained_typevar.declared_constraints {
-                if potentially_satisfied_constraint_count > 1 {
-                    self.record_skipped_choice(declared_constraint);
-                    continue;
-                }
                 let Some(constraints) = declared_constraint.constraints.as_deref() else {
                     continue;
                 };
@@ -1669,9 +1667,6 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                             }
                             if satisfied.into_inner() {
                                 satisfied_constraint_count += 1;
-                                if satisfied_constraint_count > 1 {
-                                    break;
-                                }
                             }
                         }
 

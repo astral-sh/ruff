@@ -2375,6 +2375,56 @@ info: Type variable defined here
   |                 ^^^^^^^^^^^^^
 ```
 
+## Constrained callback factories
+
+`bind` passes the item to the callback returned by `factory`. The callback accepts `U | V`, so at
+least one of `U` and `V` must be `int` when we bind `1`.
+
+```py
+from typing import Callable
+
+def bind[T: (int, str), **P](factory: Callable[P, Callable[[T], None]], item: T) -> Callable[P, None]:
+    raise NotImplementedError
+
+def factory[U: (int, str, bytes), V: (int, str, bytes)](x: U, y: V) -> Callable[[U | V], None]:
+    raise NotImplementedError
+
+bound = bind(factory, 1)
+bound("a", 1)  # ok
+```
+
+Even with `bytes` as a third choice for the item type, passing two strings would produce a callback
+accepting only `str`. It cannot accept the bound value `1`.
+
+```py
+def bind_with_bytes[T: (int, str, bytes), **P](factory: Callable[P, Callable[[T], None]], item: T) -> Callable[P, None]:
+    raise NotImplementedError
+
+other = bind_with_bytes(factory, 1)
+# TODO: Some constraint orders still allow both arguments to be strings.
+other("a", "b")  # error: [invalid-argument-type]
+```
+
+## Constrained callback results with a literal union
+
+The callback accepts both `str` and `int`. Even if inference cannot pick a single choice for `T`,
+the result must be assignable to the union of its declared choices.
+
+```py
+from typing import Any, Callable, Literal
+
+type Code = Literal[0, 1, 2, 3, 4, 5, 6, 7]
+
+def pick[T: (str, int, tuple[int, Code]), **P](factory: Callable[P, Callable[[T], None]]) -> Callable[P, T]:
+    raise NotImplementedError
+
+def make_sink[A, B, C](x: A | B | C) -> Callable[[tuple[Any, A | B | C] | str | int], None]:
+    raise NotImplementedError
+
+value = pick(make_sink)("x")
+allowed: str | int | tuple[int, Code] = value  # ok
+```
+
 ## Constraint diagnostics across modules
 
 The diagnostic points to the parameter and type variable in the module where they are declared. It
