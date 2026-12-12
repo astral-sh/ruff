@@ -2804,3 +2804,496 @@ if sys.version_info.major[:2] > (3, 13):
 else:
     print(2)
 ```
+
+## Version checks outside of a branch test
+
+```py
+import sys
+```
+
+In preview, Ruff reports an outdated version check wherever it appears, not only when it makes up the whole test of an `if` or `elif` branch. There is no branch to remove, so these diagnostics have no fix.
+
+```py
+# snapshot(preview): outdated-version-block
+PY37 = sys.version_info < (3, 8)
+
+# snapshot(preview): outdated-version-block
+old_pypy = hasattr(sys, "pypy_version_info") and sys.version_info < (3, 8)
+
+# snapshot(preview): outdated-version-block
+print("py3" if sys.version_info >= (3, 8) else "py2")
+
+# snapshot(preview): outdated-version-block
+print(sys.version_info >= (3, 8))
+
+# snapshot(preview): outdated-version-block
+legacy = not sys.version_info >= (3, 8)
+
+# snapshot(preview): outdated-version-block
+supported = [feature for feature in features if sys.version_info >= (3, 8)]
+
+# snapshot(preview): outdated-version-block
+major_is_py3 = sys.version_info.major >= 3
+```
+
+```snapshot
+error[UP036]: Version check is outdated for minimum Python version
+ --> src/mdtest_snippet.py:3:8
+  |
+3 | PY37 = sys.version_info < (3, 8)
+  |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[UP036]: Version check is outdated for minimum Python version
+ --> src/mdtest_snippet.py:6:50
+  |
+6 | old_pypy = hasattr(sys, "pypy_version_info") and sys.version_info < (3, 8)
+  |                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[UP036]: Version check is outdated for minimum Python version
+ --> src/mdtest_snippet.py:9:16
+  |
+9 | print("py3" if sys.version_info >= (3, 8) else "py2")
+  |                ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[UP036]: Version check is outdated for minimum Python version
+  --> src/mdtest_snippet.py:12:7
+   |
+12 | print(sys.version_info >= (3, 8))
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[UP036]: Version check is outdated for minimum Python version
+  --> src/mdtest_snippet.py:15:14
+   |
+15 | legacy = not sys.version_info >= (3, 8)
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[UP036]: Version check is outdated for minimum Python version
+  --> src/mdtest_snippet.py:18:49
+   |
+18 | supported = [feature for feature in features if sys.version_info >= (3, 8)]
+   |                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[UP036]: Version check is outdated for minimum Python version
+  --> src/mdtest_snippet.py:21:16
+   |
+21 | major_is_py3 = sys.version_info.major >= 3
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+Checks in `assert` and `while` statements are reported too.
+
+```py
+# snapshot(preview): outdated-version-block
+assert sys.version_info >= (3, 8)
+
+# snapshot(preview): outdated-version-block
+while sys.version_info < (3, 8):
+    print("py2")
+```
+
+```snapshot
+error[UP036]: Version check is outdated for minimum Python version
+  --> src/mdtest_snippet.py:23:8
+   |
+23 | assert sys.version_info >= (3, 8)
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[UP036]: Version check is outdated for minimum Python version
+  --> src/mdtest_snippet.py:26:7
+   |
+26 | while sys.version_info < (3, 8):
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+So are checks in parameter defaults, function bodies, and class bodies.
+
+```py
+# snapshot(preview): outdated-version-block
+def f(legacy=sys.version_info < (3, 8)):
+    # snapshot(preview): outdated-version-block
+    return sys.version_info < (3, 8)
+
+
+class C:
+    # snapshot(preview): outdated-version-block
+    LEGACY = sys.version_info < (3, 8)
+```
+
+```snapshot
+error[UP036]: Version check is outdated for minimum Python version
+  --> src/mdtest_snippet.py:29:14
+   |
+29 | def f(legacy=sys.version_info < (3, 8)):
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[UP036]: Version check is outdated for minimum Python version
+  --> src/mdtest_snippet.py:31:12
+   |
+31 |     return sys.version_info < (3, 8)
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[UP036]: Version check is outdated for minimum Python version
+  --> src/mdtest_snippet.py:36:14
+   |
+36 |     LEGACY = sys.version_info < (3, 8)
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+A check that can still be true or false at the minimum supported version is not reported, and neither is one whose version is not a literal.
+
+```py
+not_outdated = sys.version_info < (3, 16)  # ok
+minimum = sys.version_info < (3, foo)  # ok
+```
+
+## Version checks within a larger branch test
+
+```py
+import sys
+```
+
+In preview, Ruff reports an outdated version check that is only one part of an `if` or `elif` test. The rest of the test still decides whether the branch runs, so there is no fix.
+
+```py
+# snapshot(preview): outdated-version-block
+if True and sys.version_info < (3, 5):
+    print("35")
+
+# snapshot(preview): outdated-version-block
+if not sys.version_info < (3, 8):
+    print("py3")
+
+if foo:
+    print(1)
+# snapshot(preview): outdated-version-block
+elif bar and sys.version_info < (3, 8):
+    print(2)
+
+# snapshot(preview): outdated-version-block
+if foo and sys.version_info.major < 3:
+    print("py2")
+```
+
+```snapshot
+error[UP036]: Version check is outdated for minimum Python version
+ --> src/mdtest_snippet.py:3:13
+  |
+3 | if True and sys.version_info < (3, 5):
+  |             ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[UP036]: Version check is outdated for minimum Python version
+ --> src/mdtest_snippet.py:7:8
+  |
+7 | if not sys.version_info < (3, 8):
+  |        ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[UP036]: Version check is outdated for minimum Python version
+  --> src/mdtest_snippet.py:13:14
+   |
+13 | elif bar and sys.version_info < (3, 8):
+   |              ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[UP036]: Version check is outdated for minimum Python version
+  --> src/mdtest_snippet.py:17:12
+   |
+17 | if foo and sys.version_info.major < 3:
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+Each outdated operand of a boolean operation is reported separately.
+
+```py
+# snapshot(preview): outdated-version-block
+# snapshot(preview): outdated-version-block
+if sys.version_info < (3, 5) or sys.version_info > (3, 10):
+    print("both operands are outdated")
+```
+
+```snapshot
+error[UP036]: Version check is outdated for minimum Python version
+  --> src/mdtest_snippet.py:21:4
+   |
+21 | if sys.version_info < (3, 5) or sys.version_info > (3, 10):
+   |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[UP036]: Version check is outdated for minimum Python version
+  --> src/mdtest_snippet.py:21:33
+   |
+21 | if sys.version_info < (3, 5) or sys.version_info > (3, 10):
+   |                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+A check that is not outdated is not reported.
+
+```py
+# ok
+if foo and sys.version_info >= (3, 16):
+    print("3.16+")
+```
+
+## Chained version comparisons
+
+```py
+import sys
+```
+
+In preview, when every link of a chained comparison is a version check, the whole test is known, and the fix removes the branch.
+
+```py
+# snapshot(preview): outdated-version-block
+if (3, 8) <= sys.version_info < (3, 10):
+    print("3.8 or 3.9")
+```
+
+```snapshot
+error[UP036]: Version block is outdated for minimum Python version
+ --> src/mdtest_snippet.py:3:4
+  |
+3 | if (3, 8) <= sys.version_info < (3, 10):
+  |    ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove outdated version block
+  |
+2 | # snapshot(preview): outdated-version-block
+  - if (3, 8) <= sys.version_info < (3, 10):
+  -     print("3.8 or 3.9")
+3 | # snapshot(preview): outdated-version-block
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+Outside of a branch test, there is nothing to remove, so each outdated link is reported on its own.
+
+```py
+# snapshot(preview): outdated-version-block
+# snapshot(preview): outdated-version-block
+is_38_or_39 = (3, 8) <= sys.version_info < (3, 10)
+```
+
+```snapshot
+error[UP036]: Version check is outdated for minimum Python version
+ --> src/mdtest_snippet.py:7:15
+  |
+7 | is_38_or_39 = (3, 8) <= sys.version_info < (3, 10)
+  |               ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[UP036]: Version check is outdated for minimum Python version
+ --> src/mdtest_snippet.py:7:25
+  |
+7 | is_38_or_39 = (3, 8) <= sys.version_info < (3, 10)
+  |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+When only the first link is outdated, the branch is still reachable, so it stays.
+
+```py
+# snapshot(preview): outdated-version-block
+if (3, 8) <= sys.version_info < (3, 16):
+    print("at most 3.15")
+```
+
+```snapshot
+error[UP036]: Version check is outdated for minimum Python version
+ --> src/mdtest_snippet.py:9:4
+  |
+9 | if (3, 8) <= sys.version_info < (3, 16):
+  |    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+When a link is not a version check, or cannot be resolved, the branch is left alone, and only the outdated link is reported.
+
+```py
+# snapshot(preview): outdated-version-block
+if foo < sys.version_info < (3, 10):
+    print("unreachable")
+
+# snapshot(preview): outdated-version-block
+if (3, 8) <= sys.version_info <= (3, 13, foo):
+    print("maybe")
+```
+
+```snapshot
+error[UP036]: Version check is outdated for minimum Python version
+  --> src/mdtest_snippet.py:12:10
+   |
+12 | if foo < sys.version_info < (3, 10):
+   |          ^^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[UP036]: Version check is outdated for minimum Python version
+  --> src/mdtest_snippet.py:16:4
+   |
+16 | if (3, 8) <= sys.version_info <= (3, 13, foo):
+   |    ^^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+A chain without an outdated link is not reported.
+
+```py
+# ok
+if (3, 16) <= sys.version_info < (3, 17):
+    print("3.16")
+```
+
+## Version before `sys.version_info`
+
+```py
+import sys
+```
+
+In preview, Ruff also understands comparisons where the version comes first, by mirroring the operator.
+
+```py
+# snapshot(preview): outdated-version-block
+if (3, 0) > sys.version_info:
+    print("py2")
+```
+
+```snapshot
+error[UP036]: Version block is outdated for minimum Python version
+ --> src/mdtest_snippet.py:3:4
+  |
+3 | if (3, 0) > sys.version_info:
+  |    ^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove outdated version block
+  |
+2 | # snapshot(preview): outdated-version-block
+  - if (3, 0) > sys.version_info:
+  -     print("py2")
+3 | # snapshot(preview): outdated-version-block
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+```py
+# snapshot(preview): outdated-version-block
+if 3 == sys.version_info[0]:
+    print("py3")
+```
+
+```snapshot
+error[UP036]: Version block is outdated for minimum Python version
+ --> src/mdtest_snippet.py:6:4
+  |
+6 | if 3 == sys.version_info[0]:
+  |    ^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove outdated version block
+  |
+5 | # snapshot(preview): outdated-version-block
+  - if 3 == sys.version_info[0]:
+  -     print("py3")
+6 + print("py3")
+7 | # snapshot(preview): outdated-version-block
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+```py
+# snapshot(preview): outdated-version-block
+is_py3 = (3, 0) < sys.version_info
+
+# snapshot(preview): outdated-version-block
+while (3, 8) > sys.version_info:
+    print("py2")
+```
+
+```snapshot
+error[UP036]: Version check is outdated for minimum Python version
+ --> src/mdtest_snippet.py:9:10
+  |
+9 | is_py3 = (3, 0) < sys.version_info
+  |          ^^^^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[UP036]: Version check is outdated for minimum Python version
+  --> src/mdtest_snippet.py:12:7
+   |
+12 | while (3, 8) > sys.version_info:
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^
+```
+
+```py
+# ok
+if (3, 16) <= sys.version_info:
+    print("3.16+")
+```
+
+## Invalid version specifiers outside of a branch test
+
+```py
+import sys
+```
+
+In preview, Ruff reports an invalid version specifier wherever it appears.
+
+```py
+# snapshot(preview): outdated-version-block
+unsupported = sys.version_info < (3, 10000000)
+
+# snapshot(preview): outdated-version-block
+if foo or sys.version_info == 10000000:
+    print("py3")
+
+# snapshot(preview): outdated-version-block
+nonsense = 10000000 == sys.version_info[0]
+```
+
+```snapshot
+error[UP036]: Version specifier is invalid
+ --> src/mdtest_snippet.py:3:34
+  |
+3 | unsupported = sys.version_info < (3, 10000000)
+  |                                  ^^^^^^^^^^^^^
+
+
+error[UP036]: Version specifier is invalid
+ --> src/mdtest_snippet.py:6:31
+  |
+6 | if foo or sys.version_info == 10000000:
+  |                               ^^^^^^^^
+
+
+error[UP036]: Version specifier is invalid
+  --> src/mdtest_snippet.py:10:12
+   |
+10 | nonsense = 10000000 == sys.version_info[0]
+   |            ^^^^^^^^
+```
+
+Identity is symmetric, so both operand orders are reported.
+
+```py
+# snapshot(preview): outdated-version-block
+mistake = sys.version_info[0] is 10000000
+
+# snapshot(preview): outdated-version-block
+also_mistake = 10000000 is sys.version_info[0]
+```
+
+```snapshot
+error[UP036]: Version specifier is invalid
+  --> src/mdtest_snippet.py:12:34
+   |
+12 | mistake = sys.version_info[0] is 10000000
+   |                                  ^^^^^^^^
+
+
+error[UP036]: Version specifier is invalid
+  --> src/mdtest_snippet.py:15:16
+   |
+15 | also_mistake = 10000000 is sys.version_info[0]
+   |                ^^^^^^^^
+```
