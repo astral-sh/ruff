@@ -11,7 +11,7 @@
 mod constructor;
 mod property;
 
-use std::borrow::Cow;
+use std::borrow::{Borrow, Cow};
 use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashSet;
 use std::fmt;
@@ -1528,8 +1528,8 @@ impl<'db> Bindings<'db> {
     /// Synthesizes the precise `functools.partial(...)` type for the already-matched bindings.
     ///
     /// Wrapped unions and intersections keep their original callable structure by partially
-    /// applying each callable item independently. Expanding a bound keyword can also produce a
-    /// union, since a later call must work for every value the partial could store.
+    /// applying each callable item independently. Argument expansion can also produce a union
+    /// for partials with bound keywords, since an override must work for every stored case.
     fn functools_partial_type<'a>(
         &self,
         db: &'db dyn Db,
@@ -4327,14 +4327,16 @@ impl<'db> CallableBinding<'db> {
         })
     }
 
-    /// The argument lists for the different values of a stored keyword.
+    /// Successful expanded argument lists for a partial with bound keywords.
+    ///
+    /// Even when only positional arguments expand, each case can allow different overrides.
     fn partial_keyword_cases(&self) -> Option<&[ExpandedCallEvaluation<'db>]> {
         let OverloadCallResult::ArgumentTypeExpansion(expanded) =
             self.overload_call_result.as_ref()?
         else {
             return None;
         };
-        expanded.expanded_partial_keyword.then_some(&expanded.cases)
+        expanded.has_partial_keywords.then_some(&expanded.cases)
     }
 
     /// Reduces the compatible overloads and reports invalid bound arguments to the outer partial.
@@ -4349,17 +4351,11 @@ impl<'db> CallableBinding<'db> {
             return None;
         }
 
-        let mut selected_overload_indexes: SmallVec<[usize; 1]> = self
+        if !self
             .overloads
             .iter()
-            .positions(|overload| {
-                !overload
-                    .errors
-                    .iter()
-                    .any(BindingError::is_relevant_for_partial_application)
-            })
-            .collect();
-        if selected_overload_indexes.is_empty() {
+            .any(Binding::accepts_partial_arguments)
+        {
             let source_overload_index = self
                 .best_failing_overload_index(FailingOverloadSelection::ReportableForPartial)
                 .unwrap_or(0);
@@ -4378,44 +4374,22 @@ impl<'db> CallableBinding<'db> {
             if self.overloads().len() > 1 {
                 return None;
             }
-
-            selected_overload_indexes.push(source_overload_index);
         }
 
-        let signature_arguments = bound_call_arguments.with_self(self.bound_type);
-        let signatures: SmallVec<[(usize, Signature<'db>); 1]> = selected_overload_indexes
-            .into_iter()
-            .map(|index| {
-                let overload = &self.overloads()[index];
-                // TODO: Preserve intersected parameter lists when synthesizing partial signatures.
-                if let Some((_, paramspec)) =
-                    overload.signature.parameters().as_paramspec_with_prefix()
-                    && let Some(value) = overload
-                        .merged_specialization(db)
-                        .and_then(|specialization| specialization.get(db, paramspec))
-                    && matches!(
-                        value.as_paramspec_value(db),
-                        Some(ParamSpecValue::Intersection(_))
-                    )
-                {
-                    return None;
-                }
-                Some((
-                    index,
-                    overload.partially_applied_signature(db, env, signature_arguments.as_ref()),
-                ))
-            })
-            .collect::<Option<_>>()?;
-        if let Some(cases) = self.partial_keyword_cases() {
-            return cases
-                .iter()
-                .map(|case| case.partial_callable(db, &signatures, bound_call_arguments))
-                .collect();
+        if let Some(OverloadCallResult::ArgumentTypeExpansion(expanded)) =
+            &self.overload_call_result
+            && expanded.has_partial_keywords
+        {
+            return expanded.partial_callables.clone();
         }
 
-        CallableType::from_partial_overloads(
+        let arguments = bound_call_arguments.with_self(self.bound_type);
+        reduce_partial_overloads(
             db,
-            signatures.into_iter().map(|(_, signature)| signature),
+            env,
+            arguments.as_ref(),
+            self.overloads.iter(),
+            self.overloads.len() == 1,
         )
         .map(|callable| smallvec_inline![callable])
     }
@@ -4801,6 +4775,30 @@ impl<'db> CallableBinding<'db> {
             if cases.len() == expanded_argument_lists.len()
                 && let Some((first, rest)) = cases.split_first()
             {
+                let has_partial_keywords = self.is_partial_application()
+                    && call_arguments.iter().any(|argument| {
+                        matches!(argument.kind(), Argument::Keyword(_) | Argument::Keywords)
+                    });
+                // Each argument list has its own inferred type variables and keyword defaults.
+                let partial_callables =
+                    if has_partial_keywords {
+                        cases
+                            .iter()
+                            .zip(&expanded_argument_lists)
+                            .map(|(case, arguments)| {
+                                let overloads = case.snapshot.matching_overloads.iter().map(
+                                    |(index, snapshot)| {
+                                        let mut overload = self.overloads[*index].clone();
+                                        overload.restore(snapshot.clone());
+                                        overload
+                                    },
+                                );
+                                reduce_partial_overloads(db, env, arguments, overloads, false)
+                            })
+                            .collect()
+                    } else {
+                        None
+                    };
                 // The merged view supports consumers that need one binding per overload. Keep
                 // the individual evaluations as well: the same generic overload can infer a
                 // different specialization for each expanded argument list.
@@ -4814,17 +4812,8 @@ impl<'db> CallableBinding<'db> {
                 // cannot compensate for a different argument list with no matches.
                 self.overload_call_result = Some(OverloadCallResult::ArgumentTypeExpansion(
                     Box::new(ExpandedOverloadCall {
-                        expanded_partial_keyword: self.is_partial_application()
-                            && expanded_argument_lists.first().is_some_and(|expanded| {
-                                call_arguments.iter().zip(expanded.iter()).any(
-                                    |(original, value)| {
-                                        matches!(
-                                            original.kind(),
-                                            Argument::Keyword(_) | Argument::Keywords
-                                        ) && original != value
-                                    },
-                                )
-                            }),
+                        has_partial_keywords,
+                        partial_callables,
                         return_type: UnionType::from_elements(
                             db,
                             env,
@@ -5590,8 +5579,9 @@ enum OverloadCallResult<'db> {
 /// The combined return type and selected overloads from successful argument expansion.
 #[derive(Debug, Clone, get_size2::GetSize, salsa::SalsaValue)]
 struct ExpandedOverloadCall<'db> {
-    /// At least one of the keywords stored by a partial was expanded into alternatives.
-    expanded_partial_keyword: bool,
+    /// The call constructs a partial with at least one bound keyword.
+    has_partial_keywords: bool,
+    partial_callables: Option<SmallVec<[CallableType<'db>; 1]>>,
     return_type: Type<'db>,
     cases: Box<[ExpandedCallEvaluation<'db>]>,
 }
@@ -5606,35 +5596,50 @@ struct ExpandedCallEvaluation<'db> {
     snapshot: CallableBindingSnapshot<'db>,
 }
 
-impl<'db> ExpandedCallEvaluation<'db> {
-    /// A partial stores one of the expanded argument lists. For this list, an overload
-    /// that rejected a stored keyword is still available if the caller overrides it.
-    fn partial_callable(
-        &self,
-        db: &'db dyn Db,
-        signatures: &[(usize, Signature<'db>)],
-        arguments: &CallArguments<'_, 'db>,
-    ) -> Option<CallableType<'db>> {
-        let snapshots = &self.snapshot.matching_overloads;
-        CallableType::from_partial_overloads(
-            db,
-            signatures.iter().filter_map(|(index, signature)| {
-                let position = snapshots
-                    .binary_search_by_key(index, |(index, _)| *index)
-                    .ok()?;
-                let (_, snapshot) = &snapshots[position];
-                snapshot
-                    .errors
-                    .iter()
-                    .filter(|error| error.is_relevant_for_partial_application())
-                    .try_fold(signature.clone(), |reduced, error| {
-                        let (name, expected) =
-                            error.partial_keyword_override(db, arguments, signature)?;
-                        reduced.requiring_keyword(name, expected)
-                    })
-            }),
-        )
+fn reduce_partial_overloads<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    arguments: &CallArguments<'_, 'db>,
+    overloads: impl IntoIterator<Item = impl Borrow<Binding<'db>>>,
+    keep_invalid_single: bool,
+) -> Option<CallableType<'db>> {
+    let mut signatures = SmallVec::<[Signature<'db>; 1]>::new();
+    for overload in overloads {
+        let overload = overload.borrow();
+        let rebound;
+        let (binding, arguments, required) =
+            if keep_invalid_single || overload.accepts_partial_arguments() {
+                (overload, arguments, &[][..])
+            } else if let Some(candidate) = overload.rebind_partial_keywords(db, env, arguments) {
+                rebound = candidate;
+                let (binding, arguments, required) = &rebound;
+                (binding, arguments, required.as_slice())
+            } else {
+                continue;
+            };
+
+        // Renumbering the remaining parameters cannot yet preserve intersected ParamSpecs.
+        if let Some((_, paramspec)) = binding.signature.parameters().as_paramspec_with_prefix()
+            && let Some(value) = binding
+                .merged_specialization(db)
+                .and_then(|specialization| specialization.get(db, paramspec))
+            && matches!(
+                value.as_paramspec_value(db),
+                Some(ParamSpecValue::Intersection(_))
+            )
+        {
+            return None;
+        }
+
+        let signature = binding.partially_applied_signature(db, env, arguments, required);
+        let Some(signature) = required.iter().try_fold(signature, |signature, name| {
+            signature.requiring_keyword(name)
+        }) else {
+            continue;
+        };
+        signatures.push(signature);
     }
+    CallableType::from_partial_overloads(db, signatures)
 }
 
 #[derive(Debug)]
@@ -10876,8 +10881,83 @@ impl<'db> Binding<'db> {
         });
     }
 
+    fn accepts_partial_arguments(&self) -> bool {
+        !self
+            .errors
+            .iter()
+            .any(BindingError::is_relevant_for_partial_application)
+    }
+
+    /// Finds which named defaults can stay, and binds them together with the positional arguments.
+    fn rebind_partial_keywords<'a>(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        arguments: &'a CallArguments<'_, 'db>,
+    ) -> Option<(Self, CallArguments<'a, 'db>, SmallVec<[&'a str; 1]>)> {
+        let arguments = arguments.with_explicit_keywords();
+        let (keywords, fixed): (Vec<_>, Vec<_>) = arguments
+            .into_iter()
+            .partition(|argument| matches!(argument, CallArgument::Keyword { .. }));
+
+        let mut names = FxHashSet::default();
+        for keyword in &keywords {
+            if let CallArgument::Keyword { name, .. } = keyword
+                && !names.insert(*name)
+            {
+                // A later override cannot repair repeated keywords in the original call.
+                return None;
+            }
+        }
+        if names.is_empty() {
+            return None;
+        }
+
+        let mut binding = self.clone();
+        binding.is_partial_application = true;
+        let mut retained: CallArguments<'_, 'db> = fixed.iter().cloned().collect();
+        let mut required = SmallVec::new();
+
+        for keyword in keywords {
+            let CallArgument::Keyword { name, .. } = &keyword else {
+                continue;
+            };
+            let probe = fixed.iter().cloned().chain([keyword.clone()]).collect();
+            binding.reset(db);
+            binding.match_parameters(db, env, &probe);
+            if !binding.accepts_partial_arguments() {
+                // Replacing a stored value cannot repair a mismatch in the argument names or arity.
+                return None;
+            }
+            binding.check_types(db, env, &probe, TypeContext::default());
+            if binding.accepts_partial_arguments() {
+                retained.extend([keyword]);
+            } else {
+                required.push(*name);
+            }
+        }
+
+        if required.is_empty() {
+            return None;
+        }
+        // Defaults that are valid alone may impose incompatible constraints together.
+        binding.reset(db);
+        binding.match_parameters(db, env, &retained);
+        if !binding.accepts_partial_arguments() {
+            return None;
+        }
+        binding.check_types(db, env, &retained, TypeContext::default());
+        binding
+            .accepts_partial_arguments()
+            .then_some((binding, retained, required))
+    }
+
     /// Collects the parameter-level effects of a `functools.partial(...)` application.
-    fn partial_application(&self, arguments: &CallArguments<'_, 'db>) -> PartialApplication<'db> {
+    fn partial_application(
+        &self,
+        arguments: &CallArguments<'_, 'db>,
+        required: &[&str],
+    ) -> PartialApplication<'db> {
         let parameters = self.signature.parameters().as_slice();
         let mut partial_application = PartialApplication::new(parameters.len());
 
@@ -10924,6 +11004,11 @@ impl<'db> Binding<'db> {
             }
         }
 
+        for name in required {
+            if let Some((index, _)) = self.signature.parameters().keyword_by_name(name) {
+                partial_application.bind_by_keyword(index, None);
+            }
+        }
         partial_application
     }
 
@@ -10933,8 +11018,9 @@ impl<'db> Binding<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         arguments: &CallArguments<'_, 'db>,
+        required: &[&str],
     ) -> Signature<'db> {
-        let partial_application = self.partial_application(arguments);
+        let partial_application = self.partial_application(arguments, required);
         let signature = self.signature.specialize_for_partial_application(
             db,
             env,
@@ -10952,7 +11038,7 @@ impl<'db> Binding<'db> {
         // still refer to the correct parameters after the expansion.
         let mut binding = Self::single(self.signature_type, signature);
         binding.match_parameters(db, env, arguments);
-        let partial_application = binding.partial_application(arguments);
+        let partial_application = binding.partial_application(arguments, required);
         binding.signature.partially_apply(db, &partial_application)
     }
 
@@ -11796,45 +11882,6 @@ fn invalid_dataclass_target<'db>(
 }
 
 impl<'db> BindingError<'db> {
-    /// Which stored keyword must the caller replace to make this overload applicable?
-    /// A positional argument or an incompatible call shape cannot be repaired by an override.
-    fn partial_keyword_override<'a>(
-        &self,
-        db: &'db dyn Db,
-        arguments: &'a CallArguments<'_, 'db>,
-        signature: &Signature<'db>,
-    ) -> Option<(&'a str, Type<'db>)> {
-        let (index, provenance, expected) = match self {
-            Self::InvalidArgumentType {
-                argument_index: Some(index),
-                expected_ty,
-                provenance,
-                ..
-            } => (index, provenance, Some(*expected_ty)),
-            Self::SpecializationError {
-                argument_index: Some(index),
-                argument: Some(argument),
-                ..
-            } => (index, &argument.provenance, None),
-            _ => return None,
-        };
-        let name = match (arguments.get(*index)?.kind(), provenance) {
-            (Argument::Keyword(name), _) => name,
-            (Argument::Keywords, InvalidArgumentTypeProvenance::UnpackedKeyword(name)) => {
-                name.value(db)
-            }
-            _ => return None,
-        };
-        let expected = expected.or_else(|| {
-            let parameters = signature.parameters();
-            let (_, parameter) = parameters
-                .keyword_by_name(name)
-                .or_else(|| parameters.keyword_variadic())?;
-            Some(parameter.annotated_type())
-        })?;
-        Some((name, expected))
-    }
-
     /// Returns `true` if this error indicates the overload didn't match the call arguments.
     ///
     /// Returns `false` for semantic errors where the overload matched the types but the
