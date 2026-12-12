@@ -1563,6 +1563,31 @@ def _(x1: int, x2: int, args: list[int]):
     reveal_type(f(*args))  # revealed: int
 ```
 
+### A variadic overload must accept the unpacked arguments
+
+If none of the variadic overloads accepts the element type, a fixed parameter can still match.
+
+`overloaded.pyi`:
+
+```pyi
+from typing import overload
+
+@overload
+def f(x: bytes | str) -> bytes: ...
+@overload
+def f(*args: int) -> int: ...
+@overload
+def f(*args: str) -> str: ...
+```
+
+```py
+from overloaded import f
+
+def _(strings: list[str], raw: list[bytes]):
+    reveal_type(f(*strings))  # revealed: str
+    reveal_type(f(*raw))  # revealed: bytes
+```
+
 ### Variable `*args`
 
 ```toml
