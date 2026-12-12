@@ -7,11 +7,13 @@ pub(crate) use self::dynamic_literal::{
 pub(super) use self::enum_literal::{DynamicEnumAnchor, DynamicEnumLiteral, EnumSpec};
 use self::implicit_attributes::{AugmentedBindings, ImplicitAttribute};
 pub use self::known::KnownClass;
+pub(super) use self::member_names::NameFilter;
 use self::named_tuple::synthesize_namedtuple_class_member;
 pub(super) use self::named_tuple::{
     DynamicNamedTupleAnchor, DynamicNamedTupleLiteral, NamedTupleField, NamedTupleSpec,
 };
 pub use self::slots::SlotDescriptorType;
+pub(super) use self::static_literal::ClassNamespace;
 pub(crate) use self::static_literal::{
     ExpandedClassBaseEntry, FrozenDataclassDispatch, StaticClassHeader, StaticClassLiteral,
     expanded_class_base_entries,
@@ -79,6 +81,7 @@ mod dynamic_literal;
 mod enum_literal;
 mod implicit_attributes;
 mod known;
+mod member_names;
 mod named_tuple;
 mod slots;
 mod static_literal;
@@ -1898,6 +1901,12 @@ impl<'db> ClassType<'db> {
         }
     }
 
+    /// Returns whether this class could define the name in its body or through a receiver write.
+    pub(super) fn may_have_own_member(self, db: &'db dyn Db, name: &str) -> bool {
+        self.static_class_literal(db)
+            .is_none_or(|literal| literal.class_namespace(db).may_have_class_member(name))
+    }
+
     /// Returns the inferred type of the class member named `name`. Only bound members
     /// or those marked as `ClassVars` are considered.
     ///
@@ -2998,22 +3007,9 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
                     dynamic_type.get_or_insert(Type::from(superclass));
                 }
                 ClassBase::Class(class) => {
-                    let known = class.known(db);
-
-                    // Only exclude `object` members if this is not an `object` class itself
-                    if known == Some(KnownClass::Object)
-                        && policy.mro_no_object_fallback()
-                        && !is_self_object
-                    {
-                        continue;
-                    }
-
-                    if known == Some(KnownClass::Type) && policy.meta_class_no_type_fallback() {
-                        continue;
-                    }
-
-                    if matches!(known, Some(KnownClass::Int | KnownClass::Str))
-                        && policy.mro_no_int_or_str_fallback()
+                    if let Some(literal) = class.static_class_literal(db)
+                        && (policy.excludes_mro_base(db, literal, is_self_object)
+                            || !literal.class_namespace(db).may_have_class_member(name))
                     {
                         continue;
                     }
@@ -3107,6 +3103,16 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
                     return InstanceMemberResult::Done(PlaceAndQualifiers::unbound());
                 }
                 ClassBase::Class(class) => {
+                    // A pending augmented assignment can read the class-body
+                    // default even when the base has no instance member.
+                    if pending_augmented_bindings.is_empty()
+                        && class.static_class_literal(db).is_some_and(|literal| {
+                            !literal.member_sources(db).names.may_contain(name)
+                        })
+                    {
+                        continue;
+                    }
+
                     let member = class.own_instance_member(db, &self.env, name);
                     let definitely_declared = matches!(
                         member.inner.place,

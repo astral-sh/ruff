@@ -86,6 +86,22 @@ attr.fields(Child1)
 attr.fields(Child2)
 ```
 
+A generic protocol that extends `AttrsInstance` inherits its field metadata.
+
+```py
+from typing import Any, ClassVar, Protocol
+from ty_extensions import static_assert
+from ty_extensions._internal import is_assignable_to
+
+class HasMetadata(Protocol):
+    __attrs_attrs__: ClassVar[Any]
+
+class Named[T](attrs.AttrsInstance, Protocol):
+    name: T
+
+static_assert(is_assignable_to(Named[str], HasMetadata))
+```
+
 An ordinary dataclass lacks the required member.
 
 ```py
