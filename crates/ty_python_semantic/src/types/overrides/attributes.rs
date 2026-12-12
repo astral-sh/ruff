@@ -16,8 +16,8 @@ use crate::{
     lint::LintMetadata,
     place::{DefinedPlace, Place, PlaceAndQualifiers, TypeOrigin},
     types::{
-        ClassBase, ClassLiteral, ClassType, InstanceFallbackShadowsNonDataDescriptor,
-        IntersectionType, KnownInstanceType, MemberLookupPolicy, StaticClassLiteral, Type,
+        ClassBase, ClassLiteral, ClassType, IntersectionType, KnownInstanceType,
+        MemberLookupPolicy, ReceiverMemberShadowsNonDataDescriptor, StaticClassLiteral, Type,
         TypeQualifiers,
         attribute_write::{
             AttributeWriteFailure, DescriptorSetterDomain, attribute_write_requirement,
@@ -295,7 +295,7 @@ fn bind_attribute<'db>(
             class_member,
             receiver,
             instance_member.into(),
-            InstanceFallbackShadowsNonDataDescriptor::No,
+            ReceiverMemberShadowsNonDataDescriptor::No,
         )
         .ok()?
         .member(db);
