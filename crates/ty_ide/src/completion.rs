@@ -530,7 +530,7 @@ impl<'db> CompletionBuilder<'db> {
             .or_else(|| self.ty.and_then(|ty| completion_kind_from_type(db, ty)));
         let relevance = Relevance::new(db, program_file, collection_context, query, &self);
         let (label, insert, insert_text_format, command) =
-            if collection_context.should_complete_callable_parentheses(kind) {
+            if collection_context.should_complete_callable_parentheses(db, kind, self.ty) {
                 let label = self.insert.unwrap_or_else(|| self.name.clone());
                 if collection_context.capabilities.snippets {
                     let insert = compact_str::format_compact!("{label}($0)");
@@ -1762,12 +1762,24 @@ impl<'db> CollectionContext<'db> {
         false
     }
 
-    fn should_complete_callable_parentheses(&self, kind: Option<CompletionKind>) -> bool {
+    fn should_complete_callable_parentheses(
+        &self,
+        db: &'db dyn Db,
+        kind: Option<CompletionKind>,
+        ty: Option<Type<'db>>,
+    ) -> bool {
         match kind {
             Some(CompletionKind::Function | CompletionKind::Method) => {
                 self.complete_function_and_method_parentheses
             }
-            Some(CompletionKind::Class) => self.complete_class_parentheses,
+            Some(CompletionKind::Class) => {
+                // Prefer member access when an enum has known members. An empty enum
+                // can instead be called to create a new enum class.
+                self.complete_class_parentheses
+                    && !ty
+                        .and_then(Type::as_class_literal)
+                        .is_some_and(|class| class.has_known_enum_members(db))
+            }
             _ => false,
         }
     }
@@ -10926,6 +10938,84 @@ value = Call<CURSOR>
             builder.skip_auto_import().skip_builtins().build().snapshot(),
             @"CallableType",
         );
+    }
+
+    #[test]
+    fn complete_class_parentheses_enum_subclass_of_subclass() {
+        let builder = completion_test_builder(
+            "\
+from enum import Enum
+
+class Base(Enum):
+    pass
+
+class Mid(Base):
+    pass
+
+class Foo(Mid):
+    C = 'C'
+
+value = Fo<CURSOR>
+",
+        );
+        assert_snapshot!(
+            builder
+                .skip_auto_import()
+                .complete_function_parentheses()
+                .filter(|completion| completion.name == "Foo")
+                .build()
+                .snapshot(),
+            @"Foo",
+        );
+    }
+
+    #[test]
+    fn complete_class_parentheses_str_enum() {
+        let builder = completion_test_builder(
+            "\
+from enum import StrEnum
+
+class Foo(StrEnum):
+    A = 'A'
+
+value = Fo<CURSOR>
+",
+        );
+        assert_snapshot!(
+            builder
+                .skip_auto_import()
+                .complete_function_parentheses()
+                .filter(|completion| completion.name == "Foo")
+                .build()
+                .snapshot(),
+            @"Foo",
+        );
+    }
+
+    #[test]
+    fn empty_enums_complete_with_parentheses() {
+        let builder = completion_test_builder(
+            "
+            from enum import Enum
+
+            class PaletteBase(Enum):
+                pass
+
+            PaletteFactory = Enum('PaletteFactory', [])
+            PaletteMembers = Enum('PaletteMembers', 'RED')
+
+            value = Palette<CURSOR>
+            ",
+        )
+        .skip_auto_import()
+        .skip_builtins()
+        .complete_function_parentheses();
+
+        assert_snapshot!(builder.build().snapshot(), @"
+        PaletteBase()
+        PaletteFactory()
+        PaletteMembers
+        ");
     }
 
     #[test]

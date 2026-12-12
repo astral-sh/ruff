@@ -982,14 +982,16 @@ impl<'db> ClassLiteral<'db> {
         self.as_static().and_then(|class| class.deprecated(db))
     }
 
+    /// Returns `true` if this class has at least one known enum member.
+    pub fn has_known_enum_members(self, db: &'db dyn Db) -> bool {
+        enum_metadata(db, self).is_some_and(|metadata| !metadata.members.is_empty())
+    }
+
     /// Returns whether this class is final.
     pub(crate) fn is_final(self, db: &'db dyn Db) -> bool {
         match self {
             Self::Static(class) => class.is_final(db),
-            Self::DynamicEnum(enum_lit) => {
-                crate::types::enums::enum_metadata(db, Self::DynamicEnum(enum_lit))
-                    .is_some_and(|metadata| !metadata.members.is_empty())
-            }
+            Self::DynamicEnum(_) => self.has_known_enum_members(db),
             // Dynamic classes created via `type()`, `collections.namedtuple()`, etc. cannot be
             // marked as final.
             Self::Dynamic(_) | Self::DynamicNamedTuple(_) | Self::DynamicTypedDict(_) => false,
