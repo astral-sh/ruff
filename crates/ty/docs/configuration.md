@@ -117,6 +117,36 @@ any module where the first component contains the substring `test`, use `*test*.
 
 ---
 
+### `pytest-fixture-inference`
+
+Whether ty should infer types for function parameters that request a pytest fixture.
+
+This applies to both test functions and fixtures that request other fixtures.
+Disabling this setting does not affect explicit annotations or fixture navigation
+support in the language server.
+
+**Default value**: `true`
+
+**Type**: `bool`
+
+**Example usage**:
+
+=== "pyproject.toml"
+
+    ```toml
+    [tool.ty.analysis]
+    pytest-fixture-inference = false
+    ```
+
+=== "ty.toml"
+
+    ```toml
+    [analysis]
+    pytest-fixture-inference = false
+    ```
+
+---
+
 ### `replace-imports-with-any`
 
 A list of module glob patterns whose imports should be replaced with `typing.Any`.
@@ -815,6 +845,42 @@ any module where the first component contains the substring `test`, use `*test*.
     [overrides.analysis]
     # Suppress errors for all `test` modules except `test.foo`
     allowed-unresolved-imports = ["test.**", "!test.foo"]
+    ```
+
+---
+
+#### `pytest-fixture-inference`
+
+Whether ty should infer types for function parameters that request a pytest fixture.
+
+This applies to both test functions and fixtures that request other fixtures.
+Disabling this setting does not affect explicit annotations or fixture navigation
+support in the language server.
+
+**Default value**: `true`
+
+**Type**: `bool`
+
+**Example usage**:
+
+=== "pyproject.toml"
+
+    ```toml
+    [[tool.ty.overrides]]
+    include = ["src"]
+
+    [tool.ty.overrides.analysis]
+    pytest-fixture-inference = false
+    ```
+
+=== "ty.toml"
+
+    ```toml
+    [[overrides]]
+    include = ["src"]
+
+    [overrides.analysis]
+    pytest-fixture-inference = false
     ```
 
 ---

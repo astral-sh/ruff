@@ -1797,6 +1797,18 @@ pub struct AnalysisOptions {
     )]
     pub return_type_inference: Option<ReturnTypeInference>,
 
+    /// Whether ty should infer types for function parameters that request a pytest fixture.
+    ///
+    /// This applies to both test functions and fixtures that request other fixtures.
+    /// Disabling this setting does not affect explicit annotations or fixture navigation
+    /// support in the language server.
+    #[option(
+        default = "true",
+        value_type = "bool",
+        example = "pytest-fixture-inference = false"
+    )]
+    pub pytest_fixture_inference: Option<bool>,
+
     /// Whether ty should use strict narrowing for unspecialized generic classes in
     /// `isinstance()` and `issubclass()` checks, `match` class patterns, and `TypeIs` checks.
     ///
@@ -2017,6 +2029,7 @@ impl AnalysisOptions {
     ) -> AnalysisSettings {
         let Self {
             return_type_inference,
+            pytest_fixture_inference,
             strict_generic_narrowing,
             strict_equality_semantics,
             respect_type_ignore_comments,
@@ -2026,6 +2039,7 @@ impl AnalysisOptions {
 
         let AnalysisSettings {
             return_type_inference: return_type_inference_default,
+            pytest_fixture_inference: pytest_fixture_inference_default,
             strict_generic_narrowing: strict_generic_narrowing_default,
             strict_equality_semantics: strict_equality_semantics_default,
             respect_type_ignore_comments: respect_type_ignore_default,
@@ -2067,6 +2081,8 @@ impl AnalysisOptions {
 
         AnalysisSettings {
             return_type_inference: return_type_inference.unwrap_or(return_type_inference_default),
+            pytest_fixture_inference: pytest_fixture_inference
+                .unwrap_or(pytest_fixture_inference_default),
             strict_generic_narrowing: strict_generic_narrowing
                 .unwrap_or(strict_generic_narrowing_default),
             strict_equality_semantics: strict_equality_semantics
