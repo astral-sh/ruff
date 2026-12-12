@@ -1269,6 +1269,16 @@ impl<'src> Lexer<'src> {
             self.nesting += 1;
         }
 
+        // Discard errors from tokens we're about to re-lex. An error at the newline
+        // itself can belong to the preceding token, e.g. an unterminated f-string.
+        while self
+            .errors
+            .last()
+            .is_some_and(|error| error.location().start() > new_position)
+        {
+            self.errors.pop();
+        }
+
         self.cursor = Cursor::new(self.source);
         self.cursor.skip_bytes(new_position.to_usize());
         self.state = State::Other;
