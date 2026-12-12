@@ -6991,6 +6991,120 @@ def example(output: list[Literal["a", "b"]]):
     run: Callable[[Wrap], None] = make_runner("a", output, lambda item: output.append(item))
 ```
 
+## Inferring both ends of a callable
+
+Passing `identity` requires `T ≤ R`. If the wrapper accepts an `int`, it can return that same `int`
+as well as the default `str`.
+
+```py
+from typing import Callable, TypeVar
+
+T = TypeVar("T")
+R = TypeVar("R")
+
+def identity(x: T) -> T:
+    return x
+
+def consume(x: int) -> None: ...
+def decorate(sink: Callable[[T], None], fn: Callable[[T], R], default: R) -> Callable[[T], R]:
+    def wrapped(x: T) -> R:
+        sink(x)
+        try:
+            return fn(x)
+        except ValueError:
+            return default
+    return wrapped
+
+def check(default: str):
+    wrapped = decorate(consume, identity, default)
+    # revealed: (int, /) -> int | str
+    reveal_type(wrapped)
+```
+
+Even though `log` accepts any object, `nonnegative` requires an integer. Choosing `int` for both `T`
+and `R` satisfies that bound and accommodates the default.
+
+```py
+IntT = TypeVar("IntT", bound=int)
+
+def log(x: object) -> None: ...
+def nonnegative(x: IntT) -> IntT:
+    if x < 0:
+        raise ValueError
+    return x
+
+# TODO(#29027): Accept this call and infer (int, /) -> int.
+checked = decorate(log, nonnegative, 0)  # error: [invalid-argument-type]
+# revealed: (object, /) -> object
+reveal_type(checked)
+checked(1)
+```
+
+Similarly, the wrapper around `twice` should only accept integers and strings.
+
+```py
+V = TypeVar("V", int, str)
+
+def twice(x: V) -> V:
+    return x + x
+
+doubled = decorate(log, twice, 0)
+# revealed: (object, /) -> object
+reveal_type(doubled)
+# TODO(#29027): Reject this call. Neither choice for V allows None.
+doubled(None)
+```
+
+The return type can also restrict the input. Passing `identity` below requires `T ≤ N`. Neither
+choice of `N` allows the wrapper to accept a string.
+
+```py
+N = TypeVar("N", int, float)
+
+def consume_text(x: str) -> None: ...
+def ratio(sink: Callable[[T], None], fn: Callable[[T], N]) -> Callable[[T], tuple[int, int]]:
+    def wrapped(x: T) -> tuple[int, int]:
+        sink(x)
+        return fn(x).as_integer_ratio()
+    return wrapped
+
+wrapped = ratio(consume_text, identity)
+wrapped("text")  # error: [invalid-argument-type]
+```
+
+## Merging specializations of a constrained type variable
+
+Both arguments to `add` must use the same specialization of `T`. We can add two integers or
+concatenate two strings. Merging the two choices into `int | str` for each parameter loses that
+relationship.
+
+```py
+from typing import Callable, TypeVar
+
+V = TypeVar("V")
+T = TypeVar("T", int, str)
+R = TypeVar("R")
+
+def identity(value: V) -> V:
+    return value
+
+def combine(fn: Callable[[T], R], default: R) -> Callable[[T, T], R]:
+    def run(x: T, y: T) -> R:
+        try:
+            return fn(x + y)
+        except ValueError:
+            return default
+    return run
+
+def check(default: int) -> None:
+    add = combine(identity, default)
+    # revealed: (int | str, int | str, /) -> int | str
+    reveal_type(add)
+    add(1, 2)  # ok
+    # TODO: Reject this call. No specialization of T accepts both arguments.
+    add(1, "x")
+```
+
 ## Related type parameters in higher-order functions
 
 The output keeps its integer bound when the input tuple is empty.
