@@ -295,3 +295,35 @@ def escaped_stars_non_raw(x, *args, **kwargs):
         \\*args: variable arguments
         \\*\\*kwargs: keyword arguments
     """
+
+
+# regression test for https://github.com/astral-sh/ruff/issues/13414.
+# A section-like header nested within a parameter description shouldn't end
+# the `Args` section.
+def nested_section_in_arg_description(x, y):
+    """Do something.
+
+    Args:
+        x: This is x.
+
+            Example:
+
+            .. code-block:: python
+
+                f(x)
+
+        y: This is y.
+    """
+
+
+def nested_section_in_arg_description_missing(x, y, z):
+    """Do something.
+
+    Args:
+        x: This is x.
+
+            Example:
+                f(x)
+
+        y: This is y.
+    """
