@@ -2367,13 +2367,15 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
                     let left_type = left_type.resolve_type_alias(db);
                     let right_type = right_type.resolve_type_alias(db);
 
-                    // Ordinary type variables with upper bounds can both specialize to `Never`,
-                    // even when those upper bounds are disjoint. A constrained variable instead
+                    // Type variables with upper bounds, including `Self`, can both specialize
+                    // to `Never`, even when their bounds are disjoint. A constrained variable
                     // has to select one of its declared alternatives.
                     let can_choose_never = |var: BoundTypeVarInstance<'db>| {
                         matches!(
                             var.kind(db),
-                            TypeVarKind::LegacyTypeVar | TypeVarKind::Pep695TypeVar
+                            TypeVarKind::LegacyTypeVar
+                                | TypeVarKind::Pep695TypeVar
+                                | TypeVarKind::TypingSelf { .. }
                         ) && !var.typevar(db).is_constrained(db)
                     };
                     if let (Type::TypeVar(left_var), Type::TypeVar(right_var)) =

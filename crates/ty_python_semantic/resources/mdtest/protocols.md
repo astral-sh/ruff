@@ -2272,6 +2272,122 @@ def empty_overloads(receiver: ReceiverFiltered[int]) -> None:
 static_assert(not is_disjoint_from(ReturnsOneOrTwo, ReceiverFiltered[int]))
 ```
 
+## Intersections of protocols with invariant uses of `Self`
+
+`Child` lacks `name`, but its subclass `Named` satisfies `P`. On a `Named` instance, both
+declarations of `values` describe a `list[Named]`.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Protocol, Self, runtime_checkable
+from ty_extensions import static_assert
+from ty_extensions._internal import is_disjoint_from, is_subtype_of
+
+class Child:
+    values: list[Self]
+
+@runtime_checkable
+class P(Protocol):
+    name: str
+    values: list[Self]
+
+class Named(Child):
+    name: str
+
+static_assert(not is_subtype_of(Child, P))
+static_assert(is_subtype_of(Named, P))
+static_assert(not is_disjoint_from(P, Child))
+static_assert(not is_disjoint_from(Child, P))
+
+def by_protocol(x: P):
+    if isinstance(x, Child):
+        reveal_type(x)  # revealed: P & Child
+
+def by_class(x: Child):
+    if isinstance(x, P):
+        reveal_type(x)  # revealed: Child & P
+```
+
+The same reasoning applies when the field is inherited and the protocol exposes it through a
+property, with or without a setter.
+
+```py
+class Derived(Child): ...
+
+class ReadOnly(Protocol):
+    name: str
+    @property
+    def values(self) -> list[Self]: ...
+
+class Writable(Protocol):
+    name: str
+    @property
+    def values(self) -> list[Self]: ...
+    @values.setter
+    def values(self, value: list[Self]) -> None: ...
+
+static_assert(not is_disjoint_from(Derived, ReadOnly))
+static_assert(not is_disjoint_from(Writable, Derived))
+```
+
+Even if one side fixes the element type, it can still match `Self` on the other side. Here,
+`NamedFixed` satisfies `P`, so an instance of any subclass can reach `by_protocol` through a
+`NamedFixed` variable.
+
+```py
+class Fixed:
+    values: list["NamedFixed"]
+
+class NamedFixed(Fixed):
+    name: str
+
+class FurtherDerived(NamedFixed): ...
+
+static_assert(is_subtype_of(NamedFixed, P))
+static_assert(not is_disjoint_from(P, Fixed))
+static_assert(not is_disjoint_from(P, FurtherDerived))
+
+class RequiresNamed(Protocol):
+    name: str
+    values: list[Named]
+
+static_assert(is_subtype_of(Named, RequiresNamed))
+static_assert(not is_disjoint_from(Child, RequiresNamed))
+```
+
+An invariant element type of `int` rules out overlap in either case. `int` neither satisfies `P` nor
+inherits from `Child`.
+
+```py
+class IntValues:
+    values: list[int]
+
+class RequiresInt(Protocol):
+    values: list[int]
+
+static_assert(is_disjoint_from(P, IntValues))
+static_assert(is_disjoint_from(Child, RequiresInt))
+```
+
+Even when both members use `Self`, a fixed type argument can rule out overlap. Matching the
+dictionary values would require `Self` to be exactly `FixedValues`, which lacks `name`.
+
+```py
+class FixedValues:
+    items: dict[Self, "FixedValues"]
+
+class Pairs(Protocol):
+    name: str
+    items: dict[Self, Self]
+
+static_assert(is_disjoint_from(FixedValues, Pairs))
+static_assert(is_disjoint_from(Pairs, FixedValues))
+```
+
 ## Intersections of protocols with types that have possibly unbound attributes
 
 Note that if a `@final` class has a possibly unbound attribute corresponding to the protocol member,
