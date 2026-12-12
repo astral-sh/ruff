@@ -41,6 +41,7 @@ invalid-syntax: f-string: unterminated string
 6 | f"" f"
   |       ^
 7 | f"" f"" f"
+8 | f"""{f"☃
   |
 
 invalid-syntax: f-string: unterminated string
@@ -50,3 +51,26 @@ invalid-syntax: f-string: unterminated string
 6 | f"" f"
 7 | f"" f"" f"
   |           ^
+8 | f"""{f"☃
+9 | """f""""""
+  |
+
+invalid-syntax: f-string: unterminated string
+ --> ISC_syntax_error_2.py:8:8
+  |
+6 | f"" f"
+7 | f"" f"" f"
+8 | f"""{f"☃
+  |        ^
+9 | """f""""""
+  |
+
+invalid-syntax: Expected FStringEnd, found FStringMiddle
+ --> ISC_syntax_error_2.py:8:9
+  |
+6 | f"" f"
+7 | f"" f"" f"
+8 | f"""{f"☃
+  |         ^
+9 | """f""""""
+  |
