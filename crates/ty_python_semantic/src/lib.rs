@@ -108,9 +108,13 @@ pub fn register_lints(registry: &mut LintRegistryBuilder) {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, get_size2::GetSize)]
+#[expect(clippy::struct_excessive_bools)]
 pub struct AnalysisSettings {
     /// Whether to infer return types for functions without return annotations.
     pub return_type_inference: ReturnTypeInference,
+
+    /// Whether ty should infer types for function parameters that request a pytest fixture.
+    pub pytest_fixture_inference: bool,
 
     /// Whether narrowing with generic classes uses the top materialization.
     pub strict_generic_narrowing: bool,
@@ -136,6 +140,7 @@ impl Default for AnalysisSettings {
     fn default() -> Self {
         Self {
             return_type_inference: ReturnTypeInference::default(),
+            pytest_fixture_inference: true,
             strict_generic_narrowing: false,
             strict_equality_semantics: false,
             respect_type_ignore_comments: true,
