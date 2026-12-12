@@ -33,6 +33,21 @@ class Cyclic:
 reveal_type(Cyclic("").data)
 ```
 
+## Updating an implicit attribute across methods
+
+```py
+class Cursor:
+    def __init__(self):
+        self.position = 0
+        reveal_type(self.position)  # revealed: Literal[0]
+
+    def advance(self):
+        self.position += 1
+        self.position &= 0xFFFF
+
+reveal_type(Cursor().position)  # revealed: int
+```
+
 ## Self-referential slot values
 
 Rebuilding a dictionary from its own contents preserves the dictionary type of a slotted attribute.
