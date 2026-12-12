@@ -650,7 +650,7 @@ def consume_explicit(value: E | F) -> None: ...
 reveal_type(infer_from_consumers(consume_first, consume_second, consume_explicit))  # revealed: Unknown
 ```
 
-## Independent bounds after inference exhausts its budget
+## Argument diagnostics and the construction budget
 
 Matching each string against both `T` and `Sequence[T]` can exhaust the construction budget. The
 callback still violates the upper bound on `U` in either argument order.
@@ -667,6 +667,20 @@ def consume[T, U: int](value: T | Sequence[T], other: Callable[[], U]) -> None: 
 def check(value: Words, other: Callable[[], str]) -> None:
     consume(value=value, other=other)  # error: [invalid-argument-type] "does not satisfy upper bound `int`"
     consume(other=other, value=value)  # error: [invalid-argument-type] "does not satisfy upper bound `int`"
+```
+
+The same comparison arises when we infer the return type of `make`. Since `0` already rules out the
+call, we skip that comparison and recover `T` from `fallback`. The resulting callable doesn't accept
+strings.
+
+```py
+def make[T](values: list[T] | None, fallback: T) -> Callable[[T | Sequence[T]], T]:
+    return lambda _: fallback
+
+def check_callable(fallback: int):
+    # error: [invalid-argument-type] "Expected `list[int] | None`, found `Literal[0]`"
+    # error: [invalid-assignment] "`(int | Sequence[int], /) -> int`"
+    fn: Callable[[Words], object] = make(0, fallback)
 ```
 
 ## Narrowing negated intersection aliases
