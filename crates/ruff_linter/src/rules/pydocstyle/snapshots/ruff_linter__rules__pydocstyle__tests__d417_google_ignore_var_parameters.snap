@@ -101,3 +101,11 @@ D417 Missing argument description in the docstring for `escaped_stars_google_mis
     |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 283 |     r"""Do something.
     |
+
+D417 Missing argument description in the docstring for `nested_section_in_arg_description_missing`: `z`
+   --> D417.py:319:5
+    |
+319 | def nested_section_in_arg_description_missing(x, y, z):
+    |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+320 |     """Do something.
+    |
