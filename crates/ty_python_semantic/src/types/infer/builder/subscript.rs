@@ -1003,7 +1003,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     node: expanded_type_arguments
                         .get(typevartuple_index)
                         .map_or(slice_node, |argument| argument.node),
-                    ty: Some(Type::tuple(TupleType::new(db, env, &tuple_builder.build()))),
+                    ty: Some(Type::tuple(TupleType::new(
+                        db,
+                        env.program(db),
+                        tuple_builder.build(),
+                    ))),
                     is_unpack: false,
                     source_index: expanded_type_arguments
                         .get(typevartuple_index)

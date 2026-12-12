@@ -210,6 +210,50 @@ error[invalid-assignment]: Object of type `tuple[int, str]` is not assignable to
 info: a tuple of length 2 is not assignable to a tuple of length 3
 ```
 
+The first elements of the outer tuples match when both variable segments are empty. The diagnostic
+only describes the incompatible second element.
+
+```py
+from typing import Any
+
+type Source = tuple[tuple[int], *tuple[Any, ...]]
+type Target = tuple[*tuple[tuple[str], ...], tuple[int]]
+
+def check(source: tuple[Source, bytes]) -> tuple[Target, None]:
+    return source  # snapshot: invalid-explicit-return
+```
+
+```snapshot
+error[invalid-explicit-return]: Return type does not match returned value
+  --> src/mdtest_snippet.py:11:12
+   |
+10 | def check(source: tuple[Source, bytes]) -> tuple[Target, None]:
+   |                                            ------------------- Expected `tuple[Target, None]` because of return type
+11 |     return source  # snapshot: invalid-explicit-return
+   |            ^^^^^^ expected `tuple[Target, None]`, found `tuple[Source, bytes]`
+info: the second tuple element is not compatible: `bytes` is not assignable to `None`
+```
+
+When no length works, we report the mismatch once, even if it occurs at multiple lengths.
+
+```py
+type OnlyStr = tuple[*tuple[tuple[str], ...], tuple[str]]
+
+def mismatch(source: Source) -> OnlyStr:
+    return source  # snapshot: invalid-explicit-return
+```
+
+```snapshot
+error[invalid-explicit-return]: Return type does not match returned value
+  --> src/mdtest_snippet.py:15:12
+   |
+14 | def mismatch(source: Source) -> OnlyStr:
+   |                                 ------- Expected `OnlyStr` because of return type
+15 |     return source  # snapshot: invalid-explicit-return
+   |            ^^^^^^ expected `OnlyStr`, found `Source`
+info: the first tuple element is not compatible: `int` is not assignable to `str`
+```
+
 ## Repeated successful comparisons before a mismatch
 
 Successful comparisons remain memoized while collecting context for a later mismatch. Fully

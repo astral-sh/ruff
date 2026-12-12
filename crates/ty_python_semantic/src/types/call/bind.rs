@@ -3681,16 +3681,16 @@ impl<'db> BindingsElement<'db> {
                                 // iterable (it could be a Liskov-uncompliant subtype of the `Iterable` class that sets
                                 // `__iter__ = None`, for example). That would be badly written Python code, but we still
                                 // need to be able to handle it without crashing.
-                                let return_type = if let Type::Union(union) = argument {
-                                    union.map(db, env, |element| {
-                                        Type::tuple(TupleType::new(
-                                            db,
-                                            env,
-                                            &element.iterate(db, env),
-                                        ))
-                                    })
-                                } else {
-                                    Type::tuple(TupleType::new(db, env, &argument.iterate(db, env)))
+                                let to_tuple = |ty: &Type<'db>| {
+                                    Type::tuple(TupleType::new(
+                                        db,
+                                        env.program(db),
+                                        ty.iterate(db, env),
+                                    ))
+                                };
+                                let return_type = match argument {
+                                    Type::Union(union) => union.map(db, env, to_tuple),
+                                    _ => to_tuple(argument),
                                 };
                                 overload.set_return_type(return_type);
                             }
@@ -4123,8 +4123,9 @@ impl<'db> OverloadFilter<'db> {
                 {
                     return prefix_len;
                 }
-                let top_materialized_argument_type = *materialized
-                    .get_or_insert_with(|| Type::tuple(TupleType::new(db, env, &argument_types)));
+                let top_materialized_argument_type = *materialized.get_or_insert_with(|| {
+                    Type::tuple(TupleType::new(db, env.program(db), &argument_types))
+                });
                 // Earlier overloads still contribute, even when the argument context changes.
                 for candidate in &candidates[built..prefix_len] {
                     // Only include parameter slots seen in this prefix, even if a later
@@ -8659,7 +8660,7 @@ impl<'db> CallInference<'_, 'db> {
         }
 
         Some((
-            Type::tuple(TupleType::new(db, self.env, &actual)),
+            Type::tuple(TupleType::new(db, self.env.program(db), actual)),
             argument_indices,
         ))
     }
@@ -12475,15 +12476,17 @@ impl<'db> BindingError<'db> {
                 if let Some(builder) =
                     context.report_lint(&CALL_TO_FUNCTION_WITH_UNKNOWN_SIGNATURE, range)
                 {
-                    let callable_ty_display = callable_ty.display(db, env);
-                    let mut diag = builder.into_diagnostic(format_args!(
-                        "Object of type `{callable_ty_display}` is not safe to call; \
-                        its signature is not known"
-                    ));
-                    diag.info(
-                        "This type includes all possible callables, so it cannot safely be called \
-                        because there is no valid set of arguments for it",
-                    );
+                    let mut diag = if let Some(description) = describe_callable() {
+                        builder.into_diagnostic(format_args!(
+                            "Cannot safely call {description} because its signature is unknown"
+                        ))
+                    } else {
+                        builder.into_diagnostic(format_args!(
+                            "Object of type `{}` is not safe to call; its signature is not known",
+                            callable_ty.display(db, env)
+                        ))
+                    };
+                    diag.info("No argument list is valid for every possible signature");
                     if let Some(compound_diag) = compound_diag {
                         compound_diag.add_context(db, env, &mut diag);
                     }

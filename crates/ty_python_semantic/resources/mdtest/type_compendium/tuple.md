@@ -77,6 +77,30 @@ def g(x: tuple[int, str] | tuple[bytes, bool], y: tuple[int, str] | tuple[bytes,
     reveal_type(tuple(y))  # revealed: tuple[int, str] | tuple[bytes, bool, bytes]
 ```
 
+When the argument is already a tuple, `tuple` preserves its shape, including a variable-length
+segment of `Never`.
+
+```py
+def copy_tuple(xs: tuple[Never, ...], ys: tuple[int, *tuple[Never, ...], str]):
+    reveal_type(tuple(xs))  # revealed: tuple[Never, ...]
+    reveal_type(tuple(ys))  # revealed: tuple[int, *tuple[Never, ...], str]
+```
+
+Both `tuple()` and `tuple(())` produce an empty tuple. An empty tuple inhabits `tuple[Never, ...]`,
+but it cannot inhabit the bottom materialization of `tuple[Any, ...]`, which is a subtype of
+`tuple[int]`.
+
+```py
+from typing import Any, Unpack
+from ty_extensions import Bottom
+
+tuple[Never, ...]()  # ok
+tuple[Never, ...](())  # ok
+
+tuple[Unpack[Bottom[tuple[Any, ...]]]]()  # error: [missing-argument]
+tuple[Unpack[Bottom[tuple[Any, ...]]]](())  # error: [invalid-argument-type]
+```
+
 When `map` calls `tuple` on each row, the result contains tuples even if the assignment target
 allows any sequence.
 
@@ -239,9 +263,8 @@ static_assert(not is_singleton(tuple[None]))
 python-version = "3.11"
 ```
 
-The `Never` type contains no inhabitants, but a tuple annotation can also describe user-defined
-subclasses. A tuple type containing `Never` as a mandatory element therefore retains its shape
-instead of simplifying to `Never`.
+A tuple with a required `Never` element is uninhabited. We preserve its shape so that we can
+distinguish, for example, a one-element tuple from a two-element tuple during type checking.
 
 ```py
 from typing import Never
@@ -261,18 +284,23 @@ def tuple_from_never(value: Never) -> None:
     reveal_type((1, value))  # revealed: tuple[Literal[1], Never]
 ```
 
-If the variable-length portion of a tuple is `Never`, then that portion of the tuple must always be
-empty. This means that the tuple is not actually variable-length!
+The empty tuple is the only inhabitant of `tuple[Never, ...]`. We preserve the variable-length
+segment so that `tuple[Never]`, `tuple[Never, Never]`, and so on remain subtypes of it.
 
 ```py
-from typing import Never
-from ty_extensions import static_assert
-from ty_extensions._internal import is_equivalent_to
+from ty_extensions._internal import is_subtype_of
 
-static_assert(is_equivalent_to(tuple[Never, ...], tuple[()]))
-static_assert(is_equivalent_to(tuple[int, *tuple[Never, ...]], tuple[int]))
-static_assert(is_equivalent_to(tuple[int, *tuple[Never, ...], int], tuple[int, int]))
-static_assert(is_equivalent_to(tuple[*tuple[Never, ...], int], tuple[int]))
+static_assert(is_subtype_of(tuple[()], tuple[Never, ...]))
+static_assert(is_subtype_of(tuple[Never], tuple[Never, ...]))
+static_assert(is_subtype_of(tuple[Never, Never], tuple[Never, ...]))
+static_assert(not is_subtype_of(tuple[Never, ...], tuple[()]))
+
+def _(xs: tuple[Never, ...], ys: tuple[int, *tuple[Never, ...], str]):
+    reveal_type(xs)  # revealed: tuple[Never, ...]
+    reveal_type(ys)  # revealed: tuple[int, *tuple[Never, ...], str]
+
+static_assert(is_subtype_of(tuple[int, Never, str], tuple[int, *tuple[Never, ...], str]))
+static_assert(not is_subtype_of(tuple[int, *tuple[Never, ...], str], tuple[int, str]))
 ```
 
 ## Homogeneous non-empty tuples
@@ -408,9 +436,8 @@ static_assert(not is_disjoint_from(tuple[N1, F1, *tuple[object, ...]], tuple[*tu
 static_assert(not is_disjoint_from(tuple[N1, N2, *tuple[object, ...]], tuple[*tuple[object, ...], N2, N1]))
 ```
 
-The variable-length portion of a tuple can never cause the tuples to be disjoint, since all
-variable-length tuple types contain the empty tuple. (Note that per above, the variable-length
-portion of a tuple cannot be `Never`; internally we simplify this to a fixed-length tuple.)
+Two homogeneous tuple types always overlap because both include the empty tuple, even if their
+element types are disjoint.
 
 ```py
 static_assert(not is_disjoint_from(tuple[F1, ...], tuple[F2, ...]))

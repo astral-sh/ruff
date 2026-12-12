@@ -5101,6 +5101,7 @@ impl<'db> Parameters<'db> {
 
     /// Create a parameter list, normalizing it and inferring its kind from annotations.
     ///
+    /// Unpacking a bottom tuple produces [top parameters](Self::top), since no call is valid.
     /// The kind of the parameter list is determined based on the provided parameters. Specifically,
     /// if the parameter list contains `*args` and `**kwargs`, then it checks their annotated types
     /// and the presence of other parameter kinds to determine if they represent a gradual form, a
@@ -5168,18 +5169,25 @@ impl<'db> Parameters<'db> {
     fn from_normalized(db: &'db dyn Db, value: Vec<Parameter<'db>>) -> Self {
         let mut kind = ParametersKind::Standard;
 
-        let variadic_param = value
-            .iter()
-            .find_position(|param| param.is_variadic())
-            .map(|(index, param)| (index, param.annotated_type));
+        let variadic_param = value.iter().find_position(|param| param.is_variadic());
+        // An unpacked bottom tuple admits no argument list, including the empty one.
+        if let Some((_, variadic)) = variadic_param
+            && variadic.has_starred_annotation()
+            && variadic
+                .annotated_type()
+                .exact_tuple_instance_spec(db)
+                .is_some_and(|tuple| tuple.has_bottom_segment())
+        {
+            return Self::top();
+        }
+
         let keyword_variadic_param = value
             .iter()
-            .find_position(|param| param.is_keyword_variadic())
-            .map(|(index, param)| (index, param.annotated_type));
+            .find_position(|param| param.is_keyword_variadic());
 
         if let (
-            Some((variadic_index, variadic_type)),
-            Some((keyword_variadic_index, keyword_variadic_type)),
+            Some((variadic_index, variadic)),
+            Some((keyword_variadic_index, keyword_variadic)),
         ) = (variadic_param, keyword_variadic_param)
         {
             let prefix_params = value.get(..variadic_index).unwrap_or(&[]);
@@ -5187,7 +5195,7 @@ impl<'db> Parameters<'db> {
                 .get(variadic_index + 1..keyword_variadic_index)
                 .unwrap_or(&[]);
 
-            match (variadic_type, keyword_variadic_type) {
+            match (variadic.annotated_type(), keyword_variadic.annotated_type()) {
                 // > If the input signature in a function definition includes both a `*args` and
                 // > `**kwargs` parameter and both are typed as Any (explicitly or implicitly
                 // > because it has no annotation), a type checker should treat this as the
@@ -5969,6 +5977,9 @@ impl<'db> Parameters<'db> {
                             .unwrap_or_else(|| Name::new_static("args"));
                         let variadic = Parameter::variadic(name);
                         let variadic = match variable.variable() {
+                            // Materializing `*Ts` can introduce a bottom tuple after the signature
+                            // was created. Even a call supplying every fixed argument is unsafe.
+                            VariableSegment::Bottom => return Self::top(),
                             VariableSegment::Homogeneous(element) => {
                                 variadic.with_annotated_type(element)
                             }

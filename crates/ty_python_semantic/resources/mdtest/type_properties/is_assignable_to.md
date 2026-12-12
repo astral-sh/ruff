@@ -777,6 +777,46 @@ static_assert(is_assignable_to(tuple[Any, ...], tuple[*tuple[str, ...], int]))
 static_assert(is_constraint_set_assignable_to(tuple[Any, ...], tuple[*tuple[str, ...], int]))
 ```
 
+The source's prefix can overlap the target's suffix. The source can materialize to
+`tuple[int, bytes]`, so it is assignable to the target. It can also materialize to `tuple[int]`, so
+subtyping fails. Reversing both tuples preserves assignability.
+
+```py
+from ty_extensions._internal import is_subtype_of
+
+type Source = tuple[int, *tuple[Any, ...]]
+type Target = tuple[*tuple[str, ...], int, bytes]
+
+static_assert(is_assignable_to(Source, Target))
+static_assert(is_constraint_set_assignable_to(Source, Target))
+static_assert(not is_subtype_of(Source, Target))
+static_assert(is_assignable_to(tuple[*tuple[Any, ...], int], tuple[bytes, int, *tuple[str, ...]]))
+
+def as_target(x: Source) -> Target:
+    return x
+```
+
+If the first element has type `T`, either alignment can constrain it. At length two it must match
+`int` in the suffix. At longer lengths it must match `str` in the variable segment.
+
+```py
+def _[T]():
+    static_assert(
+        is_constraint_set_assignable_to(tuple[T, *tuple[Any, ...]], Target)
+        == (ConstraintSet.upper_bound(T, int) | ConstraintSet.upper_bound(T, str))
+    )
+```
+
+Sometimes only an intermediate length works. The `str` and `bytes` elements line up at length four.
+Replacing `bytes` with `bool` in the target leaves no matching length.
+
+```py
+type Longer = tuple[int, str, bytes, *tuple[Any, ...]]
+
+static_assert(is_assignable_to(Longer, tuple[*tuple[int, ...], str, bytes, None]))
+static_assert(not is_assignable_to(Longer, tuple[*tuple[int, ...], str, bool, None]))
+```
+
 A mixed tuple's fixed elements must still fit within the target and have compatible types. The
 gradual segment cannot remove a required element or change its type.
 
@@ -826,6 +866,7 @@ type Identity[T] = T
 
 def _[T, U, V]():
     static_assert(is_constraint_set_assignable_to(tuple[Any, ...], tuple[T]) == ConstraintSet.lower_bound(Any, T))
+    static_assert(is_constraint_set_assignable_to(tuple[Any, ...], tuple[T, ...]) == ConstraintSet.lower_bound(Any, T))
     static_assert(is_assignable_to(tuple[Any, ...], tuple[Identity[T]]))
     static_assert(is_constraint_set_assignable_to(tuple[Any, ...], tuple[Identity[T]]) == ConstraintSet.lower_bound(Any, T))
 
@@ -1045,10 +1086,9 @@ from ty_extensions._internal import is_assignable_to
 static_assert(is_assignable_to(tuple[int], ~tuple[Any]))
 static_assert(is_assignable_to(tuple[()], ~tuple[Any]))
 
-# But the bottom materialization of `tuple[Any, ...]` is `tuple[Never, ...]`,
-# which simplifies to `tuple[()]`, so `tuple[int]` is still assignable to
-# `~tuple[Any, ...]`, but `tuple[()]` is not
-static_assert(is_assignable_to(tuple[int], ~tuple[Any, ...]))
+# The bottom materialization of `tuple[Any, ...]` is a subtype of every tuple
+# type, so neither of these tuples is disjoint from it.
+static_assert(not is_assignable_to(tuple[int], ~tuple[Any, ...]))
 static_assert(not is_assignable_to(tuple[()], ~tuple[Any, ...]))
 
 # Similarly, the bottom materialization of `Sequence[Any]` is `Sequence[Never]`,

@@ -83,9 +83,11 @@ impl<'db> Type<'db> {
             ClassLiteral::Static(class_literal) => {
                 let header = class_literal.header(db);
                 match header.known {
-                    Some(KnownClass::Tuple) => {
-                        Type::tuple(TupleType::new(db, env, &builtin_tuple_spec(db, class)))
-                    }
+                    Some(KnownClass::Tuple) => Type::tuple(TupleType::new(
+                        db,
+                        env.program(db),
+                        builtin_tuple_spec(db, class),
+                    )),
                     Some(KnownClass::Object) => Type::object(),
                     // Known classes declare their classification, and classes without bases
                     // cannot inherit from Any, Protocol or TypedDict.

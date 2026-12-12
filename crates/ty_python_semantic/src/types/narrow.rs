@@ -1601,7 +1601,7 @@ fn refine_exact_tuple_for_sequence_pattern<'db>(
         TupleSpecBuilder::from(tuple.as_ref())
             .intersect(db, env, &pattern_tuple)
             .map_or(Type::Never, |refined| {
-                Type::tuple(TupleType::new(db, env, &refined.build()))
+                Type::tuple(TupleType::new(db, env.program(db), refined.build()))
             }),
     )
 }
@@ -3768,7 +3768,8 @@ impl<'db> NarrowingConstraintsBuilder<'db, '_> {
                 {
                     match tuple.resize(db, env, TupleLength::Fixed(length)) {
                         Ok(resized) => {
-                            let narrowed = Type::tuple(TupleType::new(db, env, &resized));
+                            let narrowed =
+                                Type::tuple(TupleType::new(db, env.program(db), resized));
                             if let TupleSpec::Variable(variable) = tuple.as_ref()
                                 && variable.variable().typevartuple().is_some()
                             {

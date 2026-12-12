@@ -129,9 +129,7 @@ use crate::types::signatures::{
 use crate::types::special_form::TypeQualifier;
 use crate::types::subclass_of::SubclassOfInner;
 use crate::types::tuple::promotion::TupleSizePromotionConstraints;
-use crate::types::tuple::{
-    Tuple, TupleLength, TupleSpec, TupleSpecBuilder, TupleType, VariableSegment,
-};
+use crate::types::tuple::{Tuple, TupleLength, TupleSpec, TupleType, VariableSegment};
 use crate::types::type_alias::{
     ManualPEP695TypeAliasType, PEP695TypeAliasType, type_alias_arguments,
 };
@@ -8168,7 +8166,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             },
             &|builder, unpacked| builder.concat(db, env, unpacked),
         );
-        Type::tuple(TupleType::new(db, env, &spec))
+        Type::tuple(TupleType::new(db, env.program(db), spec))
     }
 
     fn infer_list_expression(&mut self, list: &ast::ExprList, tcx: TypeContext<'db>) -> Type<'db> {
@@ -10912,17 +10910,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             _ => None,
         };
         if let Some(typevartuple) = typevartuple {
-            return Type::tuple(TupleType::new(
-                db,
-                env,
-                &TupleSpecBuilder::with_capacity(0)
-                    .concat_variadic_typevar(db, env, typevartuple)
-                    .build(),
-            ));
+            return Type::tuple(TupleType::unpacked_typevartuple(db, env, typevartuple));
         }
         iterable_type
             .try_iterate(db, env)
-            .map(|spec| Type::tuple(TupleType::new(db, env, &spec)))
+            .map(|spec| Type::tuple(TupleType::new(db, env.program(db), spec)))
             .unwrap_or_else(|err| {
                 err.report_diagnostic(&self.context, iterable_type, value.as_ref().into());
                 Type::homogeneous_tuple(db, env, err.fallback_element_type(db, env))

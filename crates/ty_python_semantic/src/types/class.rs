@@ -2138,7 +2138,11 @@ impl<'db> ClassType<'db> {
                                 env,
                                 &[slice_bound, slice_bound, slice_bound],
                             ),
-                            Type::homogeneous_tuple(db, env, all_elements_unioned),
+                            if tuple.len() == TupleLength::Fixed(0) {
+                                Type::empty_tuple(db, env)
+                            } else {
+                                Type::homogeneous_tuple(db, env, all_elements_unioned)
+                            },
                         ));
 
                         let getitem_signature =
@@ -2153,12 +2157,12 @@ impl<'db> ClassType<'db> {
                     .unwrap_or_else(fallback_member_lookup)
             }
 
-            // Typeshed's `Iterable[_T_co]` parameter accepts any length. For a tuple with a
-            // fixed or minimum length, require a tuple argument that satisfies that constraint.
+            // Typeshed's optional iterable accepts any length. Require a matching tuple for
+            // fixed or minimum lengths and for a bottom segment, which admits no length at all.
             "__new__"
                 if class_literal.is_tuple(db)
                     && let Some(tuple) = specialization.and_then(|spec| spec.tuple(db))
-                    && tuple.len() != TupleLength::unknown() =>
+                    && (tuple.len() != TupleLength::unknown() || tuple.has_bottom_segment()) =>
             {
                 let default =
                     (tuple.len() == TupleLength::Fixed(0)).then(|| Type::empty_tuple(db, env));
