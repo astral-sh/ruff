@@ -1119,12 +1119,8 @@ impl<'m> ContextCursor<'m> {
     }
 
     fn next_token_is_open_parenthesis(&self) -> bool {
-        // When the cursor is inside a name, the completion replaces the
-        // whole name, so look at what follows the name rather than at
-        // the name itself. e.g., `ca<CURSOR>ll()`.
-        let offset = self.replace_range().map_or(self.offset, TextRange::end);
         self.tokens
-            .at_offset(offset)
+            .at_offset(self.offset)
             .last()
             .is_some_and(|token| token.kind() == TokenKind::Lpar)
     }
@@ -10930,29 +10926,6 @@ call<CURSOR>
                 .build()
                 .snapshot(),
             @"callable($0)",
-        );
-    }
-
-    #[test]
-    fn complete_function_parentheses_cursor_inside_name() {
-        let builder = completion_test_builder(
-            "\
-def callable():
-    pass
-
-ca<CURSOR>llable()
-",
-        );
-        assert_snapshot!(
-            builder
-                .skip_auto_import()
-                .skip_builtins()
-                .filter(|c| c.name == "callable")
-                .complete_function_parentheses()
-                .snippets_support(true)
-                .build()
-                .snapshot(),
-            @"callable",
         );
     }
 
