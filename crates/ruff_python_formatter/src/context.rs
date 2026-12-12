@@ -2,9 +2,9 @@ use std::fmt::{Debug, Formatter};
 use std::ops::{Deref, DerefMut};
 
 use ruff_formatter::{Buffer, FormatContext, GroupId, IndentWidth, SourceCode};
-use ruff_python_ast::ExprRef;
 use ruff_python_ast::str::Quote;
 use ruff_python_ast::token::Tokens;
+use ruff_python_ast::{ExprRef, StringFlags};
 use ruff_python_trivia::TriviaRanges;
 use ruff_text_size::Ranged;
 
@@ -165,7 +165,11 @@ pub(crate) enum InterpolatedStringState {
     /// ```py
     /// f"{f'''{'nested'} inner'''} outer"
     /// ```
-    NestedInterpolatedElement(InterpolatedStringContext),
+    NestedInterpolatedElement {
+        context: InterpolatedStringContext,
+        /// Whether the only surrounding string beyond `context` has triple quotes.
+        inside_triple_quoted_outer: bool,
+    },
     /// The formatter is outside an f-string.
     #[default]
     Outside,
@@ -176,25 +180,25 @@ impl InterpolatedStringState {
     pub(crate) fn enter_string(self, context: InterpolatedStringContext) -> Self {
         match self {
             Self::Outside => Self::InsideInterpolatedElement(context),
-            Self::InsideInterpolatedElement(_) | Self::NestedInterpolatedElement(_) => {
-                Self::NestedInterpolatedElement(context)
-            }
+            Self::InsideInterpolatedElement(outer) => Self::NestedInterpolatedElement {
+                context,
+                inside_triple_quoted_outer: outer.flags().is_triple_quoted(),
+            },
+            Self::NestedInterpolatedElement { .. } => Self::NestedInterpolatedElement {
+                context,
+                inside_triple_quoted_outer: false,
+            },
         }
     }
 
     pub(crate) fn can_contain_line_breaks(self) -> Option<bool> {
         match self {
             InterpolatedStringState::InsideInterpolatedElement(context)
-            | InterpolatedStringState::NestedInterpolatedElement(context) => {
+            | InterpolatedStringState::NestedInterpolatedElement { context, .. } => {
                 Some(context.is_multiline())
             }
             InterpolatedStringState::Outside => None,
         }
-    }
-
-    /// Returns `true` if the interpolated string state is [`Self::NestedInterpolatedElement`].
-    pub(crate) fn is_nested(self) -> bool {
-        matches!(self, Self::NestedInterpolatedElement(..))
     }
 }
 

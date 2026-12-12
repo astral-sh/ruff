@@ -20,8 +20,8 @@ use crate::other::interpolated_string_element::FormatInterpolatedElement;
 use crate::prelude::*;
 use crate::string::docstring::needs_chaperone_space;
 use crate::string::normalize::{
-    QuoteMetadata, is_fstring_with_quoted_debug_expression,
-    is_fstring_with_triple_quoted_literal_expression_containing_quotes,
+    QuoteMetadata, has_conflicting_triple_quotes, has_nested_string_with_fixed_quotes,
+    is_fstring_with_quoted_debug_expression,
     is_interpolated_string_with_quoted_format_spec_and_debug,
 };
 use crate::string::{StringLikeExtensions, StringNormalizer, StringQuotes, normalize_string};
@@ -192,10 +192,10 @@ impl<'a> FormatImplicitConcatenatedStringFlat<'a> {
                         // Avoid invalid syntax for pre Python 312:
                         // * When joining parts that have debug expressions with quotes: `f"{10 + len('bar')=}" f'{10 + len("bar")=}'
                         // * When joining parts that contain triple quoted strings with quotes: `f"{'''test ' '''}" f'{"""other " """}'`
+                        // * When a nested delimiter must keep its quotes.
                         else if is_fstring_with_quoted_debug_expression(fstring, context)
-                            || is_fstring_with_triple_quoted_literal_expression_containing_quotes(
-                                fstring, context,
-                            )
+                            || has_conflicting_triple_quotes(fstring, context)
+                            || has_nested_string_with_fixed_quotes(fstring, context)
                         {
                             if preserve_quotes_requirement
                                 .is_some_and(|quote| quote != part.flags().quote_style())

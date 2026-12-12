@@ -47,9 +47,18 @@ impl<'a, 'src> StringNormalizer<'a, 'src> {
             .unwrap_or(self.context.options().quote_style());
         let supports_pep_701 = self.context.options().target_version().supports_pep_701();
 
-        // Preserve the existing quote style for nested interpolations more than one layer deep, if
-        // PEP 701 isn't supported.
-        if !supports_pep_701 && self.context.interpolated_string_state().is_nested() {
+        // A single-quoted literal can alternate with its immediate parent when its
+        // only other enclosing delimiter is triple quoted.
+        if !supports_pep_701
+            && let InterpolatedStringState::NestedInterpolatedElement {
+                context,
+                inside_triple_quoted_outer,
+            } = self.context.interpolated_string_state()
+            && !(inside_triple_quoted_outer
+                && !context.flags().is_triple_quoted()
+                && !string.flags().is_triple_quoted()
+                && !string.is_interpolated_string())
+        {
             return QuoteStyle::Preserve;
         }
 
@@ -57,8 +66,10 @@ impl<'a, 'src> StringNormalizer<'a, 'src> {
         // triple quoted and the inner isn't. In Python 3.12+, `nested-string-quote-style =
         // "preferred"` uses the configured quote style instead.
         if let InterpolatedStringState::InsideInterpolatedElement(parent_context)
-        | InterpolatedStringState::NestedInterpolatedElement(parent_context) =
-            self.context.interpolated_string_state()
+        | InterpolatedStringState::NestedInterpolatedElement {
+            context: parent_context,
+            ..
+        } = self.context.interpolated_string_state()
         {
             let parent_flags = parent_context.flags();
             let nested_string_quote_style = self.context.options().nested_string_quote_style();
@@ -90,8 +101,6 @@ impl<'a, 'src> StringNormalizer<'a, 'src> {
         // There are cases where it is necessary to preserve the quotes to prevent an invalid f-string or t-string.
         match string {
             StringLikePart::FString(fstring) => {
-                // There are two cases where it's necessary to preserve the quotes if the
-                // target version is pre 3.12 and the part is an f-string.
                 if !supports_pep_701 {
                     // An f-string expression contains a debug text with a quote character
                     // because the formatter will emit the debug expression **exactly** the
@@ -100,12 +109,11 @@ impl<'a, 'src> StringNormalizer<'a, 'src> {
                         return QuoteStyle::Preserve;
                     }
 
-                    // An f-string expression that contains a triple quoted string literal
-                    // expression that contains a quote.
-                    if is_fstring_with_triple_quoted_literal_expression_containing_quotes(
-                        fstring,
-                        self.context,
-                    ) {
+                    if has_conflicting_triple_quotes(fstring, self.context) {
+                        return QuoteStyle::Preserve;
+                    }
+
+                    if has_nested_string_with_fixed_quotes(fstring, self.context) {
                         return QuoteStyle::Preserve;
                     }
                 }
@@ -925,18 +933,27 @@ pub(super) fn is_fstring_with_quoted_debug_expression(
     fstring: &FString,
     context: &PyFormatContext,
 ) -> bool {
-    fstring.elements.interpolations().any(|expression| {
-        if expression.debug_text.is_some() {
-            let content = context.source().slice(expression);
-            contains_opposite_quote(content, fstring.flags.into())
-        } else {
-            false
-        }
-    })
+    fn contains_quoted_debug_expression(
+        elements: &InterpolatedStringElements,
+        flags: AnyStringFlags,
+        context: &PyFormatContext,
+    ) -> bool {
+        elements.interpolations().any(|expression| {
+            if expression.debug_text.is_some() {
+                contains_opposite_quote(context.source().slice(expression), flags)
+            } else {
+                expression.format_spec.as_deref().is_some_and(|spec| {
+                    contains_quoted_debug_expression(&spec.elements, flags, context)
+                })
+            }
+        })
+    }
+
+    contains_quoted_debug_expression(&fstring.elements, fstring.flags.into(), context)
 }
 
-/// Tests if the `fstring` contains any triple quoted string, byte, or f-string literal that
-/// contains a quote character opposite to its own quote character.
+/// Returns whether changing the f-string delimiter could conflict with quotes in
+/// a triple-quoted literal or a nested f-string's replacement field.
 ///
 /// ```python
 /// f'{"""other " """}'
@@ -946,12 +963,10 @@ pub(super) fn is_fstring_with_quoted_debug_expression(
 /// ```python
 /// f"{'''other " '''}'
 /// ```
-pub(super) fn is_fstring_with_triple_quoted_literal_expression_containing_quotes(
-    fstring: &FString,
-    context: &PyFormatContext,
-) -> bool {
+pub(super) fn has_conflicting_triple_quotes(fstring: &FString, context: &PyFormatContext) -> bool {
     struct Visitor<'a> {
         context: &'a PyFormatContext<'a>,
+        outer_flags: AnyStringFlags,
         found: bool,
     }
 
@@ -1002,6 +1017,13 @@ pub(super) fn is_fstring_with_triple_quoted_literal_expression_containing_quotes
     impl SourceOrderVisitor<'_> for Visitor<'_> {
         fn visit_f_string(&mut self, f_string: &FString) {
             self.visit_string_like_part(StringLikePart::FString(f_string));
+            // Triple-quoted literals inside a nested field keep their delimiters.
+            // Changing the outer triple quotes can therefore close it inside the field.
+            if self.outer_flags.is_triple_quoted() {
+                self.found |= f_string.elements.interpolations().any(|field| {
+                    contains_opposite_quote(self.context.source().slice(field), self.outer_flags)
+                });
+            }
         }
 
         fn visit_string_literal(&mut self, string_literal: &StringLiteral) {
@@ -1015,11 +1037,59 @@ pub(super) fn is_fstring_with_triple_quoted_literal_expression_containing_quotes
 
     let mut visitor = Visitor {
         context,
+        outer_flags: fstring.flags.into(),
         found: false,
     };
 
     ruff_python_ast::visitor::source_order::walk_f_string(&mut visitor, fstring);
 
+    visitor.found
+}
+
+/// Returns whether changing this nested f-string's delimiter could conflict with a
+/// delimiter in its expressions that the formatter preserves before Python 3.12.
+pub(super) fn has_nested_string_with_fixed_quotes(
+    fstring: &FString,
+    context: &PyFormatContext,
+) -> bool {
+    struct Visitor {
+        quote: Quote,
+        can_requote_literals: bool,
+        found: bool,
+    }
+
+    impl SourceOrderVisitor<'_> for Visitor {
+        fn visit_f_string(&mut self, f_string: &FString) {
+            if f_string.flags.quote_style() == self.quote {
+                ruff_python_ast::visitor::source_order::walk_f_string(self, f_string);
+            } else {
+                self.found = true;
+            }
+        }
+
+        fn visit_string_literal(&mut self, string_literal: &StringLiteral) {
+            self.found |= (!self.can_requote_literals || string_literal.flags.is_triple_quoted())
+                && string_literal.flags.quote_style() != self.quote;
+        }
+
+        fn visit_bytes_literal(&mut self, bytes_literal: &BytesLiteral) {
+            self.found |= (!self.can_requote_literals || bytes_literal.flags.is_triple_quoted())
+                && bytes_literal.flags.quote_style() != self.quote;
+        }
+    }
+
+    let InterpolatedStringState::InsideInterpolatedElement(outer) =
+        context.interpolated_string_state()
+    else {
+        return false;
+    };
+
+    let mut visitor = Visitor {
+        quote: fstring.flags.quote_style(),
+        can_requote_literals: outer.flags().is_triple_quoted() && !fstring.flags.is_triple_quoted(),
+        found: false,
+    };
+    ruff_python_ast::visitor::source_order::walk_f_string(&mut visitor, fstring);
     visitor.found
 }
 
