@@ -30,10 +30,10 @@ use ty_python_core::statement::StatementInner;
 
 use super::{
     CollectionUseConstraints, DeferredAndUndecorated, DefinitionInference,
-    DefinitionInferenceExtra, DefinitionTypes, ExpressionInference, ExpressionInferenceExtra,
-    FrozenMap, FrozenSet, FrozenValueMap, FunctionDecoratorInference, InferenceRegion,
-    OtherDefinitionInferenceExtra, ScopeInference, ScopeInferenceExtra, infer_deferred_types,
-    infer_definition_types, infer_expression_types, infer_unpack_types,
+    DefinitionInferenceExtra, DefinitionTypes, ExpectedTypeUse, ExpressionInference,
+    ExpressionInferenceExtra, FrozenMap, FrozenSet, FrozenValueMap, FunctionDecoratorInference,
+    InferenceRegion, OtherDefinitionInferenceExtra, ScopeInference, ScopeInferenceExtra,
+    infer_deferred_types, infer_definition_types, infer_expression_types, infer_unpack_types,
 };
 use crate::diagnostic::format_enumeration;
 use crate::place::{
@@ -6598,6 +6598,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let env = self.program_environment();
         let requires_overload_evaluation = requires_overload_evaluation(candidates);
         let mut arguments_tcx = self.collect_call_arguments_type_context(
+            ast_arguments.clone(),
             argument_types,
             bindings,
             requires_overload_evaluation.then_some(candidates),
@@ -6722,6 +6723,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let requires_overload_evaluation = requires_overload_evaluation(candidates);
 
         let mut arguments_tcx = self.collect_call_arguments_type_context(
+            ast_arguments.clone(),
             argument_types,
             bindings,
             Some(candidates),
@@ -6785,6 +6787,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
             // Collect the argument constraints based on the newly inferred types.
             let next_arguments_tcx = self.collect_call_arguments_type_context(
+                ast_arguments.clone(),
                 &next_argument_types,
                 &next_bindings,
                 Some(candidates),
@@ -6849,6 +6852,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         checked_argument_types: &CallArguments<'_, 'db>,
     ) {
         let mut arguments_tcx = self.collect_call_arguments_type_context(
+            ast_arguments.clone(),
             checked_argument_types,
             bindings,
             None,
@@ -6868,6 +6872,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// Collects the type contexts used to infer the arguments of a call expression.
     fn collect_call_arguments_type_context<'bindings>(
         &self,
+        ast_arguments: ArgumentsIter<'_>,
         argument_types: &CallArguments<'_, 'db>,
         bindings: &'bindings Bindings<'db>,
         candidates: Option<&'bindings OverloadSet>,
@@ -6903,11 +6908,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         // Collect the type context of each argument from each matching overload.
-        (0..argument_types.len())
-            .map(|argument_index| {
-                if argument_types.is_variadic(argument_index) {
+        ast_arguments
+            .enumerate()
+            .map(|(argument_index, argument)| {
+                if argument.is_variadic() {
                     return None;
                 }
+
+                let expected_type_use = self.expected_type_use(argument.value());
 
                 let contexts = overloads_with_binding
                     .iter()
@@ -6919,13 +6927,28 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             binding,
                             argument_types,
                             argument_index,
+                            expected_type_use,
                             call_expression_tcx,
                             cache,
                         )
                     });
                 Some(match contexts.exactly_one() {
                     Ok(context) => MatchingArgumentTypeContext::Unique(context),
-                    Err(contexts) => MatchingArgumentTypeContext::Many(contexts.collect()),
+                    Err(contexts) => {
+                        let contexts: Vec<_> = contexts.collect();
+                        // With no expected type, a single inference supplies the fallback
+                        // type for every overload. In a mixed set, keep each lookup key.
+                        if !contexts.is_empty()
+                            && contexts
+                                .iter()
+                                .flatten()
+                                .all(|context| context.type_context() == TypeContext::default())
+                        {
+                            MatchingArgumentTypeContext::Unique(None)
+                        } else {
+                            MatchingArgumentTypeContext::Many(contexts)
+                        }
+                    }
                 })
             })
             .collect()
@@ -6996,6 +7019,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         self.context.clear_failed_call();
                     }
                     insert_argument_ty(argument_index, inferred_ty, argument_tcx, argument_types);
+
+                    // A shared context leaves nothing to infer when retrying deferred overloads.
+                    if direct.is_some() {
+                        arguments_tcx[argument_index] = None;
+                    }
                 }
 
                 MatchingArgumentTypeContext::Many(argument_tcx) => {
@@ -7451,6 +7479,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         ty
     }
 
+    fn expected_type_use(&self, expression: &ast::Expr) -> ExpectedTypeUse<'db> {
+        if let Some(definition) = self.index.unannotated_collection_initializer(expression) {
+            ExpectedTypeUse::ConstrainCollection(definition)
+        } else if is_dotted_name(expression) {
+            ExpectedTypeUse::InterpretName
+        } else {
+            ExpectedTypeUse::InferExpression
+        }
+    }
+
     /// Applies the provided type context to an already inferred type.
     fn apply_type_context(
         &mut self,
@@ -7472,7 +7510,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         if let Some(tcx) = tcx.expected_type()
-            && let Some(collection_def) = self.index.unannotated_collection_initializer(expression)
+            && let ExpectedTypeUse::ConstrainCollection(collection_def) =
+                self.expected_type_use(expression)
         {
             self.collection_use_constraints
                 .entry(collection_def)

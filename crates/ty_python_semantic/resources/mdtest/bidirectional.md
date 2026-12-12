@@ -4145,9 +4145,13 @@ def takes_list_int(x: list[int]): ...
 
 x3 = []
 takes_list_int(x3)
-# TODO: This should reveal `list[int]`, but we do not currently record
-# argument constraints for arbitrary function calls.
+# TODO: A standalone call should constrain the initializer just like the call in `return` below.
 reveal_type(x3)  # revealed: list[Unknown]
+
+def _():
+    xs = []
+    reveal_type(xs)  # revealed: list[int]
+    return takes_list_int(xs)
 ```
 
 ```py

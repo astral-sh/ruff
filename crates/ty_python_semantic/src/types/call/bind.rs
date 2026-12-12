@@ -65,7 +65,7 @@ use crate::types::generics::{
     ApplySpecialization, GenericContext, Specialization, SpecializationBuilder,
     SpecializationError, TypeVarInference, TypeVarInferenceSolutions, walk_specialization_types,
 };
-use crate::types::infer::{TypeContextKind, original_class_type};
+use crate::types::infer::{ExpectedTypeUse, TypeContextKind, original_class_type};
 use crate::types::known_instance::{
     FieldInstance, InternedConstraintSetSolution, MethodWrapper, MethodWrapperKind,
 };
@@ -10058,6 +10058,9 @@ impl<'db> Binding<'db> {
     /// Request the shared argument specialization only when this parameter needs it. Unmatched
     /// arguments and parameters that use their type variable's upper bound do not need one.
     ///
+    /// If no specialization of the parameter type can affect inference of the argument,
+    /// retain the original annotation as the lookup key and omit the expected type.
+    ///
     /// This method also handles `ParamSpec` forwarding, where a wrapper argument receives context
     /// from the wrapped callable's parameter.
     ///
@@ -10075,6 +10078,7 @@ impl<'db> Binding<'db> {
         binding: &CallableBinding<'db>,
         arguments_types: &CallArguments<'_, 'db>,
         argument_index: usize,
+        expected_type_use: ExpectedTypeUse<'db>,
         call_expression_tcx: TypeContext<'db>,
         cache: &ArgumentContextCache<'db>,
     ) -> Option<ArgumentTypeContext<'db>> {
@@ -10119,6 +10123,13 @@ impl<'db> Binding<'db> {
             return Some(ArgumentTypeContext::standard(
                 original_parameter_type,
                 TypeContext::new(Some(bound), TypeContextKind::Validity),
+            ));
+        }
+
+        if !expected_type_use.needs_parameter_type(db, parameter_type) {
+            return Some(ArgumentTypeContext::standard(
+                original_parameter_type,
+                TypeContext::default(),
             ));
         }
 
