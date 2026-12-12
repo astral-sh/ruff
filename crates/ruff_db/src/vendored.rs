@@ -10,6 +10,7 @@ use zip::{CompressionMethod, ZipArchive, ZipWriter, read::ZipFile};
 
 pub use self::path::{VendoredPath, VendoredPathBuf};
 use crate::file_revision::FileRevision;
+use crate::files::cap_byte_len;
 
 mod path;
 
@@ -297,6 +298,7 @@ impl FileType {
 pub struct Metadata {
     kind: FileType,
     revision: FileRevision,
+    byte_len: u32,
 }
 
 impl Metadata {
@@ -310,6 +312,7 @@ impl Metadata {
         Self {
             kind,
             revision: FileRevision::new(u128::from(zip_file.crc32())),
+            byte_len: cap_byte_len(zip_file.size()),
         }
     }
 
@@ -319,6 +322,11 @@ impl Metadata {
 
     pub fn revision(&self) -> FileRevision {
         self.revision
+    }
+
+    /// The uncompressed file length in bytes, capped at [`u32::MAX`].
+    pub fn byte_len(&self) -> u32 {
+        self.byte_len
     }
 }
 
