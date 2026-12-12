@@ -41,6 +41,7 @@ return-type-inference = "always"
 
 [tool.ty.rules]
 blanket-ignore-comment = "error"
+non-exhaustive-match = "error"
 missing-type-argument = "error"
 unsound-return = "error"
 unsound-yield = "error"

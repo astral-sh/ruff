@@ -768,6 +768,16 @@ impl<'db> Type<'db> {
         }
     }
 
+    /// Display the value of a literal without the surrounding `Literal[...]`.
+    pub(super) fn display_literal_value_with<'env>(
+        self,
+        db: &'db dyn Db,
+        env: &'env ProgramEnvironment<'db>,
+        settings: DisplaySettings<'db>,
+    ) -> impl Display + 'env {
+        self.representation(db, env, settings)
+    }
+
     fn representation<'env>(
         self,
         db: &'db dyn Db,

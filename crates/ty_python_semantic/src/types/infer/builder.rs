@@ -47,7 +47,8 @@ use crate::place_load::{
     ResolvedPlaceLoadSource,
 };
 use crate::reachability::{
-    ReachabilityEvaluationCache, evaluate_reachability_with_cache, is_end_of_scope_reachable,
+    PatternSubjectExpansion, ReachabilityEvaluationCache, evaluate_reachability_with_cache,
+    is_end_of_scope_reachable, type_narrowed_after_pattern,
 };
 use crate::types::abstract_methods::{AbstractMethods, decorator_preserves_concreteness};
 use crate::types::add_inferred_python_version_hint_to_diagnostic;
@@ -76,10 +77,11 @@ use crate::types::diagnostic::{
     INVALID_DECLARATION, INVALID_ENUM_MEMBER_ANNOTATION, INVALID_NEWTYPE, INVALID_PARAMSPEC,
     INVALID_TYPE_ALIAS_TYPE, INVALID_TYPE_FORM, INVALID_TYPE_VARIABLE_DEFAULT,
     MISMATCHED_NEWTYPE_NAME, MISMATCHED_SENTINEL_NAME, MISMATCHED_TYPE_ALIAS_NAME,
-    MISSING_ATTRIBUTE, MISSING_UNION_ATTRIBUTE, NOT_CALLABLE, POSSIBLY_MISSING_IMPLICIT_CALL,
-    POSSIBLY_MISSING_SUBMODULE, UNRESOLVED_GLOBAL, UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT,
-    UNSOUND_YIELD, UNSUPPORTED_OPERATOR, YieldKind, add_mismatched_name_fix,
-    autofix_with_notimplementederror, hint_if_stdlib_attribute_exists_on_other_versions,
+    MISSING_ATTRIBUTE, MISSING_UNION_ATTRIBUTE, NON_EXHAUSTIVE_MATCH, NOT_CALLABLE,
+    POSSIBLY_MISSING_IMPLICIT_CALL, POSSIBLY_MISSING_SUBMODULE, UNRESOLVED_GLOBAL,
+    UNRESOLVED_REFERENCE, UNSOUND_ASSIGNMENT, UNSOUND_YIELD, UNSUPPORTED_OPERATOR, YieldKind,
+    add_mismatched_name_fix, autofix_with_notimplementederror,
+    hint_if_stdlib_attribute_exists_on_other_versions,
     report_attempted_instantiation_of_abstract_class, report_attempted_protocol_instantiation,
     report_bad_dunder_delattr_call, report_bad_dunder_delete_call, report_call_to_abstract_method,
     report_cannot_pop_required_field_on_typed_dict, report_dynamic_function_decorator_return,
@@ -192,6 +194,7 @@ mod imports;
 mod legacy_typevar;
 mod named_tuple;
 mod new_class;
+mod non_exhaustive_match;
 mod paramspec_validation;
 mod post_inference;
 mod subscript;
@@ -2948,7 +2951,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             cases,
         } = match_statement;
 
-        self.infer_standalone_expression(subject, TypeContext::default());
+        let subject_ty = self.infer_standalone_expression(subject, TypeContext::default());
 
         for case in cases {
             let ast::MatchCase {
@@ -2969,6 +2972,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
 
             self.infer_body(body);
+        }
+
+        if self.context.is_lint_enabled(&NON_EXHAUSTIVE_MATCH)
+            && let Some(last_pattern) = self.index.last_match_pattern(subject)
+        {
+            let remaining =
+                type_narrowed_after_pattern(db, last_pattern, PatternSubjectExpansion::Expanded);
+            if !remaining.is_equivalent_to(db, self.program_environment(), Type::Never) {
+                self.report_non_exhaustive_match(match_statement, subject_ty, remaining);
+            }
         }
     }
 
