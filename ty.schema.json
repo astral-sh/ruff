@@ -2029,6 +2029,16 @@
             }
           ]
         },
+        "unused-dependency": {
+          "title": "detects unused dependencies in PEP 723 scripts",
+          "description": "## What it does\n\nChecks for declared dependencies whose modules are never imported.\n\nFor example, importing `PIL` uses the `pillow` distribution. ty reports `httpx` as unused.\n\n```python {data-mdtest=\"ignore\"}\n# /// script\n# dependencies = [\"pillow\", \"httpx\"]\n# ///\nfrom PIL import Image\n\nimage = Image.new(\"RGB\", (100, 100))\n```\n\n## Why is this bad?\n\nUnused dependencies take time to install and can limit which versions of other packages the script\ncan use.\n\n## Rule status\n\nThis rule is disabled by default and requires uv 0.13.2 or newer. To enable it, set\n`project-manager.script = \"uv\"` and `rules.unused-dependency = \"warn\"` in your ty configuration.\n\n## Known limitations\n\nThis rule only checks dependencies declared in [PEP 723](https://peps.python.org/pep-0723/) scripts.\nty doesn't follow imports into local modules. For example, if a script imports `helper` and only\n`helper` imports `httpx`, ty reports `httpx` as unused.\n\nty skips dependencies without known importable modules and declarations whose alternative versions\ncannot all be checked.\n\nty skips unused-dependency warnings for the entire script if it can't read or parse the file, if it\nencounters a relative dynamic import such as `__import__(\"foo\", globals(), level=1)`, or if it can't\ndetermine which modules a dynamic import loads.\n\nSome dependencies are used through commands or plugin discovery without being imported. Check for\nthese uses before removing a declaration.",
+          "default": "ignore",
+          "oneOf": [
+            {
+              "$ref": "#/definitions/Level"
+            }
+          ]
+        },
         "unused-ignore-comment": {
           "title": "detects unused `ty: ignore` comments",
           "description": "## What it does\n\nChecks for `ty: ignore` directives that are no longer applicable.\n\n## Why is this bad?\n\nA `ty: ignore` directive that no longer matches any diagnostic violations is likely included by\nmistake, and should be removed to avoid confusion.\n\n## Examples\n\n```py\n# error\na = 20 / 2  # ty: ignore[division-by-zero]\n```\n\nUse instead:\n\n```py\na = 20 / 2\n```",

@@ -6,6 +6,8 @@ use crate::db::tests::{TestDb, TestDbBuilder, setup_db};
 use crate::lint::{LintSource, RuleSelection};
 use crate::place::symbol;
 use crate::place::{ConsideredDefinitions, Place, PlaceAndQualifiers};
+use crate::types::context::InferredImport;
+use crate::types::function::KnownFunction;
 use crate::types::{KnownClass, KnownInstanceType, TypeAndQualifiers, check_types};
 use crate::{FixAllResult, fix_all_diagnostics};
 use ruff_db::Db as _;
@@ -97,6 +99,61 @@ fn assert_revealed_type(db: &TestDb, filename: &str, expected: &str) {
             .and_then(|annotation| annotation.get_message()),
         Some(expected.as_str())
     );
+}
+
+#[test]
+fn imports_across_inference_regions() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    db.write_dedented(
+        "src/main.py",
+        r#"
+        import sys
+        from importlib import import_module as load
+
+        def f(name):
+            mod = load("os")
+            print(mod)
+            return __import__(name)
+
+        def import_module(name):
+            return name
+
+        import_module("other")
+        "#,
+    )?;
+
+    let file = program_file(&db, system_path_to_file(&db, "src/main.py")?);
+    let module = parsed_module(&db, file.python_file(&db)).load(&db);
+    let index = semantic_index(&db, file);
+    let imports = |name: &str| -> anyhow::Result<&[InferredImport]> {
+        let Some(scope) = index
+            .independent_scopes()
+            .find(|scope| scope.name(&db, &module) == name)
+        else {
+            anyhow::bail!("expected scope `{name}`");
+        };
+        Ok(infer_complete_scope_types(&db, scope).imports())
+    };
+
+    assert_matches!(
+        imports("<module>")?,
+        [InferredImport::Statement(_), InferredImport::Statement(_)]
+    );
+    assert_matches!(
+        imports("f")?,
+        [
+            InferredImport::Call {
+                function: KnownFunction::ImportModule,
+                ..
+            },
+            InferredImport::Call {
+                function: KnownFunction::DunderImport,
+                ..
+            },
+        ]
+    );
+    assert_matches!(imports("import_module")?, []);
+    Ok(())
 }
 
 #[test]

@@ -53,7 +53,7 @@ use salsa;
 use salsa::plumbing::AsId;
 pub(super) use ty_python_core::frozen::{FrozenMap, FrozenSet, FrozenValueMap};
 
-use crate::types::context::InferContextResult;
+use crate::types::context::{InferContextResult, InferredImport};
 use crate::types::diagnostic::TypeCheckDiagnostics;
 use crate::types::function::{FunctionDecorators, FunctionType};
 use crate::types::unpacker::{UnpackResult, Unpacker};
@@ -1107,10 +1107,13 @@ impl<'db> ScopeInference<'db> {
             .unwrap_or_else(Type::unknown)
     }
 
-    pub(crate) fn diagnostics(&self) -> Option<&TypeCheckDiagnostics> {
-        self.extra
-            .as_deref()
-            .map(|extra| &extra.context.diagnostics)
+    pub(super) fn context_result(&self) -> Option<&InferContextResult> {
+        self.extra.as_deref().map(|extra| &extra.context)
+    }
+
+    pub(crate) fn imports(&self) -> &[InferredImport] {
+        self.context_result()
+            .map_or(&[], |context| &context.imports)
     }
 
     pub(crate) fn legacy_aliases(&self) -> &[Definition<'db>] {

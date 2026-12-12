@@ -66,7 +66,7 @@ use crate::types::class::{
     TypedDictGetOverloads,
 };
 use crate::types::constraints::{CandidateSolutions, ConstraintSetBuilder, Solutions};
-use crate::types::context::{InferContext, InferContextResult};
+use crate::types::context::{InferContext, InferContextResult, InferredImport};
 use crate::types::dedicated::pydantic;
 use crate::types::diagnostic::{
     self, ABSTRACT_CLASS_INSTANTIATION, AssignmentDeclaration, CONFLICTING_DECLARATIONS,
@@ -2429,8 +2429,16 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             ast::Stmt::TypeAlias(type_statement) => self.infer_type_alias_statement(type_statement),
             ast::Stmt::For(for_statement) => self.infer_for_statement(for_statement),
             ast::Stmt::While(while_statement) => self.infer_while_statement(while_statement),
-            ast::Stmt::Import(import) => self.infer_import_statement(import),
-            ast::Stmt::ImportFrom(import) => self.infer_import_from_statement(import),
+            ast::Stmt::Import(import) => {
+                self.context
+                    .record_import(InferredImport::Statement(import.node_index.load()));
+                self.infer_import_statement(import);
+            }
+            ast::Stmt::ImportFrom(import) => {
+                self.context
+                    .record_import(InferredImport::Statement(import.node_index.load()));
+                self.infer_import_from_statement(import);
+            }
             ast::Stmt::Assert(assert_statement) => self.infer_assert_statement(assert_statement),
             ast::Stmt::Raise(raise) => self.infer_raise_statement(raise),
             ast::Stmt::Return(ret) => self.infer_return_statement(ret),
@@ -10657,13 +10665,23 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             &bindings,
         );
 
+        let known_function = callable_type
+            .as_function_literal()
+            .and_then(|function| function.known(db));
+        if let Some(function @ (KnownFunction::ImportModule | KnownFunction::DunderImport)) =
+            known_function
+            && !self.in_string_annotation()
+        {
+            self.context.record_import(InferredImport::Call {
+                node: call_expression.node_index.load(),
+                function,
+            });
+        }
+
         // We ignore type context from the value parameter when inferring the value expression of
         // calls to `cast` or `assert_never`, as the declared parameter type can unintentionally
         // influence the type of nested generic calls, leading to misleading diagnostics.
-        let value_context = match callable_type
-            .as_function_literal()
-            .and_then(|function| function.known(db))
-        {
+        let value_context = match known_function {
             Some(KnownFunction::Cast) => arguments
                 .find_argument_value("val", 1)
                 // The outer context can make this cast redundant, but must not introduce errors in
@@ -13030,13 +13048,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             (1, None) if !deferred.is_empty() => Some(Box::new(
                 DefinitionInferenceExtra::Deferred(deferred.into_boxed_slice()),
             )),
-            (1, None) if !context.is_empty() => Some(Box::new(
-                if context.diagnostics.is_empty() && !context.has_failed_call {
+            (1, None) if !context.is_empty() => {
+                Some(Box::new(if context.has_only_invalid_type_form() {
                     DefinitionInferenceExtra::InvalidTypeForm
                 } else {
                     DefinitionInferenceExtra::Context(Box::new(context))
-                },
-            )),
+                }))
+            }
             (1, None) if !called_functions.is_empty() => {
                 Some(Box::new(DefinitionInferenceExtra::CalledFunctions(
                     called_functions

@@ -1,4 +1,4 @@
-use crate::dependency::DependencyMetadata;
+use crate::dependency::{DependencyMetadata, ScriptDependency};
 use crate::lint::{LintRegistry, RuleSelection};
 use crate::{AnalysisSettings, PythonVersionWithSource};
 use ruff_db::diagnostic::Diagnostic;
@@ -29,6 +29,11 @@ pub trait Db: PythonCoreDb {
 
     /// Returns the package manager's dependency information for this file.
     fn dependency_metadata(&self, file: File) -> Option<&DependencyMetadata>;
+
+    /// Returns the requirements declared in the current source of a PEP 723 script.
+    fn script_dependencies(&self, _file: File) -> &[ScriptDependency] {
+        &[]
+    }
 
     /// Whether ty is running with logging verbosity INFO or higher (`-v` or more).
     fn verbose(&self) -> bool;
