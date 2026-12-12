@@ -209,11 +209,23 @@ impl<'a> SectionContexts<'a> {
                     last = Some(SectionContextData {
                         kind: section_kind,
                         indent_size: indent.text_len(),
+                        content_indent_size: None,
                         name_range: TextRange::at(line.start() + indent_size, section_name_size),
                         range: TextRange::empty(line.start()),
                         summary_full_end: line.full_end(),
                     });
                 }
+            }
+
+            // Record the indentation of the first content line of the current section, skipping
+            // the section header itself and any underline.
+            if let Some(last) = last.as_mut()
+                && last.content_indent_size.is_none()
+                && last.start() != line.start()
+                && !line.trim().is_empty()
+                && !is_section_underline(line.trim())
+            {
+                last.content_indent_size = Some(indent_size);
             }
 
             previous_line = Some(line);
@@ -303,6 +315,10 @@ struct SectionContextData {
 
     /// The size of the indentation of the section name.
     indent_size: TextSize,
+
+    /// The size of the indentation of the first non-blank line of the section's content (i.e.,
+    /// excluding the section name and any underline), if any.
+    content_indent_size: Option<TextSize>,
 
     /// Range of the section name, relative to the [`Docstring::body`]
     name_range: TextRange,
@@ -476,6 +492,28 @@ fn is_docstring_section(
         previous_line_ends_with_punctuation || previous_line.is_empty()
     });
     if !previous_line_looks_like_end_of_paragraph {
+        return false;
+    }
+
+    // If the header is indented more deeply than the content of the previous section, it's part of
+    // that content, like the `Example:` nested in the description of `x` in:
+    // ```python
+    // def func(x, y):
+    //     """Toggle the gizmo.
+    //
+    //     Args:
+    //         x: The first argument.
+    //
+    //             Example:
+    //                 func(1, 2)
+    //
+    //         y: The second argument.
+    //     """
+    // ```
+    if previous_section
+        .and_then(|section| section.content_indent_size)
+        .is_some_and(|content_indent_size| content_indent_size < indent_size)
+    {
         return false;
     }
 
