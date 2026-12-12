@@ -62,7 +62,6 @@ use crate::types::{
 use crate::{Db, FxIndexSet, FxOrderMap, FxOrderSet, ProgramEnvironment};
 use itertools::Itertools;
 use rustc_hash::{FxHashMap, FxHashSet};
-use salsa::plumbing::AsId;
 use smallvec::SmallVec;
 
 /// The truthiness excluded by a single guard, e.g. `AlwaysFalsy` in `A & ~AlwaysFalsy`.
@@ -230,50 +229,10 @@ impl<'db> CovariantReturn<'db> {
             && alias.origin(db) == self.origin
             && let Some(result) = Self::result_class(db, alias)
         {
-            self.result != result
-                && Self::excludes_ancestor(db, self.result, result)
-                && Self::excludes_ancestor(db, result, self.result)
+            self.result.is_unrelated_to(db, result)
         } else {
             false
         }
-    }
-
-    fn excludes_ancestor(
-        db: &'db dyn Db,
-        result: StaticClassLiteral<'db>,
-        target: StaticClassLiteral<'db>,
-    ) -> bool {
-        // The coroutine, bound method and generator unions compare the same result classes.
-        // Resolve their generic bases once, even when we build the unions in different orders.
-        #[salsa::tracked(returns(as_deref), cycle_initial=|_, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
-        fn coroutine_result_ancestors<'db>(
-            db: &'db dyn Db,
-            result: StaticClassLiteral<'db>,
-        ) -> Option<Box<[StaticClassLiteral<'db>]>> {
-            let bases = result.try_mro_ancestors(db, None).ok()?;
-            let mut ancestors = Vec::with_capacity(bases.len());
-            for base in bases {
-                match base {
-                    ClassBase::Class(class) => {
-                        if let Some(literal) = class.static_class_literal(db) {
-                            ancestors.push(literal);
-                        }
-                    }
-                    ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => {
-                        return None;
-                    }
-                    ClassBase::Generic | ClassBase::Protocol | ClassBase::TypedDict(_) => {}
-                }
-            }
-            ancestors.sort_unstable_by_key(AsId::as_id);
-            Some(ancestors.into_boxed_slice())
-        }
-
-        coroutine_result_ancestors(db, result).is_some_and(|ancestors| {
-            ancestors
-                .binary_search_by_key(&target.as_id(), AsId::as_id)
-                .is_err()
-        })
     }
 
     fn wrapper(db: &'db dyn Db, ty: Type<'db>) -> Option<(GenericAlias<'db>, KnownClass)> {

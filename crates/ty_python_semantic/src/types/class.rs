@@ -1532,6 +1532,41 @@ impl<'db> ClassType<'db> {
         })
     }
 
+    /// Whether following the explicit bases can find a specialization missing from the MRO.
+    ///
+    /// ```python
+    /// from typing import Any
+    ///
+    /// class Base[T]: ...
+    /// class Gradual(Base[Any]): ...
+    /// class Concrete(Base[int]): ...
+    /// class Child(Gradual, Concrete): ...
+    /// ```
+    ///
+    /// For `Concrete`, this returns `false` because its MRO already contains `Base[int]`.
+    /// For `Child`, the MRO keeps `Base[Any]` from `Gradual` as its only entry for `Base`.
+    /// Following the path through `Concrete` also finds `Base[int]`, so this returns `true`.
+    #[salsa::tracked(
+        returns(copy),
+        // Removing a redundant base can leave this answer unchanged. Recheck callers
+        // after the edit so they can refine types inferred during cycle recovery.
+        no_eq,
+        // On a cycle, let the caller walk the explicit bases.
+        cycle_result = |_, _, _, _| true,
+    )]
+    fn has_additional_specializations(self, db: &'db dyn Db, program: crate::Program<'db>) -> bool {
+        let env = ProgramEnvironment::from_program(program);
+        // A set lets us look up each explicit specialization without rescanning the MRO.
+        let mro: FxHashSet<_> = self
+            .proper_relation_bases(db)
+            .copied()
+            .filter_map(ClassBase::into_class)
+            .collect();
+        self.iter_explicit_ancestors(db, &env)
+            .skip(1)
+            .any(|base| !mro.contains(&base))
+    }
+
     /// Is this class final?
     pub(super) fn is_final(self, db: &'db dyn Db) -> bool {
         self.class_literal(db).is_final(db)
@@ -2648,6 +2683,9 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         // still establish the relation: `Child(Gradual, Concrete)` is a subtype of `Base[int]`
         // through `Concrete`, even if `Gradual` contributes `Base[Any]` to Child's MRO.
         result.or(db, self.constraints, || {
+            if !source.has_additional_specializations(db, self.env.program(db)) {
+                return self.never();
+            }
             source
                 .iter_explicit_ancestors(db, self.env)
                 .filter_map(ClassType::into_generic_alias)
