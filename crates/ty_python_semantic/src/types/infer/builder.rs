@@ -13140,11 +13140,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return None;
         }
 
-        // TODO: Support return type inference for generators
-        if self
-            .scope()
-            .file_scope_id(db)
-            .is_generator_function(self.index)
+        // Async generators cannot return a value.
+        if function.is_async
+            && self
+                .scope()
+                .file_scope_id(db)
+                .is_generator_function(self.index)
         {
             return None;
         }

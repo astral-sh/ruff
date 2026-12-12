@@ -373,15 +373,160 @@ def _(x: int):
 
 ## Generators
 
+### Explicit returns
+
 ```py
 def yields_and_returns():
     yield "yield"
     return "return"
 
+# TODO: should ideally be `def yields_and_returns() -> GeneratorType[Literal["yield"], Any, Literal["return"]]`
+reveal_type(yields_and_returns)  # revealed: def yields_and_returns() -> Unknown
+
 # TODO: should ideally be `GeneratorType[Literal["yield"], Any, Literal["return"]]`
-# once we also support yield-type inference. With return type inference alone, we
-# should at least infer `GeneratorType[Any, Any, Literal["return"]]`.
-reveal_type(yields_and_returns())  # revealed: Unknown
+# once we also support yield-type inference.
+reveal_type(yields_and_returns())  # revealed: GeneratorType[Unknown, Any, Literal["return"]]
+
+def _():
+    for value in yields_and_returns():
+        # TODO: should be `Literal["yield"]` once we support yield-type inference.
+        reveal_type(value)  # revealed: Unknown
+```
+
+### Implicit returns
+
+As with ordinary functions, reaching the end of the body contributes `None` to the return type.
+
+```py
+def values():
+    yield 1
+
+def maybe_return(flag: bool):
+    yield 1
+    if flag:
+        return 2
+
+reveal_type(values())  # revealed: GeneratorType[Unknown, Any, None]
+reveal_type(maybe_return(True))  # revealed: GeneratorType[Unknown, Any, Literal[2] | None]
+
+def _():
+    for value in values():
+        # TODO: should be `Literal[1]` once we support yield-type inference.
+        reveal_type(value)  # revealed: Unknown
+
+    for value in maybe_return(True):
+        # TODO: should be `Literal[1]` once we support yield-type inference.
+        reveal_type(value)  # revealed: Unknown
+```
+
+### Recursive generators
+
+```py
+def countdown(n: int):
+    yield n
+    if n <= 0:
+        return 0
+    return (yield from countdown(n - 1))
+
+reveal_type(countdown(3))  # revealed: GeneratorType[Unknown, Any, Literal[0]]
+
+def _():
+    for value in countdown(3):
+        # TODO: should be `int` once we support yield-type inference.
+        reveal_type(value)  # revealed: Unknown
+```
+
+### Generator methods
+
+For an overridable method, ty includes `Unknown` in the terminal return type.
+
+```py
+from typing import final
+
+class Base:
+    def values(self):
+        yield 1
+        return 2
+
+    @final
+    def fixed(self):
+        yield 1
+        return 2
+
+def _(base: Base):
+    reveal_type(base.values())  # revealed: GeneratorType[Unknown, Any, Literal[2] | Unknown]
+    reveal_type(base.fixed())  # revealed: GeneratorType[Unknown, Any, Literal[2]]
+
+    for value in base.values():
+        # TODO: should be `Literal[1] | Unknown` once we support yield-type inference.
+        reveal_type(value)  # revealed: Unknown
+
+    for value in base.fixed():
+        # TODO: should be `Literal[1]` once we support yield-type inference.
+        reveal_type(value)  # revealed: Unknown
+```
+
+### Inherited generator annotations
+
+An inherited annotation specifies all three type arguments of the generator.
+
+```py
+from collections.abc import Generator
+
+class Base:
+    def values(self) -> Generator[int, bytes, str]:
+        yield 1
+        return "base"
+
+class Derived(Base):
+    def values(self):
+        yield 2
+        return "derived"
+
+def _(derived: Derived):
+    reveal_type(derived.values())  # revealed: Generator[int, bytes, str]
+
+    for value in derived.values():
+        reveal_type(value)  # revealed: int
+```
+
+### Async generators
+
+Calling an async generator function returns an async generator directly.
+
+```py
+async def values():
+    yield 1
+    return
+
+reveal_type(values())  # revealed: AsyncGeneratorType[Unknown, Any]
+
+async def _():
+    async for value in values():
+        # TODO: should be `Literal[1]` once we support yield-type inference.
+        reveal_type(value)  # revealed: Unknown
+```
+
+### Inherited async generator annotations
+
+An async generator override inherits the base method's annotation without awaiting it.
+
+```py
+from collections.abc import AsyncIterator
+
+class Base:
+    async def values(self) -> AsyncIterator[int]:
+        yield 1
+
+class Derived(Base):
+    async def values(self):
+        yield 2
+
+async def _(derived: Derived):
+    reveal_type(derived.values())  # revealed: AsyncIterator[int]
+
+    async for value in derived.values():
+        reveal_type(value)  # revealed: int
 ```
 
 ## Asynchronous functions
