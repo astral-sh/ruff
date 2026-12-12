@@ -2985,6 +2985,75 @@ reveal_type(result)  # revealed: int
 choose(reveal_type(first()), "x")  # revealed: Never
 ```
 
+## Overloads with the same unpacked tuple parameter
+
+The positional prefix shifts the elements of `Args` by one position. The second argument therefore
+matches `list[str]` in the overload without a prefix and `list[int]` in the overload with a prefix.
+Reversing the overloads preserves both the inferred list types and the error on the third argument.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Any, overload
+
+type Args = tuple[list[int], list[str], *tuple[list[Any], ...]]
+
+@overload
+def f(*args: *Args) -> int: ...
+@overload
+def f(prefix: str, /, *args: *Args) -> str: ...
+def f(*args): ...
+
+f([1], reveal_type([]), [])  # revealed: list[str]
+f("x", reveal_type([]), [])  # revealed: list[int]
+f("x", [1], [1])  # error: [no-matching-overload]
+
+@overload
+def g(prefix: str, /, *args: *Args) -> str: ...
+@overload
+def g(*args: *Args) -> int: ...
+def g(*args): ...
+
+g([1], reveal_type([]), [])  # revealed: list[str]
+g("x", reveal_type([]), [])  # revealed: list[int]
+g("x", [1], [1])  # error: [no-matching-overload]
+
+def check(first: list[int] | str):
+    reveal_type(f(first, [], []))  # revealed: int | str
+    reveal_type(g(first, [], []))  # revealed: int | str
+```
+
+## Overloads with both ordinary and unpacked parameters
+
+A `list[int]` element of an unpacked tuple provides the same context as an ordinary `list[int]`
+parameter. The first two overloads can reuse the inferred type of `list(items)` even in a nested
+call.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Any, overload
+
+@overload
+def f(x: int, y: list[int], /) -> int: ...
+@overload
+def f(*args: *tuple[str, list[int]]) -> str: ...
+@overload
+def f(x: int, y: list[str], /) -> bytes: ...
+def f(*args): ...
+def identity[T: object](x: T) -> T:
+    return x
+
+def check(items: Any):
+    reveal_type(identity(f(1, list(items))))  # revealed: int
+```
+
 ## Bidirectional Type Inference
 
 ```toml

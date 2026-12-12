@@ -1866,10 +1866,13 @@ impl<'db> Bindings<'db> {
         // its declared type.
         if let Some(binding) = self.single_element()
             && let Ok((_, overload)) = binding.matching_overloads().exactly_one()
-            && let [parameter] = *overload.argument_matches[argument_index].parameters
+            && let Some(matched) =
+                overload.matched_argument_for_call_argument(binding, argument_index)
+            && let [matched_parameter] = matched.parameters.as_slice()
         {
+            let parameter = &overload.signature.parameters()[matched_parameter.index];
             return argument_types
-                .get_for_parameter(&overload.signature.parameters()[parameter.index]);
+                .get_for_declared_type(matched_parameter.argument_context_type(parameter));
         }
 
         // Otherwise, return the default type.
@@ -5004,7 +5007,7 @@ impl<'db> CallableBinding<'db> {
                             // `typing.Self` / `type[typing.Self]`
                             let parameter =
                                 &overload.signature.parameters()[matched_parameter.index];
-                            let raw_parameter_type = parameter.annotated_type();
+                            let raw_parameter_type = matched_parameter.declared_type(parameter);
                             let parameter_type = raw_parameter_type.apply_optional_specialization(
                                 db,
                                 overload.merged_specialization(db),
@@ -5013,7 +5016,9 @@ impl<'db> CallableBinding<'db> {
                                 parameter: parameter_type,
                                 // Argument types are cached by the raw parameter type, even when
                                 // they were inferred using a return-context specialization.
-                                argument: argument.source_types().get_for_parameter(parameter),
+                                argument: argument.source_types().get_for_declared_type(
+                                    matched_parameter.argument_context_type(parameter),
+                                ),
                                 variadic_argument: matched_parameter.argument_type,
                             }
                         })
@@ -6480,9 +6485,7 @@ impl<'db> ArgumentRelation<'db> {
             argument_index,
             adjusted_argument_index,
             matched_parameter,
-            declared_type: matched_parameter
-                .expected_type
-                .unwrap_or_else(|| parameter.annotated_type()),
+            declared_type: matched_parameter.declared_type(parameter),
             argument_type,
             has_starred_annotation: parameter.has_starred_annotation(),
         }
@@ -7095,10 +7098,8 @@ impl<'a, 'db> CallInference<'a, 'db> {
                         }
 
                         let parameter = &parameters[parameter_index];
-                        // Note that the inferred type of a positional argument is stored under
-                        // the variadic parameter type, rather than the matched parameter.
                         let argument_type = argument_types.matched_type(
-                            parameter.argument_context_type(),
+                            matched_parameter.argument_context_type(parameter),
                             matched_parameter.argument_type,
                         )?;
 
@@ -7158,11 +7159,13 @@ impl<'db> ArgumentTypeChecker<'_, 'db> {
                     .iter()
                     .find_map(|matched_parameter| {
                         let parameter = &self.signature.parameters()[matched_parameter.index];
-                        let declared_type = parameter.annotated_type();
+                        let declared_type = matched_parameter.declared_type(parameter);
                         let argument_type = if matches!(argument, Argument::Variadic) {
                             matched_parameter.argument_type?
                         } else {
-                            argument_types.source_types().get_for_parameter(parameter)
+                            argument_types.source_types().get_for_declared_type(
+                                matched_parameter.argument_context_type(parameter),
+                            )
                         };
                         let paramspec_prefix_len = |candidate: Type<'db>| {
                             candidate
@@ -7709,14 +7712,13 @@ impl<'db> CallInference<'_, 'db> {
             for (i, param) in matched.iter().enumerate() {
                 let parameter = &self.signature.parameters()[param.index];
                 let formal = param
-                    .expected_type
-                    .unwrap_or_else(|| parameter.annotated_type())
+                    .declared_type(parameter)
                     .expand_top_level_aliases(db, env);
                 let Some(union) = formal.as_union() else {
                     continue;
                 };
-                let Some(actual) =
-                    argument.matched_type(parameter.argument_context_type(), param.argument_type)
+                let Some(actual) = argument
+                    .matched_type(param.argument_context_type(parameter), param.argument_type)
                 else {
                     continue;
                 };
@@ -7739,8 +7741,8 @@ impl<'db> CallInference<'_, 'db> {
                 }
                 if !bare.is_empty() {
                     let matches = restricted.get_or_insert_with(|| self.argument_matches.to_vec());
-                    matches[index].parameters[i].expected_type =
-                        Some(union.filter(db, |member| !bare.contains(member)));
+                    matches[index].parameters[i]
+                        .restrict_to(actual, union.filter(db, |member| !bare.contains(member)));
                 }
             }
         }
@@ -8620,9 +8622,7 @@ impl<'db> CallInference<'_, 'db> {
                 .iter()
                 .filter(|matched| matched.index == parameter_index)
             {
-                let declared_type = matched
-                    .expected_type
-                    .or_else(|| parameter.argument_context_type());
+                let declared_type = matched.argument_context_type(parameter);
                 actual.push(
                     argument_types
                         .matched_type(declared_type, matched.argument_type)
@@ -9002,7 +9002,9 @@ impl<'a, 'db> ArgumentTypeChecker<'a, 'db> {
                         }
 
                         let parameter = &self.signature.parameters()[parameter_index];
-                        let argument_type = types.get_for_parameter(parameter);
+                        let argument_type = types.get_for_declared_type(
+                            matched_parameter.argument_context_type(parameter),
+                        );
                         let relation = ArgumentRelation::new(
                             argument_index,
                             adjusted_argument_index,
@@ -9336,10 +9338,8 @@ pub struct MatchedParameter<'db> {
     /// The index of the matched parameter.
     pub index: usize,
 
-    /// The type contributed by an unpacked positional or keyword argument.
-    ///
-    /// This is `None` for non-splatted arguments because their type is not known when argument
-    /// matching runs.
+    /// The type contributed by an unpacked positional or keyword argument, or the known
+    /// argument type when retrying inference with a restricted parameter type.
     argument_type: Option<Type<'db>>,
 
     /// The expected type for this match when it differs from the parameter annotation, such as
@@ -9348,6 +9348,30 @@ pub struct MatchedParameter<'db> {
 
     /// Why this parameter match exists.
     provenance: InvalidArgumentTypeProvenance<'db>,
+}
+
+impl<'db> MatchedParameter<'db> {
+    /// Returns the formal type to check for this match.
+    fn declared_type(self, parameter: &Parameter<'db>) -> Type<'db> {
+        self.expected_type
+            .unwrap_or_else(|| parameter.annotated_type())
+    }
+
+    /// Returns the unspecialized type used to store and retrieve this argument's inferred type.
+    ///
+    /// Two overloads with the same unpacked tuple annotation can match different elements
+    /// to the same argument if their positional prefixes have different lengths.
+    fn argument_context_type(self, parameter: &Parameter<'db>) -> Option<Type<'db>> {
+        self.expected_type
+            .or_else(|| parameter.argument_context_type())
+    }
+
+    /// Restricts the formal type for another inference attempt. Keep the actual type because
+    /// the argument was inferred against the original formal type, before this restriction.
+    fn restrict_to(&mut self, actual: Type<'db>, formal: Type<'db>) {
+        self.argument_type = Some(actual);
+        self.expected_type = Some(formal);
+    }
 }
 
 impl<'db> MatchedArgument<'db> {
@@ -9426,7 +9450,7 @@ impl<'db> ArgumentContextSpecialization<'db> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ArgumentTypeContext<'db> {
     Standard {
-        /// The raw parameter type from the overload signature.
+        /// The unspecialized parameter type for this argument, including any tuple projection.
         raw_parameter_type: Type<'db>,
         /// The expected parameter type, possibly specialized from the call expression's context.
         context: TypeContext<'db>,
@@ -9769,9 +9793,7 @@ impl<'db> Binding<'db> {
                 return true;
             }
 
-            let declared_type = matched_parameter
-                .expected_type
-                .or_else(|| parameter.argument_context_type());
+            let declared_type = matched_parameter.argument_context_type(parameter);
             let argument_type = call_argument
                 .matched_type(declared_type, matched_parameter.argument_type)
                 .unwrap_or(Type::unknown());
@@ -9972,9 +9994,9 @@ impl<'db> Binding<'db> {
                     return None;
                 };
 
-                let mut parameter_type = specialized_overload.signature.parameters()
-                    [specialized_parameter.index]
-                    .argument_context_type()?;
+                let parameter =
+                    &specialized_overload.signature.parameters()[specialized_parameter.index];
+                let mut parameter_type = specialized_parameter.argument_context_type(parameter)?;
                 // Preserve gradual context such as `Callable[[int], Any]`, while marking unsolved
                 // type variables in the same way as for arguments to an ordinary generic call.
                 if let Some(generic) = specialized_overload.signature.generic_context {
@@ -10108,9 +10130,8 @@ impl<'db> Binding<'db> {
             ));
         }
 
-        let mut parameter_type = matched_parameter
-            .expected_type
-            .or_else(|| parameter.argument_context_type())?;
+        let raw_parameter_type = matched_parameter.argument_context_type(parameter)?;
+        let mut parameter_type = raw_parameter_type;
 
         // If the parameter is a single non-ParamSpec type variable with an upper bound,
         // e.g., `typing.Self`, use the upper bound as type context. ParamSpec components
@@ -10122,7 +10143,7 @@ impl<'db> Binding<'db> {
                 typevar.typevar(db).bound_or_constraints(db, env)
         {
             return Some(ArgumentTypeContext::standard(
-                original_parameter_type,
+                raw_parameter_type,
                 TypeContext::new(Some(bound), TypeContextKind::Validity),
             ));
         }
@@ -10272,13 +10293,13 @@ impl<'db> Binding<'db> {
         // entire type if `T` was specialized from type context that does not.
         if tcx_kind == TypeContextKind::preference()
             && !call_expression_tcx.should_prefer_expected_type()
-            && parameter_type != original_parameter_type
+            && parameter_type != raw_parameter_type
         {
             tcx_kind = call_expression_tcx.kind();
         }
 
         Some(ArgumentTypeContext::standard(
-            original_parameter_type,
+            raw_parameter_type,
             TypeContext::new(Some(parameter_type), tcx_kind),
         ))
     }
@@ -10324,14 +10345,13 @@ impl<'db> Binding<'db> {
         for (matched, argument) in siblings.iter_mut().zip(arguments.iter()) {
             matched.parameters.retain(|param| {
                 let parameter = &self.signature.parameters()[param.index];
-                let Some(actual) =
-                    argument.matched_type(parameter.argument_context_type(), param.argument_type)
+                let Some(actual) = argument
+                    .matched_type(param.argument_context_type(parameter), param.argument_type)
                 else {
                     return false;
                 };
                 let formal = param
-                    .expected_type
-                    .unwrap_or_else(|| parameter.annotated_type())
+                    .declared_type(parameter)
                     .expand_top_level_aliases(db, env);
                 let members = actual
                     .as_union()
@@ -10373,7 +10393,7 @@ impl<'db> Binding<'db> {
                 if any_over_type(db, env, actual, false, |ty| ty.is_unknown()) {
                     return false;
                 }
-                param.expected_type = Some(UnionType::from_elements(db, env, arms));
+                param.restrict_to(actual, UnionType::from_elements(db, env, arms));
                 true
             });
         }
@@ -10992,18 +11012,17 @@ impl<'db> Binding<'db> {
         call_arguments
             .iter()
             .zip(&self.argument_matches)
-            .filter(move |(_, argument_matches)| {
-                argument_matches
-                    .parameters
+            .filter_map(move |(argument, argument_matches)| {
+                let matched = argument_matches
                     .iter()
-                    .any(|parameter| parameter.index == parameter_index)
-            })
-            .map(move |(argument, _)| {
+                    .find(|matched| matched.index == parameter_index)?;
                 let parameter = &self.signature.parameters()[parameter_index];
-                (
+                Some((
                     argument.kind(),
-                    argument.source_types().get_for_parameter(parameter),
-                )
+                    argument
+                        .source_types()
+                        .get_for_declared_type(matched.argument_context_type(parameter)),
+                ))
             })
     }
 
