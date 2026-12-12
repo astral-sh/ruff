@@ -39,7 +39,6 @@ bitflags::bitflags! {
         const IMPLEMENTATION_LINK_SUPPORT = 1 << 21;
         const TRIGGER_SIGNATURE_HELP_COMMAND = 1 << 22;
         const SEMANTIC_TOKENS_REFRESH = 1 << 23;
-        const COMPLETION_ITEM_INSERT_REPLACE_SUPPORT = 1 << 24;
     }
 }
 
@@ -202,11 +201,6 @@ impl ResolvedClientCapabilities {
     /// Returns `true` if the client supports snippets in completion items.
     pub(crate) const fn supports_completion_item_snippets(self) -> bool {
         self.contains(Self::COMPLETION_ITEM_SNIPPET_SUPPORT)
-    }
-
-    /// Returns `true` if the client supports insert/replace edits in completion items.
-    pub(crate) const fn supports_completion_item_insert_replace(self) -> bool {
-        self.contains(Self::COMPLETION_ITEM_INSERT_REPLACE_SUPPORT)
     }
 
     /// Returns `true` if the client prefers Markdown over plain text in completion items.
@@ -436,15 +430,6 @@ impl ResolvedClientCapabilities {
             .unwrap_or_default()
         {
             flags |= Self::COMPLETION_ITEM_SNIPPET_SUPPORT;
-        }
-
-        if text_document
-            .and_then(|text_document| text_document.completion.as_ref())
-            .and_then(|completion| completion.completion_item.as_ref())
-            .and_then(|completion_item| completion_item.insert_replace_support)
-            .unwrap_or_default()
-        {
-            flags |= Self::COMPLETION_ITEM_INSERT_REPLACE_SUPPORT;
         }
 
         flags

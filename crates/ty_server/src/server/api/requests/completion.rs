@@ -4,10 +4,10 @@ use std::time::Instant;
 use lsp_types::{
     Command, CompletionItem, CompletionItemKind, CompletionItemLabelDetails,
     CompletionItemTextEdit, CompletionList, CompletionParams, CompletionRequest,
-    CompletionResponse, Documentation, InsertReplaceEdit, InsertTextFormat, TextEdit, Uri,
+    CompletionResponse, Documentation, InsertTextFormat, TextEdit, Uri,
 };
 use ruff_source_file::OneIndexed;
-use ruff_text_size::{Ranged, TextRange};
+use ruff_text_size::Ranged;
 use ty_ide::{
     CompletionCapabilities, CompletionCommand, CompletionInsertTextFormat, CompletionKind,
     MarkupKind, completion,
@@ -97,29 +97,21 @@ impl BackgroundDocumentRequestHandler for CompletionRequestHandler {
 
                 // When the cursor is inside a name, send an explicit edit so
                 // that accepting the completion replaces the whole name, and
-                // not only the part of it before the cursor.
+                // not only the part of it before the cursor. For example,
+                // accepting `max` at `m<CURSOR>in(scores)` gives `max(scores)`.
+                //
+                // This is deliberately a plain `TextEdit`, even for clients
+                // that support `InsertReplaceEdit`: with an insert/replace
+                // pair, VS Code's default `insert` mode applies the insert
+                // range and leaves `in` behind, producing `maxin(scores)`.
                 let text_edit = comp.replace_range.and_then(|replace_range| {
-                    let new_text = comp.insert.as_deref().unwrap_or(comp.label()).to_string();
-                    let replace = replace_range
+                    let range = replace_range
                         .to_lsp_range(db, file, snapshot.encoding())?
                         .local_range();
-                    if client_capabilities.supports_completion_item_insert_replace() {
-                        let insert = TextRange::new(replace_range.start(), offset)
-                            .to_lsp_range(db, file, snapshot.encoding())?
-                            .local_range();
-                        Some(CompletionItemTextEdit::InsertReplaceEdit(
-                            InsertReplaceEdit {
-                                new_text,
-                                insert,
-                                replace,
-                            },
-                        ))
-                    } else {
-                        Some(CompletionItemTextEdit::TextEdit(TextEdit {
-                            range: replace,
-                            new_text,
-                        }))
-                    }
+                    Some(CompletionItemTextEdit::TextEdit(TextEdit {
+                        range,
+                        new_text: comp.insert.as_deref().unwrap_or(comp.label()).to_string(),
+                    }))
                 });
 
                 let label = comp.label().to_string();

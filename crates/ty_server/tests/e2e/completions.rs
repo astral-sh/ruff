@@ -164,10 +164,11 @@ complete_parentheses_old
     Ok(())
 }
 
-/// Tests that clients supporting insert/replace edits get both ranges,
-/// so that the editor's own insert/replace setting decides.
+/// Tests that clients supporting insert/replace edits still get a single
+/// edit over the whole name. With separate insert and replace ranges,
+/// VS Code's default `insert` mode would keep the rest of the name.
 #[test]
-fn cursor_inside_name_insert_replace_support() -> Result<()> {
+fn cursor_inside_name_replaces_whole_name_with_insert_replace_support() -> Result<()> {
     let workspace_root = SystemPath::new("src");
     let foo = SystemPath::new("src/foo.py");
     let foo_content = "\
@@ -196,18 +197,7 @@ complete_parentheses_old
         "detail": "def complete_parentheses() -> None",
         "sortText": "0",
         "textEdit": {
-          "newText": "complete_parentheses",
-          "insert": {
-            "start": {
-              "line": 2,
-              "character": 0
-            },
-            "end": {
-              "line": 2,
-              "character": 16
-            }
-          },
-          "replace": {
+          "range": {
             "start": {
               "line": 2,
               "character": 0
@@ -216,7 +206,8 @@ complete_parentheses_old
               "line": 2,
               "character": 24
             }
-          }
+          },
+          "newText": "complete_parentheses"
         }
       }
     ]
