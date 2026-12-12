@@ -16,8 +16,8 @@ use crate::reachability::{
 };
 use crate::types::{
     DeclaredType, KnownClass, MemberLookupPolicy, Type, TypeAndQualifiers, TypeQualifiers,
-    UnionType, binding_type, inferred_declaration, is_discarded_dict_key_assignment,
-    may_exist_at_runtime,
+    UnionType, binding_type, infer_definition_types, inferred_declaration,
+    is_discarded_dict_key_assignment, may_exist_at_runtime,
 };
 use crate::{Db, FxIndexSet, FxOrderSet};
 use ty_python_core::definition::{Definition, DefinitionKind, DefinitionState};
@@ -1677,6 +1677,27 @@ fn loop_header_reachability_cycle_recover<'db>(
     result.cycle_normalized(previous, cycle)
 }
 
+/// Treat discarded key bindings as deleted so that ordinary subscript lookup contributes
+/// a type on that path, even when another binding reaches the read. For example, after a
+/// rejected dictionary initializer we use the declared value type.
+pub(crate) fn effective_binding<'db>(
+    db: &'db dyn Db,
+    binding: DefinitionState<'db>,
+    kind: BindingKind,
+) -> DefinitionState<'db> {
+    if binding.is_defined_and(|definition| match kind {
+        BindingKind::DictKeyAssignment => is_discarded_dict_key_assignment(db, definition),
+        BindingKind::PossibleSubscriptAssignment => {
+            infer_definition_types(db, definition).discards_dict_key_assignments()
+        }
+        _ => false,
+    }) {
+        DefinitionState::Deleted
+    } else {
+        binding
+    }
+}
+
 fn loop_header_reachability_impl<'db>(
     db: &'db dyn Db,
     definition: Definition<'db>,
@@ -1718,12 +1739,15 @@ fn loop_header_reachability_impl<'db>(
             continue;
         }
 
-        match use_def.definition(live_binding.binding()) {
-            // Assignment validity can depend on this header, so avoid inferring it while
-            // initializing a cycle.
-            DefinitionState::Defined(def)
-                if cycle_initial_cache.is_some() || !is_discarded_dict_key_assignment(db, def) =>
-            {
+        let id = live_binding.binding();
+        let mut binding = use_def.definition(id);
+        // Assignment validity can depend on this header, so avoid inferring it while
+        // initializing a cycle.
+        if cycle_initial_cache.is_none() {
+            binding = effective_binding(db, binding, use_def.binding_kind(id));
+        }
+        match binding {
+            DefinitionState::Defined(def) => {
                 debug_assert_ne!(
                     def, definition,
                     "loop headers only include bindings from within the loop"
@@ -1765,7 +1789,7 @@ fn loop_header_reachability_impl<'db>(
             // necessary for prior uses in the loop to see it.
             // Discarded dictionary-key bindings also require a fallback to the receiver's
             // value type instead of contributing their assigned value.
-            DefinitionState::Defined(_) | DefinitionState::Deleted => {
+            DefinitionState::Deleted => {
                 deleted_reachability = deleted_reachability.or(reachability);
                 deleted_narrowing_constraints.insert(live_binding.narrowing_constraint());
             }
@@ -1903,7 +1927,6 @@ fn place_from_bindings_impl<'db>(
 
     let mut first_definition = None;
     let mut provenance = Provenance::Unknown;
-    // special handling for synthetic loop header definitions and nested bindings definitions
     let mut only_non_shadowing_bindings = true;
     let mut narrowing_projector = None;
 
@@ -1915,16 +1938,7 @@ fn place_from_bindings_impl<'db>(
              reachability_constraint,
              ..
          }| {
-            let binding = match binding {
-                DefinitionState::Defined(binding)
-                    if kind == BindingKind::DictKeyAssignment
-                        && is_discarded_dict_key_assignment(db, binding) =>
-                {
-                    // This synthesized `d[key] = value` binding was derived from an assignment such
-                    // as `d = {key: value}`. If the RHS is not known to be stored unchanged, discard
-                    // the binding so that lookup of `d[key]` can fall back to `d`.
-                    return None;
-                }
+            let binding = match effective_binding(db, binding, kind) {
                 DefinitionState::Defined(binding) => binding,
                 DefinitionState::Undefined => {
                     return None;
@@ -2022,10 +2036,10 @@ fn place_from_bindings_impl<'db>(
                 if loop_header.reachable_bindings.is_empty() {
                     return None;
                 }
-            } else if kind == BindingKind::NestedBindings {
-                // Nested bindings definitions similar to loop header definitions, synthetic
-                // bindings with special shadowing behavior. They can also coexist with `UNBOUND`.
-            } else {
+            } else if !matches!(
+                kind,
+                BindingKind::NestedBindings | BindingKind::PossibleSubscriptAssignment
+            ) {
                 only_non_shadowing_bindings = false;
             }
 
@@ -2073,8 +2087,8 @@ fn place_from_bindings_impl<'db>(
             BoundnessAnalysis::AssumeBound => Definedness::AlwaysDefined,
             BoundnessAnalysis::BasedOnUnboundVisibility => match unbound_visibility() {
                 Some(Truthiness::AlwaysTrue) if only_non_shadowing_bindings => {
-                    // Loop header and nested binding definitions don't shadow prior bindings, so
-                    // UNBOUND can still be definitely-visible alongside them. See "Use with loop
+                    // Non-shadowing bindings can coexist with a definitely visible UNBOUND.
+                    // For example, `d[k] = v` may leave `d["a"]` unset. See also "Use with loop
                     // header and also `UNBOUND` definitely visible" in `while_loop.md`.
                     Definedness::PossiblyUndefined
                 }

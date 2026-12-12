@@ -9,6 +9,7 @@ use ruff_python_ast::{self as ast, AnyNodeRef, Expr, HasNodeIndex};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use smallvec::SmallVec;
 
+use crate::ExpressionNodeKey;
 use crate::LoopHeaderId;
 use crate::ProgramFile;
 use crate::ast_node_ref::AstNodeRef;
@@ -537,6 +538,7 @@ pub(crate) struct DictKeyAssignmentNodeRef<'ast, 'db> {
     pub(crate) key: &'ast ast::Expr,
     pub(crate) value: &'ast ast::Expr,
     pub(crate) assignment: Definition<'db>,
+    pub(crate) overwrites: Option<DictKeyOverwrites<'db>>,
 }
 
 #[derive(Copy, Clone, Debug)]
@@ -716,11 +718,13 @@ impl<'db> DefinitionNodeRef<'_, 'db> {
                 key,
                 value,
                 assignment,
-            }) => DefinitionKind::DictKeyAssignment(DictKeyAssignmentKind {
+                overwrites,
+            }) => DefinitionKind::DictKeyAssignment(Box::new(DictKeyAssignmentKind {
                 key: AstNodeRef::new(parsed, key),
                 value: AstNodeRef::new(parsed, value),
                 assignment,
-            }),
+                overwrites,
+            })),
             DefinitionNodeRef::For(ForStmtDefinitionNodeRef {
                 unpack,
                 node,
@@ -939,7 +943,8 @@ pub enum DefinitionKind<'db> {
     Assignment(AssignmentDefinitionKind<'db>),
     AnnotatedAssignment(AnnotatedAssignmentDefinitionKind),
     AugmentedAssignment(AstNodeRef<ast::StmtAugAssign>),
-    DictKeyAssignment(DictKeyAssignmentKind<'db>),
+    // Keep the overwrite information out of the inline size of every definition.
+    DictKeyAssignment(Box<DictKeyAssignmentKind<'db>>),
     For(ForStmtDefinitionKind<'db>),
     Comprehension(ComprehensionDefinitionKind<'db>),
     Parameter(ParameterDefinitionNodeKind),
@@ -1532,6 +1537,7 @@ pub struct DictKeyAssignmentKind<'db> {
     key: AstNodeRef<ast::Expr>,
     value: AstNodeRef<ast::Expr>,
     assignment: Definition<'db>,
+    overwrites: Option<DictKeyOverwrites<'db>>,
 }
 
 impl<'db> DictKeyAssignmentKind<'db> {
@@ -1546,7 +1552,35 @@ impl<'db> DictKeyAssignmentKind<'db> {
     pub fn assignment(&self) -> Definition<'db> {
         self.assignment
     }
+
+    /// Returns later entries that could overwrite this key, in source order. Computed
+    /// entries are `(Some(key), value)` and nonliteral unpackings are `(None, mapping)`.
+    pub fn overwrites(
+        &self,
+        db: &'db dyn Db,
+    ) -> &'db [(Option<ExpressionNodeKey>, ExpressionNodeKey)] {
+        let Some(writes) = self.overwrites else {
+            return &[];
+        };
+        // Nodes in the same dictionary are indexed in source order, including inside `**{...}`.
+        let key = ExpressionNodeKey::from(&self.key);
+        let entries = writes.entries(db);
+        &entries[entries.partition_point(|(_, value)| *value < key)..]
+    }
 }
+
+/// The computed entries and unpackings shared by the literal keys of one dictionary.
+/// Storing each key's suffix separately would take quadratic space for alternating literal
+/// and computed keys.
+#[salsa::tracked(debug, heap_size=ruff_memory_usage::heap_size)]
+pub(crate) struct DictKeyOverwrites<'db> {
+    #[tracked]
+    #[returns(ref)]
+    pub(crate) entries: Box<[(Option<ExpressionNodeKey>, ExpressionNodeKey)]>,
+}
+
+// The Salsa heap is tracked separately.
+impl get_size2::GetSize for DictKeyOverwrites<'_> {}
 
 #[derive(Clone, Debug, get_size2::GetSize, salsa::SalsaValue)]
 pub struct WithItemDefinitionKind<'db> {

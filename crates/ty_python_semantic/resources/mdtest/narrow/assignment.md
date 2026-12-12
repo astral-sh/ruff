@@ -424,6 +424,18 @@ not_subscriptable[0] = 0
 reveal_type(not_subscriptable[0])  # revealed: Unknown
 ```
 
+### Assigning to a slice
+
+A slice assignment can replace an element with an item from the assigned iterable, so ty falls back
+to the list's element type.
+
+```py
+def _(items: list[int | None], indices: slice):
+    items[0] = 1
+    items[indices] = [None]
+    reveal_type(items[0])  # revealed: int | None
+```
+
 ### No narrowing for custom classes with arbitrary `__getitem__` / `__setitem__`
 
 ```py
