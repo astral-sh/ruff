@@ -1,6 +1,6 @@
 import { editor, Uri } from "monaco-editor";
 import ruffSchema from "../../../../ruff.schema.json";
-import { useCallback, useMemo, useRef, useState } from "react";
+import { useCallback, useMemo, useRef, useState, useEffect } from "react";
 import { Header, useTheme, setupMonaco, downloadZip } from "shared";
 import { configureToml } from "shared/tomlEditor";
 import type { SettingsFile, SettingsFormat } from "./api";
@@ -139,6 +139,20 @@ export default function Chrome() {
 
     return { pythonSource, ...settings };
   }, [settings, pythonSource]);
+
+  const handleKeyPress = (event: KeyboardEvent) => {
+    // Swallow command-s or ctrl-s to prevent browser save.
+    if (event.key === "s" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      event.stopPropagation();
+    }
+  };
+
+  useEffect(() => {
+    window.addEventListener("keydown", handleKeyPress);
+
+    return () => window.removeEventListener("keydown", handleKeyPress);
+  }, []);
 
   return (
     <main className="flex flex-col h-full bg-white dark:bg-ayu-background-dark">
