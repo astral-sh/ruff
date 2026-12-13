@@ -35,7 +35,10 @@ impl<'db> ProjectionKey<'db> {
         builder: &super::ConstraintSetBuilder<'db>,
         construction: &ConstructionBudget,
     ) -> Option<&'db SharedCandidates<'db>> {
+        // Even on a cache hit, we have to copy and hash the diagram. Use the arena
+        // sizes as a cheap estimate of how much that will cost.
         const MAX_ARENA: usize = 256;
+
         // A shared solve must not bypass a caller's construction or traversal limits.
         if !matches!(construction, ConstructionBudget::Unlimited)
             || self.budget != SolutionBudget::default()
@@ -92,12 +95,14 @@ fn shared_candidates<'db>(
     inferable: TypeVarSet<'db>,
     diagnostics: ReportDiagnostics,
 ) -> Option<SharedCandidates<'db>> {
+    // A small diagram can have exponentially many paths. Limit how much Salsa
+    // retains per result and how much each builder has to clone.
     const MAX_SHARED_BYTES: usize = 4096;
 
     set.query(|builder, when| {
-        // A small diagram can have exponentially many paths. Estimate how many fit in
-        // the cache assuming one binding per typevar in the diagram. If this search
-        // runs out of paths, the caller collects locally with its full budget.
+        // Estimate how many paths fit, assuming one binding per typevar. Otherwise
+        // we could collect every path here, discard the oversized result and
+        // collect them all again in the caller.
         let typevars = builder
             .storage
             .borrow()
