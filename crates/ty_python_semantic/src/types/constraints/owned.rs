@@ -20,26 +20,46 @@ pub(super) struct OwnedConstraintSetBuilder {
 }
 
 impl OwnedConstraintSetBuilder {
-    pub(super) fn build(
-        mut storage: ConstraintSetStorage<'_>,
+    pub(super) fn build<'db>(
+        storage: &ConstraintSetStorage<'db>,
         root: InteriorNode,
         source_order: SourceOrderId,
-    ) -> OwnedConstraintSet<'_> {
+    ) -> OwnedConstraintSet<'db> {
+        let live_support = storage.node_support(root.node()).cloned();
+        Self::build_with_support(storage, root, source_order, live_support)
+    }
+
+    /// Preserve the first occurrence of every source constraint for solution selection.
+    /// Validation can reintroduce a constraint on a variable absent from the reduced BDD.
+    pub(super) fn build_for_projection<'db>(
+        storage: &ConstraintSetStorage<'db>,
+        root: InteriorNode,
+        source_order: SourceOrderId,
+    ) -> OwnedConstraintSet<'db> {
+        Self::build_with_support(storage, root, source_order, None)
+    }
+
+    fn build_with_support<'db>(
+        storage: &ConstraintSetStorage<'db>,
+        root: InteriorNode,
+        source_order: SourceOrderId,
+        live_support: Option<Support>,
+    ) -> OwnedConstraintSet<'db> {
         let mut builder = Self {
             used_nodes: RankBitBox::bits_with_capacity(storage.nodes.local.len()),
             used_constraints: RankBitBox::bits_with_capacity(storage.constraints.local.len()),
             used_supports: RankBitBox::bits_with_capacity(storage.supports.len()),
-            live_support: storage.node_support(root.node()).cloned(),
+            live_support,
             source_orders: IndexVec::default(),
         };
-        builder.mark_node_used(&mut storage, root.node());
+        builder.mark_node_used(storage, root.node());
         let mapped_source_order = builder
-            .mark_source_order_used(&mut storage, source_order, &mut FxHashSet::default())
+            .mark_source_order_used(storage, source_order, &mut FxHashSet::default())
             .expect("non-terminal BDD should have source_order");
         builder.finish(storage, root, mapped_source_order)
     }
 
-    fn mark_node_used(&mut self, storage: &mut ConstraintSetStorage<'_>, node: NodeId) {
+    fn mark_node_used(&mut self, storage: &ConstraintSetStorage<'_>, node: NodeId) {
         if node.is_terminal() || self.used_nodes[node.index()] {
             return;
         }
@@ -59,7 +79,7 @@ impl OwnedConstraintSetBuilder {
 
     fn mark_constraint_used(
         &mut self,
-        storage: &mut ConstraintSetStorage<'_>,
+        storage: &ConstraintSetStorage<'_>,
         constraint: ConstraintId,
     ) {
         if self.used_constraints[constraint.index()] {
@@ -76,13 +96,13 @@ impl OwnedConstraintSetBuilder {
         }
     }
 
-    fn mark_support_used(&mut self, _storage: &mut ConstraintSetStorage<'_>, support: SupportId) {
+    fn mark_support_used(&mut self, _storage: &ConstraintSetStorage<'_>, support: SupportId) {
         self.used_supports.set(support.index(), true);
     }
 
     fn mark_source_order_used(
         &mut self,
-        storage: &mut ConstraintSetStorage<'_>,
+        storage: &ConstraintSetStorage<'_>,
         source_order: SourceOrderId,
         seen_source_orders: &mut FxHashSet<SourceOrderId>,
     ) -> Option<SourceOrderId> {
@@ -135,12 +155,12 @@ impl OwnedConstraintSetBuilder {
         }
     }
 
-    fn finish(
+    fn finish<'db>(
         mut self,
-        mut storage: ConstraintSetStorage<'_>,
+        storage: &ConstraintSetStorage<'db>,
         root: InteriorNode,
         mapped_source_order: SourceOrderId,
-    ) -> OwnedConstraintSet<'_> {
+    ) -> OwnedConstraintSet<'db> {
         let largest = self.used_nodes.last_one().map_or(0, |last| last + 1);
         self.used_nodes.truncate(largest);
         let largest = self.used_constraints.last_one().map_or(0, |last| last + 1);
@@ -158,7 +178,7 @@ impl OwnedConstraintSetBuilder {
         let node_supports = storage
             .nodes
             .local
-            .into_iter()
+            .iter()
             .zip(&self.used_nodes)
             .filter_map(|(node, used)| used.then_some(node.support))
             .collect();
@@ -167,27 +187,28 @@ impl OwnedConstraintSetBuilder {
         let constraints = storage
             .constraints
             .local
-            .into_iter()
+            .iter()
             .zip(&self.used_constraints)
             .filter_map(|(constraint, used)| used.then_some(constraint))
+            .cloned()
             .collect();
         let constraint_supports = storage
             .constraint_supports
-            .into_iter()
+            .iter()
             .zip(&self.used_constraints)
             .filter_map(|(support, used)| used.then_some(support))
+            .copied()
             .collect();
         let constraint_indices = RankBitBox::from_bits(self.used_constraints);
 
         let supports = storage
             .supports
-            .into_iter()
+            .iter()
             .zip(&self.used_supports)
             .filter_map(|(support, used)| used.then_some(support))
+            .cloned()
             .collect();
         let support_indices = RankBitBox::from_bits(self.used_supports);
-
-        storage.typevars.shrink_to_fit();
 
         OwnedConstraintSet {
             node: root.node(),
@@ -196,7 +217,7 @@ impl OwnedConstraintSetBuilder {
                 constraints,
                 constraint_supports,
                 constraint_indices,
-                typevars: storage.typevars,
+                typevars: storage.typevars.clone(),
                 nodes,
                 node_supports,
                 node_indices,

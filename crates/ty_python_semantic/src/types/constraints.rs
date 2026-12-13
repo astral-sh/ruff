@@ -1700,8 +1700,7 @@ impl<'db> ConstraintSetBuilder<'db> {
             }
         };
         let source_order = source_order.expect("non-terminal BDD should have source_order");
-        let storage = self.storage.take();
-        OwnedConstraintSetBuilder::build(storage, root, source_order)
+        OwnedConstraintSetBuilder::build(&self.storage.borrow(), root, source_order)
     }
 }
 
@@ -4544,7 +4543,7 @@ impl<'db> CandidateSolution<'db> {
 }
 
 /// Whether or not to report diagnostics when the constraint solver encounters unsatisfied bounds.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) enum ReportDiagnostics {
     Yes,
     No,
