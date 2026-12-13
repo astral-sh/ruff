@@ -10124,7 +10124,7 @@ impl<'db> Binding<'db> {
         binding: &CallableBinding<'db>,
         arguments_types: &CallArguments<'_, 'db>,
         argument_index: usize,
-        expected_type_use: ExpectedTypeUse<'db>,
+        expected_type_use: ExpectedTypeUse,
         call_expression_tcx: TypeContext<'db>,
         cache: &ArgumentContextCache<'db>,
     ) -> Option<ArgumentTypeContext<'db>> {

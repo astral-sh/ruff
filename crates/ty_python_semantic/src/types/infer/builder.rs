@@ -7480,13 +7480,42 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         ty
     }
 
-    fn expected_type_use(&self, expression: &ast::Expr) -> ExpectedTypeUse<'db> {
-        if let Some(definition) = self.index.unannotated_collection_initializer(expression) {
-            ExpectedTypeUse::ConstrainCollection(definition)
-        } else if is_dotted_name(expression) {
-            ExpectedTypeUse::InterpretName
-        } else {
-            ExpectedTypeUse::InferExpression
+    fn expected_type_use(&self, expression: &ast::Expr) -> ExpectedTypeUse {
+        // In `return f(xs)`, the parameter can constrain an earlier `xs = []`
+        // even though inference of the name itself only reads its binding.
+        if self
+            .index
+            .unannotated_collection_initializer(expression)
+            .is_some()
+        {
+            return ExpectedTypeUse::InferExpression;
+        }
+
+        // These expressions don't pass their expected type to their children in
+        // `infer_value_expression_impl`. Context can still affect the value itself.
+        match expression {
+            ast::Expr::Name(_)
+            | ast::Expr::Attribute(_)
+            | ast::Expr::NumberLiteral(_)
+            | ast::Expr::BooleanLiteral(_)
+            | ast::Expr::BytesLiteral(_)
+            | ast::Expr::NoneLiteral(_)
+            | ast::Expr::EllipsisLiteral(_)
+            | ast::Expr::FString(_)
+            | ast::Expr::UnaryOp(_)
+            | ast::Expr::Compare(_)
+            | ast::Expr::Subscript(_) => ExpectedTypeUse::InterpretValue,
+            // String completions also use the original annotation.
+            ast::Expr::StringLiteral(_) if !collects_expected_types(self.db(), self.file()) => {
+                ExpectedTypeUse::InterpretValue
+            }
+            ast::Expr::BinOp(binary)
+                if !binary_expressions::operand_uses_context(&binary.left)
+                    && !binary_expressions::operand_uses_context(&binary.right) =>
+            {
+                ExpectedTypeUse::InterpretValue
+            }
+            _ => ExpectedTypeUse::InferExpression,
         }
     }
 
@@ -7511,8 +7540,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         if let Some(tcx) = tcx.expected_type()
-            && let ExpectedTypeUse::ConstrainCollection(collection_def) =
-                self.expected_type_use(expression)
+            && let Some(collection_def) = self.index.unannotated_collection_initializer(expression)
         {
             self.collection_use_constraints
                 .entry(collection_def)
