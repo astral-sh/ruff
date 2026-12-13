@@ -239,6 +239,9 @@ fn ipython_escape_command_expression_values() {
     let cases = [
         ("x = !!foo", IpyEscapeKind::Shell, "!foo"),
         ("x = %%foo", IpyEscapeKind::Magic, "%foo"),
+        ("x = %foo?", IpyEscapeKind::Magic, "foo?"),
+        ("x = %foo??", IpyEscapeKind::Magic, "foo??"),
+        ("x = \\\n%foo", IpyEscapeKind::Magic, "foo"),
     ];
 
     for (source, expected_kind, expected_value) in cases {
@@ -579,5 +582,73 @@ mod stack_growth {
 
         let source = format!("{}True\n", "not ".repeat(depth));
         parse_module(&source).unwrap();
+    }
+}
+
+#[test]
+fn ipython_escape_command_expression_error_recovery() {
+    use ruff_python_ast::visitor::{Visitor, walk_body, walk_expr};
+
+    struct CheckExprIpyKind;
+
+    impl<'a> Visitor<'a> for CheckExprIpyKind {
+        fn visit_expr(&mut self, expr: &'a Expr) {
+            if let Expr::IpyEscapeCommand(command) = expr {
+                assert!(
+                    matches!(command.kind, IpyEscapeKind::Magic | IpyEscapeKind::Shell),
+                    "unexpected ExprIpyEscapeCommand kind: {command:?}"
+                );
+            }
+            walk_expr(self, expr);
+        }
+    }
+
+    let cases = [
+        "{]\n,",
+        "{]\n;",
+        "{]\n/",
+        "{]\n?",
+        "{]\n??",
+        "{]\n%foo",
+        "{]\n%%foo",
+        "{)\n,",
+        "[}\n,",
+        "[)\n?",
+        "(1, ]\n?",
+        "[1, }\n;",
+        "{1: 2]\n,",
+        "{**]\n,",
+        "f(]\n,",
+        "f(a=1]\n,",
+        "class C(]\n?",
+        "with (a]\n?",
+        "with (a, ]\n?:",
+        "with (a), ?b\n?",
+        "with (a), b\n,",
+        "async with (a), ?b\n?",
+        "lambda x=\n?",
+        "lambda x=\n%foo",
+        "lambda x, ?y\n?: 1",
+        "({a]]\n,",
+        "if True:\n    {]\n    ,",
+        "if True:\n    {]\n,",
+    ];
+
+    for source in cases {
+        let parsed = parse_unchecked(source, ParseOptions::from(Mode::Ipython));
+        assert!(
+            !parsed.errors().is_empty(),
+            "expected parse errors for {source:?}"
+        );
+        let mut checker = CheckExprIpyKind;
+        walk_body(
+            &mut checker,
+            parsed
+                .syntax()
+                .as_module()
+                .expect("IPython mode parses as a module")
+                .body
+                .as_slice(),
+        );
     }
 }

@@ -1,0 +1,162 @@
+---
+source: crates/ruff_python_parser/tests/fixtures.rs
+input_file: crates/ruff_python_parser/resources/inline/err/ipython_escape_command_error_recovery_lambda.py
+---
+## AST
+
+```
+Module(
+    ModModule {
+        node_index: NodeIndex(None),
+        range: 0..64,
+        body: [
+            Expr(
+                StmtExpr {
+                    node_index: NodeIndex(None),
+                    range: 37..46,
+                    value: Lambda(
+                        ExprLambda {
+                            node_index: NodeIndex(None),
+                            range: 37..46,
+                            parameters: Some(
+                                Parameters {
+                                    range: 44..46,
+                                    node_index: NodeIndex(None),
+                                    posonlyargs: [],
+                                    args: [
+                                        ParameterWithDefault {
+                                            range: 44..46,
+                                            node_index: NodeIndex(None),
+                                            parameter: Parameter {
+                                                range: 44..45,
+                                                node_index: NodeIndex(None),
+                                                name: Identifier {
+                                                    id: Name("x"),
+                                                    range: 44..45,
+                                                    node_index: NodeIndex(None),
+                                                },
+                                                annotation: None,
+                                            },
+                                            default: None,
+                                        },
+                                    ],
+                                    vararg: None,
+                                    kwonlyargs: [],
+                                    kwarg: None,
+                                },
+                            ),
+                            body: Name(
+                                ExprName {
+                                    node_index: NodeIndex(None),
+                                    range: 46..46,
+                                    id: Name(""),
+                                    ctx: Invalid,
+                                },
+                            ),
+                        },
+                    ),
+                },
+            ),
+            IpyEscapeCommand(
+                StmtIpyEscapeCommand {
+                    node_index: NodeIndex(None),
+                    range: 47..48,
+                    kind: Help,
+                    value: "",
+                },
+            ),
+            Expr(
+                StmtExpr {
+                    node_index: NodeIndex(None),
+                    range: 49..58,
+                    value: Lambda(
+                        ExprLambda {
+                            node_index: NodeIndex(None),
+                            range: 49..58,
+                            parameters: Some(
+                                Parameters {
+                                    range: 56..58,
+                                    node_index: NodeIndex(None),
+                                    posonlyargs: [],
+                                    args: [
+                                        ParameterWithDefault {
+                                            range: 56..58,
+                                            node_index: NodeIndex(None),
+                                            parameter: Parameter {
+                                                range: 56..57,
+                                                node_index: NodeIndex(None),
+                                                name: Identifier {
+                                                    id: Name("x"),
+                                                    range: 56..57,
+                                                    node_index: NodeIndex(None),
+                                                },
+                                                annotation: None,
+                                            },
+                                            default: None,
+                                        },
+                                    ],
+                                    vararg: None,
+                                    kwonlyargs: [],
+                                    kwarg: None,
+                                },
+                            ),
+                            body: Name(
+                                ExprName {
+                                    node_index: NodeIndex(None),
+                                    range: 58..58,
+                                    id: Name(""),
+                                    ctx: Invalid,
+                                },
+                            ),
+                        },
+                    ),
+                },
+            ),
+            IpyEscapeCommand(
+                StmtIpyEscapeCommand {
+                    node_index: NodeIndex(None),
+                    range: 59..63,
+                    kind: Magic,
+                    value: "foo",
+                },
+            ),
+        ],
+    },
+)
+```
+## Errors
+
+  |
+1 | # parse_options: {"mode": "ipython"}
+2 | lambda x=
+  |          ^ Syntax Error: Expected an expression
+3 | ?
+4 | lambda x=
+5 | %foo
+  |
+
+
+  |
+1 | # parse_options: {"mode": "ipython"}
+2 | lambda x=
+3 | ?
+  | ^ Syntax Error: Expected `:`, found IPython escape command
+4 | lambda x=
+5 | %foo
+  |
+
+
+  |
+2 | lambda x=
+3 | ?
+4 | lambda x=
+  |          ^ Syntax Error: Expected an expression
+5 | %foo
+  |
+
+
+  |
+3 | ?
+4 | lambda x=
+5 | %foo
+  | ^^^^ Syntax Error: Expected `:`, found IPython escape command

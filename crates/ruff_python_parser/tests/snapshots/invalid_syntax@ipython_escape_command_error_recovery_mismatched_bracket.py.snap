@@ -1,0 +1,313 @@
+---
+source: crates/ruff_python_parser/tests/fixtures.rs
+input_file: crates/ruff_python_parser/resources/inline/err/ipython_escape_command_error_recovery_mismatched_bracket.py
+---
+## AST
+
+```
+Module(
+    ModModule {
+        node_index: NodeIndex(None),
+        range: 0..66,
+        body: [
+            Expr(
+                StmtExpr {
+                    node_index: NodeIndex(None),
+                    range: 37..39,
+                    value: Set(
+                        ExprSet {
+                            node_index: NodeIndex(None),
+                            range: 37..39,
+                            elts: [
+                                Name(
+                                    ExprName {
+                                        node_index: NodeIndex(None),
+                                        range: 38..38,
+                                        id: Name(""),
+                                        ctx: Invalid,
+                                    },
+                                ),
+                            ],
+                        },
+                    ),
+                },
+            ),
+            IpyEscapeCommand(
+                StmtIpyEscapeCommand {
+                    node_index: NodeIndex(None),
+                    range: 40..41,
+                    kind: Quote,
+                    value: "",
+                },
+            ),
+            Expr(
+                StmtExpr {
+                    node_index: NodeIndex(None),
+                    range: 42..44,
+                    value: Set(
+                        ExprSet {
+                            node_index: NodeIndex(None),
+                            range: 42..44,
+                            elts: [
+                                Name(
+                                    ExprName {
+                                        node_index: NodeIndex(None),
+                                        range: 43..43,
+                                        id: Name(""),
+                                        ctx: Invalid,
+                                    },
+                                ),
+                            ],
+                        },
+                    ),
+                },
+            ),
+            IpyEscapeCommand(
+                StmtIpyEscapeCommand {
+                    node_index: NodeIndex(None),
+                    range: 45..46,
+                    kind: Quote2,
+                    value: "",
+                },
+            ),
+            Expr(
+                StmtExpr {
+                    node_index: NodeIndex(None),
+                    range: 47..49,
+                    value: Set(
+                        ExprSet {
+                            node_index: NodeIndex(None),
+                            range: 47..49,
+                            elts: [
+                                Name(
+                                    ExprName {
+                                        node_index: NodeIndex(None),
+                                        range: 48..48,
+                                        id: Name(""),
+                                        ctx: Invalid,
+                                    },
+                                ),
+                            ],
+                        },
+                    ),
+                },
+            ),
+            IpyEscapeCommand(
+                StmtIpyEscapeCommand {
+                    node_index: NodeIndex(None),
+                    range: 50..51,
+                    kind: Paren,
+                    value: "",
+                },
+            ),
+            Expr(
+                StmtExpr {
+                    node_index: NodeIndex(None),
+                    range: 52..54,
+                    value: Set(
+                        ExprSet {
+                            node_index: NodeIndex(None),
+                            range: 52..54,
+                            elts: [
+                                Name(
+                                    ExprName {
+                                        node_index: NodeIndex(None),
+                                        range: 53..53,
+                                        id: Name(""),
+                                        ctx: Invalid,
+                                    },
+                                ),
+                            ],
+                        },
+                    ),
+                },
+            ),
+            IpyEscapeCommand(
+                StmtIpyEscapeCommand {
+                    node_index: NodeIndex(None),
+                    range: 55..56,
+                    kind: Help,
+                    value: "",
+                },
+            ),
+            Expr(
+                StmtExpr {
+                    node_index: NodeIndex(None),
+                    range: 57..59,
+                    value: Set(
+                        ExprSet {
+                            node_index: NodeIndex(None),
+                            range: 57..59,
+                            elts: [
+                                Name(
+                                    ExprName {
+                                        node_index: NodeIndex(None),
+                                        range: 58..58,
+                                        id: Name(""),
+                                        ctx: Invalid,
+                                    },
+                                ),
+                            ],
+                        },
+                    ),
+                },
+            ),
+            IpyEscapeCommand(
+                StmtIpyEscapeCommand {
+                    node_index: NodeIndex(None),
+                    range: 60..65,
+                    kind: Magic2,
+                    value: "foo",
+                },
+            ),
+        ],
+    },
+)
+```
+## Errors
+
+  |
+1 | # parse_options: {"mode": "ipython"}
+2 | {]
+  |  ^ Syntax Error: Expected an expression
+3 | ,
+4 | {]
+  |
+
+
+  |
+1 | # parse_options: {"mode": "ipython"}
+2 | {]
+  |   ^ Syntax Error: Expected an expression or a '}'
+3 | ,
+4 | {]
+5 | ;
+  |
+
+
+  |
+1 | # parse_options: {"mode": "ipython"}
+2 | {]
+3 | ,
+  | ^ Syntax Error: Expected `}`, found IPython escape command
+4 | {]
+5 | ;
+  |
+
+
+  |
+2 | {]
+3 | ,
+4 | {]
+  |  ^ Syntax Error: Expected an expression
+5 | ;
+6 | {]
+  |
+
+
+  |
+2 | {]
+3 | ,
+4 | {]
+  |   ^ Syntax Error: Expected an expression or a '}'
+5 | ;
+6 | {]
+7 | /
+  |
+
+
+  |
+3 | ,
+4 | {]
+5 | ;
+  | ^ Syntax Error: Expected `}`, found IPython escape command
+6 | {]
+7 | /
+  |
+
+
+  |
+4 | {]
+5 | ;
+6 | {]
+  |  ^ Syntax Error: Expected an expression
+7 | /
+8 | {]
+  |
+
+
+  |
+4 | {]
+5 | ;
+6 | {]
+  |   ^ Syntax Error: Expected an expression or a '}'
+7 | /
+8 | {]
+9 | ?
+  |
+
+
+  |
+5 | ;
+6 | {]
+7 | /
+  | ^ Syntax Error: Expected `}`, found IPython escape command
+8 | {]
+9 | ?
+  |
+
+
+   |
+ 6 | {]
+ 7 | /
+ 8 | {]
+   |  ^ Syntax Error: Expected an expression
+ 9 | ?
+10 | {]
+   |
+
+
+   |
+ 6 | {]
+ 7 | /
+ 8 | {]
+   |   ^ Syntax Error: Expected an expression or a '}'
+ 9 | ?
+10 | {]
+11 | %%foo
+   |
+
+
+   |
+ 7 | /
+ 8 | {]
+ 9 | ?
+   | ^ Syntax Error: Expected `}`, found IPython escape command
+10 | {]
+11 | %%foo
+   |
+
+
+   |
+ 8 | {]
+ 9 | ?
+10 | {]
+   |  ^ Syntax Error: Expected an expression
+11 | %%foo
+   |
+
+
+   |
+ 8 | {]
+ 9 | ?
+10 | {]
+   |   ^ Syntax Error: Expected an expression or a '}'
+11 | %%foo
+   |
+
+
+   |
+ 9 | ?
+10 | {]
+11 | %%foo
+   | ^^^^^ Syntax Error: Expected `}`, found IPython escape command

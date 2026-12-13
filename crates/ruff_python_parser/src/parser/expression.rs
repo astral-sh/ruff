@@ -61,7 +61,6 @@ pub(super) const EXPR_SET: TokenSet = TokenSet::new([
     TokenKind::Yield,
     TokenKind::FStringStart,
     TokenKind::TStringStart,
-    TokenKind::IpyEscapeCommand,
 ])
 .union(LITERAL_SET);
 
@@ -134,7 +133,20 @@ impl<'src> Parser<'src> {
 
     /// Returns `true` if the current token is the start of an expression.
     pub(super) fn at_expr(&self) -> bool {
-        self.at_ts(EXPR_SET) || self.at_soft_keyword()
+        self.at_ts(EXPR_SET)
+            || self.at_soft_keyword()
+            || self.at_ipython_escape_command_expression()
+    }
+
+    /// Returns `true` if the current token is an IPython escape command that can appear in an
+    /// expression position (i.e., `%` or `!` immediately following an `=` token).
+    fn at_ipython_escape_command_expression(&self) -> bool {
+        self.at(TokenKind::IpyEscapeCommand)
+            && self.tokens.previous_kind() == Some(TokenKind::Equal)
+            && matches!(
+                self.current_token_text().as_bytes().first(),
+                Some(b'%' | b'!')
+            )
     }
 
     /// Returns `true` if the current token ends a sequence.
@@ -733,7 +745,7 @@ impl<'src> Parser<'src> {
                 })
             }
             TokenKind::Identifier => Expr::Name(self.parse_name(context)),
-            TokenKind::IpyEscapeCommand => {
+            TokenKind::IpyEscapeCommand if self.at_ipython_escape_command_expression() => {
                 Expr::IpyEscapeCommand(self.parse_ipython_escape_command_expression())
             }
             TokenKind::String | TokenKind::FStringStart | TokenKind::TStringStart => {
@@ -3083,15 +3095,40 @@ impl<'src> Parser<'src> {
     ///
     /// # Panics
     ///
-    /// If the parser isn't positioned at a `IpyEscapeCommand` token.
-    /// If the escape command kind is not `%` or `!`.
+    /// If the parser isn't positioned at an expression-level `IpyEscapeCommand` token
+    /// (i.e., `%` or `!` immediately following an `=` token).
     fn parse_ipython_escape_command_expression(&mut self) -> ast::ExprIpyEscapeCommand {
+        // test_err ipython_escape_command_error_recovery_mismatched_bracket
+        // # parse_options: {"mode": "ipython"}
+        // {]
+        // ,
+        // {]
+        // ;
+        // {]
+        // /
+        // {]
+        // ?
+        // {]
+        // %%foo
+
+        // test_err ipython_escape_command_error_recovery_with_items
+        // # parse_options: {"mode": "ipython"}
+        // with (a), ?b
+        // ?
+
+        // test_err ipython_escape_command_error_recovery_lambda
+        // # parse_options: {"mode": "ipython"}
+        // lambda x=
+        // ?
+        // lambda x=
+        // %foo
+
         let start = self.node_start();
 
         let (value, kind) = self.bump_ipython_escape_command(IpyEscapeContext::Assignment);
 
         if !matches!(kind, IpyEscapeKind::Magic | IpyEscapeKind::Shell) {
-            // This should never occur as the lexer won't allow it.
+            // Guaranteed by `at_ipython_escape_command_expression`.
             unreachable!("IPython escape command expression is only allowed for % and !");
         }
 
