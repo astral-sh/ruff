@@ -120,6 +120,10 @@ pub(crate) struct TupleSizePromotionConstraints<'db> {
 }
 
 impl<'db> TupleSizePromotionConstraints<'db> {
+    pub(crate) fn all_allowed(&self) -> bool {
+        self.blocked_typevars.is_empty()
+    }
+
     /// Records that a typevar has a declared type. This makes it ineligible for tuple size promotion.
     pub(crate) fn record_declared_type(&mut self, typevar_identity: BoundTypeVarIdentity<'db>) {
         self.blocked_typevars.insert(typevar_identity);

@@ -1056,3 +1056,35 @@ my_modules = [module1]
 reveal_type(my_modules)  # revealed: list[<module 'module1'>]
 my_modules[0].flibbertigibbet  # error: [missing-attribute]
 ```
+
+## Collections with the same promoted bounds
+
+Sharing the specialization should preserve the individual element types, the collection class, and
+the separate effect of a later write.
+
+```py
+first = [1, 2]
+second = [3, 4]
+reveal_type(first)  # revealed: list[int]
+reveal_type(second)  # revealed: list[int]
+reveal_type({5, 6})  # revealed: set[int]
+
+third = [7, 8]
+third.append("extra")
+reveal_type(third)  # revealed: list[str | int]
+reveal_type(first)  # revealed: list[int]
+```
+
+Even when the promoted element types agree, a nonliteral tuple blocks size promotion.
+
+```py
+def shapes(pair: tuple[int, int]):
+    reveal_type([(1,), (2, 3)])  # revealed: list[tuple[int, ...]]
+    reveal_type([(1,), pair])  # revealed: list[tuple[int] | tuple[int, int]]
+```
+
+Distinct bounds arriving after the buffer fills must still affect the result.
+
+```py
+reveal_type([1, "a", 2, "b", 3, "c", 4, "d", 5, b"e"])  # revealed: list[int | str | bytes]
+```
