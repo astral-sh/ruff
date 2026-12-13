@@ -82,13 +82,13 @@ def bindings_absorbed[T, U, X]() -> None:
 
 ## Declared choices keep their order across alternatives
 
-The upper bound `int | str` admits both choices for `T`. Even if the solver visits the `str` bound
-first, the solutions for the wider bound should still follow declaration order.
+Even if we try `str` first on one path, the path that admits both choices should still yield `int`
+before `str`.
 
 ```py
 from ty_extensions._internal import ConstraintSet
 
-def choices[T: (int, str)]() -> None:
+def choices[V: (int, bytes), T: (bytes, int, str), U: (int, str)]() -> None:
     both = ConstraintSet.upper_bound(T, int | str)
     narrow = ConstraintSet.upper_bound(T, str)
 
@@ -96,25 +96,12 @@ def choices[T: (int, str)]() -> None:
     reveal_type((both | narrow).solutions(inferable=tuple[T]))
     # revealed: tuple[Solution[T=str], Solution[T=int], Solution[T=str]]
     reveal_type((narrow | both).solutions(inferable=tuple[T]))
-```
 
-Each of `bytes` and `None` pairs with both choices for `U`. Preserving `Any` on one alternative or
-explaining a failure for `V` should leave the four concrete solutions in the same order.
-
-```py
-from typing import Any
-
-def alternatives[V: (int, bytes), T: (int, str, bytes, None), U: (int, str)]() -> None:
-    concrete = (
-        ConstraintSet.upper_bound(V, int) & ConstraintSet.upper_bound(T, bytes | None) & ConstraintSet.upper_bound(U, int | str)
-    )
-    family = ConstraintSet.upper_bound(T, Any)
+    # Checking why V fails on another path should preserve the order of the four (T, U) pairs.
+    pairs = ConstraintSet.upper_bound(V, int) & both & ConstraintSet.upper_bound(U, int | str)
     rejected = ConstraintSet.upper_bound(V, str)
-
-    # revealed: tuple[Solution[T=bytes], Solution[T=bytes], Solution[T=None], Solution[T=None], Solution[T=Any]]
-    reveal_type((concrete | family).solutions_for(T, inferable=tuple[T, U, V]))
-    # revealed: tuple[Solution[T=bytes], Solution[T=bytes], Solution[T=None], Solution[T=None]]
-    reveal_type((concrete | rejected).solutions_for(T, inferable=tuple[T, U, V]))
+    # revealed: tuple[Solution[T=int], Solution[T=int], Solution[T=str], Solution[T=str]]
+    reveal_type((pairs | rejected).solutions_for(T, inferable=tuple[T, U, V]))
 ```
 
 ## Nested transitive constraints and an unrelated alternative

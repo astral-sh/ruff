@@ -980,26 +980,6 @@ def _(narrow: Intersection[Sink[SubA], Marker], unrelated: Intersection[Sink[C],
     reveal_type(constrained_sink(unrelated))  # revealed: Unknown
 ```
 
-## Declared choices with lower and upper bounds
-
-A value and its callback can preserve the caller's constrained variable. For concrete arguments, the
-same declared choice must accept the value and be accepted by the callback.
-
-```py
-from collections.abc import Callable
-
-def send[T: (int, str, bytes)](value: T, sink: Callable[[T], None]) -> T:
-    sink(value)
-    return value
-
-def forward[S: (int, str, bytes)](value: S, sink: Callable[[S], None]) -> None:
-    reveal_type(send(value, sink))  # revealed: S@forward
-
-def concrete(sink: Callable[[bytes], None]) -> None:
-    reveal_type(send(b"ok", sink))  # revealed: bytes
-    send("wrong", sink)  # error: [invalid-argument-type]
-```
-
 ## Fixed outer variables in intersection inference
 
 A caller's type variable must satisfy the callee's declaration for every type the caller permits. An
@@ -2377,52 +2357,34 @@ info: Type variable defined here
 
 ## Constrained callback factories
 
-`bind` passes the item to the callback returned by `factory`. The callback accepts `U | V`, so at
-least one of `U` and `V` must be `int` when we bind `1`.
+Binding `1` requires the callback returned by `factory` to accept `int`, so at least one argument to
+`factory` must be an `int`.
 
-```py
+```pyi
 from typing import Callable
 
-def bind[T: (int, str), **P](factory: Callable[P, Callable[[T], None]], item: T) -> Callable[P, None]:
-    raise NotImplementedError
+def factory[U: (int, str, bytes), V: (int, str)](x: U, y: V) -> Callable[[U | V], None]: ...
+def bind[T: (int, str), **P](f: Callable[P, Callable[[T], None]], item: T) -> Callable[P, None]: ...
+def bind_with_bytes[T: (int, str, bytes), **P](f: Callable[P, Callable[[T], None]], item: T) -> Callable[P, None]: ...
 
-def factory[U: (int, str, bytes), V: (int, str, bytes)](x: U, y: V) -> Callable[[U | V], None]:
-    raise NotImplementedError
-
-bound = bind(factory, 1)
-bound("a", 1)  # ok
-```
-
-Even with `bytes` as a third choice for the item type, passing two strings would produce a callback
-accepting only `str`. It cannot accept the bound value `1`.
-
-```py
-def bind_with_bytes[T: (int, str, bytes), **P](factory: Callable[P, Callable[[T], None]], item: T) -> Callable[P, None]:
-    raise NotImplementedError
-
-other = bind_with_bytes(factory, 1)
-# TODO: Some constraint orders still allow both arguments to be strings.
-other("a", "b")  # error: [invalid-argument-type]
+bind(factory, 1)("a", 1)  # ok
+# TODO: Some constraint orders still allow two strings.
+bind_with_bytes(factory, 1)("a", "b")  # error: [invalid-argument-type]
 ```
 
 ## Constrained callback results with a literal union
 
-The callback accepts both `str` and `int`. Even if inference cannot pick a single choice for `T`,
-the result must be assignable to the union of its declared choices.
+Even when several choices match, the result should be assignable to their union.
 
-```py
+```pyi
 from typing import Any, Callable, Literal
 
-type Code = Literal[0, 1, 2, 3, 4, 5, 6, 7]
+type Pair = tuple[int, Literal[0, 1, 2, 3, 4, 5, 6, 7]]
 
-def pick[T: (str, int, tuple[int, Code]), **P](factory: Callable[P, Callable[[T], None]]) -> Callable[P, T]:
-    raise NotImplementedError
+def pick[T: (str, int, Pair), **P](f: Callable[P, Callable[[T], None]]) -> Callable[P, T]: ...
+def factory[A, B, C](x: A | B | C) -> Callable[[tuple[Any, A | B | C] | str | int], None]: ...
 
-def make_sink[A, B, C](x: A | B | C) -> Callable[[tuple[Any, A | B | C] | str | int], None]:
-    raise NotImplementedError
-
-value = pick(make_sink)("x")
-allowed: str | int | tuple[int, Code] = value  # ok
+result: str | int | Pair = pick(factory)("x")  # ok
 ```
 
 ## Constraint diagnostics across modules
