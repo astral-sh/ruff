@@ -2985,6 +2985,39 @@ reveal_type(result)  # revealed: int
 choose(reveal_type(first()), "x")  # revealed: Never
 ```
 
+## Names in different positions of an unpacked tuple
+
+The second `list` matches the head of `Args` in the second overload, but not the `GenericAlias` tail
+in the first. The same overload should match inside a generic call.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from __future__ import annotations
+
+from types import GenericAlias
+from typing import overload
+
+type Args = tuple[type[list[str]], *tuple[GenericAlias, ...]]
+
+@overload
+def f(*args: *Args) -> int: ...
+@overload
+def f(prefix: type[list[str]], /, *args: *Args) -> str: ...
+def f(*args) -> int | str:
+    raise NotImplementedError
+
+def identity[T: object](x: T) -> T:
+    return x
+
+reveal_type(f(list, list))  # revealed: str
+reveal_type(identity(f(list, list)))  # revealed: str
+x: int = identity(f(list, list))  # error: [invalid-assignment]
+```
+
 ## Bidirectional Type Inference
 
 ```toml
@@ -3030,6 +3063,37 @@ def f(value: Any) -> Any: ...
 def f(value: Any) -> Any: ...
 
 values: list[int] = reveal_type(f([]))  # revealed: list[int]
+```
+
+`self.items` supplies the element type for `[]`, while `Self` needs the `TypeForm` context.
+
+```py
+from typing import Self, overload
+from typing_extensions import TypeForm
+
+type Target[T] = TypeForm[T] | None
+
+@overload
+def choose[T](items: list[T], target: list[T]) -> T: ...
+@overload
+def choose[T](items: object, target: Target[T]) -> T: ...
+def choose(items, target): ...
+
+class C:
+    items: list[int]
+
+    def run(self):
+        choose(self.items, reveal_type([]))  # revealed: list[int]
+        reveal_type(choose(self.items, Self))  # revealed: Self@run
+
+def use_row(rows: list[list[int]], n: int):
+    # `rows[n]` supplies T, and the left operand of `*` still needs that context.
+    reveal_type(choose(rows[n], [] * n))  # revealed: int
+
+    # Each of these arguments can also be interpreted as a type expression.
+    reveal_type(choose(rows[n], list[str]))  # revealed: list[str]
+    reveal_type(choose(rows[n], "str"))  # revealed: str
+    reveal_type(choose(rows[n], str | bytes))  # revealed: str | bytes
 ```
 
 Non-matching overloads do not produce diagnostics:
@@ -3136,4 +3200,38 @@ def takes_str_or_float(x: float): ...
 def takes_str_or_float(x: float | str): ...
 
 takes_str_or_float(round(1.0))
+```
+
+## Unpacked tuples in a nested call
+
+The second argument to `f` is an `int` in the first overload and a `TypeForm[int]` in the second.
+Passing the result to `identity` should preserve the first overload's interpretation of that
+argument.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import overload
+from typing_extensions import TypeForm
+
+type Args = tuple[TypeForm[int], *tuple[int, ...]]
+
+@overload
+def f(*args: *Args) -> int: ...
+@overload
+def f(prefix: int, /, *args: *Args) -> int: ...
+def f(*args) -> int:
+    return 1
+
+def identity[T: int](x: T) -> T:
+    return x
+
+def check(n: int):
+    reveal_type(identity(f(int, 1)))  # revealed: int
+    reveal_type(identity(f(int, n)))  # revealed: int
+    reveal_type(identity(f(*(int, 1))))  # revealed: int
+    reveal_type(identity(f(*(int, n))))  # revealed: int
 ```
