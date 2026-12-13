@@ -1263,25 +1263,37 @@ impl<'db> IntersectionType<'db> {
         Self::new_internal(db, positive, negative, has_aliases)
     }
 
-    /// Return the same positives and all but the last chunk of exclusions.
+    /// Drop the last chunk of exclusions, or of positives for a positive-only intersection.
     ///
     /// Returns `None` if there is no nonempty chunk prefix or if interning the
     /// prefix would leave as many or more chunks as the original intersection.
     fn shared_prefix(self, db: &'db dyn Db) -> Option<Self> {
-        let IntersectionElements::Shared(chunks) = self.negative(db) else {
+        let positive_only = self.negative(db).is_empty();
+        let elements = |set: Self| {
+            if positive_only {
+                set.positive(db)
+            } else {
+                set.negative(db)
+            }
+        };
+        let IntersectionElements::Shared(chunks) = elements(self) else {
             return None;
         };
         let (_, prefix) = chunks.split_last()?;
-        let negative = match prefix {
+        let shortened = match prefix {
             [] => return None,
             [first] => IntersectionElements::Multiple(Arc::clone(first)),
             _ => IntersectionElements::Shared(prefix.to_vec()),
         };
-        let prefix = Self::new(db, self.positive(db).clone(), negative);
+        let prefix = if positive_only {
+            Self::new(db, shortened, IntersectionElements::default())
+        } else {
+            Self::new(db, self.positive(db).clone(), shortened)
+        };
 
         // Interning can return the same elements with different chunk boundaries.
         // Require fewer chunks at each step to keep recursion logarithmic.
-        if let IntersectionElements::Shared(other) = prefix.negative(db)
+        if let IntersectionElements::Shared(other) = elements(prefix)
             && other.len() >= chunks.len()
         {
             return None;
@@ -1431,7 +1443,14 @@ impl<'db> IntersectionType<'db> {
         )]
         fn intersection_from_two_elements<'db>(db: &'db dyn Db, types: TypePair<'db>) -> Type<'db> {
             let env = ProgramEnvironment::from_program(types.program(db));
-            IntersectionBuilder::intersect(db, &env, types.first(db), types.second(db))
+            let first = types.first(db);
+            let next = types.second(db);
+            if !matches!(first, Type::Intersection(_)) {
+                return IntersectionBuilder::intersect(db, &env, first, next);
+            }
+            IntersectionBuilder::for_extension(db, &env, first, next)
+                .add_positive(next)
+                .build()
         }
 
         intersection_from_two_elements(db, TypePair::new(db, env.program(db), a, b))
@@ -1455,9 +1474,9 @@ impl<'db> IntersectionType<'db> {
         )]
         fn difference<'db>(db: &'db dyn Db, types: TypePair<'db>) -> Type<'db> {
             let env = ProgramEnvironment::from_program(types.program(db));
-            IntersectionBuilder::new(db, &env)
-                .add_positive(types.first(db))
-                .add_negative(types.second(db))
+            let next = types.second(db);
+            IntersectionBuilder::for_extension(db, &env, types.first(db), next)
+                .add_negative(next)
                 .build()
         }
 
