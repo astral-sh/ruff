@@ -598,6 +598,11 @@ impl<'db> BoundSuperType<'db> {
         //   but are valid as pivot classes, e.g. unsubscripted `typing.Generic`
         let pivot_class = match pivot_class_type {
             Type::ClassLiteral(class) => ClassBase::Class(ClassType::NonGeneric(class)),
+            // We normalize `type[object]` to an instance of `type`. Use `object` as the
+            // pivot just as we use `C` for `type[C]` below.
+            Type::NominalInstance(instance) if instance.has_known_class(db, KnownClass::Type) => {
+                ClassBase::object(db, env)
+            }
             Type::SubclassOf(subclass_of) => match subclass_of.subclass_of() {
                 SubclassOfInner::Dynamic(dynamic) => ClassBase::Dynamic(dynamic),
                 _ => match subclass_of.subclass_of().into_class(db, env) {

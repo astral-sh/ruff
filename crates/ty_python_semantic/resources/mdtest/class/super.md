@@ -167,6 +167,25 @@ super(A, A).__repr__()  # error: [missing-argument]
 reveal_type(super(A, A).__repr__(A()))  # revealed: str
 ```
 
+### Class objects as pivot arguments
+
+For a pivot annotated as `type[A]`, we start lookup after `A` in the owner's MRO. For `type[object]`
+and its equivalent spelling `type`, this means starting after `object`.
+
+```py
+class A: ...
+
+def f(pivot: type[A], cls: type[A]):
+    reveal_type(super(pivot, cls))  # revealed: <super: <class 'A'>, <class 'A'>>
+
+def g(pivot: type[object], cls: type):
+    reveal_type(super(pivot, cls))  # revealed: <super: <class 'object'>, type>
+    super(pivot, cls).missing  # error: [missing-attribute]
+
+def h(pivot: type, cls: type):
+    reveal_type(super(pivot, cls).__init_subclass__())  # revealed: None
+```
+
 ### Implicit Super Object
 
 <!-- snapshot-diagnostics -->
