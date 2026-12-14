@@ -394,6 +394,8 @@ fn mdtest_rule_selection(rules: Option<&Rules>, required_rule: Option<&str>) -> 
         "unsound-return",
         "unsound-yield",
         "redundant-condition-strict",
+        // Many tests call a function just to check its arguments and discard the result.
+        "unused-call-result",
     ];
 
     let registry = mdtest_lint_registry();

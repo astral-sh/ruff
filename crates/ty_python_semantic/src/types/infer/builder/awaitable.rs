@@ -10,7 +10,6 @@ use ty_python_core::scope::{NodeWithScopeKind, ScopeKind};
 
 use super::TypeInferenceBuilder;
 use crate::types::diagnostic::UNUSED_COROUTINE;
-use crate::types::function::KnownFunction;
 use crate::types::{KnownClass, Type, TypeContext};
 
 impl<'db> TypeInferenceBuilder<'db, '_> {
@@ -38,39 +37,19 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         })
     }
 
-    pub(super) fn check_unused_coroutine(&self, expression: &ast::Expr) {
-        let db = self.db();
-        let ty = self.expression_type(expression);
-        if ty.is_coroutine(db)
-            && !self.is_known_function_call(expression)
+    pub(super) fn report_unused_coroutine(&self, expression: &ast::Expr, ty: Type<'db>) {
+        if !self.is_typing_directive_call(expression)
             && let Some(builder) = self.context.report_lint(&UNUSED_COROUTINE, expression)
         {
             let mut diagnostic = builder.into_diagnostic(format_args!(
                 "Object of type `{}` is not awaited",
-                ty.display(db, self.program_environment()),
+                ty.display(self.db(), self.program_environment()),
             ));
             if let Some(fix) = self.await_expression_fix(expression) {
                 diagnostic.help("Did you mean to `await` this expression?");
                 diagnostic.set_fix(fix);
             }
         }
-    }
-
-    /// Returns `true` if `expr` is a call to a known diagnostic function
-    /// (e.g., `reveal_type` or `assert_type`) whose return value should not
-    /// trigger the `unused-coroutine` lint.
-    fn is_known_function_call(&self, expr: &ast::Expr) -> bool {
-        let ast::Expr::Call(call) = expr else {
-            return false;
-        };
-        matches!(
-            self.expression_type(&call.func),
-            Type::FunctionLiteral(f)
-                if matches!(
-                    f.known(self.db()),
-                    Some(KnownFunction::RevealType | KnownFunction::AssertType)
-                )
-        )
     }
 
     /// Returns `true` if adding `await` at `expression` would produce valid Python.

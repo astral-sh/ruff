@@ -351,6 +351,26 @@ def f(x: object):
     reveal_type(is_int_guard(x) is False)  # revealed: bool
 ```
 
+Two guards can narrow the same variable to the same type and still disagree. For example, only
+`is_int_guard` returns `True` for `-1`.
+
+```py
+def is_positive_int(x: object) -> TypeGuard[int]:
+    return isinstance(x, int) and x > 0
+
+def compare_guards(x: object):
+    reveal_type(is_int_guard(x) is is_positive_int(x))  # revealed: bool
+```
+
+Even the same `TypeIs` check can give a different answer after reassignment.
+
+```py
+def compare_before_and_after(x: object, y: object):
+    before = is_int(x)
+    x = y
+    reveal_type(before is is_int(x))  # revealed: bool
+```
+
 ## Identity comparisons see through type aliases
 
 ```toml

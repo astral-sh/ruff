@@ -559,18 +559,6 @@ impl<'db> Type<'db> {
         if let Some(comparison) = WideLiteralComparison::new(db, env, self, other) {
             return comparison.truthiness(db, LiteralComparisonKind::Identity);
         }
-        let is_singleton_or_intersection_with_singleton = |ty: Type<'db>| {
-            ty.is_singleton(db, env)
-                || ty
-                    .resolve_type_alias(db)
-                    .as_intersection()
-                    .is_some_and(|intersection| {
-                        intersection
-                            .positive(db)
-                            .iter()
-                            .any(|ty| ty.is_singleton(db, env))
-                    })
-        };
 
         // Two occurrences of the same constrained `TypeVar` require separate handling. Although
         // different specializations can choose different singleton constraints, every occurrence in
@@ -578,7 +566,7 @@ impl<'db> Type<'db> {
         if let Type::TypeVar(left) = self.resolve_type_alias(db)
             && let Type::TypeVar(right) = other.resolve_type_alias(db)
             && left.is_same_typevar_as(db, right)
-            && is_singleton_or_intersection_with_singleton(Type::TypeVar(left))
+            && Type::TypeVar(left).is_singleton(db, env)
         {
             return Truthiness::AlwaysTrue;
         }
@@ -594,8 +582,8 @@ impl<'db> Type<'db> {
         // definitely identical.
         if left_identity.is_disjoint_from(db, env, right_identity) {
             Truthiness::AlwaysFalse
-        } else if is_singleton_or_intersection_with_singleton(left_identity)
-            && is_singleton_or_intersection_with_singleton(right_identity)
+        } else if left_identity.has_at_most_one_inhabitant(db, env)
+            && right_identity.has_at_most_one_inhabitant(db, env)
             && (left_identity.is_subtype_of(db, env, right_identity)
                 || right_identity.is_subtype_of(db, env, left_identity))
         {
