@@ -78,7 +78,7 @@ use crate::codes::Category;
 /// ## Options
 /// - `target-version`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.276", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.276", category = Category::Performance)]
 pub(crate) struct TryExceptInLoop;
 
 impl Violation for TryExceptInLoop {
