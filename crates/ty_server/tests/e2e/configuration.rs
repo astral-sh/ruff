@@ -1,13 +1,15 @@
 use anyhow::{Context, Result};
-use insta::assert_json_snapshot;
-use lsp_types::RegistrationRequest;
+use insta::{assert_json_snapshot, assert_snapshot};
+use lsp_types::{RegistrationRequest, UnregistrationRequest};
 use ruff_db::system::SystemPath;
 use ruff_python_trivia::textwrap::dedent;
 use serde_json::{Map, json};
-use ty_server::{ClientOptions, WorkspaceOptions};
+use ty_server::{ClientOptions, DiagnosticMode, WorkspaceOptions};
 
 use crate::TestServerBuilder;
-use crate::diagnostic_snapshots::condensed_document_diagnostic_snapshot;
+use crate::diagnostic_snapshots::{
+    condensed_document_diagnostic_snapshot, condensed_workspace_diagnostic_snapshot,
+};
 use crate::pull_diagnostics::filter_result_id;
 
 #[test]
@@ -600,6 +602,231 @@ unresolved-reference="warn"
     let diagnostics = server.document_diagnostic_request(foo, None);
 
     assert_json_snapshot!(diagnostics);
+
+    Ok(())
+}
+
+/// Clients such as VS Code only send `workspace/didChangeConfiguration` notifications after the
+/// server registers for them.
+#[test]
+fn did_change_configuration_registration() -> Result<()> {
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(SystemPath::new("src"), None)?
+        .enable_did_change_configuration_dynamic_registration(true)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let (id, params) = server.await_request::<RegistrationRequest>();
+    server.acknowledge_request(id);
+    assert_json_snapshot!(params.registrations, @r#"
+    [
+      {
+        "id": "ty/workspace/didChangeConfiguration",
+        "method": "workspace/didChangeConfiguration",
+        "registerOptions": {
+          "section": "ty"
+        }
+      }
+    ]
+    "#);
+
+    Ok(())
+}
+
+/// A configuration change applies the new editor settings without restarting the server.
+#[test]
+fn did_change_configuration_applies_editor_configuration() -> Result<()> {
+    let workspace_root = SystemPath::new("src");
+    let foo = SystemPath::new("src/foo.py");
+    let foo_content = "\
+def foo() -> str:
+    return a
+";
+
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(workspace_root, None)?
+        .with_file(foo, foo_content)?
+        .enable_workspace_diagnostic_refresh(true)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_text_document(foo, foo_content, 1);
+    let diagnostics = server.document_diagnostic_request(foo, None);
+    assert_snapshot!(condensed_document_diagnostic_snapshot(diagnostics), @"1:11..1:12[ERROR]: Name `a` used when not defined");
+
+    server.set_workspace_configuration(
+        workspace_root,
+        ClientOptions {
+            workspace: WorkspaceOptions {
+                configuration: Some(
+                    Map::from_iter([(
+                        "rules".to_string(),
+                        json!({"unresolved-reference": "warn"}),
+                    )])
+                    .into(),
+                ),
+                ..WorkspaceOptions::default()
+            },
+            ..ClientOptions::default()
+        },
+    )?;
+    server.did_change_configuration();
+    server.await_diagnostic_refresh();
+
+    let diagnostics = server.document_diagnostic_request(foo, None);
+    assert_snapshot!(condensed_document_diagnostic_snapshot(diagnostics), @"1:11..1:12[WARNING]: Name `a` used when not defined");
+
+    Ok(())
+}
+
+/// Selecting another Python environment in the editor applies it without restarting the server.
+#[test]
+fn did_change_configuration_applies_editor_python_environment() -> Result<()> {
+    let workspace_root = SystemPath::new("src");
+    let main = SystemPath::new("src/main.py");
+    let main_content = "import foo\n";
+    let python_home = "base/bin";
+    let base_python = if cfg!(target_os = "windows") {
+        "base/bin/python.exe"
+    } else {
+        "base/bin/python"
+    };
+    let python = if cfg!(target_os = "windows") {
+        "venv/Scripts/python.exe"
+    } else {
+        "venv/bin/python"
+    };
+    let site_packages_foo = if cfg!(target_os = "windows") {
+        "venv/Lib/site-packages/foo.py"
+    } else {
+        "venv/lib/python3.13/site-packages/foo.py"
+    };
+
+    let builder = TestServerBuilder::new()?;
+    let python_home = builder.file_path(python_home);
+    let sys_prefix = builder.file_path("venv");
+
+    let mut server = builder
+        .with_workspace(workspace_root, None)?
+        .with_file(main, main_content)?
+        .with_file(base_python, "")?
+        .with_file(python, "")?
+        .with_file(
+            "venv/pyvenv.cfg",
+            format!("version_info = 3.13.0\nhome = {python_home}\n"),
+        )?
+        .with_file(site_packages_foo, "")?
+        .enable_workspace_diagnostic_refresh(true)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_text_document(main, main_content, 1);
+    let diagnostics = server.document_diagnostic_request(main, None);
+    assert_snapshot!(condensed_document_diagnostic_snapshot(diagnostics), @"
+    0:7..0:10[ERROR]: Cannot resolve imported module `foo`
+
+    info: Searched in the following paths during module resolution:
+    info:   1. <temp_dir>/src (first-party code)
+    info:   2. vendored://stdlib (stdlib typeshed stubs vendored by ty)
+    info: make sure your Python environment is properly configured: https://docs.astral.sh/ty/modules/#python-environment
+    ");
+
+    let workspace_options: ClientOptions = serde_json::from_value(json!({
+        "pythonExtension": {
+            "activeEnvironment": {
+                "executable": {
+                    "sysPrefix": sys_prefix,
+                },
+                "version": {
+                    "major": 3,
+                    "minor": 13,
+                }
+            }
+        }
+    }))?;
+    server.set_workspace_configuration(workspace_root, workspace_options)?;
+    server.did_change_configuration();
+    server.await_diagnostic_refresh();
+
+    let diagnostics = server.document_diagnostic_request(main, None);
+    assert_snapshot!(condensed_document_diagnostic_snapshot(diagnostics), @"");
+
+    Ok(())
+}
+
+/// Switching to workspace diagnostics registers them with the client and checks closed files.
+#[test]
+fn did_change_configuration_enables_workspace_diagnostics() -> Result<()> {
+    let workspace_root = SystemPath::new("src");
+
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(workspace_root, None)?
+        .with_file("src/foo.py", "a\n")?
+        .enable_diagnostic_dynamic_registration(true)
+        .enable_workspace_diagnostic_refresh(true)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let (id, _) = server.await_request::<RegistrationRequest>();
+    server.acknowledge_request(id);
+
+    server.set_workspace_configuration(
+        workspace_root,
+        ClientOptions::default().with_diagnostic_mode(DiagnosticMode::Workspace),
+    )?;
+    server.did_change_configuration();
+
+    let (id, _) = server.await_request::<UnregistrationRequest>();
+    server.acknowledge_request(id);
+    let (id, params) = server.await_request::<RegistrationRequest>();
+    server.acknowledge_request(id);
+    assert_json_snapshot!(params.registrations, @r#"
+    [
+      {
+        "id": "ty/textDocument/diagnostic",
+        "method": "textDocument/diagnostic",
+        "registerOptions": {
+          "documentSelector": null,
+          "identifier": "ty",
+          "interFileDependencies": true,
+          "workDoneProgress": true,
+          "workspaceDiagnostics": true
+        }
+      }
+    ]
+    "#);
+    server.await_diagnostic_refresh();
+
+    let diagnostics = server.workspace_diagnostic_request(None, None);
+    assert_snapshot!(condensed_workspace_diagnostic_snapshot(diagnostics), @"
+    file://<temp_dir>/src/foo.py
+    	0:0..0:1[ERROR]: Name `a` used when not defined
+    ");
+
+    Ok(())
+}
+
+/// The server ignores a configuration change notification when the settings are unchanged.
+/// For example, VS Code sends one right after the server registers for them.
+#[test]
+fn did_change_configuration_without_changes() -> Result<()> {
+    let workspace_root = SystemPath::new("src");
+    let foo = SystemPath::new("src/foo.py");
+
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(workspace_root, None)?
+        .with_file(foo, "")?
+        .enable_workspace_diagnostic_refresh(true)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_text_document(foo, "", 1);
+    server.did_change_configuration();
+
+    // The server handles messages in order, so it would send a diagnostic refresh request
+    // before responding to this request.
+    server.document_diagnostic_request(foo, None);
+    server.assert_no_pending_messages();
 
     Ok(())
 }
