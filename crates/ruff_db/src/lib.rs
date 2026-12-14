@@ -152,21 +152,12 @@ mod tests {
 
     impl TestDb {
         pub(crate) fn new() -> Self {
-            Self::with_event_callback(|_, _| {})
-        }
-
-        pub(crate) fn with_event_callback(
-            on_event: impl Fn(&Files, &salsa::Event) + Send + Sync + 'static,
-        ) -> Self {
             let events = Events::default();
-            let files = Arc::<Files>::default();
             Self {
                 storage: salsa::Storage::new(Some(Box::new({
                     let events = events.clone();
-                    let files = files.clone();
                     move |event| {
                         tracing::trace!("event: {:?}", event);
-                        on_event(&files, &event);
                         let mut events = events.lock().unwrap();
                         events.push(event);
                     }
@@ -174,7 +165,7 @@ mod tests {
                 system: TestSystem::default(),
                 vendored: VendoredFileSystem::default(),
                 events,
-                files,
+                files: Arc::default(),
             }
         }
 

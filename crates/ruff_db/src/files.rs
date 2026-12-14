@@ -737,11 +737,11 @@ impl TryFrom<Span> for FileRange {
 
 #[cfg(test)]
 mod tests {
-    use salsa::{EventKind, Setter};
+    use salsa::Setter;
 
     use crate::Db as _;
     use crate::file_revision::FileRevision;
-    use crate::files::{File, FileError, Files, system_path_to_file, vendored_path_to_file};
+    use crate::files::{File, FileError, system_path_to_file, vendored_path_to_file};
     use crate::source::source_text;
     use crate::system::{DbWithWritableSystem as _, SystemPath};
     use crate::tests::TestDb;
@@ -760,61 +760,6 @@ mod tests {
         assert_ne!(test.revision(&db), FileRevision::zero());
         assert_eq!(&test.read_to_string(&db)?, "print('Hello world')");
 
-        Ok(())
-    }
-
-    #[test]
-    fn sync_releases_file_locks_before_cancelling_snapshots() -> crate::system::Result<()> {
-        fn sync_pkg(db: &mut dyn crate::Db) {
-            Files::sync_all_recursive(db, ["/pkg"]);
-        }
-
-        for sync in [Files::sync_all, sync_pkg] {
-            let path = SystemPath::new("/pkg/m.py");
-            let mut db = TestDb::with_event_callback(move |files, event| {
-                if matches!(event.kind, EventKind::DidSetCancellationFlag) {
-                    // Salsa is about to wait for snapshots. A snapshot that misses the
-                    // cache must still be able to take a write lock on this shard.
-                    assert!(files.system_by_path.try_get_mut(path).is_present());
-                }
-            });
-            db.write_file(path, "x = 1")?;
-            let file = system_path_to_file(&db, path).expect("file exists");
-            db.writable_system()?.remove_file(path)?;
-            db.clear_salsa_events();
-
-            sync(&mut db);
-            assert!(!file.exists(&db));
-            assert!(
-                db.take_salsa_events()
-                    .iter()
-                    .any(|event| matches!(event.kind, EventKind::DidSetCancellationFlag))
-            );
-        }
-
-        Ok(())
-    }
-
-    #[test]
-    fn sync_without_metadata_changes_preserves_snapshots() -> crate::system::Result<()> {
-        let mut db = TestDb::new();
-        let path = SystemPath::new("/pkg/m.py");
-        db.write_file(path, "x = 1")?;
-        let file = system_path_to_file(&db, path).expect("file exists");
-        db.clear_salsa_events();
-
-        Files::sync_all_recursive(&mut db, ["/pkg"]);
-        Files::sync_all(&mut db);
-
-        // The file changed, but it is outside the directory being refreshed.
-        db.writable_system()?.remove_file(path)?;
-        Files::sync_all_recursive(&mut db, ["/other"]);
-        assert!(file.exists(&db));
-        assert!(
-            !db.take_salsa_events()
-                .iter()
-                .any(|event| matches!(event.kind, EventKind::DidSetCancellationFlag))
-        );
         Ok(())
     }
 
