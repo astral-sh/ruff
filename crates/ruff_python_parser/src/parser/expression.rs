@@ -1674,12 +1674,17 @@ impl<'src> Parser<'src> {
         let start = self.node_start();
         let mut flags = self.tokens.current_flags().as_any_string_flags();
 
+        // Lexing the next token can already end this string. Remember its depth so
+        // recovery can tell when it ends even if an outer string is still open.
+        let outer_depth = self.interpolated_string_depth;
+        self.interpolated_string_depth = self.tokens.interpolated_string_depth();
         self.bump(kind.start_token());
         let elements = self.parse_interpolated_string_elements(
             flags,
             InterpolatedStringElementsKind::Regular(kind),
             kind,
         );
+        self.interpolated_string_depth = outer_depth;
 
         // For `f"hello` followed by a newline, the lexer reports the missing quote on `hello`.
         // Using `expect` here would report the same problem again at the newline.

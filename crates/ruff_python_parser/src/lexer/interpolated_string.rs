@@ -128,6 +128,10 @@ pub(crate) struct InterpolatedStrings {
 }
 
 impl InterpolatedStrings {
+    pub(crate) fn len(&self) -> usize {
+        self.stack.len()
+    }
+
     pub(crate) fn push(&mut self, context: InterpolatedStringContext) {
         self.stack.push(context);
     }

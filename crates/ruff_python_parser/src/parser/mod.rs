@@ -89,6 +89,9 @@ pub(crate) struct Parser<'src> {
     /// The recovery context in which the parser is currently in.
     recovery_context: RecoveryContext,
 
+    /// The lexer's interpolated string depth at the start of the innermost f-string or t-string.
+    interpolated_string_depth: usize,
+
     /// The start offset in the source code from which to start parsing at.
     start_offset: TextSize,
 
@@ -145,6 +148,7 @@ impl<'src> Parser<'src> {
             name_interner: NameInterner::default(),
             name_buffer: String::new(),
             recovery_context: RecoveryContext::empty(),
+            interpolated_string_depth: 0,
             prev_token_end: TextSize::new(0),
             start_offset,
             #[cfg(feature = "stacker")]
@@ -728,17 +732,11 @@ impl<'src> Parser<'src> {
                 self.bump(TokenKind::Dedent);
             } else if recovery_context_kind.is_list_element(self) {
                 parse_element(self);
-            } else if recovery_context_kind.is_regular_list_terminator(self) {
+            } else if recovery_context_kind.is_regular_list_terminator(self)
+                || self.recover_list(recovery_context_kind)
+            {
                 break;
             } else {
-                // Run the error recovery: If the token is recognised as an element or terminator
-                // of an enclosing list, then we try to re-lex in the context of a logical line and
-                // break out of list parsing.
-                if self.is_enclosing_list_element_or_terminator() {
-                    self.tokens.re_lex_logical_token();
-                    break;
-                }
-
                 self.add_error(
                     recovery_context_kind.create_error(self),
                     self.current_token_range(),
@@ -852,11 +850,7 @@ impl<'src> Parser<'src> {
                 continue;
             }
 
-            // Run the error recovery: If the token is recognised as an element or terminator of an
-            // enclosing list, then we try to re-lex in the context of a logical line and break out
-            // of list parsing.
-            if self.is_enclosing_list_element_or_terminator() {
-                self.tokens.re_lex_logical_token();
+            if self.recover_list(recovery_context_kind) {
                 break;
             }
 
@@ -912,10 +906,38 @@ impl<'src> Parser<'src> {
         trailing_comma_range.is_some()
     }
 
+    /// Tries to recover at an unexpected token and returns whether to stop parsing the list.
+    /// This can re-lex the current token after an unclosed delimiter.
     #[cold]
-    fn is_enclosing_list_element_or_terminator(&self) -> bool {
+    fn recover_list(&mut self, kind: RecoveryContextKind) -> bool {
+        if matches!(kind, RecoveryContextKind::InterpolatedStringElements(_))
+            && self.at(TokenKind::Rpar)
+        {
+            // test_err rpar_after_unterminated_interpolated_string
+            // # parse_options: {"target-version": "3.14"}
+            // (f"hello
+            // )
+            // (t"{test}
+            // )
+            // f"{(f'hello
+            // )} more"
+
+            // test_err rpar_in_replacement_field
+            // # parse_options: {"target-version": "3.14"}
+            // f"{test)} more"
+            // print(t"{test
+            // )} more")
+
+            // While the string is open, skip the stray `)` even if an enclosing call
+            // could consume it. Once the lexer has ended the string, leave `)` for the
+            // enclosing expression. Re-lexing would decrement the nesting level again.
+            return self.tokens.interpolated_string_depth() < self.interpolated_string_depth;
+        }
+
+        // If this token belongs to an enclosing list, try to re-lex it on a logical line.
         for context in self.recovery_context.kind_iter() {
             if context.is_list_terminator(self) || context.is_list_element(self) {
+                self.tokens.re_lex_logical_token();
                 return true;
             }
         }
@@ -1469,10 +1491,7 @@ impl RecoveryContextKind {
                     // 3 + 3
                     // f"hello {x}
                     // 4 + 4
-
-                    // A parenthesized expression has no list recovery context of its own.
-                    // Leave the `)` for the expression parser if the string is unterminated.
-                    matches!(p.current_token_kind(), TokenKind::Newline | TokenKind::Rpar)
+                    p.at(TokenKind::Newline)
                         .then_some(ListTerminatorKind::ErrorRecovery)
                 }
             }

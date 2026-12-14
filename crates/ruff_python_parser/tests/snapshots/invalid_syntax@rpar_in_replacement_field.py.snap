@@ -1,0 +1,173 @@
+---
+source: crates/ruff_python_parser/tests/fixtures.rs
+input_file: crates/ruff_python_parser/resources/inline/err/rpar_in_replacement_field.py
+---
+## AST
+
+```
+Module(
+    ModModule {
+        node_index: NodeIndex(None),
+        range: 0..84,
+        body: [
+            Expr(
+                StmtExpr {
+                    node_index: NodeIndex(None),
+                    range: 44..59,
+                    value: FString(
+                        ExprFString {
+                            node_index: NodeIndex(None),
+                            range: 44..59,
+                            value: FStringValue {
+                                inner: Single(
+                                    FString {
+                                        range: 44..59,
+                                        node_index: NodeIndex(None),
+                                        elements: [
+                                            Interpolation(
+                                                InterpolatedElement {
+                                                    range: 46..51,
+                                                    node_index: NodeIndex(None),
+                                                    expression: Name(
+                                                        ExprName {
+                                                            node_index: NodeIndex(None),
+                                                            range: 47..51,
+                                                            id: Name("test"),
+                                                            ctx: Load,
+                                                        },
+                                                    ),
+                                                    debug_text: None,
+                                                    conversion: None,
+                                                    format_spec: None,
+                                                },
+                                            ),
+                                            Literal(
+                                                InterpolatedStringLiteralElement {
+                                                    range: 53..58,
+                                                    node_index: NodeIndex(None),
+                                                    value: " more",
+                                                },
+                                            ),
+                                        ],
+                                        flags: FStringFlags {
+                                            quote_style: Double,
+                                            prefix: Regular,
+                                            triple_quoted: false,
+                                            unclosed: false,
+                                        },
+                                    },
+                                ),
+                            },
+                        },
+                    ),
+                },
+            ),
+            Expr(
+                StmtExpr {
+                    node_index: NodeIndex(None),
+                    range: 60..83,
+                    value: Call(
+                        ExprCall {
+                            node_index: NodeIndex(None),
+                            range: 60..83,
+                            func: Name(
+                                ExprName {
+                                    node_index: NodeIndex(None),
+                                    range: 60..65,
+                                    id: Name("print"),
+                                    ctx: Load,
+                                },
+                            ),
+                            arguments: Arguments {
+                                range: 65..83,
+                                node_index: NodeIndex(None),
+                                args: [
+                                    TString(
+                                        ExprTString {
+                                            node_index: NodeIndex(None),
+                                            range: 66..82,
+                                            value: TStringValue {
+                                                inner: Single(
+                                                    TString {
+                                                        range: 66..82,
+                                                        node_index: NodeIndex(None),
+                                                        elements: [
+                                                            Interpolation(
+                                                                InterpolatedElement {
+                                                                    range: 68..73,
+                                                                    node_index: NodeIndex(None),
+                                                                    expression: Name(
+                                                                        ExprName {
+                                                                            node_index: NodeIndex(None),
+                                                                            range: 69..73,
+                                                                            id: Name("test"),
+                                                                            ctx: Load,
+                                                                        },
+                                                                    ),
+                                                                    debug_text: None,
+                                                                    conversion: None,
+                                                                    format_spec: None,
+                                                                },
+                                                            ),
+                                                            Literal(
+                                                                InterpolatedStringLiteralElement {
+                                                                    range: 76..81,
+                                                                    node_index: NodeIndex(None),
+                                                                    value: " more",
+                                                                },
+                                                            ),
+                                                        ],
+                                                        flags: TStringFlags {
+                                                            quote_style: Double,
+                                                            prefix: Regular,
+                                                            triple_quoted: false,
+                                                            unclosed: false,
+                                                        },
+                                                    },
+                                                ),
+                                            },
+                                        },
+                                    ),
+                                ],
+                                keywords: [],
+                            },
+                        },
+                    ),
+                },
+            ),
+        ],
+    },
+)
+```
+## Errors
+
+  |
+1 | # parse_options: {"target-version": "3.14"}
+2 | f"{test)} more"
+  |        ^ Syntax Error: f-string: expecting `}`
+3 | print(t"{test
+4 | )} more")
+  |
+
+
+  |
+1 | # parse_options: {"target-version": "3.14"}
+2 | f"{test)} more"
+  |         ^ Syntax Error: f-string: single `}` is not allowed
+3 | print(t"{test
+4 | )} more")
+  |
+
+
+  |
+2 | f"{test)} more"
+3 | print(t"{test
+4 | )} more")
+  | ^ Syntax Error: t-string: expecting `}`
+
+
+  |
+2 | f"{test)} more"
+3 | print(t"{test
+4 | )} more")
+  |  ^ Syntax Error: t-string: single `}` is not allowed

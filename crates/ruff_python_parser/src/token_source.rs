@@ -61,6 +61,11 @@ impl<'src> TokenSource<'src> {
         self.lexer.current_flags()
     }
 
+    /// Returns the number of f-strings and t-strings still open in the lexer.
+    pub(crate) fn interpolated_string_depth(&self) -> usize {
+        self.lexer.interpolated_string_depth()
+    }
+
     /// Calls the underlying [`re_lex_logical_token`] method on the lexer with the new lexer
     /// position and updates the token vector accordingly.
     ///

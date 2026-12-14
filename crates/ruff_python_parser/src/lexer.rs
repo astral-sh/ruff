@@ -132,6 +132,11 @@ impl<'src> Lexer<'src> {
         self.current_flags
     }
 
+    /// Returns the number of f-strings and t-strings that are still open.
+    pub(crate) fn interpolated_string_depth(&self) -> usize {
+        self.interpolated_strings.len()
+    }
+
     /// Helper function to push the given error, updating the current range with the error location
     /// and return the [`TokenKind::Unknown`] token.
     fn push_error(&mut self, error: LexicalError) -> TokenKind {
