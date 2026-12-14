@@ -28,7 +28,7 @@ use ty_python_semantic::{
 #[derive(Clone)]
 pub(crate) struct Db {
     storage: salsa::Storage<Self>,
-    files: Files,
+    files: Arc<Files>,
     system: MdtestSystem,
     vendored: VendoredFileSystem,
     settings: Option<Settings>,
@@ -46,7 +46,7 @@ impl Db {
                 }
             }))),
             vendored,
-            files: Files::default(),
+            files: Arc::default(),
             settings: None,
         };
 

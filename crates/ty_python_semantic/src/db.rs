@@ -75,7 +75,7 @@ pub(crate) mod tests {
     #[derive(Clone)]
     pub(crate) struct TestDb {
         storage: salsa::Storage<Self>,
-        files: Files,
+        files: Arc<Files>,
         system: TestSystem,
         vendored: VendoredFileSystem,
         events: Events,
@@ -102,7 +102,7 @@ pub(crate) mod tests {
                 system: TestSystem::default(),
                 vendored,
                 events,
-                files: Files::default(),
+                files: Arc::default(),
                 rule_selection: Arc::new(RuleSelection::from_registry(default_lint_registry())),
                 analysis_settings: AnalysisSettings::default().into(),
                 open_files: rustc_hash::FxHashSet::default(),

@@ -868,6 +868,8 @@ pub fn snapshot_diagnostics<C>(
 
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::sync::Arc;
+
     use super::{apply_snapshot_filters, normalize_windows_snapshot_paths};
     use ruff_db::Db;
     use ruff_db::files::Files;
@@ -883,7 +885,7 @@ pub(crate) mod tests {
     #[derive(Default, Clone)]
     pub(crate) struct TestDb {
         storage: salsa::Storage<Self>,
-        files: Files,
+        files: Arc<Files>,
         system: TestSystem,
         vendored: VendoredFileSystem,
     }
