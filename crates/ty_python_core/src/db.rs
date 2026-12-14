@@ -58,7 +58,7 @@ pub(crate) mod tests {
     #[derive(Clone)]
     pub(crate) struct TestDb {
         storage: salsa::Storage<Self>,
-        files: Files,
+        files: Arc<Files>,
         system: TestSystem,
         vendored: VendoredFileSystem,
         program_settings: ProgramSettings,
@@ -79,7 +79,7 @@ pub(crate) mod tests {
                 }))),
                 system: TestSystem::default(),
                 vendored,
-                files: Files::default(),
+                files: Arc::default(),
                 program_settings,
             }
         }

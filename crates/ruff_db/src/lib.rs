@@ -144,7 +144,7 @@ mod tests {
     #[derive(Default, Clone)]
     pub(crate) struct TestDb {
         storage: salsa::Storage<Self>,
-        files: Files,
+        files: Arc<Files>,
         system: TestSystem,
         vendored: VendoredFileSystem,
         events: Events,
@@ -165,7 +165,7 @@ mod tests {
                 system: TestSystem::default(),
                 vendored: VendoredFileSystem::default(),
                 events,
-                files: Files::default(),
+                files: Arc::default(),
             }
         }
 
