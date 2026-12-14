@@ -1469,7 +1469,10 @@ impl RecoveryContextKind {
                     // 3 + 3
                     // f"hello {x}
                     // 4 + 4
-                    p.at(TokenKind::Newline)
+
+                    // A parenthesized expression has no list recovery context of its own.
+                    // Leave the `)` for the expression parser if the string is unterminated.
+                    matches!(p.current_token_kind(), TokenKind::Newline | TokenKind::Rpar)
                         .then_some(ListTerminatorKind::ErrorRecovery)
                 }
             }

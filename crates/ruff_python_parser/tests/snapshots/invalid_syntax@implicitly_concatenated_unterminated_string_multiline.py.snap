@@ -17,7 +17,7 @@ Module(
                     value: FString(
                         ExprFString {
                             node_index: NodeIndex(None),
-                            range: 6..31,
+                            range: 6..29,
                             value: FStringValue {
                                 inner: Concatenated(
                                     [
@@ -36,7 +36,7 @@ Module(
                                         ),
                                         FString(
                                             FString {
-                                                range: 18..31,
+                                                range: 18..29,
                                                 node_index: NodeIndex(None),
                                                 elements: [
                                                     Literal(
@@ -219,27 +219,6 @@ Module(
   |                ^ Syntax Error: f-string: missing closing quote
 4 | )
 5 | 1 + 1
-  |
-
-
-  |
-2 |     'hello'
-3 |     f'world {x}
-4 | )
-  | ^ Syntax Error: Expected an element of or the end of the f-string
-5 | 1 + 1
-6 | (
-  |
-
-
-  |
-2 |     'hello'
-3 |     f'world {x}
-4 | )
-  |  ^ Syntax Error: Expected `)`, found newline
-5 | 1 + 1
-6 | (
-7 |     'first'
   |
 
 
