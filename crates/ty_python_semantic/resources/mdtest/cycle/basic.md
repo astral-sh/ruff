@@ -74,6 +74,32 @@ while 1:
     y = (y, *y)
 ```
 
+## Prepending and appending with starred unpacking
+
+Starred unpacking preserves the element type as the tuple grows
+([#5292](https://github.com/astral-sh/ty/issues/5292)).
+
+```py
+def grow(items: tuple[int, ...]):
+    left: tuple[int, ...] = ()
+    right: tuple[int, ...] = ()
+    for item in items:
+        left = (item, *left)
+        right = (*right, item)
+    reveal_type(left)  # revealed: tuple[int, ...]
+    reveal_type(right)  # revealed: tuple[int, ...]
+```
+
+If the initial value is a list, the result can still be that list when the loop runs zero times.
+
+```py
+def prepend_to_list(initial: list[str], items: list[int]):
+    result = initial
+    for item in items:
+        result = (item, *result)
+    reveal_type(result)  # revealed: list[str] | tuple[int, *tuple[str | int, ...]]
+```
+
 ## Concatenating a recursively growing tuple
 
 A loop can append any number of elements. The inferred tuple becomes variable-length instead of
