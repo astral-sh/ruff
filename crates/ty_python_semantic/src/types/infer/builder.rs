@@ -10757,6 +10757,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             Err(CallError(_, bindings)) => {
                 self.context.mark_failed_call(call_expression);
                 bindings.report_diagnostics(&self.context, call_expression.into());
+                // A provisional element type can reject a valid argument. For example,
+                // `xs.append(ys[0])` can add a new type to `xs` as `ys` widens.
+                // Check the method against the unspecialized receiver even in
+                // this case so that the next iteration sees the new constraint.
+                self.record_collection_use_constraints(
+                    call_expression,
+                    &mut call_arguments,
+                    call_expression_tcx,
+                );
                 return bindings.return_type(db, env);
             }
         };
@@ -10818,70 +10827,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
         }
 
-        // Record the constraints for the receiver of a bound method call, if the receiver is an
-        // unannotated collection initializer.
-        if let ast::Expr::Attribute(attribute @ ast::ExprAttribute { value, .. }) = func.as_ref() {
-            let value_type = self.expression_type(value);
-
-            if let Some(collection_def) = self.index.unannotated_collection_initializer(value)
-                && let Some((collection_literal, _)) = value_type.class_specialization(db, env)
-            {
-                let identity_instance =
-                    Type::instance(db, env, collection_literal.identity_specialization(db));
-                let collection_generic_context = collection_literal.generic_context(db);
-                let identity_bindings = self
-                    .infer_attribute_load_impl(attribute, identity_instance)
-                    .unwrap_or_else(|recovery_ty| recovery_ty)
-                    .inner_type()
-                    .bindings(db, env)
-                    .match_parameters(db, env, &call_arguments)
-                    // Perform inference against the type variables on the receiver's generic context.
-                    .with_generic_context(self.db(), collection_generic_context);
-
-                let call_result = self
-                    .speculate_without_diagnostics()
-                    .infer_and_check_argument_types(
-                        ArgumentsIter::from_ast(arguments),
-                        &mut call_arguments,
-                        // TODO: The argument types have already been inferred and stored in `call_arguments`.
-                        // However, `value` would have been inferred to a be a collection with `Divergent`
-                        // element types, meaning the type context for a given argument, by which the inferred
-                        // type is keyed, may not be the same as the type context we get here. It is not immediately
-                        // clear how to retrieve those types, and so we just re-infer the argument expressions
-                        // for simplicity.
-                        &mut |builder, (_, expr, tcx)| builder.infer_expression(expr, tcx),
-                        identity_bindings,
-                        call_expression_tcx,
-                    );
-
-                if let Ok(inferred) = call_result {
-                    let db = self.db();
-                    let identity_bindings = inferred.into_bindings();
-                    for call_specialization in identity_bindings
-                        .iter_flat()
-                        .flat_map(CallableBinding::matching_overloads)
-                        .filter_map(|(_, identity_overload)| {
-                            identity_overload.partial_specialization(db, env)
-                        })
-                    {
-                        // Record the constraints on the receiver's generic context formed by
-                        // the arguments to this bound method call.
-                        let Some(constraints) = self.collection_use_constraint_from_specialization(
-                            identity_instance,
-                            collection_generic_context,
-                            call_specialization,
-                        ) else {
-                            continue;
-                        };
-
-                        self.collection_use_constraints
-                            .entry(collection_def)
-                            .or_default()
-                            .insert(constraints);
-                    }
-                }
-            }
-        }
+        self.record_collection_use_constraints(
+            call_expression,
+            &mut call_arguments,
+            call_expression_tcx,
+        );
 
         // `range(...)` always constructs a `range`, but with literal arguments we can preserve
         // whether that range is statically non-empty on the constructed instance itself.
@@ -10910,6 +10860,85 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         };
 
         typeguard::bind_type_guard_return_type(db, self.scope(), return_ty, &bindings, arguments)
+    }
+
+    /// Infer constraints on an unannotated collection from a call to one of its methods.
+    fn record_collection_use_constraints(
+        &mut self,
+        call_expression: &ast::ExprCall,
+        call_arguments: &mut CallArguments<'_, 'db>,
+        call_expression_tcx: TypeContext<'db>,
+    ) {
+        let ast::Expr::Attribute(attribute) = call_expression.func.as_ref() else {
+            return;
+        };
+        let Some(collection_def) = self
+            .index
+            .unannotated_collection_initializer(&attribute.value)
+        else {
+            return;
+        };
+
+        let db = self.db();
+        let env = self.program_environment();
+        let value_type = self.expression_type(&attribute.value);
+        let Some((collection_literal, _)) = value_type.class_specialization(db, env) else {
+            return;
+        };
+        let identity_instance =
+            Type::instance(db, env, collection_literal.identity_specialization(db));
+        let collection_generic_context = collection_literal.generic_context(db);
+        let identity_bindings = self
+            .infer_attribute_load_impl(attribute, identity_instance)
+            .unwrap_or_else(|recovery_ty| recovery_ty)
+            .inner_type()
+            .bindings(db, env)
+            .match_parameters(db, env, call_arguments)
+            // Perform inference against the type variables on the receiver's generic context.
+            .with_generic_context(self.db(), collection_generic_context);
+
+        let call_result = self
+            .speculate_without_diagnostics()
+            .infer_and_check_argument_types(
+                ArgumentsIter::from_ast(&call_expression.arguments),
+                call_arguments,
+                // TODO: The argument types have already been inferred and stored in `call_arguments`.
+                // However, `value` would have been inferred to a be a collection with `Divergent`
+                // element types, meaning the type context for a given argument, by which the inferred
+                // type is keyed, may not be the same as the type context we get here. It is not immediately
+                // clear how to retrieve those types, and so we just re-infer the argument expressions
+                // for simplicity.
+                &mut |builder, (_, expr, tcx)| builder.infer_expression(expr, tcx),
+                identity_bindings,
+                call_expression_tcx,
+            );
+
+        if let Ok(inferred) = call_result {
+            let db = self.db();
+            let identity_bindings = inferred.into_bindings();
+            for call_specialization in identity_bindings
+                .iter_flat()
+                .flat_map(CallableBinding::matching_overloads)
+                .filter_map(|(_, identity_overload)| {
+                    identity_overload.partial_specialization(db, env)
+                })
+            {
+                // Record the constraints on the receiver's generic context formed by
+                // the arguments to this bound method call.
+                let Some(constraints) = self.collection_use_constraint_from_specialization(
+                    identity_instance,
+                    collection_generic_context,
+                    call_specialization,
+                ) else {
+                    continue;
+                };
+
+                self.collection_use_constraints
+                    .entry(collection_def)
+                    .or_default()
+                    .insert(constraints);
+            }
+        }
     }
 
     fn infer_starred_expression(

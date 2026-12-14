@@ -1374,6 +1374,32 @@ impl<'db> DefinitionTypes<'db> {
         ty: Type<'db>,
     ) -> Type<'db> {
         if let Some(previous_ty) = previous.binding_type(owner, definition) {
+            // In `xs.append(value)` with `value = xs[0]`, we can reach the append
+            // while still inferring `value`. Its initial marker would collapse
+            // `list[int | Divergent(value)]` to `list[Divergent(value)]`, losing
+            // the integer and making the next subscript return the same marker.
+            //
+            // Keep the previous list while that other binding is unresolved. This
+            // can be the initial list, or a more precise one if another cycle head
+            // joined later. Reading the element on the next pass then gives us
+            // the list's own projection or a concrete type. Appending the whole
+            // list still introduces nesting and goes through normal recovery.
+            if cycle.iteration() <= crate::TAINTED_CYCLES
+                && owner == definition
+                && ty.is_nominal_instance()
+                && let Some(list) = ty.known_specialization(db, env, KnownClass::List)
+                && let [Type::Union(elements)] = list.types(db)
+                && cycle.head_ids().any(|id| {
+                    id != cycle.id() && elements.elements(db).contains(&Type::divergent(id))
+                })
+                && previous_ty
+                    .known_specialization(db, env, KnownClass::List)
+                    .is_some()
+                && has_collection_uses(semantic_index(db, definition.program_file(db)), definition)
+            {
+                return previous_ty;
+            }
+
             ty.cycle_normalized(db, env, previous_ty, cycle)
         } else {
             ty.recursive_type_normalized(db, env, cycle)

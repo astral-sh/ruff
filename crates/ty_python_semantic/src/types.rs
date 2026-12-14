@@ -2527,8 +2527,6 @@ struct RecursiveTypeNormalizer<'env, 'db> {
     div: Type<'db>,
     nested_unions: FxHashMap<UnionType<'db>, Option<Type<'db>>>,
     recursion: ArgumentRecursion,
-    /// The query whose result we are normalizing, when visiting another head's marker.
-    owner: Option<salsa::Id>,
 }
 
 /// How the outermost constructor in a union alternative depends on this cycle.
@@ -2548,7 +2546,6 @@ impl<'env, 'db> RecursiveTypeNormalizer<'env, 'db> {
             div,
             nested_unions: FxHashMap::default(),
             recursion: ArgumentRecursion::None,
-            owner: None,
         }
     }
 
@@ -2584,15 +2581,6 @@ impl<'env, 'db> RecursiveTypeNormalizer<'env, 'db> {
             projection,
             Type::pending_narrowing().project_divergent(kind),
         ];
-        // A projected element of a different collection may still add alternatives.
-        // Leave that union intact until the dependency has been resolved.
-        if self.owner.is_some()
-            && kind == DivergentFlags::ELEMENT
-            && let Type::Union(union) = ty
-            && union.elements(db).contains(&projection)
-        {
-            return Some(ty);
-        }
         if let Type::Union(union) = ty
             && union.elements(db).iter().any(|ty| projections.contains(ty))
         {
@@ -2600,16 +2588,6 @@ impl<'env, 'db> RecursiveTypeNormalizer<'env, 'db> {
             if ty.is_never() {
                 ty = projection;
             }
-        }
-        // An unresolved binding in `xs.append(value)` may itself read `xs[0]`.
-        // Preserve the identity of the collection element across this step so
-        // the next read can distinguish the element from the collection.
-        if kind == DivergentFlags::ELEMENT
-            && let Some(owner) = self.owner
-            && let Type::Union(union) = ty
-            && union.elements(db).contains(&self.div)
-        {
-            return Some(Type::divergent(owner).project_divergent(kind));
         }
         if projections.contains(&ty) {
             if self.recursion == ArgumentRecursion::None {
@@ -4070,11 +4048,7 @@ impl<'db> Type<'db> {
                     .any(|id| ty.same_divergent_marker(Type::divergent(id)))
             });
         cycle.head_ids().fold(normalized, |ty, id| {
-            let mut normalizer = RecursiveTypeNormalizer::new(env, Type::divergent(id));
-            if id != cycle.id() {
-                normalizer.owner = Some(cycle.id());
-            }
-            ty.normalize_recursive(db, &mut normalizer, false)
+            ty.recursive_type_normalized_impl(db, env, Type::divergent(id), false)
                 .unwrap_or(Type::divergent(id))
         })
     }

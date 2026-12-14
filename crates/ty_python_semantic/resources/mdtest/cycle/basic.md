@@ -885,6 +885,59 @@ def append_list(flag: bool):
     reveal_type(xs)  # revealed: list[Divergent]
 ```
 
+An alias can put the union of the list and the string in a separate cycle head. Even while the
+element type is unresolved, the list alternative still tells us that the append introduces nesting.
+
+```py
+def append_alias(flag: bool):
+    ys = []
+    xs = [1]
+    if flag:
+        value = xs
+    else:
+        value = "s"
+    alias = value
+    ys.append(alias)
+    xs.append(alias)
+    reveal_type(xs)  # revealed: list[Divergent]
+```
+
+## Extending a list in one branch
+
+Both branches produce a list of items. The loop can use the element type from `Group.unpack` while
+the element type of the empty list is still unresolved.
+
+```py
+class Item: ...
+
+class Group:
+    def unpack(self) -> list[Item]:
+        return [Item()]
+
+def flatten(items: list[Item | Group] | Group) -> list[Item]:
+    if isinstance(items, Group):
+        result = items.unpack()
+    else:
+        result = []
+        for item in items:
+            result += item.unpack() if isinstance(item, Group) else [item]
+    reveal_type(result)  # revealed: list[Item]
+    return result
+```
+
+## Concatenating a tuple with an alias
+
+Unpacking either reference only contributes integers, even across loop iterations.
+
+```py
+def duplicate(indices: tuple[int, ...]) -> tuple[int, ...]:
+    for _ in indices:
+        outer = indices
+        indices = (*indices, *outer)
+    reveal_type(indices)  # revealed: tuple[int, ...]
+    return indices
+```
+
 ## A nested union inside and outside a bound method
 
 Both alternatives for `items` are one-element tuples. While normalizing the outer `copy` method, ty

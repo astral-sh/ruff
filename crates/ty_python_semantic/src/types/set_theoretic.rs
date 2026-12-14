@@ -774,7 +774,23 @@ impl<'db> UnionType<'db> {
             // For `f = base | (lambda: f())`, use `base` to infer the call result
             // before feeding the lambda back into `f`. Otherwise a copy of `f` can
             // keep the provisional callable in the union even after its return type resolves.
-            let defer = !nested && normalizer.recursion == ArgumentRecursion::Projected;
+            //
+            // For collections, only defer the projected alternative if another one
+            // supplies the same outer type. A `list[int]` can stand in for a
+            // provisional `list[Divergent]`, but a `str` cannot. Dropping the list
+            // from `list[Divergent] | str` hides the nesting in `xs.append(alias)`
+            // when `alias` may be `xs` itself.
+            let defer = !nested
+                && normalizer.recursion == ArgumentRecursion::Projected
+                && normalized.as_nominal_instance().is_none_or(|instance| {
+                    let class = instance.class_literal(db, env);
+                    elements.iter().any(|other| {
+                        other != ty
+                            && other
+                                .as_nominal_instance()
+                                .is_some_and(|other| other.class_literal(db, env) == class)
+                    })
+                });
             if unchanged {
                 if normalized == *ty && !defer {
                     continue;

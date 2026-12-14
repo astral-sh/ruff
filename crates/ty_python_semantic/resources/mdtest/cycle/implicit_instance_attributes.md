@@ -118,6 +118,58 @@ class C:
         self.y.append(self.x[0])
 ```
 
+## An element learned through a second list
+
+Both `y` and `z` initially receive a float from `x`. Once `x` includes the elements of both lists,
+the same calls also add bytes to `y` and strings to `z`. Checking those calls against the earlier,
+narrower lists must still let them contribute to the inferred element types.
+
+`use.py`:
+
+```py
+from model import C
+
+c = C()
+reveal_type(c.y)  # revealed: list[str | bytes | float]
+reveal_type(c.z)  # revealed: list[str | bytes | float]
+reveal_type(c.x)  # revealed: list[str | bytes | float]
+```
+
+`model.py`:
+
+```py
+class C:
+    def setup(self):
+        self.x = [1.0]
+        self.y = ["s"]
+        self.z = [b"a"]
+        self.x.append(self.y[0])
+        self.y.append(self.x[0])
+        self.x.append(self.z[0])
+        self.z.append(self.x[0])
+```
+
+## Wrapping an attribute in a new list
+
+Each call to `wrap` can add another list around the previous value. The recursive part of the type
+should stay bounded even when another assignment contributes a non-list value.
+
+```py
+class C:
+    def __init__(self, value=None):
+        self.left = None
+        self.right = value
+
+    def wrap(self, value, flag):
+        if value:
+            if self.right is not None:
+                return
+            self.left = self.right = value
+        if flag:
+            self.right = [self.right]
+        reveal_type(self.right)  # revealed: Unknown | None | list[Divergent]
+```
+
 ## Wrapping list elements in tuples
 
 Both list assignments contribute to the inferred attribute type.
