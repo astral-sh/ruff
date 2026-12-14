@@ -106,17 +106,6 @@ invalid-syntax: f-string: unterminated string
 11 | f"a" f"""b
    |
 
-invalid-syntax: Expected FStringEnd, found newline
-  --> ISC_syntax_error.py:9:9
-   |
- 7 | # This is also true for
- 8 | # unterminated f-strings.
- 9 | f"a" f"b
-   |         ^
-10 | f"a" f"b" f"c
-11 | f"a" f"""b
-   |
-
 ISC001 Implicitly concatenated string literals on one line
   --> ISC_syntax_error.py:10:1
    |
@@ -136,17 +125,6 @@ invalid-syntax: f-string: unterminated string
  9 | f"a" f"b
 10 | f"a" f"b" f"c
    |             ^
-11 | f"a" f"""b
-12 | c""" f"d {e
-   |
-
-invalid-syntax: Expected FStringEnd, found newline
-  --> ISC_syntax_error.py:10:14
-   |
- 8 | # unterminated f-strings.
- 9 | f"a" f"b
-10 | f"a" f"b" f"c
-   |              ^
 11 | f"a" f"""b
 12 | c""" f"d {e
    |

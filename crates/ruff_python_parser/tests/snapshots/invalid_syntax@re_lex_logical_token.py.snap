@@ -909,7 +909,7 @@ Module(
 
    |
 55 | if call(f"hello
-   |                ^ Syntax Error: Expected FStringEnd, found newline
+   |                ^ Syntax Error: Expected `,`, found newline
 56 |     def bar():
 57 |         pass
    |

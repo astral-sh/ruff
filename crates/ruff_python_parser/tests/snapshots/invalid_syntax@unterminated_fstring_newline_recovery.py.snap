@@ -347,15 +347,6 @@ Module(
 
   |
 1 | f"hello
-  |        ^ Syntax Error: Expected FStringEnd, found newline
-2 | 1 + 1
-3 | f"hello {x
-4 | 2 + 2
-  |
-
-
-  |
-1 | f"hello
 2 | 1 + 1
 3 | f"hello {x
   |           ^ Syntax Error: f-string: unterminated string
