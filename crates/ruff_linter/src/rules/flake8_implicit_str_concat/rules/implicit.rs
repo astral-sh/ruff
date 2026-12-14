@@ -35,7 +35,7 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 /// z = "The quick brown fox."
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.201", category = Category::Restriction)]
+#[violation_metadata(stable_since = "v0.0.201", category = Category::Style)]
 pub(crate) struct SingleLineImplicitStringConcatenation;
 
 impl Violation for SingleLineImplicitStringConcatenation {
