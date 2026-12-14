@@ -224,30 +224,51 @@ impl DependencyMetadata {
         importing_file: ProgramFile<'db>,
         imported_module: Module<'db>,
     ) -> Option<&str> {
-        let importing_file = importing_file.as_importing_file(db);
-        let module = resolve_real_shadowable_module(db, importing_file, imported_module.name(db))
-            .unwrap_or(imported_module);
+        let module = resolve_real_shadowable_module(
+            db,
+            importing_file.as_importing_file(db),
+            imported_module.name(db),
+        )
+        .unwrap_or(imported_module);
+        match self.import_owners(db, importing_file, module) {
+            [owner] => Some(owner.as_str()),
+            _ => None,
+        }
+    }
 
-        // A namespace can also contain local modules that the package manager doesn't know about.
-        // Only attribute concrete modules; inference checks the children of `from ns import x`.
-        let search_path = module.search_path(db)?;
+    /// The distributions that could own a resolved runtime module.
+    fn import_owners<'db>(
+        &self,
+        db: &'db dyn Db,
+        importing_file: ProgramFile<'db>,
+        module: Module<'db>,
+    ) -> &[CharStr] {
+        let importing_file = importing_file.as_importing_file(db);
+        let Some(search_path) = module.search_path(db) else {
+            // A namespace can also contain local modules that the package manager doesn't know about.
+            // Skip namespace packages here. Inference checks the children of `from ns import x`.
+            return &[];
+        };
         if search_path.is_standard_library() {
             // ty bundles typing_extensions stubs, but the runtime module is third-party.
             if module.name(db).first_component() != "typing_extensions" {
-                return None;
+                return &[];
             }
         } else if !search_path.is_site_packages() {
             // A local module can shadow an installed distribution. uv records prefixes of paths
             // in a wheel's `RECORD`. Even an exact name match can refer to a directory in the
             // wheel when the import resolves to a `.py` file on an editable search path.
-            let path = module.file(db)?.path(db).as_system_path()?;
-            return self.editable_owner(path);
+            return module
+                .file(db)
+                .and_then(|file| file.path(db).as_system_path())
+                .and_then(|path| self.editable_owner(path))
+                .map_or(&[], std::slice::from_ref);
         }
 
         // Other distributions can contribute to the same namespace. Its only recorded owner
         // needn't provide this child.
         let name = module.name(db);
-        self.module_owner(name.ancestors().take_while(|ancestor| {
+        self.owners_for_names(name.ancestors().take_while(|ancestor| {
             ancestor == name
                 || !matches!(
                     resolve_real_shadowable_module(db, importing_file, ancestor),
@@ -256,20 +277,19 @@ impl DependencyMetadata {
         }))
     }
 
-    fn module_owner(&self, names: impl IntoIterator<Item = ModuleName>) -> Option<&str> {
-        let owners = names
-            .into_iter()
-            .find_map(|name| self.module_owners.get(&name))?;
-
-        // In particular, importing a namespace shared by several distributions doesn't establish
-        // which of them is required. A more specific submodule may have an unambiguous owner.
-        match owners.as_ref() {
-            [owner] => Some(owner.as_str()),
-            _ => None,
-        }
+    /// For unresolved names, uv can still identify an installed provider (e.g., a native extension).
+    /// For resolved modules, use [`Self::import_owners`] so local modules can shadow installed ones.
+    fn module_owners_for_name(&self, module: &ModuleName) -> &[CharStr] {
+        self.owners_for_names(module.ancestors())
     }
 
-    fn editable_owner(&self, path: &SystemPath) -> Option<&str> {
+    fn owners_for_names(&self, mut names: impl Iterator<Item = ModuleName>) -> &[CharStr] {
+        names
+            .find_map(|name| self.module_owners.get(&name))
+            .map_or(&[], Box::as_ref)
+    }
+
+    fn editable_owner(&self, path: &SystemPath) -> Option<&CharStr> {
         let mut owner = None;
         let mut longest_root = 0;
 
@@ -284,7 +304,7 @@ impl DependencyMetadata {
             match root.as_str().len().cmp(&longest_root) {
                 std::cmp::Ordering::Greater => {
                     longest_root = root.as_str().len();
-                    owner = Some(id.as_str());
+                    owner = Some(id);
                 }
                 std::cmp::Ordering::Equal => owner = None,
                 std::cmp::Ordering::Less => {}
@@ -305,7 +325,7 @@ impl DependencyMetadata {
         };
 
         if let Some(module) = file_to_module(db, file.resolver_file(db))
-            && self.module_owner(module.name(db).ancestors()) == Some(id.as_str())
+            && self.module_owners_for_name(module.name(db)) == std::slice::from_ref(id)
         {
             return true;
         }
