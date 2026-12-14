@@ -1,5 +1,3 @@
-use std::cell::OnceCell;
-
 use itertools::{Either, EitherOrBoth, Itertools};
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
 use ruff_db::parsed::parsed_module;
@@ -26,7 +24,9 @@ use crate::types::generics::{GenericContext, bind_typevar};
 use crate::types::infer::builder::{ArgExpr, ArgumentsIter, MultiInferenceGuard};
 use crate::types::infer::{InferenceFlags, TypeExpressionFlags};
 use crate::types::special_form::AliasSpec;
-use crate::types::subscript::{LegacyGenericOrigin, SubscriptError, SubscriptErrorKind};
+use crate::types::subscript::{
+    LegacyGenericOrigin, SubscriptError, SubscriptErrorKind, SubscriptedType,
+};
 use crate::types::tuple::{Tuple, TupleSpecBuilder, TupleType, VariableSegment};
 use crate::types::typed_dict::{
     TypedDictAssignmentKind, TypedDictExtraItems, TypedDictField, TypedDictKeyAssignment,
@@ -64,32 +64,6 @@ fn string_literal_values<'db>(
                         .filter_map(|ty| ty.as_string_literal().map(|lit| lit.value(db))),
                 )
             })
-    }
-}
-
-/// The original receiver type when checking a subscript assignment or deletion
-/// against individual members of a union or intersection.
-struct SubscriptedType<'db> {
-    ty: Type<'db>,
-    note: OnceCell<String>,
-}
-
-impl<'db> SubscriptedType<'db> {
-    fn new(ty: Type<'db>) -> Self {
-        Self {
-            ty,
-            note: OnceCell::new(),
-        }
-    }
-
-    /// Format the full type on the first error and reuse the note for other failing members.
-    fn note(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> &str {
-        self.note.get_or_init(|| {
-            format!(
-                "The full type of the subscripted object is `{}`",
-                self.ty.display(db, env)
-            )
-        })
     }
 }
 
@@ -1876,7 +1850,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let receiver = SubscriptedType::new(object_ty);
         let attach_original_type_info = |diagnostic: &mut LintDiagnosticGuard| {
             if let Some(full_object_ty) = full_object_ty {
-                diagnostic.info(full_object_ty.note(db, env));
+                full_object_ty.add_note(db, env, diagnostic);
             }
         };
 
@@ -2071,7 +2045,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     valid &= TypedDictKeyAssignment {
                         context: &self.context,
                         typed_dict,
-                        full_object_ty: full_object_ty.map(|receiver| receiver.ty),
+                        full_object_ty,
                         key,
                         value_ty,
                         typed_dict_node: target.value.as_ref().into(),
@@ -2164,8 +2138,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                         TypedDictKeyAssignment {
                                             context: &self.context,
                                             typed_dict,
-                                            full_object_ty: full_object_ty
-                                                .map(|receiver| receiver.ty),
+                                            full_object_ty,
                                             key,
                                             value_ty: rhs_value_ty,
                                             typed_dict_node: target.value.as_ref().into(),
@@ -2323,7 +2296,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let receiver = SubscriptedType::new(object_ty);
         let attach_original_type_info = |diagnostic: &mut LintDiagnosticGuard| {
             if let Some(full_object_ty) = full_object_ty {
-                diagnostic.info(full_object_ty.note(db, env));
+                full_object_ty.add_note(db, env, diagnostic);
             }
         };
 
