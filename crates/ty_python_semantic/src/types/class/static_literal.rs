@@ -1918,6 +1918,7 @@ impl<'db> StaticClassLiteral<'db> {
         }
         // Pydantic defines `BaseModel.__eq__` under `if not TYPE_CHECKING`, so Python
         // sets `__hash__ = None` even though we can't see the equality method.
+        // TODO: remove this when Pydantic makes `__eq__` visible to type checkers
         if self.is_known(db, KnownClass::PydanticBaseModel) {
             return Some(Place::declared(Type::none(db, env)).into());
         }
