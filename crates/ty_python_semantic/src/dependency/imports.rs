@@ -1,21 +1,22 @@
 use ruff_db::parsed::parsed_module;
-use ruff_db::source::source_text;
 use ruff_python_ast as ast;
-use ruff_python_ast::visitor::{self, Visitor};
+use ruff_python_ast::statement_visitor::{StatementVisitor, walk_stmt};
 use rustc_hash::FxHashSet;
 use ty_module_resolver::{
-    ImportingFile, Module, ModuleName, resolve_module, resolve_real_shadowable_module,
+    ImportingFile, Module, ModuleName, SearchPath, resolve_module, resolve_real_shadowable_module,
 };
 use ty_python_core::ProgramFile;
 
-use crate::types::{KnownFunction, Type};
+use crate::types::Type;
 use crate::{Db, HasType, SemanticModel};
+
+use super::imported_submodule;
 
 #[derive(Default)]
 pub(super) struct ImportedModules<'db> {
     pub(super) modules: FxHashSet<Module<'db>>,
-    /// An unreadable file, syntax error, or unknown import target can hide uses of any package.
-    pub(super) incomplete: bool,
+    /// Imports that ty couldn't resolve but the project manager may still identify by name.
+    pub(super) unresolved: FxHashSet<ModuleName>,
 }
 
 /// Collects the modules imported across all scopes of `file`.
@@ -24,12 +25,6 @@ pub(super) fn collect_imports<'db>(
     file: ProgramFile<'db>,
 ) -> ImportedModules<'db> {
     let parsed = parsed_module(db, file.python_file(db)).load(db);
-    if parsed.has_syntax_errors() || source_text(db, file.file(db)).read_error().is_some() {
-        return ImportedModules {
-            incomplete: true,
-            ..ImportedModules::default()
-        };
-    }
 
     let mut collector = ImportCollector {
         model: SemanticModel::new(db, file),
@@ -37,6 +32,7 @@ pub(super) fn collect_imports<'db>(
         seen_plain_imports: FxHashSet::default(),
         imports: ImportedModules::default(),
     };
+
     collector.visit_body(parsed.suite());
     collector.imports
 }
@@ -49,56 +45,138 @@ struct ImportCollector<'db, 'ast> {
     imports: ImportedModules<'db>,
 }
 
-impl<'ast> Visitor<'ast> for ImportCollector<'_, 'ast> {
+impl<'ast> StatementVisitor<'ast> for ImportCollector<'_, 'ast> {
     fn visit_stmt(&mut self, stmt: &'ast ast::Stmt) {
-        if self.imports.incomplete {
-            return;
-        }
         match stmt {
             ast::Stmt::Import(import) => {
                 for alias in &import.names {
-                    if self.seen_plain_imports.insert(alias.name.as_str()) {
-                        self.record(ModuleName::new(&alias.name));
+                    if self.seen_plain_imports.insert(alias.name.as_str())
+                        && let Some(name) = ModuleName::new(&alias.name)
+                    {
+                        self.record(name, &[]);
                     }
                 }
             }
-            ast::Stmt::ImportFrom(_) => self.imports.incomplete = true,
-            _ => visitor::walk_stmt(self, stmt),
+            ast::Stmt::ImportFrom(import) => {
+                if let Ok(name) =
+                    ModuleName::from_import_statement(self.model.db(), self.importing_file, import)
+                {
+                    self.record(name, &import.names);
+                }
+            }
+            _ => walk_stmt(self, stmt),
         }
-    }
-
-    fn visit_expr(&mut self, expr: &'ast ast::Expr) {
-        if self.imports.incomplete {
-            return;
-        }
-        // An alias can hide an import function, and a local function can share its name.
-        if let ast::Expr::Call(call) = expr
-            && let Some(Type::FunctionLiteral(function)) = call.func.inferred_type(&self.model)
-            && matches!(
-                function.known(self.model.db()),
-                Some(KnownFunction::ImportModule | KnownFunction::DunderImport)
-            )
-        {
-            self.imports.incomplete = true;
-            return;
-        }
-        visitor::walk_expr(self, expr);
     }
 }
 
 impl<'db> ImportCollector<'db, '_> {
-    fn record(&mut self, name: Option<ModuleName>) {
-        // An import of a submodule can also use distributions that provide its parents.
-        if let Some(name) = name
-            && name.parent().is_none()
-            && let Some(module) = resolve_target(self.model.db(), self.importing_file, &name)
-            && module.search_path(self.model.db()).is_some()
-        {
-            self.imports.modules.insert(module);
-        } else {
-            self.imports.incomplete = true;
+    fn record_parents(&mut self, name: &ModuleName) -> Option<&'db SearchPath> {
+        let db = self.model.db();
+        let mut nearest_parent = None;
+
+        // Importing a submodule runs `__init__.py` for each regular parent package.
+        // Counting a namespace package would also mark unrelated distributions as used.
+        for (parent, path) in parents_with_search_paths(db, self.importing_file, name) {
+            nearest_parent.get_or_insert(path);
+            self.imports.modules.insert(parent);
+        }
+
+        nearest_parent
+    }
+
+    fn record(&mut self, name: ModuleName, from_names: &[ast::Alias]) {
+        let db = self.model.db();
+        let ancestor = self.record_parents(&name);
+
+        let Some(parent) = resolve_target(db, self.importing_file, &name) else {
+            if can_import_installed_child(ancestor) {
+                // Without a Python module or stub, ty can't distinguish an attribute of the
+                // parent from a child module supplied by another distribution.
+                self.imports.unresolved.extend(
+                    from_names
+                        .iter()
+                        .filter_map(|alias| child_name(&name, alias)),
+                );
+                self.imports.unresolved.insert(name);
+            }
+            return;
+        };
+
+        if from_names.is_empty() {
+            self.imports.modules.insert(parent);
+            return;
+        }
+
+        let path = parent.search_path(db);
+        let allow_unresolved_child = can_import_installed_child(path.or(ancestor));
+
+        // Attribute lookup follows the module used for type checking, which can be a stub.
+        let typing_parent = resolve_module(db, self.importing_file, &name).unwrap_or(parent);
+
+        // A namespace package has no initializer to run. For example, if `a-lib` provides
+        // `shared.a` and `b-lib` provides `shared.b`, `from shared import a` uses only
+        // `a-lib`. Counting `shared` itself would mark both distributions as used.
+        let mut uses_parent = path.is_some();
+        for alias in from_names {
+            if !self.record_child(typing_parent, alias, allow_unresolved_child) {
+                uses_parent = true;
+            }
+        }
+
+        if uses_parent {
+            self.imports.modules.insert(parent);
         }
     }
+
+    fn record_child(
+        &mut self,
+        module: Module<'db>,
+        alias: &ast::Alias,
+        allow_unresolved: bool,
+    ) -> bool {
+        let db = self.model.db();
+        if !module.kind(db).is_package() {
+            return false;
+        }
+
+        let Some(binding) = alias.inferred_type(&self.model) else {
+            return false;
+        };
+
+        if let Some(child) = imported_submodule(db, module, &alias.name, binding) {
+            self.imports
+                .modules
+                .insert(runtime_or_stub(db, self.importing_file, child));
+            return true;
+        }
+
+        // An `Any` export or a cyclic binding doesn't settle which module was used.
+        // If the child exists, count both it and its parent.
+        if matches!(binding, Type::Dynamic(_) | Type::Divergent(_))
+            && let Some(name) = child_name(module.name(db), alias)
+        {
+            if let Some(child) = resolve_target(db, self.importing_file, &name) {
+                self.imports.modules.insert(child);
+            } else if allow_unresolved {
+                // The project manager may know which distribution owns a native extension
+                // that ty can't resolve. If the parent is a namespace package, we can fall
+                // back to the distributions that provide it.
+                self.imports.unresolved.insert(name);
+                return true;
+            }
+        }
+
+        false
+    }
+}
+
+/// Prefer the runtime module for ownership, falling back to the module found during inference.
+pub(super) fn runtime_or_stub<'db>(
+    db: &'db dyn Db,
+    importing_file: ImportingFile<'db>,
+    module: Module<'db>,
+) -> Module<'db> {
+    resolve_real_shadowable_module(db, importing_file, module.name(db)).unwrap_or(module)
 }
 
 /// Ownership follows the runtime module. Some imports, such as native extensions,
@@ -112,48 +190,119 @@ fn resolve_target<'db>(
         .or_else(|| resolve_module(db, importing_file, name))
 }
 
+pub(super) fn parents_with_search_paths<'db>(
+    db: &'db dyn Db,
+    importing_file: ImportingFile<'db>,
+    name: &ModuleName,
+) -> impl Iterator<Item = (Module<'db>, &'db SearchPath)> {
+    name.ancestors().skip(1).filter_map(move |ancestor| {
+        let parent = resolve_target(db, importing_file, &ancestor)?;
+        Some((parent, parent.search_path(db)?))
+    })
+}
+
+pub(super) fn can_import_installed_child(parent: Option<&SearchPath>) -> bool {
+    // If a local `requests` wins, `import requests.missing` cannot use an installed
+    // distribution's `requests.missing` module.
+    parent.is_none_or(|path| path.is_site_packages() || path.is_editable())
+}
+
+fn child_name(parent: &ModuleName, alias: &ast::Alias) -> Option<ModuleName> {
+    Some(parent.join(&ModuleName::new(&alias.name)?))
+}
+
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeMap;
+
+    use anyhow::Context;
+    use itertools::Itertools;
     use ruff_db::files::system_path_to_file;
-    use ruff_db::system::DbWithWritableSystem as _;
+    use ty_module_resolver::ModuleName;
 
     use crate::Db as _;
-    use crate::db::tests::setup_db;
+    use crate::db::tests::TestDbBuilder;
+    use crate::dependency::DependencyMetadata;
 
     use super::collect_imports;
 
     #[test]
-    fn dynamic_imports_follow_the_callee_type() -> anyhow::Result<()> {
-        let mut db = setup_db();
-        for (source, incomplete) in [
-            ("__import__('os')", true),
-            (
-                "
-                from importlib import import_module as load
+    fn import_targets_follow_bindings_across_scopes() -> anyhow::Result<()> {
+        let db = TestDbBuilder::new()
+            .with_third_party_packages()
+            .with_file(
+                "/.venv/lib/python3.13/site-packages/ext/__init__.py",
+                "from typing import Any\nmaybe: Any\n",
+            )
+            .with_file("/.venv/lib/python3.13/site-packages/ext/maybe.py", "")
+            .with_file("/src/pkg/__init__.py", "import other as child\n")
+            .with_file("/src/pkg/child.py", "")
+            .with_file("/src/pkg/ns/present.py", "")
+            .with_file("/src/ns/sub.py", "")
+            .with_file("/src/other.py", "")
+            .with_file(
+                "/src/pkg/main.py",
+                concat!(
+                    "from typing import TYPE_CHECKING\n",
+                    "if TYPE_CHECKING:\n    from ns import sub\n",
+                    "def load():\n    import sys as system\n    from . import child\n",
+                    "import pkg.missing\nfrom pkg import missing\n",
+                    "from pkg.ns import missing\n",
+                    "from ns import native_child\nfrom ext import native_child\n",
+                    "from ext import maybe\n",
+                    "from native import child\n",
+                ),
+            )
+            .build()?;
 
-                def f(name):
-                    return str(load(name))
-                ",
-                true,
-            ),
-            (
-                "
-                def import_module(name):
-                    return name
+        let file = system_path_to_file(&db, "/src/pkg/main.py")?;
+        let imports = collect_imports(&db, db.program_file(file));
 
-                import_module('os')
-                ",
-                false,
-            ),
-        ] {
-            db.write_dedented("/src/main.py", source)?;
-            let file = system_path_to_file(&db, "/src/main.py")?;
-            assert_eq!(
-                collect_imports(&db, db.program_file(file)).incomplete,
-                incomplete,
-                "{source}"
-            );
-        }
+        let names: Vec<_> = imports
+            .modules
+            .iter()
+            .map(|module| module.name(&db).as_str())
+            .sorted_unstable()
+            .collect();
+        assert_eq!(
+            names,
+            [
+                "ext",
+                "ext.maybe",
+                "ns.sub",
+                "pkg",
+                "pkg.ns",
+                "sys",
+                "typing"
+            ]
+        );
+        assert_eq!(
+            imports
+                .unresolved
+                .iter()
+                .map(ModuleName::as_str)
+                .sorted_unstable()
+                .collect::<Vec<_>>(),
+            [
+                "ext.native_child",
+                "native",
+                "native.child",
+                "ns.native_child"
+            ]
+        );
+
+        let shadowed_name = ModuleName::new_static("pkg.ns").context("valid module name")?;
+        let metadata = DependencyMetadata {
+            distributions: BTreeMap::new(),
+            projects: Box::default(),
+            module_owners: [(shadowed_name, Box::from(["installed".into()]))].into(),
+        };
+        assert!(imports.modules.iter().all(|&module| {
+            metadata
+                .import_owners(&db, db.program_file(file), module)
+                .is_empty()
+        }));
+
         Ok(())
     }
 }

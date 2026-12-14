@@ -6,7 +6,7 @@ use ty_module_resolver::{
 
 use crate::{
     TypeQualifiers, add_inferred_python_version_hint_to_diagnostic,
-    dependency::{DependencyProjectKind, missing_direct_dependency},
+    dependency::{DependencyProjectKind, imported_submodule, missing_direct_dependency},
     place::{
         Definedness, GlobalDeclarations, Place, PlaceAndQualifiers, Provenance, TypeOrigin,
         module_may_define_getattr,
@@ -501,10 +501,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         // Only replace the binding for `from pkg import child` if it imports the submodule
         // `pkg.child`, not a package attribute or an unrelated re-export.
-        let imported_module = if let Type::ModuleLiteral(literal) = ty
-            && let child = literal.module(db)
-            && child.name(db).relative_to(&module_name).as_deref() == Some(name)
-        {
+        let imported_module = if let Some(child) = imported_submodule(db, module, name, ty) {
             if replacements.matches(child.name(db)).is_include() {
                 self.add_binding(alias.into(), definition)
                     .insert(self, Type::any());

@@ -10,7 +10,7 @@ use ty_module_resolver::{
 use ty_python_core::ProgramFile;
 
 use crate::lint::{Level, LintStatus};
-use crate::{Db, declare_lint};
+use crate::{Db, declare_lint, types::Type};
 
 mod imports;
 mod package_name;
@@ -30,6 +30,30 @@ declare_lint! {
         summary: "detects unused dependencies in PEP 723 scripts",
         status: LintStatus::preview("1.3.1"),
         default_level: Level::Ignore,
+    }
+}
+
+/// Returns the submodule imported by `from parent import name`, if any.
+///
+/// A package attribute can shadow a submodule of the same name. Even a module
+/// binding can be a re-export of an unrelated module.
+pub(crate) fn imported_submodule<'db>(
+    db: &'db dyn Db,
+    parent: Module<'db>,
+    name: &str,
+    binding: Type<'db>,
+) -> Option<Module<'db>> {
+    let Type::ModuleLiteral(literal) = binding else {
+        return None;
+    };
+
+    let child = literal.module(db);
+    let relative_name = child.name(db).relative_to(parent.name(db))?;
+
+    if relative_name.as_str() == name {
+        Some(child)
+    } else {
+        None
     }
 }
 
@@ -240,19 +264,19 @@ impl DependencyMetadata {
         importing_file: ProgramFile<'db>,
         imported_module: Module<'db>,
     ) -> Option<&str> {
-        let module = resolve_real_shadowable_module(
-            db,
-            importing_file.as_importing_file(db),
-            imported_module.name(db),
-        )
-        .unwrap_or(imported_module);
+        let module =
+            imports::runtime_or_stub(db, importing_file.as_importing_file(db), imported_module);
+
+        // A namespace can also contain local modules that the package manager doesn't know about.
+        // Skip namespace packages here. Inference checks the children of `from ns import x`.
+        module.search_path(db)?;
         match self.import_owners(db, importing_file, module) {
             [owner] => Some(owner.as_str()),
             _ => None,
         }
     }
 
-    /// The distributions that could own a resolved runtime module.
+    /// The distributions that could own a resolved runtime module. A namespace can have several.
     fn import_owners<'db>(
         &self,
         db: &'db dyn Db,
@@ -261,9 +285,14 @@ impl DependencyMetadata {
     ) -> &[CharStr] {
         let importing_file = importing_file.as_importing_file(db);
         let Some(search_path) = module.search_path(db) else {
-            // A namespace can also contain local modules that the package manager doesn't know about.
-            // Skip namespace packages here. Inference checks the children of `from ns import x`.
-            return &[];
+            let nearest_parent =
+                imports::parents_with_search_paths(db, importing_file, module.name(db))
+                    .next()
+                    .map(|(_, path)| path);
+            if !imports::can_import_installed_child(nearest_parent) {
+                return &[];
+            }
+            return self.module_owners_for_name(module.name(db));
         };
         if search_path.is_standard_library() {
             // ty bundles typing_extensions stubs, but the runtime module is third-party.

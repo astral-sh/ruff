@@ -59,6 +59,36 @@ warning[unused-dependency]: Dependency `httpx` is declared but never imported
   |       ^^^^^^^^^^^^^^^^^^^^
 ```
 
+## Importing a module with a different name
+
+`/.venv/<path-to-site-packages>/PIL/__init__.py`:
+
+```py
+```
+
+`/.venv/<path-to-site-packages>/PIL/Image.py`:
+
+```py
+def new(mode, size): ...
+```
+
+`script.py`:
+
+```py
+# /// script
+# dependencies = ["pillow"]
+# [tool.ty.rules]
+# unused-dependency = "warn"
+# [tool.ty.dependency-metadata]
+# projects = [{ path = "/src/script.py", dependencies = ["pillow"] }]
+# distributions.pillow = { name = "pillow" }
+# module-owners.PIL = ["pillow"]
+# ///
+from PIL import Image
+
+image = Image.new("RGB", (100, 100))
+```
+
 ## Imports in local modules
 
 The script imports `helper`, which imports `httpx`. ty reports `httpx` as unused because it only
@@ -89,6 +119,61 @@ import httpx
 # module-owners.httpx = ["httpx"]
 # ///
 import helper
+```
+
+## Namespace packages
+
+Two distributions contribute to the `shared` namespace. Importing the namespace itself counts as a
+use of both distributions. Importing `shared.a` only uses `a-lib`.
+
+`/.venv/<path-to-site-packages>/shared/a.py`:
+
+```py
+```
+
+`/.venv/<path-to-site-packages>/shared/b.py`:
+
+```py
+```
+
+`namespace.py`:
+
+```py
+# /// script
+# dependencies = ["a-lib", "b-lib"]
+# [tool.ty.rules]
+# unused-dependency = "warn"
+# [tool.ty.dependency-metadata]
+# projects = [{ path = "/src/namespace.py", dependencies = ["a", "b"] }]
+# distributions.a = { name = "a-lib" }
+# distributions.b = { name = "b-lib" }
+# module-owners.shared = ["a", "b"]
+# module-owners."shared.a" = ["a"]
+# module-owners."shared.b" = ["b"]
+# ///
+import shared
+```
+
+`child.py`:
+
+```py
+# /// script
+# dependencies = [
+#     "a-lib",
+# # error: [unused-dependency] "`b-lib`"
+#     "b-lib",
+# ]
+# [tool.ty.rules]
+# unused-dependency = "warn"
+# [tool.ty.dependency-metadata]
+# projects = [{ path = "/src/child.py", dependencies = ["a", "b"] }]
+# distributions.a = { name = "a-lib" }
+# distributions.b = { name = "b-lib" }
+# module-owners.shared = ["a", "b"]
+# module-owners."shared.a" = ["a"]
+# module-owners."shared.b" = ["b"]
+# ///
+from shared import a
 ```
 
 ## Type stubs for an installed package

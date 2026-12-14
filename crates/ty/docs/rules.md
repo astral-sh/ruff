@@ -9151,7 +9151,9 @@ For example, importing `PIL` uses the `pillow` distribution. ty reports `httpx` 
 # /// script
 # dependencies = ["pillow", "httpx"]
 # ///
-import PIL
+from PIL import Image
+
+image = Image.new("RGB", (100, 100))
 ```
 
 **Why is this bad?**
@@ -9176,9 +9178,8 @@ ty doesn't follow imports into local modules. For example, if a script imports `
 ty skips dependencies without known importable modules and declarations whose alternative versions
 cannot all be checked.
 
-ty skips the check if it can't read or parse the script or if any import could hide a dependency.
-This includes `from` imports, imports of submodules and namespace packages, unresolved imports, and
-dynamic imports.
+ty doesn't count dynamic imports such as `importlib.import_module("httpx")`. To suppress the warning
+for one dependency, put it on its own line and append `# ty: ignore[unused-dependency]`.
 
 Some dependencies are used through commands or plugin discovery without being imported. Check for
 these uses before removing a declaration.
