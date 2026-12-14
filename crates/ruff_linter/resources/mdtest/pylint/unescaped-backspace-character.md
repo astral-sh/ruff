@@ -214,7 +214,7 @@ error[PLE2510]: Invalid unescaped character backspace, use "\b" instead
 help: Replace with escape sequence
 
 
-error[invalid-syntax]: f-string: unterminated string
+error[invalid-syntax]: f-string: missing closing quote
   --> src/mdtest_snippet.py:13:7
    |
 13 | b = f'␈

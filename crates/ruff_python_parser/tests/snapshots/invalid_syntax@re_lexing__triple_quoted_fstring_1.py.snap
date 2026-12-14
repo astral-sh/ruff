@@ -74,7 +74,7 @@ Module(
 5 |   f"""hello {x # comment    
   |  ___________________________^
 6 | | y = 1
-  | |_____^ Syntax Error: f-string: unterminated triple-quoted string
+  | |_____^ Syntax Error: f-string: missing closing triple quotes
 
 
   |

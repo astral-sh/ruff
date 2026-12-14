@@ -195,7 +195,7 @@ Module(
   |  _______^
 4 | | class A:
 5 | |     pass
-  | |_________^ Syntax Error: f-string: unterminated triple-quoted string
+  | |_________^ Syntax Error: f-string: missing closing triple quotes
 
 
   |

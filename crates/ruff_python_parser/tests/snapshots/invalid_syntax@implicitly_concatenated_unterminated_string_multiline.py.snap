@@ -216,7 +216,7 @@ Module(
 1 | (
 2 |     'hello'
 3 |     f'world {x}
-  |                ^ Syntax Error: f-string: unterminated string
+  |                ^ Syntax Error: f-string: missing closing quote
 4 | )
 5 | 1 + 1
   |
