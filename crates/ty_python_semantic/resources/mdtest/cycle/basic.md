@@ -836,6 +836,55 @@ def make[T](arg: T) -> list[T]:
     return keep(values)  # error: [invalid-explicit-return]
 ```
 
+## Appending a list element through a local variable
+
+Both branches assign an integer to `value`. Declaring `ys` first makes inference visit the
+assignment to `value` before it knows the element type of `xs`. Either declaration order gives the
+same element type.
+
+```py
+def ys_first(flag: bool):
+    ys = [2]
+    xs = [1]
+    if flag:
+        value = xs[0]
+    else:
+        value = 1
+    ys.append(value)
+    xs.append(value)
+    reveal_type(xs)  # revealed: list[int]
+    reveal_type(ys)  # revealed: list[int]
+
+def xs_first(flag: bool):
+    xs = [1]
+    ys = [2]
+    if flag:
+        value = xs[0]
+    else:
+        value = 1
+    ys.append(value)
+    xs.append(value)
+    reveal_type(xs)  # revealed: list[int]
+    reveal_type(ys)  # revealed: list[int]
+```
+
+## Appending the list itself through a local variable
+
+When `value` can be the whole list, the element type grows by one list layer on each iteration.
+
+```py
+def append_list(flag: bool):
+    ys = [2]
+    xs = [1]
+    if flag:
+        value = xs
+    else:
+        value = 1
+    ys.append(value)
+    xs.append(value)
+    reveal_type(xs)  # revealed: list[Divergent]
+```
+
 ## A nested union inside and outside a bound method
 
 Both alternatives for `items` are one-element tuples. While normalizing the outer `copy` method, ty

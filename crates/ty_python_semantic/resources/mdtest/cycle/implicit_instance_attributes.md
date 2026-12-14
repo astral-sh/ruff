@@ -93,6 +93,31 @@ class C:
 reveal_type(C().value)  # revealed: list[int] | list[Divergent]
 ```
 
+## Mutually recursive list elements
+
+Looking up `x` before checking the assignments in `setup` starts a cycle through `y`. Each list
+receives an element of the other, so both element types include both initializers.
+
+`use.py`:
+
+```py
+from model import C
+
+reveal_type(C().x)  # revealed: list[str | float]
+reveal_type(C().y)  # revealed: list[str | float]
+```
+
+`model.py`:
+
+```py
+class C:
+    def setup(self):
+        self.x = [1.0]
+        self.y = ["s"]
+        self.x.append(self.y[0])
+        self.y.append(self.x[0])
+```
+
 ## Wrapping list elements in tuples
 
 Both list assignments contribute to the inferred attribute type.
