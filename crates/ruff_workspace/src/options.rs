@@ -2713,13 +2713,15 @@ pub struct IsortOptions {
     /// A list of modules to consider third-party, regardless of whether they
     /// can be identified as such via introspection of the local filesystem.
     ///
-    /// Supports glob patterns. For more information on the glob syntax, refer
-    /// to the [`globset` documentation](https://docs.rs/globset/latest/globset/#syntax).
+    /// Matches dotted module names using [`glob` patterns](https://docs.rs/glob/latest/glob/struct.Pattern.html).
+    /// A single `*` can match across dots, so `example.plugins.*` matches
+    /// `example.plugins.worker.deep`. The pattern `example.plugins.**` is invalid
+    /// because `**` must form a complete path component.
     #[option(
         default = r#"[]"#,
         value_type = "list[str]",
         example = r#"
-            known-third-party = ["src"]
+            known-third-party = ["example.plugins.*"]
         "#
     )]
     known_third_party: Option<Vec<String>>,

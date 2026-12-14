@@ -1950,7 +1950,7 @@
           }
         },
         "known-third-party": {
-          "description": "A list of modules to consider third-party, regardless of whether they\ncan be identified as such via introspection of the local filesystem.\n\nSupports glob patterns. For more information on the glob syntax, refer\nto the [`globset` documentation](https://docs.rs/globset/latest/globset/#syntax).",
+          "description": "A list of modules to consider third-party, regardless of whether they\ncan be identified as such via introspection of the local filesystem.\n\nMatches dotted module names using [`glob` patterns](https://docs.rs/glob/latest/glob/struct.Pattern.html).\nA single `*` can match across dots, so `example.plugins.*` matches\n`example.plugins.worker.deep`. The pattern `example.plugins.**` is invalid\nbecause `**` must form a complete path component.",
           "type": [
             "array",
             "null"
