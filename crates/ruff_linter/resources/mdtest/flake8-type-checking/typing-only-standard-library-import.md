@@ -404,3 +404,51 @@ help: Convert to a lazy import (or move into a type-checking block)
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+## Existing `elif TYPE_CHECKING:` clause
+
+```toml
+target-version = "py312"
+lint.select = ["TC003"]
+```
+
+An `elif TYPE_CHECKING:` clause is not a target for moved imports, because it only
+runs when the preceding branches do not. The fix creates a separate
+`if TYPE_CHECKING:` block instead.
+
+```py
+from __future__ import annotations
+
+# snapshot: typing-only-standard-library-import
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if False:
+    pass
+elif TYPE_CHECKING:
+    from os import PathLike
+
+
+def example(path: Path) -> None:
+    pass
+```
+
+```snapshot
+error[TC003]: Move standard library import `pathlib.Path` into a type-checking block
+ --> src/mdtest_snippet.py:4:21
+  |
+4 | from pathlib import Path
+  |                     ^^^^
+help: Move into type-checking block
+  |
+3 | # snapshot: typing-only-standard-library-import
+  - from pathlib import Path
+4 | from typing import TYPE_CHECKING
+5 |
+6 + if TYPE_CHECKING:
+7 +     from pathlib import Path
+8 +
+9 | if False:
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
