@@ -7285,14 +7285,15 @@ impl<'db> Type<'db> {
                     }
                 }
 
-                // Unlike other objects, `super` has a unique member lookup behavior.
-                // It's simpler than other objects:
-                //
-                // 1. Search for the attribute in the MRO, starting just after the pivot class.
-                // 2. If the attribute is a descriptor, invoke its `__get__` method.
                 Type::BoundSuper(bound_super) => {
                     let owner_attr =
                         bound_super.find_name_in_mro_after_pivot(db, env, name_str, policy);
+
+                    // If the owner's MRO has no such attribute after the pivot, Python
+                    // falls back to ordinary attribute lookup on the `super` object itself.
+                    if owner_attr.place.is_undefined() {
+                        return instance_like_member_lookup(db, env, key, receiver.unwrap_or(this));
+                    }
 
                     bound_super
                         .try_call_dunder_get_on_attribute(db, env, owner_attr)

@@ -145,6 +145,28 @@ class Sub(Super):
         return reveal_type(super(self.__class__, self)).method()
 ```
 
+### Attribute lookup on the super object
+
+If lookup after the pivot class finds no attribute, Python looks it up on the `super` object itself.
+There are no classes after `object` in the MRO, so both methods below bind to the `super` object or
+its class.
+
+```py
+class A: ...
+
+reveal_type(super(object, A).__repr__())  # revealed: str
+reveal_type(super(object, A).__init_subclass__())  # revealed: None
+super(object, A).missing  # error: [missing-attribute]
+```
+
+With `A` as the pivot, lookup finds `object.__repr__` first. Since the second argument is a class,
+the method remains unbound.
+
+```py
+super(A, A).__repr__()  # error: [missing-argument]
+reveal_type(super(A, A).__repr__(A()))  # revealed: str
+```
+
 ### Implicit Super Object
 
 <!-- snapshot-diagnostics -->
