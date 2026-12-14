@@ -1133,6 +1133,12 @@ impl<'src> Lexer<'src> {
         }
     }
 
+    /// Returns whether any open delimiters contribute to the nesting level.
+    /// The implicit parentheses in [`Mode::ParenthesizedExpression`] don't need to be closed.
+    fn has_explicit_nesting(&self) -> bool {
+        self.nesting > u32::from(self.mode == Mode::ParenthesizedExpression)
+    }
+
     fn consume_end(&mut self) -> TokenKind {
         // We reached end of file.
 
@@ -1148,12 +1154,8 @@ impl<'src> Lexer<'src> {
             ));
         }
 
-        // Second, finish all nestings.
-        // For Mode::ParenthesizedExpression we start with nesting level 1.
-        // So we check if we end with that level.
-        let init_nesting = u32::from(self.mode == Mode::ParenthesizedExpression);
-
-        if self.nesting > init_nesting {
+        // Second, report any unclosed delimiters.
+        if self.has_explicit_nesting() {
             // Reset the nesting to avoid going into infinite loop.
             self.nesting = 0;
             return self.push_error(LexicalError::new(LexicalErrorType::Eof, self.token_range()));
@@ -1180,7 +1182,8 @@ impl<'src> Lexer<'src> {
     /// necessarily true. If the return value is `true` then the caller is responsible for updating
     /// it's state accordingly.
     ///
-    /// This method is a no-op if the lexer isn't in a parenthesized context.
+    /// This method is a no-op unless the lexer is inside an explicit pair of delimiters.
+    /// Recovery preserves the implicit parentheses of [`Mode::ParenthesizedExpression`].
     ///
     /// ## Explanation
     ///
@@ -1231,7 +1234,7 @@ impl<'src> Lexer<'src> {
         &mut self,
         non_logical_newline_start: Option<TextSize>,
     ) -> bool {
-        if self.nesting == 0 {
+        if !self.has_explicit_nesting() {
             return false;
         }
 
