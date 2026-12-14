@@ -5140,7 +5140,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     }
                 }
 
-                if let Some(last_pattern) = previous_pattern {
+                if let Some(last_pattern) = predicates.last() {
                     self.match_patterns_by_subject
                         .insert(ExpressionNodeKey::from(subject), last_pattern);
                 }
@@ -6136,6 +6136,10 @@ impl<'db> MatchPredicateBuilder<'db> {
         }
     }
 
+    fn last(&self) -> Option<PatternPredicate<'db>> {
+        self.trees.last().map(|(_, last)| *last)
+    }
+
     /// Adds a case. Binding inference must visit the case before each capture.
     ///
     /// ```python
@@ -6163,7 +6167,7 @@ impl<'db> MatchPredicateBuilder<'db> {
         builder: &mut SemanticIndexBuilder<'db, '_>,
         case: &ast::MatchCase,
     ) -> PatternPredicate<'db> {
-        let previous = self.trees.last().map(|(_, last)| *last);
+        let previous = self.last();
         if SemanticIndexBuilder::pattern_has_bindings(&case.pattern) {
             self.binding_span = 0;
         }
