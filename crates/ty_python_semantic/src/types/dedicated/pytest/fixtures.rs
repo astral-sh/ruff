@@ -31,13 +31,15 @@
 //!     assert database is not None
 //! ```
 //!
-//! We provide two entry points to this model:
+//! We provide three entry points to this model:
 //!
 //! - [`fixture_bindings_for_parameter`]: Given a parameter definition, it classifies the parameter as
 //!   a possible request, inspects fixture search scopes in pytest precedence order, and returns every
 //!   equally viable declaration in the first matching scope. Language server and type-inference
 //!   features can consume this data without changing general definition, reference or rename behavior
 //!   for the parameter.
+//! - [`pytest_fixture_names`]: Given a position in a function signature, it returns the fixture
+//!   names that pytest can supply there, even before the user has typed a parameter name.
 //! - [`fixture_exposures_for_definition`]: Given a definition, it returns the fixture exposures made
 //!   available by that definition, including those reached through imports. Each exposure records the
 //!   fixture's public name, canonical declaration, and local and source bindings.
@@ -51,7 +53,8 @@ use ruff_db::files::system_path_to_file;
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_db::system::{SystemPath, SystemPathBuf};
 use ruff_python_ast::{self as ast, name::Name};
-use ruff_text_size::TextRange;
+use ruff_python_stdlib::identifiers::is_identifier;
+use ruff_text_size::{TextRange, TextSize};
 use rustc_hash::FxHashSet;
 use ty_module_resolver::{
     KnownModule, ModuleName, SearchPath, file_to_module, resolve_module_for_import_from,
@@ -59,7 +62,7 @@ use ty_module_resolver::{
 };
 use ty_python_core::ast_node_ref::AstNodeRef;
 use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinitionNodeKind};
-use ty_python_core::scope::{FileScopeId, ScopeId, ScopeKind};
+use ty_python_core::scope::{FileScopeId, NodeWithScopeRef, ScopeId, ScopeKind};
 use ty_python_core::{
     Program, ProgramFile, global_scope, place_table, semantic_index, use_def_map,
 };
@@ -148,11 +151,8 @@ fn resolve_fixture_request<'db>(
 
     let file = parameter.program_file(db);
     let index = semantic_index(db, file);
-    let function_scope = parameter.scope(db).file_scope_id(db);
-    let function_ref = index.scope(function_scope).node().as_function()?;
-    let class_scope = FixtureRequestContext::parent_scope(index, function_scope)?.class_scope();
     let module = parsed_module(db, file.python_file(db)).load(db);
-    let context = FixtureRequestContext::new(db, function_ref, class_scope, &module, index)?;
+    let context = FixtureRequestContext::new(db, parameter.file_scope(db), &module, index)?;
     let request = context.fixture_request_for_parameter(db, parameter)?;
 
     // pytest creates the special `request` fixture on demand, so there is no decorated fixture
@@ -186,6 +186,55 @@ impl<'db> FixtureBinding<'db> {
     pub fn exposures(&self) -> &[FixtureExposure<'db>] {
         &self.exposures
     }
+}
+
+/// Returns distinct fixture names that can fill the parameter at `offset` in `function`.
+///
+/// The caller identifies a parameter name or an empty parameter slot. A fixture may request
+/// an overridden fixture of the same name, so exclude the declaration itself before deduplicating.
+#[cfg_attr(
+    not(test),
+    expect(dead_code, reason = "Used by fixture completions in a follow-up")
+)]
+fn pytest_fixture_names<'db>(
+    db: &'db dyn Db,
+    file: ProgramFile<'db>,
+    function: &ast::StmtFunctionDef,
+    offset: TextSize,
+) -> Vec<&'db str> {
+    let index = semantic_index(db, file);
+    let Some(scope) = index.try_node_scope(NodeWithScopeRef::Function(function)) else {
+        return Vec::new();
+    };
+    let module = parsed_module(db, file.python_file(db)).load(db);
+    let Some(context) = FixtureRequestContext::new(db, scope, &module, index) else {
+        return Vec::new();
+    };
+    if !context.accepts_fixture_at(db, offset) {
+        return Vec::new();
+    }
+
+    let mut seen_names: FxHashSet<_> = function
+        .parameters
+        .iter()
+        .map(ast::AnyParameterRef::name)
+        .filter(|name| !name.range.contains_inclusive(offset))
+        .map(ast::Identifier::as_str)
+        .collect();
+
+    let names = context
+        .search_scopes(db)
+        .flat_map(|scope| scope.visible_candidates(db))
+        .flat_map(|candidate| &candidate.exposures)
+        .filter(|exposure| exposure.fixture != context.function_definition)
+        .map(|exposure| exposure.name.as_str());
+
+    // Pytest supplies `request` even though it has no fixture declaration.
+    std::iter::once("request")
+        .chain(names)
+        .filter(|name| seen_names.insert(*name) && is_identifier(name))
+        .filter(|name| context.is_fixture_dependency || !context.directly_parametrized(db, name))
+        .collect()
 }
 
 /// Returns the available pytest fixture exposures contributed by `definition`.
@@ -629,11 +678,12 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
     /// through one or more parameters.
     fn new(
         db: &'db dyn Db,
-        function_ref: &'db AstNodeRef<ast::StmtFunctionDef>,
-        class_scope: Option<FileScopeId>,
+        function_scope: FileScopeId,
         module: &'ast ParsedModuleRef,
         index: &'db ty_python_core::SemanticIndex<'db>,
     ) -> Option<Self> {
+        let function_ref = index.scope(function_scope).node().as_function()?;
+        let class_scope = Self::parent_scope(index, function_scope)?.class_scope();
         let function_definition = index.expect_single_definition(db, function_ref);
         let function = function_ref.node(module);
 
@@ -692,6 +742,49 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
         db: &'db dyn Db,
         definition: Definition<'db>,
     ) -> Option<FixtureRequest<'db>> {
+        let name = self.fixture_parameter_name(db, definition)?;
+        if !self.is_fixture_dependency && self.directly_parametrized(db, &name) {
+            return None;
+        }
+
+        Some(FixtureRequest {
+            parameter_definition: definition,
+            function_definition: self.function_definition,
+            name,
+        })
+    }
+
+    /// Checks the position independently of the name being typed. Parametrization applies to
+    /// the suggested name, which may differ from the partial name under the cursor.
+    fn accepts_fixture_at(&self, db: &'db dyn Db, offset: TextSize) -> bool {
+        let parameters = &self.function.parameters;
+        if let Some(parameter) = parameters
+            .iter()
+            .find(|parameter| parameter.name().range.contains_inclusive(offset))
+        {
+            return self
+                .index
+                .try_definition(db, parameter)
+                .and_then(|definition| self.fixture_parameter_name(db, definition))
+                .is_some();
+        }
+
+        // An empty slot has no definition yet. Count the preceding parameters that can
+        // receive fixtures, skipping positional-only parameters such as `self` before `/`.
+        let skips_receiver =
+            self.function_type.has_implicit_receiver(db) && parameters.posonlyargs.is_empty();
+        let preceding = parameters
+            .args
+            .iter()
+            .chain(&parameters.kwonlyargs)
+            .take_while(|parameter| parameter.range.end() <= offset)
+            .filter(|parameter| parameter.default.is_none())
+            .count();
+
+        preceding >= self.mock_patch_count + usize::from(skips_receiver)
+    }
+
+    fn fixture_parameter_name(&self, db: &'db dyn Db, definition: Definition<'db>) -> Option<Name> {
         let signature_parameters = self
             .function_type
             .last_definition_signature(db)
@@ -721,15 +814,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
             return None;
         }
 
-        if !self.is_fixture_dependency && self.directly_parametrized(db, parameter_name.as_str()) {
-            return None;
-        }
-
-        Some(FixtureRequest {
-            parameter_definition: definition,
-            function_definition: self.function_definition,
-            name: parameter_name.clone(),
-        })
+        Some(parameter_name.clone())
     }
 
     /// Yields scopes in pytest precedence order. Defer discovery of each source until
@@ -1847,11 +1932,69 @@ mod tests {
 
     use super::{
         FixtureBinding, FixtureExposure, FixtureNameSource, end_of_scope_definition,
-        fixture_bindings_for_parameter, fixture_exposures_for_definition,
+        fixture_bindings_for_parameter, fixture_exposures_for_definition, pytest_fixture_names,
         pytest_global_plugin_files, pytest_registered_plugin_files_from,
     };
     use crate::Db as _;
     use crate::db::tests::{TestDb, TestDbBuilder};
+
+    #[test]
+    fn fixture_names_respect_class_shadowing_and_public_names() {
+        let test = PytestTestCase::new(
+            "/src/test_example.py",
+            r#"
+            import pytest
+
+            class Base:
+                @pytest.fixture(name="hidden")
+                def make_resource(self): ...
+
+                @pytest.fixture(name="database")
+                def make_database(self): ...
+
+            class TestUsers(Base):
+                make_resource = None
+
+                @pytest.mark.parametrize("tmp_path", [1])
+                def test_users(self, tmpdir, tmp): ...
+            "#,
+        );
+
+        let method = test.function("TestUsers.test_users");
+        assert_eq!(
+            method.fixture_names("tmp"),
+            ["core_value", "database", "request"]
+        );
+        assert!(method.fixture_names("self").is_empty());
+    }
+
+    #[test]
+    fn fixture_names_include_overridden_fixtures_and_exclude_self() {
+        let test = PytestTestCase::new(
+            "/src/conftest.py",
+            r#"
+            import pytest
+
+            @pytest.fixture
+            def tmp_path(value): ...
+
+            @pytest.fixture
+            def local(value): ...
+
+            @pytest.fixture(name="invalid-name")
+            def other(): ...
+            "#,
+        );
+
+        assert_eq!(
+            test.function("tmp_path").fixture_names("value"),
+            ["core_value", "local", "request", "tmp_path", "tmpdir"]
+        );
+        assert_eq!(
+            test.function("local").fixture_names("value"),
+            ["core_value", "request", "tmp_path", "tmpdir"]
+        );
+    }
 
     #[test]
     fn resolves_same_file_fixture_declarations_and_dependencies() {
@@ -4432,6 +4575,23 @@ resource = None
                     .collect::<Vec<_>>(),
                 [self.test.function_definition(path, name)],
             );
+        }
+
+        fn fixture_names(&self, parameter_name: &str) -> Vec<&str> {
+            let db = &self.test.db;
+            let file = system_path_to_file(db, self.test.path).expect("test file exists");
+            let file = db.program_file(file);
+            let module = parsed_module(db, file.python_file(db)).load(db);
+            let function = find_function(module.suite(), &self.name).expect("test function exists");
+            let parameter = function
+                .parameters
+                .find(parameter_name)
+                .expect("parameter exists");
+
+            let mut names =
+                pytest_fixture_names(db, file, function, parameter.parameter.name.end());
+            names.sort_unstable();
+            names
         }
 
         fn fixture_resolution(&self, parameter_name: &str) -> String {
