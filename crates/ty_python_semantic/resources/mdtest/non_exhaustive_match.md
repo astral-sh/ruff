@@ -474,7 +474,7 @@ class Color(Enum):
 
 def describe(value: Color) -> None:
     if value is not Color.RED:
-        match value:  # TODO: should error
+        match value:  # TODO: should error but only suggest to handle GREEN and YELLOW
             case Color.BLUE:
                 pass
 ```
@@ -646,7 +646,7 @@ intersection's positive elements:
 ```py
 def narrowed(value: T) -> None:
     if value is not Color.GREEN:
-        match value:  # TODO: should error
+        match value:  # TODO: should error and suggest to handle BLUE
             case Color.RED:
                 pass
 
