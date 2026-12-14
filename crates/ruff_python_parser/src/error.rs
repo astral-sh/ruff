@@ -82,8 +82,8 @@ impl std::fmt::Display for InterpolatedStringErrorType {
             Self::UnclosedLbrace => write!(f, "expecting `}}`"),
             Self::InvalidConversionFlag => write!(f, "invalid conversion character"),
             Self::SingleRbrace => write!(f, "single `}}` is not allowed"),
-            Self::UnterminatedString => write!(f, "unterminated string"),
-            Self::UnterminatedTripleQuotedString => write!(f, "unterminated triple-quoted string"),
+            Self::UnterminatedString => write!(f, "missing closing quote"),
+            Self::UnterminatedTripleQuotedString => write!(f, "missing closing triple quotes"),
             Self::LambdaWithoutParentheses => {
                 write!(f, "lambda expressions are not allowed without parentheses")
             }

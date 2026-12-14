@@ -216,7 +216,7 @@ Module(
 1 | (
 2 |     'hello'
 3 |     f'world {x}
-  |                ^ Syntax Error: f-string: unterminated string
+  |                ^ Syntax Error: f-string: missing closing quote
 4 | )
 5 | 1 + 1
   |
@@ -236,7 +236,7 @@ Module(
 2 |     'hello'
 3 |     f'world {x}
 4 | )
-  |  ^ Syntax Error: Expected FStringEnd, found newline
+  |  ^ Syntax Error: Expected `)`, found newline
 5 | 1 + 1
 6 | (
 7 |     'first'

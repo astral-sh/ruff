@@ -341,6 +341,42 @@ foo.bar[0].baz[2].egg??
 }
 
 #[test]
+fn re_lexing_discards_stale_string_errors() {
+    // Let the parser trigger re-lexing, then inspect the lexer errors before the merge.
+    let lex_errors = |source: &str| {
+        let mut parser = super::Parser::new(source, ParseOptions::from(Mode::Module));
+        parser.parse_module();
+        let (_, errors) = parser.tokens.finish();
+        errors
+    };
+
+    // After recovery, `'abc` is part of the triple-quoted f-string.
+    let source = r#"f"""{x
+'abc
+""""#;
+    insta::assert_debug_snapshot!(lex_errors(source), @"[]");
+
+    // Here the f-string ends at the newline. The lexer sees `'abc` twice
+    // but should only report the unclosed string once.
+    let source = r#"f"{x
+'abc"#;
+    insta::assert_debug_snapshot!(lex_errors(source), @"
+    [
+        LexicalError {
+            error: FStringError(
+                UnterminatedString,
+            ),
+            location: 4..4,
+        },
+        LexicalError {
+            error: UnclosedStringError,
+            location: 5..9,
+        },
+    ]
+    ");
+}
+
+#[test]
 fn test_fstring_expr_inner_line_continuation_and_t_string() {
     let source = r#"f'{\t"i}'"#;
 

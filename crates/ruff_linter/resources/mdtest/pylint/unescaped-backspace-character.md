@@ -170,7 +170,6 @@ b = ''
 # Unterminated f-string
 # snapshot: invalid-syntax
 # snapshot: unescaped-backspace-character
-# snapshot: invalid-syntax
 b = f'
 # snapshot: unescaped-backspace-character
 b = f''
@@ -215,63 +214,56 @@ error[PLE2510]: Invalid unescaped character backspace, use "\b" instead
 help: Replace with escape sequence
 
 
-error[invalid-syntax]: f-string: unterminated string
-  --> src/mdtest_snippet.py:14:7
+error[invalid-syntax]: f-string: missing closing quote
+  --> src/mdtest_snippet.py:13:7
    |
-14 | b = f'␈
+13 | b = f'␈
    |       ^
 
 
 error[PLE2510]: Invalid unescaped character backspace, use "\b" instead
-  --> src/mdtest_snippet.py:14:7
+  --> src/mdtest_snippet.py:13:7
    |
-14 | b = f'␈
-   |       ^
-help: Replace with escape sequence
-
-
-error[invalid-syntax]: Expected FStringEnd, found newline
-  --> src/mdtest_snippet.py:14:8
-   |
-14 | b = f'␈
-   |        ^
-
-
-error[PLE2510]: Invalid unescaped character backspace, use "\b" instead
-  --> src/mdtest_snippet.py:16:7
-   |
-16 | b = f'␈'
+13 | b = f'␈
    |       ^
 help: Replace with escape sequence
 
 
 error[PLE2510]: Invalid unescaped character backspace, use "\b" instead
-  --> src/mdtest_snippet.py:22:6
+  --> src/mdtest_snippet.py:15:7
    |
-22 | b = '␈' f'␈' '␈
+15 | b = f'␈'
+   |       ^
+help: Replace with escape sequence
+
+
+error[PLE2510]: Invalid unescaped character backspace, use "\b" instead
+  --> src/mdtest_snippet.py:21:6
+   |
+21 | b = '␈' f'␈' '␈
    |      ^
 help: Replace with escape sequence
 
 
 error[PLE2510]: Invalid unescaped character backspace, use "\b" instead
-  --> src/mdtest_snippet.py:22:11
+  --> src/mdtest_snippet.py:21:11
    |
-22 | b = '␈' f'␈' '␈
+21 | b = '␈' f'␈' '␈
    |           ^
 help: Replace with escape sequence
 
 
 error[invalid-syntax]: missing closing quote in string literal
-  --> src/mdtest_snippet.py:22:14
+  --> src/mdtest_snippet.py:21:14
    |
-22 | b = '␈' f'␈' '␈
+21 | b = '␈' f'␈' '␈
    |              ^^
 
 
 error[PLE2510]: Invalid unescaped character backspace, use "\b" instead
-  --> src/mdtest_snippet.py:22:15
+  --> src/mdtest_snippet.py:21:15
    |
-22 | b = '␈' f'␈' '␈
+21 | b = '␈' f'␈' '␈
    |               ^
 help: Replace with escape sequence
 ```
