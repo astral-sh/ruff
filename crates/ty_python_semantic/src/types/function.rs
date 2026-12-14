@@ -1775,6 +1775,11 @@ impl<'db> FunctionType<'db> {
         self.literal(db).spans(db)
     }
 
+    /// Returns the span of this function's signature.
+    pub(crate) fn signature_span(self, db: &'db dyn Db) -> Span {
+        self.literal(db).last_definition.spans(db).signature
+    }
+
     /// Returns `true` if this function has a trivial body.
     pub(crate) fn has_trivial_body(self, db: &'db dyn Db) -> bool {
         self.literal(db).has_trivial_body(db)

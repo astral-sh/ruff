@@ -3564,7 +3564,7 @@ def union(value: Foo | None, other: Foo):
         reveal_type(value)  # revealed: Foo | None
 
 class EqualTuple(tuple[int, ...]):
-    def __eq__(self, other: object) -> bool:
+    def __eq__(self, other: object) -> bool:  # error: [unsafe-tuple-subclass]
         return True
 
 def tuple_union(value: Foo | None, other: tuple[int, ...]):

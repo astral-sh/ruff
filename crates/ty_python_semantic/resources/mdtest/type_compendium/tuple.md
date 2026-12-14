@@ -515,7 +515,7 @@ currently allow subclasses of `tuple` to overwrite `__bool__` (or `__len__`):
 
 ```py
 class NotAlwaysTruthyTuple(tuple[int]):
-    def __bool__(self) -> bool:
+    def __bool__(self) -> bool:  # error: [unsafe-tuple-subclass]
         return False
 
 t: tuple[int] = NotAlwaysTruthyTuple((1,))

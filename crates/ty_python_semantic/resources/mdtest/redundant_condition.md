@@ -1339,7 +1339,7 @@ A nonempty tuple subclass can still be falsy if it overrides `__bool__`:
 from typing import Literal
 
 class FalsyTuple(tuple[int, int]):
-    def __bool__(self) -> Literal[False]:
+    def __bool__(self) -> Literal[False]:  # error: [unsafe-tuple-subclass]
         return False
 
 def check_falsy_tuple(value: FalsyTuple):

@@ -158,6 +158,7 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
     registry.register_lint(&INVALID_PROTOCOL);
     registry.register_lint(&INVALID_NAMED_TUPLE);
     registry.register_lint(&INVALID_NAMED_TUPLE_OVERRIDE);
+    registry.register_lint(&UNSAFE_TUPLE_SUBCLASS);
     registry.register_lint(&INVALID_RAISE);
     registry.register_lint(&INVALID_SUPER_ARGUMENT);
     registry.register_lint(&INVALID_TYPE_ARGUMENTS);
@@ -462,6 +463,15 @@ declare_lint! {
     pub(crate) static INVALID_NAMED_TUPLE_OVERRIDE = {
         summary: "detects subclass members that override inherited `NamedTuple` fields",
         status: LintStatus::stable("0.0.31"),
+        default_level: Level::Warn,
+    }
+}
+
+declare_lint! {
+    #[doc = include_str!("../../resources/lint_docs/unsafe-tuple-subclass.md")]
+    pub(crate) static UNSAFE_TUPLE_SUBCLASS = {
+        summary: "detects unsafe dunder method overrides in `tuple` subclasses",
+        status: LintStatus::stable("1.4.0"),
         default_level: Level::Warn,
     }
 }
@@ -5513,6 +5523,49 @@ pub(crate) fn report_shadowed_type_variable<'db>(
     )));
 }
 
+/// Returns the range to underline when reporting a method override diagnostic on `subclass_function`.
+///
+/// If the function was originally defined elsewhere and simply assigned in the body of the class,
+/// we cannot use the range associated with the `FunctionType`.
+fn method_override_diagnostic_range<'db>(
+    context: &InferContext<'db, '_>,
+    subclass_definition: Definition<'db>,
+    subclass_function: FunctionType<'db>,
+) -> TextRange {
+    let db = context.db();
+    if subclass_definition.kind(db).is_function_def() {
+        subclass_function
+            .signature_span(db)
+            .range()
+            .unwrap_or_else(|| {
+                subclass_function
+                    .node(db, context.file(), context.module())
+                    .range
+            })
+    } else {
+        subclass_definition.full_range(db, context.module()).range()
+    }
+}
+
+pub(super) fn report_unsafe_tuple_subclass<'ctx, 'db>(
+    context: &'ctx InferContext<'db, '_>,
+    member: &str,
+    subclass_definition: Definition<'db>,
+    subclass_function: FunctionType<'db>,
+) -> Option<LintDiagnosticGuard<'ctx, 'db>> {
+    let diagnostic_range =
+        method_override_diagnostic_range(context, subclass_definition, subclass_function);
+
+    let builder = context.report_lint(&UNSAFE_TUPLE_SUBCLASS, diagnostic_range)?;
+    let mut diagnostic = builder.into_diagnostic(format_args!(
+        "Unsafe override of method `{member}` in a subclass of `tuple`"
+    ));
+    diagnostic.help(format_args!(
+        "Overriding method `{member}` in a subclass of `tuple` can cause unexpected behavior"
+    ));
+    Some(diagnostic)
+}
+
 // I tried refactoring this function to placate Clippy,
 // but it did not improve readability! -- AW.
 #[expect(clippy::too_many_arguments)]
@@ -5530,25 +5583,11 @@ pub(super) fn report_incompatible_method_override<'db>(
 ) {
     let db = context.db();
 
-    let signature_span =
-        |function: FunctionType<'db>| function.literal(db).last_definition.spans(db).signature;
-
     let subclass_definition_kind = subclass_definition.kind(db);
-    let subclass_definition_signature_span = signature_span(subclass_function);
+    let subclass_definition_signature_span = subclass_function.signature_span(db);
 
-    // If the function was originally defined elsewhere and simply assigned
-    // in the body of the class here, we cannot use the range associated with the `FunctionType`
-    let diagnostic_range = if subclass_definition_kind.is_function_def() {
-        subclass_definition_signature_span
-            .range()
-            .unwrap_or_else(|| {
-                subclass_function
-                    .node(db, context.file(), context.module())
-                    .range
-            })
-    } else {
-        subclass_definition.full_range(db, context.module()).range()
-    };
+    let diagnostic_range =
+        method_override_diagnostic_range(context, subclass_definition, subclass_function);
 
     let Some(builder) = context.report_lint(violation.rule(), diagnostic_range) else {
         return;
@@ -5635,8 +5674,10 @@ pub(super) fn report_incompatible_method_override<'db>(
                 ));
 
                 let superclass_function_span = match superclass_type {
-                    Type::FunctionLiteral(function) => Some(signature_span(function)),
-                    Type::BoundMethod(method) => method.function(db).map(signature_span),
+                    Type::FunctionLiteral(function) => Some(function.signature_span(db)),
+                    Type::BoundMethod(method) => method
+                        .function(db)
+                        .map(|function| function.signature_span(db)),
                     _ => None,
                 };
 

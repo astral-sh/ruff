@@ -1778,7 +1778,7 @@ from typing import NamedTuple
 
 class Key(NamedTuple):
     value: int
-    __eq__ = object.__eq__
+    __eq__ = object.__eq__  # error: [unsafe-tuple-subclass]
 
 accepts_hashable(Key(1))
 ```

@@ -304,7 +304,7 @@ def broad_element(x: Bar | None, values: list[Bar]):
         reveal_type(x)  # revealed: Bar | None
 
 class EqualTuple(tuple[int, ...]):
-    def __eq__(self, other: object) -> bool:
+    def __eq__(self, other: object) -> bool:  # error: [unsafe-tuple-subclass]
         return True
 
 def broad_tuple_element(x: Bar | None, value: tuple[int, ...], values: list[tuple[int, ...]]):
@@ -1067,7 +1067,7 @@ def inherited_custom_contains(
         reveal_type(x)  # revealed: Payload | Literal["missing"]
 
 class ContainsNothingTuple(tuple[Literal[1]]):
-    def __contains__(self, value: object) -> bool:
+    def __contains__(self, value: object) -> bool:  # error: [unsafe-tuple-subclass]
         return False
 
 def custom_tuple_not_in(x: Literal[1] | None, values: ContainsNothingTuple):

@@ -682,8 +682,7 @@ static_assert(not is_subtype_of(UnknownLength, AlwaysTruthy))
 static_assert(not is_subtype_of(UnknownLength, AlwaysFalsy))
 
 class Invalid(tuple[int, str]):
-    # TODO: we should emit an error here (Liskov violation)
-    def __bool__(self) -> Literal[False]:
+    def __bool__(self) -> Literal[False]:  # error: [unsafe-tuple-subclass]
         return False
 
 static_assert(is_subtype_of(Invalid, AlwaysFalsy))

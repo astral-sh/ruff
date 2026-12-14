@@ -35,8 +35,9 @@ use crate::{
             INVALID_DATACLASS_POST_INIT, INVALID_EXPLICIT_OVERRIDE, INVALID_NAMED_TUPLE,
             INVALID_NAMED_TUPLE_OVERRIDE, LOST_KEYWORD_FOR_REGULAR_PARAMETER,
             MISSING_OVERRIDE_DECORATOR, OVERRIDE_OF_FINAL_METHOD, OVERRIDE_OF_FINAL_VARIABLE,
-            report_incompatible_base_method, report_incompatible_method_override,
-            report_overridden_final_method, report_overridden_final_variable,
+            UNSAFE_TUPLE_SUBCLASS, report_incompatible_base_method,
+            report_incompatible_method_override, report_overridden_final_method,
+            report_overridden_final_variable, report_unsafe_tuple_subclass,
         },
         enums::{EnumMetadata, enum_metadata, is_enum_class_by_inheritance},
         function::{FunctionDecorators, FunctionType, KnownFunction, OverloadLiteral},
@@ -44,11 +45,11 @@ use crate::{
             Member, MemberWithDefinition, all_end_of_scope_members, extract_underlying_functions,
         },
         signatures::CallableSignature,
-        tuple::Tuple,
+        tuple::{Tuple, TupleLength, TupleSpec},
     },
 };
 use ty_python_core::{
-    attribute_scopes,
+    Truthiness, attribute_scopes,
     definition::{Definition, DefinitionKind},
     place::{PlaceTable, ScopedPlaceId},
     place_table,
@@ -144,6 +145,23 @@ pub(super) fn check_class<'db>(
     } else {
         Vec::new()
     };
+    let tuple_superclass = if configuration.check_unsafe_tuple_subclass() {
+        bases
+            .iter()
+            .filter_map(|base| base.into_class())
+            .find(|base| base.is_known(db, KnownClass::Tuple))
+            .map(|base| {
+                match base
+                    .into_generic_alias()
+                    .and_then(|alias| alias.specialization(db).tuple(db))
+                {
+                    Some(spec) => TupleSuperclass::Specialized(spec),
+                    None => TupleSuperclass::Unspecialized,
+                }
+            })
+    } else {
+        None
+    };
     let override_class = OverrideClass {
         class: class_specialized,
         scope,
@@ -152,6 +170,7 @@ pub(super) fn check_class<'db>(
         receiver_written_names: class.implicit_attribute_definition_names(db),
         bases: bases.into_iter().map(OverrideBase::new).collect(),
         named_tuple_bases,
+        tuple_superclass,
     };
 
     #[expect(
@@ -734,6 +753,21 @@ fn conflicting_named_tuple_field<'db>(
     None
 }
 
+#[derive(Clone, Copy)]
+enum TupleSuperclass<'db> {
+    Unspecialized,
+    Specialized(&'db TupleSpec<'db>),
+}
+
+impl<'db> TupleSuperclass<'db> {
+    const fn spec(self) -> Option<&'db TupleSpec<'db>> {
+        match self {
+            Self::Unspecialized => None,
+            Self::Specialized(spec) => Some(spec),
+        }
+    }
+}
+
 struct OverrideClass<'db> {
     class: ClassType<'db>,
     scope: ScopeId<'db>,
@@ -742,6 +776,7 @@ struct OverrideClass<'db> {
     receiver_written_names: &'db [Name],
     bases: Vec<OverrideBase<'db>>,
     named_tuple_bases: Vec<ClassType<'db>>,
+    tuple_superclass: Option<TupleSuperclass<'db>>,
 }
 
 /// One base in the search for overridden members.
@@ -1441,6 +1476,22 @@ fn check_class_declaration<'db>(
         report();
     }
 
+    let liskov_diagnostic_emitted = liskov_check_complete || keyword_conflict.is_some();
+
+    if configuration.check_unsafe_tuple_subclass()
+        && !liskov_diagnostic_emitted
+        && let Some(tuple_superclass) = override_class.tuple_superclass
+        && let Type::FunctionLiteral(subclass_function) = member.ty
+    {
+        check_unsafe_tuple_subclass_member(
+            context,
+            &member.name,
+            *first_reachable_definition,
+            subclass_function,
+            tuple_superclass,
+        );
+    }
+
     if let Some(target) = missing_override_target
         && first_reachable_definition.kind(db).is_function_def()
     {
@@ -2066,6 +2117,7 @@ bitflags! {
         const MISSING_OVERRIDE_DECORATOR = 1 << 9;
         const LISKOV_PROPERTIES = 1 << 10;
         const LISKOV_MUTABLE = 1 << 11;
+        const UNSAFE_TUPLE_SUBCLASS = 1 << 12;
     }
 }
 
@@ -2113,6 +2165,9 @@ impl From<&InferContext<'_, '_>> for OverrideRulesConfig {
         }
         if rule_selection.is_enabled(LintId::of(&INVALID_ASSIGNMENT)) {
             config |= OverrideRulesConfig::INVALID_ENUM_VALUE;
+        }
+        if rule_selection.is_enabled(LintId::of(&UNSAFE_TUPLE_SUBCLASS)) {
+            config |= OverrideRulesConfig::UNSAFE_TUPLE_SUBCLASS;
         }
 
         config
@@ -2166,6 +2221,127 @@ impl OverrideRulesConfig {
 
     const fn check_final_variable_overridden(self) -> bool {
         self.contains(OverrideRulesConfig::FINAL_VARIABLE_OVERRIDDEN)
+    }
+
+    const fn check_unsafe_tuple_subclass(self) -> bool {
+        self.contains(OverrideRulesConfig::UNSAFE_TUPLE_SUBCLASS)
+    }
+}
+
+/// Returns all declared/external return types for a function, checking every overload signature
+/// as well as any separate implementation signature.
+fn function_return_types<'db>(
+    db: &'db dyn Db,
+    function: FunctionType<'db>,
+) -> impl Iterator<Item = Type<'db>> + 'db {
+    let overloads = function
+        .signature(db)
+        .overloads
+        .iter()
+        .map(|sig| sig.return_ty);
+    let implementation = function
+        .literal(db)
+        .has_separate_implementation(db)
+        .then(|| function.last_definition_signature(db).return_ty);
+    overloads.chain(implementation)
+}
+
+/// Checks whether overriding `member_name` on a `tuple` subclass breaks type-checker assumptions
+/// made about `tuple` specializations.
+fn check_unsafe_tuple_subclass_member<'db>(
+    context: &InferContext<'db, '_>,
+    member_name: &Name,
+    subclass_definition: Definition<'db>,
+    subclass_function: FunctionType<'db>,
+    tuple_superclass: TupleSuperclass<'db>,
+) {
+    match member_name.as_str() {
+        "__eq__" | "__ne__" | "__lt__" | "__le__" | "__gt__" | "__ge__" | "__contains__"
+        | "__getitem__" => {
+            report_unsafe_tuple_subclass(
+                context,
+                member_name,
+                subclass_definition,
+                subclass_function,
+            );
+        }
+        "__bool__" => {
+            let Some(tuple) = tuple_superclass.spec() else {
+                return;
+            };
+            let tuple_truthiness = tuple.truthiness();
+            if !matches!(
+                tuple_truthiness,
+                Truthiness::AlwaysTrue | Truthiness::AlwaysFalse
+            ) {
+                return;
+            }
+            let db = context.db();
+            let env = &context.program_environment();
+            for return_type in function_return_types(db, subclass_function) {
+                if return_type.is_unknown() {
+                    continue;
+                }
+                let inconsistent = match (tuple_truthiness, return_type.bool(db, env)) {
+                    (Truthiness::AlwaysFalse, Truthiness::AlwaysTrue | Truthiness::Ambiguous) => {
+                        Some("falsy")
+                    }
+                    (Truthiness::AlwaysTrue, Truthiness::AlwaysFalse | Truthiness::Ambiguous) => {
+                        Some("truthy")
+                    }
+                    _ => None,
+                };
+                if let Some(expected) = inconsistent {
+                    if let Some(mut diagnostic) = report_unsafe_tuple_subclass(
+                        context,
+                        member_name,
+                        subclass_definition,
+                        subclass_function,
+                    ) {
+                        diagnostic.info(format_args!(
+                            "Return type `{}` is inconsistent with the inherited tuple, \
+                            which is expected to be always {expected}",
+                            return_type.display(db, env),
+                        ));
+                    }
+                    return;
+                }
+            }
+        }
+        "__len__" => {
+            let Some(tuple) = tuple_superclass.spec() else {
+                return;
+            };
+            let tuple_len = tuple.len();
+            let TupleLength::Variable(prefix, suffix) = tuple_len else {
+                return;
+            };
+            if prefix + suffix == 0 {
+                return;
+            }
+            let db = context.db();
+            let env = &context.program_environment();
+            for return_type in function_return_types(db, subclass_function) {
+                if return_type.is_unknown() || return_type.is_never() {
+                    continue;
+                }
+                if let Some(mut diagnostic) = report_unsafe_tuple_subclass(
+                    context,
+                    member_name,
+                    subclass_definition,
+                    subclass_function,
+                ) {
+                    diagnostic.info(format_args!(
+                        "Return type `{}` is inconsistent with the inherited tuple, \
+                        which has a minimum length of {} and an unlimited maximum length",
+                        return_type.display(db, env),
+                        tuple_len.minimum(),
+                    ));
+                }
+                return;
+            }
+        }
+        _ => {}
     }
 }
 
