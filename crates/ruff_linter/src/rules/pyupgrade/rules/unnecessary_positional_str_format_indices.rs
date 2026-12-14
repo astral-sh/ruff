@@ -1,8 +1,5 @@
-use std::sync::LazyLock;
-
 use anyhow::{Result, anyhow};
 use libcst_native::{Arg, Expression};
-use regex::Regex;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::{self as ast, Expr};
@@ -131,41 +128,71 @@ fn is_sequential(indices: &[usize]) -> bool {
     indices.iter().enumerate().all(|(idx, value)| idx == *value)
 }
 
-static FORMAT_SPECIFIER: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(
-        r"(?x)
-            (?P<prefix>
-                ^|[^{]|(?:\{{2})+  # preceded by nothing, a non-brace, or an even number of braces
-            )
-            \{                     # opening curly brace
-                (?P<int>\d+)       # followed by any integer
-                (?P<fmt>.*?)       # followed by any text
-            }                      # followed by a closing brace
-        ",
-    )
-    .unwrap()
-});
+/// Remove explicit positional indices from unnested replacement fields in a
+/// single Python string literal, preserving `{{` / `}}` escaped braces and
+/// handling adjacent replacement fields (e.g. `"{0}{1}"`).
+fn remove_positional_indices(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    let mut chars = text.char_indices().peekable();
+
+    while let Some((idx, ch)) = chars.next() {
+        if ch == '{' {
+            if let Some(&(_, '{')) = chars.peek() {
+                chars.next();
+                out.push_str("{{");
+                continue;
+            }
+
+            let content_start = idx + ch.len_utf8();
+            let mut end_idx = None;
+            for (j, inner_ch) in chars.by_ref() {
+                if inner_ch == '}' {
+                    end_idx = Some(j);
+                    break;
+                }
+            }
+
+            if let Some(close_idx) = end_idx {
+                let inner = &text[content_start..close_idx];
+                let digit_bytes = inner.bytes().take_while(u8::is_ascii_digit).count();
+                out.push('{');
+                if digit_bytes > 0 {
+                    out.push_str(&inner[digit_bytes..]);
+                } else {
+                    out.push_str(inner);
+                }
+                out.push('}');
+            } else {
+                out.push('{');
+                out.push_str(&text[content_start..]);
+            }
+        } else if ch == '}' {
+            if let Some(&(_, '}')) = chars.peek() {
+                chars.next();
+                out.push_str("}}");
+            } else {
+                out.push('}');
+            }
+        } else {
+            out.push(ch);
+        }
+    }
+
+    out
+}
 
 /// Remove the explicit positional indices from a format string.
 fn remove_specifiers<'a>(value: &mut Expression<'a>, arena: &'a typed_arena::Arena<String>) {
     match value {
         Expression::SimpleString(expr) => {
-            expr.value = arena.alloc(
-                FORMAT_SPECIFIER
-                    .replace_all(expr.value, "$prefix{$fmt}")
-                    .to_string(),
-            );
+            expr.value = arena.alloc(remove_positional_indices(expr.value));
         }
         Expression::ConcatenatedString(expr) => {
             let mut stack = vec![&mut expr.left, &mut expr.right];
             while let Some(string) = stack.pop() {
                 match string.as_mut() {
                     libcst_native::String::Simple(string) => {
-                        string.value = arena.alloc(
-                            FORMAT_SPECIFIER
-                                .replace_all(string.value, "$prefix{$fmt}")
-                                .to_string(),
-                        );
+                        string.value = arena.alloc(remove_positional_indices(string.value));
                     }
                     libcst_native::String::Concatenated(string) => {
                         stack.push(&mut string.left);

@@ -553,3 +553,157 @@ print(f"{0}".format(1))
 
 "{1}_{0}".format(1, 2, foo=3, bar=4)
 ```
+
+## Adjacent replacement fields
+
+Adjacent and escaped braces next to replacement fields must all have their explicit positional indices removed.
+
+<!-- fmt:off -->
+
+```py
+# snapshot: unnecessary-positional-str-format-indices
+r"{0}{1}".format(1, 2)
+
+# snapshot: unnecessary-positional-str-format-indices
+"{0}{1}{2}".format(1, 2, 3)
+
+# snapshot: unnecessary-positional-str-format-indices
+"{{{0}{1}}}".format(1, 2)
+
+# snapshot: unnecessary-positional-str-format-indices
+"{0!r:10}{1:.2f}".format(1, 2)
+
+# snapshot: unnecessary-positional-str-format-indices
+"\N{snowman}{0}{1}".format(1, 2)
+
+# snapshot: unnecessary-positional-str-format-indices
+r"\d{{1,2}}{0}{1}".format(1, 2)
+
+# snapshot: unnecessary-positional-str-format-indices
+"{{0}}{0}{1}".format(1, 2)
+
+# snapshot: unnecessary-positional-str-format-indices
+"{1}{0}".format(1, 2)
+```
+
+```snapshot
+error[UP030]: Use implicit references for positional format fields
+ --> src/mdtest_snippet.py:2:1
+  |
+2 | r"{0}{1}".format(1, 2)
+  | ^^^^^^^^^^^^^^^^^^^^^^
+help: Remove explicit positional indices
+  |
+1 | # snapshot: unnecessary-positional-str-format-indices
+  - r"{0}{1}".format(1, 2)
+2 + r"{}{}".format(1, 2)
+3 |
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[UP030]: Use implicit references for positional format fields
+ --> src/mdtest_snippet.py:5:1
+  |
+5 | "{0}{1}{2}".format(1, 2, 3)
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove explicit positional indices
+  |
+4 | # snapshot: unnecessary-positional-str-format-indices
+  - "{0}{1}{2}".format(1, 2, 3)
+5 + "{}{}{}".format(1, 2, 3)
+6 |
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[UP030]: Use implicit references for positional format fields
+ --> src/mdtest_snippet.py:8:1
+  |
+8 | "{{{0}{1}}}".format(1, 2)
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove explicit positional indices
+  |
+7 | # snapshot: unnecessary-positional-str-format-indices
+  - "{{{0}{1}}}".format(1, 2)
+8 + "{{{}{}}}".format(1, 2)
+9 |
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[UP030]: Use implicit references for positional format fields
+  --> src/mdtest_snippet.py:11:1
+   |
+11 | "{0!r:10}{1:.2f}".format(1, 2)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove explicit positional indices
+   |
+10 | # snapshot: unnecessary-positional-str-format-indices
+   - "{0!r:10}{1:.2f}".format(1, 2)
+11 + "{!r:10}{:.2f}".format(1, 2)
+12 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[UP030]: Use implicit references for positional format fields
+  --> src/mdtest_snippet.py:14:1
+   |
+14 | "\N{snowman}{0}{1}".format(1, 2)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove explicit positional indices
+   |
+13 | # snapshot: unnecessary-positional-str-format-indices
+   - "\N{snowman}{0}{1}".format(1, 2)
+14 + "\N{snowman}{}{}".format(1, 2)
+15 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[UP030]: Use implicit references for positional format fields
+  --> src/mdtest_snippet.py:17:1
+   |
+17 | r"\d{{1,2}}{0}{1}".format(1, 2)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove explicit positional indices
+   |
+16 | # snapshot: unnecessary-positional-str-format-indices
+   - r"\d{{1,2}}{0}{1}".format(1, 2)
+17 + r"\d{{1,2}}{}{}".format(1, 2)
+18 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[UP030]: Use implicit references for positional format fields
+  --> src/mdtest_snippet.py:20:1
+   |
+20 | "{{0}}{0}{1}".format(1, 2)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove explicit positional indices
+   |
+19 | # snapshot: unnecessary-positional-str-format-indices
+   - "{{0}}{0}{1}".format(1, 2)
+20 + "{{0}}{}{}".format(1, 2)
+21 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[UP030]: Use implicit references for positional format fields
+  --> src/mdtest_snippet.py:23:1
+   |
+23 | "{1}{0}".format(1, 2)
+   | ^^^^^^^^^^^^^^^^^^^^^
+help: Remove explicit positional indices
+   |
+22 | # snapshot: unnecessary-positional-str-format-indices
+   - "{1}{0}".format(1, 2)
+23 + "{}{}".format(2, 1)
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->
