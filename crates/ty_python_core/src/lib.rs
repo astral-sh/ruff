@@ -854,7 +854,7 @@ impl<'db> SemanticIndex<'db> {
     /// Returns the id of the scope that the node identified by `key` creates.
     ///
     /// This is useful when you have a [`NodeWithScopeKey`] constructed from an
-    /// [`AstNodeRef`](crate::ast_node_ref::AstNodeRef) and want to avoid loading
+    /// [`AstNodeRef`] and want to avoid loading
     /// the parsed module just to look up the scope.
     pub fn node_scope_by_key(&self, key: NodeWithScopeKey) -> FileScopeId {
         self.scopes_by_node[&key]
