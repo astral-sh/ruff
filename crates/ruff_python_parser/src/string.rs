@@ -127,6 +127,70 @@ pub fn escape_sequence_ranges(
     })
 }
 
+/// Iterator over the unescaped characters of a Python string literal paired with
+/// the source [`TextRange`] that produced each character.
+pub struct UnescapedStringChars<'src> {
+    parser: StringParser<'src>,
+    pending: Option<(char, TextRange)>,
+}
+
+impl Iterator for UnescapedStringChars<'_> {
+    type Item = Result<(char, TextRange), LexicalErrorType>;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        if let Some(item) = self.pending.take() {
+            return Some(Ok(item));
+        }
+
+        loop {
+            let start = self.parser.position();
+            let ch = self.parser.next_char()?;
+
+            if ch != '\\' || self.parser.flags.is_raw_string() {
+                return Some(Ok((ch, TextRange::new(start, self.parser.position()))));
+            }
+
+            match self.parser.parse_escaped_char() {
+                Ok(None) => {}
+                Ok(Some(EscapedChar::Literal(c))) => {
+                    return Some(Ok((c, TextRange::new(start, self.parser.position()))));
+                }
+                Ok(Some(EscapedChar::Escape(c))) => {
+                    let slash_end = start + TextSize::from(1);
+                    self.pending = Some((c, TextRange::new(slash_end, self.parser.position())));
+                    return Some(Ok(('\\', TextRange::new(start, slash_end))));
+                }
+                Err(err) => {
+                    self.parser.cursor = self.parser.source.len();
+                    return Some(Err(err.into_error()));
+                }
+            }
+        }
+    }
+}
+
+/// Unescapes the content of a Python string literal, yielding each logical character
+/// paired with the source [`TextRange`] that produced it.
+///
+/// Line continuations (`\\\n`, `\\\r`, `\\\r\n`) produce no character.
+/// Unrecognized escape sequences yield `'\\'` followed by the escaped character
+/// with their respective source ranges.
+pub fn unescaped_string_chars<'src>(
+    source: &'src str,
+    string: &ast::StringLiteral,
+) -> UnescapedStringChars<'src> {
+    let content_range = string.content_range();
+    UnescapedStringChars {
+        parser: StringParser::new(
+            &source[content_range],
+            string.flags.as_any_string_flags(),
+            content_range.start(),
+            string.range(),
+        ),
+        pending: None,
+    }
+}
+
 struct StringParser<'src> {
     /// The raw content of the string e.g., the `foo` part in `"foo"`.
     source: &'src str,
@@ -1198,5 +1262,65 @@ mod tests {
         test_form_feed_alias: "FORM FEED",
         test_hts_alias: "HTS",
         test_character_tabulation_with_justification_alias: "CHARACTER TABULATION WITH JUSTIFICATION",
+    }
+
+    #[test]
+    fn test_unescaped_string_chars() {
+        let cases = [
+            (
+                r#""{0}{1}""#,
+                vec![
+                    ('{', "{"),
+                    ('0', "0"),
+                    ('}', "}"),
+                    ('{', "{"),
+                    ('1', "1"),
+                    ('}', "}"),
+                ],
+            ),
+            (
+                r#"r"\x7b{0}""#,
+                vec![
+                    ('\\', "\\"),
+                    ('x', "x"),
+                    ('7', "7"),
+                    ('b', "b"),
+                    ('{', "{"),
+                    ('0', "0"),
+                    ('}', "}"),
+                ],
+            ),
+            (
+                r#""\x7b\60\N{RIGHT CURLY BRACKET}""#,
+                vec![
+                    ('{', r"\x7b"),
+                    ('0', r"\60"),
+                    ('}', r"\N{RIGHT CURLY BRACKET}"),
+                ],
+            ),
+            (
+                r#""\{0}""#,
+                vec![('\\', "\\"), ('{', "{"), ('0', "0"), ('}', "}")],
+            ),
+            ("\"{\\\n0}\"", vec![('{', "{"), ('0', "0"), ('}', "}")]),
+            (r#""\é""#, vec![('\\', "\\"), ('é', "é")]),
+        ];
+
+        for (source, expected) in cases {
+            let parsed = crate::parse_expression(source).unwrap();
+            let ruff_python_ast::Expr::StringLiteral(expr) = parsed.expr() else {
+                panic!("expected string literal");
+            };
+            let part = expr.value.iter().next().unwrap();
+            let actual: Vec<(char, &str)> = super::unescaped_string_chars(source, part)
+                .map(|item| {
+                    let (ch, range) = item.unwrap();
+                    (ch, &source[range])
+                })
+                .collect();
+            assert_eq!(actual, expected, "source: {source}");
+            let reconstructed: String = actual.iter().map(|(ch, _)| *ch).collect();
+            assert_eq!(reconstructed, part.as_str(), "source: {source}");
+        }
     }
 }
