@@ -20,6 +20,7 @@ use super::diagnostic::{
     report_invalid_key_on_typed_dict, report_missing_typed_dict_key,
 };
 use super::infer::{TypeExpressionFlags, infer_deferred_types};
+use super::subscript::SubscriptedType;
 use super::{
     ApplyTypeMappingVisitor, ErrorContext, IntersectionType, SpecialFormType, StaticClassLiteral,
     StringLiteralType, Type, TypeMapping, TypeQualifiers, TypeVarVariance, UnionBuilder,
@@ -1630,7 +1631,7 @@ impl TypedDictAssignmentKind {
 pub(super) struct TypedDictKeyAssignment<'a, 'db, 'ast> {
     pub(super) context: &'a InferContext<'db, 'ast>,
     pub(super) typed_dict: TypedDictType<'db>,
-    pub(super) full_object_ty: Option<Type<'db>>,
+    pub(super) full_object_ty: Option<&'a SubscriptedType<'db>>,
     pub(super) key: &'a str,
     pub(super) value_ty: Type<'db>,
     pub(super) typed_dict_node: AnyNodeRef<'ast>,
@@ -1752,7 +1753,7 @@ impl<'db> TypedDictKeyAssignment<'_, 'db, '_> {
                     "TypedDict `{}` in {kind} type `{}`",
                     Type::TypedDict(self.typed_dict).display(db, env),
                     full_object_ty.display(db, env),
-                    kind = if full_object_ty.is_union() {
+                    kind = if full_object_ty.ty.is_union() {
                         "union"
                     } else {
                         "intersection"
@@ -2390,6 +2391,7 @@ fn validate_extracted_typed_dict_keys<'db, 'ast>(
     let mut provided_keys = OrderSet::new();
     let mut valid = true;
 
+    let full_object_ty = full_object_ty.map(SubscriptedType::new);
     for (key_name, unpacked_key) in unpacked_keys {
         if ignored_keys.contains(key_name) {
             continue;
@@ -2400,7 +2402,7 @@ fn validate_extracted_typed_dict_keys<'db, 'ast>(
         valid &= TypedDictKeyAssignment {
             context,
             typed_dict,
-            full_object_ty,
+            full_object_ty: full_object_ty.as_ref(),
             key: key_name.as_str(),
             value_ty: unpacked_key.value_ty,
             typed_dict_node: nodes.typed_dict,

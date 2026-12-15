@@ -5,6 +5,7 @@
 use super::call::CallErrorKind;
 use super::context::InferContext;
 use super::mro::DuplicateBaseError;
+use super::subscript::SubscriptedType;
 use super::{
     CallArguments, CallDunderError, ClassBase, ClassLiteral, GenericAlias, KnownClass,
     ModuleLiteralType, StaticClassLiteral, add_inferred_python_version_hint_to_diagnostic,
@@ -4859,12 +4860,12 @@ pub(super) fn typed_dict_subscript_key_lint<'db>(
     }
 }
 
-pub(crate) fn report_invalid_key_on_typed_dict<'db>(
+pub(super) fn report_invalid_key_on_typed_dict<'db>(
     context: &InferContext<'db, '_>,
     typed_dict_node: AnyNodeRef,
     key_node: AnyNodeRef,
     typed_dict: TypedDictType<'db>,
-    full_object_ty: Option<Type<'db>>,
+    full_object_ty: Option<&SubscriptedType<'db>>,
     key_ty: Type<'db>,
     lint: &'static LintMetadata,
 ) {
@@ -4884,7 +4885,7 @@ pub(crate) fn report_invalid_key_on_typed_dict<'db>(
                 diagnostic.annotate(if let Some(full_object_ty) = full_object_ty {
                     context.secondary(typed_dict_node).message(format_args!(
                         "TypedDict `{typed_dict_name}` in {kind} type `{full_object_ty}`",
-                        kind = if full_object_ty.is_union() {
+                        kind = if full_object_ty.ty.is_union() {
                             "union"
                         } else {
                             "intersection"
@@ -4899,8 +4900,10 @@ pub(crate) fn report_invalid_key_on_typed_dict<'db>(
 
                 let existing_keys = typed_dict.items(db).keys().map(Name::as_str);
 
-                if !matches!(full_object_ty, Some(Type::Union(_) | Type::Intersection(_)))
-                    && let Some(suggestion) = did_you_mean(existing_keys, key)
+                if !matches!(
+                    full_object_ty.map(|receiver| receiver.ty),
+                    Some(Type::Union(_) | Type::Intersection(_))
+                ) && let Some(suggestion) = did_you_mean(existing_keys, key)
                 {
                     if let AnyNodeRef::ExprStringLiteral(literal) = key_node {
                         let quoted_suggestion = format!(
@@ -4949,10 +4952,7 @@ pub(crate) fn report_invalid_key_on_typed_dict<'db>(
                 ));
 
                 if let Some(full_object_ty) = full_object_ty {
-                    diagnostic.info(format_args!(
-                        "The full type of the subscripted object is `{}`",
-                        full_object_ty.display(db, env)
-                    ));
+                    full_object_ty.add_note(db, env, &mut diagnostic);
                 }
             }
         }
