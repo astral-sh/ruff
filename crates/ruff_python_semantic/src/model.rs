@@ -1814,6 +1814,7 @@ impl<'a> SemanticModel<'a> {
     }
 
     /// Return the [`TextRange`] at which a name is declared as global in the current [`Scope`].
+    #[inline]
     pub fn global(&self, name: &str) -> Option<TextRange> {
         let global_id = self.scopes[self.scope_id].globals_id()?;
         self.globals[global_id].get(name)
