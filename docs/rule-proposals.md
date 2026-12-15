@@ -123,10 +123,6 @@ diagnostics are emitted in real projects.
 A large number of diagnostics doesn't immediately make a rule `pedantic`, but many false positives
 or diagnostics that reasonable Python users would disagree with do.
 
-For example, security checks that tolerate many false positives to avoid missing potential
-vulnerabilities belong in `pedantic`. More reliable security checks can fit into `correctness`
-or `suspicious`.
-
 If a rule is not overly pedantic, we next consider the intention of the rule. If the main goal is
 detecting code that is incorrect, the options narrow to `correctness` or `suspicious`. Rules in the
 `correctness` category typically cause immediate issues like syntax or runtime errors, or silently
