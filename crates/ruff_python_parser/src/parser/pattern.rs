@@ -143,6 +143,7 @@ impl Parser<'_> {
     fn parse_match_pattern_lhs(&mut self, allow_star_pattern: AllowStarPattern) -> Pattern {
         self.with_recursion(|parser| {
             let start = parser.node_start();
+            let is_parenthesized = parser.at(TokenKind::Lpar);
 
             let mut lhs = match parser.current_token_kind() {
                 TokenKind::Lbrace => Pattern::MatchMapping(parser.parse_match_pattern_mapping()),
@@ -167,7 +168,11 @@ impl Parser<'_> {
                 parser.current_token_kind(),
                 TokenKind::Plus | TokenKind::Minus
             ) {
-                lhs = Pattern::MatchValue(parser.parse_complex_literal_pattern(lhs, start));
+                lhs = Pattern::MatchValue(parser.parse_complex_literal_pattern(
+                    lhs,
+                    start,
+                    is_parenthesized,
+                ));
             }
 
             lhs
@@ -611,6 +616,7 @@ impl Parser<'_> {
         &mut self,
         lhs: Pattern,
         start: TextSize,
+        lhs_is_parenthesized: bool,
     ) -> ast::PatternMatchValue {
         // The pattern nodes exclude grouping parentheses, which are part of the invalid operand.
         let lhs_range = self.node_range(start);
@@ -621,8 +627,17 @@ impl Parser<'_> {
             Operator::Sub
         };
 
+        // test_ok parenthesized_complex_literal_pattern
+        // match value:
+        //     case (-1 - 2j): ...
+
+        // test_err parenthesized_complex_literal_pattern_operands
+        // match value:
+        //     case (1) + 2j: ...
+        //     case (-1) + 2j: ...
+        //     case 1 + (2j): ...
         let lhs_value = if let Pattern::MatchValue(lhs) = lhs {
-            if !is_real_number(&lhs.value) {
+            if lhs_is_parenthesized || !is_real_number(&lhs.value) {
                 self.add_error(ParseErrorType::ExpectedRealNumber, lhs_range);
             }
             lhs.value
@@ -632,10 +647,11 @@ impl Parser<'_> {
         };
 
         let rhs_start = self.node_start();
+        let rhs_is_parenthesized = self.at(TokenKind::Lpar);
         let rhs_pattern = self.parse_match_pattern_lhs(AllowStarPattern::No);
         let rhs_range = self.node_range(rhs_start);
         let rhs_value = if let Pattern::MatchValue(rhs) = rhs_pattern {
-            if !is_complex_number(&rhs.value) {
+            if rhs_is_parenthesized || !is_complex_number(&rhs.value) {
                 self.add_error(ParseErrorType::ExpectedImaginaryNumber, rhs_range);
             }
             rhs.value
