@@ -3207,8 +3207,18 @@ pub enum IrrefutablePatternKind {
 pub struct PatternArguments {
     pub range: TextRange,
     pub node_index: AtomicNodeIndex,
-    pub patterns: ThinVec<Pattern>,
-    pub keywords: Vec<PatternKeyword>,
+    /// Positional and keyword patterns in source order, including in recovered syntax.
+    pub items: Box<[PatternOrKeyword]>,
+}
+
+impl PatternArguments {
+    /// Iterates over positional patterns, including any that follow a keyword during error recovery.
+    pub fn iter_positionals(&self) -> impl DoubleEndedIterator<Item = &Pattern> {
+        self.items.iter().filter_map(|item| match item {
+            PatternOrKeyword::Pattern(pattern) => Some(pattern),
+            PatternOrKeyword::Keyword(_) => None,
+        })
+    }
 }
 
 /// An AST node to represent the keyword arguments to a [`crate::PatternMatchClass`], i.e., the
@@ -3224,56 +3234,23 @@ pub struct PatternKeyword {
     pub pattern: Pattern,
 }
 
-impl PatternArguments {
-    /// Returns an iterator over the patterns and keywords in source order.
-    pub fn iter_source_order(&self) -> PatternArgumentsSourceOrder<'_> {
-        PatternArgumentsSourceOrder {
-            patterns: &self.patterns,
-            keywords: &self.keywords,
-            next_pattern: 0,
-            next_keyword: 0,
+/// A positional pattern or a named attribute pattern in a class pattern.
+#[derive(Debug, Clone, PartialEq)]
+#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
+pub enum PatternOrKeyword {
+    Pattern(Pattern),
+    Keyword(PatternKeyword),
+}
+
+impl PatternOrKeyword {
+    /// Returns the nested pattern, regardless of whether it was passed by keyword.
+    pub const fn pattern(&self) -> &Pattern {
+        match self {
+            Self::Pattern(pattern) => pattern,
+            Self::Keyword(keyword) => &keyword.pattern,
         }
     }
 }
-
-/// The iterator returned by [`PatternArguments::iter_source_order`].
-#[derive(Clone)]
-pub struct PatternArgumentsSourceOrder<'a> {
-    patterns: &'a [Pattern],
-    keywords: &'a [PatternKeyword],
-    next_pattern: usize,
-    next_keyword: usize,
-}
-
-/// An entry in the argument list of a class pattern.
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub enum PatternOrKeyword<'a> {
-    Pattern(&'a Pattern),
-    Keyword(&'a PatternKeyword),
-}
-
-impl<'a> Iterator for PatternArgumentsSourceOrder<'a> {
-    type Item = PatternOrKeyword<'a>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        let pattern = self.patterns.get(self.next_pattern);
-        let keyword = self.keywords.get(self.next_keyword);
-
-        if let Some(pattern) = pattern
-            && keyword.is_none_or(|keyword| pattern.start() <= keyword.start())
-        {
-            self.next_pattern += 1;
-            Some(PatternOrKeyword::Pattern(pattern))
-        } else if let Some(keyword) = keyword {
-            self.next_keyword += 1;
-            Some(PatternOrKeyword::Keyword(keyword))
-        } else {
-            None
-        }
-    }
-}
-
-impl FusedIterator for PatternArgumentsSourceOrder<'_> {}
 
 impl TypeParam {
     pub const fn name(&self) -> &Identifier {
@@ -3970,8 +3947,6 @@ pub type Suite = ThinVec<Stmt>;
 
 pub type DecoratorList = ThinVec<Decorator>;
 
-pub type Patterns = ThinVec<Pattern>;
-
 pub type ParameterWithDefaults = ThinVec<ParameterWithDefault>;
 
 /// The kind of escape command as defined in [IPython Syntax] in the IPython codebase.
@@ -4241,7 +4216,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<StmtClassDef>(), 80);
         assert_eq!(std::mem::size_of::<StmtTry>(), 64);
         assert_eq!(std::mem::size_of::<Mod>(), 32);
-        assert_eq!(std::mem::size_of::<Pattern>(), 72);
+        assert_eq!(std::mem::size_of::<Pattern>(), 64);
         assert_eq!(std::mem::size_of::<Parameters>(), 56);
         assert_eq!(std::mem::size_of::<Arguments>(), 32);
         assert_eq!(std::mem::size_of::<Expr>(), 56);
