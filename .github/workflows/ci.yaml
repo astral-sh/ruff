@@ -1753,11 +1753,21 @@ jobs:
           # appear to provide much useful insight for our walltime benchmarks right now
           # (see https://github.com/astral-sh/ruff/pull/20419)
           CODSPEED_PERF_ENABLED: false
+          TY_BENCH_CPU_INFO: "1"
           # Benchmarks manage any disposable uv environments they create.
           UV_LOCKED: 0
         with:
           mode: walltime
           run: uv run --locked --only-dev cargo codspeed run -m walltime
+
+      - name: Show CPU and cache topology
+        continue-on-error: true
+        run: |
+          echo "RAYON_NUM_THREADS=${RAYON_NUM_THREADS:-unset}"
+          if [[ -r /sys/fs/cgroup/cpu.max ]]; then
+            echo "cpu.max=$(cat /sys/fs/cgroup/cpu.max)"
+          fi
+          lscpu --extended=CPU,CORE,SOCKET,NODE,CACHE
 
   required-checks-passed:
     name: "all required checks passed"

@@ -1,5 +1,6 @@
 use divan::{Bencher, bench};
 use std::fmt::{Display, Formatter};
+use std::sync::Mutex;
 
 use rayon::ThreadPoolBuilder;
 use ruff_benchmark::real_world_projects::{
@@ -235,6 +236,8 @@ fn run_single_threaded(bencher: Bencher, benchmark: &Benchmark) {
         });
 }
 
+static WORKER_AFFINITY: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
 #[track_caller]
 fn run_multithreaded(bencher: Bencher, benchmark: &Benchmark) {
     let thread_pool = ThreadPoolBuilder::new().build().unwrap();
@@ -247,6 +250,20 @@ fn run_multithreaded(bencher: Bencher, benchmark: &Benchmark) {
                 db
             })
         });
+
+    if std::env::var_os("TY_BENCH_CPU_INFO").is_some() {
+        let allowed_cpus = thread_pool.broadcast(|_| {
+            let status = std::fs::read_to_string("/proc/thread-self/status").ok()?;
+            let cpus = status
+                .lines()
+                .find_map(|line| line.strip_prefix("Cpus_allowed_list:"))?;
+            Some(cpus.trim().to_owned())
+        });
+        WORKER_AFFINITY.lock().unwrap().push(format!(
+            "{benchmark}: workers={}, allowed_cpus={allowed_cpus:?}",
+            thread_pool.current_num_threads()
+        ));
+    }
 }
 
 #[bench(sample_size = 2, sample_count = 3)]
@@ -333,4 +350,8 @@ fn main() {
     }
 
     divan::main();
+
+    for affinity in WORKER_AFFINITY.lock().unwrap().iter() {
+        tracing::info!("Rayon worker CPU affinity for {affinity}");
+    }
 }
