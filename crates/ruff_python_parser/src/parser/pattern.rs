@@ -612,6 +612,8 @@ impl Parser<'_> {
         lhs: Pattern,
         start: TextSize,
     ) -> ast::PatternMatchValue {
+        // The pattern nodes exclude grouping parentheses, which are part of the invalid operand.
+        let lhs_range = self.node_range(start);
         let operator = if self.eat(TokenKind::Plus) {
             Operator::Add
         } else {
@@ -621,22 +623,24 @@ impl Parser<'_> {
 
         let lhs_value = if let Pattern::MatchValue(lhs) = lhs {
             if !is_real_number(&lhs.value) {
-                self.add_error(ParseErrorType::ExpectedRealNumber, &lhs);
+                self.add_error(ParseErrorType::ExpectedRealNumber, lhs_range);
             }
             lhs.value
         } else {
-            self.add_error(ParseErrorType::ExpectedRealNumber, &lhs);
+            self.add_error(ParseErrorType::ExpectedRealNumber, lhs_range);
             Box::new(recovery::pattern_to_expr(lhs))
         };
 
+        let rhs_start = self.node_start();
         let rhs_pattern = self.parse_match_pattern_lhs(AllowStarPattern::No);
+        let rhs_range = self.node_range(rhs_start);
         let rhs_value = if let Pattern::MatchValue(rhs) = rhs_pattern {
             if !is_complex_number(&rhs.value) {
-                self.add_error(ParseErrorType::ExpectedImaginaryNumber, &rhs);
+                self.add_error(ParseErrorType::ExpectedImaginaryNumber, rhs_range);
             }
             rhs.value
         } else {
-            self.add_error(ParseErrorType::ExpectedImaginaryNumber, &rhs_pattern);
+            self.add_error(ParseErrorType::ExpectedImaginaryNumber, rhs_range);
             Box::new(recovery::pattern_to_expr(rhs_pattern))
         };
 
