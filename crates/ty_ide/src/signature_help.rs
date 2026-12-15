@@ -719,6 +719,33 @@ def ab(a: str):
     }
 
     #[test]
+    fn signature_help_literal_dictionary_unpacking_typed_dict() {
+        let test = cursor_test(
+            r#"
+            from typing import TypedDict
+
+            class Options(TypedDict):
+                name: str
+
+            def f[T](*, verbose: bool = False, name: T) -> T: ...
+
+            f(**{**Options(name="test")}<CURSOR>)
+            "#,
+        );
+
+        let result = test.signature_help().expect("Should have signature help");
+        let signature = &result.signatures[0];
+        assert_eq!(signature.active_parameter, Some(1));
+        let name_type = format!(
+            "{}",
+            signature.parameters[1]
+                .ty
+                .display(&test.db, &test.db.program_environment())
+        );
+        assert_eq!(name_type, "str");
+    }
+
+    #[test]
     fn signature_help_overload_literal_list_arity() {
         let test = cursor_test(
             r#"

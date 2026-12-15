@@ -9666,16 +9666,16 @@ fn select_paramspec_arguments<'a, 'db>(
                 *variadic = suffix;
                 has_forwarded_argument = true;
             }
-            CallArgument::Keywords(argument) => {
-                has_forwarded_argument |= argument.is_complete();
-                if let KeywordArgument::Known { keywords, .. } = argument {
-                    keywords.keys = keywords
-                        .keys
-                        .iter()
-                        .filter(|(name, _)| !prefix.iter().any(|p| p.keyword_name() == Some(name)))
-                        .cloned()
-                        .collect();
-                }
+            CallArgument::Keywords(KeywordArgument::Known { keywords, .. }) => {
+                // We can remove the wrapper's keywords even if the dictionary also
+                // contains optional or undeclared keys.
+                keywords.keys = keywords
+                    .keys
+                    .iter()
+                    .filter(|(name, _)| !prefix.iter().any(|p| p.keyword_name() == Some(name)))
+                    .cloned()
+                    .collect();
+                has_forwarded_argument = true;
             }
             _ => {}
         }
