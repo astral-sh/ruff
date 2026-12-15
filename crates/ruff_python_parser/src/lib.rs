@@ -760,34 +760,25 @@ mod tests {
     }
 
     #[test]
-    fn dictionary_entries_are_nodes_in_source_order() -> Result<(), ParseError> {
-        let source = "{(key): (value), **(rest)}";
+    fn dictionary_children_in_source_order() -> Result<(), ParseError> {
+        let source = "{**(first), (key): {a: b, **c}, **(rest)}";
         let parsed = parse_expression(source)?;
         let dict = parsed
             .expr()
             .as_dict_expr()
             .expect("fixture is a dictionary");
-        let [pair, unpack] = dict.items().as_array().expect("fixture has two entries");
-
+        let expected = ["first", "key", "{a: b, **c}", "rest"];
         assert!(
             dict.children()
-                .eq([pair.syntax_node(), unpack.syntax_node()])
+                .map(|child| &source[child.range()])
+                .eq(expected)
         );
         assert!(
-            pair.children()
+            dict.descendants()
+                .skip(1)
                 .map(|child| &source[child.range()])
-                .eq(["key", "value"])
+                .eq(["first", "key", "{a: b, **c}", "a", "b", "c", "rest"])
         );
-        assert!(unpack.key().is_none());
-        assert!(unpack.children().eq([unpack.value().syntax_node()]));
-        assert!(dict.descendants().map(AstNode::node_kind).eq([
-            NodeKind::ExprDict,
-            NodeKind::DictItem,
-            NodeKind::ExprName,
-            NodeKind::ExprName,
-            NodeKind::DictItem,
-            NodeKind::ExprName,
-        ]));
         Ok(())
     }
 
@@ -988,10 +979,10 @@ mod tests {
         }
 
         let source = parse_module(
-            "match value:\n    case {Keys.item: result}:\n        sink({'old': [Keys.item]}, 'old' f'{Keys.item}')\n",
+            "match value:\n    case {Keys.item: result}:\n        sink({'old': [Keys.item], **Keys.item}, 'old' f'{Keys.item}')\n",
         )?;
         let expected = parse_module(
-            "match value:\n    case {None: result}:\n        sink({'new': [None]}, 'new' f'{None}')\n",
+            "match value:\n    case {None: result}:\n        sink({'new': [None], **None}, 'new' f'{None}')\n",
         )?;
         let mut builder = Builder::default();
         let root = builder.rewrite_node(source.root(), &mut ReplaceTokens);

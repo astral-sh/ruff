@@ -1574,7 +1574,10 @@ impl<'m> ContextCursor<'m> {
             AnyNode::ExprList(expr) => expr.elts().iter().any(contains),
             AnyNode::ExprTuple(expr) => expr.elts().iter().any(contains),
             AnyNode::ExprSet(expr) => expr.elts().iter().any(contains),
-            AnyNode::DictItem(_) => true,
+            AnyNode::ExprDict(dict) => dict
+                .items()
+                .iter()
+                .any(|item| item.range().contains_range(self.range)),
 
             // with_item := expression
             AnyNode::WithItem(item) => contains(item.context_expr()),

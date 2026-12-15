@@ -68,8 +68,8 @@ fn is_call_insecure(arguments: ast::Arguments<'_>) -> bool {
                 "select" => match argument.classify() {
                     ExprKind::Dict(dict) => {
                         if dict.items().iter().any(|item| {
-                            item.key().is_some_and(|key| !key.is_string_literal_expr())
-                                || !item.value().is_string_literal_expr()
+                            item.key.is_some_and(|key| !key.is_string_literal_expr())
+                                || !item.value.is_string_literal_expr()
                         }) {
                             return true;
                         }

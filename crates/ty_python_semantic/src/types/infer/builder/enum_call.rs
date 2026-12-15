@@ -816,7 +816,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let mut has_opaque_keys = false;
         let env = self.program_environment();
         for item in dict.items() {
-            let Some(key) = item.key() else {
+            let Some(key) = item.key else {
                 return EnumMembersArgParseResult::Invalid;
             };
             let key_ty = self.expression_type(key);
@@ -830,7 +830,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 return EnumMembersArgParseResult::Invalid;
             };
             let name = Name::new(string_lit.value(db));
-            members.insert(name, item.value());
+            members.insert(name, item.value);
         }
         if has_opaque_keys {
             EnumMembersArgParseResult::Unknown

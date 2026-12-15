@@ -729,12 +729,11 @@ impl<'a, 'db> CallArguments<'a, 'db> {
                         BuildHasherDefault::default(),
                     );
                     let all_entries_known = items.iter().all(|item| {
-                        let Some(ExprKind::StringLiteral(key)) =
-                            item.key().map(ast::Expr::classify)
+                        let Some(ExprKind::StringLiteral(key)) = item.key.map(ast::Expr::classify)
                         else {
                             return false;
                         };
-                        let Some(value_ty) = expression_type(item.value()) else {
+                        let Some(value_ty) = expression_type(item.value) else {
                             return false;
                         };
                         // Replacing a duplicate key preserves its first position in the dictionary.

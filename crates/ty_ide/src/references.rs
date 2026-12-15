@@ -982,16 +982,22 @@ impl<'a> LocalReferencesFinder<'a> {
     fn enclosing_slots_class(&self) -> Option<ast::StmtClassDef<'a>> {
         let mut ancestors = self.ancestors.iter().rev().copied();
         let string = ancestors.next()?.cast::<ast::ExprStringLiteral>()?;
-        let parent = ancestors.next()?;
-        let container = match parent.classify() {
-            AnyNode::ExprTuple(_) | AnyNode::ExprList(_) | AnyNode::ExprSet(_) => parent,
-            AnyNode::DictItem(item) if item.key()?.is_same_node(string) => ancestors.next()?,
-            _ => return None,
-        };
+        let container = ancestors.next()?;
 
         // The container must be the value of an assignment to `__slots__`.
         if !is_slots_assignment(ancestors.next()?, container) {
             return None;
+        }
+
+        match container.classify() {
+            AnyNode::ExprTuple(_) | AnyNode::ExprList(_) | AnyNode::ExprSet(_) => {}
+            // A dictionary value documents the slot. Only its key names the attribute.
+            AnyNode::ExprDict(dict)
+                if dict
+                    .iter_keys()
+                    .flatten()
+                    .any(|key| key.is_same_node(string)) => {}
+            _ => return None,
         }
 
         // That assignment must live directly in a class body.

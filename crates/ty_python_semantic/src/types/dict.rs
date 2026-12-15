@@ -24,13 +24,13 @@ pub(super) fn dict_literal_key_value_types<'db>(
         values: &mut UnionBuilder<'db>,
     ) -> Option<()> {
         for item in dict.items() {
-            let (key, value) = if let Some(key) = item.key() {
-                (expression_type(key), expression_type(item.value()))
-            } else if let ExprKind::Dict(unpacked) = item.value().classify() {
+            let (key, value) = if let Some(key) = item.key {
+                (expression_type(key), expression_type(item.value))
+            } else if let ExprKind::Dict(unpacked) = item.value.classify() {
                 extend(db, env, unpacked, expression_type, keys, values)?;
                 continue;
             } else {
-                expression_type(item.value()).unpack_keys_and_items(db, env)?
+                expression_type(item.value).unpack_keys_and_items(db, env)?
             };
             keys.add_in_place(key);
             values.add_in_place(value);

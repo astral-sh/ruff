@@ -95,7 +95,6 @@ impl_as_format!(
     Arguments,
     Parameters,
     Parameter,
-    DictItem,
     Keyword,
     Alias,
     WithItem,
@@ -1678,22 +1677,6 @@ impl<'ast> IntoFormat<PyFormatContext<'ast>> for ast::Parameter<'_> {
         FormatOwnedWithRule<Self, crate::other::parameter::FormatParameter, PyFormatContext<'ast>>;
     fn into_format(self) -> Self::Format {
         FormatOwnedWithRule::new(self, crate::other::parameter::FormatParameter::default())
-    }
-}
-
-impl FormatRule<ast::DictItem<'_>, PyFormatContext<'_>>
-    for crate::other::dict_item::FormatDictItem
-{
-    #[inline]
-    fn fmt(&self, node: &ast::DictItem<'_>, f: &mut PyFormatter) -> FormatResult<()> {
-        FormatNodeRule::<ast::kind::DictItem>::fmt(self, *node, f)
-    }
-}
-impl<'ast> IntoFormat<PyFormatContext<'ast>> for ast::DictItem<'_> {
-    type Format =
-        FormatOwnedWithRule<Self, crate::other::dict_item::FormatDictItem, PyFormatContext<'ast>>;
-    fn into_format(self) -> Self::Format {
-        FormatOwnedWithRule::new(self, crate::other::dict_item::FormatDictItem::default())
     }
 }
 

@@ -81,7 +81,7 @@ pub(crate) struct Parser<'src> {
     expr_scratch: ScratchBuffer<BuildId<ast::kind::Expr>>,
 
     /// Dictionary entries awaiting a contiguous list in the arena.
-    dict_item_scratch: ScratchBuffer<BuildId<ast::kind::DictItem>>,
+    dict_item_scratch: ScratchBuffer<build::DictItem>,
 
     /// Reusable, nesting-safe scratch storage for call arguments in source order.
     argument_scratch: ScratchBuffer<ast::ArgumentId>,

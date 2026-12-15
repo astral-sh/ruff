@@ -436,7 +436,7 @@ impl<'db> StaticClassLiteral<'db> {
             ExprKind::Dict(dictionary) => dictionary
                 .items()
                 .iter()
-                .map(|item| item.key().and_then(literal_slot_name))
+                .map(|item| item.key.and_then(literal_slot_name))
                 .collect(),
             _ => None,
         };

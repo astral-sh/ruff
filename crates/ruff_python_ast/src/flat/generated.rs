@@ -2397,10 +2397,10 @@ impl Builder {
 impl<'a> crate::ExprDict<'a> {
     #[expect(unsafe_code)]
     #[inline]
-    pub fn items(self) -> NodeList<'a, crate::kind::DictItem> {
+    pub fn items(self) -> crate::flat::DictItems<'a> {
         let word = self.syntax_node().row.expr_dict_items();
         // SAFETY: `push_expr_dict` validates `items` before storing it.
-        unsafe { List::from_validated(self.syntax_node().ast, word) }
+        unsafe { super::DictItems(List::from_validated(self.syntax_node().ast, word)) }
     }
 }
 impl NodeType for crate::kind::ExprSet {
@@ -4507,60 +4507,6 @@ impl<'a> crate::Parameter<'a> {
         }
     }
 }
-impl NodeType for crate::kind::DictItem {
-    type Borrowed<'ast> = crate::DictItem<'ast>;
-    const KIND: Option<NodeKind> = Some(NodeKind::DictItem);
-
-    #[inline]
-    fn matches(kind: NodeKind) -> bool {
-        kind == NodeKind::DictItem
-    }
-}
-impl std::fmt::Debug for crate::DictItem<'_> {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        let v = *self;
-        f.debug_struct("DictItem")
-            .field("range", &v.range())
-            .field("node_index", &v.node_index())
-            .field("key", &v.key())
-            .field("value", &v.value())
-            .finish()
-    }
-}
-impl Builder {
-    #[inline]
-    fn push_dict_item(
-        &mut self,
-        range: ruff_text_size::TextRange,
-        [key, value]: [u64; 2],
-    ) -> BuildId<crate::kind::DictItem> {
-        let mut row = Row::new(NodeKind::DictItem);
-        self.validate_child::<crate::kind::Expr, true>(split_words(key)[0]);
-        row.set_dict_item_key(split_words(key)[0]);
-        self.validate_child::<crate::kind::Expr, false>(split_words(value)[0]);
-        row.set_dict_item_value(split_words(value)[0]);
-        self.push(row, range)
-    }
-}
-impl<'a> crate::DictItem<'a> {
-    #[expect(unsafe_code)]
-    #[inline]
-    pub fn key(self) -> Option<crate::Expr<'a>> {
-        let word = u64::from(self.syntax_node().row.dict_item_key());
-        // SAFETY: `push_dict_item` validates `key` before storing it.
-        unsafe {
-            self.syntax_node()
-                .stored_optional_child(split_words(word)[0])
-        }
-    }
-    #[expect(unsafe_code)]
-    #[inline]
-    pub fn value(self) -> crate::Expr<'a> {
-        let word = u64::from(self.syntax_node().row.dict_item_value());
-        // SAFETY: `push_dict_item` validates `value` before storing it.
-        unsafe { self.syntax_node().stored_child(split_words(word)[0]) }
-    }
-}
 impl NodeType for crate::kind::Keyword {
     type Borrowed<'ast> = crate::Keyword<'ast>;
     const KIND: Option<NodeKind> = Some(NodeKind::Keyword);
@@ -5603,7 +5549,7 @@ impl Builder {
             .cast(),
             AnyNode::ExprDict(node) => build::ExprDict {
                 range: node.range(),
-                items: self.map_list(node.items(), |b, child| b.copy_with(child, rewriter)),
+                items: node.items().copy_to(self, rewriter),
             }
             .emit(self)
             .cast(),
@@ -5923,13 +5869,6 @@ impl Builder {
                     .annotation()
                     .map(|child| self.copy_with(child, rewriter)),
                 default: node.default().map(|child| self.copy_with(child, rewriter)),
-            }
-            .emit(self)
-            .cast(),
-            AnyNode::DictItem(node) => build::DictItem {
-                range: node.range(),
-                key: node.key().map(|child| self.copy_with(child, rewriter)),
-                value: self.copy_with(node.value(), rewriter),
             }
             .emit(self)
             .cast(),
@@ -6439,7 +6378,10 @@ impl<'a> crate::ExprDict<'a> {
     ) {
         let node = self;
         for item in node.items() {
-            visitor.visit_dict_item(item);
+            if let Some(key) = item.key {
+                visitor.visit_expr(key);
+            }
+            visitor.visit_expr(item.value);
         }
     }
 }
@@ -6900,19 +6842,6 @@ impl<'a> crate::Parameter<'a> {
         }
     }
 }
-impl<'a> crate::DictItem<'a> {
-    #[inline]
-    pub(super) fn visit_source_order(
-        self,
-        visitor: &mut (impl super::visitor::source_order::SourceOrderVisitor<'a> + ?Sized),
-    ) {
-        let node = self;
-        if let Some(item) = node.key() {
-            visitor.visit_expr(item);
-        }
-        visitor.visit_expr(node.value());
-    }
-}
 impl<'a> crate::Keyword<'a> {
     #[inline]
     pub(super) fn visit_source_order(
@@ -7129,7 +7058,6 @@ impl<'a> AnyNode<'a> {
             Self::Arguments(node) => node.visit_source_order(visitor),
             Self::Parameters(node) => node.visit_source_order(visitor),
             Self::Parameter(node) => node.visit_source_order(visitor),
-            Self::DictItem(node) => node.visit_source_order(visitor),
             Self::Keyword(node) => node.visit_source_order(visitor),
             Self::Alias(node) => node.visit_source_order(visitor),
             Self::WithItem(node) => node.visit_source_order(visitor),
@@ -7273,6 +7201,11 @@ impl<'a> PatternKind<'a> {
 pub mod build {
     use super::super::Emit;
     use super::{ABSENT, AstNodeId, BuildId, Builder, Word};
+    #[derive(Debug, Clone, Copy)]
+    pub struct DictItem {
+        pub key: Option<BuildId<crate::kind::Expr>>,
+        pub value: BuildId<crate::kind::Expr>,
+    }
     #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
     pub struct DebugText<'a> {
         pub leading: &'a str,
@@ -8521,7 +8454,7 @@ pub mod build {
     #[derive(Debug)]
     pub struct ExprDict {
         pub range: ruff_text_size::TextRange,
-        pub items: super::super::ListId<AstNodeId<crate::kind::DictItem>>,
+        pub items: super::super::DictItemsId,
     }
     impl Emit for ExprDict {
         type Output = crate::kind::ExprDict;
@@ -9154,21 +9087,6 @@ pub mod build {
             let annotation = self.annotation.map_or(0, |id| u64::from(id.slot));
             let default = self.default.map_or(0, |id| u64::from(id.slot));
             builder.push_parameter(self.range, [kind, name, annotation, default])
-        }
-    }
-    #[derive(Debug)]
-    pub struct DictItem {
-        pub range: ruff_text_size::TextRange,
-        pub key: Option<BuildId<crate::kind::Expr>>,
-        pub value: BuildId<crate::kind::Expr>,
-    }
-    impl Emit for DictItem {
-        type Output = crate::kind::DictItem;
-        #[inline]
-        fn emit(self, builder: &mut Builder) -> BuildId<Self::Output> {
-            let key = self.key.map_or(0, |id| u64::from(id.slot));
-            let value = u64::from(self.value.slot);
-            builder.push_dict_item(self.range, [key, value])
         }
     }
     #[derive(Debug)]
@@ -10169,7 +10087,7 @@ pub(crate) mod fields {
     #[derive(Clone, Copy)]
     pub struct ExprDictFields<'a> {
         pub node: crate::ExprDict<'a>,
-        pub items: NodeList<'a, crate::kind::DictItem>,
+        pub items: crate::flat::DictItems<'a>,
     }
     impl Ranged for ExprDictFields<'_> {
         #[inline]
@@ -11143,29 +11061,6 @@ pub(crate) mod fields {
                 name: self.name(),
                 annotation: self.annotation(),
                 default: self.default(),
-            }
-        }
-    }
-    #[derive(Clone, Copy)]
-    pub struct DictItemFields<'a> {
-        pub node: crate::DictItem<'a>,
-        pub key: Option<crate::Expr<'a>>,
-        pub value: crate::Expr<'a>,
-    }
-    impl Ranged for DictItemFields<'_> {
-        #[inline]
-        fn range(&self) -> ruff_text_size::TextRange {
-            self.node.range()
-        }
-    }
-    impl<'a> crate::DictItem<'a> {
-        /// Returns this node and its fields for destructuring.
-        #[inline]
-        pub fn fields(self) -> DictItemFields<'a> {
-            DictItemFields {
-                node: self,
-                key: self.key(),
-                value: self.value(),
             }
         }
     }
@@ -12990,7 +12885,6 @@ pub(crate) mod fields {
         Arguments(ArgumentsFields<'a>),
         Parameters(ParametersFields<'a>),
         Parameter(ParameterFields<'a>),
-        DictItem(DictItemFields<'a>),
         Keyword(KeywordFields<'a>),
         Alias(AliasFields<'a>),
         WithItem(WithItemFields<'a>),
@@ -13124,7 +13018,6 @@ pub(crate) mod fields {
                 AnyNode::Arguments(node) => AnyFields::Arguments(node.fields()),
                 AnyNode::Parameters(node) => AnyFields::Parameters(node.fields()),
                 AnyNode::Parameter(node) => AnyFields::Parameter(node.fields()),
-                AnyNode::DictItem(node) => AnyFields::DictItem(node.fields()),
                 AnyNode::Keyword(node) => AnyFields::Keyword(node.fields()),
                 AnyNode::Alias(node) => AnyFields::Alias(node.fields()),
                 AnyNode::WithItem(node) => AnyFields::WithItem(node.fields()),
@@ -13197,7 +13090,6 @@ pub enum AnyNode<'a> {
     Arguments(crate::Arguments<'a>),
     Parameters(crate::Parameters<'a>),
     Parameter(crate::Parameter<'a>),
-    DictItem(crate::DictItem<'a>),
     Keyword(crate::Keyword<'a>),
     Alias(crate::Alias<'a>),
     WithItem(crate::WithItem<'a>),
@@ -13323,7 +13215,6 @@ impl<'a> SyntaxNode<'a> {
             NodeKind::Arguments => AnyNode::Arguments(self.retype()),
             NodeKind::Parameters => AnyNode::Parameters(self.retype()),
             NodeKind::Parameter => AnyNode::Parameter(self.retype()),
-            NodeKind::DictItem => AnyNode::DictItem(self.retype()),
             NodeKind::Keyword => AnyNode::Keyword(self.retype()),
             NodeKind::Alias => AnyNode::Alias(self.retype()),
             NodeKind::WithItem => AnyNode::WithItem(self.retype()),
@@ -13495,7 +13386,6 @@ impl SyntaxNode<'_> {
             NodeKind::Arguments => std::fmt::Debug::fmt(&self.retype::<crate::Arguments>(), f),
             NodeKind::Parameters => std::fmt::Debug::fmt(&self.retype::<crate::Parameters>(), f),
             NodeKind::Parameter => std::fmt::Debug::fmt(&self.retype::<crate::Parameter>(), f),
-            NodeKind::DictItem => std::fmt::Debug::fmt(&self.retype::<crate::DictItem>(), f),
             NodeKind::Keyword => std::fmt::Debug::fmt(&self.retype::<crate::Keyword>(), f),
             NodeKind::Alias => std::fmt::Debug::fmt(&self.retype::<crate::Alias>(), f),
             NodeKind::WithItem => std::fmt::Debug::fmt(&self.retype::<crate::WithItem>(), f),
@@ -13988,12 +13878,6 @@ impl<'a> SyntaxNode<'a> {
     pub fn is_parameter(self) -> bool {
         self.node_kind() == NodeKind::Parameter
     }
-    pub fn as_dict_item(self) -> Option<crate::DictItem<'a>> {
-        self.cast()
-    }
-    pub fn is_dict_item(self) -> bool {
-        self.node_kind() == NodeKind::DictItem
-    }
     pub fn as_keyword(self) -> Option<crate::Keyword<'a>> {
         self.cast()
     }
@@ -14160,7 +14044,6 @@ impl<'a> AnyNode<'a> {
             Self::Arguments(node) => node.syntax_node(),
             Self::Parameters(node) => node.syntax_node(),
             Self::Parameter(node) => node.syntax_node(),
-            Self::DictItem(node) => node.syntax_node(),
             Self::Keyword(node) => node.syntax_node(),
             Self::Alias(node) => node.syntax_node(),
             Self::WithItem(node) => node.syntax_node(),
@@ -14528,10 +14411,6 @@ pub(super) fn same_fields(left: SyntaxNode<'_>, right: SyntaxNode<'_>) -> bool {
                 && left.name() == right.name()
                 && left.annotation() == right.annotation()
                 && left.default() == right.default()
-        }
-        AnyNode::DictItem(left) => {
-            let right = right.retype::<crate::DictItem>();
-            left.key() == right.key() && left.value() == right.value()
         }
         AnyNode::Keyword(left) => {
             let right = right.retype::<crate::Keyword>();
@@ -15059,12 +14938,6 @@ impl<'a> From<crate::Parameters<'a>> for SyntaxNode<'a> {
 impl<'a> From<crate::Parameter<'a>> for SyntaxNode<'a> {
     #[inline]
     fn from(node: crate::Parameter<'a>) -> Self {
-        node.syntax_node()
-    }
-}
-impl<'a> From<crate::DictItem<'a>> for SyntaxNode<'a> {
-    #[inline]
-    fn from(node: crate::DictItem<'a>) -> Self {
         node.syntax_node()
     }
 }
@@ -15680,12 +15553,6 @@ impl<'a> From<crate::Parameter<'a>> for AnyNode<'a> {
         Self::Parameter(node)
     }
 }
-impl<'a> From<crate::DictItem<'a>> for AnyNode<'a> {
-    #[inline]
-    fn from(node: crate::DictItem<'a>) -> Self {
-        Self::DictItem(node)
-    }
-}
 impl<'a> From<crate::Keyword<'a>> for AnyNode<'a> {
     #[inline]
     fn from(node: crate::Keyword<'a>) -> Self {
@@ -15990,7 +15857,6 @@ impl AnyNode<'_> {
             Self::Arguments(_) => NodeKind::Arguments,
             Self::Parameters(_) => NodeKind::Parameters,
             Self::Parameter(_) => NodeKind::Parameter,
-            Self::DictItem(_) => NodeKind::DictItem,
             Self::Keyword(_) => NodeKind::Keyword,
             Self::Alias(_) => NodeKind::Alias,
             Self::WithItem(_) => NodeKind::WithItem,

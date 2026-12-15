@@ -946,9 +946,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         self.type_expression_context()
                     ),
                 ) && let Some([item]) = dict.items().as_array()
-                    && let Some(key) = item.key()
+                    && let Some(key) = item.key
                 {
-                    let value = item.value();
+                    let value = item.value;
                     let mut speculative = self.speculate_without_diagnostics();
                     let key_type = speculative.infer_type_expression(key);
                     let value_type = speculative.infer_type_expression(value);
