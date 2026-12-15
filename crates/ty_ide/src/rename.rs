@@ -369,6 +369,12 @@ value = 0
     }
 
     #[test]
+    fn cannot_rename_unbound_variadic_parameter() {
+        let test = cursor_test("def f(**kw<CURSOR>args, **kwargs): return kwargs");
+        assert_eq!(test.rename("options"), "Cannot rename");
+    }
+
+    #[test]
     fn rename_parameter() {
         let test = cursor_test(
             "

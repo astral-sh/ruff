@@ -5733,10 +5733,10 @@ impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {
     }
 
     fn visit_parameters(&mut self, parameters: &'ast ast::Parameters) {
-        // Intentionally avoid walking default expressions, as we handle them in the enclosing
-        // scope.
-        for parameter in parameters.iter().map(ast::AnyParameterRef::as_parameter) {
-            self.visit_parameter(parameter);
+        // Defaults are handled in the enclosing scope. Index every annotation, even on
+        // repeated variadic parameters that don't introduce a binding.
+        for parameter in parameters.iter_source_order() {
+            self.visit_parameter(parameter.as_parameter());
         }
     }
 

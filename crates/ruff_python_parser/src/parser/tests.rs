@@ -663,7 +663,7 @@ fn keyword_parameters_follow_source_order() {
 #[test]
 fn recovered_parameters_keep_written_and_binding_order() {
     let parsed = parse_unchecked(
-        "def f(**old, x, /, *first, *discarded, y, **last, z): pass",
+        "def f(**old, x, /, *first, *second, y, **last, z): pass",
         ParseOptions::from(Mode::Module),
     )
     .try_into_module()
@@ -673,7 +673,9 @@ fn recovered_parameters_keep_written_and_binding_order() {
         panic!("expected one function")
     };
     let parameters = &function.parameters;
-    assert_eq!(parameters.len(), 5);
+    assert_eq!(parameters.len(), 7);
+    assert!(!parameters.includes("old"));
+    assert!(!parameters.includes("second"));
     assert!(
         parameters
             .items_in_binding_order()
@@ -685,7 +687,7 @@ fn recovered_parameters_keep_written_and_binding_order() {
             .iter_source_order()
             .map(|p| p.name().as_str())
             .collect::<Vec<_>>(),
-        ["x", "first", "y", "last", "z"],
+        ["old", "x", "first", "second", "y", "last", "z"],
     );
     assert_eq!(
         parameters

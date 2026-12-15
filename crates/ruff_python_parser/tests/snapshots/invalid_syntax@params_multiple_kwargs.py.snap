@@ -45,6 +45,18 @@ Module(
                             ),
                             Kwarg(
                                 Parameter {
+                                    range: 11..20,
+                                    node_index: NodeIndex(None),
+                                    name: Identifier {
+                                        id: Name("kwargs1"),
+                                        range: 13..20,
+                                        node_index: NodeIndex(None),
+                                    },
+                                    annotation: None,
+                                },
+                            ),
+                            Kwarg(
+                                Parameter {
                                     range: 22..31,
                                     node_index: NodeIndex(None),
                                     name: Identifier {

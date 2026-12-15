@@ -3426,6 +3426,7 @@ impl Parameters {
         })
     }
 
+    /// Returns the first `*args` parameter, even if error recovery preserved more than one.
     pub fn vararg(&self) -> Option<&Parameter> {
         self.items.iter().find_map(|item| match item {
             ParameterItem::Vararg(p) => Some(p),
@@ -3433,6 +3434,7 @@ impl Parameters {
         })
     }
 
+    /// Returns the last `**kwargs` parameter, even if error recovery preserved more than one.
     pub fn kwarg(&self) -> Option<&Parameter> {
         self.items.iter().rev().find_map(|item| match item {
             ParameterItem::Kwarg(p) => Some(p),
@@ -3470,7 +3472,7 @@ impl Parameters {
         })
     }
 
-    /// Visits parameters that can have defaults and returns `*args` and `**kwargs`.
+    /// Visits parameters that can have defaults and returns the first `*args` and last `**kwargs`.
     /// Callers that process variadic parameters last can do so in the same pass.
     pub fn split_variadic<'a>(
         &'a self,
@@ -3502,7 +3504,7 @@ impl Parameters {
             .position(|p| p.parameter.name.as_str() == name)
     }
 
-    /// Iterates parameters in source order, including in recovered syntax.
+    /// Iterates all parameters in source order, including repeated `*args` and `**kwargs`.
     pub fn iter_source_order(
         &self,
     ) -> impl DoubleEndedIterator<Item = AnyParameterRef<'_>> + ExactSizeIterator + FusedIterator + Clone
@@ -3510,7 +3512,7 @@ impl Parameters {
         self.items.iter().map(ParameterItem::as_ref)
     }
 
-    /// Iterates parameter roles and nodes in argument-binding order, including in recovered syntax.
+    /// Iterates parameter roles and nodes in the same binding order as [`Self::iter`].
     pub fn items_in_binding_order(&self) -> impl DoubleEndedIterator<Item = &ParameterItem> {
         let items = self.items.iter();
         if self.is_in_binding_order() {
@@ -3558,6 +3560,9 @@ impl Parameters {
     }
 
     /// Iterates parameters in argument-binding order.
+    ///
+    /// In recovered signatures, only the first `*args` and the last `**kwargs` bind.
+    /// Use [`Self::iter_source_order`] to visit every written parameter.
     pub fn iter(&self) -> impl DoubleEndedIterator<Item = AnyParameterRef<'_>> {
         if self.is_in_binding_order() {
             itertools::Either::Left(self.iter_source_order())
@@ -3574,6 +3579,7 @@ impl Parameters {
             .chain(std::iter::once_with(|| self.kwarg().map(AnyParameterRef::Variadic)).flatten())
     }
 
+    /// Returns the number of written parameters, including repeated variadic parameters.
     pub fn len(&self) -> usize {
         self.items.len()
     }
@@ -3582,8 +3588,9 @@ impl Parameters {
         self.items.is_empty()
     }
 
+    /// Returns whether a parameter binds `name`, ignoring unbound variadics in recovered syntax.
     pub fn includes(&self, name: &str) -> bool {
-        self.items.iter().any(|item| item.as_ref().name() == name)
+        self.iter().any(|parameter| parameter.name() == name)
     }
 }
 

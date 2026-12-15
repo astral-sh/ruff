@@ -959,26 +959,29 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         mut first_annotation_already_inferred: bool,
     ) {
         self.context.inference_flags |= InferenceFlags::IN_PARAMETER_ANNOTATION;
-        let (vararg, kwarg) = parameters.split_variadic(|param| {
-            if first_annotation_already_inferred {
-                first_annotation_already_inferred = false;
-            } else {
-                self.infer_parameter_with_default(param);
-            }
-        });
-        if let Some(vararg) = vararg {
-            self.context.inference_flags |= InferenceFlags::IN_VARARG_ANNOTATION;
-            self.infer_parameter(vararg);
-            self.context
-                .inference_flags
-                .remove(InferenceFlags::IN_VARARG_ANNOTATION);
-        }
-        if let Some(kwarg) = kwarg {
-            self.context.inference_flags |= InferenceFlags::IN_KWARG_ANNOTATION;
-            self.infer_parameter(kwarg);
-            self.context
-                .inference_flags
-                .remove(InferenceFlags::IN_KWARG_ANNOTATION);
+        // Even a repeated variadic parameter without a binding can have an annotation.
+        for item in &parameters.items {
+            let Some(annotation) = item.as_ref().annotation() else {
+                continue;
+            };
+            let flag = match item {
+                ast::ParameterItem::Vararg(_) => InferenceFlags::IN_VARARG_ANNOTATION,
+                ast::ParameterItem::Kwarg(_) => InferenceFlags::IN_KWARG_ANNOTATION,
+                ast::ParameterItem::PositionalOnly(_)
+                | ast::ParameterItem::PositionalOrKeyword(_)
+                    if first_annotation_already_inferred =>
+                {
+                    first_annotation_already_inferred = false;
+                    continue;
+                }
+                _ => InferenceFlags::empty(),
+            };
+            self.context.inference_flags |= flag;
+            self.infer_type_expression_with_state(
+                annotation,
+                DeferredExpressionState::from(self.defer_annotations()),
+            );
+            self.context.inference_flags.remove(flag);
         }
         self.context
             .inference_flags
@@ -1067,38 +1070,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                      `**kwargs` annotation",
                 ));
             }
-        }
-    }
-
-    fn infer_parameter_with_default(&mut self, parameter_with_default: &ast::ParameterWithDefault) {
-        let ast::ParameterWithDefault {
-            range: _,
-            node_index: _,
-            parameter,
-            default: _,
-        } = parameter_with_default;
-
-        if let Some(annotation) = parameter.annotation.as_deref() {
-            self.infer_type_expression_with_state(
-                annotation,
-                DeferredExpressionState::from(self.defer_annotations()),
-            );
-        }
-    }
-
-    fn infer_parameter(&mut self, parameter: &ast::Parameter) {
-        let ast::Parameter {
-            range: _,
-            node_index: _,
-            name: _,
-            annotation,
-        } = parameter;
-
-        if let Some(annotation) = annotation.as_deref() {
-            self.infer_type_expression_with_state(
-                annotation,
-                DeferredExpressionState::from(self.defer_annotations()),
-            );
         }
     }
 

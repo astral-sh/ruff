@@ -676,7 +676,10 @@ pub fn walk_parameters<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, parameters:
         visitor.visit_expr(default);
     }
 
-    for parameter in parameters.iter().map(AnyParameterRef::as_parameter) {
+    for parameter in parameters
+        .iter_source_order()
+        .map(AnyParameterRef::as_parameter)
+    {
         visitor.visit_parameter(parameter);
     }
 }
