@@ -197,25 +197,31 @@ fn match_sequence_fields(node: &ast::PatternMatchSequence) -> ComparablePatternS
 }
 
 #[derive(Debug, PartialEq, Eq, Hash)]
-struct MatchMappingFields<'a> {
-    keys: ComparableExprSlice<'a>,
-    patterns: ComparablePatternSlice<'a>,
-    rest: Option<&'a str>,
+enum ComparableMappingPatternItem<'a> {
+    KeyPatternPair(ComparableExpr<'a>, ComparablePattern<'a>),
+    Rest(&'a str),
 }
 
-fn match_mapping_fields(node: &ast::PatternMatchMapping) -> MatchMappingFields<'_> {
+impl<'a> From<&'a ast::MappingPatternItem> for ComparableMappingPatternItem<'a> {
+    fn from(item: &'a ast::MappingPatternItem) -> Self {
+        match item {
+            ast::MappingPatternItem::KeyPatternPair { key, pattern } => {
+                Self::KeyPatternPair(key.into(), pattern.into())
+            }
+            ast::MappingPatternItem::Rest(identifier) => Self::Rest(identifier.as_str()),
+        }
+    }
+}
+
+fn match_mapping_fields(
+    node: &ast::PatternMatchMapping,
+) -> ComparableSlice<'_, ast::MappingPatternItem, ComparableMappingPatternItem<'_>> {
     let ast::PatternMatchMapping {
-        keys,
-        patterns,
-        rest,
+        items,
         range: _,
         node_index: _,
     } = node;
-    MatchMappingFields {
-        keys: ComparableSlice::new(keys),
-        patterns: ComparableSlice::new(patterns),
-        rest: rest.as_deref(),
-    }
+    ComparableSlice::new(items)
 }
 
 #[derive(Debug, PartialEq, Eq, Hash)]

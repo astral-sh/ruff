@@ -1676,7 +1676,7 @@ fn handle_pattern_match_mapping_comment<'a>(
     if comment.following_node().is_some() {
         return CommentPlacement::Default(comment);
     }
-    let Some(rest) = pattern.rest.as_ref() else {
+    let Some(rest) = pattern.rest() else {
         return CommentPlacement::Default(comment);
     };
     if comment.start() >= rest.end() {
