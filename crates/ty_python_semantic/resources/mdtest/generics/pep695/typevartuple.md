@@ -441,6 +441,26 @@ class Array[*Ts]:
         return self  # error: [invalid-explicit-return]
 ```
 
+Providing all fixed arguments is insufficient when the remaining arguments have unknown arity. An
+explicitly empty pack and a homogeneous pack both allow zero additional arguments.
+
+```py
+class Sink[*Ts]:
+    def send(self, label: str, *args: *Ts) -> None: ...
+
+def check(
+    unknown: Top[Sink[*tuple[Any, ...]]],
+    empty: Sink[()],
+    integers: Sink[*tuple[int, ...]],
+) -> None:
+    unknown.send("label")  # error: [call-to-function-with-unknown-signature]
+    unknown.send("label", 1)  # error: [call-to-function-with-unknown-signature]
+    empty.send("label")  # ok
+    empty.send("label", 1)  # error: [too-many-positional-arguments]
+    integers.send("label")  # ok
+    integers.send("label", 1)  # ok
+```
+
 ### Constrained inference from synthetic `Self`
 
 A fixed synthetic `Self` domain provides evidence for inferring a fresh constrained type variable,
@@ -1415,8 +1435,8 @@ def check_structural(
     reveal_type(contravariant_structural(contravariant_wrapper))  # revealed: tuple[str]
 ```
 
-Unions of structurally compatible protocols retain the same tuple. Incompatible alternatives are
-rejected without widening their inferred tuple to an unknown-length tuple.
+Unions of structurally compatible protocols retain the same tuple. We reject incompatible
+alternatives.
 
 ```py
 class Other[*Ts](Protocol):
@@ -1431,9 +1451,9 @@ def check_unions(
     reveal_type(invariant_structural(invariant_match))  # revealed: tuple[str]
     reveal_type(contravariant_structural(contravariant_match))  # revealed: tuple[str]
     # error: [invalid-argument-type]
-    reveal_type(invariant_structural(invariant_mismatch))  # revealed: tuple[()]
+    reveal_type(invariant_structural(invariant_mismatch))  # revealed: tuple[Never, ...]
     # error: [invalid-argument-type]
-    reveal_type(contravariant_structural(contravariant_mismatch))  # revealed: tuple[()]
+    reveal_type(contravariant_structural(contravariant_mismatch))  # revealed: tuple[Never, ...]
 ```
 
 A nominal class implementing the same variadic protocol retains its precise method parameter.

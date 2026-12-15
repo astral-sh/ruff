@@ -444,15 +444,9 @@ impl<'db> UnionType<'db> {
                 }
             }
         }
-        let element_type = match elements.build() {
-            // `tuple[Never, ...]` normalizes to the empty tuple, which does not contain
-            // fixed-length types like `tuple[Never]`. Preserve a static upper bound.
-            Type::Never => Type::object(),
-            element_type => element_type,
-        };
         Some(
             result
-                .add(Type::homogeneous_tuple(db, env, element_type))
+                .add(Type::homogeneous_tuple(db, env, elements.build()))
                 .build(),
         )
     }

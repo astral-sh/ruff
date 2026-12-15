@@ -609,6 +609,170 @@ def _(
     reveal_type(bottom_aiu)  # revealed: Bottom[list[tuple[Any, int, Unknown]]]
 ```
 
+## Gradual tuple length
+
+`tuple[Any, ...]` can materialize to both `tuple[()]` and `tuple[int]`. Its bottom materialization
+is a subtype of both. We keep it distinct from `Never` because it still describes a tuple.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Any, Never
+from ty_extensions import Bottom, Top, static_assert
+from ty_extensions._internal import Unknown, is_assignable_to, is_equivalent_to, is_subtype_of
+
+def _(x: Bottom[tuple[Any, ...]]):
+    reveal_type(x)  # revealed: Bottom[tuple[Any, ...]]
+    empty: tuple[()] = x
+    one: tuple[int] = x
+    other: str = x  # error: [invalid-assignment]
+
+type B = Bottom[tuple[Any, ...]]
+
+class IntTuple(tuple[int]): ...
+
+static_assert(is_subtype_of(B, tuple[()]))
+static_assert(is_subtype_of(B, tuple[int]))
+static_assert(is_subtype_of(B, tuple[Never, Never]))
+static_assert(is_subtype_of(B, tuple[str, ...]))
+static_assert(is_subtype_of(B, tuple[int, *tuple[str, ...], bytes]))
+static_assert(is_subtype_of(B, tuple[Any, ...]))
+static_assert(not is_subtype_of(B, IntTuple))
+static_assert(not is_subtype_of(B, str))
+static_assert(not is_subtype_of(B, Never))
+static_assert(is_assignable_to(tuple[Any, ...], B))
+static_assert(not is_assignable_to(tuple[()], B))
+static_assert(not is_assignable_to(tuple[Never], B))
+static_assert(not is_assignable_to(tuple[Never, ...], B))
+static_assert(is_equivalent_to(Bottom[tuple[Unknown, ...]], B))
+static_assert(is_equivalent_to(Top[B], B))
+static_assert(is_equivalent_to(Bottom[B], B))
+static_assert(is_equivalent_to(Top[tuple[Any, ...]], tuple[object, ...]))
+```
+
+Only the gradual segment can vary in length. The fixed elements must still match.
+
+```py
+type Mixed = Bottom[tuple[int, *tuple[Any, ...], str]]
+
+def _(x: Bottom[tuple[int, *tuple[Any, ...], str]]):
+    reveal_type(x)  # revealed: tuple[int, *Bottom[tuple[Any, ...]], str]
+
+static_assert(is_subtype_of(B, Mixed))
+static_assert(not is_subtype_of(Mixed, B))
+static_assert(is_subtype_of(Mixed, tuple[int, str]))
+static_assert(is_subtype_of(Mixed, tuple[int, bytes, str]))
+static_assert(not is_subtype_of(Mixed, tuple[int]))
+static_assert(not is_subtype_of(Mixed, tuple[int, bytes]))
+static_assert(not is_subtype_of(Mixed, tuple[bool, str]))
+static_assert(is_subtype_of(Mixed, tuple[int, *tuple[bytes, ...], str]))
+static_assert(not is_subtype_of(Mixed, tuple[int, ...]))
+```
+
+The same fixed element can be the first and last element when the variable portions are empty.
+
+```py
+static_assert(is_subtype_of(Bottom[tuple[int, *tuple[Any, ...]]], tuple[*tuple[str, ...], int]))
+```
+
+## Overlapping tuple prefixes and suffixes
+
+The bottom segment can supply the `bytes` needed to match the target's suffix. The source is a
+subtype of the target both directly and through the fixed-length tuple.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Any, Never
+from ty_extensions import Bottom, static_assert
+from ty_extensions._internal import is_subtype_of
+
+type Source = Bottom[tuple[int, *tuple[Any, ...]]]
+type Fixed = tuple[int, bytes]
+type Target = tuple[*tuple[str, ...], int, bytes]
+
+static_assert(is_subtype_of(Source, Fixed))
+static_assert(is_subtype_of(Fixed, Target))
+static_assert(is_subtype_of(Source, Target))
+
+def widen(x: Source) -> Fixed:
+    return x
+
+def indirect(x: Source) -> Target:
+    return widen(x)
+
+def direct(x: Source) -> Target:
+    return x
+```
+
+Reversing all three tuples preserves the subtype relationships.
+
+```py
+type ReversedSource = Bottom[tuple[*tuple[Any, ...], int]]
+type ReversedFixed = tuple[bytes, int]
+type ReversedTarget = tuple[bytes, int, *tuple[str, ...]]
+
+static_assert(is_subtype_of(ReversedSource, ReversedFixed))
+static_assert(is_subtype_of(ReversedFixed, ReversedTarget))
+static_assert(is_subtype_of(ReversedSource, ReversedTarget))
+```
+
+An ordinary `*tuple[Never, ...]` can be empty, so the source could have just one element.
+
+```py
+static_assert(not is_subtype_of(tuple[int, *tuple[Never, ...]], Target))
+```
+
+The target represents a union of fixed-length tuples. A subtype of any one of them is a subtype of
+the whole union. A source with a bottom segment may match only at an intermediate length where its
+prefix partially overlaps the target's suffix.
+
+```py
+type LongSource = Bottom[tuple[int, str, bytes, *tuple[Any, ...]]]
+type LongTarget = tuple[*tuple[int, ...], str, bytes, None]
+type TargetAtFour = tuple[int, str, bytes, None]
+
+# At length three, the first element is `int` in the source and `str` in the target.
+static_assert(not is_subtype_of(LongSource, tuple[str, bytes, None]))
+
+# At length four, the first three elements match and the bottom segment supplies `None`.
+static_assert(is_subtype_of(LongSource, TargetAtFour))
+static_assert(is_subtype_of(TargetAtFour, LongTarget))
+
+# At length five or more, the target requires a second `int` where the source has `str`.
+static_assert(not is_subtype_of(LongSource, tuple[int, int, str, bytes, None]))
+
+static_assert(is_subtype_of(LongSource, LongTarget))
+```
+
+The same alignment works in reverse, with the variable `int` segment at the end.
+
+```py
+type ReversedLongSource = Bottom[tuple[*tuple[Any, ...], bytes, str, int]]
+type ReversedLongTarget = tuple[None, bytes, str, *tuple[int, ...]]
+type ReversedTargetAtFour = tuple[None, bytes, str, int]
+
+static_assert(not is_subtype_of(ReversedLongSource, tuple[None, bytes, str]))
+static_assert(is_subtype_of(ReversedLongSource, ReversedTargetAtFour))
+static_assert(is_subtype_of(ReversedTargetAtFour, ReversedLongTarget))
+static_assert(not is_subtype_of(ReversedLongSource, tuple[None, bytes, str, int, int]))
+
+static_assert(is_subtype_of(ReversedLongSource, ReversedLongTarget))
+```
+
+If the fixed elements disagree at every length, the bottom segment cannot make them match.
+
+```py
+static_assert(not is_subtype_of(LongSource, tuple[*tuple[int, ...], str, float, None]))
+static_assert(not is_subtype_of(ReversedLongSource, tuple[None, float, str, *tuple[int, ...]]))
+```
+
 ## Gradual tuple length in invariant positions
 
 An unrestricted variable-length tuple with dynamic elements can materialize to an empty tuple. The
@@ -660,8 +824,7 @@ families.
 ```py
 FixedTupleAlias = TypeAliasType("FixedTupleAlias", tuple[int])
 
-# TODO: Resolve aliases around the entire tuple in invariant subtyping.
-static_assert(is_subtype_of(list[FixedTupleAlias], Top[list[tuple[Any, ...]]]))  # error: [static-assert-error]
+static_assert(is_subtype_of(list[FixedTupleAlias], Top[list[tuple[Any, ...]]]))
 ```
 
 A gradual fixed-length tuple has a narrower materialization range than an unrestricted gradual
@@ -731,9 +894,12 @@ static_assert(not is_subtype_of(list[tuple[()]], Top[list[tuple[*tuple[Any, ...]
 static_assert(is_disjoint_from(list[tuple[()]], Top[list[tuple[*tuple[Any, ...], int]]]))
 ```
 
-TODO: Handle valid mixed gradual-length tuples without losing their required prefix and suffix
-elements. For example, `list[tuple[int, str]]` should be a subtype of
-`Top[list[tuple[int, *tuple[Any, ...]]]]`.
+A gradual segment can supply the remaining elements after matching the fixed prefix or suffix.
+
+```py
+static_assert(is_subtype_of(list[tuple[int, str]], Top[list[tuple[int, *tuple[Any, ...]]]]))
+static_assert(is_subtype_of(list[tuple[int, str]], Top[list[tuple[*tuple[Any, ...], str]]]))
+```
 
 ## Gradual tuple length with aliased elements
 
