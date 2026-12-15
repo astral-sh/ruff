@@ -1,3 +1,4 @@
+use std::num::NonZeroUsize;
 use std::process::Command;
 use std::time::Duration;
 
@@ -96,11 +97,13 @@ def greet(user: User) -> str:
 }
 
 fn main() {
+    // File discovery and uv synchronization use their own workers outside Rayon's pool.
+    ruff_db::set_max_parallelism(NonZeroUsize::MIN).expect("parallelism already initialized");
     ThreadPoolBuilder::new()
-        .num_threads(1)
+        .num_threads(ruff_db::max_parallelism().get())
         .use_current_thread()
         .build_global()
-        .unwrap();
+        .expect("Initialize benchmark worker pool");
 
     divan::main();
 }
