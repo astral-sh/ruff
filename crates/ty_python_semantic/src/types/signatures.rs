@@ -666,7 +666,7 @@ impl<'db> VarianceInferable<'db> for &CallableSignature<'db> {
 }
 
 /// The signature of one of the overloads of a callable.
-#[derive(Clone, Debug, get_size2::GetSize, PartialEq, Eq, Hash, salsa::SalsaValue)]
+#[derive(Clone, Debug, get_size2::GetSize, PartialEq, Eq, salsa::SalsaValue)]
 pub struct Signature<'db> {
     /// The type variables bound by this signature, if it is generic. Variables captured from an
     /// enclosing scope are excluded.
@@ -691,6 +691,27 @@ pub struct Signature<'db> {
 
     /// Return type. If no annotation was provided, this is `Unknown`.
     pub(crate) return_ty: Type<'db>,
+}
+
+impl std::hash::Hash for Signature<'_> {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.generic_context.hash(state);
+        self.definition.hash(state);
+        self.extras.hash(state);
+        if self.definition.is_some() {
+            // The definition already distinguishes unrelated declarations, so hashing
+            // parameter names and defaults adds little. Keep the types to distinguish
+            // specializations like `Sink[int].put` and `Sink[str].put` that both return `None`.
+            self.parameters.len().hash(state);
+            for parameter in &self.parameters {
+                parameter.annotated_type.hash(state);
+            }
+        } else {
+            // Synthesized signatures can differ only in their keyword names.
+            self.parameters.hash(state);
+        }
+        self.return_ty.hash(state);
+    }
 }
 
 /// Signature data needed only for overload diagnostics, receiver binding, or `ParamSpec` values.
