@@ -42,7 +42,7 @@ jobs:
   security-review:
     needs: determine_changes
     if: ${{ github.event_name == 'pull_request' && github.repository == 'astral-sh/ruff' && github.event.pull_request.head.repo.full_name == github.repository && needs.determine_changes.outputs.code == 'true' }}
-    uses: astral-sh/github-actions/.github/workflows/pull-request-security-review.yml@1a088778ee5c2ece6b042d5e9144318b9713de46 # 2026.12.04.0
+    uses: astral-sh/github-actions/.github/workflows/pull-request-security-review.yml@114670ce49a10b432d3fc6282dd9fcc5cfec6643 # 2026.12.14.0
     with:
       threat-models: .agents/references
       runner: depot-ubuntu-24.04
@@ -408,7 +408,7 @@ jobs:
           persist-credentials: false
       - name: Install Rust toolchain
         run: rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal
-      - uses: astral-sh/github-actions/rust-workspace-cache@61a5a2c7e0df1c0caf46fe5d1e74a4cb8a7205f8 # 2026.11.16.1
+      - uses: astral-sh/github-actions/rust-workspace-cache@114670ce49a10b432d3fc6282dd9fcc5cfec6643 # 2026.12.14.0
         with:
           target-directory: target/hawk
           extra-target-directory: hawk-fragments
@@ -552,7 +552,7 @@ jobs:
       CARGO_PROFILE_DEV_DEBUG: line-tables-only
     steps:
       - if: runner.os == 'macOS'
-        uses: astral-sh/github-actions/demudhra@67dc9ee1ddc113eccd8116e7b949fb6cdcd89889 # 2026.11.16.0
+        uses: astral-sh/github-actions/demudhra@114670ce49a10b432d3fc6282dd9fcc5cfec6643 # 2026.12.14.0
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -1156,7 +1156,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: astral-sh/github-actions/cargo-cooldowns@67dc9ee1ddc113eccd8116e7b949fb6cdcd89889 # 2026.11.16.0
+      - uses: astral-sh/github-actions/cargo-cooldowns@114670ce49a10b432d3fc6282dd9fcc5cfec6643 # 2026.12.14.0
         with:
           policy: .github/cargo-cooldowns.toml
 
