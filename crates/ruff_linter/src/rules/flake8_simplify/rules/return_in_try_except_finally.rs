@@ -17,24 +17,32 @@ use crate::codes::Category;
 ///
 /// ## Example
 /// ```python
-/// def process_data(data):
+/// import logging
+///
+///
+/// def read_count(stream):
 ///     try:
-///         return transform(data)
+///         return int(stream.readline())
 ///     except ValueError:
-///         return None
+///         logging.warning("Invalid count")
 ///     finally:
-///         return -1  # Always returns -1.
+///         stream.close()
+///         return -1  # Overrides the parsed count.
 /// ```
 ///
 /// Use instead:
 /// ```python
-/// def process_data(data):
+/// import logging
+///
+///
+/// def read_count(stream):
 ///     try:
-///         return transform(data)
+///         return int(stream.readline())
 ///     except ValueError:
-///         return None
+///         logging.warning("Invalid count")
 ///     finally:
-///         cleanup(data)
+///         stream.close()
+///     return -1
 /// ```
 ///
 /// ## References
