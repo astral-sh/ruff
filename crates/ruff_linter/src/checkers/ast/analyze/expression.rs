@@ -214,7 +214,6 @@ pub(crate) fn expression(kind: ExprKind<'_>, checker: &Checker) {
         }
         ExprKind::Name(expr_name) => {
             let ctx = expr_name.ctx();
-            let range = expr_name.range();
 
             match ctx {
                 ExprContext::Load => {
@@ -364,7 +363,11 @@ pub(crate) fn expression(kind: ExprKind<'_>, checker: &Checker) {
                         pycodestyle::rules::ambiguous_variable_name(checker, id, expr.range());
                     }
                     if checker.is_rule_enabled(Rule::BuiltinVariableShadowing) {
-                        flake8_builtins::rules::builtin_variable_shadowing(checker, id, range);
+                        flake8_builtins::rules::builtin_variable_shadowing(
+                            checker,
+                            id,
+                            expr.range(),
+                        );
                     }
                 }
                 _ => {}
