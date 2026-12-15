@@ -1508,21 +1508,11 @@ class Sink[*Ts]:
 def flush(value: object) -> None:
     if isinstance(value, Sink):
         reveal_type(into_callable(value.send))  # revealed: Top[(...) -> None]
-        # snapshot: call-to-function-with-unknown-signature
-        value.send()
+        value.send()  # error: [call-to-function-with-unknown-signature]
         value.send(1)  # error: [call-to-function-with-unknown-signature]
         reveal_type(value.send)  # revealed: bound method Sink[*Bottom[tuple[Any, ...]]].send: Top[(...) -> None]
         value.send_tuple(())  # error: [invalid-argument-type]
         value.send_tuple((1,))  # error: [invalid-argument-type]
-```
-
-```snapshot
-error[call-to-function-with-unknown-signature]: Cannot safely call bound method `Sink.send` because its signature is unknown
-  --> src/mdtest_snippet.py:11:9
-   |
-11 |         value.send()
-   |         ^^^^^^^^^^^^
-info: No argument list is valid for every possible signature
 ```
 
 #### Exhaustiveness checking
