@@ -223,7 +223,7 @@ pub(crate) enum ContentAround {
 /// a = x or [1]
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.208", category = Category::Correctness)]
+#[violation_metadata(stable_since = "v0.0.208", category = Category::Complexity)]
 pub(crate) struct ExprOrTrue {
     expr: String,
     remove: ContentAround,
@@ -276,7 +276,7 @@ impl AlwaysFixableViolation for ExprOrTrue {
 /// a = x and []
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.208", category = Category::Correctness)]
+#[violation_metadata(stable_since = "v0.0.208", category = Category::Complexity)]
 pub(crate) struct ExprAndFalse {
     expr: String,
     remove: ContentAround,
