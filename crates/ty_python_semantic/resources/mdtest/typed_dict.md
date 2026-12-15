@@ -2677,8 +2677,6 @@ static_assert(not is_subtype_of(NestedLeftDict[int], NestedRightDict[int]))
 
 ## Redundant cast warnings
 
-<!-- snapshot-diagnostics -->
-
 Casting between equivalent types produces a redundant cast warning. When the types have different
 names, the warning makes that clear:
 
@@ -2692,8 +2690,37 @@ class Bar2(TypedDict):
     x: int
 
 foo: Foo2 = {"x": 1}
-_ = cast(Foo2, foo)  # error: [redundant-cast]
-_ = cast(Bar2, foo)  # error: [redundant-cast]
+_ = cast(Foo2, foo)  # snapshot: redundant-cast
+_ = cast(Bar2, foo)  # snapshot: redundant-cast
+```
+
+```snapshot
+warning[redundant-cast]: Value is already of type `Foo2`
+  --> src/mdtest_snippet.py:10:5
+   |
+10 | _ = cast(Foo2, foo)  # snapshot: redundant-cast
+   |     ^^^^^^^^^^^^^^^
+help: Remove the redundant `cast`
+   |
+9  | foo: Foo2 = {"x": 1}
+   - _ = cast(Foo2, foo)  # snapshot: redundant-cast
+10 + _ = foo  # snapshot: redundant-cast
+11 | _ = cast(Bar2, foo)  # snapshot: redundant-cast
+   |
+
+
+warning[redundant-cast]: Value is already of type `Bar2`
+  --> src/mdtest_snippet.py:11:5
+   |
+11 | _ = cast(Bar2, foo)  # snapshot: redundant-cast
+   |     ^^^^^^^^^^^^^^^
+info: `Bar2` is equivalent to `Foo2`
+help: Remove the redundant `cast`
+   |
+10 | _ = cast(Foo2, foo)  # snapshot: redundant-cast
+   - _ = cast(Bar2, foo)  # snapshot: redundant-cast
+11 + _ = foo  # snapshot: redundant-cast
+   |
 ```
 
 ## Key-based access
@@ -6379,27 +6406,73 @@ def use(value: Movie2): ...  # ok
 
 ## Function syntax with invalid arguments
 
-<!-- snapshot-diagnostics -->
-
 ```py
 from typing_extensions import TypedDict
 
-# error: [too-many-positional-arguments] "Too many positional arguments to function `TypedDict`: expected 2, got 3"
+# snapshot: too-many-positional-arguments
 TypedDict("Foo", {}, {})
-# error: [missing-argument] "No arguments provided for required parameters `typename` and `fields` of function `TypedDict`"
+# snapshot: missing-argument
 TypedDict()
-# error: [missing-argument] "No argument provided for required parameter `fields` of function `TypedDict`"
+# snapshot: missing-argument
 TypedDict("Foo")
+```
 
-# error: [invalid-argument-type] "Invalid argument to parameter `typename` of `TypedDict()`: Expected `str`, found `Literal[123]`"
+```snapshot
+error[too-many-positional-arguments]: Too many positional arguments to function `TypedDict`: expected 2, got 3
+ --> src/mdtest_snippet.py:4:22
+  |
+4 | TypedDict("Foo", {}, {})
+  |                      ^^
+
+
+error[missing-argument]: No arguments provided for required parameters `typename` and `fields` of function `TypedDict`
+ --> src/mdtest_snippet.py:6:1
+  |
+6 | TypedDict()
+  | ^^^^^^^^^^^
+
+
+error[missing-argument]: No argument provided for required parameter `fields` of function `TypedDict`
+ --> src/mdtest_snippet.py:8:1
+  |
+8 | TypedDict("Foo")
+  | ^^^^^^^^^^^^^^^^
+```
+
+```py
+# snapshot: invalid-argument-type
 Bad1 = TypedDict(123, {"name": str})
 
-# error: [mismatched-typeddict-name] "The name passed to `TypedDict` must match the variable it is assigned to: Expected "BadTypedDict3", got "WrongName""
+# snapshot: mismatched-typeddict-name
 BadTypedDict3 = TypedDict("WrongName", {"name": str})
 reveal_type(BadTypedDict3)  # revealed: <class 'WrongName'>
+```
 
+```snapshot
+error[invalid-argument-type]: Invalid argument to parameter `typename` of `TypedDict()`
+  --> src/mdtest_snippet.py:10:18
+   |
+10 | Bad1 = TypedDict(123, {"name": str})
+   |                  ^^^ Expected `str`, found `Literal[123]`
+
+
+warning[mismatched-typeddict-name]: The name passed to `TypedDict` must match the variable it is assigned to
+  --> src/mdtest_snippet.py:13:27
+   |
+13 | BadTypedDict3 = TypedDict("WrongName", {"name": str})
+   |                           ^^^^^^^^^^^ Expected "BadTypedDict3", got "WrongName"
+help: Use `"BadTypedDict3"` as the name
+   |
+12 | # snapshot: mismatched-typeddict-name
+   - BadTypedDict3 = TypedDict("WrongName", {"name": str})
+13 + BadTypedDict3 = TypedDict("BadTypedDict3", {"name": str})
+14 | reveal_type(BadTypedDict3)  # revealed: <class 'WrongName'>
+   |
+```
+
+```py
 def f(x: str) -> None:
-    # error: [mismatched-typeddict-name] "The name passed to `TypedDict` must match the variable it is assigned to: Cannot verify that a value of type `str` matches "Y""
+    # snapshot: mismatched-typeddict-name
     Y = TypedDict(x, {})
 
 def g(x: str) -> None:
@@ -6407,77 +6480,334 @@ def g(x: str) -> None:
 
 name = "GoodTypedDict"
 GoodTypedDict = TypedDict(name, {"name": str})
+```
 
-# error: [invalid-argument-type] "Expected a dict literal for parameter `fields` of `TypedDict()`"
+```snapshot
+warning[mismatched-typeddict-name]: The name passed to `TypedDict` must match the variable it is assigned to
+  --> src/mdtest_snippet.py:17:19
+   |
+17 |     Y = TypedDict(x, {})
+   |                   ^ Cannot verify that a value of type `str` matches "Y"
+help: Use `"Y"` as the name
+   |
+16 |     # snapshot: mismatched-typeddict-name
+   -     Y = TypedDict(x, {})
+17 +     Y = TypedDict("Y", {})
+18 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+```py
+# snapshot: invalid-argument-type
 Bad2 = TypedDict("Bad2", "not a dict")
-# error: [invalid-argument-type] "Expected a dict literal for parameter `fields` of `TypedDict()`"
+# snapshot: invalid-argument-type
 TypedDict("Bad2", "not a dict")
+```
 
+```snapshot
+error[invalid-argument-type]: Expected a dict literal for parameter `fields` of `TypedDict()`
+  --> src/mdtest_snippet.py:25:26
+   |
+25 | Bad2 = TypedDict("Bad2", "not a dict")
+   |                          ^^^^^^^^^^^^
+
+
+error[invalid-argument-type]: Expected a dict literal for parameter `fields` of `TypedDict()`
+  --> src/mdtest_snippet.py:27:19
+   |
+27 | TypedDict("Bad2", "not a dict")
+   |                   ^^^^^^^^^^^^
+```
+
+```py
 def get_fields() -> dict[str, object]:
     return {"name": str}
 
-# error: [invalid-argument-type] "Expected a dict literal for parameter `fields` of `TypedDict()`"
+# snapshot: invalid-argument-type
 Bad2b = TypedDict("Bad2b", get_fields())
+```
 
-# error: [invalid-argument-type] "Invalid argument to parameter `total` of `TypedDict()`"
+```snapshot
+error[invalid-argument-type]: Expected a dict literal for parameter `fields` of `TypedDict()`
+  --> src/mdtest_snippet.py:32:28
+   |
+32 | Bad2b = TypedDict("Bad2b", get_fields())
+   |                            ^^^^^^^^^^^^
+```
+
+```py
+# snapshot: invalid-argument-type
 Bad3 = TypedDict("Bad3", {"name": str}, total="not a bool")
 
-# error: [invalid-argument-type] "Invalid argument to parameter `closed` of `TypedDict()`"
+# snapshot: invalid-argument-type
 Bad4 = TypedDict("Bad4", {"name": str}, closed=123)
+```
 
+```snapshot
+error[invalid-argument-type]: Invalid argument to parameter `total` of `TypedDict()`
+  --> src/mdtest_snippet.py:34:47
+   |
+34 | Bad3 = TypedDict("Bad3", {"name": str}, total="not a bool")
+   |                                               ^^^^^^^^^^^^ Expected either `True` or `False`, got object of type `Literal["not a bool"]`
+
+
+error[invalid-argument-type]: Invalid argument to parameter `closed` of `TypedDict()`
+  --> src/mdtest_snippet.py:37:48
+   |
+37 | Bad4 = TypedDict("Bad4", {"name": str}, closed=123)
+   |                                                ^^^ Expected either `True` or `False`, got object of type `Literal[123]`
+```
+
+```py
 tup = ("foo", "bar")
 kw = {"name": str}
 
-# error: [invalid-argument-type] "Variadic positional arguments are not supported in `TypedDict()` calls"
+# snapshot: invalid-argument-type
 Bad5 = TypedDict(*tup)
 
-# error: [invalid-argument-type] "Variadic keyword arguments are not supported in `TypedDict()` calls"
+# snapshot: invalid-argument-type
 Bad6 = TypedDict("Bad6", {"name": str}, **kw)
+```
 
-# error: [invalid-argument-type] "Variadic positional and keyword arguments are not supported in `TypedDict()` calls"
+```snapshot
+error[invalid-argument-type]: Variadic positional arguments are not supported in `TypedDict()` calls
+  --> src/mdtest_snippet.py:42:18
+   |
+42 | Bad5 = TypedDict(*tup)
+   |                  ^^^^
+
+
+error[invalid-argument-type]: Variadic keyword arguments are not supported in `TypedDict()` calls
+  --> src/mdtest_snippet.py:45:41
+   |
+45 | Bad6 = TypedDict("Bad6", {"name": str}, **kw)
+   |                                         ^^^^
+```
+
+```py
+# snapshot: invalid-argument-type
 Bad7 = TypedDict(*tup, "foo", "bar", **kw)
 
-# error: [invalid-argument-type] "Variadic keyword arguments are not supported in `TypedDict()` calls"
-# error: [unknown-argument] "Argument `random_other_arg` does not match any known parameter of function `TypedDict`"
+# snapshot: invalid-argument-type
+# snapshot: unknown-argument
 Bad7b = TypedDict("Bad7b", **kw, random_other_arg=56)
+```
 
+```snapshot
+error[invalid-argument-type]: Variadic positional and keyword arguments are not supported in `TypedDict()` calls
+  --> src/mdtest_snippet.py:47:18
+   |
+47 | Bad7 = TypedDict(*tup, "foo", "bar", **kw)
+   |                  ^^^^                ----
+
+
+error[invalid-argument-type]: Variadic keyword arguments are not supported in `TypedDict()` calls
+  --> src/mdtest_snippet.py:51:28
+   |
+51 | Bad7b = TypedDict("Bad7b", **kw, random_other_arg=56)
+   |                            ^^^^
+
+
+error[unknown-argument]: Argument `random_other_arg` does not match any known parameter of function `TypedDict`
+  --> src/mdtest_snippet.py:51:34
+   |
+51 | Bad7b = TypedDict("Bad7b", **kw, random_other_arg=56)
+   |                                  ^^^^^^^^^^^^^^^^^^^
+```
+
+```py
 kwargs = {"x": int}
 
-# error: [invalid-argument-type] "Keyword splats are not allowed in the `fields` parameter to `TypedDict()`"
+# snapshot: invalid-argument-type
 Bad8 = TypedDict("Bad8", {**kwargs})
-# error: [invalid-argument-type] "Keyword splats are not allowed in the `fields` parameter to `TypedDict()`"
+# snapshot: invalid-argument-type
 TypedDict("Bad8", {**kwargs})
-# error: [invalid-argument-type] "Keyword splats are not allowed in the `fields` parameter to `TypedDict()`"
-# error: [invalid-argument-type] "Keyword splats are not allowed in the `fields` parameter to `TypedDict()`"
-Bad81 = TypedDict("Bad81", {**kwargs, **kwargs})
-# error: [invalid-argument-type] "Keyword splats are not allowed in the `fields` parameter to `TypedDict()`"
-# error: [invalid-argument-type] "Keyword splats are not allowed in the `fields` parameter to `TypedDict()`"
-TypedDict("Bad81", {**kwargs, **kwargs})
-# error: [invalid-argument-type] "Keyword splats are not allowed in the `fields` parameter to `TypedDict()`"
-# error: [invalid-type-form] "List literals are not allowed in this context in a type expression"
-Bad82 = TypedDict("Bad82", {**kwargs, "foo": []})
-# error: [invalid-argument-type] "Keyword splats are not allowed in the `fields` parameter to `TypedDict()`"
-# error: [invalid-type-form] "List literals are not allowed in this context in a type expression"
-TypedDict("Bad82", {**kwargs, "foo": []})
+```
 
+```snapshot
+error[invalid-argument-type]: Keyword splats are not allowed in the `fields` parameter to `TypedDict()`
+  --> src/mdtest_snippet.py:55:29
+   |
+55 | Bad8 = TypedDict("Bad8", {**kwargs})
+   |                             ^^^^^^
+
+
+error[invalid-argument-type]: Keyword splats are not allowed in the `fields` parameter to `TypedDict()`
+  --> src/mdtest_snippet.py:57:22
+   |
+57 | TypedDict("Bad8", {**kwargs})
+   |                      ^^^^^^
+```
+
+```py
+# snapshot: invalid-argument-type
+# snapshot: invalid-argument-type
+Bad81 = TypedDict("Bad81", {**kwargs, **kwargs})
+# snapshot: invalid-argument-type
+# snapshot: invalid-argument-type
+TypedDict("Bad81", {**kwargs, **kwargs})
+```
+
+```snapshot
+error[invalid-argument-type]: Keyword splats are not allowed in the `fields` parameter to `TypedDict()`
+  --> src/mdtest_snippet.py:60:31
+   |
+60 | Bad81 = TypedDict("Bad81", {**kwargs, **kwargs})
+   |                               ^^^^^^
+
+
+error[invalid-argument-type]: Keyword splats are not allowed in the `fields` parameter to `TypedDict()`
+  --> src/mdtest_snippet.py:60:41
+   |
+60 | Bad81 = TypedDict("Bad81", {**kwargs, **kwargs})
+   |                                         ^^^^^^
+
+
+error[invalid-argument-type]: Keyword splats are not allowed in the `fields` parameter to `TypedDict()`
+  --> src/mdtest_snippet.py:63:23
+   |
+63 | TypedDict("Bad81", {**kwargs, **kwargs})
+   |                       ^^^^^^
+
+
+error[invalid-argument-type]: Keyword splats are not allowed in the `fields` parameter to `TypedDict()`
+  --> src/mdtest_snippet.py:63:33
+   |
+63 | TypedDict("Bad81", {**kwargs, **kwargs})
+   |                                 ^^^^^^
+```
+
+```py
+# snapshot: invalid-argument-type
+# snapshot: invalid-type-form
+Bad82 = TypedDict("Bad82", {**kwargs, "foo": []})
+# snapshot: invalid-argument-type
+# snapshot: invalid-type-form
+TypedDict("Bad82", {**kwargs, "foo": []})
+```
+
+```snapshot
+error[invalid-argument-type]: Keyword splats are not allowed in the `fields` parameter to `TypedDict()`
+  --> src/mdtest_snippet.py:66:31
+   |
+66 | Bad82 = TypedDict("Bad82", {**kwargs, "foo": []})
+   |                               ^^^^^^
+
+
+error[invalid-type-form]: List literals are not allowed in this context in a type expression
+  --> src/mdtest_snippet.py:66:46
+   |
+66 | Bad82 = TypedDict("Bad82", {**kwargs, "foo": []})
+   |                                              ^^
+info: See the following page for a reference on valid type expressions:
+info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
+
+
+error[invalid-argument-type]: Keyword splats are not allowed in the `fields` parameter to `TypedDict()`
+  --> src/mdtest_snippet.py:69:23
+   |
+69 | TypedDict("Bad82", {**kwargs, "foo": []})
+   |                       ^^^^^^
+
+
+error[invalid-type-form]: List literals are not allowed in this context in a type expression
+  --> src/mdtest_snippet.py:69:38
+   |
+69 | TypedDict("Bad82", {**kwargs, "foo": []})
+   |                                      ^^
+info: See the following page for a reference on valid type expressions:
+info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
+```
+
+```py
 def get_name() -> str:
     return "x"
 
 name = get_name()
 
-# error: [invalid-argument-type] "Expected a string-literal key in the `fields` dict of `TypedDict()`"
+# snapshot: invalid-argument-type
 Bad9 = TypedDict("Bad9", {name: int})
 
-# error: [invalid-argument-type] "Expected a string-literal key in the `fields` dict of `TypedDict()`"
-# error: [invalid-type-form]
+# snapshot: invalid-argument-type
+# snapshot: invalid-type-form
 Bad10 = TypedDict("Bad10", {name: 42})
 
-# error: [invalid-argument-type] "Expected a string-literal key in the `fields` dict of `TypedDict()`"
-# error: [invalid-type-form] "Int literals are not allowed in this context in a type expression"
+# snapshot: invalid-argument-type
+# snapshot: invalid-type-form
 class Bad11(TypedDict("Bad11", {name: 42})): ...
 
-# error: [invalid-argument-type] "Invalid argument to parameter `typename` of `TypedDict()`: Expected `str`, found `Literal[123]`"
+# snapshot: invalid-argument-type
 class Bad12(TypedDict(123, {"field": int})): ...
+```
+
+```snapshot
+error[invalid-argument-type]: Expected a string-literal key in the `fields` dict of `TypedDict()`
+  --> src/mdtest_snippet.py:76:27
+   |
+76 | Bad9 = TypedDict("Bad9", {name: int})
+   |                           ^^^^ Found `str`
+
+
+error[invalid-argument-type]: Expected a string-literal key in the `fields` dict of `TypedDict()`
+  --> src/mdtest_snippet.py:80:29
+   |
+80 | Bad10 = TypedDict("Bad10", {name: 42})
+   |                             ^^^^ Found `str`
+
+
+error[invalid-type-form]: Int literals are not allowed in this context in a type expression
+  --> src/mdtest_snippet.py:80:35
+   |
+80 | Bad10 = TypedDict("Bad10", {name: 42})
+   |                                   ^^ Did you mean `typing.Literal[42]`?
+info: See the following page for a reference on valid type expressions:
+info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
+help: Wrap in `Literal[...]`
+   |
+1  + from typing import Literal
+2  | from typing_extensions import TypedDict
+--------------------------------------------------------------------------------
+80 | # snapshot: invalid-type-form
+   - Bad10 = TypedDict("Bad10", {name: 42})
+81 + Bad10 = TypedDict("Bad10", {name: Literal[42]})
+82 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[invalid-argument-type]: Expected a string-literal key in the `fields` dict of `TypedDict()`
+  --> src/mdtest_snippet.py:84:33
+   |
+84 | class Bad11(TypedDict("Bad11", {name: 42})): ...
+   |                                 ^^^^ Found `str`
+
+
+error[invalid-type-form]: Int literals are not allowed in this context in a type expression
+  --> src/mdtest_snippet.py:84:39
+   |
+84 | class Bad11(TypedDict("Bad11", {name: 42})): ...
+   |                                       ^^ Did you mean `typing.Literal[42]`?
+info: See the following page for a reference on valid type expressions:
+info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
+help: Wrap in `Literal[...]`
+   |
+1  + from typing import Literal
+2  | from typing_extensions import TypedDict
+--------------------------------------------------------------------------------
+84 | # snapshot: invalid-type-form
+   - class Bad11(TypedDict("Bad11", {name: 42})): ...
+85 + class Bad11(TypedDict("Bad11", {name: Literal[42]})): ...
+86 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[invalid-argument-type]: Invalid argument to parameter `typename` of `TypedDict()`
+  --> src/mdtest_snippet.py:87:23
+   |
+87 | class Bad12(TypedDict(123, {"field": int})): ...
+   |                       ^^^ Expected `str`, found `Literal[123]`
 ```
 
 ## Functional `TypedDict` with unknown fields
@@ -6619,13 +6949,20 @@ def _(a: Foo, b: Foo) -> None:
 
 ### `typing.TypedDict` is not allowed in type expressions
 
-<!-- snapshot-diagnostics -->
-
 ```py
 from typing import TypedDict
 
-# error: [invalid-type-form] "The special form `typing.TypedDict` is not allowed in type expressions"
+# snapshot: invalid-type-form
 x: TypedDict = {"name": "Alice"}
+```
+
+```snapshot
+error[invalid-type-form]: The special form `typing.TypedDict` is not allowed in type expressions
+ --> src/mdtest_snippet.py:4:4
+  |
+4 | x: TypedDict = {"name": "Alice"}
+  |    ^^^^^^^^^
+help: You might have meant to use a concrete TypedDict or `collections.abc.Mapping[str, object]`
 ```
 
 ### `ReadOnly`, `Required` and `NotRequired` not allowed in parameter annotations or return annotations
@@ -6786,8 +7123,6 @@ def f(x: object):
 
 ## Diagnostics
 
-<!-- snapshot-diagnostics -->
-
 Snapshot tests for diagnostic messages including suggestions:
 
 ```py
@@ -6798,31 +7133,133 @@ class Person(TypedDict):
     age: int | None
 
 def access_invalid_literal_string_key(person: Person):
-    person["nane"]  # error: [invalid-typed-dict-key]
+    person["nane"]  # snapshot: invalid-typed-dict-key
 
 NAME_KEY: Final = "nane"
 
 def access_invalid_key(person: Person):
-    person[NAME_KEY]  # error: [invalid-typed-dict-key]
+    person[NAME_KEY]  # snapshot: invalid-typed-dict-key
+```
 
+```snapshot
+error[invalid-typed-dict-key]: Unknown key "nane" for TypedDict `Person`
+ --> src/mdtest_snippet.py:8:12
+  |
+8 |     person["nane"]  # snapshot: invalid-typed-dict-key
+  |     ------ ^^^^^^ Did you mean "name"?
+  |     |
+  |     TypedDict `Person`
+help: Replace with "name"
+  |
+7 | def access_invalid_literal_string_key(person: Person):
+  -     person["nane"]  # snapshot: invalid-typed-dict-key
+8 +     person["name"]  # snapshot: invalid-typed-dict-key
+9 |
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[invalid-typed-dict-key]: Unknown key "nane" for TypedDict `Person`
+  --> src/mdtest_snippet.py:13:12
+   |
+13 |     person[NAME_KEY]  # snapshot: invalid-typed-dict-key
+   |     ------ ^^^^^^^^ Unknown key "nane" - did you mean "name"?
+   |     |
+   |     TypedDict `Person`
+```
+
+```py
 def access_with_str_key(person: Person, str_key: str):
-    person[str_key]  # error: [non-literal-typed-dict-key]
+    person[str_key]  # snapshot: non-literal-typed-dict-key
+```
 
+```snapshot
+error[non-literal-typed-dict-key]: TypedDict `Person` can only be subscripted with a string literal key, got key of type `str`
+  --> src/mdtest_snippet.py:15:12
+   |
+15 |     person[str_key]  # snapshot: non-literal-typed-dict-key
+   |            ^^^^^^^
+```
+
+```py
 def write_to_key_with_wrong_type(person: Person):
-    person["age"] = "42"  # error: [invalid-assignment]
+    person["age"] = "42"  # snapshot: invalid-assignment
+```
 
+```snapshot
+error[invalid-assignment]: Invalid assignment to key "age" with declared type `int | None` on TypedDict `Person`
+  --> src/mdtest_snippet.py:17:21
+   |
+17 |     person["age"] = "42"  # snapshot: invalid-assignment
+   |     ------ -----    ^^^^ value of type `Literal["42"]`
+   |     |      |
+   |     |      key has declared type `int | None`
+   |     TypedDict `Person`
+info: Item declaration
+ --> src/mdtest_snippet.py:5:5
+  |
+5 |     age: int | None
+  |     --------------- Item declared here
+```
+
+```py
 def write_to_non_existing_key(person: Person):
-    person["nane"] = "Alice"  # error: [invalid-typed-dict-key]
+    person["nane"] = "Alice"  # snapshot: invalid-typed-dict-key
 
 def write_to_non_literal_string_key(person: Person, str_key: str):
-    person[str_key] = "Alice"  # error: [non-literal-typed-dict-key]
+    person[str_key] = "Alice"  # snapshot: non-literal-typed-dict-key
+```
 
+```snapshot
+error[invalid-typed-dict-key]: Unknown key "nane" for TypedDict `Person`
+  --> src/mdtest_snippet.py:19:12
+   |
+19 |     person["nane"] = "Alice"  # snapshot: invalid-typed-dict-key
+   |     ------ ^^^^^^ Did you mean "name"?
+   |     |
+   |     TypedDict `Person`
+help: Replace with "name"
+   |
+18 | def write_to_non_existing_key(person: Person):
+   -     person["nane"] = "Alice"  # snapshot: invalid-typed-dict-key
+19 +     person["name"] = "Alice"  # snapshot: invalid-typed-dict-key
+20 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[non-literal-typed-dict-key]: TypedDict `Person` can only be subscripted with a string literal key, got key of type `str`.
+  --> src/mdtest_snippet.py:22:12
+   |
+22 |     person[str_key] = "Alice"  # snapshot: non-literal-typed-dict-key
+   |            ^^^^^^^
+```
+
+```py
 def create_with_invalid_string_key():
-    # error: [unknown-typed-dict-constructor-key]
+    # snapshot: unknown-typed-dict-constructor-key
     alice: Person = {"name": "Alice", "age": 30, "unknown": "Foo"}
 
-    # error: [unknown-typed-dict-constructor-key]
+    # snapshot: unknown-typed-dict-constructor-key
     bob = Person(name="Bob", age=25, unknown="Bar")
+```
+
+```snapshot
+error[unknown-typed-dict-constructor-key]: Unknown key "unknown" for TypedDict `Person`
+  --> src/mdtest_snippet.py:25:50
+   |
+25 |     alice: Person = {"name": "Alice", "age": 30, "unknown": "Foo"}
+   |                     -----------------------------^^^^^^^^^--------
+   |                     |                            |
+   |                     |                            Unknown key "unknown"
+   |                     TypedDict `Person`
+
+
+error[unknown-typed-dict-constructor-key]: Unknown key "unknown" for TypedDict `Person`
+  --> src/mdtest_snippet.py:28:38
+   |
+28 |     bob = Person(name="Bob", age=25, unknown="Bar")
+   |           ------ TypedDict `Person`  ^^^^^^^^^^^^^ Unknown key "unknown"
 ```
 
 Assignment to `ReadOnly` keys:
@@ -6835,15 +7272,48 @@ class Employee(TypedDict):
     name: str
 
 def write_to_readonly_key(employee: Employee):
-    employee["id"] = 42  # error: [invalid-assignment]
+    employee["id"] = 42  # snapshot: invalid-assignment
+```
+
+```snapshot
+error[invalid-assignment]: Cannot assign to key "id" on TypedDict `Employee`
+  --> src/mdtest_snippet.py:36:14
+   |
+36 |     employee["id"] = 42  # snapshot: invalid-assignment
+   |     -------- ^^^^ key is marked read-only
+   |     |
+   |     TypedDict `Employee`
+info: Item declaration
+  --> src/mdtest_snippet.py:32:5
+   |
+32 |     id: ReadOnly[int]
+   |     ----------------- Read-only item declared here
 ```
 
 If the key uses single quotes, the autofix preserves that quoting style:
 
 ```py
 def write_to_non_existing_key_single_quotes(person: Person):
-    # error: [invalid-typed-dict-key]
+    # snapshot: invalid-typed-dict-key
     person['nane'] = "Alice"  # fmt: skip
+```
+
+```snapshot
+error[invalid-typed-dict-key]: Unknown key "nane" for TypedDict `Person`
+  --> src/mdtest_snippet.py:39:12
+   |
+39 |     person['nane'] = "Alice"  # fmt: skip
+   |     ------ ^^^^^^ Did you mean 'name'?
+   |     |
+   |     TypedDict `Person`
+help: Replace with 'name'
+   |
+38 |     # snapshot: invalid-typed-dict-key
+   -     person['nane'] = "Alice"  # fmt: skip
+39 +     person['name'] = "Alice"  # fmt: skip
+40 | class MovieBase(TypedDict):
+   |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 Field override diagnostics should point at the incompatible child declaration and show inherited
@@ -6854,7 +7324,7 @@ class MovieBase(TypedDict):
     name: str
 
 class BadMovie(MovieBase):
-    name: int  # error: [invalid-typed-dict-field]
+    name: int  # snapshot: invalid-typed-dict-field
 
 class LeftBase(TypedDict):
     value: int
@@ -6862,8 +7332,38 @@ class LeftBase(TypedDict):
 class RightBase(TypedDict):
     value: str
 
-class BadMerge(LeftBase, RightBase):  # error: [invalid-typed-dict-field]
+class BadMerge(LeftBase, RightBase):  # snapshot: invalid-typed-dict-field
     pass
+```
+
+```snapshot
+error[invalid-typed-dict-field]: Cannot overwrite TypedDict field `name`
+  --> src/mdtest_snippet.py:44:5
+   |
+44 |     name: int  # snapshot: invalid-typed-dict-field
+   |     ^^^^^^^^^ Inherited mutable field type `str` is incompatible with `int`
+info: Field declaration
+  --> src/mdtest_snippet.py:41:5
+   |
+41 |     name: str
+   |     --------- Inherited field `name` declared here on base `MovieBase`
+
+
+error[invalid-typed-dict-field]: Cannot overwrite TypedDict field `value` while merging base classes
+  --> src/mdtest_snippet.py:52:7
+   |
+52 | class BadMerge(LeftBase, RightBase):  # snapshot: invalid-typed-dict-field
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Inherited mutable field type `str` is incompatible with `int`
+info: Field declaration
+  --> src/mdtest_snippet.py:47:5
+   |
+47 |     value: int
+   |     ---------- Field `value` already inherited from another base here
+info: Field declaration
+  --> src/mdtest_snippet.py:50:5
+   |
+50 |     value: str
+   |     ---------- Inherited field `value` declared here on base `RightBase`
 ```
 
 ## Import aliases
@@ -8150,8 +8650,6 @@ def test_nested_in(x: OuterWithBaz):
 
 ## Only annotated declarations are allowed in the class body
 
-<!-- snapshot-diagnostics -->
-
 `TypedDict` class bodies are very restricted in what kinds of statements they can contain. Besides
 annotated items, the only allowed statements are docstrings and `pass`. Annotated items are are also
 not allowed to have a value.
@@ -8172,21 +8670,53 @@ class Foo(TypedDict):
 
 class Bar(TypedDict):
     a: int
-    # error: [invalid-typed-dict-statement] "invalid statement in TypedDict class body"
+    # snapshot: invalid-typed-dict-statement
     42
-    # error: [invalid-typed-dict-statement] "TypedDict item cannot have a value"
+    # snapshot: invalid-typed-dict-statement
     b: str = "hello"
-    # error: [invalid-typed-dict-statement] "TypedDict class cannot have methods"
+    # snapshot: invalid-typed-dict-statement
     def bar(self): ...
+```
+
+```snapshot
+error[invalid-typed-dict-statement]: invalid statement in TypedDict class body
+  --> src/mdtest_snippet.py:17:5
+   |
+17 |     42
+   |     ^^
+info: Only annotated declarations (`<name>: <type>`) are allowed.
+
+
+error[invalid-typed-dict-statement]: TypedDict item cannot have a value
+  --> src/mdtest_snippet.py:19:14
+   |
+19 |     b: str = "hello"
+   |              ^^^^^^^
+
+
+error[invalid-typed-dict-statement]: TypedDict class cannot have methods
+  --> src/mdtest_snippet.py:21:5
+   |
+21 |     def bar(self): ...
+   |     ^^^^^^^^^^^^^^^^^^
 ```
 
 These rules are also enforced for `TypedDict` classes that don't directly inherit from `TypedDict`:
 
 ```py
 class Baz(Bar):
-    # error: [invalid-typed-dict-statement]
+    # snapshot: invalid-typed-dict-statement
     def baz(self):
         pass
+```
+
+```snapshot
+error[invalid-typed-dict-statement]: TypedDict class cannot have methods
+  --> src/mdtest_snippet.py:24:5
+   |
+24 | /     def baz(self):
+25 | |         pass
+   | |____________^
 ```
 
 ## Conditional fields in class body
@@ -8320,8 +8850,6 @@ reveal_type(Decorated)  # revealed: ReplacesClass
 
 ## Class header validation
 
-<!-- snapshot-diagnostics -->
-
 ```toml
 [environment]
 python-version = "3.15"
@@ -8332,17 +8860,57 @@ A `TypedDict` may not inherit from a non-`TypedDict`:
 ```py
 from typing import TypedDict
 
-class Foo(TypedDict, int): ...  # error: [invalid-typed-dict-header]
+class Foo(TypedDict, int): ...  # snapshot: invalid-typed-dict-header
 
 # This even fails at runtime!
-class Foo2(TypedDict, object): ...  # error: [invalid-typed-dict-header]
+class Foo2(TypedDict, object): ...  # snapshot: invalid-typed-dict-header
+```
+
+```snapshot
+error[invalid-typed-dict-header]: TypedDict class `Foo` can only inherit from TypedDict classes
+   --> src/mdtest_snippet.py:3:22
+    |
+  3 | class Foo(TypedDict, int): ...  # snapshot: invalid-typed-dict-header
+    |                      ^^^ `int` is not a `TypedDict` class
+    |
+   ::: stdlib/builtins.pyi:378:7
+    |
+378 | class int:
+    |       --- `int` defined here
+
+
+error[invalid-typed-dict-header]: TypedDict class `Foo2` can only inherit from TypedDict classes
+   --> src/mdtest_snippet.py:6:23
+    |
+  6 | class Foo2(TypedDict, object): ...  # snapshot: invalid-typed-dict-header
+    |                       ^^^^^^ `object` is not a `TypedDict` class
+    |
+   ::: stdlib/builtins.pyi:127:7
+    |
+127 | class object:
+    |       ------ `object` defined here
 ```
 
 It is invalid to pass non-`bool`s to the `total` and `closed` keyword arguments:
 
 ```py
-class Bar(TypedDict, total=42): ...  # error: [invalid-argument-type]
-class Baz(TypedDict, closed=None): ...  # error: [invalid-argument-type]
+class Bar(TypedDict, total=42): ...  # snapshot: invalid-argument-type
+class Baz(TypedDict, closed=None): ...  # snapshot: invalid-argument-type
+```
+
+```snapshot
+error[invalid-argument-type]: Invalid argument to parameter `total` in `TypedDict` definition
+ --> src/mdtest_snippet.py:7:22
+  |
+7 | class Bar(TypedDict, total=42): ...  # snapshot: invalid-argument-type
+  |                      ^^^^^^^^ Expected either `True` or `False`, got object of type `Literal[42]`
+
+
+error[invalid-argument-type]: Invalid argument to parameter `closed` in `TypedDict` definition
+ --> src/mdtest_snippet.py:8:22
+  |
+8 | class Baz(TypedDict, closed=None): ...  # snapshot: invalid-argument-type
+  |                      ^^^^^^^^^^^ Expected either `True` or `False`, got object of type `None`
 ```
 
 And it's also invalid to pass an object of type `bool` -- according to the spec:
@@ -8351,13 +8919,29 @@ And it's also invalid to pass an object of type `bool` -- according to the spec:
 
 ```py
 def f(is_total: bool):
-    class VeryDynamic(TypedDict, total=is_total): ...  # error: [invalid-argument-type]
+    class VeryDynamic(TypedDict, total=is_total): ...  # snapshot: invalid-argument-type
+```
+
+```snapshot
+error[invalid-argument-type]: Invalid argument to parameter `total` in `TypedDict` definition
+  --> src/mdtest_snippet.py:10:34
+   |
+10 |     class VeryDynamic(TypedDict, total=is_total): ...  # snapshot: invalid-argument-type
+   |                                  ^^^^^^^^^^^^^^ Expected either `True` or `False`, got object of type `bool`
 ```
 
 Unknown keyword arguments are detected:
 
 ```py
-class Bazzzz(TypedDict, weird=56): ...  # error: [unknown-argument]
+class Bazzzz(TypedDict, weird=56): ...  # snapshot: unknown-argument
+```
+
+```snapshot
+error[unknown-argument]: Unknown keyword argument `weird` in `TypedDict` definition
+  --> src/mdtest_snippet.py:11:25
+   |
+11 | class Bazzzz(TypedDict, weird=56): ...  # snapshot: unknown-argument
+   |                         ^^^^^^^^
 ```
 
 Specifying a custom metaclass is not permitted:
@@ -8365,25 +8949,63 @@ Specifying a custom metaclass is not permitted:
 ```py
 from abc import ABCMeta
 
-class Spam(TypedDict, metaclass=ABCMeta): ...  # error: [invalid-typed-dict-header]
+class Spam(TypedDict, metaclass=ABCMeta): ...  # snapshot: invalid-typed-dict-header
 
 # This one works at runtime, but the metaclass is still `typing._TypedDictMeta`,
 # so there doesn't seem to be any reason why you'd want to do this
-class Ham(TypedDict, metaclass=type): ...  # error: [invalid-typed-dict-header]
+class Ham(TypedDict, metaclass=type): ...  # snapshot: invalid-typed-dict-header
+```
+
+```snapshot
+error[invalid-typed-dict-header]: Custom metaclasses are not supported in `TypedDict` definitions
+  --> src/mdtest_snippet.py:14:23
+   |
+14 | class Spam(TypedDict, metaclass=ABCMeta): ...  # snapshot: invalid-typed-dict-header
+   |                       ^^^^^^^^^^^^^^^^^
+
+
+error[invalid-typed-dict-header]: Custom metaclasses are not supported in `TypedDict` definitions
+  --> src/mdtest_snippet.py:18:22
+   |
+18 | class Ham(TypedDict, metaclass=type): ...  # snapshot: invalid-typed-dict-header
+   |                      ^^^^^^^^^^^^^^
 ```
 
 And variadic keywords are also banned:
 
 ```py
 def f(kwargs: dict[str, object]):
-    class Eggs(TypedDict, **kwargs): ...  # error: [invalid-typed-dict-header]
+    class Eggs(TypedDict, **kwargs): ...  # snapshot: invalid-typed-dict-header
+```
+
+```snapshot
+error[invalid-typed-dict-header]: Keyword-variadic arguments are not supported in `TypedDict` definitions
+  --> src/mdtest_snippet.py:20:27
+   |
+20 |     class Eggs(TypedDict, **kwargs): ...  # snapshot: invalid-typed-dict-header
+   |                           ^^^^^^^^
 ```
 
 Literal-valued expressions are not literal arguments:
 
 ```py
-class Qux(TypedDict, total=1 == 1): ...  # error: [invalid-argument-type]
-class Quux(TypedDict, closed=1 == 1): ...  # error: [invalid-argument-type]
+class Qux(TypedDict, total=1 == 1): ...  # snapshot: invalid-argument-type
+class Quux(TypedDict, closed=1 == 1): ...  # snapshot: invalid-argument-type
+```
+
+```snapshot
+error[invalid-argument-type]: Invalid argument to parameter `total` in `TypedDict` definition
+  --> src/mdtest_snippet.py:21:22
+   |
+21 | class Qux(TypedDict, total=1 == 1): ...  # snapshot: invalid-argument-type
+   |                      ^^^^^^^^^^^^ Expected either `True` or `False`, got object of type `Literal[True]`
+
+
+error[invalid-argument-type]: Invalid argument to parameter `closed` in `TypedDict` definition
+  --> src/mdtest_snippet.py:22:23
+   |
+22 | class Quux(TypedDict, closed=1 == 1): ...  # snapshot: invalid-argument-type
+   |                       ^^^^^^^^^^^^^ Expected either `True` or `False`, got object of type `Literal[True]`
 ```
 
 ## PEP 728 (`closed` and `extra_items`)
