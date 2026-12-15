@@ -974,8 +974,8 @@ impl SemanticSyntaxChecker {
                 // are evaluated lazily. See the note in the function for more details.
             }
             ExprKind::Name(expr_name) => {
-                let range = expr_name.range();
-                let id = expr_name.id();
+                // Most names are reads. Check the context before following the name ID
+                // into the spelling pool or fetching the range from its separate column.
                 let expr_ctx = expr_name.ctx();
 
                 // test_err write_to_debug_expr
@@ -995,7 +995,8 @@ impl SemanticSyntaxChecker {
                 // test_ok read_from_debug
                 // if __debug__: ...
                 // x = __debug__
-                if id == "__debug__" {
+                if !expr_ctx.is_load() && expr_name.id() == "__debug__" {
+                    let range = expr_name.range();
                     match expr_ctx {
                         ExprContext::Store => Self::add_error(
                             ctx,
@@ -1017,13 +1018,14 @@ impl SemanticSyntaxChecker {
                 }
 
                 // PLE0118
-                if let Some(stmt) = ctx.global(id) {
+                if let Some(stmt) = ctx.global(expr_name.id()) {
+                    let range = expr_name.range();
                     let start = stmt.start();
                     if range.start() < start {
                         Self::add_error(
                             ctx,
                             SemanticSyntaxErrorKind::LoadBeforeGlobalDeclaration {
-                                name: id.to_string(),
+                                name: expr_name.id().to_string(),
                                 start,
                             },
                             range,
@@ -1045,7 +1047,9 @@ impl SemanticSyntaxChecker {
                     YieldOutsideFunctionKind::Yield,
                 );
             }
-            ExprKind::Attribute(attribute) if attribute.attr() == "__debug__" => {
+            ExprKind::Attribute(attribute)
+                if !attribute.ctx().is_load() && attribute.attr() == "__debug__" =>
+            {
                 // test_err write_to_debug_attribute_py313
                 // # parse_options: {"target-version": "3.13"}
                 // x.__debug__ = x.__debug__
