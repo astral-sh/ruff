@@ -383,7 +383,8 @@ impl<'db> FunctionDecoratorInference<'db> {
         self.expression_types.get(&expression.into()).copied()
     }
 
-    fn expression_types(
+    /// Returns the types of all expressions in the decorators, including subexpressions.
+    pub(super) fn expression_types(
         &self,
     ) -> impl ExactSizeIterator<Item = (ExpressionNodeKey, Type<'db>)> + '_ {
         self.expression_types.iter().copied()
