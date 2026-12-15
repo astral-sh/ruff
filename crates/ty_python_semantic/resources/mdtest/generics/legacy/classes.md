@@ -633,8 +633,6 @@ child: Child[int]
 
 ## Errors for inconsistent type arguments
 
-<!-- snapshot-diagnostics -->
-
 When inheriting from the same generic ancestor through multiple paths, the type argument ordering
 must be consistent. It is an error for a class to explicitly inherit from a generic base class that
 also appears elsewhere in the MRO with a different specialization:
@@ -651,54 +649,222 @@ class Parent(Grandparent[T1, T2]): ...
 # Consistent ordering is fine:
 class GoodChild(Parent[T1, T2], Grandparent[T1, T2]): ...
 
-# error: [invalid-generic-class] "Inconsistent type arguments: class cannot inherit from both `Grandparent[T2@BadChild, T1@BadChild]` and `Grandparent[T1@BadChild, T2@BadChild]`"
+# snapshot: invalid-generic-class
 class BadChild(Parent[T1, T2], Grandparent[T2, T1]): ...
+```
 
+```snapshot
+error[invalid-generic-class]: Inconsistent type arguments for `Grandparent` among class bases
+  --> src/mdtest_snippet.py:13:7
+   |
+13 | class BadChild(Parent[T1, T2], Grandparent[T2, T1]): ...
+   |       ^^^^^^^^^--------------^^-------------------^
+   |                |               |
+   |                |               Later class base is `Grandparent[T2@BadChild, T1@BadChild]`
+   |                Earlier class base inherits from `Grandparent[T1@BadChild, T2@BadChild]`
+```
+
+```py
 # The same applies when the explicit base is partially specialized differently:
 class Parent2(Grandparent[T1, T2]): ...
 
-# error: [invalid-generic-class] "Inconsistent type arguments: class cannot inherit from both `Grandparent[T2@BadChild2, int]` and `Grandparent[T1@BadChild2, T2@BadChild2]`"
+# snapshot: invalid-generic-class
 class BadChild2(Parent2[T1, T2], Grandparent[T2, int]): ...
+```
 
+```snapshot
+error[invalid-generic-class]: Inconsistent type arguments for `Grandparent` among class bases
+  --> src/mdtest_snippet.py:18:7
+   |
+18 | class BadChild2(Parent2[T1, T2], Grandparent[T2, int]): ...
+   |       ^^^^^^^^^^---------------^^--------------------^
+   |                 |                |
+   |                 |                Later class base is `Grandparent[T2@BadChild2, int]`
+   |                 Earlier class base inherits from `Grandparent[T1@BadChild2, T2@BadChild2]`
+```
+
+```py
 # The inconsistency can also come through two intermediate classes (diamond):
 class Parent3(Grandparent[T1, T2]): ...
 class Parent4(Grandparent[T1, T2]): ...
 
-# error: [invalid-generic-class] "Inconsistent type arguments: class cannot inherit from both `Grandparent[T2@BadChild3, T1@BadChild3]` and `Grandparent[T1@BadChild3, T2@BadChild3]`"
+# snapshot: invalid-generic-class
 class BadChild3(Parent3[T1, T2], Parent4[T2, T1]): ...
+```
 
+```snapshot
+error[invalid-generic-class]: Inconsistent type arguments for `Grandparent` among class bases
+  --> src/mdtest_snippet.py:24:7
+   |
+24 | class BadChild3(Parent3[T1, T2], Parent4[T2, T1]): ...
+   |       ^^^^^^^^^^---------------^^---------------^
+   |                 |                |
+   |                 |                Later class base inherits from `Grandparent[T2@BadChild3, T1@BadChild3]`
+   |                 Earlier class base inherits from `Grandparent[T1@BadChild3, T2@BadChild3]`
+```
+
+```py
 # Implicit specialization is fine:
-class Fine(Parent, Grandparent[T1, T2]): ...  # error: [missing-type-argument]
-class AlsoFine(Parent3, Parent4[T1, T2]): ...  # error: [missing-type-argument]
+class Fine(Parent, Grandparent[T1, T2]): ...  # snapshot: missing-type-argument
+class AlsoFine(Parent3, Parent4[T1, T2]): ...  # snapshot: missing-type-argument
+```
 
-# error: [missing-type-argument]
-# error: [missing-type-argument]
-# error: [missing-type-argument]
+```snapshot
+info[missing-type-argument]: Missing type arguments for generic class `Parent` (expected 2 type arguments)
+  --> src/mdtest_snippet.py:26:12
+   |
+26 | class Fine(Parent, Grandparent[T1, T2]): ...  # snapshot: missing-type-argument
+   |            ^^^^^^
+
+
+info[missing-type-argument]: Missing type arguments for generic class `Parent3` (expected 2 type arguments)
+  --> src/mdtest_snippet.py:27:16
+   |
+27 | class AlsoFine(Parent3, Parent4[T1, T2]): ...  # snapshot: missing-type-argument
+   |                ^^^^^^^
+```
+
+```py
+# snapshot: missing-type-argument
+# snapshot: missing-type-argument
+# snapshot: missing-type-argument
 class Dandy(Parent, Parent3, Parent4): ...
+```
 
+```snapshot
+info[missing-type-argument]: Missing type arguments for generic class `Parent` (expected 2 type arguments)
+  --> src/mdtest_snippet.py:31:13
+   |
+31 | class Dandy(Parent, Parent3, Parent4): ...
+   |             ^^^^^^
+
+
+info[missing-type-argument]: Missing type arguments for generic class `Parent3` (expected 2 type arguments)
+  --> src/mdtest_snippet.py:31:21
+   |
+31 | class Dandy(Parent, Parent3, Parent4): ...
+   |                     ^^^^^^^
+
+
+info[missing-type-argument]: Missing type arguments for generic class `Parent4` (expected 2 type arguments)
+  --> src/mdtest_snippet.py:31:30
+   |
+31 | class Dandy(Parent, Parent3, Parent4): ...
+   |                              ^^^^^^^
+```
+
+```py
 # Edge cases: the first class is implicitly specialized
 # (or explicitly specialized with `Any`s), but later classes are not:
 
-# error: [missing-type-argument]
-# error: [invalid-generic-class]
+# snapshot: missing-type-argument
+# snapshot: invalid-generic-class
 class BadChild4(Parent, Parent3[T1, T2], Parent4[T2, T1]): ...
 
-# error: [invalid-generic-class]
+# snapshot: invalid-generic-class
 class BadChild5(Parent[Any, Any], Parent3[T1, T2], Parent4[T2, T1]): ...
+```
 
-# error: [missing-type-argument]
-# error: [invalid-generic-class]
+```snapshot
+error[invalid-generic-class]: Inconsistent type arguments for `Grandparent` among class bases
+  --> src/mdtest_snippet.py:37:7
+   |
+37 | class BadChild4(Parent, Parent3[T1, T2], Parent4[T2, T1]): ...
+   |       ^^^^^^^^^^^^^^^^^^---------------^^---------------^
+   |                         |                |
+   |                         |                Later class base inherits from `Grandparent[T2@BadChild4, T1@BadChild4]`
+   |                         Earlier class base inherits from `Grandparent[T1@BadChild4, T2@BadChild4]`
+
+
+info[missing-type-argument]: Missing type arguments for generic class `Parent` (expected 2 type arguments)
+  --> src/mdtest_snippet.py:37:17
+   |
+37 | class BadChild4(Parent, Parent3[T1, T2], Parent4[T2, T1]): ...
+   |                 ^^^^^^
+
+
+error[invalid-generic-class]: Inconsistent type arguments for `Grandparent` among class bases
+  --> src/mdtest_snippet.py:40:7
+   |
+40 | class BadChild5(Parent[Any, Any], Parent3[T1, T2], Parent4[T2, T1]): ...
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^---------------^^---------------^
+   |                                   |                |
+   |                                   |                Later class base inherits from `Grandparent[T2@BadChild5, T1@BadChild5]`
+   |                                   Earlier class base inherits from `Grandparent[T1@BadChild5, T2@BadChild5]`
+```
+
+```py
+# snapshot: missing-type-argument
+# snapshot: invalid-generic-class
 class BadChild6(Parent[T1, T2], Parent3, Parent4[T2, T1]): ...
 
-# error: [invalid-generic-class]
+# snapshot: invalid-generic-class
 class BadChild7(Parent[T1, T2], Parent3[Any, Any], Parent4[T2, T1]): ...
+```
 
-# error: [missing-type-argument]
-# error: [invalid-generic-class]
+```snapshot
+error[invalid-generic-class]: Inconsistent type arguments for `Grandparent` among class bases
+  --> src/mdtest_snippet.py:43:7
+   |
+43 | class BadChild6(Parent[T1, T2], Parent3, Parent4[T2, T1]): ...
+   |       ^^^^^^^^^^--------------^^^^^^^^^^^---------------^
+   |                 |                        |
+   |                 |                        Later class base inherits from `Grandparent[T2@BadChild6, T1@BadChild6]`
+   |                 Earlier class base inherits from `Grandparent[T1@BadChild6, T2@BadChild6]`
+
+
+info[missing-type-argument]: Missing type arguments for generic class `Parent3` (expected 2 type arguments)
+  --> src/mdtest_snippet.py:43:33
+   |
+43 | class BadChild6(Parent[T1, T2], Parent3, Parent4[T2, T1]): ...
+   |                                 ^^^^^^^
+
+
+error[invalid-generic-class]: Inconsistent type arguments for `Grandparent` among class bases
+  --> src/mdtest_snippet.py:46:7
+   |
+46 | class BadChild7(Parent[T1, T2], Parent3[Any, Any], Parent4[T2, T1]): ...
+   |       ^^^^^^^^^^--------------^^^^^^^^^^^^^^^^^^^^^---------------^
+   |                 |                                  |
+   |                 |                                  Later class base inherits from `Grandparent[T2@BadChild7, T1@BadChild7]`
+   |                 Earlier class base inherits from `Grandparent[T1@BadChild7, T2@BadChild7]`
+```
+
+```py
+# snapshot: missing-type-argument
+# snapshot: invalid-generic-class
 class BadChild8(Parent[T1, T2], Parent3[T2, T1], Parent4): ...
 
-# error: [invalid-generic-class]
+# snapshot: invalid-generic-class
 class BadChild9(Parent[T1, T2], Parent3[T2, T1], Parent4[Any, Any]): ...
+```
+
+```snapshot
+error[invalid-generic-class]: Inconsistent type arguments for `Grandparent` among class bases
+  --> src/mdtest_snippet.py:49:7
+   |
+49 | class BadChild8(Parent[T1, T2], Parent3[T2, T1], Parent4): ...
+   |       ^^^^^^^^^^--------------^^---------------^^^^^^^^^^
+   |                 |               |
+   |                 |               Later class base inherits from `Grandparent[T2@BadChild8, T1@BadChild8]`
+   |                 Earlier class base inherits from `Grandparent[T1@BadChild8, T2@BadChild8]`
+
+
+info[missing-type-argument]: Missing type arguments for generic class `Parent4` (expected 2 type arguments)
+  --> src/mdtest_snippet.py:49:50
+   |
+49 | class BadChild8(Parent[T1, T2], Parent3[T2, T1], Parent4): ...
+   |                                                  ^^^^^^^
+
+
+error[invalid-generic-class]: Inconsistent type arguments for `Grandparent` among class bases
+  --> src/mdtest_snippet.py:52:7
+   |
+52 | class BadChild9(Parent[T1, T2], Parent3[T2, T1], Parent4[Any, Any]): ...
+   |       ^^^^^^^^^^--------------^^---------------^^^^^^^^^^^^^^^^^^^^
+   |                 |               |
+   |                 |               Later class base inherits from `Grandparent[T2@BadChild9, T1@BadChild9]`
+   |                 Earlier class base inherits from `Grandparent[T1@BadChild9, T2@BadChild9]`
 ```
 
 ## Inconsistent type arguments through an unspecified ancestor
@@ -809,8 +975,6 @@ Dynamic = type("Dynamic", (Combined, BytesBase), {})
 
 ## Specializing generic classes explicitly
 
-<!-- snapshot-diagnostics -->
-
 The type parameter can be specified explicitly:
 
 ```py
@@ -828,8 +992,16 @@ reveal_type(C[Literal[5]]())  # revealed: C[Literal[5]]
 The specialization must match the generic types:
 
 ```py
-# error: [invalid-type-arguments] "Too many type arguments to class `C`: expected 1, got 2"
+# snapshot: invalid-type-arguments
 reveal_type(C[int, int]())  # revealed: C[Unknown]
+```
+
+```snapshot
+error[invalid-type-arguments]: Too many type arguments to class `C`: expected 1, got 2
+  --> src/mdtest_snippet.py:11:20
+   |
+11 | reveal_type(C[int, int]())  # revealed: C[Unknown]
+   |                    ^^^
 ```
 
 If the type variable has an upper bound, the specialized type must satisfy that bound:
@@ -847,16 +1019,42 @@ class IntSubclass(int): ...
 reveal_type(Bounded[int]())  # revealed: Bounded[int]
 reveal_type(Bounded[IntSubclass]())  # revealed: Bounded[IntSubclass]
 
-# error: [invalid-type-arguments] "Type `str` is not assignable to upper bound `int` of type variable `BoundedT@Bounded`"
+# snapshot: invalid-type-arguments
 reveal_type(Bounded[str]())  # revealed: Bounded[Unknown]
 
-# error:  [invalid-type-arguments] "Type `int | str` is not assignable to upper bound `int` of type variable `BoundedT@Bounded`"
+# snapshot: invalid-type-arguments
 reveal_type(Bounded[int | str]())  # revealed: Bounded[Unknown]
 
 reveal_type(BoundedByUnion[int]())  # revealed: BoundedByUnion[int]
 reveal_type(BoundedByUnion[IntSubclass]())  # revealed: BoundedByUnion[IntSubclass]
 reveal_type(BoundedByUnion[str]())  # revealed: BoundedByUnion[str]
 reveal_type(BoundedByUnion[int | str]())  # revealed: BoundedByUnion[int | str]
+```
+
+```snapshot
+error[invalid-type-arguments]: Type `str` is not assignable to upper bound `int` of type variable `BoundedT@Bounded`
+  --> src/mdtest_snippet.py:25:21
+   |
+25 | reveal_type(Bounded[str]())  # revealed: Bounded[Unknown]
+   |                     ^^^
+   |
+  ::: src/mdtest_snippet.py:14:1
+   |
+14 | BoundedT = TypeVar("BoundedT", bound=int)
+   | -------- Type variable defined here
+
+
+error[invalid-type-arguments]: Type `int | str` is not assignable to upper bound `int` of type variable `BoundedT@Bounded`
+  --> src/mdtest_snippet.py:28:21
+   |
+28 | reveal_type(Bounded[int | str]())  # revealed: Bounded[Unknown]
+   |                     ^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:14:1
+   |
+14 | BoundedT = TypeVar("BoundedT", bound=int)
+   | -------- Type variable defined here
+info: element `str` of union `int | str` is not assignable to `int`
 ```
 
 If the type variable is constrained, the specialized type must satisfy those constraints:
@@ -878,8 +1076,21 @@ reveal_type(Constrained[str]())  # revealed: Constrained[str]
 # TODO: revealed: Unknown
 reveal_type(Constrained[int | str]())  # revealed: Constrained[int | str]
 
-# error: [invalid-type-arguments] "Type `object` does not satisfy constraints `int`, `str` of type variable `ConstrainedT@Constrained`"
+# snapshot: invalid-type-arguments
 reveal_type(Constrained[object]())  # revealed: Constrained[Unknown]
+```
+
+```snapshot
+error[invalid-type-arguments]: Type `object` does not satisfy constraints `int`, `str` of type variable `ConstrainedT@Constrained`
+  --> src/mdtest_snippet.py:51:25
+   |
+51 | reveal_type(Constrained[object]())  # revealed: Constrained[Unknown]
+   |                         ^^^^^^
+   |
+  ::: src/mdtest_snippet.py:34:1
+   |
+34 | ConstrainedT = TypeVar("ConstrainedT", int, str)
+   | ------------ Type variable defined here
 ```
 
 If the type variable has a default, it can be omitted:
@@ -892,8 +1103,16 @@ class WithDefault(Generic[T, WithDefaultU]): ...
 reveal_type(WithDefault[str, str]())  # revealed: WithDefault[str, str]
 reveal_type(WithDefault[str]())  # revealed: WithDefault[str, int]
 
-# error: [invalid-type-arguments] "Too many type arguments to class `WithDefault`: expected between 1 and 2, got 3"
+# snapshot: invalid-type-arguments
 reveal_type(WithDefault[str, str, str]())  # revealed: WithDefault[Unknown, Unknown]
+```
+
+```snapshot
+error[invalid-type-arguments]: Too many type arguments to class `WithDefault`: expected between 1 and 2, got 3
+  --> src/mdtest_snippet.py:60:35
+   |
+60 | reveal_type(WithDefault[str, str, str]())  # revealed: WithDefault[Unknown, Unknown]
+   |                                   ^^^
 ```
 
 Type variable defaults can reference earlier type variables, but not later ones:
@@ -907,13 +1126,42 @@ WithDefaultT2 = TypeVar("WithDefaultT2", default=WithDefaultT1)
 # This is fine: WithDefaultT2's default references WithDefaultT1, which comes before it
 class GoodOrder(Generic[WithDefaultT1, WithDefaultT2]): ...
 
-# error: [invalid-generic-class] "Default of `WithDefaultT2` cannot reference later type parameter `WithDefaultT1`"
+# snapshot: invalid-generic-class
 class BadOrder(Generic[WithDefaultT2, WithDefaultT1]): ...
 
 WithDefaultU2 = TypeVar("WithDefaultU2", default=int)
 
-# error: [invalid-generic-class]
+# snapshot: invalid-generic-class
 class AlsoBadOrder(Generic[WithDefaultT2, WithDefaultT1, WithDefaultU2]): ...
+```
+
+```snapshot
+error[invalid-generic-class]: Default of `WithDefaultT2` cannot reference later type parameter `WithDefaultT1`
+  --> src/mdtest_snippet.py:70:7
+   |
+70 | class BadOrder(Generic[WithDefaultT2, WithDefaultT1]): ...
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:63:1
+   |
+63 | WithDefaultT1 = TypeVar("WithDefaultT1", default=int)
+   | ----------------------------------------------------- `WithDefaultT1` defined here
+64 | WithDefaultT2 = TypeVar("WithDefaultT2", default=WithDefaultT1)
+   | --------------------------------------------------------------- `WithDefaultT2` defined here
+
+
+error[invalid-generic-class]: Default of `WithDefaultT2` cannot reference later type parameter `WithDefaultT1`
+  --> src/mdtest_snippet.py:75:7
+   |
+75 | class AlsoBadOrder(Generic[WithDefaultT2, WithDefaultT1, WithDefaultU2]): ...
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:63:1
+   |
+63 | WithDefaultT1 = TypeVar("WithDefaultT1", default=int)
+   | ----------------------------------------------------- `WithDefaultT1` defined here
+64 | WithDefaultT2 = TypeVar("WithDefaultT2", default=WithDefaultT1)
+   | --------------------------------------------------------------- `WithDefaultT2` defined here
 ```
 
 A type variable default cannot reference a type variable that is not a type parameter of the class:
@@ -927,8 +1175,21 @@ StepT = TypeVar("StepT", default=int | None)
 Start2T = TypeVar("Start2T", default="StopT")
 Stop2T = TypeVar("Stop2T", default=int)
 
-# error: [invalid-generic-class] "Default of `Start2T` cannot reference out-of-scope type variable `StopT`"
+# snapshot: invalid-generic-class
 class Bad(Generic[Start2T, Stop2T, StepT]): ...
+```
+
+```snapshot
+error[invalid-generic-class]: Default of `Start2T` cannot reference out-of-scope type variable `StopT`
+  --> src/mdtest_snippet.py:85:7
+   |
+85 | class Bad(Generic[Start2T, Stop2T, StepT]): ...
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:81:1
+   |
+81 | Start2T = TypeVar("Start2T", default="StopT")
+   | --------------------------------------------- `Start2T` defined here
 ```
 
 ## Specializing generic class objects from context
@@ -1167,8 +1428,6 @@ NonGenericSubclass[bytes]
 We show the user where the type variable was defined if a specialization is given that doesn't
 satisfy the type variable's upper bound or constraints:
 
-<!-- snapshot-diagnostics -->
-
 `library.py`:
 
 ```py
@@ -1189,8 +1448,33 @@ class Constrained(Generic[U]):
 ```py
 from library import Bounded, Constrained
 
-x: Bounded[int]  # error: [invalid-type-arguments]
-y: Constrained[str]  # error: [invalid-type-arguments]
+x: Bounded[int]  # snapshot: invalid-type-arguments
+y: Constrained[str]  # snapshot: invalid-type-arguments
+```
+
+```snapshot
+error[invalid-type-arguments]: Type `int` is not assignable to upper bound `str` of type variable `T@Bounded`
+ --> src/main.py:3:12
+  |
+3 | x: Bounded[int]  # snapshot: invalid-type-arguments
+  |            ^^^
+  |
+ ::: src/library.py:3:1
+  |
+3 | T = TypeVar("T", bound=str)
+  | - Type variable defined here
+
+
+error[invalid-type-arguments]: Type `str` does not satisfy constraints `int`, `bytes` of type variable `U@Constrained`
+ --> src/main.py:4:16
+  |
+4 | y: Constrained[str]  # snapshot: invalid-type-arguments
+  |                ^^^
+  |
+ ::: src/library.py:4:1
+  |
+4 | U = TypeVar("U", int, bytes)
+  | - Type variable defined here
 ```
 
 ## Inferring generic class parameters
