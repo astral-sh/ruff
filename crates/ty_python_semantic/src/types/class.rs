@@ -48,7 +48,7 @@ use crate::types::relation::{
 };
 use crate::types::signatures::{CallableSignature, Parameter, Parameters, Signature};
 use crate::types::tuple::{Tuple, TupleLength, TupleSpec};
-use crate::types::typevar::TypeVarSet;
+use crate::types::typevar::{BindingContext, SelfTypeVarOrigin, TypeVarSet};
 use crate::types::variance::VarianceOrigin;
 use crate::types::{
     ApplyTypeMappingVisitor, CallableType, CallableTypes, DataclassFlags, DataclassParams,
@@ -1963,11 +1963,18 @@ impl<'db> ClassType<'db> {
 
                 let parameters = Parameters::standard([Parameter::positional_only(Some(
                     Name::new_static("self"),
-                ))
-                .with_annotated_type(Type::instance(db, env, self))]);
+                ))]);
+                let mut signature = Signature::new(parameters, return_type);
+                signature.add_implicit_self_annotation(db, env, || {
+                    Some(Type::TypeVar(BoundTypeVarInstance::synthetic_self(
+                        db,
+                        SelfTypeVarOrigin::Class(class_literal.into()),
+                        Type::instance(db, env, self),
+                        BindingContext::Synthetic(env.program(db)),
+                    )))
+                });
 
-                let synthesized_dunder_method =
-                    Type::function_like_callable(db, Signature::new(parameters, return_type));
+                let synthesized_dunder_method = Type::function_like_callable(db, signature);
 
                 Member::definitely_declared(synthesized_dunder_method)
             }
