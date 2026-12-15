@@ -1616,7 +1616,7 @@ impl get_size2::GetSize for ExplicitAnyInstanceClass<'_> {}
 /// Store the instance kind and the concrete class kind in one discriminant.
 /// A single discriminant and a naturally aligned Salsa handle fit in twelve
 /// bytes, leaving room for the enclosing [`Type`] to have its own discriminant.
-#[derive(Copy, Clone, Eq, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+#[derive(Copy, Clone, Eq, PartialEq, Hash, get_size2::GetSize, salsa::SalsaValue)]
 enum NominalInstanceRepr<'db> {
     Object,
     SysVersionInfo,
@@ -1677,14 +1677,6 @@ impl<'db> NominalInstanceRepr<'db> {
     }
 }
 
-impl std::hash::Hash for NominalInstanceRepr<'_> {
-    #[inline]
-    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
-        // Type relations order operands by their structural hash.
-        self.kind().hash(state);
-    }
-}
-
 impl std::fmt::Debug for NominalInstanceRepr<'_> {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         self.kind().fmt(f)
@@ -1695,7 +1687,7 @@ impl std::fmt::Debug for NominalInstanceRepr<'_> {
 ///
 /// Interning the uncommon explicit-`Any` case lets this type store the additional semantic bit
 /// without increasing the size of [`Type`].
-#[derive(Debug, Copy, Clone, Hash)]
+#[derive(Debug, Copy, Clone)]
 enum NominalInstanceClass<'db> {
     Plain(ClassType<'db>),
     InheritsFromExplicitAny(ExplicitAnyInstanceClass<'db>),
@@ -1732,7 +1724,7 @@ impl<'db> NominalInstanceClass<'db> {
 /// [`NominalInstanceType`] is split into several variants internally as a pure optimization to
 /// avoid having to materialize the [`ClassType`] for tuple instances where it would be unnecessary
 /// (this is somewhat expensive!).
-#[derive(Debug, Copy, Clone, Hash)]
+#[derive(Debug, Copy, Clone)]
 enum NominalInstanceInner<'db> {
     /// An instance of `object`.
     ///
