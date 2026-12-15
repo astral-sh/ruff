@@ -4,7 +4,7 @@ use insta::assert_snapshot;
 
 use ruff_python_ast::visitor::source_order::{self, SourceOrderVisitor, TraversalSignal};
 use ruff_python_ast::{
-    AnyNode, BoolOp, CmpOp, DictItem, Expr, NodeKind, Operator, Singleton, Suite, UnaryOp,
+    AnyNode, BoolOp, CmpOp, Expr, NodeKind, Operator, Singleton, Suite, UnaryOp,
 };
 use ruff_python_parser::{
     Mode, ParseOptions, parse, parse_expression, parse_module, parse_unchecked,
@@ -153,42 +153,31 @@ fn set_comprehension() {
 }
 
 #[test]
-fn dictionary_entry_ranges() {
+fn recovered_dictionary_unpacking() {
     #[derive(Default)]
-    struct Entries<'a>(Vec<DictItem<'a>>);
+    struct Names<'a>(Vec<&'a str>);
 
-    impl<'a> SourceOrderVisitor<'a> for Entries<'a> {
+    impl<'a> SourceOrderVisitor<'a> for Names<'a> {
         fn enter_node(&mut self, kind: AnyNode<'a>) -> TraversalSignal {
-            if let AnyNode::DictItem(entry) = kind {
-                self.0.push(entry);
+            if let AnyNode::ExprName(name) = kind {
+                self.0.push(name.id());
             }
             TraversalSignal::Traverse
         }
     }
 
-    for (source, valid, expected) in [
-        (
-            "{(key): (value), **(rest)}",
-            true,
-            &[("(key): (value)", "value"), ("**(rest)", "rest")][..],
-        ),
-        (
-            "match x:\n    case {**  # capture\n          rest} + 1: pass\n",
-            false,
-            &[("**  # capture\n          rest", "rest")][..],
-        ),
-    ] {
-        let parsed = parse_unchecked(source, ParseOptions::from(Mode::Module));
-        assert_eq!(parsed.errors().is_empty(), valid);
-        let mut entries = Entries::default();
-        entries.visit_mod(parsed.syntax());
-        let ranges: Vec<_> = entries
-            .0
-            .iter()
-            .map(|entry| (&source[entry.range()], &source[entry.value().range()]))
-            .collect();
-        assert_eq!(ranges, expected);
-    }
+    let source = dedent(
+        "
+        match x:
+            case {**  # capture
+                  rest} + 1: pass
+        ",
+    );
+    let parsed = parse_unchecked(&source, ParseOptions::from(Mode::Module));
+    assert!(!parsed.errors().is_empty());
+    let mut names = Names::default();
+    names.visit_mod(parsed.syntax());
+    assert_eq!(names.0, ["x", "rest"]);
 }
 
 #[test]

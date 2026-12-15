@@ -1,7 +1,5 @@
 use itertools::Either;
-use ruff_python_ast::{
-    self as ast, DictItem, Expr, ExprKind, ExprName, NodeList, StmtKind, kind, name,
-};
+use ruff_python_ast::{self as ast, DictItems, Expr, ExprKind, ExprName, NodeList, StmtKind, name};
 
 use itertools::izip;
 
@@ -339,7 +337,7 @@ enum MultilineClassification {
 #[derive(Debug, Copy, Clone)]
 enum DisplayKind<'a> {
     Sequence(SequenceKind),
-    Dict { items: NodeList<'a, kind::DictItem> },
+    Dict { items: DictItems<'a> },
 }
 
 impl DisplayKind<'_> {
@@ -365,7 +363,7 @@ impl<'a> DictElements<'a> {
     fn new(
         elements: &[&'a str],
         key_elts: impl ExactSizeIterator<Item = Expr<'a>>,
-        items: NodeList<'a, kind::DictItem>,
+        items: DictItems<'a>,
     ) -> Self {
         assert_eq!(key_elts.len(), elements.len());
         assert_eq!(elements.len(), items.len());
@@ -377,7 +375,7 @@ impl<'a> DictElements<'a> {
             izip!(
                 elements.iter().copied(),
                 key_elts,
-                items.iter().map(DictItem::value)
+                items.iter().map(|item| item.value)
             )
             .collect(),
         )
@@ -408,7 +406,7 @@ impl<'a> DictElements<'a> {
 fn sort_single_line_elements_dict<'a>(
     key_elts: impl ExactSizeIterator<Item = Expr<'a>>,
     elements: &[&'a str],
-    original_items: NodeList<'a, kind::DictItem>,
+    original_items: DictItems<'a>,
     locator: &Locator,
 ) -> String {
     let element_trios = DictElements::new(elements, key_elts, original_items);

@@ -1297,16 +1297,9 @@ impl fmt::Display for StringValue<'_> {
     }
 }
 
-impl crate::DictItem<'_> {
-    /// Whether this item unpacks a mapping (`**mapping`).
-    pub fn is_unpacking(self) -> bool {
-        self.syntax_node().row.dict_item_key() == 0
-    }
-}
-
 impl<'a> IntoIterator for crate::ExprDict<'a> {
     type Item = crate::DictItem<'a>;
-    type IntoIter = super::list::Iter<'a, crate::AstNodeId<crate::kind::DictItem>>;
+    type IntoIter = super::list::DictItemIter<'a>;
     #[inline]
     fn into_iter(self) -> Self::IntoIter {
         self.items().iter()
@@ -1318,12 +1311,12 @@ impl<'a> crate::ExprDict<'a> {
     pub fn iter_keys(
         self,
     ) -> impl DoubleEndedIterator<Item = Option<Expr<'a>>> + ExactSizeIterator {
-        self.items().iter().map(crate::DictItem::key)
+        self.items().iter().map(|item| item.key)
     }
 
     #[inline]
     pub fn iter_values(self) -> impl DoubleEndedIterator<Item = Expr<'a>> + ExactSizeIterator {
-        self.items().iter().map(crate::DictItem::value)
+        self.items().iter().map(|item| item.value)
     }
 }
 

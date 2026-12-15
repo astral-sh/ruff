@@ -239,13 +239,11 @@ fn clean_params_dictionary(
     let is_multi_line = locator.contains_line_break(right.range());
     let mut contents = String::new();
     if let ExprKind::Dict(dict_node) = right.classify() {
-        let items = dict_node.items();
         let mut arguments: Vec<String> = vec![];
         let mut seen: Vec<&str> = vec![];
         let mut indent = None;
-        for item in items {
-            let value = item.value();
-            if let Some(key) = item.key() {
+        for ast::DictItem { key, value } in dict_node {
+            if let Some(key) = key {
                 if let ExprKind::StringLiteral(string_literal_node) = key.classify() {
                     let key_string = string_literal_node.value();
                     // If the dictionary key is not a valid variable name, abort.

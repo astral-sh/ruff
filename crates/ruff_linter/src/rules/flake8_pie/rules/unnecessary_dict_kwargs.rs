@@ -108,11 +108,9 @@ pub(crate) fn unnecessary_dict_kwargs(checker: &Checker, call: &ast::ExprCallFie
         };
 
         // Ex) `foo(**{**bar})`
-        if let Some([item]) = dict.items().as_array()
-            && item.is_unpacking()
-        {
+        if let Some([ast::DictItem { key: None, value }]) = dict.items().as_array() {
             let edit =
-                Edit::range_replacement(checker.locator().slice(item).to_string(), keyword.range());
+                Edit::range_replacement(format!("**{}", value_source(value)), keyword.range());
             checker
                 .report_diagnostic(UnnecessaryDictKwargs, keyword.range())
                 .set_fix(Fix::safe_edit(edit));

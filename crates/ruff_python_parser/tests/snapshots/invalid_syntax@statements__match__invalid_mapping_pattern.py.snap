@@ -572,8 +572,6 @@ Module(
                                                     range: 626..640,
                                                     items: [
                                                         DictItem {
-                                                            range: 627..633,
-                                                            node_index: NodeIndex(None),
                                                             key: None,
                                                             value: Name(
                                                                 ExprName {
@@ -585,8 +583,6 @@ Module(
                                                             ),
                                                         },
                                                         DictItem {
-                                                            range: 635..639,
-                                                            node_index: NodeIndex(None),
                                                             key: Some(
                                                                 NumberLiteral(
                                                                     ExprNumberLiteral {

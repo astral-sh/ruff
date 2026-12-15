@@ -407,6 +407,157 @@ impl Element for CmpOp {
     }
 }
 
+/// One entry of a dictionary display. The key is absent for `**mapping`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct DictItem<'a> {
+    pub key: Option<Expr<'a>>,
+    pub value: Expr<'a>,
+}
+
+impl ruff_text_size::Ranged for DictItem<'_> {
+    fn range(&self) -> ruff_text_size::TextRange {
+        ruff_text_size::TextRange::new(self.key.unwrap_or(self.value).start(), self.value.end())
+    }
+}
+
+type DictSlot = Option<AstNodeId<crate::kind::Expr>>;
+
+impl Element for DictSlot {
+    type Item<'a> = Option<Expr<'a>>;
+
+    #[inline]
+    fn read(word: ListWord<'_, Self>) -> Self::Item<'_> {
+        (word.value != 0).then(|| word.node().retype())
+    }
+}
+
+/// Consecutive key and value slots. A zero key denotes an unpacking.
+#[derive(Clone, Copy, PartialEq)]
+pub struct DictItems<'a>(pub(super) List<'a, DictSlot>);
+
+impl std::fmt::Debug for DictItems<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_list().entries(*self).finish()
+    }
+}
+
+impl<'a> DictItems<'a> {
+    pub fn len(self) -> usize {
+        self.0.len() / 2
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn first(self) -> Option<DictItem<'a>> {
+        self.iter().next()
+    }
+
+    pub fn last(self) -> Option<DictItem<'a>> {
+        self.iter().next_back()
+    }
+
+    pub fn get(self, index: usize) -> Option<DictItem<'a>> {
+        self.iter().nth(index)
+    }
+
+    pub fn as_array<const N: usize>(self) -> Option<[DictItem<'a>; N]> {
+        if self.len() != N {
+            return None;
+        }
+        itertools::Itertools::collect_array(self.iter())
+    }
+
+    #[inline]
+    pub fn iter(self) -> DictItemIter<'a> {
+        DictItemIter(self.0.iter())
+    }
+
+    pub(super) fn copy_to<R: super::Rewriter + ?Sized>(
+        self,
+        builder: &mut Builder,
+        rewriter: &mut R,
+    ) -> DictItemsId {
+        DictItemsId(builder.collect(self.0, |builder, child| {
+            child.map_or(0, |expr| builder.copy_with(expr, rewriter).slot)
+        }))
+    }
+}
+
+impl<'a> IntoIterator for DictItems<'a> {
+    type Item = DictItem<'a>;
+    type IntoIter = DictItemIter<'a>;
+
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
+    }
+}
+
+/// The entries of a dictionary display in source order.
+#[derive(Clone)]
+pub struct DictItemIter<'a>(Iter<'a, DictSlot>);
+
+impl<'a> Iterator for DictItemIter<'a> {
+    type Item = DictItem<'a>;
+
+    #[inline]
+    fn next(&mut self) -> Option<Self::Item> {
+        let key = self.0.next()?;
+        let value = self.0.next()??;
+        Some(DictItem { key, value })
+    }
+
+    fn nth(&mut self, index: usize) -> Option<Self::Item> {
+        let key = self.0.nth(index.saturating_mul(2))?;
+        let value = self.0.next()??;
+        Some(DictItem { key, value })
+    }
+
+    fn size_hint(&self) -> (usize, Option<usize>) {
+        let len = self.0.len() / 2;
+        (len, Some(len))
+    }
+}
+
+impl DoubleEndedIterator for DictItemIter<'_> {
+    fn next_back(&mut self) -> Option<Self::Item> {
+        let value = self.0.next_back()??;
+        let key = self.0.next_back()?;
+        Some(DictItem { key, value })
+    }
+}
+
+impl ExactSizeIterator for DictItemIter<'_> {}
+impl std::iter::FusedIterator for DictItemIter<'_> {}
+
+/// The dictionary entries written by a builder.
+#[derive(Debug, Copy, Clone, Default)]
+pub struct DictItemsId(ListId<DictSlot>);
+
+impl DictItemsId {
+    pub(super) fn word(self) -> u64 {
+        self.0.word()
+    }
+}
+
+impl Builder {
+    pub fn dict_items(
+        &mut self,
+        items: impl IntoIterator<Item = super::build::DictItem>,
+    ) -> DictItemsId {
+        let start = self.ast.extra.len();
+        let pairs = items
+            .into_iter()
+            .flat_map(|item| [item.key.map_or(0, |key| key.slot), item.value.slot]);
+        self.ast.extra.extend(pairs);
+        DictItemsId(ListId::new(Interval::new(
+            start,
+            self.ast.extra.len() - start,
+        )))
+    }
+}
+
 pub type MappingPatternItemId = MappingPatternItem<
     BuildId<crate::kind::Expr>,
     BuildId<crate::kind::Pattern>,

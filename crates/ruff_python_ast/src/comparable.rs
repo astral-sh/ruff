@@ -951,7 +951,7 @@ struct ComparableDictItem<'a> {
 
 impl<'a> From<ast::DictItem<'a>> for ComparableDictItem<'a> {
     fn from(item: ast::DictItem<'a>) -> Self {
-        let ast::DictItemFields { key, value, .. } = item.fields();
+        let ast::DictItem { key, value } = item;
         Self {
             key: key.map(ComparableExpr::from),
             value: value.into(),
@@ -1133,9 +1133,9 @@ fn if_fields(node: ast::ExprIf<'_>) -> IfFields<'_> {
 
 fn dict_fields(
     node: ast::ExprDict<'_>,
-) -> ComparableSlice<'_, ast::kind::DictItem, ComparableDictItem<'_>> {
+) -> ComparableItems<ast::DictItems<'_>, ComparableDictItem<'_>> {
     let ast::ExprDictFields { items, node: _ } = node.fields();
-    ComparableSlice::new(items)
+    ComparableItems::new(items)
 }
 
 fn set_fields(node: ast::ExprSet<'_>) -> ComparableExprSlice<'_> {

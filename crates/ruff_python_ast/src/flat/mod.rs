@@ -45,8 +45,9 @@ pub mod visitor;
 pub use children::{Children, Descendants};
 pub use generated::*;
 pub use list::{
-    ArgumentId, FStringPartId, FStringPartView, FilteredNodes, Iter as ListIter, List, ListId,
-    ListItem, MappingPatternItemId, MappingPatternItems, MappingPatternItemsId, PatternArgumentId,
+    ArgumentId, DictItem, DictItems, DictItemsId, FStringPartId, FStringPartView, FilteredNodes,
+    Iter as ListIter, List, ListId, ListItem, MappingPatternItemId, MappingPatternItems,
+    MappingPatternItemsId, PatternArgumentId,
 };
 pub use nodes::{
     ArgOrKeyword, ArgumentsSourceOrder, BytesValue, DebugText, FStringValue, LiteralExpression,

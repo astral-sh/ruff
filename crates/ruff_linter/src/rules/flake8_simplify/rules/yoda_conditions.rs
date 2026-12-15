@@ -107,7 +107,7 @@ impl From<Expr<'_>> for ConstantLikelihood {
             ExprKind::Dict(dict) => dict
                 .items()
                 .iter()
-                .flat_map(|item| std::iter::once(item.value()).chain(item.key()))
+                .flat_map(|item| std::iter::once(item.value).chain(item.key))
                 .map(ConstantLikelihood::from)
                 .min()
                 .unwrap_or(ConstantLikelihood::Definitely),

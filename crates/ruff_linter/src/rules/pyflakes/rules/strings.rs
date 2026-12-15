@@ -613,7 +613,7 @@ pub(crate) fn percent_format_unused_named_arguments(
         return;
     };
     // If any of the keys are spread, abort.
-    if dict.items().iter().any(ast::DictItem::is_unpacking) {
+    if dict.iter_keys().any(|key| key.is_none()) {
         return;
     }
 
@@ -674,7 +674,7 @@ pub(crate) fn percent_format_missing_arguments(
         return;
     };
 
-    if dict.items().iter().any(ast::DictItem::is_unpacking) {
+    if dict.iter_keys().any(|key| key.is_none()) {
         return; // contains **x splat
     }
 

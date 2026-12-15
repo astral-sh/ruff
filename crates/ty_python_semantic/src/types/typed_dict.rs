@@ -1510,7 +1510,7 @@ pub(super) fn deferred_functional_typed_dict_schema<'db>(
         };
 
         for item in dict_expr.items() {
-            let Some(key) = item.key() else {
+            let Some(key) = item.key else {
                 return TypedDictSchema::default();
             };
 
@@ -1519,8 +1519,8 @@ pub(super) fn deferred_functional_typed_dict_schema<'db>(
                 return TypedDictSchema::default();
             };
 
-            let field_ty = deferred_inference.expression_type(item.value());
-            let qualifiers = deferred_inference.qualifiers(item.value());
+            let field_ty = deferred_inference.expression_type(item.value);
+            let qualifiers = deferred_inference.qualifiers(item.value);
 
             schema.insert(
                 Name::new(key_lit.value(db)),
@@ -2257,18 +2257,18 @@ fn collect_guaranteed_keys_from_merged_unpacked_keyword<'db>(
 ) {
     if let ExprKind::Dict(dict_expr) = expr.classify() {
         for item in dict_expr.items().iter().rev() {
-            if let Some(key_expr) = item.key() {
+            if let Some(key_expr) = item.key {
                 let key_ty = expression_type_fn(key_expr, TypeContext::default());
                 if let Some(key_literal) = key_ty.as_string_literal() {
                     provided_keys.insert(Name::new(key_literal.value(db)));
                 }
             } else {
-                let nested_ty = expression_type_fn(item.value(), TypeContext::default());
+                let nested_ty = expression_type_fn(item.value, TypeContext::default());
                 collect_guaranteed_keys_from_merged_unpacked_keyword(
                     db,
                     env,
                     typed_dict,
-                    item.value(),
+                    item.value,
                     nested_ty,
                     provided_keys,
                     expression_type_fn,
@@ -2869,18 +2869,18 @@ fn validate_merged_dict_literal<'db, 'ast>(
     let env = &context.program_environment();
 
     for item in dict_expr.items().iter().rev() {
-        if let Some(key_expr) = item.key() {
+        if let Some(key_expr) = item.key {
             let key_ty = expression_type_fn(key_expr);
             let Some(key_literal) = key_ty.as_string_literal() else {
                 if key_ty.is_assignable_to(db, env, KnownClass::Str.to_instance(db, env)) {
                     if let Some(expected_ty) = typed_dict
                         .arbitrary_key_initialization_type_excluding(db, env, shadowed_keys)
                     {
-                        let value_ty = expression_type_fn(item.value());
+                        let value_ty = expression_type_fn(item.value);
                         if !value_ty.is_assignable_to(db, env, expected_ty) {
                             valid = false;
                             if let Some(builder) =
-                                context.report_lint(&INVALID_ARGUMENT_TYPE, item.value())
+                                context.report_lint(&INVALID_ARGUMENT_TYPE, item.value)
                             {
                                 builder.into_diagnostic(format_args!(
                                     "Value of type `{}` is not assignable to arbitrary key value type `{}` on TypedDict `{}`",
@@ -2920,7 +2920,7 @@ fn validate_merged_dict_literal<'db, 'ast>(
             let is_shadowed = shadowed_keys.contains(&key);
 
             if !is_shadowed {
-                let value_ty = expression_type_fn(item.value());
+                let value_ty = expression_type_fn(item.value);
                 valid &= TypedDictKeyAssignment {
                     context,
                     typed_dict,
@@ -2929,7 +2929,7 @@ fn validate_merged_dict_literal<'db, 'ast>(
                     value_ty,
                     typed_dict_node: nodes.typed_dict,
                     key_node: key_expr.into(),
-                    value_node: (item.value()).into(),
+                    value_node: item.value.into(),
                     assignment_kind: TypedDictAssignmentKind::Constructor,
                     emit_diagnostic: true,
                 }
@@ -2940,16 +2940,16 @@ fn validate_merged_dict_literal<'db, 'ast>(
             }
             shadowed_keys.insert(key);
         } else {
-            let nested_ty = expression_type_fn(item.value());
+            let nested_ty = expression_type_fn(item.value);
             valid &= validate_merged_unpacked_keyword_argument(
                 context,
                 typed_dict,
-                item.value(),
+                item.value,
                 nested_ty,
                 TypedDictAssignmentNodes {
                     typed_dict: nodes.typed_dict,
-                    key: (item.value()).into(),
-                    value: (item.value()).into(),
+                    key: item.value.into(),
+                    value: item.value.into(),
                 },
                 guaranteed_keys,
                 shadowed_keys,

@@ -147,7 +147,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 // Check if all keys are string literal types. If any key is not a string literal
                 // type or is missing (spread), the namespace is considered dynamic.
                 let all_keys_are_string_literals = dict.items().iter().all(|item| {
-                    item.key()
+                    item.key
                         .is_some_and(|k| self.expression_type(k).is_string_literal())
                 });
                 let members = dict
@@ -155,11 +155,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     .iter()
                     .filter_map(|item| {
                         // Only extract items with string literal keys.
-                        let key_expr = item.key()?;
+                        let key_expr = item.key?;
                         let key_name = self.expression_type(key_expr).as_string_literal()?;
                         let key_name = ast::name::Name::new(key_name.value(db));
                         // Get the already-inferred type from when we inferred the dict above.
-                        let value_ty = self.expression_type(item.value());
+                        let value_ty = self.expression_type(item.value);
                         Some((key_name, value_ty))
                     })
                     .collect();

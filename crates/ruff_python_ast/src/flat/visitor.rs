@@ -7,9 +7,9 @@ use crate::flat;
 
 use crate::{
     Alias, ArgOrKeyword, Arguments, BoolOp, BytesLiteral, CmpOp, Comprehension, Decorator,
-    DictItem, ElifElseClause, ExceptHandler, Expr, ExprContext, FString, InterpolatedStringElement,
-    Keyword, MatchCase, Operator, Parameter, Parameters, Pattern, PatternArguments, PatternKeyword,
-    Stmt, StringLiteral, TString, TypeParam, TypeParams, UnaryOp, WithItem,
+    ElifElseClause, ExceptHandler, Expr, ExprContext, FString, InterpolatedStringElement, Keyword,
+    MatchCase, Operator, Parameter, Parameters, Pattern, PatternArguments, PatternKeyword, Stmt,
+    StringLiteral, TString, TypeParam, TypeParams, UnaryOp, WithItem,
 };
 
 /// A trait for AST visitors. Visits all nodes in the AST recursively in evaluation-order.
@@ -59,9 +59,6 @@ pub trait Visitor<'a> {
     }
     fn visit_parameter(&mut self, parameter: Parameter<'a>) {
         walk_parameter(self, parameter);
-    }
-    fn visit_dict_item(&mut self, item: DictItem<'a>) {
-        walk_dict_item(self, item);
     }
     fn visit_keyword(&mut self, keyword: Keyword<'a>) {
         walk_keyword(self, keyword);
@@ -384,7 +381,10 @@ pub fn walk_expr<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, kind: flat::ExprK
         }
         flat::ExprKind::Dict(dict) => {
             for item in dict.items() {
-                visitor.visit_dict_item(item);
+                if let Some(key) = item.key {
+                    visitor.visit_expr(key);
+                }
+                visitor.visit_expr(item.value);
             }
         }
         flat::ExprKind::Set(set) => {
@@ -553,13 +553,6 @@ pub fn walk_parameter<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, parameter: P
     if let Some(expr) = parameter.annotation() {
         visitor.visit_annotation(expr);
     }
-}
-
-pub fn walk_dict_item<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, item: DictItem<'a>) {
-    if let Some(key) = item.key() {
-        visitor.visit_expr(key);
-    }
-    visitor.visit_expr(item.value());
 }
 
 pub fn walk_keyword<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, keyword: Keyword<'a>) {

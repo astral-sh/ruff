@@ -1,6 +1,6 @@
 use crate::flat::{AstNodeId, List};
 use crate::{
-    Alias, AnyNode, Arguments, BoolOp, BytesLiteral, CmpOp, Comprehension, Decorator, DictItem,
+    Alias, AnyNode, Arguments, BoolOp, BytesLiteral, CmpOp, Comprehension, Decorator,
     ElifElseClause, ExceptHandler, Expr, FString, Identifier, InterpolatedStringElement, Keyword,
     MatchCase, Mod, Operator, Parameter, Parameters, Pattern, PatternArguments, PatternKeyword,
     Singleton, Stmt, StringLiteral, TString, TypeParam, TypeParams, UnaryOp, WithItem,
@@ -106,10 +106,6 @@ pub trait SourceOrderVisitor<'a> {
         walk_parameter(self, arg);
     }
 
-    #[inline]
-    fn visit_dict_item(&mut self, item: DictItem<'a>) {
-        walk_dict_item(self, item);
-    }
     #[inline]
     fn visit_keyword(&mut self, keyword: Keyword<'a>) {
         walk_keyword(self, keyword);
@@ -259,9 +255,6 @@ pub fn walk_parameter<'a, V: SourceOrderVisitor<'a> + ?Sized>(
     node: Parameter<'a>,
 ) {
     walk_typed(visitor, node, crate::Parameter::visit_source_order);
-}
-pub fn walk_dict_item<'a, V: SourceOrderVisitor<'a> + ?Sized>(visitor: &mut V, node: DictItem<'a>) {
-    walk_typed(visitor, node, crate::DictItem::visit_source_order);
 }
 pub fn walk_keyword<'a, V: SourceOrderVisitor<'a> + ?Sized>(visitor: &mut V, node: Keyword<'a>) {
     walk_typed(visitor, node, crate::Keyword::visit_source_order);

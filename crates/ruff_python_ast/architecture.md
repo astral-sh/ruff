@@ -97,11 +97,14 @@ A `Parameters` row refers to a source-ordered list of parameter IDs. Each `Param
 stores its kind alongside the IDs of its name, annotation and default. For `def f(x=1, /)`, the
 parser records the position of `/` and marks `x` as positional-only when it finishes the list.
 
-A dictionary display stores a list of `DictItem` IDs. Each item holds its optional key and its
-value. In `{**mapping}` the entry starts at `**` and its only child is `mapping`. Every AST list
-element occupies one four-byte word. Side-table offsets have their own encoding and can start at
-zero. UTF-8 text and arbitrary byte strings have separate buffers, so a bytes literal can contain
-any byte without affecting text decoding.
+A dictionary display stores two four-byte words per entry in `Ast::extra`. For
+`{key: value, **mapping}`, the words are `[id(key), id(value), 0, id(mapping)]`.
+The zero marks an absent key. Iteration groups the words into `DictItem` pairs.
+The three expressions are direct children of the dictionary.
+
+Side-table offsets have their own encoding and can start at zero. UTF-8 text and arbitrary
+byte strings have separate buffers, so a bytes literal can contain any byte without
+affecting text decoding.
 
 Number literals store integers through `u64::MAX` and floats in the first eight bytes
 of the row. A byte after the value identifies its representation. For larger integers,

@@ -175,10 +175,7 @@ fn is_valid_tuple(
 }
 
 /// Return `true` if the dictionary values align with the format types.
-fn is_valid_dict(
-    formats: &[CFormatStrOrBytes<String>],
-    items: NodeList<'_, ast::kind::DictItem>,
-) -> bool {
+fn is_valid_dict(formats: &[CFormatStrOrBytes<String>], items: ast::DictItems<'_>) -> bool {
     let formats = collect_specs(formats);
 
     // If there are more formats that values, the statement is invalid. Avoid
@@ -196,8 +193,8 @@ fn is_valid_dict(
                 .map(|mapping_key| (mapping_key.as_str(), format))
         })
         .collect();
-    for item in items {
-        let Some(key) = item.key() else {
+    for ast::DictItem { key, value } in items {
+        let Some(key) = key else {
             return true;
         };
         if let ExprKind::StringLiteral(string_literal_node) = key.classify() {
@@ -205,7 +202,7 @@ fn is_valid_dict(
             let Some(format) = formats_hash.get(mapping_key.to_str()) else {
                 return true;
             };
-            if !equivalent(format, item.value()) {
+            if !equivalent(format, value) {
                 return false;
             }
         } else {

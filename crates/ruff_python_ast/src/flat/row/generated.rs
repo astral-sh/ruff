@@ -288,10 +288,6 @@ node_payloads! {
         default: u32 at 8 => parameter_default, set_parameter_default;
         kind: u8 at 12 => parameter_kind, set_parameter_kind;
     }
-    DictItem(dict_item) {
-        key: u32 at 0 => dict_item_key, set_dict_item_key;
-        value: u32 at 4 => dict_item_value, set_dict_item_value;
-    }
     Keyword(keyword) {
         arg: u32 at 0 => keyword_arg, set_keyword_arg;
         value: u32 at 4 => keyword_value, set_keyword_value;
@@ -479,7 +475,7 @@ impl super::Ast {
             | NodeKind::StringLiteral
             | NodeKind::BytesLiteral
             | NodeKind::Identifier => Children::empty(self),
-            NodeKind::ExprLambda | NodeKind::DictItem | NodeKind::Keyword => {
+            NodeKind::ExprLambda | NodeKind::Keyword => {
                 Children::inline(self, record.inline_children::<0, 2, true, false>())
             }
             NodeKind::ExprIf => {
@@ -945,7 +941,7 @@ impl super::Ast {
             | NodeKind::StringLiteral
             | NodeKind::BytesLiteral
             | NodeKind::Identifier => stack.resume(),
-            NodeKind::ExprLambda | NodeKind::DictItem | NodeKind::Keyword => {
+            NodeKind::ExprLambda | NodeKind::Keyword => {
                 stack.push_node(split_words(record.inline_word::<4, 4>())[0]);
                 let word = split_words(record.inline_word::<0, 4>())[0];
                 if word == 0 { stack.resume() } else { word }

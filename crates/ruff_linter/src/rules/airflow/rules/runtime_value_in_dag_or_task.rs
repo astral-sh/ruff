@@ -172,9 +172,9 @@ fn find_runtime_varying_call<'a>(
             .or_else(|| find_runtime_varying_call(body, semantic))
             .or_else(|| find_runtime_varying_call(orelse, semantic)),
         ast::ExprFields::Dict(ast::ExprDictFields { items, .. }) => items.iter().find_map(|item| {
-            item.key()
+            item.key
                 .and_then(|k| find_runtime_varying_call(k, semantic))
-                .or_else(|| find_runtime_varying_call(item.value(), semantic))
+                .or_else(|| find_runtime_varying_call(item.value, semantic))
         }),
         ast::ExprFields::List(ast::ExprListFields { elts, .. })
         | ast::ExprFields::Tuple(ast::ExprTupleFields { elts, .. })

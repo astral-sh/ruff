@@ -4,12 +4,12 @@ use std::path::Path;
 pub use flat::fields::*;
 pub use flat::{
     AnyNode, ArgOrKeyword, ArgumentId, ArgumentsSourceOrder, Ast, AstNode, AstNodeId, BuildId,
-    Builder, BytesValue, Checkpoint, Children, DebugText, Descendants, Emit, ExprKind,
-    FStringPartId, FStringPartView, FStringValue, FilteredNodes, InterpolatedStringElementKind,
-    InterpolatedStringElements, List, ListId, ListItem, ListIter, LiteralExpression,
-    MappingPatternItemId, MappingPatternItems, MappingPatternItemsId, ModKind, NameId, NodeList,
-    NodeType, PatternArgumentId, PatternKind, Rewriter, SplitVariadic, StmtKind, StringLike,
-    StringLikeKind, StringLikePart, StringLikePartKind, StringValue, Suite, SyntaxNode,
+    Builder, BytesValue, Checkpoint, Children, DebugText, Descendants, DictItem, DictItems,
+    DictItemsId, Emit, ExprKind, FStringPartId, FStringPartView, FStringValue, FilteredNodes,
+    InterpolatedStringElementKind, InterpolatedStringElements, List, ListId, ListItem, ListIter,
+    LiteralExpression, MappingPatternItemId, MappingPatternItems, MappingPatternItemsId, ModKind,
+    NameId, NodeList, NodeType, PatternArgumentId, PatternKind, Rewriter, SplitVariadic, StmtKind,
+    StringLike, StringLikeKind, StringLikePart, StringLikePartKind, StringValue, Suite, SyntaxNode,
     TStringValue, Tree, build, find_node, statement_visitor, traversal, visitor,
 };
 pub use generated::*;
