@@ -150,14 +150,14 @@ fn match_fields_and_keywords(
                 .items()
                 .iter()
                 .map(|item| {
-                    let name = item.key()?.as_string_literal_expr()?.value().to_str();
+                    let name = item.key?.as_string_literal_expr()?.value().to_str();
                     // Private names are mangled in a class and dunder names can confuse type checkers.
                     if !is_identifier(name) || name.starts_with("__") {
                         return None;
                     }
                     Some(ClassField {
                         name,
-                        annotation: item.value(),
+                        annotation: item.value,
                     })
                 })
                 .collect::<Option<_>>()?,

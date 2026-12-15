@@ -919,14 +919,14 @@ fn model_config_from_dict(
 
     for item in dict {
         let Some(key) = item
-            .key()
+            .key
             .and_then(ruff_python_ast::Expr::as_string_literal_expr)
         else {
             // A dynamic key or dictionary unpacking can override any recognized option. Ignoring
             // it could incorrectly preserve a lower-precedence configuration value.
             return ModelConfig::unknown();
         };
-        let value = definition_expression_type(db, definition, item.value());
+        let value = definition_expression_type(db, definition, item.value);
 
         // Keep this match in sync with the options in `model_config_from_keywords`.
         match key.value().to_str() {

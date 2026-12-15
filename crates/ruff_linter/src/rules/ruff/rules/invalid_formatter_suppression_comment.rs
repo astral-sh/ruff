@@ -338,7 +338,6 @@ fn is_valid_enclosing_node(node: SyntaxNode) -> bool {
         | AnyNode::Arguments(_)
         | AnyNode::Parameters(_)
         | AnyNode::Parameter(_)
-        | AnyNode::DictItem(_)
         | AnyNode::Keyword(_)
         | AnyNode::Alias(_)
         | AnyNode::WithItem(_)

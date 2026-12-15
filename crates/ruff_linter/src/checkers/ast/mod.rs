@@ -2061,9 +2061,8 @@ impl<'a> Visitor<'a> for Checker<'a> {
                             match (arg, value.classify()) {
                                 // Ex) NamedTuple("a", **{"a": int})
                                 (None, ExprKind::Dict(dict)) => {
-                                    for item in dict {
-                                        let value = item.value();
-                                        if let Some(key) = item.key() {
+                                    for ast::DictItem { key, value } in dict {
+                                        if let Some(key) = key {
                                             self.visit_non_type_definition(key);
                                             self.visit_type_definition(value);
                                         } else {
@@ -2104,10 +2103,8 @@ impl<'a> Visitor<'a> for Checker<'a> {
                             legacy_fields =
                                 legacy_fields && index == 0 && arg.is_none_literal_expr();
                             if let Some(dict_node) = arg.as_dict_expr() {
-                                let items = dict_node.items();
-                                for item in items {
-                                    let value = item.value();
-                                    if let Some(key) = item.key() {
+                                for ast::DictItem { key, value } in dict_node {
+                                    if let Some(key) = key {
                                         self.visit_non_type_definition(key);
                                     }
                                     self.visit_type_definition(value);
@@ -2243,13 +2240,12 @@ impl<'a> Visitor<'a> for Checker<'a> {
                         }
                         Some(typing::SubscriptKind::TypedDict) => {
                             if let Some(dict_node) = slice.as_dict_expr() {
-                                let items = dict_node.items();
-                                for item in items {
-                                    if let Some(key) = item.key() {
+                                for ast::DictItem { key, value } in dict_node {
+                                    if let Some(key) = key {
                                         self.visit_non_type_definition(key);
-                                        self.visit_type_definition(item.value());
+                                        self.visit_type_definition(value);
                                     } else {
-                                        self.visit_non_type_definition(item.value());
+                                        self.visit_non_type_definition(value);
                                     }
                                 }
                             } else {

@@ -758,7 +758,7 @@ impl<'db> SemanticModel<'db> {
     ) {
         if let ast::ExprKind::Dict(dict) = receiver.classify() {
             candidates.extend(dict.items().iter().filter_map(|item| {
-                let ast::ExprKind::StringLiteral(key) = item.key()?.classify() else {
+                let ast::ExprKind::StringLiteral(key) = item.key?.classify() else {
                     return None;
                 };
                 let value = key.value().to_string();

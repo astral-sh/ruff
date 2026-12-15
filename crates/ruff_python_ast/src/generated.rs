@@ -59,7 +59,6 @@ pub enum NodeKind {
     Arguments,
     Parameters,
     Parameter,
-    DictItem,
     Keyword,
     Alias,
     WithItem,
@@ -278,8 +277,6 @@ pub mod kind {
     pub enum Parameters {}
     #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
     pub enum Parameter {}
-    #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
-    pub enum DictItem {}
     #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
     pub enum Keyword {}
     #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
@@ -1018,13 +1015,6 @@ pub struct Parameter<'ast> {
     syntax: crate::SyntaxNode<'ast>,
 }
 crate::flat::impl_ast_node!(Parameter);
-/// A dictionary display entry. A missing key represents `**mapping`.
-#[repr(transparent)]
-#[derive(Copy, Clone, PartialEq)]
-pub struct DictItem<'ast> {
-    syntax: crate::SyntaxNode<'ast>,
-}
-crate::flat::impl_ast_node!(DictItem);
 /// See also [keyword](https://docs.python.org/3/library/ast.html#ast.keyword)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]

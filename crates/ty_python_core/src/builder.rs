@@ -1839,8 +1839,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         };
 
         for item in dict.items() {
-            let Some(key) = item.key() else {
-                if let ExprKind::Dict(unpacked) = item.value().classify() {
+            let Some(key) = item.key else {
+                if let ExprKind::Dict(unpacked) = item.value.classify() {
                     // The unpacked keys belong to the same target. Recording them in order
                     // lets later items replace earlier bindings, including nested keys.
                     self.add_dict_key_assignment_definitions_impl(
@@ -1858,7 +1858,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
             if let Some(place_expr) = PlaceExprBuilder::try_from_member_expr(member_expr.clone()) {
                 let place_id = self.add_place(place_expr);
-                let value = item.value();
+                let value = item.value;
 
                 self.add_definition(
                     place_id,

@@ -321,13 +321,10 @@ fn is_valid_default_value_with_annotation(
             return allow_container
                 && items.len() <= 10
                 && items.iter().all(|item| {
-                    item.key().is_some_and(|key| {
+                    item.key.is_some_and(|key| {
                         is_valid_default_value_with_annotation(key, false, locator, semantic)
                     }) && is_valid_default_value_with_annotation(
-                        item.value(),
-                        false,
-                        locator,
-                        semantic,
+                        item.value, false, locator, semantic,
                     )
                 });
         }

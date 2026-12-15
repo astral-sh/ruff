@@ -31,6 +31,7 @@ types_requiring_crate_prefix = {
     "Arguments",
     "CmpOp",
     "Comprehension",
+    "DictItems",
     "MappingPatternItems",
     "UnaryOp",
     "BoolOp",
@@ -230,7 +231,7 @@ def field_codec(field: Field, nodes: set[str]) -> WireField:
             name, width, result, build_type or result, encode, read, validate
         )
 
-    if inner in {"MappingPatternItems"}:
+    if inner in {"DictItems", "MappingPatternItems"}:
         return codec(
             8,
             f"crate::flat::{inner}<'a>",
@@ -455,6 +456,7 @@ def child_fields(node: Node, nodes: set[str]) -> list[Field]:
             or field.ty
             in {
                 "ArgumentId",
+                "DictItems",
                 "MappingPatternItems",
                 "PatternArgumentId",
             }
@@ -487,6 +489,7 @@ def child_sources(
             or field.ty
             in {
                 "ArgumentId",
+                "DictItems",
                 "MappingPatternItems",
                 "PatternArgumentId",
             }
@@ -631,6 +634,15 @@ def walk_fields(node: Node, nodes: set[str]) -> str:
             }
         }
         """
+    if node.name == "ExprDict":
+        return """
+        for item in node.items() {
+            if let Some(key) = item.key {
+                visitor.visit_expr(key);
+            }
+            visitor.visit_expr(item.value);
+        }
+        """
     if node.name == "PatternMatchMapping":
         return """
         for item in node.items() {
@@ -689,7 +701,7 @@ def copy_field(field: Field, nodes: set[str]) -> str:
     """Build a field from a view into a different arena."""
     inner = field.ty
     value = f"node.{field.name}()"
-    if inner in {"MappingPatternItems"}:
+    if inner in {"DictItems", "MappingPatternItems"}:
         return f"{value}.copy_to(self, rewriter)"
     if field.is_list or inner in PARTS:
         item = PARTS.get(inner, inner)
@@ -959,6 +971,11 @@ def generate_flat(ast: Ast) -> tuple[str, str]:
     ]
     initializers = [
         "pub mod build { use super::{BuildId, AstNodeId, Builder, ABSENT, Word}; use super::super::Emit;",
+        """#[derive(Debug, Clone, Copy)]
+        pub struct DictItem {
+            pub key: Option<BuildId<crate::kind::Expr>>,
+            pub value: BuildId<crate::kind::Expr>,
+        }""",
         """#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
         pub struct DebugText<'a> {
             pub leading: &'a str,

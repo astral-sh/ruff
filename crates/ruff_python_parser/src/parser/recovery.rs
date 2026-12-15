@@ -1,4 +1,3 @@
-use ruff_python_ast::token::TokenKind;
 use ruff_python_ast::{
     self as ast, AstNode, AstNodeId, BuildId, Emit, ExprContext, ListId, Operator, PatternKind,
     Singleton, build,
@@ -73,34 +72,21 @@ impl Parser<'_> {
                     .collect();
                 let items = self.dict_item_scratch.snapshot();
                 for item in entries {
-                    let (key, value, range) = match item {
+                    let (key, value) = match item {
                         ast::MappingPatternItem::KeyPatternPair { key, pattern } => {
-                            let value = self.pattern_to_expr(pattern);
-                            let range = self
-                                .storage
-                                .get(key)
-                                .range()
-                                .cover(self.storage.range(value));
-                            (Some(key), value, range)
+                            (Some(key), self.pattern_to_expr(pattern))
                         }
                         ast::MappingPatternItem::Rest(name) => {
-                            // The pattern stores the identifier. The dictionary entry also
-                            // covers its `**`, including any trivia before the identifier.
-                            let range = self
-                                .tokens
-                                .previous_non_trivia(name.range.start())
-                                .filter(|token| token.kind() == TokenKind::DoubleStar)
-                                .map_or(name.range, |stars| stars.range().cover(name.range));
-                            let name = name.emit(&mut self.storage);
-                            (None, name.into(), range)
+                            (None, name.emit(&mut self.storage).into())
                         }
                     };
-                    let item = self.storage.add(build::DictItem { key, value, range });
-                    self.dict_item_scratch.push(item);
+                    self.dict_item_scratch.push(build::DictItem { key, value });
                 }
                 build::ExprDict {
                     range,
-                    items: self.dict_item_scratch.take_range(items, &mut self.storage),
+                    items: self.dict_item_scratch.take(items, |items| {
+                        self.storage.dict_items(items.iter().copied())
+                    }),
                 }
                 .emit(&mut self.storage)
                 .into()

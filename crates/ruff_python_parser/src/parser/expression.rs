@@ -2328,7 +2328,7 @@ impl<'src> Parser<'src> {
         if self.eat(TokenKind::Rbrace) {
             return id::Expr::from(
                 build::ExprDict {
-                    items: ListId::default(),
+                    items: ast::DictItemsId::default(),
                     range: self.node_range(start),
                 }
                 .emit(&mut self.storage),
@@ -2371,17 +2371,11 @@ impl<'src> Parser<'src> {
                 return id::Expr::from(self.parse_dictionary_expression(
                     Some(value.expr),
                     dict_value.expr,
-                    after_brace,
                     start,
                 ));
             }
 
-            return id::Expr::from(self.parse_dictionary_expression(
-                None,
-                value.expr,
-                after_brace,
-                start,
-            ));
+            return id::Expr::from(self.parse_dictionary_expression(None, value.expr, start));
         }
 
         // For dictionary expressions, the key uses the `expression` rule while for
@@ -2465,7 +2459,6 @@ impl<'src> Parser<'src> {
                     id::Expr::from(self.parse_dictionary_expression(
                         Some(key_or_element.expr),
                         value.expr,
-                        after_brace,
                         start,
                     ))
                 }
@@ -2725,22 +2718,15 @@ impl<'src> Parser<'src> {
         &mut self,
         key: Option<id::Expr>,
         value: id::Expr,
-        first_item_start: TextSize,
         start: TextSize,
     ) -> id::ExprDict {
-        let first = build::DictItem {
-            range: self.node_range(first_item_start),
-            key,
-            value,
-        }
-        .emit(&mut self.storage);
+        let first = build::DictItem { key, value };
         if !self.at_sequence_end() {
             self.expect(TokenKind::Comma);
         }
 
         let additional = self.dict_item_scratch.snapshot();
         self.parse_comma_separated_list(RecoveryContextKind::DictElements, |parser| {
-            let item_start = parser.node_start();
             let (key, value) = if parser.eat(TokenKind::DoubleStar) {
                 // Dictionary unpacking limits the value to a bitwise-or expression.
                 (None, parser.parse_bitwise_or().expr)
@@ -2752,14 +2738,9 @@ impl<'src> Parser<'src> {
                     parser.parse_conditional_expression_or_higher().expr,
                 )
             };
-            parser.dict_item_scratch.push(
-                build::DictItem {
-                    range: parser.node_range(item_start),
-                    key,
-                    value,
-                }
-                .emit(&mut parser.storage),
-            );
+            parser
+                .dict_item_scratch
+                .push(build::DictItem { key, value });
         });
 
         self.expect(TokenKind::Rbrace);
@@ -2768,7 +2749,7 @@ impl<'src> Parser<'src> {
             range: self.node_range(start),
             items: self.dict_item_scratch.take(additional, |items| {
                 self.storage
-                    .list(iter::once(first).chain(items.iter().copied()))
+                    .dict_items(iter::once(first).chain(items.iter().copied()))
             }),
         }
         .emit(&mut self.storage)

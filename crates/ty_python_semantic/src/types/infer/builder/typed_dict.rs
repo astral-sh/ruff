@@ -40,8 +40,8 @@ pub(super) fn literal_candidates<'db>(
         .items()
         .iter()
         .map(|item| {
-            let key = item.key()?.as_string_literal_expr()?;
-            Some((key.value().to_str(), item.value()))
+            let key = item.key?.as_string_literal_expr()?;
+            Some((key.value().to_str(), item.value))
         })
         .collect::<Option<FxHashMap<_, _>>>();
 
@@ -413,8 +413,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             tcx.with_expected_type(self.typed_dict_key_expected_type(Type::TypedDict(typed_dict)));
 
         for item in items {
-            let key_ty = self.infer_optional_expression(item.key(), key_tcx);
-            if let Some((key, key_ty)) = item.key().zip(key_ty) {
+            let key_ty = self.infer_optional_expression(item.key, key_tcx);
+            if let Some((key, key_ty)) = item.key.zip(key_ty) {
                 item_types.insert(key.node_index(), key_ty);
             }
 
@@ -422,23 +422,20 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 && let Some(key) = key_ty.as_string_literal()
                 && let Some(field) = typed_dict.item(self.db(), key.value(self.db()))
             {
-                self.infer_expression(
-                    item.value(),
-                    tcx.with_expected_type(Some(field.declared_ty)),
-                )
+                self.infer_expression(item.value, tcx.with_expected_type(Some(field.declared_ty)))
             } else if let Some(key_ty) = key_ty {
                 if key_ty.is_assignable_to(db, env, KnownClass::Str.to_instance(db, env))
                     && let Some(value_ty) = typed_dict.arbitrary_key_initialization_type(db, env)
                 {
-                    self.infer_expression(item.value(), tcx.with_expected_type(Some(value_ty)))
+                    self.infer_expression(item.value, tcx.with_expected_type(Some(value_ty)))
                 } else {
-                    self.infer_expression(item.value(), TypeContext::default())
+                    self.infer_expression(item.value, TypeContext::default())
                 }
             } else {
-                self.infer_expression(item.value(), TypeContext::default())
+                self.infer_expression(item.value, TypeContext::default())
             };
 
-            item_types.insert(item.value().node_index(), value_ty);
+            item_types.insert(item.value.node_index(), value_ty);
         }
     }
 
@@ -746,7 +743,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         for item in dict_expr.items() {
             let key_ty = item
-                .key()
+                .key
                 .map(|key| self.get_or_infer_expression(key, key_tcx));
             let value_tcx = if let Some(key) = key_ty.and_then(Type::as_string_literal)
                 && let Some(field) = typed_dict.item(self.db(), key.value(self.db()))
@@ -761,7 +758,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             } else {
                 TypeContext::default()
             };
-            self.get_or_infer_expression(item.value(), value_tcx);
+            self.get_or_infer_expression(item.value, value_tcx);
         }
     }
 
@@ -789,10 +786,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         };
 
         for (i, item) in dict_expr.items().iter().enumerate() {
-            let Some(key) = item.key() else {
-                for item in dict_expr.items().slice(i + 1..) {
-                    if !item.is_unpacking() {
-                        self.infer_annotation_expression(item.value(), self.deferred_state);
+            let Some(key) = item.key else {
+                for item in dict_expr.items().iter().skip(i + 1) {
+                    if item.key.is_some() {
+                        self.infer_annotation_expression(item.value, self.deferred_state);
                     }
                 }
                 return TypedDictSchema::default();
@@ -800,15 +797,15 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
             let key_type = self.expression_type(key);
             let Some(key_literal) = key_type.as_string_literal() else {
-                for item in dict_expr.items().slice(i..) {
-                    if !item.is_unpacking() {
-                        self.infer_annotation_expression(item.value(), self.deferred_state);
+                for item in dict_expr.items().iter().skip(i) {
+                    if item.key.is_some() {
+                        self.infer_annotation_expression(item.value, self.deferred_state);
                     }
                 }
                 return TypedDictSchema::default();
             };
 
-            let annotation = self.infer_typeddict_field(item.value());
+            let annotation = self.infer_typeddict_field(item.value);
 
             schema.insert(
                 Name::new(key_literal.value(db)),
@@ -835,8 +832,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     pub(super) fn infer_functional_typeddict_deferred(&mut self, arguments: ast::Arguments<'_>) {
         if let Some(ExprKind::Dict(dict_expr)) = arguments.args().get(1).map(ast::Expr::classify) {
             for item in dict_expr {
-                if !item.is_unpacking() {
-                    self.infer_typeddict_field(item.value());
+                if item.key.is_some() {
+                    self.infer_typeddict_field(item.value);
                 }
             }
         }
@@ -892,8 +889,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let db = self.db();
         if let ExprKind::Dict(dict_expr) = fields_arg.classify() {
             for item in dict_expr {
-                let value = item.value();
-                if let Some(key) = item.key() {
+                let value = item.value;
+                if let Some(key) = item.key {
                     let key_type = self.infer_expression(key, TypeContext::default());
                     if !key_type.is_string_literal()
                         && let Some(builder) = self.context.report_lint(&INVALID_ARGUMENT_TYPE, key)

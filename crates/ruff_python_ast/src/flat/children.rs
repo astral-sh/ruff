@@ -7,6 +7,13 @@ use ruff_text_size::{Ranged, TextRange};
 
 use super::{Ast, AstNode, AstNodeId, Row, SyntaxNode};
 
+/// Skip absent keys in dictionary unpackings. Each absent key is followed by
+/// a value, so every nonempty suffix of a child list contains a real node.
+#[inline]
+fn next_child(rows: &mut slice::Iter<'_, u32>) -> Option<u32> {
+    rows.find(|&&slot| slot != 0).copied()
+}
+
 /// The immediate children of a syntax node, in source order.
 pub struct Children<'a> {
     ast: &'a Ast,
@@ -127,7 +134,7 @@ impl<'a> Iterator for Children<'a> {
     fn next(&mut self) -> Option<Self::Item> {
         let handle = match &mut self.source {
             ChildSource::Empty => return None,
-            ChildSource::Rows(words) => AstNodeId::from_word(*words.next()?),
+            ChildSource::Rows(words) => AstNodeId::from_word(next_child(words)?),
             #[cfg(target_endian = "big")]
             ChildSource::InlineWords(words) => {
                 AstNodeId::from_word(u32::from_le(*words.split_off_first()?))
@@ -227,10 +234,11 @@ impl<'a> Pending<'a> {
 
     #[inline]
     pub(super) fn descend_list(&mut self, words: &'a [u32]) -> u32 {
-        let Some((&first, rest)) = words.split_first() else {
+        let mut rows = words.iter();
+        let Some(first) = next_child(&mut rows) else {
             return self.resume();
         };
-        self.push_list(rest);
+        self.push_list(rows.as_slice());
         first
     }
 
@@ -240,7 +248,7 @@ impl<'a> Pending<'a> {
         if self.nodes.len() != self.depth {
             return self.nodes.pop().unwrap_or(0);
         }
-        if let Some(&first) = self.rows.next() {
+        if let Some(first) = next_child(&mut self.rows) {
             return first;
         }
         self.resume_outer()
@@ -257,7 +265,7 @@ impl<'a> Pending<'a> {
         }
         self.outer.pop();
         self.rows = rows.iter();
-        self.rows.next().copied().unwrap_or(0)
+        next_child(&mut self.rows).unwrap_or(0)
     }
 
     #[inline]

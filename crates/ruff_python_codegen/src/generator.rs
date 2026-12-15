@@ -1030,9 +1030,9 @@ impl<'a> Generator<'a> {
                 self.p("{");
                 let mut first = true;
                 for item in items {
-                    let value = item.value();
+                    let value = item.value;
                     self.p_delim(&mut first, ", ");
-                    if let Some(key) = item.key() {
+                    if let Some(key) = item.key {
                         self.unparse_expr(key, precedence::COMMA);
                         self.p(": ");
                         self.unparse_expr(value, precedence::COMMA);

@@ -158,7 +158,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         let items = items
             .iter()
-            .map(|item| [item.key(), Some(item.value())])
+            .map(|item| [item.key, Some(item.value)])
             .collect_vec();
 
         // Avoid inferring the items multiple times if we already attempted to infer the
@@ -280,11 +280,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             // If there are multiple applicable type contexts, infer the elements without
             // type context as the default inference.
             for item in dict.items() {
-                if let Some(key) = item.key() {
+                if let Some(key) = item.key {
                     self.infer_expression(key, TypeContext::default());
                 }
 
-                self.infer_expression(item.value(), TypeContext::default());
+                self.infer_expression(item.value, TypeContext::default());
             }
 
             Some(self.union_narrowed_types(narrowed))

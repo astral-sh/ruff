@@ -183,13 +183,9 @@ fn handle_enclosed_comment<'a>(
         AnyNode::ExprUnaryOp(unary_op) => handle_unary_op_comment(comment, unary_op, context),
         AnyNode::ExprNamed(_) => handle_named_expr_comment(comment, context),
         AnyNode::ExprLambda(lambda) => handle_lambda_comment(comment, lambda, context),
-        AnyNode::ExprDict(_) => handle_bracketed_end_of_line_comment(comment, context),
-        AnyNode::DictItem(item) => match (comment.preceding_node(), comment.following_node()) {
-            // The two children of a keyed item are its key and value.
-            (Some(_), Some(_)) => CommentPlacement::dangling(comment.enclosing_node(), comment),
-            (None, Some(value)) if item.is_unpacking() => CommentPlacement::leading(value, comment),
-            _ => CommentPlacement::Default(comment),
-        },
+        AnyNode::ExprDict(_) => handle_dict_unpacking_comment(comment, context)
+            .or_else(|comment| handle_bracketed_end_of_line_comment(comment, context))
+            .or_else(|comment| handle_key_value_comment(comment, context)),
         AnyNode::ExprDictComp(_) => handle_dict_unpacking_comment(comment, context)
             .or_else(|comment| handle_key_value_comment(comment, context))
             .or_else(|comment| handle_bracketed_end_of_line_comment(comment, context)),
@@ -1169,7 +1165,7 @@ fn handle_dict_unpacking_comment<'a>(
 ) -> CommentPlacement<'a> {
     debug_assert_matches!(
         comment.enclosing_node().classify(),
-        AnyNode::ExprDictComp(_)
+        AnyNode::ExprDict(_) | AnyNode::ExprDictComp(_)
     );
 
     // no node after our comment so we can't be between `**` and the name (node)
@@ -1205,7 +1201,7 @@ fn handle_key_value_comment<'a>(
 ) -> CommentPlacement<'a> {
     debug_assert_matches!(
         comment.enclosing_node().classify(),
-        AnyNode::ExprDictComp(_)
+        AnyNode::ExprDict(_) | AnyNode::ExprDictComp(_)
     );
 
     if comment.preceding_node().is_none() || comment.following_node().is_none() {

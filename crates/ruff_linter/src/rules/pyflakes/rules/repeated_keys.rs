@@ -3,6 +3,7 @@ use std::collections::hash_map::Entry;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::comparable::{ComparableExpr, HashableExpr};
+use ruff_python_ast::token::parenthesized_range;
 use ruff_python_ast::{self as ast, Expr, ExprKind};
 use ruff_text_size::Ranged;
 
@@ -158,8 +159,8 @@ pub(crate) fn repeated_keys(checker: &Checker, dict: ast::ExprDict<'_>) {
     let mut seen_keys = FxHashMap::with_capacity_and_hasher(items.len(), FxBuildHasher);
     let mut seen_values = FxHashMap::default();
 
-    for (i, item) in items.iter().enumerate() {
-        let Some(key) = item.key() else {
+    for (i, ast::DictItem { key, value }) in items.iter().enumerate() {
+        let Some(key) = key else {
             continue;
         };
 
@@ -196,12 +197,23 @@ pub(crate) fn repeated_keys(checker: &Checker, dict: ast::ExprDict<'_>) {
 
         // Comparing values is only necessary to decide whether a repeated key can be fixed.
         let values = seen_values.entry(first_index).or_insert_with(|| {
-            FxHashSet::from_iter([ComparableExpr::from(items.at(first_index).value())])
+            FxHashSet::from_iter(
+                items
+                    .get(first_index)
+                    .map(|item| ComparableExpr::from(item.value)),
+            )
         });
-        if !values.insert(ComparableExpr::from(item.value())) {
+        if !values.insert(ComparableExpr::from(value))
+            && let Some(previous) = items.get(i - 1)
+        {
+            let previous = previous.value;
             diagnostic.set_fix(Fix::unsafe_edit(Edit::deletion(
-                items.at(i - 1).end(),
-                item.end(),
+                parenthesized_range(previous, dict.into(), checker.tokens())
+                    .unwrap_or_else(|| previous.range())
+                    .end(),
+                parenthesized_range(value, dict.into(), checker.tokens())
+                    .unwrap_or_else(|| value.range())
+                    .end(),
             )));
         }
     }

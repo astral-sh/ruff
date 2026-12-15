@@ -306,7 +306,7 @@ source_order = ["body", "test", "orelse"]
 
 [Expr.nodes.ExprDict]
 doc = "See also [Dict](https://docs.python.org/3/library/ast.html#ast.Dict)"
-fields = [{ name = "items", type = "DictItem*" }]
+fields = [{ name = "items", type = "DictItems" }]
 
 [Expr.nodes.ExprSet]
 doc = "See also [Set](https://docs.python.org/3/library/ast.html#ast.Set)"
@@ -634,13 +634,6 @@ fields = [
   { name = "name", type = "Identifier" },
   { name = "annotation", type = "Expr?", is_annotation = true },
   { name = "default", type = "Expr?" },
-]
-
-[ungrouped.nodes.DictItem]
-doc = "A dictionary display entry. A missing key represents `**mapping`."
-fields = [
-  { name = "key", type = "Expr?" },
-  { name = "value", type = "Expr" },
 ]
 
 [ungrouped.nodes.Keyword]
