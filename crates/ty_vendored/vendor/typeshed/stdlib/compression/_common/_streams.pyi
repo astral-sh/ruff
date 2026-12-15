@@ -1,5 +1,3 @@
-"""Internal classes used by compression modules"""
-
 from _typeshed import ReadableBuffer, WriteableBuffer
 from collections.abc import Callable
 from io import DEFAULT_BUFFER_SIZE, BufferedIOBase, RawIOBase
@@ -24,17 +22,16 @@ class _Decompressor(Protocol):
     # @property
     # def needs_input(self) -> bool: ...
 
-class BaseStream(BufferedIOBase):
-    """Mode-checking helper functions."""
+class BaseStream(BufferedIOBase): ...
 
 class DecompressReader(RawIOBase):
-    """Adapts the decompressor API to a RawIOBase reader API"""
-
     def __init__(
         self,
         fp: _Reader,
         decomp_factory: Callable[..., _Decompressor],  # Consider backporting changes to _compression
         trailing_error: type[Exception] | tuple[type[Exception], ...] = (),
+        *,
+        stream_magic: ReadableBuffer | tuple[ReadableBuffer, ...] = (),
         **decomp_args: Any,  # These are passed to decomp_factory.
     ) -> None: ...
     def readinto(self, b: WriteableBuffer) -> int: ...
