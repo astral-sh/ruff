@@ -1320,6 +1320,60 @@ reveal_type(decorated(1))  # revealed: int
 reveal_type(decorated("one"))  # revealed: str
 ```
 
+### Untyped decorators on individual overloads
+
+We keep all signatures when an untyped decorator appears in the middle of a chain of overloads.
+
+```py
+from typing import overload
+
+def untyped(func):
+    return func
+
+@overload
+def f(x: int) -> int: ...
+@overload
+@untyped  # error: [dynamic-function-decorator-return]
+def f(x: str) -> str: ...
+@overload
+def f(x: bytes) -> bytes: ...
+def f(x: object) -> object:
+    return x
+
+reveal_type(f)  # revealed: Overload[(x: int) -> int, (x: str) -> str, (x: bytes) -> bytes]
+```
+
+The same is true for a "possibly typed" decorator.
+
+```py
+from typing import TypeVar
+
+T = TypeVar("T")
+
+def typed(func: T) -> T:
+    return func
+
+def flag() -> bool:
+    return True
+
+if flag():
+    decorate = typed
+else:
+    decorate = untyped
+
+@overload
+def g(x: int) -> int: ...
+@overload
+@decorate
+def g(x: str) -> str: ...
+@overload
+def g(x: bytes) -> bytes: ...
+def g(x: object) -> object:
+    return x
+
+reveal_type(g)  # revealed: Overload[(x: int) -> int, (x: str) -> str, (x: bytes) -> bytes]
+```
+
 ### Decorated overloads with `Concatenate`
 
 Each decorated overload applies its decorator to its own signature, without including any preceding

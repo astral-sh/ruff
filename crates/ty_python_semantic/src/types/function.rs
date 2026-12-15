@@ -538,11 +538,21 @@ impl<'db> OverloadLiteral<'db> {
 
         let previous_literal = match previous_type {
             Type::FunctionLiteral(previous_type) => previous_type.literal(db),
-            Type::Callable(_) => {
+            ty if ty.is_callable_type() || ty.is_unknown() || ty.is_union() => {
                 let definition = provenance.definition()?;
-                infer_definition_types(db, definition)
+                let original = infer_definition_types(db, definition)
                     .function_type(definition)?
-                    .literal(db)
+                    .literal(db);
+                // If a decorator returns `Unknown`, use the overload's declared signature.
+                if let Type::Union(union) = ty
+                    && !union.elements(db).iter().all(|element| match element {
+                        Type::FunctionLiteral(function) => function.literal(db) == original,
+                        _ => element.is_unknown(),
+                    })
+                {
+                    return None;
+                }
+                original
             }
             _ => return None,
         };
