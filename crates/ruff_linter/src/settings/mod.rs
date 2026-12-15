@@ -1006,7 +1006,6 @@ mod tests {
         	unnecessary-dict-comprehension-for-iterable (C420),
         	django-unordered-body-content-in-model (DJ012),
         	django-non-leading-receiver-decorator (DJ013),
-        	single-line-implicit-string-concatenation (ISC001),
         	pytest-extraneous-scope-function (PT003),
         	pytest-patch-with-lambda (PT008),
         	pytest-raises-with-multiple-statements (PT012),
