@@ -308,8 +308,6 @@ c: type[missing_call()]
 
 ## Multiple starred expressions in a `tuple` specialization
 
-<!-- snapshot-diagnostics -->
-
 ```toml
 [environment]
 python-version = "3.11"
@@ -321,12 +319,12 @@ from typing import TypeVarTuple, Unpack
 Ts = TypeVarTuple("Ts")
 
 def f(
-    # error: [invalid-type-form] "Multiple unpacked variadic tuples are not allowed in a `tuple` specialization"
+    # snapshot: invalid-type-form
     x: tuple[*tuple[int, ...], *tuple[str, ...]],
-    # error: [invalid-type-form] "Multiple unpacked variadic tuples are not allowed in a `tuple` specialization"
+    # snapshot: invalid-type-form
     x2: tuple[Unpack[tuple[int, ...]], Unpack[tuple[str, ...]]],
-    y: tuple[*tuple[int, ...], str, int, *tuple[str, ...]],  # error: [invalid-type-form]
-    y2: tuple[Unpack[tuple[int, ...]], str, int, Unpack[tuple[str, ...]]],  # error: [invalid-type-form]
+    y: tuple[*tuple[int, ...], str, int, *tuple[str, ...]],  # snapshot: invalid-type-form
+    y2: tuple[Unpack[tuple[int, ...]], str, int, Unpack[tuple[str, ...]]],  # snapshot: invalid-type-form
     # Multiple unpacked elements are fine, as long as the unpacked elements are not variadic:
     z: tuple[*tuple[int, ...], *tuple[str]],
     z2: tuple[Unpack[tuple[int, ...]], Unpack[tuple[str]]],
@@ -337,12 +335,76 @@ def f(
     reveal_type(y2)  # revealed: tuple[str | int, ...]
     reveal_type(z)  # revealed: tuple[*tuple[int, ...], str]
     reveal_type(z2)  # revealed: tuple[*tuple[int, ...], str]
+```
 
-T1 = tuple[int, *Ts, str, *Ts]  # error: [invalid-type-form]
+```snapshot
+error[invalid-type-form]: Multiple unpacked variadic tuples are not allowed in a `tuple` specialization
+ --> src/mdtest_snippet.py:7:8
+  |
+7 |     x: tuple[*tuple[int, ...], *tuple[str, ...]],
+  |        ^^^^^^----------------^^----------------^
+  |              |                 |
+  |              |                 Later unpacked variadic tuple
+  |              First unpacked variadic tuple
+
+
+error[invalid-type-form]: Multiple unpacked variadic tuples are not allowed in a `tuple` specialization
+ --> src/mdtest_snippet.py:9:9
+  |
+9 |     x2: tuple[Unpack[tuple[int, ...]], Unpack[tuple[str, ...]]],
+  |         ^^^^^^-----------------------^^-----------------------^
+  |               |                        |
+  |               |                        Later unpacked variadic tuple
+  |               First unpacked variadic tuple
+
+
+error[invalid-type-form]: Multiple unpacked variadic tuples are not allowed in a `tuple` specialization
+  --> src/mdtest_snippet.py:10:8
+   |
+10 |     y: tuple[*tuple[int, ...], str, int, *tuple[str, ...]],  # snapshot: invalid-type-form
+   |        ^^^^^^----------------^^^^^^^^^^^^----------------^
+   |              |                           |
+   |              |                           Later unpacked variadic tuple
+   |              First unpacked variadic tuple
+
+
+error[invalid-type-form]: Multiple unpacked variadic tuples are not allowed in a `tuple` specialization
+  --> src/mdtest_snippet.py:11:9
+   |
+11 |     y2: tuple[Unpack[tuple[int, ...]], str, int, Unpack[tuple[str, ...]]],  # snapshot: invalid-type-form
+   |         ^^^^^^-----------------------^^^^^^^^^^^^-----------------------^
+   |               |                                  |
+   |               |                                  Later unpacked variadic tuple
+   |               First unpacked variadic tuple
+```
+
+```py
+T1 = tuple[int, *Ts, str, *Ts]  # snapshot: invalid-type-form
 
 def func3(t: tuple[*Ts]):
     t5: tuple[*tuple[str], *Ts]  # OK
-    t6: tuple[*tuple[str, ...], *Ts]  # error: [invalid-type-form]
+    t6: tuple[*tuple[str, ...], *Ts]  # snapshot: invalid-type-form
+```
+
+```snapshot
+error[invalid-type-form]: Multiple unpacked variadic tuples are not allowed in a `tuple` specialization
+  --> src/mdtest_snippet.py:22:6
+   |
+22 | T1 = tuple[int, *Ts, str, *Ts]  # snapshot: invalid-type-form
+   |      ^^^^^^^^^^^---^^^^^^^---^
+   |                 |         |
+   |                 |         Later unpacked variadic tuple
+   |                 First unpacked variadic tuple
+
+
+error[invalid-type-form]: Multiple unpacked variadic tuples are not allowed in a `tuple` specialization
+  --> src/mdtest_snippet.py:26:9
+   |
+26 |     t6: tuple[*tuple[str, ...], *Ts]  # snapshot: invalid-type-form
+   |         ^^^^^^----------------^^---^
+   |               |                 |
+   |               |                 Later unpacked variadic tuple
+   |               First unpacked variadic tuple
 ```
 
 ## Ellipses in the wrong place in a `tuple` specialization
@@ -502,8 +564,6 @@ class name_4[name_1: [{}]]:
 
 ### Module-literal used when you meant to use a class from that module
 
-<!-- snapshot-diagnostics -->
-
 It's pretty common in Python to accidentally use a module-literal type in a type expression when you
 *meant* to use a class by the same name that comes from that module. We emit a nice subdiagnostic
 for this case:
@@ -513,7 +573,22 @@ for this case:
 ```py
 import datetime
 
-def f(x: datetime): ...  # error: [invalid-type-form]
+def f(x: datetime): ...  # snapshot: invalid-type-form
+```
+
+```snapshot
+error[invalid-type-form]: Module `datetime` is not valid in a parameter annotation
+ --> src/foo.py:3:10
+  |
+3 | def f(x: datetime): ...  # snapshot: invalid-type-form
+  |          ^^^^^^^^ Did you mean to use the module's member `datetime.datetime`?
+help: Replace with `datetime.datetime`
+  |
+2 |
+  - def f(x: datetime): ...  # snapshot: invalid-type-form
+3 + def f(x: datetime.datetime): ...  # snapshot: invalid-type-form
+  |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 `PIL/Image.py`:
@@ -527,7 +602,22 @@ class Image: ...
 ```py
 from PIL import Image
 
-def g(x: Image): ...  # error: [invalid-type-form]
+def g(x: Image): ...  # snapshot: invalid-type-form
+```
+
+```snapshot
+error[invalid-type-form]: Module `PIL.Image` is not valid in a parameter annotation
+ --> src/bar.py:3:10
+  |
+3 | def g(x: Image): ...  # snapshot: invalid-type-form
+  |          ^^^^^ Did you mean to use the module's member `Image.Image`?
+help: Replace with `Image.Image`
+  |
+2 |
+  - def g(x: Image): ...  # snapshot: invalid-type-form
+3 + def g(x: Image.Image): ...  # snapshot: invalid-type-form
+  |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 ### Collection literals used as type expressions
@@ -1427,13 +1517,26 @@ info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotat
 
 ### Special-cased diagnostic for `callable` used in a type expression
 
-<!-- snapshot-diagnostics -->
-
 ```py
-# error: [invalid-type-form]
-# error: [invalid-type-form]
+# snapshot: invalid-type-form
+# snapshot: invalid-type-form
 def decorator(fn: callable) -> callable:
     return fn
+```
+
+```snapshot
+error[invalid-type-form]: Function `callable` is not valid in a parameter annotation
+ --> src/mdtest_snippet.py:3:19
+  |
+3 | def decorator(fn: callable) -> callable:
+  |                   ^^^^^^^^ Did you mean `collections.abc.Callable`?
+
+
+error[invalid-type-form]: Function `callable` is not valid in a return type annotation
+ --> src/mdtest_snippet.py:3:32
+  |
+3 | def decorator(fn: callable) -> callable:
+  |                                ^^^^^^^^ Did you mean `collections.abc.Callable`?
 ```
 
 ### AST nodes that are only valid inside `Literal`
