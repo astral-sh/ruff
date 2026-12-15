@@ -194,6 +194,65 @@ def _():
     reveal_type(result)  # revealed: int
 ```
 
+## Custom awaitable iterators
+
+`__await__` can return any synchronous iterator. The iterator's item type tells us what it yields,
+not the value it passes to `StopIteration` when it finishes. Here, awaiting `Ready()` produces `42`
+at runtime, but the method signatures don't tell us that the result is an `int`.
+
+```py
+from typing import Awaitable, Self
+
+class Ready:
+    def __await__(self) -> Self:
+        return self
+
+    def __iter__(self) -> Self:
+        return self
+
+    def __next__(self) -> str:
+        raise StopIteration(42)
+
+async def main(value: Ready | Awaitable[int]):
+    reveal_type(await Ready())  # revealed: Unknown
+    reveal_type(await value)  # revealed: Unknown | int
+```
+
+The result is also unknown when the iterator implements the full `Generator` protocol structurally,
+as in [PyO3-generated stubs](https://github.com/astral-sh/ty/issues/5222).
+
+```py
+from typing import Any, Generator
+
+class GeneratorLike(Ready):
+    def send(self, value: Any) -> str:
+        return next(self)
+
+    def throw(self, *args: Any) -> str:
+        raise RuntimeError
+
+    def close(self) -> None:
+        pass
+
+async def use_generator(value: GeneratorLike):
+    iterator: Generator[str, Any, Any] = value.__await__()  # ok
+    reveal_type(await value)  # revealed: Unknown
+```
+
+An explicit `Iterator` annotation doesn't imply that the result is `None`, either.
+
+```py
+from typing import Iterator, Protocol
+
+class Pending(Protocol):
+    def __await__(self) -> Iterator[object]: ...
+
+async def use_iterator(value: Pending):
+    result = await value
+    reveal_type(result)  # revealed: Unknown
+    return result + 1  # ok
+```
+
 ## Un-annotated async functions
 
 An `async def` with no annotated return type is still known to return `CoroutineType` of `Unknown`,

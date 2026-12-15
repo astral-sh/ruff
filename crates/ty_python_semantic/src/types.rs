@@ -2493,17 +2493,16 @@ enum GeneratorTypeMode {
     /// Extract parameters exposed by `Generator` or `AsyncGenerator`, without
     /// supplying defaults for plain iterators.
     ///
-    /// Use this when inferring a delegated iterator's `yield from` result or
+    /// Use this when inferring the result of `yield from` or `await`, or when
     /// determining whether an outer generator annotation declares a send type.
     /// An `Iterator[T]` can terminate with `StopIteration(42)`, so its annotation
-    /// does not imply that the `yield from` result is `None`.
+    /// does not imply that the result is `None`.
     GeneratorOnly,
     /// Also recognize `Iterator[T]` and `AsyncIterator[T]`, using `T` as the yield
     /// type and `None` as both the send and return types.
     ///
     /// These defaults support inference of `yield` expressions and validation of
-    /// `yield` and `return` statements in generator bodies. Return-type extraction
-    /// also uses this mode, including when inferring `await` expressions.
+    /// `yield` and `return` statements in generator bodies.
     IteratorDefaults,
 }
 
@@ -9269,22 +9268,32 @@ impl<'db> Type<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Result<Type<'db>, AwaitError<'db>> {
-        let await_result = self.try_call_dunder(
-            db,
-            env,
-            "__await__",
-            CallArguments::none(),
-            TypeContext::default(),
-        );
-        match await_result {
-            Ok(bindings) => {
-                let return_type = bindings.return_type(db, env);
-                Ok(return_type.generator_return_type(db, env).ok_or_else(|| {
-                    AwaitError::InvalidReturnType(return_type, Box::new(bindings))
-                })?)
-            }
-            Err(call_error) => Err(AwaitError::Call(call_error)),
-        }
+        let bindings = self
+            .try_call_dunder(
+                db,
+                env,
+                "__await__",
+                CallArguments::none(),
+                TypeContext::default(),
+            )
+            .map_err(AwaitError::Call)?;
+        let return_type = bindings.return_type(db, env);
+
+        // `__await__` can return any synchronous iterator, but only a `Generator`
+        // annotation tells us the type of `StopIteration.value`.
+        let await_result = |ty: &Type<'db>| {
+            ty.generator_types(db, env, GeneratorTypeMode::GeneratorOnly)
+                .and_then(|types| types.return_ty)
+                .or_else(|| {
+                    ty.is_assignable_to(db, env, KnownClass::Iterator.to_instance_unknown(db, env))
+                        .then(Type::unknown)
+                })
+        };
+        let result = match return_type.as_union_like(db) {
+            Some(union) => union.try_map(db, env, await_result),
+            None => await_result(&return_type),
+        };
+        result.ok_or_else(|| AwaitError::InvalidReturnType(return_type, Box::new(bindings)))
     }
 
     /// Extract the yield, send, and return types of a generator.
@@ -13043,7 +13052,7 @@ enum AwaitError<'db> {
     /// `__await__` is either missing, potentially unbound or cannot be called with provided
     /// arguments.
     Call(CallDunderError<'db>),
-    /// `__await__` resolved successfully, but its return type is known not to be a generator.
+    /// `__await__` resolved successfully, but its return type is not a synchronous iterator.
     InvalidReturnType(Type<'db>, Box<Bindings<'db>>),
 }
 
