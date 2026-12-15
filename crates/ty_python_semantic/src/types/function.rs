@@ -1829,6 +1829,24 @@ impl<'db> FunctionType<'db> {
             .unwrap_or_else(|| self.literal_signature(db))
     }
 
+    /// Returns the callable signature for this definition if the function has no overloads
+    /// and no decorator has modified its signature.
+    pub(super) fn unmodified_signature_for_definition(
+        self,
+        db: &'db dyn Db,
+        definition: Definition<'db>,
+    ) -> Option<&'db Signature<'db>> {
+        if self.updated_signature(db).is_none()
+            && let ([], Some(_)) = self.overloads_and_implementation(db)
+            && let [signature] = self.signature(db).overloads.as_slice()
+            && signature.definition == Some(definition)
+        {
+            Some(signature)
+        } else {
+            None
+        }
+    }
+
     /// The signature of this function, with the return type possibly inferred from the body.
     ///
     /// TODO: We should rename this function to `signature` and use it almost everywhere where

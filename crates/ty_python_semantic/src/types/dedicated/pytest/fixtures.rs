@@ -71,7 +71,7 @@ use crate::lexical_name_path::lexical_name_path_for_definition;
 use crate::place::definitions::{DefinitionResolution, definitions_for_module_global};
 use crate::types::function::{FunctionType, KnownFunction};
 use crate::types::infer::{function_known_decorators, infer_definition_types, original_class_type};
-use crate::types::signatures::Parameter as SignatureParameter;
+use crate::types::signatures::{Parameter as SignatureParameter, Parameters};
 use crate::types::{
     ClassBase, ClassLiteral, KnownClass, ProgramEnvironment, Type, definition_expression_type,
     extract_fixed_length_iterable_element_types, may_exist_at_runtime,
@@ -833,8 +833,10 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
     ) -> Option<FixtureRequest<'db>> {
         let signature_parameters = self
             .function_type
-            .last_definition_signature(db)
+            .unmodified_signature_for_definition(db, self.function_definition)
+            .unwrap_or_else(|| self.function_type.last_definition_signature(db))
             .parameters();
+
         let parameter = signature_parameters
             .iter()
             .find(|parameter| parameter.definition() == Some(definition))?;
@@ -856,7 +858,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
             return None;
         }
 
-        if self.is_mock_patch_parameter(db, definition) {
+        if self.is_mock_patch_parameter(db, signature_parameters, definition) {
             return None;
         }
 
@@ -875,14 +877,13 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
     fn is_mock_patch_parameter(
         &self,
         db: &'db dyn Db,
+        parameters: &Parameters<'db>,
         parameter_definition: Definition<'db>,
     ) -> bool {
         if self.mock_patch_count == 0 {
             return false;
         }
 
-        let signature = self.function_type.last_definition_signature(db);
-        let parameters = signature.parameters();
         let is_source_keyword_parameter = |parameter: &SignatureParameter<'db>| {
             parameter.keyword_name().is_some()
                 // ty applies PEP 484's legacy positional-only convention to leading `__name`

@@ -56,10 +56,8 @@ pub(crate) fn check_function_definition<'db>(
     let raw_signature;
     let signature = if last_definition.is_overload(db) {
         last_definition.public_overload_signature(db)
-    } else if function_type.updated_signature(db).is_none()
-        && let ([], Some(_)) = function_type.overloads_and_implementation(db)
-        && let [signature] = function_type.signature(db).overloads.as_slice()
-        && signature.definition == Some(definition)
+    } else if let Some(signature) =
+        function_type.unmodified_signature_for_definition(db, definition)
     {
         signature
     } else {
