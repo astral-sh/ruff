@@ -32,7 +32,7 @@ use crate::codes::Category;
 ///
 /// [S307]: https://docs.astral.sh/ruff/rules/eval/
 #[derive(ViolationMetadata)]
-#[violation_metadata(removed_since = "v0.2.0", category = Category::Security)]
+#[violation_metadata(removed_since = "v0.2.0", category = Category::Pedantic)]
 pub(crate) struct PygrepHooksEval;
 
 /// PGH001

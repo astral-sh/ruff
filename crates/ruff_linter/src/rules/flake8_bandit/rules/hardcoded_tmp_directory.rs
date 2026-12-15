@@ -41,7 +41,7 @@ use crate::codes::Category;
 /// - [Common Weakness Enumeration: CWE-379](https://cwe.mitre.org/data/definitions/379.html)
 /// - [Python documentation: `tempfile`](https://docs.python.org/3/library/tempfile.html)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.211", category = Category::Security)]
+#[violation_metadata(stable_since = "v0.0.211", category = Category::Pedantic)]
 pub(crate) struct HardcodedTempFile {
     string: String,
 }
