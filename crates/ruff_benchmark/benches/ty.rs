@@ -3717,9 +3717,9 @@ fn benchmark_repeated_narrowed_assignments(criterion: &mut Criterion) {
 
 /// Benchmark folding a function with a long dictionary default, as in
 /// <https://github.com/psf/black/issues/3627>.
-/// The signature spans multiple lines so the folding visitor doesn't skip the entire
-/// statement. The visitor considers each string literal for folding. Since all the
-/// keys share a line, scanning back to its start for each key would take quadratic time.
+/// The multiline signature keeps the visitor from skipping the entire statement.
+/// The dictionary fits on one line, so the visitor can skip all its entries. Scanning
+/// back to the start of the line for each string key would take quadratic time.
 fn benchmark_folding_ranges_long_dict_default(criterion: &mut Criterion) {
     setup_rayon();
     criterion.bench_function("ty_micro[folding_ranges_long_dict_default]", |b| {
