@@ -58,6 +58,72 @@ def _(a: dict[str, int], b: Mapping[str, int], c: HasKeysAndGetItem, d: object):
     reveal_type({**d})  # revealed: dict[Unknown, Unknown]
 ```
 
+When unpacking a union, a member whose `keys()` never returns contributes no keys or values.
+
+```py
+from typing_extensions import Never
+
+class Raises(HasKeysAndGetItem):
+    def keys(self) -> Never:
+        raise RuntimeError
+
+def _(source: Raises | dict[str, str]):
+    reveal_type({**source})  # revealed: dict[str, str]
+```
+
+## Unpacking a `TypedDict` into a `dict`
+
+A closed `TypedDict` can only contain its declared items, so the copy preserves their value types.
+
+```py
+from typing_extensions import NotRequired, TypedDict
+
+class Data(TypedDict, closed=True):
+    a: int
+
+def copy(data: Data) -> dict[str, str]:
+    reveal_type({**data})  # revealed: dict[str, int]
+    reveal_type({**data}["a"])  # revealed: int
+    return {**data}  # error: [invalid-explicit-return]
+```
+
+Optional items and explicitly typed extra items contribute to the union of possible values. An
+implicitly open `TypedDict` can contain hidden items of any type.
+
+```py
+class Mixed(TypedDict, closed=True):
+    a: int
+    b: NotRequired[str]
+
+class Extra(TypedDict, extra_items=str):
+    a: int
+
+class Open(TypedDict):
+    a: int
+
+def _(mixed: Mixed, extra: Extra, open_data: Open):
+    reveal_type({**mixed})  # revealed: dict[str, int | str]
+    reveal_type({**extra})  # revealed: dict[str, int | str]
+    reveal_type({**open_data})  # revealed: dict[str, object]
+```
+
+Every member of a union must support unpacking. The copy combines their key and value types.
+
+```py
+def _(data: Data | Mixed, other: Data | dict[int, bytes], invalid: Data | int):
+    reveal_type({**data})  # revealed: dict[str, int | str]
+    reveal_type({**other})  # revealed: dict[str | int, int | bytes]
+    {**invalid}  # error: [invalid-argument-type]
+```
+
+An empty closed `TypedDict` contributes no keys or values.
+
+```py
+class Empty(TypedDict, closed=True): ...
+
+reveal_type({**Empty(), 1: 1})  # revealed: dict[int, int]
+```
+
 ## Dict of functions
 
 ```py

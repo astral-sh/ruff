@@ -7450,31 +7450,50 @@ impl<'db> Type<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<(Type<'db>, Type<'db>)> {
-        let key_ty = match self
-            .member_lookup_with_policy(db, env, "keys", MemberLookupPolicy::NO_INSTANCE_FALLBACK)
-            .place
-        {
-            Place::Defined(DefinedPlace {
-                ty: keys_method,
-                definedness: Definedness::AlwaysDefined,
-                ..
-            }) => keys_method
-                .try_call(db, env, &CallArguments::none())
-                .ok()
-                .and_then(|bindings| {
-                    Some(
-                        bindings
-                            .return_type(db, env)
-                            .try_iterate(db, env)
-                            .ok()?
-                            .homogeneous_element_type(db, env),
-                    )
-                })?,
+        match self.expand_top_level_aliases(db, env) {
+            // An unknown key can make the `TypedDict.__getitem__` overloads ambiguous,
+            // even when we know all possible value types.
+            Type::TypedDict(td) => Some((td.key_type(db, env), td.value_type(db, env))),
+            Type::Union(union) => {
+                let mut keys = UnionBuilder::new(db, env);
+                let mut values = UnionBuilder::new(db, env);
+                for element in union.elements(db) {
+                    let (key, value) = element.unpack_keys_and_items(db, env)?;
+                    keys.add_in_place(key);
+                    values.add_in_place(value);
+                }
+                Some((keys.build(), values.build()))
+            }
+            _ => {
+                let policy = MemberLookupPolicy::NO_INSTANCE_FALLBACK;
+                let Place::Defined(DefinedPlace {
+                    ty: keys_method,
+                    definedness: Definedness::AlwaysDefined,
+                    ..
+                }) = self
+                    .member_lookup_with_policy(db, env, "keys", policy)
+                    .place
+                else {
+                    return None;
+                };
 
-            _ => return None,
-        };
+                let keys = keys_method
+                    .try_call(db, env, &CallArguments::none())
+                    .ok()?
+                    .return_type(db, env);
+                // Iterating over `Never` yields `Unknown`, but if `keys()` never returns,
+                // this alternative contributes neither keys nor values.
+                if keys.resolve_type_alias(db).is_never() {
+                    return Some((Type::Never, Type::Never));
+                }
 
-        Some((key_ty, self.unpacked_value_type(db, env, None)))
+                let key_ty = keys
+                    .try_iterate(db, env)
+                    .ok()?
+                    .homogeneous_element_type(db, env);
+                Some((key_ty, self.unpacked_value_type(db, env, None)))
+            }
+        }
     }
 
     /// Returns a [`Bindings`] that can be used to analyze a call to this type. You must call
