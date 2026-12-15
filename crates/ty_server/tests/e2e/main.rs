@@ -1756,8 +1756,7 @@ impl TestContext {
             "<temp_dir>/",
         );
         settings.add_filter(r#"\\\\"#, "/");
-        // redact project path on windows. Must be after the line above that converts everything
-        // to slashes
+        // Must run after the filter above, which turns escaped Windows backslashes into slashes.
         settings.add_filter(
             &tempdir_filter(project_dir.as_str().replace('\\', "/")),
             "<temp_dir>/",

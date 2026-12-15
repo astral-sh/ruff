@@ -218,8 +218,6 @@ fn discover_tests_directory() -> Result<()> {
         .build()
         .wait_until_workspaces_are_initialized();
 
-    // A client can scope a request to a directory instead of a module, which asks for
-    // every test underneath it and nothing from its sibling directories.
     let uri = server.file_uri(unit_directory);
     let tests = sort_by_id(server.send_request_await::<DiscoverTests>(json!({ "uri": uri })));
 
@@ -277,9 +275,6 @@ fn discover_tests_directory() -> Result<()> {
     Ok(())
 }
 
-/// Discovery follows pytest's rules instead of the project's settings, so it finds the tests in
-/// files that are excluded from type checking. Requests for the whole project, the directory and
-/// the file all report the same tests.
 #[test]
 fn discover_tests_that_are_excluded_from_type_checking() -> Result<()> {
     let excluded_directory = SystemPath::new("src/tests");
@@ -354,10 +349,6 @@ fn discover_tests_that_are_excluded_from_type_checking() -> Result<()> {
     Ok(())
 }
 
-/// Discovery doesn't descend into the directories that pytest skips by default: those matching
-/// pytest's default `norecursedirs` patterns, `__pycache__`, and virtual environments, including
-/// conda environments. A request for one of these directories, or for a path inside one, reports
-/// nothing either.
 #[test]
 fn discover_tests_skips_directories_that_pytest_skips() -> Result<()> {
     let mut server = TestServerBuilder::new()?
@@ -440,9 +431,7 @@ fn discover_tests_skips_directories_that_pytest_skips() -> Result<()> {
     Ok(())
 }
 
-/// The skip rules only apply below the directory that is searched, so a project with a name that
-/// pytest skips is still searched. Requests for the project and for a file inside it report the
-/// same tests.
+/// The workspace folder itself is always searched, even when its name is one that pytest skips.
 #[test]
 fn discover_tests_in_a_project_that_pytest_skips() -> Result<()> {
     let mut server = TestServerBuilder::new()?
@@ -507,10 +496,7 @@ fn discover_tests_in_a_project_that_pytest_skips() -> Result<()> {
     Ok(())
 }
 
-/// Like pytest, discovery doesn't read ignore files, so it finds the tests in ignored paths. The
-/// test uses a `.ignore` file rather than a `.gitignore` file because the directory walker's
-/// standard filters honor `.ignore` files even outside a git repository, so this test fails if
-/// those filters are turned on.
+/// Uses a `.ignore` file because `.gitignore` only has an effect inside a git repository.
 #[test]
 fn discover_tests_in_ignored_files() -> Result<()> {
     let mut server = TestServerBuilder::new()?
@@ -573,8 +559,7 @@ const UNIT_DIRECTORY: &str = "workspace_one/tests/unit";
 const UNIT_MODULE: &str = "workspace_one/tests/unit/test_module.py";
 const INTEGRATION_MODULE: &str = "workspace_one/tests/integration/test_module.py";
 
-/// Builds two workspaces with the same internal layout, so that an item resolved against the
-/// wrong workspace shows up in a snapshot as an extra entry.
+/// Both workspaces have the same files, so that mixing them up changes the snapshots.
 fn server_with_two_workspaces() -> Result<TestServer> {
     let server = TestServerBuilder::new()?
         .with_workspace(SystemPath::new("workspace_one"), None)?
@@ -595,8 +580,6 @@ fn server_with_two_workspaces() -> Result<TestServer> {
     Ok(server)
 }
 
-/// A request without a uri covers every workspace. Ids embed each workspace's own absolute
-/// path, so the identically named modules stay distinct.
 #[test]
 fn discover_tests_two_workspaces_all() -> Result<()> {
     let mut server = server_with_two_workspaces()?;
@@ -763,8 +746,6 @@ fn discover_tests_two_workspaces_all() -> Result<()> {
     Ok(())
 }
 
-/// Scoping to a module excludes the module of the same name in the other workspace, and the
-/// sibling module in this one.
 #[test]
 fn discover_tests_two_workspaces_one_file() -> Result<()> {
     let mut server = server_with_two_workspaces()?;
@@ -826,8 +807,6 @@ fn discover_tests_two_workspaces_one_file() -> Result<()> {
     Ok(())
 }
 
-/// Scoping to a directory excludes the directory of the same name in the other workspace, and
-/// the sibling directory in this one.
 #[test]
 fn discover_tests_two_workspaces_one_dir() -> Result<()> {
     let mut server = server_with_two_workspaces()?;
@@ -1154,8 +1133,7 @@ fn discover_tests_for_a_uri_outside_any_workspace() -> Result<()> {
     Ok(())
 }
 
-/// A document that doesn't use the `file` scheme isn't reported, even when its path matches a
-/// test file saved on disk.
+/// The document has the same path as a saved test file, so only its scheme rules it out.
 #[test]
 fn discover_tests_for_an_untitled_document() -> Result<()> {
     let workspace_root = SystemPath::new("src");
@@ -1181,8 +1159,6 @@ fn discover_tests_for_an_untitled_document() -> Result<()> {
     Ok(())
 }
 
-/// pytest can't run a document that is open in the editor but was never saved to disk, so
-/// neither a request for the document itself nor a request for its directory reports it.
 #[test]
 fn discover_tests_for_an_unsaved_file() -> Result<()> {
     let workspace_root = SystemPath::new("src");

@@ -1653,17 +1653,11 @@ impl DocumentRequestTarget {
     }
 }
 
-/// Returns the entry of a map keyed by workspace folder whose folder is the closest one that
-/// contains `path`, or `None` if no workspace folder contains `path`.
-///
-/// Workspace folders can be nested. For workspace folders `/repo` and `/repo/inner`, the path
-/// `/repo/inner/test.py` selects `/repo/inner`, and `/repo/test.py` selects `/repo`.
 fn closest_workspace_entry<'a, T>(
     entries: &'a BTreeMap<SystemPathBuf, T>,
     path: &SystemPath,
 ) -> Option<(&'a SystemPathBuf, &'a T)> {
-    // Every folder that contains `path` sorts at or before it, and a nested folder sorts after
-    // the folders that contain it, so the last containing folder in this range is the closest.
+    // A nested folder sorts after the folders that contain it, so the last match is the closest.
     entries
         .range(..=path.to_path_buf())
         .rfind(|(workspace_root, _)| path.starts_with(workspace_root))
@@ -1690,13 +1684,12 @@ pub(crate) struct SessionSnapshot {
     /// Salsa's cancellation blocks until all fields are dropped (and not only
     /// waits for the db to be dropped while we still hold on to the `Index`).
     ///
-    /// Like [`Session::projects`], this is keyed by workspace folder.
+    /// Keyed by workspace folder.
     projects: BTreeMap<SystemPathBuf, ProjectDatabase>,
 }
 
 impl SessionSnapshot {
-    /// Returns the system that reads the disk directly. Unlike a project database's system, it
-    /// doesn't see documents that are open in the editor but were never saved.
+    /// Only sees files saved on disk, unlike the system of a project database.
     pub(crate) fn system(&self) -> &dyn System {
         &*self.native_system
     }
@@ -1705,7 +1698,6 @@ impl SessionSnapshot {
         self.projects.values()
     }
 
-    /// Returns each workspace folder with the database of its project.
     pub(crate) fn workspace_projects(
         &self,
     ) -> impl Iterator<Item = (&SystemPath, &ProjectDatabase)> {
@@ -1714,11 +1706,7 @@ impl SessionSnapshot {
             .map(|(workspace_root, db)| (workspace_root.as_path(), db))
     }
 
-    /// Returns the closest workspace folder that contains `path`, together with the database of
-    /// its project, or `None` if no workspace folder contains `path`.
-    ///
-    /// Unlike [`Session::project_db`], this doesn't fall back to another project for a path
-    /// outside every workspace folder.
+    /// Returns `None` for a path outside every workspace folder, unlike [`Session::project_db`].
     pub(crate) fn project_db_for_path(
         &self,
         path: &SystemPath,

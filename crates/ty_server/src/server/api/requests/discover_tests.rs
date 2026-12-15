@@ -77,10 +77,9 @@ pub(in crate::server::api) struct TestItem {
     /// The id of the parent of this item, or `None` if it is a top-level item.
     #[serde(skip_serializing_if = "Option::is_none")]
     parent: Option<String>,
-    /// The range of this item's name in its file, if it has one (directories don't).
+    /// The range of this item's name in its file, if it has one (files and directories don't).
     #[serde(skip_serializing_if = "Option::is_none")]
     range: Option<Range>,
-    /// uri of the test item
     #[serde(skip_serializing_if = "Option::is_none")]
     uri: Option<Uri>,
 }
@@ -163,12 +162,6 @@ fn test_id(file_path: &str, qualified_name: &str) -> String {
     format!("{file_path}::{qualified_name}")
 }
 
-/// Returns `true` if discovering the tests under `root` reaches `path`: `path` is inside
-/// `root`, exists, and neither `path` nor one of its parent directories below `root` is a
-/// directory that pytest skips by default.
-///
-/// `system` should be the session's native system. A project database's system also reports
-/// documents that are open in the editor but were never saved, and pytest can't run those.
 pub(super) fn path_is_in_project(
     system: &dyn System,
     root: &SystemPath,
@@ -184,12 +177,6 @@ pub(super) fn path_is_in_project(
             })
 }
 
-/// Adds the tests of every file under `directory` that pytest collects by default.
-///
-/// Each file is reported by the project of its closest workspace folder, so the tests under a
-/// nested workspace folder appear under a separate top-level item for that folder.
-///
-/// `db` is the project database of the workspace folder that contains `directory`.
 fn collect_directory_tests(
     db: &ProjectDatabase,
     snapshot: &SessionSnapshot,
@@ -207,16 +194,7 @@ fn collect_directory_tests(
     }
 }
 
-/// Returns the files under `directory` that follow pytest's default test file naming, without
-/// descending into the directories that pytest skips by default. Like pytest, the walk ignores
-/// the project's `include` and `exclude` settings and ignore files such as `.gitignore`. See
-/// <https://docs.pytest.org/en/stable/explanation/goodpractices.html#conventions-for-python-test-discovery>.
-///
-/// `system` should be the session's native system, for the same reason as in
-/// [`path_is_in_project`].
-///
-/// Unwinds with [`salsa::Cancelled`] if `db` is cancelled during the walk, so a pending change
-/// doesn't have to wait for the walk to finish.
+/// <https://docs.pytest.org/en/stable/explanation/goodpractices.html#conventions-for-python-test-discovery>
 fn walk_test_files(
     db: &ProjectDatabase,
     system: &dyn System,
@@ -231,9 +209,8 @@ fn walk_test_files(
             let db = db.clone();
             let paths = &paths;
             Box::new(move |entry| {
-                // The walker runs this visitor on worker threads and joins them with `unwrap`,
-                // which replaces a `Cancelled` panic raised here with a plain panic. Stop the
-                // walk instead, and raise the cancellation again once the walk returns.
+                // The walker would turn a `Cancelled` panic raised here into a plain panic, so stop
+                // the walk and raise it afterwards.
                 if salsa::Cancelled::catch(|| db.unwind_if_revision_cancelled()).is_err() {
                     return WalkState::Quit;
                 }
@@ -274,10 +251,6 @@ fn walk_test_files(
     paths.into_inner().unwrap()
 }
 
-/// Returns `true` if pytest doesn't collect tests under the directory at `path` by default.
-///
-/// These are the directories matching pytest's default `norecursedirs` patterns, plus
-/// `__pycache__` and virtual environments, which pytest always skips:
 /// <https://docs.pytest.org/en/stable/reference/reference.html#confval-norecursedirs>
 fn is_default_pytest_skipped_dir(system: &dyn System, path: &SystemPath) -> bool {
     let Some(name) = path.file_name() else {
@@ -301,8 +274,6 @@ fn is_default_pytest_skipped_dir(system: &dyn System, path: &SystemPath) -> bool
         || system.is_file(&path.join("conda-meta").join("history"))
 }
 
-/// Adds the pytest tests in `file`, and an item for each of its parent directories up to the
-/// project root, which becomes a top-level item.
 fn collect_file_pytest_tests(
     db: &ProjectDatabase,
     file: File,
@@ -319,9 +290,6 @@ fn collect_file_pytest_tests(
         return;
     };
 
-    // `stop_at` becomes the top-level item, so it must be one of the file's parent directories.
-    // Otherwise, as for a workspace folder that is a single file, the loop below would climb up
-    // to the file-system root.
     if !absolute_path
         .parent()
         .is_some_and(|parent| parent.starts_with(stop_at))
@@ -412,8 +380,6 @@ mod tests {
 
     use super::walk_test_files;
 
-    /// The walk runs its visitors on worker threads, and the cancellation must still reach the
-    /// calling thread as a `salsa::Cancelled` panic, so that the server retries the request.
     #[test]
     fn walk_test_files_unwinds_when_the_database_is_cancelled() -> anyhow::Result<()> {
         let directory = tempfile::tempdir()?;

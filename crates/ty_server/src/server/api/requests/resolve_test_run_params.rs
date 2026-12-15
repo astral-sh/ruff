@@ -10,7 +10,6 @@ use crate::server::api::traits::{
 use crate::session::SessionSnapshot;
 use crate::session::client::Client;
 
-/// `ty/resolveTestRunParams` resolves how to run a test that was previously discovered through `ty/discoverTests`.
 pub(crate) enum ResolveTestRunParamsRequest {}
 
 impl Request for ResolveTestRunParamsRequest {
@@ -23,16 +22,15 @@ impl Request for ResolveTestRunParamsRequest {
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ResolveTestRunParamsParams {
-    /// The id of the test, file, or directory to resolve, as returned by `ty/discoverTests`.
+    /// An `id` returned by `ty/discoverTests`.
     test_id: String,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TestRunParams {
-    /// The directory the test should be run from (the project root).
     working_directory: String,
-    /// The arguments to pass to a Python interpreter to run the test with pytest.
+    /// Arguments for the Python interpreter, which the client chooses.
     arguments: Vec<String>,
 }
 

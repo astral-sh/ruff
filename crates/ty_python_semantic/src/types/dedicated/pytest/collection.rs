@@ -466,8 +466,6 @@ fn has_unittest_test_methods<'db>(db: &'db dyn Db, class: ClassLiteral<'db>) -> 
         })
 }
 
-/// Returns whether `file_name` matches pytest's default test file patterns, `test_*.py` and
-/// `*_test.py`.
 pub fn is_default_pytest_test_file_name(file_name: &str) -> bool {
     file_name
         .strip_suffix(".py")

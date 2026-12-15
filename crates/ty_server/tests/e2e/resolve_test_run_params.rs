@@ -35,8 +35,6 @@ fn server_with_one_test_module() -> Result<TestServer> {
     Ok(server)
 }
 
-/// Returns the id that `ty/discoverTests` reports for `path`, optionally qualified by the
-/// name of a test inside it.
 fn test_id(server: &TestServer, path: &str, qualified_name: Option<&str>) -> String {
     let path = server.file_path(SystemPath::new(path));
     match qualified_name {
@@ -133,7 +131,6 @@ fn resolve_run_params_for_a_class() -> Result<()> {
     Ok(())
 }
 
-/// Discovery reports tests in files that are excluded from type checking, so they resolve too.
 #[test]
 fn resolve_run_params_for_a_test_excluded_from_type_checking() -> Result<()> {
     let mut server = TestServerBuilder::new()?
@@ -164,8 +161,6 @@ fn resolve_run_params_for_a_test_excluded_from_type_checking() -> Result<()> {
     Ok(())
 }
 
-/// Discovery doesn't report the tests inside a directory that pytest skips by default, so they
-/// don't resolve.
 #[test]
 fn resolve_run_params_for_a_test_in_a_directory_that_pytest_skips() -> Result<()> {
     let skipped_module = "src/build/test_module.py";
@@ -196,7 +191,6 @@ fn resolve_run_params_for_a_path_that_is_not_in_the_project() -> Result<()> {
     Ok(())
 }
 
-/// pytest can't run a document that is open in the editor but was never saved to disk.
 #[test]
 fn resolve_run_params_for_an_unsaved_file() -> Result<()> {
     let mut server = server_with_one_test_module()?;
