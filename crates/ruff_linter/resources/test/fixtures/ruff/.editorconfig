@@ -3,3 +3,6 @@
 [RUF046_{CR,LF}.py]
 generated_code = true
 ij_formatter_enabled = false
+
+[RUF046_CR.py]
+end_of_line = cr

@@ -118,7 +118,7 @@ from _ssl import (
     _PasswordType as _PasswordType,  # typeshed only, but re-export for other type stubs to use
     _SSLContext,
 )
-from _typeshed import ReadableBuffer, StrOrBytesPath, WriteableBuffer
+from _typeshed import FloatInt, ReadableBuffer, StrOrBytesPath, WriteableBuffer
 from collections.abc import Callable, Iterable
 from typing import Any, Final, Literal, NamedTuple, TypeAlias, TypedDict, overload, type_check_only
 from typing_extensions import Never, Self, deprecated
@@ -262,7 +262,7 @@ PROTOCOL_TLS_SERVER: Final = _SSLMethod.PROTOCOL_TLS_SERVER
 class Options(enum.IntFlag):
     """An enumeration."""
 
-    OP_ALL: int
+    OP_ALL = ...
     OP_NO_SSLv2 = 0
     OP_NO_SSLv3 = 33554432
     OP_NO_TLSv1 = 67108864
@@ -392,8 +392,18 @@ class Purpose(_ASN1Object, enum.Enum):
     # because this is an enum, the inherited __new__ is replaced at runtime with
     # Enum.__new__.
     def __new__(cls, value: object) -> Self: ...
-    SERVER_AUTH = (129, "serverAuth", "TLS Web Server Authentication", "1.3.6.1.5.5.7.3.2")  # pyright: ignore[reportCallIssue]
-    CLIENT_AUTH = (130, "clientAuth", "TLS Web Client Authentication", "1.3.6.1.5.5.7.3.1")  # pyright: ignore[reportCallIssue]
+    SERVER_AUTH = (  # ty:ignore[invalid-assignment]
+        129,
+        "serverAuth",
+        "TLS Web Server Authentication",
+        "1.3.6.1.5.5.7.3.2",
+    )  # pyright: ignore[reportCallIssue]
+    CLIENT_AUTH = (  # ty:ignore[invalid-assignment]
+        130,
+        "clientAuth",
+        "TLS Web Client Authentication",
+        "1.3.6.1.5.5.7.3.1",
+    )  # pyright: ignore[reportCallIssue]
 
 class SSLSocket(socket.socket):
     """This class implements a subtype of socket.socket that wraps
@@ -439,11 +449,19 @@ class SSLSocket(socket.socket):
     def sendto(self, data: ReadableBuffer, flags_or_addr: int, addr: socket._Address) -> int: ...
 
     def shutdown(self, how: int) -> None: ...
+
+    @overload
     @deprecated("Deprecated since Python 3.6. Use `SSLSocket.recv` method instead.")
-    def read(self, len: int = 1024, buffer: WriteableBuffer | None = None) -> bytes:
+    def read(self, len: int = 1024, buffer: None = None) -> bytes:
         """Read up to LEN bytes and return them.
         Return zero-length string on EOF.
         """
+    @overload
+    @deprecated("Deprecated since Python 3.6. Use `SSLSocket.recv` method instead.")
+    def read(self, len: int, buffer: WriteableBuffer) -> int: ...
+    @overload
+    @deprecated("Deprecated since Python 3.6. Use `SSLSocket.recv` method instead.")
+    def read(self, *, buffer: WriteableBuffer) -> int: ...
 
     @deprecated("Deprecated since Python 3.6. Use `SSLSocket.send` method instead.")
     def write(self, data: ReadableBuffer) -> int:
@@ -598,7 +616,7 @@ def PEM_cert_to_DER_cert(pem_cert_string: str) -> bytes:
     """
 
 def get_server_certificate(
-    addr: tuple[str, int], ssl_version: int = _SSLMethod.PROTOCOL_TLS_CLIENT, ca_certs: str | None = None, timeout: float = ...
+    addr: tuple[str, int], ssl_version: int = _SSLMethod.PROTOCOL_TLS_CLIENT, ca_certs: str | None = None, timeout: FloatInt = ...
 ) -> str:
     """Retrieve the certificate from the server at the specified address,
     and return it as a PEM-encoded string.
@@ -777,12 +795,18 @@ class SSLObject:
         """Was the client session reused during handshake"""
 
     def __init__(self, *args: Any, **kwargs: Any) -> None: ...
-    def read(self, len: int = 1024, buffer: WriteableBuffer | None = None) -> bytes:
+
+    @overload
+    def read(self, len: int = 1024, buffer: None = None) -> bytes:
         """Read up to 'len' bytes from the SSL object and return them.
 
         If 'buffer' is provided, read into this buffer and return the number of
         bytes read.
         """
+    @overload
+    def read(self, len: int, buffer: WriteableBuffer) -> int: ...
+    @overload
+    def read(self, *, buffer: WriteableBuffer) -> int: ...
 
     def write(self, data: ReadableBuffer) -> int:
         """Write 'data' to the SSL object and return the number of bytes

@@ -81,7 +81,8 @@ else:
         def __class_getitem__(cls, item: Any, /) -> GenericAlias:
             """Represent a PEP 585 generic type
 
-            E.g. for t = list[int], t.__origin__ is list and t.__args__ is (int,).
+            For example, for t = list[int], t.__origin__ is list and t.__args__
+            is (int,).
             """
 
     def _worker(
@@ -111,7 +112,7 @@ class ThreadPoolExecutor(Executor):
         _create_worker_context: Callable[[], WorkerContext]
         _resolve_work_item_task: _ResolveTaskFunc
     else:
-        _initializer: Callable[..., None] | None
+        _initializer: Callable[..., object] | None
         _initargs: tuple[Any, ...]
     _work_queue: queue.SimpleQueue[_WorkItem[Any]]
 

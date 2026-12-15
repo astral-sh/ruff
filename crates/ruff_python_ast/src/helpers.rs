@@ -9,8 +9,7 @@ use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
 use crate::name::{Name, QualifiedName, QualifiedNameBuilder};
 use crate::statement_visitor::StatementVisitor;
-use crate::token::Tokens;
-use crate::token::parenthesized_range;
+use crate::token::{Tokens, parenthesized_range};
 use crate::visitor::Visitor;
 use crate::{
     self as ast, Arguments, AtomicNodeIndex, CmpOp, DictItem, ExceptHandler, Expr, ExprNoneLiteral,
@@ -283,7 +282,16 @@ where
                 any_over_expr(left, &mut *func) || any_over_expr(right, &mut *func)
             }
             Expr::UnaryOp(ast::ExprUnaryOp { operand, .. }) => any_over_expr(operand, func),
-            Expr::Lambda(ast::ExprLambda { body, .. }) => any_over_expr(body, func),
+            Expr::Lambda(ast::ExprLambda {
+                body, parameters, ..
+            }) => {
+                parameters
+                    .iter()
+                    .flat_map(|parameters| parameters.iter_non_variadic_params())
+                    .filter_map(|parameter| parameter.default.as_deref())
+                    .any(|default| any_over_expr(default, &mut *func))
+                    || any_over_expr(body, func)
+            }
             Expr::If(ast::ExprIf {
                 test,
                 body,
@@ -310,18 +318,10 @@ where
                 range: _,
                 node_index: _,
             })
-            | Expr::List(ast::ExprList {
-                elts,
-                range: _,
-                node_index: _,
-                ..
-            })
-            | Expr::Tuple(ast::ExprTuple {
-                elts,
-                range: _,
-                node_index: _,
-                ..
-            }) => elts.iter().any(|expr| any_over_expr(expr, &mut *func)),
+            | Expr::List(ast::ExprList { elts, .. })
+            | Expr::Tuple(ast::ExprTuple { elts, .. }) => {
+                elts.iter().any(|expr| any_over_expr(expr, &mut *func))
+            }
             Expr::ListComp(ast::ExprListComp {
                 elt,
                 generators,
@@ -380,18 +380,8 @@ where
                 range: _,
                 node_index: _,
             })
-            | Expr::Attribute(ast::ExprAttribute {
-                value,
-                range: _,
-                node_index: _,
-                ..
-            })
-            | Expr::Starred(ast::ExprStarred {
-                value,
-                range: _,
-                node_index: _,
-                ..
-            }) => any_over_expr(value, func),
+            | Expr::Attribute(ast::ExprAttribute { value, .. })
+            | Expr::Starred(ast::ExprStarred { value, .. }) => any_over_expr(value, func),
             Expr::Yield(ast::ExprYield {
                 value,
                 range: _,
@@ -399,25 +389,24 @@ where
             }) => value
                 .as_ref()
                 .is_some_and(|value| any_over_expr(value, func)),
-            Expr::Compare(ast::ExprCompare {
-                left, comparators, ..
-            }) => {
-                any_over_expr(left, &mut *func)
-                    || comparators
-                        .iter()
-                        .any(|expr| any_over_expr(expr, &mut *func))
+            Expr::Compare(ast::ExprCompare { operands, .. }) => {
+                operands.iter().any(|expr| any_over_expr(expr, &mut *func))
             }
             Expr::Call(ast::ExprCall {
                 func: call_func,
                 arguments,
-                range: _,
+                range_start: _,
                 node_index: _,
             }) => {
+                // Note that this is the evaluation order but not necessarily the declaration order
+                // (e.g. for `f(*args, a=2, *args2, **kwargs)` it's not)
                 any_over_expr(call_func, &mut *func)
-                    // Note that this is the evaluation order but not necessarily the declaration order
-                    // (e.g. for `f(*args, a=2, *args2, **kwargs)` it's not)
-                    || arguments.args.iter().any(|expr| any_over_expr(expr, &mut *func))
-                    || arguments.keywords
+                    || arguments
+                        .args
+                        .iter()
+                        .any(|expr| any_over_expr(expr, &mut *func))
+                    || arguments
+                        .keywords
                         .iter()
                         .any(|keyword| any_over_expr(&keyword.value, &mut *func))
             }
@@ -489,12 +478,9 @@ fn any_over_pattern(pattern: &Pattern, func: &mut dyn FnMut(&Expr) -> bool) -> b
         }) => patterns
             .iter()
             .any(|pattern| any_over_pattern(pattern, &mut *func)),
-        Pattern::MatchMapping(ast::PatternMatchMapping { keys, patterns, .. }) => {
-            keys.iter().any(|key| any_over_expr(key, &mut *func))
-                || patterns
-                    .iter()
-                    .any(|pattern| any_over_pattern(pattern, &mut *func))
-        }
+        Pattern::MatchMapping(mapping) => mapping.key_pattern_pairs().any(|(key, pattern)| {
+            any_over_expr(key, &mut *func) || any_over_pattern(pattern, &mut *func)
+        }),
         Pattern::MatchClass(ast::PatternMatchClass { cls, arguments, .. }) => {
             any_over_expr(cls, &mut *func)
                 || arguments
@@ -541,7 +527,8 @@ fn any_over_interpolated_string_element(
     }
 }
 
-fn any_over_stmt<F>(stmt: &Stmt, mut func: F) -> bool
+/// Return `true` if `func` returns `true` for any expression in `stmt`, including in nested statements.
+pub fn any_over_stmt<F>(stmt: &Stmt, mut func: F) -> bool
 where
     F: FnMut(&Expr) -> bool,
 {
@@ -824,7 +811,7 @@ pub fn is_assignment_to_a_dunder(stmt: &Stmt) -> bool {
 
 /// Return `true` if the [`Expr`] is a singleton (`None`, `True`, `False`, or
 /// `...`).
-pub const fn is_singleton(expr: &Expr) -> bool {
+const fn is_singleton(expr: &Expr) -> bool {
     matches!(
         expr,
         Expr::NoneLiteral(_) | Expr::BooleanLiteral(_) | Expr::EllipsisLiteral(_)
@@ -1038,11 +1025,7 @@ pub fn collect_import_from_member<'a>(
     member: &'a str,
 ) -> QualifiedName<'a> {
     let mut qualified_name_builder = QualifiedNameBuilder::with_capacity(
-        level as usize
-            + module
-                .map(|module| module.split('.').count())
-                .unwrap_or_default()
-            + 1,
+        level as usize + module.map_or_default(|module| module.split('.').count()) + 1,
     );
 
     // Include the dots as standalone segments.
@@ -1158,29 +1141,20 @@ impl<'a> Visitor<'a> for StoredNameFinder<'a> {
     }
 }
 
-/// A [`Visitor`] that collects all `return` statements in a function or method.
+/// A [`StatementVisitor`] that collects all `return` statements in a function or method.
 #[derive(Default)]
 pub struct ReturnStatementVisitor<'a> {
     pub returns: Vec<&'a ast::StmtReturn>,
-    pub is_generator: bool,
 }
 
-impl<'a> Visitor<'a> for ReturnStatementVisitor<'a> {
+impl<'a> StatementVisitor<'a> for ReturnStatementVisitor<'a> {
     fn visit_stmt(&mut self, stmt: &'a Stmt) {
         match stmt {
             Stmt::FunctionDef(_) | Stmt::ClassDef(_) => {
                 // Don't recurse.
             }
             Stmt::Return(stmt) => self.returns.push(stmt),
-            _ => crate::visitor::walk_stmt(self, stmt),
-        }
-    }
-
-    fn visit_expr(&mut self, expr: &'a Expr) {
-        if let Expr::Yield(_) | Expr::YieldFrom(_) = expr {
-            self.is_generator = true;
-        } else {
-            crate::visitor::walk_expr(self, expr);
+            _ => crate::statement_visitor::walk_stmt(self, stmt),
         }
     }
 }
@@ -1610,8 +1584,8 @@ fn is_non_empty_f_string(expr: &ast::ExprFString) -> bool {
     }
 
     expr.value.iter().any(|part| match part {
-        ast::FStringPart::Literal(string_literal) => !string_literal.is_empty(),
-        ast::FStringPart::FString(f_string) => {
+        ast::FStringPartRef::Literal(string_literal) => !string_literal.is_empty(),
+        ast::FStringPartRef::FString(f_string) => {
             // The part is a concatenation of elements, so it's guaranteed non-empty if any element is
             f_string.elements.iter().any(|element| match element {
                 InterpolatedStringElement::Literal(string_literal) => !string_literal.is_empty(),
@@ -1659,8 +1633,8 @@ pub fn is_empty_f_string(expr: &ast::ExprFString) -> bool {
     }
 
     expr.value.iter().all(|part| match part {
-        ast::FStringPart::Literal(string_literal) => string_literal.is_empty(),
-        ast::FStringPart::FString(f_string) => {
+        ast::FStringPartRef::Literal(string_literal) => string_literal.is_empty(),
+        ast::FStringPartRef::FString(f_string) => {
             is_empty_interpolated_elements(f_string.elements.iter())
         }
     })

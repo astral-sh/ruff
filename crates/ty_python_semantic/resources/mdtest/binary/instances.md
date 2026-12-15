@@ -217,6 +217,18 @@ class C(B): ...
 reveal_type(A() + C())  # revealed: Literal["right", "left"]
 ```
 
+Excluding an unrelated class from either operand preserves both possible dispatch results:
+
+```py
+class Excluded: ...
+
+def narrowed(left: A, right: B):
+    if not isinstance(left, Excluded):
+        reveal_type(left + right)  # revealed: Literal["right", "left"]
+    if not isinstance(right, Excluded):
+        reveal_type(left + right)  # revealed: Literal["right", "left"]
+```
+
 ## Reflected precedence uses runtime classes
 
 `IntFlag` values are commonly accumulated into a mask that starts at the integer zero. At runtime,
@@ -405,17 +417,17 @@ dunder methods. Perhaps we could have a special-case on the special-case, to exc
 return annotations from the widening, and preserve a bit more precision here?
 
 ```py
-reveal_type(3j + 3.14)  # revealed: int | float | complex
-reveal_type(4.2 + 42)  # revealed: int | float
-reveal_type(3j + 3)  # revealed: int | float | complex
-reveal_type(3.14 + 3j)  # revealed: int | float | complex
-reveal_type(42 + 4.2)  # revealed: int | float
-reveal_type(3 + 3j)  # revealed: int | float | complex
+reveal_type(3j + 3.14)  # revealed: complex
+reveal_type(4.2 + 42)  # revealed: float
+reveal_type(3j + 3)  # revealed: complex
+reveal_type(3.14 + 3j)  # revealed: complex
+reveal_type(42 + 4.2)  # revealed: float
+reveal_type(3 + 3j)  # revealed: complex
 
 def _(x: bool, y: int):
     reveal_type(x + y)  # revealed: int
-    reveal_type(4.2 + x)  # revealed: int | float
-    reveal_type(y + 4.12)  # revealed: int | float
+    reveal_type(4.2 + x)  # revealed: float
+    reveal_type(y + 4.12)  # revealed: float
 ```
 
 ## With literal types
@@ -462,7 +474,7 @@ resolve to an unknown third class that inherits from `X` and overrides `__radd__
 not. Thus, the correct answer here for the `reveal_type` is `int | Unknown`.
 
 ```py
-from does_not_exist import Foo  # error: [unresolved-import]
+from does_not_exist import Foo  # error: [import-not-found]
 
 reveal_type(Foo)  # revealed: Unknown
 
@@ -494,7 +506,6 @@ error[unsupported-bool-conversion]: Boolean conversion is not supported for type
   |
 7 | 10 and a and True
   |        ^
-  |
 info: `__bool__` on `NotBoolable` must be callable
 ```
 

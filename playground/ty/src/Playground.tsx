@@ -16,7 +16,9 @@ import {
   useTheme,
   downloadZip,
 } from "shared";
+import { configureToml } from "shared/tomlEditor";
 import { FileHandle, PositionEncoding, Workspace } from "ty_wasm";
+import defaultSettings from "./defaultSettings.toml?raw";
 import {
   copyAsMarkdown,
   copyAsMarkdownLink,
@@ -52,7 +54,7 @@ export default function Playground() {
         setError,
         () => dispatchFiles({ type: "documentChanged" }),
       );
-      restoreWorkspace(session, fetched.workspace, dispatchFiles, setError);
+      restoreWorkspace(session, fetched.workspace, dispatchFiles);
       setSession(session);
       return session;
     });
@@ -60,7 +62,7 @@ export default function Playground() {
   // This is safe as this is only called once on startup.
   // We need useRef to avoid duplicate initialization when
   // running locally due to react rendering
-  // eslint-disable-next-line
+  // oxlint-disable-next-line react/refs
   const sessionPromise = sessionPromiseRef.current;
 
   const fileName = useMemo(() => {
@@ -99,22 +101,7 @@ export default function Playground() {
     const serialized = serializeFiles(files, session);
 
     if (serialized != null) {
-      const downloadFiles = { ...serialized.files };
-
-      if (SETTINGS_FILE_NAME in downloadFiles) {
-        try {
-          const toml = await import("smol-toml");
-          const tomlContent = toml.stringify(
-            JSON.parse(downloadFiles[SETTINGS_FILE_NAME]),
-          );
-          delete downloadFiles[SETTINGS_FILE_NAME];
-          downloadFiles["ty.toml"] = tomlContent;
-        } catch {
-          // Keep the original JSON file if conversion fails.
-        }
-      }
-
-      await downloadZip(downloadFiles, "ty-playground");
+      await downloadZip(serialized.files, "ty-playground");
     }
   }, [session, files]);
 
@@ -126,14 +113,7 @@ export default function Playground() {
   const handleFileAdded = useCallback(
     (session: PlaygroundSession, name: string) => {
       const workspace = session.workspace;
-      let handle = null;
-
-      if (name === SETTINGS_FILE_NAME) {
-        updateOptions(workspace, "{}", setError);
-      } else {
-        handle = workspace.openFile(name, "");
-      }
-
+      const handle = workspace.openFile(name, "");
       const model = session.openDocument(name, "", handle);
       dispatchFiles({
         type: "add",
@@ -162,19 +142,25 @@ export default function Playground() {
       const content = session.text(oldName) ?? "";
       const handle = oldFile.handle;
       let newHandle: FileHandle | null = null;
-      if (handle == null) {
-        updateOptions(workspace, null, setError);
-      } else {
+      if (handle != null) {
         workspace.closeFile(handle);
       }
 
-      if (newName === SETTINGS_FILE_NAME) {
-        updateOptions(workspace, content, setError);
-      } else {
+      // Invalid TOML settings would prevent clearing the JSON override after opening the file.
+      if (isConfigurationFile(newName) && !session.hasConfigurationFile()) {
+        updateOptions(workspace, "{}", setError);
+      }
+      if (!isSettingsFile(newName)) {
         newHandle = workspace.openFile(newName, content);
       }
 
       const model = session.renameDocument(oldName, newName, newHandle);
+      if (
+        (isOptionsFile(oldName) || isOptionsFile(newName)) &&
+        !session.hasConfigurationFile()
+      ) {
+        session.syncOptions();
+      }
       dispatchFiles({
         type: "rename",
         id: file,
@@ -191,13 +177,14 @@ export default function Playground() {
       const workspace = session.workspace;
       const removedFile = files.metadata[file];
       const { handle, name } = removedFile;
-      if (handle == null) {
-        updateOptions(workspace, null, setError);
-      } else {
+      if (handle != null) {
         workspace.closeFile(handle);
       }
 
       session.closeDocument(name);
+      if (isOptionsFile(name) && !session.hasConfigurationFile()) {
+        session.syncOptions();
+      }
       dispatchFiles({ type: "remove", id: file });
     },
     [files.metadata],
@@ -238,7 +225,7 @@ export default function Playground() {
     );
     dispatchFiles({ type: "reset" });
 
-    restoreWorkspace(session, DEFAULT_WORKSPACE, dispatchFiles, setError);
+    restoreWorkspace(session, DEFAULT_WORKSPACE, dispatchFiles);
   }, [session, files]);
 
   return (
@@ -287,19 +274,19 @@ export default function Playground() {
   );
 }
 
-export const DEFAULT_SETTINGS = JSON.stringify(
-  {
-    environment: {
-      "python-version": "3.14",
-    },
-    rules: {
-      "experimental-syntax": "ignore",
-      "undefined-reveal": "ignore",
-    },
-  },
-  null,
-  4,
-);
+function isOptionsFile(name: string): boolean {
+  return isSettingsFile(name) || isConfigurationFile(name);
+}
+
+function isSettingsFile(name: string): boolean {
+  return name === SETTINGS_FILE_NAME;
+}
+
+function isConfigurationFile(name: string): boolean {
+  return name === "ty.toml" || name === "pyproject.toml";
+}
+
+declare const TY_DEFAULT_OPTIONS: object;
 
 const DEFAULT_PROGRAM = `from typing import Literal
 
@@ -326,7 +313,7 @@ print(with_style("ty is a fast type checker for Python.", "fast", "underlined"))
 const DEFAULT_WORKSPACE = {
   files: {
     "main.py": DEFAULT_PROGRAM,
-    "ty.json": DEFAULT_SETTINGS,
+    "ty.toml": defaultSettings,
   },
   current: "main.py",
 };
@@ -468,7 +455,7 @@ function filesReducer(
             : state.order[position + 1]) ?? null;
       }
 
-      // eslint-disable-next-line @typescript-eslint/no-unused-vars
+      // oxlint-disable-next-line no-unused-vars
       const { [id]: _metadata, ...metadata } = state.metadata;
 
       return {
@@ -613,6 +600,7 @@ async function startPlayground(): Promise<InitializedPlayground> {
     fileMatch: ["ty.json"],
     schema: tySchema,
   });
+  configureToml("ty.toml", tySchema);
 
   const restored = await restore();
 
@@ -630,14 +618,12 @@ function updateOptions(
   content: string | null,
   setError: (error: string | null) => void,
 ) {
-  content = content ?? DEFAULT_SETTINGS;
-
   try {
-    const settings = JSON.parse(content);
+    const settings = content == null ? TY_DEFAULT_OPTIONS : JSON.parse(content);
     workspace?.updateOptions(settings);
     setError(null);
   } catch (error) {
-    setError(`Failed to update 'ty.json' options: ${formatError(error)}`);
+    setError(`Failed to update options: ${formatError(error)}`);
   }
 }
 
@@ -711,6 +697,19 @@ export class PlaygroundSession {
     return this.model(name)?.getValue() ?? null;
   }
 
+  syncOptions(): void {
+    const content = this.hasConfigurationFile()
+      ? "{}"
+      : this.text(SETTINGS_FILE_NAME);
+    updateOptions(this.workspace, content, this.setError);
+  }
+
+  hasConfigurationFile(): boolean {
+    return (
+      this.model("ty.toml") != null || this.model("pyproject.toml") != null
+    );
+  }
+
   private registerModelChanged(
     name: string,
     handle: FileHandle | null,
@@ -721,7 +720,7 @@ export class PlaygroundSession {
 
       if (handle != null) {
         updateFile(this.workspace, handle, content, this.setError);
-      } else if (name === SETTINGS_FILE_NAME) {
+      } else if (name === SETTINGS_FILE_NAME && !this.hasConfigurationFile()) {
         updateOptions(this.workspace, content, this.setError);
       }
 
@@ -763,12 +762,10 @@ function restoreWorkspace(
     current: string;
   },
   dispatchFiles: ActionDispatch<[FileAction]>,
-  setError: (error: string | null) => void,
 ) {
   const workspace = session.workspace;
-  let hasSettings = false;
 
-  // eslint-disable-next-line prefer-const
+  // oxlint-disable-next-line prefer-const
   for (let [name, content] of Object.entries(state.files)) {
     let handle = null;
 
@@ -779,10 +776,7 @@ function restoreWorkspace(
       name = SETTINGS_FILE_NAME;
     }
 
-    if (name === SETTINGS_FILE_NAME) {
-      updateOptions(workspace, content, setError);
-      hasSettings = true;
-    } else {
+    if (name !== SETTINGS_FILE_NAME) {
       handle = workspace.openFile(name, content);
     }
 
@@ -795,9 +789,7 @@ function restoreWorkspace(
     });
   }
 
-  if (!hasSettings) {
-    updateOptions(workspace, null, setError);
-  }
+  session.syncOptions();
 
   const selected =
     state.current === "knot.json" ? SETTINGS_FILE_NAME : state.current;

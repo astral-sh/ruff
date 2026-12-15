@@ -1,7 +1,6 @@
 use std::ops::Deref;
 
 use bitflags::bitflags;
-use rustc_hash::{FxBuildHasher, FxHashSet};
 use thin_vec::ThinVec;
 
 use ruff_python_ast::name::Name;
@@ -47,7 +46,7 @@ const LITERAL_SET: TokenSet = TokenSet::new([
 
 /// Tokens that represents either an expression or the start of one.
 pub(super) const EXPR_SET: TokenSet = TokenSet::new([
-    TokenKind::Name,
+    TokenKind::Identifier,
     TokenKind::Minus,
     TokenKind::Plus,
     TokenKind::Tilde,
@@ -67,7 +66,7 @@ pub(super) const EXPR_SET: TokenSet = TokenSet::new([
 .union(LITERAL_SET);
 
 /// Tokens that can appear after an expression.
-pub(super) const END_EXPR_SET: TokenSet = TokenSet::new([
+const END_EXPR_SET: TokenSet = TokenSet::new([
     // Ex) `expr` (without a newline)
     TokenKind::EndOfFile,
     // Ex) `expr`
@@ -118,14 +117,14 @@ pub(super) const END_EXPR_SET: TokenSet = TokenSet::new([
 const END_SEQUENCE_SET: TokenSet = END_EXPR_SET.remove(TokenKind::Comma);
 
 impl<'src> Parser<'src> {
-    /// Returns `true` if the parser is at a name or keyword (including soft keyword) token.
-    pub(super) fn at_name_or_keyword(&self) -> bool {
-        self.at(TokenKind::Name) || self.current_token_kind().is_keyword()
+    /// Returns `true` if the parser is at an identifier or keyword (including soft keyword) token.
+    pub(super) fn at_identifier_or_keyword(&self) -> bool {
+        self.at(TokenKind::Identifier) || self.current_token_kind().is_keyword()
     }
 
-    /// Returns `true` if the parser is at a name or soft keyword token.
-    pub(super) fn at_name_or_soft_keyword(&self) -> bool {
-        self.at(TokenKind::Name) || self.at_soft_keyword()
+    /// Returns `true` if the parser is at an identifier or soft keyword token.
+    pub(super) fn at_identifier_or_soft_keyword(&self) -> bool {
+        self.at(TokenKind::Identifier) || self.at_soft_keyword()
     }
 
     /// Returns `true` if the parser is at a soft keyword token.
@@ -141,6 +140,70 @@ impl<'src> Parser<'src> {
     /// Returns `true` if the current token ends a sequence.
     pub(super) fn at_sequence_end(&self) -> bool {
         self.at_ts(END_SEQUENCE_SET)
+    }
+
+    /// Parses either a [`yield_expr`] or an expression accepted by `parse`.
+    ///
+    /// Python's grammar treats `yield_expr` as a separate alternative in rules
+    /// such as [`annotated_rhs`] (`yield_expr | star_expressions`) and [`group`]
+    /// (`'(' (yield_expr | named_expression) ')'`).
+    ///
+    /// If the expression starts with `yield`, the entire expression must match
+    /// `yield_expr`. For error recovery, `parse` consumes the full expression
+    /// before this check, so `yield if flag else None` is recovered as a
+    /// conditional expression and reported as invalid.
+    ///
+    /// [`yield_expr`]: https://github.com/python/cpython/blob/v3.15.2/Grammar/python.gram#L727-L729
+    /// [`annotated_rhs`]: https://github.com/python/cpython/blob/v3.15.2/Grammar/python.gram#L168
+    /// [`group`]: https://github.com/python/cpython/blob/v3.15.2/Grammar/python.gram#L906-L907
+    pub(super) fn parse_yield_or(
+        &mut self,
+        context: ExpressionContext,
+        parse: impl FnOnce(&mut Self, ExpressionContext) -> ParsedExpr,
+    ) -> ParsedExpr {
+        if !self.at(TokenKind::Yield) {
+            return parse(self, context);
+        }
+
+        // test_err unparenthesized_yield_operand
+        // def generate(flag):
+        //     yield if flag else None
+        //     (yield, 1)
+        //     with (yield or 1): pass
+
+        // test_ok parenthesized_yield_and_yield_values
+        // def generate(flag, items):
+        //     (yield) if flag else None
+        //     yield 1 if flag else None
+        //     ((yield), 1)
+        //     yield (item for item in items)
+        //     yield from (item for item in items)
+
+        // In `yield x, y`, the tuple is the value of the yield. In `yield, y`,
+        // the yield is a tuple element and needs its own parentheses.
+        let keyword = self.current_token_range();
+        let parsed = parse(self, context.with_yield_expression_allowed());
+
+        if !matches!(parsed.expr, Expr::Yield(_) | Expr::YieldFrom(_)) {
+            self.add_error(ParseErrorType::UnparenthesizedYieldExpression, keyword);
+        }
+
+        parsed
+    }
+
+    /// Parses [`annotated_rhs`]: `yield_expr | star_expressions`.
+    ///
+    /// Python uses this rule for assignment values and f-string and t-string
+    /// replacement fields. Expression statements accept the same syntax via
+    /// [`simple_stmt`].
+    ///
+    /// [`annotated_rhs`]: https://github.com/python/cpython/blob/v3.15.2/Grammar/python.gram#L168
+    /// [`simple_stmt`]: https://github.com/python/cpython/blob/v3.15.2/Grammar/python.gram#L121-L130
+    pub(super) fn parse_yield_or_star_expressions(&mut self) -> ParsedExpr {
+        self.parse_yield_or(
+            ExpressionContext::starred_bitwise_or(),
+            Self::parse_expression_list,
+        )
     }
 
     /// Parses every Python expression.
@@ -248,12 +311,14 @@ impl<'src> Parser<'src> {
         left_precedence: OperatorPrecedence,
         context: ExpressionContext,
     ) -> ParsedExpr {
-        let start = self.node_start();
-        let lhs = self.parse_lhs_expression(left_precedence, context);
-        self.parse_binary_expression_or_higher_recursive(lhs, left_precedence, context, start)
+        self.with_recursion(|parser| {
+            let start = parser.node_start();
+            let lhs = parser.parse_lhs_expression(left_precedence, context);
+            parser.parse_binary_expression_or_higher_recursive(lhs, left_precedence, context, start)
+        })
     }
 
-    pub(super) fn parse_binary_expression_or_higher_recursive(
+    fn parse_binary_expression_or_higher_recursive(
         &mut self,
         mut left: ParsedExpr,
         left_precedence: OperatorPrecedence,
@@ -293,7 +358,17 @@ impl<'src> Parser<'src> {
                 break;
             }
 
-            left.expr = match operator {
+            // test_ok parenthesized_unpacking_operand
+            // {**(x or {})}
+            // {**(x < y)}
+            // (*(x or ()),)
+
+            // test_err partially_parenthesized_unpacking_operand
+            // {**(x) or {}}
+            // {**(x) < y}
+            // (*(x) or (),)
+
+            left = match operator {
                 BinaryLikeOperator::Boolean(bool_op) => {
                     Expr::BoolOp(self.parse_boolean_expression(left.expr, start, bool_op, context))
                 }
@@ -303,22 +378,7 @@ impl<'src> Parser<'src> {
                 BinaryLikeOperator::Binary(bin_op) => {
                     self.bump(TokenKind::from(bin_op));
 
-                    let right = if new_precedence.is_right_associative() {
-                        // For right-associative operators (`**`), the right
-                        // operand recursion is unbounded in `a**a**a**...`,
-                        // and it bypasses the guard in `parse_lhs_expression`
-                        // (that scope is exited once the atom is parsed).
-                        if let Some(right) = self.with_recursion(|parser| {
-                            parser.parse_binary_expression_or_higher(new_precedence, context)
-                        }) {
-                            right
-                        } else {
-                            self.report_recursion_limit_exceeded(self.current_token_range());
-                            self.recursion_recovery_expr()
-                        }
-                    } else {
-                        self.parse_binary_expression_or_higher(new_precedence, context)
-                    };
+                    let right = self.parse_binary_expression_or_higher(new_precedence, context);
 
                     Expr::BinOp(ast::ExprBinOp {
                         left: Box::new(left.expr),
@@ -328,7 +388,8 @@ impl<'src> Parser<'src> {
                         node_index: AtomicNodeIndex::NONE,
                     })
                 }
-            };
+            }
+            .into();
         }
 
         left
@@ -349,162 +410,124 @@ impl<'src> Parser<'src> {
         context: ExpressionContext,
     ) -> ParsedExpr {
         let token = self.current_token_kind();
-        if !Self::token_starts_recursive_lhs(token) {
-            return self.parse_lhs_expression_inner(left_precedence, context, token);
-        }
 
-        if let Some(result) = self.with_recursion(|parser| {
-            parser.parse_lhs_expression_inner(left_precedence, context, token)
-        }) {
-            result
-        } else {
-            self.report_recursion_limit_exceeded(self.current_token_range());
-            self.recursion_recovery_expr()
-        }
-    }
+        if token != TokenKind::Identifier {
+            if let Some(unary_op) = token.as_unary_operator() {
+                let expr = self.parse_unary_expression(unary_op, context);
 
-    /// Returns whether parsing an expression that starts with `token` can
-    /// immediately recurse through another expression parse.
-    #[inline]
-    fn token_starts_recursive_lhs(token: TokenKind) -> bool {
-        token.as_unary_operator().is_some()
-            || matches!(
-                token,
-                TokenKind::Star
-                    | TokenKind::Await
-                    | TokenKind::Lambda
-                    | TokenKind::Yield
-                    | TokenKind::FStringStart
-                    | TokenKind::TStringStart
-                    | TokenKind::Lpar
-                    | TokenKind::Lsqb
-                    | TokenKind::Lbrace
-            )
-    }
-
-    /// The standard expression-recovery node returned when the recursion
-    /// limit is exceeded: an empty `Name` with the `Invalid` context.
-    fn recursion_recovery_expr(&mut self) -> ParsedExpr {
-        ParsedExpr {
-            expr: Expr::Name(ast::ExprName {
-                range: self.missing_node_range(),
-                id: Name::empty(),
-                ctx: ExprContext::Invalid,
-                node_index: AtomicNodeIndex::NONE,
-            }),
-            is_parenthesized: false,
-        }
-    }
-
-    fn parse_lhs_expression_inner(
-        &mut self,
-        left_precedence: OperatorPrecedence,
-        context: ExpressionContext,
-        token: TokenKind,
-    ) -> ParsedExpr {
-        let start = self.node_start();
-
-        if let Some(unary_op) = token.as_unary_operator() {
-            let expr = self.parse_unary_expression(unary_op, context);
-
-            if matches!(unary_op, UnaryOp::Not) {
-                if left_precedence > OperatorPrecedence::Not {
-                    self.add_error(
-                        ParseErrorType::OtherError(
-                            "Boolean 'not' expression cannot be used here".to_string(),
-                        ),
-                        &expr,
-                    );
-                }
-            } else {
-                if left_precedence > OperatorPrecedence::PosNegBitNot
+                if matches!(unary_op, UnaryOp::Not) {
+                    if left_precedence > OperatorPrecedence::Not {
+                        self.add_error(
+                            ParseErrorType::OtherError(
+                                "Boolean 'not' expression cannot be used here".to_string(),
+                            ),
+                            &expr,
+                        );
+                    }
+                } else {
                     // > The power operator `**` binds less tightly than an arithmetic
                     // > or bitwise unary operator on its right, that is, 2**-1 is 0.5.
                     //
                     // Reference: https://docs.python.org/3/reference/expressions.html#id21
-                    && left_precedence != OperatorPrecedence::Exponent
-                {
-                    self.add_error(
-                        ParseErrorType::OtherError(format!(
-                            "Unary '{unary_op}' expression cannot be used here",
-                        )),
-                        &expr,
-                    );
+                    if left_precedence > OperatorPrecedence::PosNegBitNot
+                        && left_precedence != OperatorPrecedence::Exponent
+                    {
+                        self.add_error(
+                            ParseErrorType::OtherError(format!(
+                                "Unary '{unary_op}' expression cannot be used here",
+                            )),
+                            &expr,
+                        );
+                    }
                 }
+
+                return Expr::UnaryOp(expr).into();
             }
 
-            return Expr::UnaryOp(expr).into();
+            match token {
+                TokenKind::Star => {
+                    let starred_expr = self.parse_starred_expression(context);
+
+                    if left_precedence > OperatorPrecedence::None
+                        || !context.is_starred_expression_allowed()
+                    {
+                        self.add_error(
+                            ParseErrorType::InvalidStarredExpressionUsage,
+                            &starred_expr,
+                        );
+                    }
+
+                    return Expr::Starred(starred_expr).into();
+                }
+                TokenKind::Await => {
+                    let await_expr = self.parse_await_expression();
+
+                    // `await` expressions cannot be nested
+                    if left_precedence >= OperatorPrecedence::Await {
+                        self.add_error(
+                            ParseErrorType::OtherError(
+                                "Await expression cannot be used here".to_string(),
+                            ),
+                            &await_expr,
+                        );
+                    }
+
+                    return Expr::Await(await_expr).into();
+                }
+                TokenKind::Lambda => {
+                    // Lambda expression isn't allowed in this context but we'll still parse it and
+                    // report an error for better recovery.
+                    let lambda_expr = self.parse_lambda_expr();
+                    self.add_error(ParseErrorType::InvalidLambdaExpressionUsage, &lambda_expr);
+                    return Expr::Lambda(lambda_expr).into();
+                }
+                TokenKind::Yield => {
+                    let expr = self.parse_yield_expression();
+
+                    if left_precedence > OperatorPrecedence::None
+                        || !context.is_yield_expression_allowed()
+                    {
+                        self.add_error(ParseErrorType::UnparenthesizedYieldExpression, &expr);
+                    }
+
+                    return expr.into();
+                }
+                _ => {}
+            }
         }
 
-        match token {
-            TokenKind::Star => {
-                let starred_expr = self.parse_starred_expression(context);
+        self.parse_primary_expression(context)
+    }
 
-                if left_precedence > OperatorPrecedence::None
-                    || !context.is_starred_expression_allowed()
-                {
-                    self.add_error(ParseErrorType::InvalidStarredExpressionUsage, &starred_expr);
-                }
-
-                return Expr::Starred(starred_expr).into();
-            }
-            TokenKind::Await => {
-                let await_expr = self.parse_await_expression();
-
-                // `await` expressions cannot be nested
-                if left_precedence >= OperatorPrecedence::Await {
-                    self.add_error(
-                        ParseErrorType::OtherError(
-                            "Await expression cannot be used here".to_string(),
-                        ),
-                        &await_expr,
-                    );
-                }
-
-                return Expr::Await(await_expr).into();
-            }
-            TokenKind::Lambda => {
-                // Lambda expression isn't allowed in this context but we'll still parse it and
-                // report an error for better recovery.
-                let lambda_expr = self.parse_lambda_expr();
-                self.add_error(ParseErrorType::InvalidLambdaExpressionUsage, &lambda_expr);
-                return Expr::Lambda(lambda_expr).into();
-            }
-            TokenKind::Yield => {
-                let expr = self.parse_yield_expression();
-
-                if left_precedence > OperatorPrecedence::None
-                    || !context.is_yield_expression_allowed()
-                {
-                    self.add_error(ParseErrorType::InvalidYieldExpressionUsage, &expr);
-                }
-
-                return expr.into();
-            }
-            _ => {}
+    /// Parses the operand after `{**` or `(*`. A dict comprehension or generator
+    /// allows an `expression`, while a dict display or tuple requires `bitwise_or`.
+    fn parse_initial_unpacking_operand(&mut self) -> ParsedExpr {
+        let operand = self.parse_conditional_expression_or_higher_impl(
+            ExpressionContext::default().with_for_excluded(),
+        );
+        if !matches!(self.current_token_kind(), TokenKind::Async | TokenKind::For) {
+            self.validate_bitwise_or(&operand);
         }
-
-        let lhs = self.parse_atom(context);
-
-        ParsedExpr {
-            expr: self.parse_postfix_expression(lhs.expr, start, context),
-            is_parenthesized: lhs.is_parenthesized,
-        }
+        operand
     }
 
     /// Parses an expression with a minimum precedence of bitwise `or`.
     ///
-    /// This methods actually parses the expression using the `expression` rule
+    /// For error recovery, this method parses the expression using the `expression` rule
     /// of the [Python grammar] and then validates the parsed expression. In a
     /// sense, it matches the `bitwise_or` rule of the [Python grammar].
     ///
     /// [Python grammar]: https://docs.python.org/3/reference/grammar.html
-    fn parse_expression_with_bitwise_or_precedence(&mut self) -> ParsedExpr {
-        let parsed_expr = self.parse_conditional_expression_or_higher();
+    fn parse_bitwise_or(&mut self) -> ParsedExpr {
+        let operand = self.parse_conditional_expression_or_higher();
+        self.validate_bitwise_or(&operand);
+        operand
+    }
 
+    fn validate_bitwise_or(&mut self, parsed_expr: &ParsedExpr) {
         if parsed_expr.is_parenthesized {
-            // Parentheses resets the precedence, so we don't need to validate it.
-            return parsed_expr;
+            // Parentheses reset the precedence, so we don't need to validate it.
+            return;
         }
 
         let expr_name = match parsed_expr.expr {
@@ -516,15 +539,13 @@ impl<'src> Parser<'src> {
             }) => "Boolean",
             Expr::If(_) => "Conditional",
             Expr::Lambda(_) => "Lambda",
-            _ => return parsed_expr,
+            _ => return,
         };
 
         self.add_error(
             ParseErrorType::OtherError(format!("{expr_name} expression cannot be used here")),
-            &parsed_expr,
+            parsed_expr,
         );
-
-        parsed_expr
     }
 
     /// Parses a name.
@@ -573,8 +594,8 @@ impl<'src> Parser<'src> {
     fn parse_identifier_with_context(&mut self, context: ExpressionContext) -> ast::Identifier {
         let range = self.current_token_range();
 
-        if self.at(TokenKind::Name) {
-            let name = self.bump_name();
+        if self.at(TokenKind::Identifier) {
+            let name = self.bump_identifier();
             return ast::Identifier {
                 id: name,
                 range,
@@ -583,8 +604,9 @@ impl<'src> Parser<'src> {
         }
 
         if self.current_token_kind().is_soft_keyword() {
-            let id = Name::new(self.src_text(range));
-            self.bump_soft_keyword_as_name();
+            let text = self.src_text(range);
+            let id = self.intern_name(text);
+            self.bump_soft_keyword_as_identifier();
             return ast::Identifier {
                 id,
                 range,
@@ -599,6 +621,10 @@ impl<'src> Parser<'src> {
         // (item. for item in xs)
         // [item for item. in xs]
         // for item. in xs: ...
+
+        // test_err incomplete_attribute_in_dict_unpacking_comprehension_py315
+        // # parse_options: {"target-version": "3.15"}
+        // {**x. for x in xs}
         if (context.is_for_excluded())
             && (self.at(TokenKind::For)
                 || (self.at(TokenKind::Async) && self.peek() == TokenKind::For))
@@ -617,7 +643,8 @@ impl<'src> Parser<'src> {
                 range,
             );
 
-            let id = Name::new(self.src_text(range));
+            let text = self.src_text(range);
+            let id = self.intern_name(text);
             self.bump_any();
             ast::Identifier {
                 id,
@@ -642,13 +669,14 @@ impl<'src> Parser<'src> {
         }
     }
 
-    /// Parses an atom.
+    /// Parses an atom and any following calls, subscripts, or attributes.
     ///
-    /// See: <https://docs.python.org/3/reference/expressions.html#atoms>
-    fn parse_atom(&mut self, context: ExpressionContext) -> ParsedExpr {
+    /// See: <https://docs.python.org/3/reference/expressions.html#primaries>
+    fn parse_primary_expression(&mut self, context: ExpressionContext) -> ParsedExpr {
+        let mut is_parenthesized = false;
         let start = self.node_start();
 
-        let lhs = match self.current_token_kind() {
+        let mut lhs = match self.current_token_kind() {
             TokenKind::Float => {
                 let value = self.bump_float();
 
@@ -704,7 +732,7 @@ impl<'src> Parser<'src> {
                     node_index: AtomicNodeIndex::NONE,
                 })
             }
-            TokenKind::Name => Expr::Name(self.parse_name(context)),
+            TokenKind::Identifier => Expr::Name(self.parse_name(context)),
             TokenKind::IpyEscapeCommand => {
                 Expr::IpyEscapeCommand(self.parse_ipython_escape_command_expression())
             }
@@ -712,7 +740,9 @@ impl<'src> Parser<'src> {
                 self.parse_strings()
             }
             TokenKind::Lpar => {
-                return self.parse_parenthesized_expression();
+                let parsed = self.parse_parenthesized_expression();
+                is_parenthesized = parsed.is_parenthesized;
+                parsed.expr
             }
             TokenKind::Lsqb => self.parse_list_like_expression(),
             TokenKind::Lbrace => self.parse_set_or_dict_like_expression(),
@@ -735,42 +765,21 @@ impl<'src> Parser<'src> {
             }
         };
 
-        lhs.into()
-    }
-
-    /// Parses a postfix expression in a loop until there are no postfix expressions left to parse.
-    ///
-    /// For a given left-hand side, a postfix expression can begin with either `(` for a call
-    /// expression, `[` for a subscript expression, or `.` for an attribute expression.
-    ///
-    /// This method does nothing if the current token is not a candidate for a postfix expression.
-    pub(super) fn parse_postfix_expression(
-        &mut self,
-        mut lhs: Expr,
-        start: TextSize,
-        context: ExpressionContext,
-    ) -> Expr {
         loop {
             lhs = match self.current_token_kind() {
-                TokenKind::Lpar => {
-                    if self.tokens.nesting() > self.max_nesting_depth {
-                        self.report_recursion_limit_exceeded(self.current_token_range());
-                        break lhs;
-                    }
-                    Expr::Call(self.parse_call_expression(lhs, start))
-                }
-                TokenKind::Lsqb => {
-                    if self.tokens.nesting() > self.max_nesting_depth {
-                        self.report_recursion_limit_exceeded(self.current_token_range());
-                        break lhs;
-                    }
-                    Expr::Subscript(self.parse_subscript_expression(lhs, start))
-                }
+                TokenKind::Lpar => Expr::Call(self.parse_call_expression(lhs, start)),
+                TokenKind::Lsqb => Expr::Subscript(self.parse_subscript_expression(lhs, start)),
                 TokenKind::Dot => {
                     Expr::Attribute(self.parse_attribute_expression(lhs, start, context))
                 }
-                _ => break lhs,
+                _ => break,
             };
+            is_parenthesized = false;
+        }
+
+        ParsedExpr {
+            expr: lhs,
+            is_parenthesized,
         }
     }
 
@@ -784,13 +793,14 @@ impl<'src> Parser<'src> {
     /// If the parser isn't position at a `(` token.
     ///
     /// See: <https://docs.python.org/3/reference/expressions.html#calls>
-    pub(super) fn parse_call_expression(&mut self, func: Expr, start: TextSize) -> ast::ExprCall {
+    fn parse_call_expression(&mut self, func: Expr, start: TextSize) -> ast::ExprCall {
         let arguments = self.parse_arguments(ArgumentsContext::Call);
+        debug_assert_eq!(self.node_range(start).end(), arguments.end());
 
         ast::ExprCall {
             func: Box::new(func),
             arguments,
-            range: self.node_range(start),
+            range_start: start,
             node_index: AtomicNodeIndex::NONE,
         }
     }
@@ -810,13 +820,13 @@ impl<'src> Parser<'src> {
             return ast::Arguments {
                 range: self.node_range(start),
                 node_index: AtomicNodeIndex::NONE,
-                args: Box::default(),
+                args: ThinVec::new(),
                 keywords: ThinVec::default(),
             };
         }
 
-        let mut args = vec![];
-        let mut keywords = vec![];
+        let args_snapshot = self.expr_scratch.snapshot();
+        let keywords_snapshot = self.keyword_scratch.snapshot();
         let mut seen_keyword_argument = false; // foo = 1
         let mut seen_keyword_unpacking = false; // **foo
 
@@ -826,7 +836,7 @@ impl<'src> Parser<'src> {
                 if parser.eat(TokenKind::DoubleStar) {
                     let value = parser.parse_conditional_expression_or_higher();
 
-                    keywords.push(ast::Keyword {
+                    parser.keyword_scratch.push(ast::Keyword {
                         arg: None,
                         value: value.expr,
                         range: parser.node_range(argument_start),
@@ -916,7 +926,7 @@ impl<'src> Parser<'src> {
 
                         let value = parser.parse_conditional_expression_or_higher();
 
-                        keywords.push(ast::Keyword {
+                        parser.keyword_scratch.push(ast::Keyword {
                             arg: Some(arg),
                             value: value.expr,
                             range: parser.node_range(argument_start),
@@ -936,23 +946,19 @@ impl<'src> Parser<'src> {
                                 );
                             }
                         }
-                        // Reserve exactly one slot for the first positional argument, while
-                        // avoiding any allocation for keyword-only calls.
-                        if args.is_empty() {
-                            args.reserve_exact(1);
-                        }
-                        args.push(parsed_expr.expr);
+                        parser.expr_scratch.push(parsed_expr.expr);
                     }
                 }
             });
 
         self.expect(TokenKind::Rpar);
 
+        let keywords = self.keyword_scratch.take_thin_vec(keywords_snapshot);
         let arguments = ast::Arguments {
             range: self.node_range(start),
             node_index: AtomicNodeIndex::NONE,
-            args: args.into_boxed_slice(),
-            keywords: keywords.into(),
+            args: self.expr_scratch.take_thin_vec(args_snapshot),
+            keywords,
         };
 
         self.validate_arguments(&arguments, has_trailing_comma, context);
@@ -1005,16 +1011,16 @@ impl<'src> Parser<'src> {
         // If there are more than one element in the slice, we need to create a tuple
         // expression to represent it.
         if self.eat(TokenKind::Comma) {
-            let mut slices = vec![slice];
+            let slices_snapshot = self.expr_scratch.snapshot();
+            self.expr_scratch.push(slice);
 
             self.parse_comma_separated_list(RecoveryContextKind::Slices, |parser| {
-                slices.push(parser.parse_slice());
+                let slice = parser.parse_slice();
+                parser.expr_scratch.push(slice);
             });
 
-            slices.shrink_to_fit();
-
             slice = Expr::Tuple(ast::ExprTuple {
-                elts: slices,
+                elts: self.expr_scratch.take(slices_snapshot),
                 ctx: ExprContext::Load,
                 range: self.node_range(slice_start),
                 parenthesized: false,
@@ -1252,8 +1258,8 @@ impl<'src> Parser<'src> {
     ) -> ast::ExprBoolOp {
         self.bump(TokenKind::from(op));
 
-        let mut values = Vec::with_capacity(2);
-        values.push(lhs);
+        let values_snapshot = self.expr_scratch.snapshot();
+        self.expr_scratch.push(lhs);
         let mut progress = ParserProgress::default();
 
         // Keep adding the expression to `values` until we see a different
@@ -1263,17 +1269,15 @@ impl<'src> Parser<'src> {
 
             let parsed_expr =
                 self.parse_binary_expression_or_higher(OperatorPrecedence::from(op), context);
-            values.push(parsed_expr.expr);
+            self.expr_scratch.push(parsed_expr.expr);
 
             if !self.eat(TokenKind::from(op)) {
                 break;
             }
         }
 
-        values.shrink_to_fit();
-
         ast::ExprBoolOp {
-            values,
+            values: self.expr_scratch.take(values_snapshot),
             op,
             range: self.node_range(start),
             node_index: AtomicNodeIndex::NONE,
@@ -1322,7 +1326,8 @@ impl<'src> Parser<'src> {
     ) -> ast::ExprCompare {
         self.bump_cmp_op(op);
 
-        let mut comparators = vec![];
+        let operands_snapshot = self.expr_scratch.snapshot();
+        self.expr_scratch.push(lhs);
         let mut operators = vec![op];
 
         let mut progress = ParserProgress::default();
@@ -1330,13 +1335,13 @@ impl<'src> Parser<'src> {
         loop {
             progress.assert_progressing(self);
 
-            comparators.push(
-                self.parse_binary_expression_or_higher(
+            let comparator = self
+                .parse_binary_expression_or_higher(
                     OperatorPrecedence::ComparisonsMembershipIdentity,
                     context,
                 )
-                .expr,
-            );
+                .expr;
+            self.expr_scratch.push(comparator);
 
             let next_token = self.current_token_kind();
             if matches!(next_token, TokenKind::In) && context.is_in_excluded() {
@@ -1354,9 +1359,8 @@ impl<'src> Parser<'src> {
         }
 
         ast::ExprCompare {
-            left: Box::new(lhs),
             ops: operators.into_boxed_slice(),
-            comparators: comparators.into_boxed_slice(),
+            operands: self.expr_scratch.take(operands_snapshot),
             range: self.node_range(start),
             node_index: AtomicNodeIndex::NONE,
         }
@@ -1469,16 +1473,20 @@ impl<'src> Parser<'src> {
                 // We could convert the node into a string and mark it as invalid
                 // and would be clever to mark the type which is fewer in quantity.
 
+                // test_err mixed_tstring_and_bytes_literals
+                // t'first' b'second'
+                // b'first' t'second'
+                // t'first' br'second'
+                // 'first' b'second' t'third'
+                // b'first' 'second' t'third'
+                // 'first' t'second' 'third' b'fourth'
+                // b'first' t'second' f'third'
+
                 // test_err mixed_bytes_and_non_bytes_literals
                 // 'first' b'second'
                 // f'first' b'second'
                 // 'first' f'second' b'third'
-                self.add_error(
-                    ParseErrorType::OtherError(
-                        "Bytes literal cannot be mixed with non-bytes literals".to_string(),
-                    ),
-                    range,
-                );
+                self.report_mixed_string_literal_error(&strings, range);
             }
             // Only construct a byte expression if all the literals are bytes
             // otherwise, we'll try either string, t-string, or f-string. This is to retain
@@ -1497,16 +1505,9 @@ impl<'src> Parser<'src> {
                     node_index: AtomicNodeIndex::NONE,
                 });
             }
-        }
-
-        if has_tstring {
+        } else if has_tstring {
             if tstring_count < strings.len() {
-                self.add_error(
-                    ParseErrorType::OtherError(
-                        "Cannot mix t-string literals with string or bytes literals".to_string(),
-                    ),
-                    range,
-                );
+                self.report_mixed_string_literal_error(&strings, range);
             }
             // Only construct a t-string expression if all the literals are t-strings
             // otherwise, we'll try either string or f-string. This is to retain
@@ -1588,6 +1589,26 @@ impl<'src> Parser<'src> {
         })
     }
 
+    fn report_mixed_string_literal_error(&mut self, strings: &[StringType], range: TextRange) {
+        // CPython reports the first incompatible pair. A t-string mismatch takes
+        // precedence over a bytes mismatch within that pair.
+        for pair in strings.windows(2) {
+            let message = match pair {
+                [StringType::TString(_), StringType::TString(_)]
+                | [StringType::Bytes(_), StringType::Bytes(_)] => continue,
+                [StringType::TString(_), _] | [_, StringType::TString(_)] => {
+                    "Cannot mix t-string literals with string or bytes literals"
+                }
+                [StringType::Bytes(_), _] | [_, StringType::Bytes(_)] => {
+                    "Bytes literal cannot be mixed with non-bytes literals"
+                }
+                _ => continue,
+            };
+            self.add_error(ParseErrorType::OtherError(message.to_string()), range);
+            break;
+        }
+    }
+
     /// Parses a single string or byte literal.
     ///
     /// This does not handle implicitly concatenated strings.
@@ -1596,7 +1617,7 @@ impl<'src> Parser<'src> {
     ///
     /// If the parser isn't positioned at a `String` token.
     ///
-    /// See: <https://docs.python.org/3.13/reference/lexical_analysis.html#string-and-bytes-literals>
+    /// See: <https://docs.python.org/3/reference/lexical_analysis.html#string-and-bytes-literals>
     fn parse_string_or_byte_literal(&mut self) -> StringType {
         let range = self.current_token_range();
         let flags = self.tokens.current_flags().as_any_string_flags();
@@ -1660,7 +1681,9 @@ impl<'src> Parser<'src> {
             kind,
         );
 
-        if !self.expect(kind.end_token()) {
+        // For `f"hello` followed by a newline, the lexer reports the missing quote on `hello`.
+        // Using `expect` here would report the same problem again at the newline.
+        if !self.eat(kind.end_token()) {
             flags = flags.with_unclosed(true);
         }
 
@@ -1801,7 +1824,7 @@ impl<'src> Parser<'src> {
         // t"{*x and y}"
         // t"{*yield x}"
 
-        let value = self.parse_expression_list(ExpressionContext::yield_or_starred_bitwise_or());
+        let value = self.parse_yield_or_star_expressions();
 
         if !value.is_parenthesized && value.expr.is_lambda_expr() {
             // TODO(dhruvmanila): This requires making some changes in lambda expression
@@ -1835,12 +1858,12 @@ impl<'src> Parser<'src> {
         };
 
         let conversion = if self.eat(TokenKind::Exclamation) {
-            // Ensure that the `r` is lexed as a `r` name token instead of a raw string
+            // Ensure that the `r` is lexed as an identifier token instead of a raw string
             // in `f{abc!r"` (note the missing `}`).
             self.tokens.re_lex_raw_string_in_format_spec();
 
             let conversion_flag_range = self.current_token_range();
-            if self.at(TokenKind::Name) {
+            if self.at(TokenKind::Identifier) {
                 // test_err f_string_conversion_follows_exclamation
                 // f"{x! s}"
                 // t"{x! s}"
@@ -1854,7 +1877,7 @@ impl<'src> Parser<'src> {
                         TextRange::new(self.prev_token_end, conversion_flag_range.start()),
                     );
                 }
-                let name = self.bump_name();
+                let name = self.bump_identifier();
                 match &*name {
                     "s" => ConversionFlag::Str,
                     "r" => ConversionFlag::Repr,
@@ -1902,18 +1925,13 @@ impl<'src> Parser<'src> {
 
         let format_spec = if self.eat(TokenKind::Colon) {
             let spec_start = self.node_start();
-            let elements = if let Some(elements) = self.with_recursion(|parser| {
+            let elements = self.with_recursion(|parser| {
                 parser.parse_interpolated_string_elements(
                     flags,
                     InterpolatedStringElementsKind::FormatSpec(string_kind),
                     string_kind,
                 )
-            }) {
-                elements
-            } else {
-                self.report_recursion_limit_exceeded(self.current_token_range());
-                ast::InterpolatedStringElements::from(vec![])
-            };
+            });
             Some(Box::new(ast::InterpolatedStringFormatSpec {
                 range: self.node_range(spec_start),
                 elements,
@@ -2183,6 +2201,13 @@ impl<'src> Parser<'src> {
         // {*x async for x in y}
         // {**x async for x in y}
         // (*x async for x in y)
+        // {**x or {} for x in xs}
+        // (*x if x else () async for x in xs)
+
+        // test_err pep_798_invalid_starred_comprehensions_py315
+        // # parse_options: {"target-version": "3.15"}
+        // [*x or () for x in xs]
+        // {*x or () for x in xs}
 
         // test_err pep_798_unpacking_comprehensions_py314
         // # parse_options: {"target-version": "3.14"}
@@ -2222,9 +2247,7 @@ impl<'src> Parser<'src> {
         let after_brace = self.node_start();
 
         if self.eat(TokenKind::DoubleStar) {
-            // Handle dictionary unpacking. Here, the grammar is `'**' bitwise_or`
-            // which requires limiting the expression.
-            let value = self.parse_expression_with_bitwise_or_precedence();
+            let value = self.parse_initial_unpacking_operand();
             let unpack_range = TextRange::new(after_brace, value.range().end());
 
             if matches!(self.current_token_kind(), TokenKind::Async | TokenKind::For) {
@@ -2325,7 +2348,7 @@ impl<'src> Parser<'src> {
                 let value = if self.at(TokenKind::DoubleStar) {
                     let unpack_start = self.node_start();
                     self.bump(TokenKind::DoubleStar);
-                    let value = self.parse_expression_with_bitwise_or_precedence();
+                    let value = self.parse_bitwise_or();
                     self.add_error(
                         ParseErrorType::InvalidStarredExpressionUsage,
                         TextRange::new(unpack_start, value.range().end()),
@@ -2353,11 +2376,15 @@ impl<'src> Parser<'src> {
         }
     }
 
-    /// Parses an expression in parentheses, a tuple expression, or a generator expression.
+    /// Parses a grouped expression, tuple, or generator expression.
     ///
-    /// Matches the `(tuple | group | genexp)` rule in the [Python grammar].
+    /// Python's [`group`], [`tuple`], and [`genexp`] rules all start with `(`.
+    /// A `group` can contain a `yield_expr`, as in `(yield x)`, whereas `tuple`
+    /// and `genexp` cannot use an unparenthesized `yield_expr` as an element.
     ///
-    /// [Python grammar]: https://docs.python.org/3/reference/grammar.html
+    /// [`group`]: https://github.com/python/cpython/blob/v3.15.2/Grammar/python.gram#L906-L907
+    /// [`tuple`]: https://github.com/python/cpython/blob/v3.15.2/Grammar/python.gram#L1019-L1021
+    /// [`genexp`]: https://github.com/python/cpython/blob/v3.15.2/Grammar/python.gram#L1066-L1067
     fn parse_parenthesized_expression(&mut self) -> ParsedExpr {
         let start = self.node_start();
         self.bump(TokenKind::Lpar);
@@ -2383,15 +2410,21 @@ impl<'src> Parser<'src> {
             .into();
         }
 
-        // Use the more general rule of the three to parse the first element
-        // and limit it later.
-        let mut parsed_expr = self.parse_named_expression_or_higher(
-            ExpressionContext::yield_or_starred_bitwise_or().with_for_excluded(),
+        // Parse the initial expression before choosing between `tuple` (`,`),
+        // `genexp` (`for` or `async for`), and `group` (`)`).
+        let first_token = self.current_token_range();
+        let mut parsed_expr = self.parse_yield_or(
+            ExpressionContext::first_parenthesized_element(),
+            Self::parse_named_expression_or_higher,
         );
 
         match self.current_token_kind() {
             TokenKind::Comma => {
                 // grammar: `tuple`
+                if parsed_expr.is_unparenthesized_yield_expr() {
+                    self.add_error(ParseErrorType::UnparenthesizedYieldExpression, first_token);
+                }
+
                 let tuple =
                     self.parse_tuple_expression(parsed_expr.expr, start, Parenthesized::Yes, |p| {
                         p.parse_named_expression_or_higher(ExpressionContext::starred_bitwise_or())
@@ -2404,6 +2437,24 @@ impl<'src> Parser<'src> {
             }
             TokenKind::Async | TokenKind::For => {
                 // grammar: `genexp`
+
+                // test_err yield_as_generator_element
+                // def generate(items):
+                //     (yield item for item in items)
+                //     (yield from item for item in items)
+                //     (yield x for x in (yield, 1))
+                //
+                // async def generate_async(items):
+                //     (yield item async for item in items)
+                //     (yield item async item in items)
+
+                // If `async` lacks its `for`, let the comprehension parser report it.
+                if parsed_expr.is_unparenthesized_yield_expr()
+                    && (self.at(TokenKind::For) || self.peek() == TokenKind::For)
+                {
+                    self.add_error(ParseErrorType::YieldAsGeneratorElement, first_token);
+                }
+
                 if parsed_expr.is_unparenthesized_starred_expr() {
                     self.add_unsupported_syntax_error(
                         UnsupportedSyntaxErrorKind::UnpackingInComprehension(
@@ -2455,20 +2506,20 @@ impl<'src> Parser<'src> {
             self.expect(TokenKind::Comma);
         }
 
-        let mut elts = vec![first_element];
+        let elts_snapshot = self.expr_scratch.snapshot();
+        self.expr_scratch.push(first_element);
 
         self.parse_comma_separated_list(RecoveryContextKind::TupleElements(parenthesized), |p| {
-            elts.push(parse_func(p).expr);
+            let element = parse_func(p).expr;
+            p.expr_scratch.push(element);
         });
 
         if parenthesized.is_yes() {
             self.expect(TokenKind::Rpar);
         }
 
-        elts.shrink_to_fit();
-
         ast::ExprTuple {
-            elts,
+            elts: self.expr_scratch.take(elts_snapshot),
             ctx: ExprContext::Load,
             range: self.node_range(start),
             node_index: AtomicNodeIndex::NONE,
@@ -2484,22 +2535,20 @@ impl<'src> Parser<'src> {
             self.expect(TokenKind::Comma);
         }
 
-        let mut elts = vec![first_element];
+        let elts_snapshot = self.expr_scratch.snapshot();
+        self.expr_scratch.push(first_element);
 
         self.parse_comma_separated_list(RecoveryContextKind::ListElements, |parser| {
-            elts.push(
-                parser
-                    .parse_named_expression_or_higher(ExpressionContext::starred_bitwise_or())
-                    .expr,
-            );
+            let element = parser
+                .parse_named_expression_or_higher(ExpressionContext::starred_bitwise_or())
+                .expr;
+            parser.expr_scratch.push(element);
         });
 
         self.expect(TokenKind::Rsqb);
 
-        elts.shrink_to_fit();
-
         ast::ExprList {
-            elts,
+            elts: self.expr_scratch.take(elts_snapshot),
             ctx: ExprContext::Load,
             range: self.node_range(start),
             node_index: AtomicNodeIndex::NONE,
@@ -2529,7 +2578,8 @@ impl<'src> Parser<'src> {
             );
         }
 
-        let mut elts = vec![first_element.expr];
+        let elts_snapshot = self.expr_scratch.snapshot();
+        self.expr_scratch.push(first_element.expr);
 
         self.parse_comma_separated_list(RecoveryContextKind::SetElements, |parser| {
             let parsed_expr =
@@ -2544,7 +2594,7 @@ impl<'src> Parser<'src> {
                 );
             }
 
-            elts.push(parsed_expr.expr);
+            parser.expr_scratch.push(parsed_expr.expr);
         });
 
         self.expect(TokenKind::Rbrace);
@@ -2552,7 +2602,7 @@ impl<'src> Parser<'src> {
         ast::ExprSet {
             range: self.node_range(start),
             node_index: AtomicNodeIndex::NONE,
-            elts,
+            elts: self.expr_scratch.take(elts_snapshot),
         }
     }
 
@@ -2577,7 +2627,7 @@ impl<'src> Parser<'src> {
                 // which requires limiting the expression.
                 items.push(ast::DictItem {
                     key: None,
-                    value: parser.parse_expression_with_bitwise_or_precedence().expr,
+                    value: parser.parse_bitwise_or().expr,
                 });
             } else {
                 let key = parser.parse_conditional_expression_or_higher().expr;
@@ -2653,7 +2703,7 @@ impl<'src> Parser<'src> {
         self.expect(TokenKind::In);
         let iter = self.parse_simple_expression(ExpressionContext::default());
 
-        let mut ifs = Vec::new();
+        let ifs_snapshot = self.expr_scratch.snapshot();
         let mut progress = ParserProgress::default();
 
         while self.eat(TokenKind::If) {
@@ -2661,20 +2711,15 @@ impl<'src> Parser<'src> {
 
             let parsed_expr = self.parse_simple_expression(ExpressionContext::default());
 
-            if ifs.is_empty() {
-                ifs.reserve_exact(1);
-            }
-            ifs.push(parsed_expr.expr);
+            self.expr_scratch.push(parsed_expr.expr);
         }
-
-        ifs.shrink_to_fit();
 
         ast::Comprehension {
             range: self.node_range(start),
             node_index: AtomicNodeIndex::NONE,
             target: target.expr,
             iter: iter.expr,
-            ifs,
+            ifs: self.expr_scratch.take(ifs_snapshot),
             is_async,
         }
     }
@@ -2685,7 +2730,7 @@ impl<'src> Parser<'src> {
     /// parenthesized or the first token of the expression.
     ///
     /// See: <https://docs.python.org/3/reference/expressions.html#generator-expressions>
-    pub(super) fn parse_generator_expression(
+    fn parse_generator_expression(
         &mut self,
         element: Expr,
         start: TextSize,
@@ -2742,7 +2787,7 @@ impl<'src> Parser<'src> {
         ast::ExprDictComp {
             key: key.map(Box::new),
             value: Box::new(value),
-            generators,
+            generators: generators.into_boxed_slice(),
             range: self.node_range(start),
             node_index: AtomicNodeIndex::NONE,
         }
@@ -2770,12 +2815,12 @@ impl<'src> Parser<'src> {
 
     /// Parses a starred expression with the given precedence.
     ///
-    /// The expression is parsed with the highest precedence. If the precedence
+    /// The operand is parsed as a full `expression`. If the precedence
     /// of the parsed expression is lower than the given precedence, an error
     /// is reported.
     ///
-    /// For example, if the given precedence is [`StarredExpressionPrecedence::BitOr`],
-    /// the comparison expression is not allowed.
+    /// For example, if the given precedence is [`StarredExpressionPrecedence::BitwiseOr`],
+    /// an unparenthesized comparison expression is not allowed.
     ///
     /// Refer to the [Python grammar] for more information.
     ///
@@ -2797,8 +2842,9 @@ impl<'src> Parser<'src> {
                     // print(* *[])
                     context.disallow_starred_expressions(),
                 ),
-            StarredExpressionPrecedence::BitwiseOr => {
-                self.parse_expression_with_bitwise_or_precedence()
+            StarredExpressionPrecedence::BitwiseOr => self.parse_bitwise_or(),
+            StarredExpressionPrecedence::BitwiseOrUnlessGenerator => {
+                self.parse_initial_unpacking_operand()
             }
         };
 
@@ -2929,11 +2975,7 @@ impl<'src> Parser<'src> {
     /// If the parser isn't positioned at a `:=` token.
     ///
     /// See: <https://docs.python.org/3/reference/expressions.html#assignment-expressions>
-    pub(super) fn parse_named_expression(
-        &mut self,
-        mut target: Expr,
-        start: TextSize,
-    ) -> ast::ExprNamed {
+    fn parse_named_expression(&mut self, mut target: Expr, start: TextSize) -> ast::ExprNamed {
         self.bump(TokenKind::ColonEqual);
 
         if !target.is_name_expr() {
@@ -3002,15 +3044,8 @@ impl<'src> Parser<'src> {
         // lambda x: yield y
         // lambda x: yield from y
 
-        // `lambda: lambda: lambda: ...` recurses through the lambda body at
-        // the conditional layer, bypassing the `parse_lhs_expression` guard.
-        let body =
-            if let Some(body) = self.with_recursion(Self::parse_conditional_expression_or_higher) {
-                body
-            } else {
-                self.report_recursion_limit_exceeded(self.current_token_range());
-                self.recursion_recovery_expr()
-            };
+        // Lambda bodies recurse through the conditional layer without entering the binary parser.
+        let body = self.with_recursion(Self::parse_conditional_expression_or_higher);
 
         ast::ExprLambda {
             body: Box::new(body.expr),
@@ -3027,24 +3062,15 @@ impl<'src> Parser<'src> {
     /// If the parser isn't positioned at an `if` token.
     ///
     /// See: <https://docs.python.org/3/reference/expressions.html#conditional-expressions>
-    pub(super) fn parse_if_expression(&mut self, body: Expr, start: TextSize) -> ast::ExprIf {
+    fn parse_if_expression(&mut self, body: Expr, start: TextSize) -> ast::ExprIf {
         self.bump(TokenKind::If);
 
         let test = self.parse_simple_expression(ExpressionContext::default());
 
         self.expect(TokenKind::Else);
 
-        // `a if b else a if b else ...` recurses through `orelse` at the
-        // conditional layer, which is not covered by the `parse_lhs_expression`
-        // guard (that scope is released once each atom is parsed). Guard here.
-        let orelse = if let Some(orelse) =
-            self.with_recursion(Self::parse_conditional_expression_or_higher)
-        {
-            orelse
-        } else {
-            self.report_recursion_limit_exceeded(self.current_token_range());
-            self.recursion_recovery_expr()
-        };
+        // The binary-expression guard has already returned before parsing the `else` branch.
+        let orelse = self.with_recursion(Self::parse_conditional_expression_or_higher);
 
         ast::ExprIf {
             body: Box::new(body),
@@ -3086,31 +3112,13 @@ impl<'src> Parser<'src> {
     }
 
     /// Performs the following validations on the arguments:
-    /// 1. There aren't any duplicate keyword argument
-    /// 2. Generator expressions are parenthesized when required by the argument context.
+    /// - Generator expressions are parenthesized when required by the argument context.
     fn validate_arguments(
         &mut self,
         arguments: &ast::Arguments,
         has_trailing_comma: bool,
         context: ArgumentsContext,
     ) {
-        let mut all_arg_names =
-            FxHashSet::with_capacity_and_hasher(arguments.keywords.len(), FxBuildHasher);
-
-        for (name, range) in arguments
-            .keywords
-            .iter()
-            .filter_map(|argument| argument.arg.as_ref().map(|arg| (arg, argument.range)))
-        {
-            let arg_name = name.as_str();
-            if !all_arg_names.insert(arg_name) {
-                self.add_error(
-                    ParseErrorType::DuplicateKeywordArgumentError(arg_name.to_string()),
-                    range,
-                );
-            }
-        }
-
         let generator_must_be_parenthesized = match context {
             ArgumentsContext::Call => has_trailing_comma || arguments.len() > 1,
             // CPython rejects an unparenthesized generator expression as a class base even though
@@ -3159,17 +3167,22 @@ pub(super) enum ArgumentsContext {
 #[derive(Debug)]
 pub(super) struct ParsedExpr {
     pub(super) expr: Expr,
+    /// Whether grouping parentheses enclose the entire expression.
     pub(super) is_parenthesized: bool,
 }
 
 impl ParsedExpr {
+    const fn is_unparenthesized_yield_expr(&self) -> bool {
+        !self.is_parenthesized && matches!(self.expr, Expr::Yield(_) | Expr::YieldFrom(_))
+    }
+
     #[inline]
     pub(super) const fn is_unparenthesized_starred_expr(&self) -> bool {
         !self.is_parenthesized && self.expr.is_starred_expr()
     }
 
     #[inline]
-    pub(super) const fn is_unparenthesized_named_expr(&self) -> bool {
+    const fn is_unparenthesized_named_expr(&self) -> bool {
         !self.is_parenthesized && self.expr.is_named_expr()
     }
 }
@@ -3233,7 +3246,7 @@ impl BinaryLikeOperator {
 
 /// Represents the precedence used for parsing the value part of a starred expression.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) enum StarredExpressionPrecedence {
+enum StarredExpressionPrecedence {
     /// Matches `'*' bitwise_or` which is part of the `star_expression` rule in the
     /// [Python grammar](https://docs.python.org/3/reference/grammar.html).
     BitwiseOr,
@@ -3241,6 +3254,12 @@ pub(super) enum StarredExpressionPrecedence {
     /// Matches `'*' expression` which is part of the `starred_expression` rule in the
     /// [Python grammar](https://docs.python.org/3/reference/grammar.html).
     Conditional,
+
+    /// After `(*`, the rule depends on whether a comprehension clause follows.
+    /// A generator allows `* expression`, so `(*x or () for x in xs)` is valid.
+    /// A tuple requires `* bitwise_or`, so `(*x or (),)` needs parentheses
+    /// around the operand: `(*(x or ()),)`.
+    BitwiseOrUnlessGenerator,
 }
 
 /// Represents the expression parsing context.
@@ -3271,6 +3290,9 @@ bitflags! {
         /// This flag is set when the `for` keyword, or `async` starting `async for`, should be
         /// excluded from an expression.
         const EXCLUDE_FOR = 1 << 4;
+
+        /// The first element after `(` may start a starred generator.
+        const ALLOW_STARRED_GENERATOR = 1 << 5;
     }
 }
 
@@ -3287,13 +3309,17 @@ impl ExpressionContext {
             .with_starred_expression_allowed(StarredExpressionPrecedence::BitwiseOr)
     }
 
-    /// Create a new context allowing starred expression at bitwise OR precedence or yield
-    /// expression.
-    pub(super) fn yield_or_starred_bitwise_or() -> Self {
-        ExpressionContext::starred_bitwise_or().with_yield_expression_allowed()
+    /// Context for the first expression after `(`. Ruff parses it before
+    /// choosing between `genexp`, `tuple`, and `group` in [CPython's `atom` rule].
+    ///
+    /// [CPython's `atom` rule]: https://github.com/python/cpython/blob/v3.15.2/Grammar/python.gram#L901
+    fn first_parenthesized_element() -> Self {
+        ExpressionContext::default()
+            .with_starred_expression_allowed(StarredExpressionPrecedence::BitwiseOrUnlessGenerator)
+            .with_for_excluded()
     }
 
-    pub(super) fn disallow_starred_expressions(self) -> Self {
+    fn disallow_starred_expressions(self) -> Self {
         let flags = self.0 & !ExpressionContextFlags::ALLOW_STARRED_EXPRESSION;
         ExpressionContext(flags)
     }
@@ -3306,14 +3332,14 @@ impl ExpressionContext {
     /// precedence.
     fn with_starred_expression_allowed(self, precedence: StarredExpressionPrecedence) -> Self {
         let mut flags = self.0 | ExpressionContextFlags::ALLOW_STARRED_EXPRESSION;
-        match precedence {
-            StarredExpressionPrecedence::BitwiseOr => {
-                flags |= ExpressionContextFlags::STARRED_BITWISE_OR_PRECEDENCE;
-            }
-            StarredExpressionPrecedence::Conditional => {
-                flags -= ExpressionContextFlags::STARRED_BITWISE_OR_PRECEDENCE;
-            }
-        }
+        flags.set(
+            ExpressionContextFlags::STARRED_BITWISE_OR_PRECEDENCE,
+            precedence == StarredExpressionPrecedence::BitwiseOr,
+        );
+        flags.set(
+            ExpressionContextFlags::ALLOW_STARRED_GENERATOR,
+            precedence == StarredExpressionPrecedence::BitwiseOrUnlessGenerator,
+        );
         ExpressionContext(flags)
     }
 
@@ -3362,6 +3388,11 @@ impl ExpressionContext {
             .contains(ExpressionContextFlags::STARRED_BITWISE_OR_PRECEDENCE)
         {
             StarredExpressionPrecedence::BitwiseOr
+        } else if self
+            .0
+            .contains(ExpressionContextFlags::ALLOW_STARRED_GENERATOR)
+        {
+            StarredExpressionPrecedence::BitwiseOrUnlessGenerator
         } else {
             StarredExpressionPrecedence::Conditional
         }

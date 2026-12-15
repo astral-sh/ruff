@@ -1,25 +1,30 @@
 use std::fmt::Formatter;
 use std::panic::RefUnwindSafe;
 use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::{cmp, fmt};
 
 pub use self::changes::ChangeResult;
 use crate::CollectReporter;
 use crate::metadata::settings::file_settings;
+use crate::script::Script;
+use crate::uv::UvEnvironments;
 use crate::{ProgressReporter, Project, ProjectMetadata};
 use get_size2::StandardTracker;
 use ruff_db::Db as SourceDb;
 use ruff_db::diagnostic::Diagnostic;
 use ruff_db::files::{File, Files};
-use ruff_db::system::System;
+use ruff_db::system::{DbWithWritableSystem, System, SystemPath, WritableSystem};
 use ruff_db::vendored::VendoredFileSystem;
 use salsa::{Database, Event, Setter};
-use ty_module_resolver::SearchPaths;
+use ty_module_resolver::system_module_search_paths;
+use ty_python_core::ProgramFile;
 use ty_python_core::program::{
     FallibleStrategy, MisconfigurationStrategy, Program, UseDefaultStrategy,
 };
+use ty_python_semantic::dependency::DependencyMetadata;
 use ty_python_semantic::lint::{LintRegistry, RuleSelection};
-use ty_python_semantic::{AnalysisSettings, Db as SemanticDb};
+use ty_python_semantic::{AnalysisSettings, Db as SemanticDb, PythonVersionWithSource};
 
 mod changes;
 
@@ -27,7 +32,67 @@ mod changes;
 pub trait Db: SemanticDb {
     fn project(&self) -> Project;
 
+    fn uv_environments(&self) -> &UvEnvironments;
+
     fn dyn_clone(&self) -> Box<dyn Db>;
+}
+
+/// Returns the program to use for `file`.
+///
+/// Scripts use their own program, and project files use the project program. For third-party files,
+/// this chooses the most likely program.
+fn program_file(db: &dyn Db, file: File) -> ProgramFile<'_> {
+    if let Some(script) = Script::for_file(db, file) {
+        return script.program(db).program_file(db, file);
+    }
+
+    let project = db.project();
+    let project_program = project.program(db);
+    let Some(path) = file.path(db).as_system_path() else {
+        return project_program.program_file(db, file);
+    };
+
+    // Even if this file is excluded, `program_for_dependency` prefers the project's
+    // search paths over any script's. Skip the glob checks for files under a source root.
+    if project_program
+        .search_paths(db)
+        .first_party_roots()
+        .any(|root| path.starts_with(root))
+        || project.is_file_included(db, path).is_included()
+    {
+        return project_program.program_file(db, file);
+    }
+
+    program_for_dependency(db, path)
+        .unwrap_or(project_program)
+        .program_file(db, file)
+}
+
+fn program_for_dependency<'db>(db: &'db dyn Db, path: &SystemPath) -> Option<Program<'db>> {
+    let project = db.project();
+    let project_program = project.program(db);
+    if system_module_search_paths(db, project_program.resolver_environment(db))
+        .any(|search_path| path.starts_with(search_path))
+    {
+        return Some(project_program);
+    }
+
+    project
+        .script_files(db)
+        .iter()
+        .filter_map(|script| Script::for_file(db, script))
+        .map(|script| script.program(db))
+        .find(|program| {
+            system_module_search_paths(db, program.resolver_environment(db))
+                .any(|search_path| path.starts_with(search_path))
+        })
+}
+
+/// Tracked so that a change to the open-file set only invalidates queries
+/// for files whose open state actually changed.
+#[salsa::tracked(heap_size=ruff_memory_usage::heap_size, returns(copy))]
+fn is_open_file_impl(db: &dyn Db, file: File) -> bool {
+    db.project().open_files(db).contains(&file)
 }
 
 #[salsa::db]
@@ -43,7 +108,10 @@ pub struct ProjectDatabase {
     // Structural reloads must update the existing `Project` in place via salsa
     // setters instead of swapping in a freshly constructed handle.
     project: Option<Project>,
-    files: Files,
+    /// Shared across snapshots and full walks because the database can reuse cached checks.
+    has_completed_full_check: Arc<AtomicBool>,
+    files: Arc<Files>,
+    uv_environments: UvEnvironments,
 
     // IMPORTANT: Never return clones of `system` outside `ProjectDatabase` (only return references)
     // or the "trick" to get a mutable `Arc` in `Self::system_mut` is no longer guaranteed to work.
@@ -76,17 +144,27 @@ impl ProjectDatabase {
 
     /// Permanently freezes the most heavily read inputs that are immutable during a one-shot check.
     ///
-    /// This is intentionally not exhaustive. It includes every [`Program`] input, the most heavily
+    /// This is intentionally not exhaustive. It includes the program, the most heavily
     /// read immutable [`Project`] inputs, and every field on files created after this call. Existing
     /// files retain their durability. This must not be used by incremental consumers or checks that
     /// apply fixes.
+    ///
+    /// Initial script synchronization only updates `ScriptEnvironment` inputs, which remain mutable.
     pub fn freeze(&mut self) {
-        let program = Program::try_get(self).expect("the program should be initialized");
-        let project = self.project();
-
-        program.freeze(self);
-        project.freeze(self);
+        self.project().freeze(self);
         self.files.freeze();
+    }
+
+    /// Permanently marks the project as never having open files.
+    pub fn freeze_open_files(&mut self) {
+        let project = self.project();
+        project.freeze_open_files(self);
+    }
+
+    /// Skips dropping cached Salsa data when the CLI is about to exit. The remaining fields
+    /// drop normally so the uv worker pool receives its shutdown signal.
+    pub fn forget_storage_on_exit(self) {
+        std::mem::forget(self.storage);
     }
 
     fn new<S, Strategy: MisconfigurationStrategy>(
@@ -99,6 +177,7 @@ impl ProjectDatabase {
     {
         let mut db = Self {
             project: None,
+            has_completed_full_check: Arc::new(AtomicBool::new(false)),
             storage: salsa::Storage::new(if tracing::enabled!(tracing::Level::TRACE) {
                 Some(Box::new({
                     move |event: Event| {
@@ -112,7 +191,8 @@ impl ProjectDatabase {
             } else {
                 None
             }),
-            files: Files::default(),
+            files: Arc::default(),
+            uv_environments: UvEnvironments::default(),
             system: Arc::new(system),
         };
 
@@ -125,34 +205,39 @@ impl ProjectDatabase {
 
         let merged_options = project_metadata.to_merged_options();
 
-        // Initialize the `Program` singleton
         let (program_settings, program_settings_diagnostics) = strategy
             .to_anyhow(merged_options.to_program_settings(db.system(), db.vendored(), strategy))?;
 
-        // This must be called before `from_settings`, or the `SearchPath` root
+        // This must be called before `from_metadata`, or the `SearchPath` root
         // will take precedence over the `Project` root, resulting in
         // all project files having HIGH durability.
         project_metadata.try_add_project_root(&db);
 
-        Program::from_settings(&db, program_settings);
-
-        let (settings, settings_diagnostics) = strategy
+        let (settings, mut settings_diagnostics) = strategy
             .map_err(merged_options.to_settings(&db, strategy), |error| {
                 anyhow::anyhow!("{}", error.pretty(&db))
             })?;
+        settings_diagnostics.extend(
+            program_settings_diagnostics
+                .into_iter()
+                .map(|diagnostic| diagnostic.into_diagnostic(&db)),
+        );
 
         db.project = Some(Project::from_metadata(
             &db,
             project_metadata,
             settings,
+            program_settings,
             settings_diagnostics,
-            program_settings_diagnostics,
         ));
 
         Ok(db)
     }
 
     /// Checks the files in the project and its dependencies as per the project's check mode.
+    ///
+    /// Uses current settings and environments without starting or waiting for uv. Returns no
+    /// diagnostics for a script while its initial environment synchronization is pending.
     ///
     /// Use [`set_check_mode`] to update the check mode.
     ///
@@ -165,6 +250,8 @@ impl ProjectDatabase {
 
     /// Checks the files in the project and its dependencies, using the given reporter.
     ///
+    /// Uses the same environment synchronization behavior as [`check`](Self::check).
+    ///
     /// Use [`set_check_mode`] to update the check mode.
     ///
     /// [`set_check_mode`]: ProjectDatabase::set_check_mode
@@ -172,9 +259,29 @@ impl ProjectDatabase {
         self.project().check(self, reporter);
     }
 
+    pub(super) fn has_completed_full_check(&self) -> bool {
+        self.has_completed_full_check.load(Ordering::Relaxed)
+    }
+
+    pub(super) fn mark_full_check_completed(&self) {
+        self.has_completed_full_check.store(true, Ordering::Relaxed);
+    }
+
+    /// Checks `file` using its current settings and available environment.
+    /// Reports no diagnostics for a script while its first uv sync is pending.
+    ///
+    /// Uses the same environment synchronization behavior as [`check`](Self::check).
     #[tracing::instrument(level = "debug", skip(self))]
     pub fn check_file(&self, file: File) -> Vec<Diagnostic> {
         crate::check_file(self, file)
+    }
+
+    /// Returns a program whose configured search paths contain `path`.
+    ///
+    /// Prefers the project environment, then existing script environments. This does not require
+    /// the file to exist or to have been imported, and does not synchronize environments.
+    pub fn program_for_dependency(&self, path: &SystemPath) -> Option<Program<'_>> {
+        program_for_dependency(self, path)
     }
 
     /// Set the check mode for the project.
@@ -196,9 +303,12 @@ impl ProjectDatabase {
         )
     }
 
-    /// Returns a [`SalsaMemoryDump`] that can be use to dump Salsa memory usage information
+    /// Returns a [`SalsaMemoryDump`] that can be used to dump Salsa memory usage information
     /// to the CLI after a typechecker run.
-    pub fn salsa_memory_dump(&self) -> SalsaMemoryDump {
+    ///
+    /// Triggers cancellation and waits for all other database handles to be dropped.
+    /// This can deadlock if the current thread owns another handle.
+    pub fn salsa_memory_dump(&mut self) -> SalsaMemoryDump {
         let memory_usage = ruff_memory_usage::attach_tracker(StandardTracker::new(), || {
             <dyn salsa::Database>::memory_usage(self)
         });
@@ -316,137 +426,125 @@ fn bytes_to_mb(total: usize) -> f64 {
 
 impl SalsaMemoryDump {
     /// Returns a short report that provides total memory usage information.
-    pub fn display_short(&self) -> impl fmt::Display + '_ {
-        struct DisplayShort<'a>(&'a SalsaMemoryDump);
+    pub fn display_short(self) -> impl fmt::Display {
+        std::fmt::from_fn(move |f| {
+            let SalsaMemoryDump {
+                total_fields,
+                total_metadata,
+                total_memo_fields,
+                total_memo_metadata,
+                ref ingredients,
+                ref memos,
+            } = self;
 
-        impl fmt::Display for DisplayShort<'_> {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                let SalsaMemoryDump {
-                    total_fields,
-                    total_metadata,
-                    total_memo_fields,
-                    total_memo_metadata,
-                    ref ingredients,
-                    ref memos,
-                } = *self.0;
+            writeln!(f, "=======SALSA SUMMARY=======")?;
 
-                writeln!(f, "=======SALSA SUMMARY=======")?;
+            writeln!(
+                f,
+                "TOTAL MEMORY USAGE: {:.2}MB",
+                bytes_to_mb(
+                    total_metadata + total_fields + total_memo_fields + total_memo_metadata
+                )
+            )?;
 
-                writeln!(
-                    f,
-                    "TOTAL MEMORY USAGE: {:.2}MB",
-                    bytes_to_mb(
-                        total_metadata + total_fields + total_memo_fields + total_memo_metadata
-                    )
-                )?;
+            writeln!(
+                f,
+                "    struct metadata = {:.2}MB",
+                bytes_to_mb(total_metadata),
+            )?;
+            writeln!(f, "    struct fields = {:.2}MB", bytes_to_mb(total_fields))?;
+            writeln!(
+                f,
+                "    memo metadata = {:.2}MB",
+                bytes_to_mb(total_memo_metadata),
+            )?;
+            writeln!(
+                f,
+                "    memo fields = {:.2}MB",
+                bytes_to_mb(total_memo_fields),
+            )?;
 
-                writeln!(
-                    f,
-                    "    struct metadata = {:.2}MB",
-                    bytes_to_mb(total_metadata),
-                )?;
-                writeln!(f, "    struct fields = {:.2}MB", bytes_to_mb(total_fields))?;
-                writeln!(
-                    f,
-                    "    memo metadata = {:.2}MB",
-                    bytes_to_mb(total_memo_metadata),
-                )?;
-                writeln!(
-                    f,
-                    "    memo fields = {:.2}MB",
-                    bytes_to_mb(total_memo_fields),
-                )?;
+            writeln!(f, "QUERY COUNT: {}", memos.len())?;
+            writeln!(f, "STRUCT COUNT: {}", ingredients.len())?;
 
-                writeln!(f, "QUERY COUNT: {}", memos.len())?;
-                writeln!(f, "STRUCT COUNT: {}", ingredients.len())?;
-
-                Ok(())
-            }
-        }
-
-        DisplayShort(self)
+            Ok(())
+        })
     }
 
     /// Returns a short report that provides fine-grained memory usage information per
     /// Salsa ingredient.
-    pub fn display_full(&self) -> impl fmt::Display + '_ {
-        struct DisplayFull<'a>(&'a SalsaMemoryDump);
+    pub fn display_full(self) -> impl fmt::Display {
+        std::fmt::from_fn(move |f| {
+            let SalsaMemoryDump {
+                total_fields,
+                total_metadata,
+                total_memo_fields,
+                total_memo_metadata,
+                ref ingredients,
+                ref memos,
+            } = self;
 
-        impl fmt::Display for DisplayFull<'_> {
-            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-                let SalsaMemoryDump {
-                    total_fields,
-                    total_metadata,
-                    total_memo_fields,
-                    total_memo_metadata,
-                    ref ingredients,
-                    ref memos,
-                } = *self.0;
+            writeln!(f, "=======SALSA STRUCTS=======")?;
 
-                writeln!(f, "=======SALSA STRUCTS=======")?;
-
-                for ingredient in ingredients {
-                    let size_of_fields =
-                        ingredient.size_of_fields() + ingredient.heap_size_of_fields().unwrap_or(0);
-
-                    writeln!(
-                        f,
-                        "{:<50} metadata={:<8} fields={:<8} count={}",
-                        format!("`{}`", ingredient.debug_name()),
-                        format!("{:.2}MB", bytes_to_mb(ingredient.size_of_metadata())),
-                        format!("{:.2}MB", bytes_to_mb(size_of_fields)),
-                        ingredient.count()
-                    )?;
-                }
-
-                writeln!(f, "=======SALSA QUERIES=======")?;
-
-                for (query_fn, memo) in memos {
-                    let size_of_fields =
-                        memo.size_of_fields() + memo.heap_size_of_fields().unwrap_or(0);
-
-                    writeln!(f, "`{query_fn} -> {}`", memo.debug_name())?;
-
-                    writeln!(
-                        f,
-                        "    metadata={:<8} fields={:<8} count={}",
-                        format!("{:.2}MB", bytes_to_mb(memo.size_of_metadata())),
-                        format!("{:.2}MB", bytes_to_mb(size_of_fields)),
-                        memo.count()
-                    )?;
-                }
-
-                writeln!(f, "=======SALSA SUMMARY=======")?;
-                writeln!(
-                    f,
-                    "TOTAL MEMORY USAGE: {:.2}MB",
-                    bytes_to_mb(
-                        total_metadata + total_fields + total_memo_fields + total_memo_metadata
-                    )
-                )?;
+            for ingredient in ingredients {
+                let size_of_fields =
+                    ingredient.size_of_fields() + ingredient.heap_size_of_fields().unwrap_or(0);
 
                 writeln!(
                     f,
-                    "    struct metadata = {:.2}MB",
-                    bytes_to_mb(total_metadata),
+                    "{:<50} metadata={:<8} fields={:<8} count={}",
+                    format!("`{}`", ingredient.debug_name()),
+                    format!("{:.2}MB", bytes_to_mb(ingredient.size_of_metadata())),
+                    format!("{:.2}MB", bytes_to_mb(size_of_fields)),
+                    ingredient.count()
                 )?;
-                writeln!(f, "    struct fields = {:.2}MB", bytes_to_mb(total_fields))?;
-                writeln!(
-                    f,
-                    "    memo metadata = {:.2}MB",
-                    bytes_to_mb(total_memo_metadata),
-                )?;
-                writeln!(
-                    f,
-                    "    memo fields = {:.2}MB",
-                    bytes_to_mb(total_memo_fields),
-                )?;
-
-                Ok(())
             }
-        }
 
-        DisplayFull(self)
+            writeln!(f, "=======SALSA QUERIES=======")?;
+
+            for (query_fn, memo) in memos {
+                let size_of_fields =
+                    memo.size_of_fields() + memo.heap_size_of_fields().unwrap_or(0);
+
+                writeln!(f, "`{query_fn} -> {}`", memo.debug_name())?;
+
+                writeln!(
+                    f,
+                    "    metadata={:<8} fields={:<8} count={}",
+                    format!("{:.2}MB", bytes_to_mb(memo.size_of_metadata())),
+                    format!("{:.2}MB", bytes_to_mb(size_of_fields)),
+                    memo.count()
+                )?;
+            }
+
+            writeln!(f, "=======SALSA SUMMARY=======")?;
+            writeln!(
+                f,
+                "TOTAL MEMORY USAGE: {:.2}MB",
+                bytes_to_mb(
+                    total_metadata + total_fields + total_memo_fields + total_memo_metadata
+                )
+            )?;
+
+            writeln!(
+                f,
+                "    struct metadata = {:.2}MB",
+                bytes_to_mb(total_metadata),
+            )?;
+            writeln!(f, "    struct fields = {:.2}MB", bytes_to_mb(total_fields))?;
+            writeln!(
+                f,
+                "    memo metadata = {:.2}MB",
+                bytes_to_mb(total_memo_metadata),
+            )?;
+            writeln!(
+                f,
+                "    memo fields = {:.2}MB",
+                bytes_to_mb(total_memo_fields),
+            )?;
+
+            Ok(())
+        })
     }
 
     /// Serializes the memory dump to JSON.
@@ -521,16 +619,27 @@ impl SalsaMemoryDump {
 }
 
 #[salsa::db]
-impl ty_module_resolver::Db for ProjectDatabase {
-    fn search_paths(&self) -> &SearchPaths {
-        Program::get(self).search_paths(self)
-    }
-}
+impl ty_module_resolver::Db for ProjectDatabase {}
 
 #[salsa::db]
 impl SemanticDb for ProjectDatabase {
     fn check_file(&self, file: File) -> Vec<Diagnostic> {
         ProjectDatabase::check_file(self, file)
+    }
+
+    fn program_file(&self, file: File) -> ProgramFile<'_> {
+        program_file(self, file)
+    }
+
+    fn project_root(&self, _file: File) -> &SystemPath {
+        self.project().root(self)
+    }
+
+    fn python_version_with_source(&self, file: File) -> &PythonVersionWithSource {
+        match Script::for_file(self, file) {
+            None => &self.project().program_settings(self).python_version,
+            Some(script) => script.python_version_with_source(self),
+        }
     }
 
     fn rule_selection(&self, file: File) -> &RuleSelection {
@@ -547,8 +656,24 @@ impl SemanticDb for ProjectDatabase {
         settings.analysis(self)
     }
 
+    fn dependency_metadata(&self, file: File) -> Option<&DependencyMetadata> {
+        if let Some(script) = Script::for_file(self, file) {
+            return script.dependency_metadata(self).as_ref().ok()?.as_deref();
+        }
+
+        self.project()
+            .dependency_metadata(self)
+            .as_ref()
+            .ok()?
+            .as_deref()
+    }
+
     fn verbose(&self) -> bool {
         self.project().verbose(self)
+    }
+
+    fn is_open_file(&self, file: File) -> bool {
+        is_open_file_impl(self, file)
     }
 
     fn dyn_clone(&self) -> Box<dyn SemanticDb> {
@@ -559,11 +684,6 @@ impl SemanticDb for ProjectDatabase {
 #[salsa::db]
 impl ty_python_core::Db for ProjectDatabase {
     fn should_check_file(&self, file: File) -> bool {
-        // Avoid creating a dependency on the `should_check_file` query for vendored files.
-        if file.path(self).is_vendored_path() {
-            return false;
-        }
-
         self.project
             .is_some_and(|_| crate::should_check_file(self, file))
     }
@@ -582,19 +702,30 @@ impl SourceDb for ProjectDatabase {
     fn files(&self) -> &Files {
         &self.files
     }
-
-    fn python_version(&self) -> ruff_python_ast::PythonVersion {
-        Program::get(self).python_version(self)
-    }
 }
 
 #[salsa::db]
 impl salsa::Database for ProjectDatabase {}
 
+impl DbWithWritableSystem for ProjectDatabase {
+    fn writable_system(&self) -> ruff_db::system::Result<&dyn WritableSystem> {
+        self.system().as_writable().ok_or_else(|| {
+            std::io::Error::new(
+                std::io::ErrorKind::Unsupported,
+                "The system does not support writing files",
+            )
+        })
+    }
+}
+
 #[salsa::db]
 impl Db for ProjectDatabase {
     fn project(&self) -> Project {
         self.project.unwrap()
+    }
+
+    fn uv_environments(&self) -> &UvEnvironments {
+        &self.uv_environments
     }
 
     fn dyn_clone(&self) -> Box<dyn Db> {
@@ -607,12 +738,14 @@ mod format {
     use crate::ProjectDatabase;
     use ruff_db::files::File;
     use ruff_python_formatter::{Db as FormatDb, PyFormatOptions};
+    use ty_python_semantic::Db as _;
 
     #[salsa::db]
     impl FormatDb for ProjectDatabase {
         fn format_options(&self, file: File) -> PyFormatOptions {
             let source_ty = file.source_type(self);
             PyFormatOptions::from_source_type(source_ty)
+                .with_target_version(self.program_file(file).python_version(self))
         }
     }
 }
@@ -625,16 +758,23 @@ pub(crate) mod testing {
     use ruff_db::Db as SourceDb;
     use ruff_db::diagnostic::Diagnostic;
     use ruff_db::files::{File, FileRootKind, Files};
-    use ruff_db::system::{DbWithTestSystem, System, TestSystem};
+    use ruff_db::system::{DbWithTestSystem, System, SystemPath, TestSystem};
     use ruff_db::vendored::VendoredFileSystem;
+    #[cfg(feature = "testing")]
     use ruff_python_ast::PythonVersion;
     use ty_module_resolver::SearchPathSettings;
-    use ty_python_core::platform::PythonPlatform;
-    use ty_python_core::program::{FallibleStrategy, Program, ProgramSettings};
+    use ty_python_core::ProgramFile;
+    use ty_python_core::program::{FallibleStrategy, ProgramSettings};
+    #[cfg(feature = "testing")]
+    use ty_python_semantic::ProgramEnvironment;
+    use ty_python_semantic::dependency::DependencyMetadata;
     use ty_python_semantic::lint::{LintRegistry, RuleSelection};
     use ty_python_semantic::{AnalysisSettings, PythonVersionWithSource};
 
     use crate::db::Db;
+    use crate::metadata::settings::file_settings;
+    use crate::script::Script;
+    use crate::uv::UvEnvironments;
     use crate::{Project, ProjectMetadata};
 
     type Events = Arc<Mutex<Vec<salsa::Event>>>;
@@ -644,7 +784,8 @@ pub(crate) mod testing {
     pub struct TestDb {
         storage: salsa::Storage<Self>,
         events: Events,
-        files: Files,
+        files: Arc<Files>,
+        uv_environments: UvEnvironments,
         system: TestSystem,
         vendored: VendoredFileSystem,
         project: Option<Project>,
@@ -663,7 +804,8 @@ pub(crate) mod testing {
                 }))),
                 system: TestSystem::default(),
                 vendored: ty_vendored::file_system().clone(),
-                files: Files::default(),
+                files: Arc::default(),
+                uv_environments: UvEnvironments::default(),
                 events,
                 project: None,
             };
@@ -672,45 +814,48 @@ pub(crate) mod testing {
                 .to_merged_options()
                 .to_settings(&db, &FallibleStrategy)
                 .unwrap();
-            let project =
-                Project::from_metadata(&db, project, settings, settings_diagnostics, Vec::new());
+            let root = project.root().to_path_buf();
+            db.system
+                .memory_file_system()
+                .create_directory_all(&root)
+                .expect("create project root");
+            let search_paths = SearchPathSettings::new(vec![root.clone()])
+                .to_search_paths(db.system(), db.vendored(), &FallibleStrategy)
+                .expect("Valid search path settings");
+
+            db.files().try_add_root(&db, &root, FileRootKind::Project);
+
+            let mut program_settings = ProgramSettings::empty(db.vendored());
+            program_settings.search_paths = search_paths;
+            let project = Project::from_metadata(
+                &db,
+                project,
+                settings,
+                program_settings,
+                settings_diagnostics,
+            );
             db.project = Some(project);
             db
         }
 
-        pub fn init_program(&mut self) -> anyhow::Result<()> {
-            self.init_program_with_python_version(PythonVersion::latest_ty())
-        }
-
-        pub fn init_program_with_python_version(
-            &mut self,
-            python_version: PythonVersion,
-        ) -> anyhow::Result<()> {
-            let root = self.project().root(self);
-
-            let search_paths = SearchPathSettings::new(vec![root.to_path_buf()])
-                .to_search_paths(self.system(), self.vendored(), &FallibleStrategy)
-                .expect("Valid search path settings");
-
-            self.files().try_add_root(self, root, FileRootKind::Project);
-
-            Program::from_settings(
-                self,
-                ProgramSettings {
-                    python_version: PythonVersionWithSource {
-                        source: ty_python_semantic::PythonVersionSource::Default,
-                        version: python_version,
-                    },
-                    python_platform: PythonPlatform::default(),
-                    search_paths,
-                },
-            );
-
-            Ok(())
+        #[cfg(feature = "testing")]
+        pub fn set_python_version(&mut self, python_version: PythonVersion) {
+            let project = self.project();
+            let mut settings = project.program_settings(self).clone();
+            settings.python_version = PythonVersionWithSource {
+                source: ty_python_semantic::PythonVersionSource::Default,
+                version: python_version,
+            };
+            project.update_program(self, settings);
         }
     }
 
     impl TestDb {
+        #[cfg(feature = "testing")]
+        pub fn program_environment(&self) -> ProgramEnvironment<'_> {
+            ProgramEnvironment::from_program(self.project().program(self))
+        }
+
         /// Takes the salsa events.
         pub fn take_salsa_events(&mut self) -> Vec<salsa::Event> {
             let mut events = self.events.lock().unwrap();
@@ -742,18 +887,10 @@ pub(crate) mod testing {
         fn files(&self) -> &Files {
             &self.files
         }
-
-        fn python_version(&self) -> ruff_python_ast::PythonVersion {
-            Program::get(self).python_version(self)
-        }
     }
 
     #[salsa::db]
-    impl ty_module_resolver::Db for TestDb {
-        fn search_paths(&self) -> &ty_module_resolver::SearchPaths {
-            Program::get(self).search_paths(self)
-        }
-    }
+    impl ty_module_resolver::Db for TestDb {}
 
     #[salsa::db]
     impl ty_python_core::Db for TestDb {
@@ -764,25 +901,56 @@ pub(crate) mod testing {
 
     #[salsa::db]
     impl ty_python_semantic::Db for TestDb {
+        fn program_file(&self, file: File) -> ProgramFile<'_> {
+            super::program_file(self, file)
+        }
+
+        fn project_root(&self, _file: File) -> &SystemPath {
+            self.project().root(self)
+        }
+
+        fn python_version_with_source(&self, file: File) -> &PythonVersionWithSource {
+            match Script::for_file(self, file) {
+                None => &self.project().program_settings(self).python_version,
+                Some(script) => script.python_version_with_source(self),
+            }
+        }
+
         #[inline]
         fn check_file(&self, file: File) -> Vec<Diagnostic> {
             crate::check_file(self, file)
         }
 
-        fn rule_selection(&self, _file: ruff_db::files::File) -> &RuleSelection {
-            self.project().rules(self)
+        fn rule_selection(&self, file: ruff_db::files::File) -> &RuleSelection {
+            file_settings(self, file).rules(self)
         }
 
         fn lint_registry(&self) -> &LintRegistry {
             ty_python_semantic::default_lint_registry()
         }
 
-        fn analysis_settings(&self, _file: ruff_db::files::File) -> &AnalysisSettings {
-            self.project().settings(self).analysis()
+        fn analysis_settings(&self, file: ruff_db::files::File) -> &AnalysisSettings {
+            file_settings(self, file).analysis(self)
+        }
+
+        fn dependency_metadata(&self, file: File) -> Option<&DependencyMetadata> {
+            if let Some(script) = Script::for_file(self, file) {
+                return script.dependency_metadata(self).as_ref().ok()?.as_deref();
+            }
+
+            self.project()
+                .dependency_metadata(self)
+                .as_ref()
+                .ok()?
+                .as_deref()
         }
 
         fn verbose(&self) -> bool {
             false
+        }
+
+        fn is_open_file(&self, file: File) -> bool {
+            super::is_open_file_impl(self, file)
         }
 
         fn dyn_clone(&self) -> Box<dyn ty_python_semantic::Db> {
@@ -794,6 +962,10 @@ pub(crate) mod testing {
     impl Db for TestDb {
         fn project(&self) -> Project {
             self.project.unwrap()
+        }
+
+        fn uv_environments(&self) -> &UvEnvironments {
+            &self.uv_environments
         }
 
         fn dyn_clone(&self) -> Box<dyn Db> {
@@ -808,11 +980,189 @@ pub(crate) mod testing {
 #[cfg(test)]
 mod tests {
     use ruff_db::Db as _;
-    use ruff_db::files::FileRootKind;
-    use ruff_db::system::{SystemPathBuf, TestSystem};
+    use ruff_db::files::{FileRootKind, system_path_to_file};
+    use ruff_db::system::{DbWithWritableSystem as _, SystemPathBuf, TestSystem};
+    use ruff_db::testing::assert_function_query_was_not_run_by_name;
+    use ruff_python_trivia::textwrap::dedent;
+    use salsa::plumbing::current_revision;
     use ty_module_resolver::list_modules;
+    use ty_python_semantic::Db as _;
 
-    use crate::{ProjectDatabase, ProjectMetadata};
+    use crate::db::testing::TestDb;
+    use crate::watch::{ChangeEvent, CreatedKind};
+    use crate::{Db, ProjectDatabase, ProjectMetadata};
+
+    #[test]
+    fn checks_use_available_script_environment_without_running_uv() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let root = SystemPathBuf::from("/project");
+        system.memory_file_system().write_file_all(
+            root.join("script.py"),
+            dedent(
+                r"
+                # /// script
+                # dependencies = []
+                #
+                # [tool.ty]
+                # project-manager.script = 'uv'
+                # ///
+
+                import nonexistent_script_dependency
+                ",
+            )
+            .as_ref(),
+        )?;
+        let metadata = ProjectMetadata::discover(&root, &system)?;
+        let db = ProjectDatabase::fallible(metadata, system)?;
+        let file = system_path_to_file(&db, root.join("script.py"))?;
+
+        // This system cannot run commands. Analysis still reports the missing import using its
+        // available configuration; preparing the environment is the host's responsibility.
+        let diagnostics = db.check();
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].id().as_str(), "import-not-found");
+        let diagnostics = db.check_file(file);
+        assert_eq!(diagnostics.len(), 1);
+        assert_eq!(diagnostics[0].id().as_str(), "import-not-found");
+
+        Ok(())
+    }
+
+    #[test]
+    fn unrelated_file_change_does_not_advance_revision() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let fs = system.memory_file_system().clone();
+        fs.write_files_all([
+            ("/project/main.py", ""),
+            ("/project/unrelated.log", "before"),
+        ])?;
+        let metadata = ProjectMetadata::new("test", SystemPathBuf::from("/project"));
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        db.project().files(&db);
+        let revision = current_revision(&db);
+
+        fs.write_file_all("/project/unrelated.log", "after")?;
+        db.apply_changes(&[ChangeEvent::file_content_changed(SystemPathBuf::from(
+            "/project/unrelated.log",
+        ))]);
+
+        assert_eq!(current_revision(&db), revision);
+
+        Ok(())
+    }
+
+    #[test]
+    fn force_exclude_respects_globs_for_recreated_files() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let fs = system.memory_file_system().clone();
+        let root = SystemPathBuf::from("/project");
+        let path = root.join("tool");
+        fs.write_file_all(root.join("ty.toml"), "[src]\nexclude = ['tool*']\n")?;
+        fs.write_file_all(&path, "")?;
+        let metadata = ProjectMetadata::discover(&root, &system)?;
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        let project = db.project();
+        project.set_included_paths(&mut db, vec![path.clone()]);
+        project.set_force_exclude(&mut db, true);
+        assert!(project.files(&db).is_empty());
+
+        fs.remove_file(&path)?;
+        fs.write_file_all(&path, "")?;
+        db.apply_changes(&[ChangeEvent::Created {
+            path,
+            kind: CreatedKind::File,
+        }]);
+        assert!(project.files(&db).is_empty());
+
+        Ok(())
+    }
+
+    #[test]
+    fn force_exclude_tracks_edits_to_explicit_extensionless_scripts() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let fs = system.memory_file_system().clone();
+        let root = SystemPathBuf::from("/project");
+        let path = root.join("script");
+        fs.write_file_all(root.join("ty.toml"), "[src]\nexclude-scripts = true\n")?;
+        fs.write_file_all(&path, "")?;
+        let metadata = ProjectMetadata::discover(&root, &system)?;
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        let project = db.project();
+        project.set_included_paths(&mut db, vec![path.clone()]);
+        project.set_force_exclude(&mut db, true);
+        let file = system_path_to_file(&db, &path)?;
+        assert!(project.files(&db).contains(file));
+
+        fs.write_file_all(&path, "# /// script\n# dependencies = []\n# ///\n")?;
+        db.apply_changes(&[ChangeEvent::file_content_changed(path.clone())]);
+        assert!(!project.files(&db).contains(file));
+
+        fs.write_file_all(&path, "")?;
+        db.apply_changes(&[ChangeEvent::file_content_changed(path)]);
+        assert!(project.files(&db).contains(file));
+
+        Ok(())
+    }
+
+    #[test]
+    fn changed_script_metadata_updates_import_resolution() -> anyhow::Result<()> {
+        let system = TestSystem::default();
+        let fs = system.memory_file_system().clone();
+        let root = SystemPathBuf::from("/project");
+        let script = root.join("script.py");
+        let ordinary = "import dependency";
+        fs.write_files_all([
+            (script.clone(), ordinary),
+            (SystemPathBuf::from("/external/dependency.py"), ""),
+        ])?;
+        let metadata = ProjectMetadata::discover(&root, &system)?;
+        let mut db = ProjectDatabase::fallible(metadata, system)?;
+        assert_eq!(db.check().len(), 1);
+
+        fs.write_file_all(
+            &script,
+            dedent(
+                r"
+                # /// script
+                # [tool.ty.environment]
+                # extra-paths = ['../external']
+                # ///
+                import dependency
+                ",
+            )
+            .as_ref(),
+        )?;
+        db.apply_changes(&[ChangeEvent::file_content_changed(script.clone())]);
+        assert!(db.check().is_empty());
+
+        fs.write_file_all(&script, ordinary)?;
+        db.apply_changes(&[ChangeEvent::file_content_changed(script)]);
+        assert_eq!(db.check().len(), 1);
+
+        Ok(())
+    }
+
+    // Without uv metadata or an enabled dependency rule, checking settings and imports
+    // should not query dependency metadata.
+    #[test]
+    fn dependency_metadata_isnt_queried_unnecessarily() -> anyhow::Result<()> {
+        let root = SystemPathBuf::from("/project");
+        let mut db = TestDb::new(ProjectMetadata::new("app", root.clone()));
+        db.write_file(
+            root.join("main.py"),
+            "import typing\nfrom typing import Any\n",
+        )?;
+        let file = system_path_to_file(&db, root.join("main.py"))?;
+
+        assert!(db.project().check_settings(&db).is_empty());
+        assert!(db.check_file(file).is_empty());
+        let events = db.take_salsa_events();
+        for query in ["missing_direct_dependency", "Project::dependency_metadata_"] {
+            assert_function_query_was_not_run_by_name(&db, query, None, &events);
+        }
+
+        Ok(())
+    }
 
     #[test]
     fn frozen_inputs_support_a_one_shot_check() -> anyhow::Result<()> {
@@ -856,7 +1206,7 @@ mod tests {
         let metadata = ProjectMetadata::discover(&project, &system)?;
         let db = ProjectDatabase::fallible(metadata, system)?;
 
-        let modules = list_modules(&db);
+        let modules = list_modules(&db, db.project().program(&db).resolver_environment(&db));
         assert!(
             modules
                 .iter()

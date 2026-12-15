@@ -1,0 +1,147 @@
+---
+source: crates/ruff_linter/src/rules/ruff/mod.rs
+---
+RUF051 [*] Use `pop` instead of `key in dict` followed by `del dict[key]`
+ --> RUF051.py:4:5
+  |
+3 |   if None in d:                       # None
+4 | /     del d[
+5 | |         # Comment in the middle
+6 | |         None
+7 | |     ]
+  | |_____^
+8 |
+9 |   if ... in d:                        # Ellipsis
+  |
+help: Replace `if` statement with `.pop(..., None)`
+  |
+2 |
+  - if None in d:                       # None
+  -     del d[
+  -         # Comment in the middle
+  -         None
+  -     ]
+3 + d.pop(None, None)
+4 |
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+RUF051 [*] Use `pop` instead of `key in dict` followed by `del dict[key]`
+  --> RUF051.py:10:5
+   |
+ 9 |   if ... in d:                        # Ellipsis
+10 | /     del d[
+11 | |                                     # Comment in the middle, indented
+12 | |         ...]
+   | |____________^
+13 |
+14 |   if r"\foo" in d:                    # Raw string
+   |
+help: Replace `if` statement with `.pop(..., None)`
+   |
+8  |
+   - if ... in d:                        # Ellipsis
+   -     del d[
+   -                                     # Comment in the middle, indented
+   -         ...]
+9  + d.pop(..., None)
+10 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+RUF051 [*] Use `pop` instead of `key in dict` followed by `del dict[key]`
+  --> RUF051.py:15:5
+   |
+14 | if r"\foo" in d:                    # Raw string
+15 |     del d['\\foo']
+   |     ^^^^^^^^^^^^^^
+16 |
+17 | if b"" in d:
+   |
+help: Replace `if` statement with `.pop(..., None)`
+   |
+13 |
+   - if r"\foo" in d:                    # Raw string
+   -     del d['\\foo']
+14 + d.pop(r"\foo", None)
+15 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+RUF051 [*] Use `pop` instead of `key in dict` followed by `del dict[key]`
+  --> RUF051.py:18:5
+   |
+17 |   if b"" in d:
+18 | /     del d[
+19 | |         b''''''
+20 | |     ]
+   | |_____^
+21 |
+22 |   if None in d:
+   |
+help: Replace `if` statement with `.pop(..., None)`
+   |
+16 |
+   - if b"" in d:
+   -     del d[
+   -         b''''''
+   -     ]
+17 + d.pop(b"", None)
+18 |
+   |
+
+RUF051 [*] Use `pop` instead of `key in dict` followed by `del dict[key]`
+  --> RUF051.py:23:5
+   |
+22 |   if None in d:
+23 | /     del d[
+24 | |         None
+25 | |     ]
+   | |_____^
+26 |
+27 |   if ... in d:
+   |
+help: Replace `if` statement with `.pop(..., None)`
+   |
+21 |
+   - if None in d:
+   -     del d[
+   -         None
+   -     ]
+22 + d.pop(None, None)
+23 |
+   |
+
+RUF051 [*] Use `pop` instead of `key in dict` followed by `del dict[key]`
+  --> RUF051.py:28:5
+   |
+27 |   if ... in d:
+28 | /     del d[
+29 | |         ...]
+   | |____________^
+30 |
+31 |   if r"\foo" in d:
+   |
+help: Replace `if` statement with `.pop(..., None)`
+   |
+26 |
+   - if ... in d:
+   -     del d[
+   -         ...]
+27 + d.pop(..., None)
+28 |
+   |
+
+RUF051 [*] Use `pop` instead of `key in dict` followed by `del dict[key]`
+  --> RUF051.py:32:5
+   |
+31 | if r"\foo" in d:
+32 |     del d['\\foo']
+   |     ^^^^^^^^^^^^^^
+help: Replace `if` statement with `.pop(..., None)`
+   |
+30 |
+   - if r"\foo" in d:
+   -     del d['\\foo']
+31 + d.pop(r"\foo", None)
+   |

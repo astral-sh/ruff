@@ -33,7 +33,7 @@ The sqlite3 module is written by Gerhard Häring <gh@ghaering.de>.
 """
 
 import sys
-from _typeshed import MaybeNone, ReadableBuffer, StrOrBytesPath, SupportsLenAndGetItem, Unused
+from _typeshed import FloatInt, MaybeNone, ReadableBuffer, StrOrBytesPath, SupportsLenAndGetItem, Unused
 from collections.abc import Callable, Generator, Iterable, Iterator, Mapping, Sequence
 from sqlite3.dbapi2 import (
     PARSE_COLNAMES as PARSE_COLNAMES,
@@ -249,7 +249,7 @@ if sys.version_info < (3, 12):
     from sqlite3.dbapi2 import enable_shared_cache as enable_shared_cache, version as version
 
 _CursorT = TypeVar("_CursorT", bound=Cursor)
-_SqliteData: TypeAlias = str | ReadableBuffer | int | float | None
+_SqliteData: TypeAlias = str | ReadableBuffer | float | int | None
 # Data that is passed through adapters can be of any type accepted by an adapter.
 _AdaptedInputData: TypeAlias = _SqliteData | Any
 # The Mapping must really be a dict, but making it invariant is too annoying.
@@ -303,30 +303,41 @@ class OperationalError(DatabaseError): ...
 class ProgrammingError(DatabaseError): ...
 class Warning(Exception): ...
 
+_DataError: TypeAlias = DataError
+_DatabaseError: TypeAlias = DatabaseError
+_Error: TypeAlias = Error
+_IntegrityError: TypeAlias = IntegrityError
+_InterfaceError: TypeAlias = InterfaceError
+_InternalError: TypeAlias = InternalError
+_NotSupportedError: TypeAlias = NotSupportedError
+_OperationalError: TypeAlias = OperationalError
+_ProgrammingError: TypeAlias = ProgrammingError
+_Warning: TypeAlias = Warning
+
 @disjoint_base
 class Connection:
     """SQLite database connection object."""
 
     @property
-    def DataError(self) -> type[DataError]: ...
+    def DataError(self) -> type[_DataError]: ...
     @property
-    def DatabaseError(self) -> type[DatabaseError]: ...
+    def DatabaseError(self) -> type[_DatabaseError]: ...
     @property
-    def Error(self) -> type[Error]: ...
+    def Error(self) -> type[_Error]: ...
     @property
-    def IntegrityError(self) -> type[IntegrityError]: ...
+    def IntegrityError(self) -> type[_IntegrityError]: ...
     @property
-    def InterfaceError(self) -> type[InterfaceError]: ...
+    def InterfaceError(self) -> type[_InterfaceError]: ...
     @property
-    def InternalError(self) -> type[InternalError]: ...
+    def InternalError(self) -> type[_InternalError]: ...
     @property
-    def NotSupportedError(self) -> type[NotSupportedError]: ...
+    def NotSupportedError(self) -> type[_NotSupportedError]: ...
     @property
-    def OperationalError(self) -> type[OperationalError]: ...
+    def OperationalError(self) -> type[_OperationalError]: ...
     @property
-    def ProgrammingError(self) -> type[ProgrammingError]: ...
+    def ProgrammingError(self) -> type[_ProgrammingError]: ...
     @property
-    def Warning(self) -> type[Warning]: ...
+    def Warning(self) -> type[_Warning]: ...
     @property
     def in_transaction(self) -> bool: ...
     isolation_level: _IsolationLevel
@@ -344,7 +355,7 @@ class Connection:
         def __init__(
             self,
             database: StrOrBytesPath,
-            timeout: float = 5.0,
+            timeout: FloatInt = 5.0,
             detect_types: int = 0,
             isolation_level: _IsolationLevel = "DEFERRED",
             check_same_thread: bool = True,
@@ -357,7 +368,7 @@ class Connection:
         def __init__(
             self,
             database: StrOrBytesPath,
-            timeout: float = 5.0,
+            timeout: FloatInt = 5.0,
             detect_types: int = 0,
             isolation_level: _IsolationLevel = "DEFERRED",
             check_same_thread: bool = True,
@@ -574,7 +585,7 @@ class Connection:
         pages: int = -1,
         progress: Callable[[int, int, int], object] | None = None,
         name: str = "main",
-        sleep: float = 0.25,
+        sleep: FloatInt = 0.25,
     ) -> None:
         """Makes a backup of the database."""
 

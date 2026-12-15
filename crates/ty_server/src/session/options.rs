@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use anyhow::Context;
 use lsp_types::Uri;
 use ruff_db::system::{System, SystemPath, SystemPathBuf};
 use ruff_macros::Combine;
@@ -10,15 +11,16 @@ use serde_json::{Map, Value};
 use strum::IntoEnumIterator;
 use ty_combine::Combine;
 use ty_ide::{CompletionSettings, InlayHintSettings};
-use ty_project::CheckMode;
 use ty_project::metadata::Options as TyOptions;
 use ty_project::metadata::options::EnvironmentOptions;
 use ty_project::metadata::python_version::SupportedPythonVersion;
 use ty_project::metadata::value::RelativePathBuf;
+use ty_project::{CheckMode, UseUv};
 
 use super::settings::{ExperimentalSettings, GlobalSettings, WorkspaceSettings};
 use crate::logging::LogLevel;
 use crate::session::client::Client;
+use crate::system::WorkspaceTrust;
 
 /// Initialization options that are set once at server startup that never change.
 ///
@@ -46,7 +48,20 @@ pub(crate) struct InitializationOptions {
     /// Tildes (`~`) and environment variables (e.g., `$HOME`) are expanded.
     pub(crate) log_file: Option<SystemPathBuf>,
 
-    /// The remaining options that are dynamic and can change during the runtime of the server.
+    /// Whether the client trusts the files in this workspace.
+    ///
+    /// This corresponds to VS Code's [Workspace Trust]. `untrustedWorkspace: true`
+    /// means Restricted Mode. The default is `false` (trusted).
+    /// Restart the server to change this setting.
+    ///
+    /// [Workspace Trust]: https://code.visualstudio.com/docs/editing/workspaces/workspace-trust
+    #[serde(default, rename = "untrustedWorkspace")]
+    pub(crate) workspace_trust: WorkspaceTrust,
+
+    /// The remaining client options.
+    ///
+    /// Most of these options are dynamic and can change while the server is running. Static
+    /// experimental options are resolved during initialization.
     #[serde(flatten)]
     pub(crate) options: ClientOptions,
 }
@@ -55,19 +70,53 @@ impl InitializationOptions {
     /// Create the initialization options from the given JSON value that corresponds to the
     /// initialization options sent by the client.
     ///
-    /// It returns a tuple of the initialization options and an optional error if the JSON value
-    /// could not be deserialized into the initialization options. In case of an error, the default
-    /// initialization options are returned.
+    /// Invalid settings fall back to defaults, except that the workspace trust setting is
+    /// preserved. An invalid trust setting fails initialization instead of granting trust.
     pub(crate) fn from_value(
         options: Option<Value>,
-    ) -> (InitializationOptions, Option<serde_json::Error>) {
+    ) -> anyhow::Result<(Self, Option<serde_json::Error>)> {
         let Some(options) = options else {
-            return (InitializationOptions::default(), None);
+            return Ok((Self::default(), None));
         };
+
+        // Parse trust separately so an unrelated deserialization error cannot turn an
+        // untrusted workspace into a trusted one.
+        let workspace_trust = match options.get("untrustedWorkspace") {
+            Some(value) => WorkspaceTrust::deserialize(value)
+                .context("Invalid `untrustedWorkspace` setting")?,
+            None => WorkspaceTrust::default(),
+        };
+
         match serde_json::from_value(options) {
-            Ok(options) => (options, None),
-            Err(err) => (InitializationOptions::default(), Some(err)),
+            Ok(options) => Ok((options, None)),
+            Err(error) => Ok((
+                Self {
+                    workspace_trust,
+                    ..Self::default()
+                },
+                Some(error),
+            )),
         }
+    }
+
+    /// Returns the uv mode that overrides editor, project, and script settings.
+    /// Untrusted workspaces always force [`UseUv::Off`]. In a trusted workspace,
+    /// this returns the mode from `TY_UV`, or `None` if the variable is unset.
+    pub(super) fn uv_override(&self, system: &dyn System) -> Option<RangedValue<UseUv>> {
+        if self.workspace_trust == WorkspaceTrust::Untrusted {
+            Some(RangedValue::new(UseUv::Off, ValueSource::Editor))
+        } else {
+            UseUv::from_system(system).map(RangedValue::cli)
+        }
+    }
+
+    pub(super) fn experimental_use_uv(&self) -> Option<RangedValue<UseUv>> {
+        self.options
+            .global
+            .experimental
+            .as_ref()
+            .and_then(|experimental| experimental.use_uv)
+            .map(|mode| RangedValue::new(mode, ValueSource::Editor))
     }
 }
 
@@ -174,8 +223,7 @@ impl GlobalOptions {
     pub(crate) fn into_settings(self) -> GlobalSettings {
         let experimental = self
             .experimental
-            .map(Experimental::into_settings)
-            .unwrap_or_default();
+            .map_or_default(Experimental::into_settings);
 
         GlobalSettings {
             diagnostic_mode: self.diagnostic_mode.unwrap_or_default(),
@@ -245,6 +293,7 @@ impl WorkspaceOptions {
                 match TyOptions::deserialize_with(
                     ValueSource::Editor,
                     serde::de::value::MapDeserializer::new(map.0.into_iter()),
+                    ty_python_semantic::default_lint_registry(),
                 ) {
                     Ok(options) => Some(options),
                     Err(error) => {
@@ -303,12 +352,10 @@ impl WorkspaceOptions {
             disable_language_services: self.disable_language_services.unwrap_or_default(),
             inlay_hints: self
                 .inlay_hints
-                .map(InlayHintOptions::into_settings)
-                .unwrap_or_default(),
+                .map_or_default(InlayHintOptions::into_settings),
             completions: self
                 .completions
-                .map(CompletionOptions::into_settings)
-                .unwrap_or_default(),
+                .map_or_default(CompletionOptions::into_settings),
             configuration_file,
             override_options,
             fallback_options,
@@ -362,6 +409,7 @@ impl Combine for ConfigurationMap {
 pub struct InlayHintOptions {
     variable_types: Option<bool>,
     call_argument_names: Option<bool>,
+    return_types: Option<bool>,
 }
 
 impl InlayHintOptions {
@@ -369,6 +417,7 @@ impl InlayHintOptions {
         InlayHintSettings {
             variable_types: self.variable_types.unwrap_or(true),
             call_argument_names: self.call_argument_names.unwrap_or(true),
+            return_types: self.return_types.unwrap_or(true),
         }
     }
 }
@@ -456,15 +505,20 @@ impl Combine for DiagnosticMode {
 
 #[derive(Clone, Combine, Debug, Serialize, Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
-#[expect(
-    clippy::empty_structs_with_brackets,
-    reason = "The LSP fails to deserialize the options when this is a unit type"
-)]
-pub struct Experimental {}
+pub struct Experimental {
+    /// Controls which uv integrations ty uses.
+    ///
+    /// Deprecated for script environments. Set `project-manager.script` in the ty configuration instead.
+    /// This setting is resolved during initialization. Changing it requires restarting the server.
+    /// All uv integrations are disabled in untrusted workspaces.
+    pub use_uv: Option<UseUv>,
+}
 
 impl Experimental {
-    #[expect(clippy::unused_self)]
     fn into_settings(self) -> ExperimentalSettings {
+        // `use_uv` is resolved separately before project discovery because changing it requires
+        // rebuilding every project database.
+        let Self { use_uv: _ } = self;
         ExperimentalSettings {}
     }
 }
@@ -487,43 +541,43 @@ impl Combine for PythonExtension {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ActiveEnvironment {
-    pub(crate) executable: PythonExecutable,
+    executable: PythonExecutable,
     #[deprecated]
-    pub(crate) environment: Option<PythonEnvironment>,
-    pub(crate) version: Option<EnvironmentVersion>,
+    environment: Option<PythonEnvironment>,
+    version: Option<EnvironmentVersion>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct EnvironmentVersion {
-    pub(crate) major: i64,
-    pub(crate) minor: i64,
+    major: i64,
+    minor: i64,
     #[deprecated(
         note = "Not provided by all clients (Zed, VS Code when using the Python Environment extension). Use `major` and `minor` instead."
     )]
-    pub(crate) patch: Option<i64>,
+    patch: Option<i64>,
     #[deprecated(
         note = "Not provided by all clients (Zed, VS Code when using the Python Environment extension)."
     )]
-    pub(crate) sys_version: Option<String>,
+    sys_version: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PythonEnvironment {
     #[deprecated]
-    pub(crate) folder_uri: Option<Uri>,
+    folder_uri: Option<Uri>,
     #[deprecated]
     #[serde(rename = "type")]
-    pub(crate) kind: Option<String>,
+    kind: Option<String>,
     #[deprecated]
-    pub(crate) name: Option<String>,
+    name: Option<String>,
 }
 
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PythonExecutable {
     #[deprecated]
-    pub(crate) uri: Option<Uri>,
-    pub(crate) sys_prefix: SystemPathBuf,
+    uri: Option<Uri>,
+    sys_prefix: SystemPathBuf,
 }

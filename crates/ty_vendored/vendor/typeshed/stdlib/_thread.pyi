@@ -4,12 +4,12 @@ The 'threading' module provides a more convenient interface.
 
 import signal
 import sys
-from _typeshed import structseq
+from _typeshed import FloatInt, structseq
 from collections.abc import Callable
 from threading import Thread
 from types import TracebackType
-from typing import Any, Final, NoReturn, final, overload
-from typing_extensions import TypeVarTuple, Unpack, deprecated, disjoint_base
+from typing import Any, Final, final, overload
+from typing_extensions import Never, TypeVarTuple, Unpack, deprecated, disjoint_base
 
 _Ts = TypeVarTuple("_Ts")
 
@@ -27,7 +27,7 @@ def _count() -> int:
 
 @final
 class RLock:
-    def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+    def acquire(self, blocking: bool = True, timeout: float | int = -1) -> bool:
         """Lock the lock.
 
         `blocking` indicates whether we should wait
@@ -60,7 +60,9 @@ class RLock:
     __enter__ = acquire
     """Lock the lock."""
 
-    def __exit__(self, t: type[BaseException] | None, v: BaseException | None, tb: TracebackType | None) -> None:
+    def __exit__(
+        self, exc_type: type[BaseException] | None, exc_value: BaseException | None, exc_tb: TracebackType | None, /
+    ) -> None:
         """Release the lock."""
 
     if sys.version_info >= (3, 14):
@@ -72,7 +74,7 @@ if sys.version_info >= (3, 13):
     class _ThreadHandle:
         ident: int
 
-        def join(self, timeout: float | None = None, /) -> None: ...
+        def join(self, timeout: FloatInt | None = None, /) -> None: ...
         def is_done(self) -> bool: ...
         def _set_done(self) -> None: ...
 
@@ -104,7 +106,7 @@ if sys.version_info >= (3, 13):
         will block until another thread unlocks it.  Deadlocks may ensue.
         """
 
-        def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        def acquire(self, blocking: bool = True, timeout: float | int = -1) -> bool:
             """Lock the lock.
 
             Without argument, this blocks if the lock is already locked
@@ -127,7 +129,7 @@ if sys.version_info >= (3, 13):
             """Return whether the lock is in the locked state."""
 
         @deprecated("Obsolete synonym. Use `acquire()` instead.")
-        def acquire_lock(self, blocking: bool = True, timeout: float = -1) -> bool:  # undocumented
+        def acquire_lock(self, blocking: bool = True, timeout: float | int = -1) -> bool:  # undocumented
             """An obsolete synonym of acquire()."""
 
         @deprecated("Obsolete synonym. Use `release()` instead.")
@@ -142,7 +144,7 @@ if sys.version_info >= (3, 13):
             """Lock the lock."""
 
         def __exit__(
-            self, type: type[BaseException] | None, value: BaseException | None, traceback: TracebackType | None
+            self, exc_type: type[BaseException] | None, exc_value: BaseException | None, exc_tb: TracebackType | None, /
         ) -> None:
             """Release the lock."""
 
@@ -162,7 +164,7 @@ else:
         will block until another thread unlocks it.  Deadlocks may ensue.
         """
 
-        def acquire(self, blocking: bool = True, timeout: float = -1) -> bool:
+        def acquire(self, blocking: bool = True, timeout: float | int = -1) -> bool:
             """acquire(blocking=True, timeout=-1) -> bool
             (acquire_lock() is an obsolete synonym)
 
@@ -191,7 +193,7 @@ else:
             """
 
         @deprecated("Obsolete synonym. Use `acquire()` instead.")
-        def acquire_lock(self, blocking: bool = True, timeout: float = -1) -> bool:  # undocumented
+        def acquire_lock(self, blocking: bool = True, timeout: float | int = -1) -> bool:  # undocumented
             """acquire(blocking=True, timeout=-1) -> bool
             (acquire_lock() is an obsolete synonym)
 
@@ -275,13 +277,13 @@ def interrupt_main(signum: signal.Signals = signal.SIGINT, /) -> None:
     Note: the default signal handler for SIGINT raises ``KeyboardInterrupt``.
     """
 
-def exit() -> NoReturn:
+def exit() -> Never:
     """This is synonymous to ``raise SystemExit''.  It will cause the current
     thread to exit silently unless the exception is caught.
     """
 
 @deprecated("Obsolete synonym. Use `exit()` instead.")
-def exit_thread() -> NoReturn:  # undocumented
+def exit_thread() -> Never:  # undocumented
     """An obsolete synonym of exit()."""
 
 def allocate_lock() -> LockType:

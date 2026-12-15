@@ -1,0 +1,40 @@
+---
+source: crates/ruff_linter/src/rules/flake8_bugbear/mod.rs
+---
+B033 [*] Sets should not contain duplicate item `"value1"`
+ --> B033.py:5:5
+  |
+1 | incorrect_set_multiline = {
+2 |     "value1",
+  |     -------- Previous occurrence here
+3 |     23,
+4 |     5,
+5 |     "value1",
+  |     ^^^^^^^^
+6 |     # B033
+7 | }
+  |
+help: Remove duplicate item
+  |
+4 |     5,
+  -     "value1",
+5 |     # B033
+  |
+
+B033 [*] Sets should not contain duplicate item `1`
+  --> B033.py:12:5
+   |
+ 9 | incorrect_set = {
+10 |     0,
+11 |     1,
+   |     - Previous occurrence here
+12 |     1,
+   |     ^
+13 | }
+   |
+help: Remove duplicate item
+   |
+11 |     1,
+   -     1,
+12 | }
+   |

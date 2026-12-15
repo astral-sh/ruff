@@ -7,33 +7,51 @@ use strum_macros::EnumIter;
 
 use ruff_ranged_value::{RangedValue, ValueSource};
 
-use crate::codes::RuleIter;
-use crate::codes::{RuleCodePrefix, RuleGroup};
-use crate::preview::is_human_readable_names_enabled;
+use crate::codes::{Category, NoqaCode, RuleCodePrefix, RuleIter, RuleStatus};
+use crate::preview::{is_human_readable_names_enabled, is_rule_categories_enabled};
 use crate::registry::{Linter, Rule, RuleNamespace};
-use crate::rule_redirects::get_redirect;
+use crate::rule_redirects::{get_redirect, get_redirect_target};
 use crate::settings::types::PreviewMode;
-use crate::warn_user_once_by_message;
+use crate::{warn_user_once_by_id, warn_user_once_by_message};
 
+/// A potential rule selector that has not yet been validated and tracks its source.
+///
+/// When adding a field of this type, update the list of selector settings in `toml::rule_selectors`
+/// so configuration lints also check the new field.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, Hash)]
 #[serde(transparent)]
 pub struct UnresolvedRuleSelector(RangedValue<String>);
 
 impl UnresolvedRuleSelector {
     pub fn resolve(&self, preview: PreviewMode) -> Result<RuleSelector, RuleResolutionError> {
-        RuleSelector::from_str(self.0.as_str()).or_else(|_| {
-            let kind = if let Ok(rule) = Rule::from_name(self.0.as_str()) {
+        let redirect = get_redirect(&self.0);
+        let selector = redirect.map_or(self.0.as_str(), |(_, target)| target);
+
+        let resolved = RuleSelector::parse_no_redirect(selector).or_else(|_| {
+            let kind = if let Ok(category) = Category::from_str(selector) {
+                if is_rule_categories_enabled(preview) {
+                    return Ok(RuleSelector::Category(category));
+                }
+                RuleResolutionErrorKind::PreviewCategory
+            } else if let Ok(rule) = Rule::from_name(selector) {
                 if is_human_readable_names_enabled(preview) {
                     return Ok(RuleSelector::rule(rule));
                 }
                 RuleResolutionErrorKind::PreviewName
-            } else if matches!(self.0.as_str(), "PREVIEW" | "NURSERY") {
+            } else if matches!(selector, "PREVIEW" | "NURSERY") {
                 RuleResolutionErrorKind::Removed
             } else {
                 RuleResolutionErrorKind::Unknown
             };
             Err(RuleResolutionError::from_selector(self, kind))
-        })
+        })?;
+
+        if let Some((from, target)) = redirect
+            && matches!(self.source(), ValueSource::Cli)
+        {
+            warn_user_once_by_id!(from, "`{from}` has been remapped to `{target}`.");
+        }
+        Ok(resolved)
     }
 
     pub fn new(selector: impl Into<String>, source: ValueSource) -> Self {
@@ -53,6 +71,7 @@ impl UnresolvedRuleSelector {
 enum RuleResolutionErrorKind {
     Removed,
     Unknown,
+    PreviewCategory,
     PreviewName,
 }
 
@@ -100,8 +119,10 @@ impl std::fmt::Display for RuleResolutionError {
         };
         let source = match &source {
             ValueSource::File(path) => format_args!("`{}`", path.as_path()),
+            ValueSource::ScriptMetadata(_) => format_args!("script metadata"),
             ValueSource::Cli => format_args!("the CLI"),
             ValueSource::Editor => format_args!("the editor configuration"),
+            ValueSource::UvMetadata => format_args!("uv metadata"),
         };
         match kind {
             RuleResolutionErrorKind::Removed => {
@@ -110,6 +131,11 @@ impl std::fmt::Display for RuleResolutionError {
             RuleResolutionErrorKind::Unknown => write!(
                 f,
                 "Unknown rule selector `{selector}`{setting} from {source}"
+            ),
+            RuleResolutionErrorKind::PreviewCategory => write!(
+                f,
+                "Invalid selector `{selector}`{setting} from {source}. \
+                    Selecting rules by category requires preview mode"
             ),
             RuleResolutionErrorKind::PreviewName => write!(
                 f,
@@ -126,6 +152,8 @@ impl std::error::Error for RuleResolutionError {}
 pub enum RuleSelector {
     /// Select all rules (includes rules in preview if enabled)
     All,
+    /// Select all rules in a semantic category.
+    Category(Category),
     /// Legacy category to select both the `mccabe` and `flake8-comprehensions` linters
     /// via a single selector.
     C,
@@ -135,23 +163,14 @@ pub enum RuleSelector {
     /// Select all rules for a given linter.
     Linter(Linter),
     /// Select all rules for a given linter with a given prefix.
-    Prefix {
-        prefix: RuleCodePrefix,
-        redirected_from: Option<&'static str>,
-    },
+    Prefix { prefix: RuleCodePrefix },
     /// Select an individual rule.
-    Rule {
-        rule: Rule,
-        redirected_from: Option<&'static str>,
-    },
+    Rule { rule: Rule },
 }
 
 impl RuleSelector {
     pub(crate) const fn rule(rule: Rule) -> Self {
-        Self::Rule {
-            rule,
-            redirected_from: None,
-        }
+        Self::Rule { rule }
     }
 }
 
@@ -173,40 +192,7 @@ impl FromStr for RuleSelector {
     type Err = ParseError;
 
     fn from_str(s: &str) -> Result<Self, Self::Err> {
-        // **Changes should be reflected in `parse_no_redirect` as well**
-        match s {
-            "ALL" => Ok(Self::All),
-            "C" => Ok(Self::C),
-            "T" => Ok(Self::T),
-            _ => {
-                let (s, redirected_from) = match get_redirect(s) {
-                    Some((from, target)) => (target, Some(from)),
-                    None => (s, None),
-                };
-
-                let (linter, code) =
-                    Linter::parse_code(s).ok_or_else(|| ParseError::Unknown(s.to_string()))?;
-
-                if code.is_empty() {
-                    return Ok(Self::Linter(linter));
-                }
-
-                let prefix = RuleCodePrefix::parse(&linter, code)
-                    .map_err(|_| ParseError::Unknown(s.to_string()))?;
-
-                if let Some(rule) = prefix.as_rule() {
-                    Ok(Self::Rule {
-                        rule,
-                        redirected_from,
-                    })
-                } else {
-                    Ok(Self::Prefix {
-                        prefix,
-                        redirected_from,
-                    })
-                }
-            }
-        }
+        Self::parse_no_redirect(get_redirect_target(s).unwrap_or(s))
     }
 }
 
@@ -223,7 +209,9 @@ impl RuleCodePrefix {
         }
 
         // The rule must match the selector exactly.
-        (rule.noqa_code().suffix() == self.short_code()).then_some(rule)
+        rule.noqa_code()
+            .is_some_and(|code| code.suffix() == self.short_code())
+            .then_some(rule)
     }
 }
 
@@ -236,25 +224,44 @@ pub enum ParseError {
 }
 
 impl RuleSelector {
+    /// Display an exact rule by name and optional code, or a broader selector by its text.
+    /// The alternate format surrounds names, codes, and selectors with backticks.
+    pub fn name_and_code(&self) -> impl std::fmt::Display + '_ {
+        std::fmt::from_fn(|f| match self {
+            Self::Rule { rule } => std::fmt::Display::fmt(&rule.name_and_code(), f),
+            _ => {
+                let (prefix, code) = self.prefix_and_code();
+                let quote = if f.alternate() { "`" } else { "" };
+                write!(f, "{quote}{prefix}{code}{quote}")
+            }
+        })
+    }
+
     pub fn prefix_and_code(&self) -> (&'static str, &'static str) {
         match self {
             RuleSelector::All => ("", "ALL"),
+            RuleSelector::Category(category) => ("", category.into_str()),
             RuleSelector::C => ("", "C"),
             RuleSelector::T => ("", "T"),
-            RuleSelector::Prefix { prefix, .. } => {
+            RuleSelector::Prefix { prefix } => {
                 (prefix.linter().common_prefix(), prefix.short_code())
             }
-            RuleSelector::Rule { rule, .. } => rule.noqa_code().into_parts(),
+            RuleSelector::Rule { rule } => rule
+                .noqa_code()
+                .map_or_else(|| ("", rule.name().as_str()), NoqaCode::into_parts),
             RuleSelector::Linter(l) => (l.common_prefix(), ""),
         }
     }
 }
 
 impl RuleSelector {
-    /// Return all matching rules, regardless of rule group filters like preview and deprecated.
+    /// Return all matching rules, regardless of rule status filters like preview and deprecated.
     pub fn all_rules(&self) -> impl Iterator<Item = Rule> + use<> {
         match self {
             RuleSelector::All => RuleSelectorIter::All(Rule::iter()),
+            RuleSelector::Category(category) => {
+                RuleSelectorIter::Slice(category.rules().iter().copied())
+            }
 
             RuleSelector::C => RuleSelectorIter::Chain(
                 Linter::Flake8Comprehensions
@@ -266,29 +273,31 @@ impl RuleSelector {
                     .rules()
                     .chain(Linter::Flake8Print.rules()),
             ),
-            RuleSelector::Linter(linter) => RuleSelectorIter::Vec(linter.rules()),
-            RuleSelector::Prefix { prefix, .. } => RuleSelectorIter::Vec(prefix.clone().rules()),
-            RuleSelector::Rule { rule, .. } => RuleSelectorIter::Once(std::iter::once(*rule)),
+            RuleSelector::Linter(linter) => RuleSelectorIter::Slice(linter.rules()),
+            RuleSelector::Prefix { prefix } => RuleSelectorIter::Slice(prefix.rules()),
+            RuleSelector::Rule { rule } => RuleSelectorIter::Once(std::iter::once(*rule)),
         }
     }
 
-    /// Returns rules matching the selector, taking into account rule groups like preview and deprecated.
+    /// Returns rules matching the selector, taking into account rule statuses like preview and deprecated.
     pub fn rules<'a>(&'a self, preview: &PreviewOptions) -> impl Iterator<Item = Rule> + use<'a> {
         let preview_enabled = preview.mode.is_enabled();
         let preview_require_explicit = preview.require_explicit;
+        let allow_preview_rules = preview.allow_preview_rules;
 
         self.all_rules().filter(move |rule| {
-            match rule.group() {
+            match rule.status() {
                 // Always include stable rules
-                RuleGroup::Stable { .. } => true,
+                RuleStatus::Stable { .. } => true,
                 // Enabling preview includes all preview rules unless explicit selection is turned on
-                RuleGroup::Preview { .. } => {
-                    preview_enabled && (self.is_exact() || !preview_require_explicit)
+                RuleStatus::Preview { .. } => {
+                    (preview_enabled || allow_preview_rules)
+                        && (self.is_exact() || !preview_require_explicit)
                 }
                 // Deprecated rules are excluded by default unless explicitly selected
-                RuleGroup::Deprecated { .. } => !preview_enabled && self.is_exact(),
+                RuleStatus::Deprecated { .. } => !preview_enabled && self.is_exact(),
                 // Removed rules are included if explicitly selected but will error downstream
-                RuleGroup::Removed { .. } => self.is_exact(),
+                RuleStatus::Removed { .. } => self.is_exact(),
             }
         })
     }
@@ -299,10 +308,12 @@ impl RuleSelector {
     }
 }
 
+type RuleSliceIter = std::iter::Copied<std::slice::Iter<'static, Rule>>;
+
 pub enum RuleSelectorIter {
     All(RuleIter),
-    Chain(std::iter::Chain<std::vec::IntoIter<Rule>, std::vec::IntoIter<Rule>>),
-    Vec(std::vec::IntoIter<Rule>),
+    Chain(std::iter::Chain<RuleSliceIter, RuleSliceIter>),
+    Slice(RuleSliceIter),
     Once(std::iter::Once<Rule>),
 }
 
@@ -313,7 +324,7 @@ impl Iterator for RuleSelectorIter {
         match self {
             RuleSelectorIter::All(iter) => iter.next(),
             RuleSelectorIter::Chain(iter) => iter.next(),
-            RuleSelectorIter::Vec(iter) => iter.next(),
+            RuleSelectorIter::Slice(iter) => iter.next(),
             RuleSelectorIter::Once(iter) => iter.next(),
         }
     }
@@ -325,6 +336,8 @@ pub struct PreviewOptions {
     /// If true, preview rule selection requires explicit codes e.g. not prefixes.
     /// Generally this should be derived from the user-facing `explicit-preview-rules` option.
     pub require_explicit: bool,
+    /// Permit preview rules without enabling preview behavior. Used by mdtests.
+    pub allow_preview_rules: bool,
 }
 
 #[cfg(feature = "schemars")]
@@ -334,7 +347,7 @@ mod schema {
     use serde_json::Value;
     use strum::IntoEnumIterator;
 
-    use crate::codes::Rule;
+    use crate::codes::{Category, Rule};
     use crate::registry::RuleNamespace;
     use crate::rule_selector::{Linter, RuleCodePrefix};
     use crate::{RuleSelector, UnresolvedRuleSelector};
@@ -357,6 +370,7 @@ mod schema {
                 "T2".to_string(),
             ]
             .into_iter()
+            .chain(Category::iter().map(|category| category.to_string()))
             .chain(
                 RuleCodePrefix::iter()
                     .map(|p| {
@@ -369,11 +383,16 @@ mod schema {
                         (!prefix.is_empty()).then(|| prefix.to_string())
                     })),
             )
+            .chain(
+                Rule::iter()
+                    .filter(|rule| !rule.is_removed())
+                    .map(|rule| rule.name().to_string()),
+            )
             .filter(|p| {
                 // Exclude removed rules and prefixes where all of the rules are removed
                 match RuleSelector::parse_no_redirect(p) {
-                    Ok(RuleSelector::Rule { rule, .. }) => !rule.is_removed(),
-                    Ok(RuleSelector::Prefix { prefix, .. }) => {
+                    Ok(RuleSelector::Rule { rule }) => !rule.is_removed(),
+                    Ok(RuleSelector::Prefix { prefix }) => {
                         !prefix.rules().all(|rule| rule.is_removed())
                     }
                     _ => true,
@@ -381,19 +400,17 @@ mod schema {
             })
             .filter(|_rule| {
                 // Filter out all test-only rules
-                #[cfg(any(feature = "test-rules", test))]
-                #[expect(clippy::used_underscore_binding)]
-                if _rule.starts_with("RUF9") || _rule == "PLW0101" {
-                    return false;
+                cfg_select! {
+                    any(feature = "test-rules", test) => {
+                        #[expect(clippy::used_underscore_binding)]
+                        let is_test_rule = _rule.starts_with("RUF9")
+                            || _rule == "PLW0101"
+                            || Rule::from_name(_rule)
+                                .is_ok_and(|rule| matches!(rule.category(), Category::Testing));
+                        !is_test_rule
+                    }
+                    _ => true,
                 }
-
-                true
-            })
-            .flat_map(|code| {
-                Rule::from_code(&code)
-                    .map(|rule| rule.name().to_string())
-                    .into_iter()
-                    .chain(std::iter::once(code))
             })
             .sorted()
             .collect();
@@ -413,11 +430,12 @@ impl RuleSelector {
     pub fn specificity(&self) -> Specificity {
         match self {
             RuleSelector::All => Specificity::All,
+            RuleSelector::Category(..) => Specificity::Category,
             RuleSelector::T => Specificity::LinterGroup,
             RuleSelector::C => Specificity::LinterGroup,
             RuleSelector::Linter(..) => Specificity::Linter,
             RuleSelector::Rule { .. } => Specificity::Rule,
-            RuleSelector::Prefix { prefix, .. } => {
+            RuleSelector::Prefix { prefix } => {
                 let prefix: &'static str = prefix.short_code();
                 match prefix.len() {
                     1 => Specificity::Prefix1Char,
@@ -433,8 +451,7 @@ impl RuleSelector {
     }
 
     /// Parse [`RuleSelector`] from a string; but do not follow redirects.
-    pub fn parse_no_redirect(s: &str) -> Result<Self, ParseError> {
-        // **Changes should be reflected in `from_str` as well**
+    fn parse_no_redirect(s: &str) -> Result<Self, ParseError> {
         match s {
             "ALL" => Ok(Self::All),
             "C" => Ok(Self::C),
@@ -451,15 +468,9 @@ impl RuleSelector {
                     .map_err(|_| ParseError::Unknown(s.to_string()))?;
 
                 if let Some(rule) = prefix.as_rule() {
-                    Ok(Self::Rule {
-                        rule,
-                        redirected_from: None,
-                    })
+                    Ok(Self::Rule { rule })
                 } else {
-                    Ok(Self::Prefix {
-                        prefix,
-                        redirected_from: None,
-                    })
+                    Ok(Self::Prefix { prefix })
                 }
             }
         }
@@ -470,9 +481,11 @@ impl RuleSelector {
 pub enum Specificity {
     /// The specificity when selecting all rules (e.g., `--select ALL`).
     All,
+    /// The specificity when selecting a category (e.g., `--select correctness`).
+    Category,
     /// The specificity when selecting a legacy linter group (e.g., `--select C` or `--select T`).
     LinterGroup,
-    /// The specificity when selecting a linter (e.g., `--select PLE` or `--select UP`).
+    /// The specificity when selecting a linter (e.g., `--select UP`).
     Linter,
     /// The specificity when selecting via a rule prefix with a one-character code (e.g., `--select PLE1`).
     Prefix1Char,
@@ -492,7 +505,7 @@ pub mod clap_completion {
     use strum::IntoEnumIterator;
 
     use crate::{
-        codes::{Rule, RuleCodePrefix},
+        codes::{Category, Rule, RuleCodePrefix},
         registry::{Linter, RuleNamespace},
         rule_selector::UnresolvedRuleSelector,
     };
@@ -553,8 +566,15 @@ pub mod clap_completion {
                             None
                         }))
                         .chain(Rule::iter().map(|rule| {
-                            PossibleValue::new(rule.name().as_str())
-                                .help(rule.noqa_code().to_string())
+                            let value = PossibleValue::new(rule.name().as_str());
+                            if let Some(code) = rule.noqa_code() {
+                                value.help(code.to_string())
+                            } else {
+                                value
+                            }
+                        }))
+                        .chain(Category::iter().map(|category| {
+                            PossibleValue::new(category.into_str()).help(category.description())
                         })),
                 ),
             ))

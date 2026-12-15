@@ -28,7 +28,7 @@ reveal_type(alice1.age)  # revealed: int | None
 reveal_type(repr(alice1))  # revealed: str
 
 reveal_type(alice1 == alice2)  # revealed: bool
-reveal_type(alice1 == "Alice")  # revealed: bool
+reveal_type(alice1 == "Alice")  # revealed: Literal[False]
 
 bob = Person("Bob")
 bob2 = Person("Bob", None)
@@ -69,7 +69,7 @@ class D:
     y: str = "default"
     z: int | None = 1 + 2
 
-reveal_type(D.__init__)  # revealed: (self: D, x: int, y: str = "default", z: int | None = 3) -> None
+reveal_type(D.__init__)  # revealed: (self: D, /, x: int, y: str = "default", z: int | None = 3) -> None
 ```
 
 This also works if the declaration and binding are split:
@@ -80,7 +80,7 @@ class D:
     x: int | None
     x = None
 
-reveal_type(D.__init__)  # revealed: (self: D, x: int | None = None) -> None
+reveal_type(D.__init__)  # revealed: (self: D, /, x: int | None = None) -> None
 ```
 
 Non-fully static types are handled correctly:
@@ -95,7 +95,7 @@ class C:
     y: int | Any
     z: tuple[int, Any]
 
-reveal_type(C.__init__)  # revealed: (self: C, w: type[Any], x: Any, y: int | Any, z: tuple[int, Any]) -> None
+reveal_type(C.__init__)  # revealed: (self: C, /, w: type[Any], x: Any, y: int | Any, z: tuple[int, Any]) -> None
 ```
 
 Variables without annotations are ignored:
@@ -106,7 +106,7 @@ class D:
     x: int
     y = 1
 
-reveal_type(D.__init__)  # revealed: (self: D, x: int) -> None
+reveal_type(D.__init__)  # revealed: (self: D, /, x: int) -> None
 ```
 
 If attributes without default values are declared after attributes with default values, a
@@ -118,14 +118,14 @@ from dataclasses import field
 @dataclass
 class D:
     x: int = 1
-    # error: [dataclass-field-order] "Required field `y` cannot be defined after fields with default values"
+    # error: [invalid-dataclass-field-order] "Required field `y` cannot be defined after fields with default values"
     y: str
 
 @dataclass
 class E:
     x: int = field(default=3)
     y: int = field(default_factory=lambda: 4)
-    # error: [dataclass-field-order]
+    # error: [invalid-dataclass-field-order]
     z: str
 
 import sys
@@ -134,7 +134,7 @@ import sys
 class F:
     x: int = 1
     if sys.version_info > (3, 7):
-        # error: [dataclass-field-order]
+        # error: [invalid-dataclass-field-order]
         y: str
 ```
 
@@ -152,7 +152,7 @@ class GoodWithInitFalse:
 class BadWithInitFalse:
     x: int = 1
     y: str = field(init=False)
-    # error: [dataclass-field-order] "Required field `z` cannot be defined after fields with default values"
+    # error: [invalid-dataclass-field-order] "Required field `z` cannot be defined after fields with default values"
     z: float
 ```
 
@@ -169,10 +169,8 @@ class GoodWithClassInitFalse:
 
 GoodWithClassInitFalse("value")
 
-# Re-enabling `init` makes the inherited default-before-required ordering invalid at runtime.
-# TODO: error: [dataclass-field-order]
 @dataclass
-class BadWithReenabledInit(GoodWithClassInitFalse):
+class BadWithReenabledInit(GoodWithClassInitFalse):  # error: [invalid-dataclass-field-order]
     pass
 ```
 
@@ -199,7 +197,7 @@ class AlsoGoodWithKwOnly:
 class BadWithKwOnly:
     x: int = 1
     y: str = field(kw_only=True)
-    # error: [dataclass-field-order] "Required field `z` cannot be defined after fields with default values"
+    # error: [invalid-dataclass-field-order] "Required field `z` cannot be defined after fields with default values"
     z: float
 ```
 
@@ -218,7 +216,7 @@ class GoodWithKwOnlySentinel:
 @dataclass
 class BadWithKwOnlySentinel:
     x: int = 1
-    # error: [dataclass-field-order] "Required field `y` cannot be defined after fields with default values"
+    # error: [invalid-dataclass-field-order] "Required field `y` cannot be defined after fields with default values"
     y: str
     _: KW_ONLY
     z: float
@@ -235,7 +233,7 @@ class D:
     y: ClassVar[str] = "default"
     z: bool
 
-reveal_type(D.__init__)  # revealed: (self: D, x: int, z: bool) -> None
+reveal_type(D.__init__)  # revealed: (self: D, /, x: int, z: bool) -> None
 
 d = D(1, True)
 reveal_type(d.x)  # revealed: int
@@ -253,7 +251,7 @@ class D:
     def y(self) -> str:
         return ""
 
-reveal_type(D.__init__)  # revealed: (self: D, x: int) -> None
+reveal_type(D.__init__)  # revealed: (self: D, /, x: int) -> None
 ```
 
 And neither do nested class declarations:
@@ -266,7 +264,7 @@ class D:
     class Nested:
         y: str
 
-reveal_type(D.__init__)  # revealed: (self: D, x: int) -> None
+reveal_type(D.__init__)  # revealed: (self: D, /, x: int) -> None
 ```
 
 But if there is a variable annotation with a function or class literal type, the signature of
@@ -285,7 +283,7 @@ class D:
     class_literal: TypeOf[SomeClass]
     class_subtype_of: type[SomeClass]
 
-# revealed: (self: D, function_literal: def some_function() -> None, class_literal: <class 'SomeClass'>, class_subtype_of: type[SomeClass]) -> None
+# revealed: (self: D, /, function_literal: def some_function() -> None, class_literal: <class 'SomeClass'>, class_subtype_of: type[SomeClass]) -> None
 reveal_type(D.__init__)
 ```
 
@@ -298,7 +296,7 @@ from typing import Callable
 class D:
     c: Callable[[int], str]
 
-reveal_type(D.__init__)  # revealed: (self: D, c: (int, /) -> str) -> None
+reveal_type(D.__init__)  # revealed: (self: D, /, c: (int, /) -> str) -> None
 ```
 
 Implicit instance attributes do not affect the signature of `__init__`:
@@ -313,7 +311,7 @@ class D:
 
 reveal_type(D(1).y)  # revealed: str
 
-reveal_type(D.__init__)  # revealed: (self: D, x: int) -> None
+reveal_type(D.__init__)  # revealed: (self: D, /, x: int) -> None
 ```
 
 Annotating expressions does not lead to an entry in `__annotations__` at runtime, and so it wouldn't
@@ -326,7 +324,62 @@ class D:
     (x): int = 1  # fmt: skip
 
 # TODO: should ideally not include a `x` parameter
-reveal_type(D.__init__)  # revealed:(self: D, x: int = 1) -> None
+reveal_type(D.__init__)  # revealed:(self: D, /, x: int = 1) -> None
+```
+
+## Signature of `__replace__`
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+Starting in Python 3.13, dataclasses synthesize a `__replace__` method. `copy.replace` calls it to
+create a new instance of the same class with the specified fields updated.
+
+```py
+from copy import replace
+from dataclasses import dataclass, field
+
+@dataclass
+class Record:
+    value: int
+    id: int = field(init=False, default=0)
+
+record = Record(2)
+reveal_type(replace(record, value=3))  # revealed: Record
+```
+
+A field with `init=False` cannot be replaced.
+
+```py
+replace(record, id=9)  # error: [unknown-argument]
+record.__replace__(id=9)  # error: [unknown-argument]
+```
+
+## Fields of type `Never`
+
+Both `__init__` and `__replace__` preserve a field's `Never` annotation.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from dataclasses import dataclass
+from typing import Never, assert_never
+
+@dataclass
+class Impossible:
+    value: Never
+
+reveal_type(Impossible.__init__)  # revealed: (self: Impossible, /, value: Never) -> None
+reveal_type(Impossible.__replace__)  # revealed: (self: Impossible, /, *, value: Never = ...) -> Impossible
+Impossible(value=1)  # error: [invalid-argument-type]
+
+def _(d: Impossible):
+    assert_never(d.value)
 ```
 
 ## `@dataclass` calls with arguments
@@ -359,7 +412,7 @@ SLOTS = {"slots": True}
 class C:
     x: int
 
-reveal_type(C.__init__)  # revealed: (self: C, x: int) -> None
+reveal_type(C.__init__)  # revealed: (self: C, /, x: int) -> None
 reveal_type(C.__slots__)  # revealed: tuple[Literal["x"]]
 C(1)
 ```
@@ -659,7 +712,7 @@ reveal_type(WithUnsafeHash.__hash__)  # revealed: (self: WithUnsafeHash) -> int
 
 ### `frozen`
 
-If true (the default is False), assigning to fields will generate a diagnostic.
+When `frozen=True`, a dataclass does not allow its fields to be assigned or deleted.
 
 ```py
 from dataclasses import dataclass
@@ -670,6 +723,11 @@ class MyFrozenClass:
 
 frozen_instance = MyFrozenClass(1)
 frozen_instance.x = 2  # error: [invalid-assignment]
+
+reveal_type(frozen_instance.__delattr__)  # revealed: (name) -> Never
+
+# error: [invalid-assignment] "Cannot delete attribute `x` on type `MyFrozenClass` whose `__delattr__` method returns `Never`/`NoReturn`"
+del frozen_instance.x
 ```
 
 If `__setattr__()` or `__delattr__()` is defined in the class, a diagnostic is emitted.
@@ -790,7 +848,7 @@ class MyFrozenClass:
     x: int = 1
 
 class MyFrozenIntermediateClass(MyFrozenClass):
-    def __setattr__(self, name: str, value: object) -> None: ...  # error: [invalid-method-override]
+    def __setattr__(self, name: str, value: object) -> None: ...  # error: [incompatible-method-override]
 
 class MyFrozenChildClass(MyFrozenIntermediateClass):
     y: int
@@ -810,11 +868,224 @@ grandchild.z = 2
 grandchild.unknown = 2
 ```
 
+When another base class rejects assignment, a frozen dataclass must not hide its `__setattr__`
+method:
+
+```py
+from dataclasses import dataclass
+from typing import NoReturn
+
+@dataclass(frozen=True)
+class Frozen:
+    x: int = 1
+
+class RejectsAssignment:
+    y: int = 1
+
+    def __setattr__(self, name: str, value: object) -> NoReturn:
+        raise AttributeError(name)
+
+class ChildWithRejectingAssignmentBase(Frozen, RejectsAssignment): ...
+
+# error: [invalid-assignment] "Cannot assign to attribute `y` on type `ChildWithRejectingAssignmentBase` whose `__setattr__` method returns `Never`/`NoReturn`"
+ChildWithRejectingAssignmentBase().y = 2
+```
+
+A later base class can customize assignment to an ordinary attribute. The value must satisfy both
+the later `__setattr__` and the attribute declaration:
+
+```py
+class AllowsAssignment:
+    y: object = 1
+
+    def __setattr__(self, name: str, value: int) -> None: ...
+
+class ChildWithAllowingAssignmentBase(Frozen, AllowsAssignment): ...
+
+allowed = ChildWithAllowingAssignmentBase()
+allowed.y = 2
+
+# error: [invalid-assignment] "Cannot assign object of type"
+allowed.y = "invalid"
+```
+
+A later `__setattr__` can forward to `object.__setattr__`, which still invokes data descriptors:
+
+```py
+class ForwardsAssignment:
+    def __setattr__(self, name: str, value: object) -> None:
+        super().__setattr__(name, value)
+```
+
+A read-only property therefore remains read-only:
+
+```py
+class ReadOnlyPropertyBase(ForwardsAssignment):
+    @property
+    def y(self) -> int:
+        return 1
+
+class ChildWithReadOnlyProperty(Frozen, ReadOnlyPropertyBase): ...
+
+# error: [invalid-assignment] "Cannot assign to read-only property `y` on object of type `ChildWithReadOnlyProperty`"
+ChildWithReadOnlyProperty().y = 2
+```
+
+The property's setter still determines which values it accepts:
+
+```py
+class TypedPropertyBase(ForwardsAssignment):
+    @property
+    def y(self) -> int:
+        return 1
+
+    @y.setter
+    def y(self, value: int) -> None: ...
+
+class ChildWithTypedProperty(Frozen, TypedPropertyBase): ...
+
+# error: [invalid-assignment] "Expected `int`, found `Literal["invalid"]`"
+ChildWithTypedProperty().y = "invalid"
+```
+
+A property setter that never returns prevents assignment:
+
+```py
+class TerminalPropertyBase(ForwardsAssignment):
+    @property
+    def y(self) -> int:
+        return 1
+
+    @y.setter
+    def y(self, value: int) -> NoReturn:
+        raise AttributeError
+
+class ChildWithTerminalProperty(Frozen, TerminalPropertyBase): ...
+
+# error: [invalid-assignment] "Cannot assign to attribute `y` on type `ChildWithTerminalProperty` whose `__set__` method returns `Never`/`NoReturn`"
+ChildWithTerminalProperty().y = 2
+```
+
+The same rule applies to a custom descriptor whose setter never returns:
+
+```py
+class TerminalDescriptor:
+    def __get__(self, instance: object, owner: type | None = None) -> int:
+        return 1
+
+    def __set__(self, instance: object, value: int) -> NoReturn:
+        raise AttributeError
+
+class TerminalDescriptorBase(ForwardsAssignment):
+    y: TerminalDescriptor = TerminalDescriptor()
+
+class ChildWithTerminalDescriptor(Frozen, TerminalDescriptorBase): ...
+
+# error: [invalid-assignment] "Cannot assign to attribute `y` on type `ChildWithTerminalDescriptor` whose `__set__` method returns `Never`/`NoReturn`"
+ChildWithTerminalDescriptor().y = 2
+```
+
+A later `__setattr__` does not make the declared type of an ordinary attribute disappear:
+
+```py
+class AllowsUntypedAssignment:
+    y: int = 1
+
+    def __setattr__(self, name: str, value: object) -> None: ...
+
+class ChildWithUntypedAssignmentBase(Frozen, AllowsUntypedAssignment): ...
+
+# error: [invalid-assignment]
+ChildWithUntypedAssignmentBase().y = "invalid"
+```
+
+A specialized `Generic[T]` frozen base must also preserve the next `__setattr__` in the MRO:
+
+```py
+from typing import Generic, TypeVar
+
+T = TypeVar("T")
+
+@dataclass(frozen=True)
+class GenericFrozen(Generic[T]):
+    value: T
+
+class RejectingGenericAssignmentChild(GenericFrozen[int], RejectsAssignment): ...
+
+# error: [invalid-assignment] "Cannot assign to attribute `y` on type `RejectingGenericAssignmentChild` whose `__setattr__` method returns `Never`/`NoReturn`"
+RejectingGenericAssignmentChild(1).y = 2
+```
+
+The same behavior applies to Python 3.12 type-parameter syntax:
+
+```py
+@dataclass(frozen=True)
+class TypeParameterFrozen[T]:
+    value: T
+
+class RejectingTypeParameterAssignmentChild(TypeParameterFrozen[int], RejectsAssignment): ...
+
+# error: [invalid-assignment] "Cannot assign to attribute `y` on type `RejectingTypeParameterAssignmentChild` whose `__setattr__` method returns `Never`/`NoReturn`"
+RejectingTypeParameterAssignmentChild(1).y = 2
+```
+
+When a subclass inherits from two frozen dataclasses, fields from both bases remain frozen:
+
+```py
+@dataclass(frozen=True)
+class FirstFrozen:
+    first: int = 1
+
+@dataclass(frozen=True)
+class SecondFrozen:
+    second: int = 1
+
+class ChildWithTwoFrozenBases(FirstFrozen, SecondFrozen): ...
+
+multiple = ChildWithTwoFrozenBases()
+# revealed: Overload[(name: Literal["first"], value) -> Never, (name: Literal["second"], value) -> Never, (name: str, value) -> None]
+reveal_type(multiple.__setattr__)
+# revealed: Overload[(name: Literal["first"]) -> Never, (name: Literal["second"]) -> Never, (name: str) -> None]
+reveal_type(multiple.__delattr__)
+
+multiple.second = 2  # error: [invalid-assignment]
+del multiple.second  # error: [invalid-assignment]
+```
+
+An `InitVar` is a constructor argument, not a frozen field. A subclass can assign and delete an
+attribute with the same name:
+
+```py
+from dataclasses import InitVar
+
+@dataclass(frozen=True)
+class FrozenWithInitVar:
+    temporary: InitVar[int] = 0
+
+class ChildWithInitVar(FrozenWithInitVar):
+    temporary: int = 1
+
+init_var_child = ChildWithInitVar()
+init_var_child.temporary = 4
+del init_var_child.temporary
+```
+
+The same rule applies when the `InitVar` belongs to a second frozen base:
+
+```py
+class ChildWithSecondBaseInitVar(Frozen, FrozenWithInitVar):
+    temporary: int = 1
+
+second_init_var_child = ChildWithSecondBaseInitVar()
+second_init_var_child.temporary = 4
+del second_init_var_child.temporary
+```
+
 Non-field attributes on subclasses of slotted frozen dataclasses are still rejected. This correctly
 models the runtime behavior, but is somewhat surprising and may be a CPython bug, as subclasses of
 slotted classes usually allow arbitrary attributes to be set on them unless the subclass also
 explicitly declares `__slots__`. We should change our behavior here to follow CPython, if they "fix"
-it.
+it. The same limitation applies when deleting an attribute.
 
 ```py
 from dataclasses import dataclass
@@ -834,6 +1105,9 @@ frozen.x = 2  # error: [invalid-assignment]
 frozen.y = 2  # error: [invalid-assignment]
 frozen.z = 2  # error: [invalid-assignment]
 
+del frozen.x  # error: [invalid-assignment]
+del frozen.y  # error: [invalid-assignment]
+
 grandchild = MySlottedFrozenGrandchildClass()
 grandchild.x = 2  # error: [invalid-assignment]
 grandchild.y = 2  # error: [invalid-assignment]
@@ -841,8 +1115,7 @@ grandchild.z = 2  # error: [invalid-assignment]
 grandchild.unknown = 2  # error: [invalid-assignment]
 ```
 
-The same diagnostic is emitted if a frozen dataclass is inherited, and an attempt is made to delete
-an attribute:
+A frozen dataclass also prevents an ordinary subclass from deleting an inherited field:
 
 ```py
 from dataclasses import dataclass
@@ -854,7 +1127,183 @@ class MyFrozenClass:
 class MyFrozenChildClass(MyFrozenClass): ...
 
 frozen = MyFrozenChildClass()
-del frozen.x  # TODO this should emit an [invalid-assignment]
+
+# revealed: Overload[(name: Literal["x"]) -> Never, (name: str) -> None]
+reveal_type(frozen.__delattr__)
+
+del frozen.x  # error: [invalid-assignment]
+```
+
+A frozen dataclass does not make a subclass's read-only property safe to delete:
+
+```py
+from dataclasses import dataclass
+
+@dataclass(frozen=True)
+class Frozen:
+    x: int = 1
+
+class ReadOnlyChild(Frozen):
+    @property
+    def y(self) -> int:
+        return 1
+
+# error: [invalid-assignment] "Cannot delete read-only property `y` on object of type `ReadOnlyChild`"
+del ReadOnlyChild().y
+```
+
+Deleting a property is also invalid when its deleter never returns:
+
+```py
+from typing import NoReturn
+
+class RejectingPropertyChild(Frozen):
+    @property
+    def y(self) -> int:
+        return 1
+
+    @y.deleter
+    def y(self) -> NoReturn:
+        raise AttributeError("y")
+
+# error: [invalid-assignment] "Cannot delete attribute `y` on type `RejectingPropertyChild` whose `__delete__` method returns `Never`/`NoReturn`"
+del RejectingPropertyChild().y
+```
+
+When another base class rejects deletion, the frozen dataclass must not hide its `__delattr__`
+method:
+
+```py
+class RejectsDeletion:
+    y: int = 1
+
+    def __delattr__(self, name: str) -> NoReturn:
+        raise AttributeError(name)
+
+class ChildWithRejectingBase(Frozen, RejectsDeletion): ...
+
+# error: [invalid-assignment] "Cannot delete attribute `y` on type `ChildWithRejectingBase` whose `__delattr__` method returns `Never`/`NoReturn`"
+del ChildWithRejectingBase().y
+```
+
+A second base class can customize deletion of an ordinary attribute:
+
+```py
+class AllowsDeletion:
+    y: int = 1
+
+    def __delattr__(self, name: str) -> None: ...
+
+class ChildWithAllowingBase(Frozen, AllowsDeletion): ...
+
+del ChildWithAllowingBase().y
+```
+
+A later `__delattr__` can forward to `object.__delattr__`, which still invokes data descriptors:
+
+```py
+class ForwardsDeletion:
+    def __delattr__(self, name: str) -> None:
+        super().__delattr__(name)
+```
+
+A read-only property therefore remains read-only:
+
+```py
+class ReadOnlyDeletionBase(ForwardsDeletion):
+    @property
+    def y(self) -> int:
+        return 1
+
+class ChildWithReadOnlyDeletion(Frozen, ReadOnlyDeletionBase): ...
+
+# error: [invalid-assignment] "Cannot delete read-only property `y` on object of type `ChildWithReadOnlyDeletion`"
+del ChildWithReadOnlyDeletion().y
+```
+
+A property deleter that never returns also prevents deletion:
+
+```py
+class TerminalDeletionBase(ForwardsDeletion):
+    @property
+    def y(self) -> int:
+        return 1
+
+    @y.deleter
+    def y(self) -> NoReturn:
+        raise AttributeError
+
+class ChildWithTerminalDeletion(Frozen, TerminalDeletionBase): ...
+
+# error: [invalid-assignment] "Cannot delete attribute `y` on type `ChildWithTerminalDeletion` whose `__delete__` method returns `Never`/`NoReturn`"
+del ChildWithTerminalDeletion().y
+```
+
+The same rule applies to a custom descriptor whose deleter never returns:
+
+```py
+class TerminalDeleteDescriptor:
+    def __get__(self, instance: object, owner: type | None = None) -> int:
+        return 1
+
+    def __delete__(self, instance: object) -> NoReturn:
+        raise AttributeError
+
+class TerminalDescriptorDeletionBase(ForwardsDeletion):
+    y: TerminalDeleteDescriptor = TerminalDeleteDescriptor()
+
+class ChildWithTerminalDescriptorDeletion(Frozen, TerminalDescriptorDeletionBase): ...
+
+# error: [invalid-assignment] "Cannot delete attribute `y` on type `ChildWithTerminalDescriptorDeletion` whose `__delete__` method returns `Never`/`NoReturn`"
+del ChildWithTerminalDescriptorDeletion().y
+```
+
+An ordinary attribute defined on a subclass can also be deleted:
+
+```py
+class ChildWithOwnAttribute(Frozen):
+    y: int = 1
+
+deletable = ChildWithOwnAttribute()
+deletable.y = 2
+del deletable.y
+```
+
+A subclass can replace the inherited `__delattr__`, but a method that returns `None` is an invalid
+override of the frozen base's method, which returns `Never`. The overriding method still controls
+deletion on both that subclass and its subclasses:
+
+```py
+class ChildWithDeletionOverride(Frozen):
+    # error: [incompatible-method-override]
+    def __delattr__(self, name: str) -> None: ...
+
+class GrandchildWithDeletionOverride(ChildWithDeletionOverride): ...
+
+del ChildWithDeletionOverride().x
+del GrandchildWithDeletionOverride().x
+```
+
+A read-only property remains protected when the frozen base is a specialized `Generic[T]` dataclass:
+
+```py
+class ReadOnlyGenericChild(GenericFrozen[int]):
+    @property
+    def y(self) -> int:
+        return 1
+
+# error: [invalid-assignment] "Cannot delete read-only property `y` on object of type `ReadOnlyGenericChild`"
+del ReadOnlyGenericChild(1).y
+```
+
+The Python 3.12 type-parameter syntax must also preserve a `__delattr__` method defined by another
+base class:
+
+```py
+class RejectingTypeParameterChild(TypeParameterFrozen[int], RejectsDeletion): ...
+
+# error: [invalid-assignment] "Cannot delete attribute `y` on type `RejectingTypeParameterChild` whose `__delattr__` method returns `Never`/`NoReturn`"
+del RejectingTypeParameterChild(1).y
 ```
 
 ### frozen/non-frozen inheritance
@@ -879,23 +1328,21 @@ class Child(FrozenBase):
 
 ```snapshot
 error[invalid-frozen-dataclass-subclass]: Non-frozen dataclass cannot inherit from frozen dataclass
- --> src/foo.py:7:1
+ --> src/foo.py:9:7
   |
 7 | @dataclass
   | ---------- `Child` dataclass parameters
 8 | # snapshot: invalid-frozen-dataclass-subclass
 9 | class Child(FrozenBase):
   |       ^^^^^^----------^ Subclass `Child` is not frozen but base class `FrozenBase` is
-  |
 info: This causes the class creation to fail
 info: Base class definition
- --> src/foo.py:3:1
+ --> src/foo.py:4:7
   |
 3 | @dataclass(frozen=True)
   | ----------------------- `FrozenBase` dataclass parameters
 4 | class FrozenBase:
   |       ^^^^^^^^^^ `FrozenBase` definition
-  |
 ```
 
 Frozen dataclasses inheriting from non-frozen dataclasses are also illegal:
@@ -988,7 +1435,7 @@ class NoMatchArgs:
     x: int
     y: str
 
-NoMatchArgs.__match_args__  # error: [unresolved-attribute]
+NoMatchArgs.__match_args__  # error: [missing-attribute]
 ```
 
 ### `kw_only`
@@ -1010,7 +1457,7 @@ class A:
     y: int
 
 # error: [missing-argument] "No arguments provided for required parameters `x`, `y`"
-# error: [too-many-positional-arguments] "Too many positional arguments: expected 0, got 2"
+# error: [too-many-positional-arguments] "Too many positional arguments: expected 1, got 3"
 a = A(1, 2)
 a = A(x=1, y=2)
 ```
@@ -1025,7 +1472,7 @@ class A:
     a: str = field(kw_only=False)
     b: int = 0
 
-reveal_type(A.__init__)  # revealed:(self: A, a: str, *, b: int = 0) -> None
+reveal_type(A.__init__)  # revealed:(self: A, /, a: str, *, b: int = 0) -> None
 
 A("hi")
 ```
@@ -1080,7 +1527,7 @@ The class-level `kw_only` parameter can be overridden per-field.
 class KwOnlyClassWithPositionalField:
     x: int = 1
     y: str = field(kw_only=False, default="hello")
-    # error: [dataclass-field-order] "Required field `z` cannot be defined after fields with default values"
+    # error: [invalid-dataclass-field-order] "Required field `z` cannot be defined after fields with default values"
     z: float = field(kw_only=False)
 ```
 
@@ -1100,6 +1547,26 @@ from dataclasses import dataclass
 class A:
     x: int
     y: int
+```
+
+The field-level argument is also ignored, so fields remain positional and still participate in
+constructor ordering:
+
+```py
+from dataclasses import dataclass, field
+
+@dataclass
+class PositionalField:
+    value: int = field(default=1, kw_only=True)
+
+reveal_type(PositionalField.__init__)  # revealed: (self: PositionalField, /, value: int = 1) -> None
+
+PositionalField(1)
+
+@dataclass
+class InvalidFieldOrder:
+    optional: int = field(default=1, kw_only=True)
+    required: str  # error: [invalid-dataclass-field-order]
 ```
 
 ### `kw_only` - Python 3.13
@@ -1175,7 +1642,7 @@ class Outer(Inner):
     outer: int
 
 # Inherited field `inner` is positional, new field `outer` is keyword-only
-reveal_type(Outer.__init__)  # revealed: (self: Outer, inner: int, *, outer: int) -> None
+reveal_type(Outer.__init__)  # revealed: (self: Outer, /, inner: int, *, outer: int) -> None
 
 Outer(0, outer=5)  # OK
 Outer(inner=0, outer=5)  # Also OK
@@ -1201,7 +1668,7 @@ class Child(Parent):
 
 # `a` is positional (from parent), `b` is keyword-only (from parent's KW_ONLY),
 # `c` is keyword-only (from child's kw_only=True)
-reveal_type(Child.__init__)  # revealed: (self: Child, a: int, *, b: str, c: bytes) -> None
+reveal_type(Child.__init__)  # revealed: (self: Child, /, a: int, *, b: str, c: bytes) -> None
 
 Child(1, b="hello", c=b"world")  # OK
 # error: [missing-argument] "No arguments provided for required parameters `b`, `c`"
@@ -1225,7 +1692,7 @@ class Derived(Base):
     z: bytes
 
 # `x` and `y` are positional, `z` is keyword-only (from Derived's KW_ONLY)
-reveal_type(Derived.__init__)  # revealed: (self: Derived, x: int, y: str, *, z: bytes) -> None
+reveal_type(Derived.__init__)  # revealed: (self: Derived, /, x: int, y: str, *, z: bytes) -> None
 
 Derived(1, "hello", z=b"world")  # OK
 # error: [missing-argument]
@@ -1248,7 +1715,7 @@ class PositionalChild(KwOnlyParent):
     child_field: str
 
 # `child_field` is positional (child's default), `parent_field` stays keyword-only
-reveal_type(PositionalChild.__init__)  # revealed: (self: PositionalChild, child_field: str, *, parent_field: int) -> None
+reveal_type(PositionalChild.__init__)  # revealed: (self: PositionalChild, /, child_field: str, *, parent_field: int) -> None
 
 PositionalChild("hello", parent_field=1)  # OK
 # error: [missing-argument]
@@ -1271,7 +1738,7 @@ class A:
     y: int
 
 # revealed: Unknown
-# error: [unresolved-attribute]
+# error: [missing-attribute]
 reveal_type(A.__slots__)
 
 @dataclass(slots=True)
@@ -1282,10 +1749,68 @@ class B:
 reveal_type(B.__slots__)  # revealed: tuple[Literal["x"], Literal["y"]]
 ```
 
+A dataclass cannot generate slots when its class body already defines `__slots__`. The invalid
+dataclass should produce only the dataclass error, not additional errors for its fields.
+
+```py
+@dataclass(slots=True)
+class ExistingSlots:  # error: [invalid-dataclass] "Dataclass `ExistingSlots` cannot combine `slots=True` with manually assigned `__slots__`"
+    value: int
+    __slots__ = ()
+```
+
+An explicit `__slots__` declaration remains valid when slot generation is disabled.
+
+```py
+@dataclass(slots=False)
+class ValidExistingSlots:
+    __slots__ = ("value",)
+    value: int
+```
+
+An explicit `__slots__` declaration also conflicts when its names are not statically known.
+
+```py
+def choose_slots() -> tuple[str, ...]:
+    return ("value",)
+
+@dataclass(slots=True)
+class DynamicExistingSlots:  # error: [invalid-dataclass] "Dataclass `DynamicExistingSlots` cannot combine `slots=True` with manually assigned `__slots__`"
+    value: int
+    __slots__ = choose_slots()
+```
+
+A bare annotation does not bind `__slots__` in the runtime class namespace, so it does not prevent
+the dataclass from generating slots.
+
+```py
+from typing import ClassVar
+
+@dataclass(slots=True)
+class AnnotatedSlots:
+    __slots__: ClassVar[tuple[str, ...]]
+    value: int
+
+reveal_type(AnnotatedSlots.__slots__)  # revealed: tuple[Literal["value"]]
+```
+
+Like other class attributes, `__slots__` assignments inside `TYPE_CHECKING` blocks are visible to
+static analysis.
+
+```py
+from typing import TYPE_CHECKING
+
+@dataclass(slots=True)
+class TypeCheckingSlots:  # error: [invalid-dataclass] "Dataclass `TypeCheckingSlots` cannot combine `slots=True` with manually assigned `__slots__`"
+    value: int
+
+    if TYPE_CHECKING:
+        __slots__ = ("other",)
+```
+
 ### `weakref_slot`
 
-When a dataclass is defined with `weakref_slot=True` on Python >=3.11, the `__weakref__` attribute
-is generated. For now, we do not attempt to infer a more precise type for it.
+On Python 3.11 and later, `weakref_slot=True` creates a `__weakref__` descriptor on the dataclass.
 
 ```toml
 [environment]
@@ -1299,7 +1824,19 @@ from dataclasses import dataclass
 class C:
     x: int
 
-reveal_type(C.__weakref__)  # revealed: Any | None
+reveal_type(C.__weakref__)  # revealed: Any
+reveal_type(C(1).__weakref__)  # revealed: Any
+reveal_type(C.__slots__)  # revealed: tuple[Literal["x"], Literal["__weakref__"]]
+```
+
+A slotted subclass uses the inherited weak-reference slot instead of creating another one.
+
+```py
+@dataclass(slots=True, weakref_slot=True)
+class Child(C):
+    y: int
+
+reveal_type(Child.__slots__)  # revealed: tuple[Literal["y"]]
 ```
 
 `weakref_slot=True` requires `slots=True`:
@@ -1344,7 +1881,7 @@ from dataclasses import dataclass
 @dataclass(slots=True)
 class C: ...
 
-# error: [unresolved-attribute]
+# error: [missing-attribute]
 reveal_type(C().__weakref__)  # revealed: Unknown
 ```
 
@@ -1372,9 +1909,9 @@ class Foo: ...
 
 # fmt: on
 
-# error: [unresolved-attribute]
+# error: [missing-attribute]
 reveal_type(Foo.__slots__)  # revealed: Unknown
-# error: [unresolved-attribute]
+# error: [missing-attribute]
 reveal_type(Foo.__match_args__)  # revealed: Unknown
 
 # TODO: this actually *does* exist at runtime
@@ -1382,7 +1919,7 @@ reveal_type(Foo.__match_args__)  # revealed: Unknown
 # We could try to model that more fully...?
 # It's not added by the dataclasses machinery, though.
 #
-# error: [unresolved-attribute]
+# error: [missing-attribute]
 reveal_type(Foo.__weakref__)  # revealed: Unknown
 ```
 
@@ -1406,11 +1943,22 @@ class C:
     class_variable1: ClassVar[Final[int]] = 1
     class_variable2: ClassVar[Final[int]] = 1
 
-reveal_type(C.__init__)  # revealed:(self: C, instance_variable_no_default: int, instance_variable: int = 1) -> None
+reveal_type(C.__init__)  # revealed:(self: C, /, instance_variable_no_default: int, instance_variable: int = 1) -> None
 
 c = C(1)
 # error: [invalid-assignment] "Cannot assign to final attribute `instance_variable` on type `C`"
 c.instance_variable = 2
+```
+
+A bare `Final` field uses its default value to infer the constructor parameter type.
+
+```py
+@dataclass
+class Image:
+    data: Final = bytes.fromhex("fd")
+
+reveal_type(Image(b"bytes").data)  # revealed: bytes
+Image("fd")  # error: [invalid-argument-type]
 ```
 
 ## Inheritance
@@ -1476,6 +2024,327 @@ Derived(1, "a")
 Derived(True)
 ```
 
+### Required fields inherited from stub dataclasses
+
+An annotation without an assigned value in a stub does not give a dataclass field a default.
+
+`base.pyi`:
+
+```pyi
+from dataclasses import dataclass
+
+@dataclass
+class Base:
+    required: int
+```
+
+The inherited field remains required in both constructors, and adding another required field does
+not introduce a field-ordering violation.
+
+```py
+from dataclasses import dataclass
+from base import Base
+
+@dataclass
+class Child(Base):
+    added: str
+
+reveal_type(Base.__init__)  # revealed: (self: Base, /, required: int) -> None
+reveal_type(Child.__init__)  # revealed: (self: Child, /, required: int, added: str) -> None
+
+Base(1)
+Child(1, "value")
+
+# error: [missing-argument] "No argument provided for required parameter `required`"
+Base()
+
+# error: [missing-argument] "No argument provided for required parameter `added`"
+Child(1)
+```
+
+### Defaulted fields inherited from stub dataclasses
+
+An ellipsis assigned to a stub field indicates an actual default.
+
+`base.pyi`:
+
+```pyi
+from dataclasses import dataclass
+
+@dataclass
+class EllipsisDefault:
+    required: int
+    optional: int = ...
+```
+
+The field produces an optional constructor parameter, so adding a required field in a subclass is
+invalid.
+
+```py
+from dataclasses import dataclass
+from base import EllipsisDefault
+
+reveal_type(EllipsisDefault.__init__)  # revealed: (self: EllipsisDefault, /, required: int, optional: int = ...) -> None
+
+EllipsisDefault(1)
+
+@dataclass
+class InvalidEllipsisChild(EllipsisDefault):
+    added: str  # error: [invalid-dataclass-field-order]
+```
+
+### Required fields after inherited defaults
+
+A required positional field cannot follow a positional field with a default inherited from a
+dataclass base.
+
+```toml
+[environment]
+python-version = "3.10"
+```
+
+```py
+from dataclasses import dataclass, field
+
+@dataclass
+class DefaultedBase:
+    x: int = 1
+
+@dataclass
+class InvalidChild(DefaultedBase):
+    # error: [invalid-dataclass-field-order] "Required field `y` cannot be defined after fields with default values"
+    y: int
+```
+
+A default factory also makes an inherited field optional.
+
+```py
+@dataclass
+class DefaultFactoryBase:
+    x: list[int] = field(default_factory=list)
+
+@dataclass
+class InvalidDefaultFactoryChild(DefaultFactoryBase):
+    # error: [invalid-dataclass-field-order]
+    y: int
+```
+
+An ordering violation already present in an ancestor is not reported again on its descendants.
+
+```py
+@dataclass
+class InvalidAncestor:
+    optional: int = 1
+    required: int  # error: [invalid-dataclass-field-order]
+
+@dataclass
+class ChildOfInvalidAncestor(InvalidAncestor):
+    pass
+
+@dataclass
+class GrandchildOfInvalidAncestor(ChildOfInvalidAncestor):
+    pass
+```
+
+Suppressing the original diagnostic also suppresses that inherited violation throughout the
+hierarchy.
+
+```py
+@dataclass
+class IgnoredInvalidAncestor:
+    optional: int = 1
+    required: int  # ty: ignore[invalid-dataclass-field-order]
+
+@dataclass
+class ChildOfIgnoredAncestor(IgnoredInvalidAncestor):
+    pass
+
+@dataclass
+class GrandchildOfIgnoredAncestor(ChildOfIgnoredAncestor):
+    pass
+```
+
+Redeclaring fields can introduce a new violation even when the same required field had an ignored
+violation in an ancestor.
+
+```py
+@dataclass
+class IgnoredViolationsBase:
+    first: int = 1
+    second: int  # ty: ignore[invalid-dataclass-field-order]
+    third: int  # ty: ignore[invalid-dataclass-field-order]
+
+@dataclass
+class NewlyInvalidOverride(IgnoredViolationsBase):
+    first: int = field()
+    second: int = 1
+    third: int = field()  # error: [invalid-dataclass-field-order]
+```
+
+Combining independently valid bases can introduce a new ordering violation even when the child
+declares no fields.
+
+```py
+@dataclass
+class DefaultOnlyBase:
+    optional: int = 1
+
+@dataclass
+class RequiredOnlyBase:
+    required: int
+
+@dataclass
+class InvalidMergedBases(RequiredOnlyBase, DefaultOnlyBase):  # error: [invalid-dataclass-field-order]
+    pass
+
+@dataclass
+class ValidMergedBases(DefaultOnlyBase, RequiredOnlyBase):
+    pass
+```
+
+Inherited fields that are keyword-only or excluded from `__init__` do not affect positional field
+ordering, and a required child field can itself be keyword-only.
+
+```py
+@dataclass
+class KeywordOnlyBase:
+    x: int = field(default=1, kw_only=True)
+
+@dataclass
+class ValidKeywordOnlyBaseChild(KeywordOnlyBase):
+    y: int
+
+@dataclass
+class NonInitBase:
+    x: int = field(default=1, init=False)
+
+@dataclass
+class ValidNonInitBaseChild(NonInitBase):
+    y: int
+
+@dataclass
+class ValidKeywordOnlyChild(DefaultedBase):
+    y: int = field(kw_only=True)
+```
+
+Overriding a field preserves its original position in the inherited field order. Removing its
+default permits later required fields, while introducing a default before another inherited required
+field is invalid.
+
+```py
+@dataclass
+class ValidRequiredOverride(DefaultedBase):
+    x: int = field()
+    y: int
+
+@dataclass
+class RequiredBase:
+    first: int
+    second: int
+
+@dataclass
+class InvalidDefaultOverride(RequiredBase):  # error: [invalid-dataclass-field-order]
+    first: int = 1
+```
+
+### Class variables overriding inherited fields
+
+Redeclaring an inherited instance field as a class variable removes it from the generated
+constructor and positional ordering checks. The override itself remains invalid.
+
+```py
+from dataclasses import InitVar, dataclass, field
+from typing import ClassVar
+
+@dataclass
+class DefaultedFieldBase:
+    x: int = 1
+
+@dataclass
+class ClassVariableOverride(DefaultedFieldBase):
+    x: ClassVar[int] = 1  # error: [incompatible-attribute-override]
+    y: int
+
+reveal_type(ClassVariableOverride.__init__)  # revealed: (self: ClassVariableOverride, /, y: int) -> None
+
+@dataclass
+class InheritedClassVariableOverride(ClassVariableOverride):
+    z: int
+
+# revealed: (self: InheritedClassVariableOverride, /, y: int, z: int) -> None
+reveal_type(InheritedClassVariableOverride.__init__)
+```
+
+A class variable declared by an undecorated intermediate class does not remove the inherited
+dataclass field.
+
+```py
+class OrdinaryClassVariableOverride(DefaultedFieldBase):
+    x: ClassVar[int] = 1  # error: [incompatible-attribute-override]
+
+@dataclass
+class DataclassAfterOrdinaryOverride(OrdinaryClassVariableOverride):
+    y: int  # error: [invalid-dataclass-field-order]
+```
+
+An annotation-only class variable also masks the inherited instance field.
+
+```py
+@dataclass
+class AnnotationOnlyClassVariableOverride(DefaultedFieldBase):
+    x: ClassVar[int]  # error: [incompatible-attribute-override]
+    y: int
+
+# revealed: (self: AnnotationOnlyClassVariableOverride, /, y: int) -> None
+reveal_type(AnnotationOnlyClassVariableOverride.__init__)
+```
+
+Restoring an instance field in a later subclass preserves the field's original inherited position.
+
+```py
+@dataclass
+class RestoredInstanceField(ClassVariableOverride):
+    x: int = field()  # error: [incompatible-attribute-override]
+
+reveal_type(RestoredInstanceField.__init__)  # revealed: (self: RestoredInstanceField, /, x: int, y: int) -> None
+```
+
+An initialization-only field overrides an inherited class variable and remains a constructor
+parameter.
+
+```py
+@dataclass
+class ClassVariableBase:
+    value: ClassVar[int]
+
+@dataclass
+class InitializationVariableOverride(ClassVariableBase):
+    value: InitVar[int]
+
+reveal_type(InitializationVariableOverride.__init__)  # revealed: (self: InitializationVariableOverride, /, value: int) -> None
+InitializationVariableOverride(1)
+```
+
+### Fields named after generated dataclass attributes
+
+Fields named after generated dataclass attributes are still ordinary constructor parameters.
+
+```py
+from dataclasses import dataclass
+
+@dataclass
+class DataclassFieldsConstructorField:
+    __dataclass_fields__: int
+
+DataclassFieldsConstructorField(1)
+
+@dataclass
+class DataclassParamsConstructorField:
+    __dataclass_params__: int
+
+DataclassParamsConstructorField(1)
+```
+
 ### Overwriting attributes from base class
 
 The following example comes from the
@@ -1497,7 +2366,7 @@ class C(Base):
     z: int = 10
     x: int = 15
 
-reveal_type(C.__init__)  # revealed:(self: C, x: int = 15, y: int = 0, z: int = 10) -> None
+reveal_type(C.__init__)  # revealed:(self: C, /, x: int = 15, y: int = 0, z: int = 10) -> None
 ```
 
 ## Conditionally defined fields
@@ -1520,7 +2389,7 @@ class C:
     if 1 + 2 == 4:
         never_present: bool
 
-reveal_type(C.__init__)  # revealed: (self: C, normal: int, always_present: str) -> None
+reveal_type(C.__init__)  # revealed: (self: C, /, normal: int, always_present: str) -> None
 ```
 
 ### Dynamic conditions
@@ -1541,7 +2410,7 @@ class C:
     if flag():
         conditionally_present: str
 
-reveal_type(C.__init__)  # revealed: (self: C, normal: int, conditionally_present: str) -> None
+reveal_type(C.__init__)  # revealed: (self: C, /, normal: int, conditionally_present: str) -> None
 ```
 
 ## Generic dataclasses
@@ -1582,20 +2451,20 @@ from dataclasses import dataclass
 class Wrap[T]:
     data: T
 
-reveal_type(Wrap[int].__init__)  # revealed: (self: Wrap[int], data: int) -> None
+reveal_type(Wrap[int].__init__)  # revealed: (self: Wrap[int], /, data: int) -> None
 
 @dataclass
 class WrappedInt(Wrap[int]):
     other_field: str
 
-reveal_type(WrappedInt.__init__)  # revealed: (self: WrappedInt, data: int, other_field: str) -> None
+reveal_type(WrappedInt.__init__)  # revealed: (self: WrappedInt, /, data: int, other_field: str) -> None
 
 # Make sure that another generic type parameter does not affect the `data` field
 @dataclass
 class WrappedIntAndExtraData[T](Wrap[int]):
     extra_data: T
 
-# revealed: (self: WrappedIntAndExtraData[bytes], data: int, extra_data: bytes) -> None
+# revealed: (self: WrappedIntAndExtraData[bytes], /, data: int, extra_data: bytes) -> None
 reveal_type(WrappedIntAndExtraData[bytes].__init__)
 ```
 
@@ -1619,11 +2488,10 @@ class ChildOfParentDataclass[T](ParentDataclass[T]): ...
 def uses_dataclass[T](x: T) -> ChildOfParentDataclass[T]:
     return ChildOfParentDataclass(x)
 
-# TODO: ParentDataclass.__init__ should show generic types, not Unknown
-# revealed: (self: ParentDataclass[Unknown], value: Unknown) -> None
+# revealed: [T](self: ParentDataclass[T], /, value: T) -> None
 reveal_type(ParentDataclass.__init__)
 
-# revealed: [T](self: ParentDataclass[T], value: T) -> None
+# revealed: [T](self: ParentDataclass[T], /, value: T) -> None
 reveal_type(ChildOfParentDataclass.__init__)
 
 result_int = uses_dataclass(42)
@@ -1658,7 +2526,7 @@ class UppercaseString:
 class C:
     upper: UppercaseString = UppercaseString()
 
-reveal_type(C.__init__)  # revealed: (self: C, upper: str = ...) -> None
+reveal_type(C.__init__)  # revealed: (self: C, /, upper: str = ...) -> None
 
 c = C("abc")
 reveal_type(c.upper)  # revealed: str
@@ -1704,7 +2572,7 @@ class ConvertToLength:
 class C:
     converter: ConvertToLength = ConvertToLength()
 
-reveal_type(C.__init__)  # revealed: (self: C, converter: str = "") -> None
+reveal_type(C.__init__)  # revealed: (self: C, /, converter: str = "") -> None
 
 c = C("abc")
 reveal_type(c.converter)  # revealed: int
@@ -1743,7 +2611,7 @@ class AcceptsStrAndInt:
 class C:
     field: AcceptsStrAndInt = AcceptsStrAndInt()
 
-reveal_type(C.__init__)  # revealed: (self: C, field: str | int = ...) -> None
+reveal_type(C.__init__)  # revealed: (self: C, /, field: str | int = ...) -> None
 ```
 
 ### Intersections of descriptor `__set__` types
@@ -1778,7 +2646,7 @@ class C:
         DescA(),
     )
 
-reveal_type(C.__init__)  # revealed: (self: C, field: A & B = ...) -> None
+reveal_type(C.__init__)  # revealed: (self: C, /, field: A & B = ...) -> None
 ```
 
 ## `dataclasses.field`
@@ -1826,6 +2694,31 @@ But calling `asdict` on the class object is not allowed:
 asdict(Foo)
 ```
 
+## `dataclasses.is_dataclass`
+
+`is_dataclass` recognizes both dataclass instances and dataclass classes. A concrete dataclass
+instance always satisfies the `DataclassInstance` protocol:
+
+```py
+from dataclasses import dataclass, is_dataclass
+
+@dataclass
+class Event:
+    x: int
+
+def check(event: Event) -> None:
+    if not is_dataclass(event):
+        reveal_type(event)  # revealed: Never
+```
+
+This also works for class objects:
+
+```py
+def check_class(event_type: type[Event]) -> None:
+    if not is_dataclass(event_type):
+        reveal_type(event_type)  # revealed: Never
+```
+
 ## `dataclasses.KW_ONLY`
 
 If an attribute is annotated with `dataclasses.KW_ONLY`, it is not added to the synthesized
@@ -1847,7 +2740,7 @@ class C:
     _: KW_ONLY
     y: str
 
-reveal_type(C.__init__)  # revealed: (self: C, x: int, *, y: str) -> None
+reveal_type(C.__init__)  # revealed: (self: C, /, x: int, *, y: str) -> None
 
 # snapshot: missing-argument
 # snapshot: too-many-positional-arguments
@@ -1862,15 +2755,13 @@ error[missing-argument]: No argument provided for required parameter `y`
    |
 13 | C(3, "")
    | ^^^^^^^^
-   |
 
 
-error[too-many-positional-arguments]: Too many positional arguments: expected 1, got 2
+error[too-many-positional-arguments]: Too many positional arguments: expected 2, got 3
   --> src/mdtest_snippet.py:13:6
    |
 13 | C(3, "")
    |      ^^
-   |
 ```
 
 Declaration order still controls `KW_ONLY` when a later field name was already referenced by an
@@ -1883,7 +2774,7 @@ class ShadowedOrder:
     _: KW_ONLY
     int: int
 
-reveal_type(ShadowedOrder.__init__)  # revealed: (self: ShadowedOrder, x: int, *, int: int) -> None
+reveal_type(ShadowedOrder.__init__)  # revealed: (self: ShadowedOrder, /, x: int, *, int: int) -> None
 ```
 
 Using `KW_ONLY` to annotate more than one field in a dataclass causes a `TypeError` to be raised at
@@ -1898,7 +2789,7 @@ class Fails:  # error: [duplicate-kw-only]
     d: KW_ONLY
     e: bytes
 
-reveal_type(Fails.__init__)  # revealed: (self: Fails, a: int, *, c: str, e: bytes) -> None
+reveal_type(Fails.__init__)  # revealed: (self: Fails, /, a: int, *, c: str, e: bytes) -> None
 ```
 
 This also works if `KW_ONLY` is used in a conditional branch:
@@ -1937,7 +2828,7 @@ class E(D):
 # This should work: x=1 (positional), z=b"foo" (positional), y="foo" (keyword-only)
 E(1, b"foo", y="foo")
 
-reveal_type(E.__init__)  # revealed: (self: E, x: int, z: bytes, *, y: str) -> None
+reveal_type(E.__init__)  # revealed: (self: E, /, x: int, z: bytes, *, y: str) -> None
 ```
 
 ## Other special cases
@@ -1953,7 +2844,7 @@ import dataclasses
 class C:
     x: str
 
-reveal_type(C.__init__)  # revealed: (self: C, x: str) -> None
+reveal_type(C.__init__)  # revealed: (self: C, /, x: str) -> None
 ```
 
 ### Dataclass with custom `__init__` method
@@ -2078,7 +2969,7 @@ reveal_mro(Person)  # revealed: (<class 'Person'>, <class 'object'>)
 The generated methods have the following signatures:
 
 ```py
-reveal_type(Person.__init__)  # revealed: (self: Person, name: str, age: int | None = None) -> None
+reveal_type(Person.__init__)  # revealed: (self: Person, /, name: str, age: int | None = None) -> None
 
 reveal_type(Person.__repr__)  # revealed: def __repr__(self) -> str
 
@@ -2105,14 +2996,14 @@ from ty_extensions._internal import CallableTypeOf, TypeOf, is_subtype_of, is_as
 class C:
     x: int
 
-reveal_type(C.__init__)  # revealed: (self: C, x: int) -> None
+reveal_type(C.__init__)  # revealed: (self: C, /, x: int) -> None
 reveal_type(type(C.__init__))  # revealed: <class 'FunctionType'>
 
 # We can access attributes that are defined on functions:
 reveal_type(type(C.__init__).__code__)  # revealed: CodeType
 reveal_type(C.__init__.__code__)  # revealed: CodeType
 
-def equivalent_signature(self: C, x: int) -> None:
+def equivalent_signature(self: C, /, x: int) -> None:
     pass
 
 type DunderInitType = TypeOf[C.__init__]

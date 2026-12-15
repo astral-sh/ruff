@@ -1,9 +1,17 @@
-# ruff: noqa: PYI021
+"""
+Internal-only symbols for special forms and type-system tests.
+
+Some symbols provide definitions and on-hover documentation for special forms. Others exist only as
+helpers for ty's tests. None of these symbols are intended to be directly imported by end users.
+"""
+
+import collections.abc
+import sys
 import types
 from enum import Enum
-from typing import Any, Protocol, _SpecialForm
+from typing import Any, ClassVar, Protocol, _SpecialForm
 
-from typing_extensions import LiteralString, Self, TypeForm  # noqa: UP035
+from typing_extensions import LiteralString, Self, TypeForm
 
 # -------------
 # Special forms
@@ -49,6 +57,15 @@ ordinary `Callable[...]` types in type-theoretic tests.
 # Types
 # -----
 
+Unknown: _SpecialForm
+"""
+`Unknown` is a dynamic type inferred due to missing type information or an inference error.
+
+ty infers `Unknown` for unannotated values with insufficient type information. It also uses it as a
+fallback after certain type errors. This contrasts with `Any`, which represents an *explicitly*
+annotated dynamic type. Like `Any`, however, it is a dynamic type, so ty allows any operation on it.
+"""
+
 Todo: _SpecialForm
 """
 `@Todo` is a dynamic type inferred due to a known missing feature or incomplete implementation in
@@ -75,11 +92,65 @@ Unlike `Unknown`, it does not represent missing type information. It is an inter
 used by ty and cannot be used in annotations.
 """
 
+class NamedTupleLike(Protocol):
+    """
+    A protocol describing an interface that should be satisfied by all named tuples
+    created using `typing.NamedTuple` or `collections.namedtuple`.
+    """
+
+    # _fields is defined as `tuple[Any, ...]` rather than `tuple[str, ...]` so
+    # that instances of actual `NamedTuple` classes with more precise `_fields`
+    # types are considered assignable to this protocol (protocol attribute members
+    # are invariant, and `tuple[str, str]` is not invariantly assignable to
+    # `tuple[str, ...]`).
+    _fields: ClassVar[tuple[Any, ...]]
+    _field_defaults: ClassVar[dict[str, Any]]
+    @classmethod
+    def _make(cls: type[Self], iterable: collections.abc.Iterable[Any]) -> Self: ...
+    def _asdict(self, /) -> dict[str, Any]: ...
+
+    # Positional arguments aren't actually accepted by these methods at runtime,
+    # but adding the `*args` parameters means that all `NamedTuple` classes
+    # are understood as assignable to this protocol due to the special case
+    # outlined in https://typing.python.org/en/latest/spec/callables.html#meaning-of-in-callable:
+    #
+    # > If the input signature in a function definition includes both a
+    # > `*args` and `**kwargs` parameter and both are typed as `Any`
+    # > (explicitly or implicitly because it has no annotation), a type
+    # > checker should treat this as the equivalent of `...`.
+    def _replace(self, *args, **kwargs) -> Self: ...
+    if sys.version_info >= (3, 13):
+        def __replace__(self, *args, **kwargs) -> Self: ...
+
 # -----------
 # Constraints
 # -----------
 
+class ConstraintSetSolution:
+    """One solution path for a constraint set."""
+
 class ConstraintSet:
+    @staticmethod
+    def lower_bound(
+        lower_bound: TypeForm[object],
+        typevar: TypeForm[object],
+    ) -> ConstraintSet:
+        """Returns a constraint set requiring `typevar` to be a supertype of `lower_bound`."""
+
+    @staticmethod
+    def upper_bound(
+        typevar: TypeForm[object],
+        upper_bound: TypeForm[object],
+    ) -> ConstraintSet:
+        """Returns a constraint set requiring `typevar` to be a subtype of `upper_bound`."""
+
+    @staticmethod
+    def equality(
+        typevar: TypeForm[object],
+        value: TypeForm[object],
+    ) -> ConstraintSet:
+        """Returns a constraint set requiring `typevar` to specialize exactly to `value`."""
+
     @staticmethod
     def range(
         lower_bound: TypeForm[object],
@@ -114,19 +185,71 @@ class ConstraintSet:
         `other`.
         """
 
+    def exists(self, typevars: TypeForm[tuple[object, ...]]) -> Self:
+        """
+        Existentially abstracts the given type variables from this constraint set.
+        """
+
     def for_all(self, typevars: TypeForm[tuple[object, ...]]) -> Self:
         """
         Universally abstracts the given type variables from this constraint set.
         """
 
-    def satisfied_by_all_typevars(
-        self, *, inferable: TypeForm[tuple[object, ...]] | None = None
-    ) -> bool:
+    def is_always_satisfied(self, *, inferable: TypeForm[tuple[object, ...]]) -> bool:
         """
-        Returns whether this constraint set is satisfied by all of the typevars
-        that it mentions. You must provide a tuple of the typevars that should
-        be considered `inferable`. All other typevars mentioned in the
-        constraint set will be considered non-inferable.
+        Returns whether this constraint set always holds with the given inferable
+        type variables, without checking their declared bounds or constraints.
+
+        If the computation budget is exceeded, the result has type `bool` rather
+        than a known literal value.
+        """
+
+    def is_never_satisfied(self, *, inferable: TypeForm[tuple[object, ...]]) -> bool:
+        """
+        Returns whether this constraint set never holds with the given inferable
+        type variables, without checking their declared bounds or constraints.
+
+        If the computation budget is exceeded, the result has type `bool` rather
+        than a known literal value.
+        """
+
+    def is_trivially_always_satisfied(self) -> bool:
+        """
+        Returns whether this constraint set is the true terminal BDD.
+
+        A nonterminal BDD returns `False` even if it is semantically always satisfied.
+        """
+
+    def is_trivially_never_satisfied(self) -> bool:
+        """
+        Returns whether this constraint set is the false terminal BDD.
+
+        A nonterminal BDD returns `False` even if it is semantically never satisfied.
+        """
+
+    def solutions_for(
+        self,
+        typevar: TypeForm[object],
+        *,
+        inferable: TypeForm[tuple[object, ...]],
+    ) -> tuple[ConstraintSetSolution, ...] | None:
+        """
+        Returns the explicit solutions inferred for `typevar` across all paths.
+
+        `inferable` specifies all typevars that should be solved for. Every
+        solution path is preserved, with its bindings filtered to `typevar`.
+        Returns `None` if the constraint set is unsatisfiable.
+        """
+
+    def solutions(
+        self, *, inferable: TypeForm[tuple[object, ...]]
+    ) -> tuple[ConstraintSetSolution, ...] | None:
+        """
+        Returns all explicit solutions, preserving path and binding order.
+
+        `inferable` specifies all typevars that should be solved for. Each
+        solution contains the bindings inferred on one satisfying path.
+        Returns `None` if the constraint set is unsatisfiable.
         """
 
     def __bool__(self) -> bool: ...
@@ -174,6 +297,20 @@ def is_subtype_of(ty: TypeForm[object], of: TypeForm[object]) -> ConstraintSet:
     .. _subtype: https://typing.python.org/en/latest/spec/concepts.html#subtype-supertype-and-type-equivalence
     """
 
+def is_constraint_set_subtype_of(
+    ty: TypeForm[object], of: TypeForm[object]
+) -> ConstraintSet:
+    """Returns a constraint set that is satisfied when `ty` is a `subtype`_ of `of`.
+
+    This differs from `is_subtype_of` in how it treats typevars.
+    `is_subtype_of` will assume that all typevars are non-inferable, and will
+    require all possible specializations of a typevar to satisfy the relation.
+    This method will instead return a constraint set describing which
+    specializations (possibly not all of them) satisfy the relation.
+
+    .. _subtype: https://typing.python.org/en/latest/spec/concepts.html#subtype-supertype-and-type-equivalence
+    """
+
 def is_assignable_to(ty: TypeForm[object], to: TypeForm[object]) -> ConstraintSet:
     """Returns a constraint set that is satisfied when `ty` is `assignable`_ to `to`.
 
@@ -205,9 +342,6 @@ def is_disjoint_from(
 
 def is_singleton(ty: TypeForm[object]) -> bool:
     """Returns `True` if `ty` is a singleton type with exactly one inhabitant."""
-
-def is_single_valued(ty: TypeForm[object]) -> bool:
-    """Returns `True` if `ty` is non-empty and all inhabitants compare equal to each other."""
 
 # -------------------
 # Operations on types

@@ -36,6 +36,9 @@ pub struct SemanticSyntaxChecker {
     /// The checker has traversed past the module docstring boundary (i.e. seen any statement in the
     /// module).
     seen_module_docstring_boundary: bool,
+
+    /// Range of the target of the augmented-assignment statement currently being visited, if any
+    augmented_assignment_target: Option<TextRange>,
 }
 
 impl SemanticSyntaxChecker {
@@ -75,14 +78,15 @@ impl SemanticSyntaxChecker {
 
     fn check_stmt<Ctx: SemanticSyntaxContext>(&mut self, stmt: &ast::Stmt, ctx: &Ctx) {
         match stmt {
-            Stmt::ImportFrom(StmtImportFrom {
-                range,
-                module,
-                level,
-                names,
-                is_lazy,
-                ..
-            }) => {
+            Stmt::ImportFrom(import_from) => {
+                let StmtImportFrom {
+                    range,
+                    module,
+                    level,
+                    names,
+                    is_lazy,
+                    ..
+                } = import_from;
                 let mut handled_lazy_error = false;
 
                 if *is_lazy {
@@ -93,6 +97,7 @@ impl SemanticSyntaxChecker {
                     //     lazy import os
                     // with contextlib.nullcontext():
                     //     lazy from sys import path
+                    // lazy from .__future__ import feature
 
                     // test_err lazy_import_invalid_context_py315
                     // # parse_options: {"target-version": "3.15"}
@@ -130,7 +135,7 @@ impl SemanticSyntaxChecker {
                         //     lazy from sys import *
                         Self::add_error(ctx, SemanticSyntaxErrorKind::LazyImportStar, *range);
                         handled_lazy_error = true;
-                    } else if matches!(module.as_deref(), Some("__future__")) {
+                    } else if import_from.is_future_import(ctx.python_version()) {
                         Self::add_error(ctx, SemanticSyntaxErrorKind::LazyFutureImport, *range);
                         handled_lazy_error = true;
                     }
@@ -139,11 +144,19 @@ impl SemanticSyntaxChecker {
                 if handled_lazy_error {
                     // Skip the regular `from`-import validations after reporting the lazy-specific
                     // syntax error with the highest precedence.
-                } else if matches!(module.as_deref(), Some("__future__")) {
+                } else if import_from.is_future_import(ctx.python_version()) {
                     for name in names {
                         if !is_known_future_feature(&name.name) {
                             // test_ok valid_future_feature
                             // from __future__ import annotations
+
+                            // test_ok relative_future_feature_py313
+                            // # parse_options: {"target-version": "3.13"}
+                            // from .__future__ import invalid_feature
+
+                            // test_err relative_future_feature_py312
+                            // # parse_options: {"target-version": "3.12"}
+                            // from .__future__ import invalid_feature
 
                             // test_err invalid_future_feature
                             // from __future__ import invalid_feature
@@ -227,10 +240,19 @@ impl SemanticSyntaxChecker {
                 }
             }
             Stmt::ClassDef(ast::StmtClassDef {
-                type_params: Some(type_params),
+                type_params,
+                arguments,
                 ..
-            })
-            | Stmt::TypeAlias(ast::StmtTypeAlias {
+            }) => {
+                if let Some(type_params) = type_params {
+                    Self::duplicate_type_parameter_name(type_params, ctx);
+                    Self::type_parameter_default_order(type_params, ctx);
+                }
+                if let Some(arguments) = arguments {
+                    Self::duplicate_keyword_args(arguments, ctx);
+                }
+            }
+            Stmt::TypeAlias(ast::StmtTypeAlias {
                 type_params: Some(type_params),
                 ..
             }) => {
@@ -324,7 +346,13 @@ impl SemanticSyntaxChecker {
 
                 if !ctx.in_module_scope() {
                     for name in names {
-                        if !ctx.has_nonlocal_binding(name) {
+                        if ctx.is_bound_parameter(name) {
+                            Self::add_error(
+                                ctx,
+                                SemanticSyntaxErrorKind::NonlocalParameter(name.to_string()),
+                                name.range,
+                            );
+                        } else if !ctx.has_nonlocal_binding(name) {
                             Self::add_error(
                                 ctx,
                                 SemanticSyntaxErrorKind::NonlocalWithoutBinding(name.to_string()),
@@ -769,6 +797,40 @@ impl SemanticSyntaxChecker {
         }
     }
 
+    fn duplicate_keyword_args<Ctx: SemanticSyntaxContext>(args: &ast::Arguments, ctx: &Ctx) {
+        if args.keywords.len() < 2 {
+            return;
+        }
+
+        let mut all_arg_names =
+            FxHashSet::with_capacity_and_hasher(args.keywords.len(), FxBuildHasher);
+
+        for (ident, range) in args
+            .keywords
+            .iter()
+            .filter_map(|keyword| keyword.arg.as_ref().map(|arg| (arg, keyword.range)))
+        {
+            if !all_arg_names.insert(ident.as_str()) {
+                // test_err duplicate_keyword_args
+                // def foo(x): ...
+                // foo(x=1, x=2)
+                // def baz(x, y, z): ...
+                // baz(x, y=1, z=3, y=4)
+
+                // test_ok non_duplicate_keyword_args
+                // def foo(x): ...
+                // foo(x=1)
+                // def bar(x, y, z): ...
+                // foo(x="a", y=1, z=True)
+                Self::add_error(
+                    ctx,
+                    SemanticSyntaxErrorKind::DuplicateKeywordArgument(ident.to_string()),
+                    range,
+                );
+            }
+        }
+    }
+
     fn irrefutable_match_case<Ctx: SemanticSyntaxContext>(stmt: &ast::StmtMatch, ctx: &Ctx) {
         // test_ok irrefutable_case_pattern_at_end
         // match x:
@@ -824,15 +886,15 @@ impl SemanticSyntaxChecker {
         self.check_stmt(stmt, ctx);
 
         // update internal state
+        self.augmented_assignment_target = None;
+
         match stmt {
             Stmt::Expr(StmtExpr { value, .. })
                 if !self.seen_module_docstring_boundary && value.is_string_literal_expr() => {}
-            Stmt::ImportFrom(StmtImportFrom {
-                module, is_lazy, ..
-            }) => {
+            Stmt::ImportFrom(import_from) => {
                 // Allow eager `__future__` imports until we see any other import. Lazy imports,
                 // including `lazy from __future__ import ...`, always close the boundary.
-                if *is_lazy || !matches!(module.as_deref(), Some("__future__")) {
+                if import_from.is_lazy || !import_from.is_future_import(ctx.python_version()) {
                     self.seen_futures_boundary = true;
                 }
             }
@@ -851,6 +913,10 @@ impl SemanticSyntaxChecker {
                         }
                     }
                 }
+                self.seen_futures_boundary = true;
+            }
+            Stmt::AugAssign(ast::StmtAugAssign { target, .. }) => {
+                self.augmented_assignment_target = Some(target.range());
                 self.seen_futures_boundary = true;
             }
             _ => {
@@ -944,9 +1010,7 @@ impl SemanticSyntaxChecker {
                             if version >= PythonVersion::PY39 {
                                 Self::add_error(
                                     ctx,
-                                    SemanticSyntaxErrorKind::WriteToDebug(
-                                        WriteToDebugKind::Delete(version),
-                                    ),
+                                    SemanticSyntaxErrorKind::WriteToDebug(WriteToDebugKind::Delete),
                                     *range,
                                 );
                             }
@@ -977,6 +1041,40 @@ impl SemanticSyntaxChecker {
                     Self::invalid_star_expression(value, ctx);
                 }
                 Self::yield_outside_function(ctx, expr, YieldOutsideFunctionKind::Yield);
+            }
+            Expr::Attribute(ast::ExprAttribute {
+                attr,
+                range,
+                ctx: expr_ctx,
+                ..
+            }) if attr == "__debug__" => {
+                // test_err write_to_debug_attribute_py313
+                // # parse_options: {"target-version": "3.13"}
+                // x.__debug__ = x.__debug__
+                // x.__debug__ += 1
+                // del x.__debug__
+                // x.y += [z for a.__debug__ in c]
+
+                // test_err write_to_debug_attribute_py314
+                // # parse_options: {"target-version": "3.14"}
+                // x.__debug__ = x.__debug__
+                // x.__debug__ += 1
+                // del x.__debug__
+
+                let version = ctx.python_version();
+                let kind = match expr_ctx {
+                    ExprContext::Store if self.augmented_assignment_target != Some(*range) => {
+                        WriteToDebugKind::Store
+                    }
+                    ExprContext::Store if version >= PythonVersion::PY314 => {
+                        WriteToDebugKind::AugAssignAttribute
+                    }
+                    ExprContext::Del if version >= PythonVersion::PY314 => {
+                        WriteToDebugKind::DeleteAttribute
+                    }
+                    _ => return,
+                };
+                Self::add_error(ctx, SemanticSyntaxErrorKind::WriteToDebug(kind), *range);
             }
             Expr::YieldFrom(_) => {
                 Self::yield_outside_function(ctx, expr, YieldOutsideFunctionKind::YieldFrom);
@@ -1017,6 +1115,9 @@ impl SemanticSyntaxChecker {
                     Self::check_identifier(parameter.name(), ctx);
                 }
                 Self::duplicate_parameter_name(parameters, ctx);
+            }
+            Expr::Call(ast::ExprCall { arguments, .. }) => {
+                Self::duplicate_keyword_args(arguments, ctx);
             }
             _ => {}
         }
@@ -1334,12 +1435,21 @@ impl Display for SemanticSyntaxError {
             }
             SemanticSyntaxErrorKind::WriteToDebug(kind) => match kind {
                 WriteToDebugKind::Store => f.write_str("cannot assign to `__debug__`"),
-                WriteToDebugKind::Delete(python_version) => {
-                    write!(
-                        f,
-                        "cannot delete `__debug__` on Python {python_version} (syntax was removed in 3.9)"
-                    )
-                }
+                WriteToDebugKind::Delete => write!(
+                    f,
+                    "cannot delete `__debug__` on Python {} (syntax was removed in 3.9)",
+                    self.python_version,
+                ),
+                WriteToDebugKind::DeleteAttribute => write!(
+                    f,
+                    "cannot delete `__debug__` on Python {} (syntax was removed in 3.14)",
+                    self.python_version,
+                ),
+                WriteToDebugKind::AugAssignAttribute => write!(
+                    f,
+                    "cannot assign to `__debug__` on Python {} (syntax was removed in 3.14)",
+                    self.python_version,
+                ),
             },
             SemanticSyntaxErrorKind::InvalidExpression(kind, position) => {
                 write!(f, "{kind} cannot be used within a {position}")
@@ -1384,6 +1494,9 @@ impl Display for SemanticSyntaxError {
             }
             SemanticSyntaxErrorKind::NonlocalDeclarationAtModuleLevel => {
                 write!(f, "nonlocal declaration not allowed at module level")
+            }
+            SemanticSyntaxErrorKind::DuplicateKeywordArgument(name) => {
+                write!(f, "Duplicate keyword argument `{name}`")
             }
             SemanticSyntaxErrorKind::NonlocalAndGlobal(name) => {
                 write!(f, "name `{name}` is nonlocal and global")
@@ -1430,6 +1543,12 @@ impl Display for SemanticSyntaxError {
                 write!(
                     f,
                     "name `{name}` cannot refer to a parameter and a global variable"
+                )
+            }
+            SemanticSyntaxErrorKind::NonlocalParameter(name) => {
+                write!(
+                    f,
+                    "name `{name}` cannot refer to a parameter and a nonlocal variable"
                 )
             }
             SemanticSyntaxErrorKind::DifferentMatchPatternBindings => {
@@ -1830,6 +1949,17 @@ pub enum SemanticSyntaxErrorKind {
     /// ```
     DuplicateParameter(String),
 
+    /// Represents duplicated keyword arguments in a function call or class definition.
+    ///
+    /// ## Examples
+    ///
+    /// ```python
+    /// def f(x): ...
+    /// f(x=1, x=2)
+    /// class C(metaclass=type, metaclass=type): ...
+    /// ```
+    DuplicateKeywordArgument(String),
+
     /// Represents a nonlocal declaration at module level
     NonlocalDeclarationAtModuleLevel,
 
@@ -1870,6 +2000,13 @@ pub enum SemanticSyntaxErrorKind {
     /// bound in the local scope of the function. Using `global` on them introduces
     /// ambiguity and will result in a `SyntaxError`.
     GlobalParameter(String),
+
+    /// Represents a function parameter that is also declared as `nonlocal`.
+    ///
+    /// Declaring a parameter as `nonlocal` is invalid, since parameters are already
+    /// bound in a local scope of the function. using `nonlocal` on them introduces
+    /// ambiguity and will result in a `SyntaxError`.
+    NonlocalParameter(String),
 
     /// Represents the use of alternative patterns in a `match` statement that bind different names.
     ///
@@ -1981,8 +2118,35 @@ impl Display for InvalidExpressionKind {
 
 #[derive(Debug, Clone, PartialEq, Eq, Hash, get_size2::GetSize)]
 pub enum WriteToDebugKind {
+    /// An assignment to `__debug__`, invalid on all Python versions:
+    ///
+    /// ```py
+    /// __debug__ = 1
+    /// __debug__ += 1
+    /// x.__debug__ = 1
+    /// ```
     Store,
-    Delete(PythonVersion),
+
+    /// A deletion of `__debug__`, invalid since Python 3.9:
+    ///
+    /// ```py
+    /// del __debug__
+    /// ```
+    Delete,
+
+    /// A deletion of a `__debug__` attribute, invalid since Python 3.14:
+    ///
+    /// ```py
+    /// del x.__debug__
+    /// ```
+    DeleteAttribute,
+
+    /// An augmented assignment to a `__debug__` attribute, also invalid since Python 3.14:
+    ///
+    /// ```py
+    /// x.__debug__ += 1
+    /// ```
+    AugAssignAttribute,
 }
 
 fn comprehension_target_names(
@@ -2162,29 +2326,22 @@ impl<'a, Ctx: SemanticSyntaxContext> MatchPatternVisitor<'a, Ctx> {
                     self.visit_pattern(pattern);
                 }
             }
-            Pattern::MatchMapping(ast::PatternMatchMapping {
-                keys,
-                patterns,
-                rest,
-                ..
-            }) => {
-                for pattern in patterns {
-                    self.visit_pattern(pattern);
-                }
-                if let Some(rest) = rest {
-                    self.insert(rest);
-                }
-
+            Pattern::MatchMapping(mapping) => {
                 let mut seen = FxHashSet::default();
-                for key in keys
-                    .iter()
+                let mut rest = None;
+                for item in &mapping.items {
+                    let (key, pattern) = match item {
+                        ast::MappingPatternItem::KeyPatternPair { key, pattern } => (key, pattern),
+                        ast::MappingPatternItem::Rest(name) => {
+                            rest = Some(name);
+                            continue;
+                        }
+                    };
                     // Signed and complex numbers are allowed as keys but are represented as unary
                     // or binary expressions rather than literals.
-                    .filter(|key| {
-                        key.is_literal_expr() || key.is_unary_op_expr() || key.is_bin_op_expr()
-                    })
-                {
-                    if !seen.insert(HashableExpr::from(key)) {
+                    if (key.is_literal_expr() || key.is_unary_op_expr() || key.is_bin_op_expr())
+                        && !seen.insert(HashableExpr::from(key))
+                    {
                         let key_range = key.range();
                         let duplicate_key = self.ctx.source()[key_range].to_string();
                         // test_ok duplicate_match_key_attr
@@ -2226,6 +2383,10 @@ impl<'a, Ctx: SemanticSyntaxContext> MatchPatternVisitor<'a, Ctx> {
                             key_range,
                         );
                     }
+                    self.visit_pattern(pattern);
+                }
+                if let Some(rest) = rest {
+                    self.insert(rest);
                 }
             }
             Pattern::MatchClass(ast::PatternMatchClass { arguments, .. }) => {

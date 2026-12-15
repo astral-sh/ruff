@@ -5,7 +5,7 @@ This module allows high-level and efficient I/O multiplexing, built upon the
 """
 
 import sys
-from _typeshed import FileDescriptor, FileDescriptorLike, Unused
+from _typeshed import FileDescriptor, FileDescriptorLike, FloatInt, Unused
 from abc import ABCMeta, abstractmethod
 from collections.abc import Mapping
 from typing import Any, Final, NamedTuple
@@ -97,7 +97,7 @@ class BaseSelector(metaclass=ABCMeta):
         """
 
     @abstractmethod
-    def select(self, timeout: float | None = None) -> list[tuple[SelectorKey, int]]:
+    def select(self, timeout: FloatInt | None = None) -> list[tuple[SelectorKey, int]]:
         """Perform the actual selection, until some monitored file objects are
         ready or a timeout expires.
 
@@ -145,12 +145,12 @@ class _BaseSelectorImpl(BaseSelector, metaclass=ABCMeta):
 class SelectSelector(_BaseSelectorImpl):
     """Select-based selector."""
 
-    def select(self, timeout: float | None = None) -> list[tuple[SelectorKey, int]]: ...
+    def select(self, timeout: FloatInt | None = None) -> list[tuple[SelectorKey, int]]: ...
 
 class _PollLikeSelector(_BaseSelectorImpl):
     """Base class shared between poll, epoll and devpoll selectors."""
 
-    def select(self, timeout: float | None = None) -> list[tuple[SelectorKey, int]]: ...
+    def select(self, timeout: FloatInt | None = None) -> list[tuple[SelectorKey, int]]: ...
 
 if sys.platform != "win32":
     class PollSelector(_PollLikeSelector):
@@ -172,7 +172,7 @@ if sys.platform != "win32" and sys.platform != "linux":
         """Kqueue-based selector."""
 
         def fileno(self) -> int: ...
-        def select(self, timeout: float | None = None) -> list[tuple[SelectorKey, int]]: ...
+        def select(self, timeout: FloatInt | None = None) -> list[tuple[SelectorKey, int]]: ...
 
 # Not a real class at runtime, it is just a conditional alias to other real selectors.
 # The runtime logic is more fine-grained than a `sys.platform` check;
@@ -180,6 +180,6 @@ if sys.platform != "win32" and sys.platform != "linux":
 class DefaultSelector(_BaseSelectorImpl):
     """Epoll-based selector."""
 
-    def select(self, timeout: float | None = None) -> list[tuple[SelectorKey, int]]: ...
+    def select(self, timeout: FloatInt | None = None) -> list[tuple[SelectorKey, int]]: ...
     if sys.platform != "win32":
         def fileno(self) -> int: ...

@@ -1,11 +1,15 @@
 use std::sync::Arc;
 
 use ruff_db::files::File;
+use ruff_db::system::{SystemPath, SystemPathBuf};
 use ty_combine::Combine;
 use ty_python_semantic::AnalysisSettings;
 use ty_python_semantic::lint::RuleSelection;
 
-use crate::metadata::options::{InnerOverrideOptions, OutputFormat};
+use crate::metadata::options::{
+    AnalysisOptionsContext, InnerOverrideOptions, Options, OutputFormat,
+};
+use crate::script::inline_script_options;
 use crate::{Db, glob::IncludeExcludeFilter};
 
 /// The resolved [`super::Options`] for the project.
@@ -23,6 +27,7 @@ use crate::{Db, glob::IncludeExcludeFilter};
 /// Settings that are part of [`ty_python_core::program::ProgramSettings`] are not included here.
 #[derive(Clone, Debug, Eq, PartialEq, get_size2::GetSize)]
 pub struct Settings {
+    pub(super) baseline: Option<SystemPathBuf>,
     pub(super) rules: Arc<RuleSelection>,
     pub(super) terminal: TerminalSettings,
     pub(super) src: SrcSettings,
@@ -37,15 +42,19 @@ pub struct Settings {
 }
 
 impl Settings {
-    pub fn rules(&self) -> &RuleSelection {
+    pub fn baseline(&self) -> Option<&SystemPath> {
+        self.baseline.as_deref()
+    }
+
+    fn rules(&self) -> &RuleSelection {
         &self.rules
     }
 
-    pub fn src(&self) -> &SrcSettings {
+    pub(crate) fn src(&self) -> &SrcSettings {
         &self.src
     }
 
-    pub fn to_rules(&self) -> Arc<RuleSelection> {
+    pub(crate) fn to_rules(&self) -> Arc<RuleSelection> {
         self.rules.clone()
     }
 
@@ -53,11 +62,11 @@ impl Settings {
         &self.terminal
     }
 
-    pub fn overrides(&self) -> &[Override] {
+    fn overrides(&self) -> &[Override] {
         &self.overrides
     }
 
-    pub fn analysis(&self) -> &AnalysisSettings {
+    fn analysis(&self) -> &AnalysisSettings {
         &self.analysis
     }
 }
@@ -79,14 +88,16 @@ impl Default for TerminalSettings {
 
 #[derive(Debug, Clone, PartialEq, Eq, get_size2::GetSize)]
 pub struct SrcSettings {
-    pub respect_ignore_files: bool,
-    pub files: IncludeExcludeFilter,
+    pub(crate) respect_ignore_files: bool,
+    pub(crate) exclude_scripts: bool,
+    pub(crate) files: IncludeExcludeFilter,
 }
 impl SrcSettings {
-    pub(crate) fn default() -> Self {
+    pub(crate) fn default(project_root: &SystemPath) -> Self {
         Self {
             respect_ignore_files: true,
-            files: IncludeExcludeFilter::default(),
+            exclude_scripts: false,
+            files: IncludeExcludeFilter::default_for_root(project_root),
         }
     }
 }
@@ -108,7 +119,7 @@ pub struct Override {
 
 impl Override {
     /// Returns whether this override applies to the given file path.
-    pub fn matches_file(&self, path: &ruff_db::system::SystemPath) -> bool {
+    fn matches_file(&self, path: &SystemPath) -> bool {
         use crate::glob::{GlobFilterCheckMode, IncludeResult};
 
         matches!(
@@ -122,7 +133,15 @@ impl Override {
 /// Resolves the settings for a given file.
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
 pub(crate) fn file_settings(db: &dyn Db, file: File) -> FileSettings {
-    let settings = db.project().settings(db);
+    if let Some(options) = inline_script_options(db, file)
+        && crate::is_project_file(db, file)
+    {
+        return FileSettings::File(Arc::new(OverrideSettings::from_script_options(db, options)));
+    }
+
+    let project = db.project();
+
+    let settings = project.settings(db);
 
     let path = match file.path(db) {
         ruff_db::files::FilePath::System(path) => path,
@@ -192,7 +211,9 @@ fn merge_overrides(db: &dyn Db, overrides: Vec<Arc<InnerOverrideOptions>>, _: ()
 
     // Merge with the project level options by replaying the individual options
     // in the correct precedence order.
-    for options in metadata.options_in_precedence_order(metadata.options()) {
+    for options in metadata
+        .options_in_precedence_order(metadata.options(), metadata.uv_workspace_options.as_deref())
+    {
         merged.rules.combine_with(options.rules.clone());
         merged.analysis.combine_with(options.analysis.clone());
     }
@@ -204,17 +225,16 @@ fn merge_overrides(db: &dyn Db, overrides: Vec<Arc<InnerOverrideOptions>>, _: ()
     let rules = merged.rules.unwrap_or_default();
     let analysis = merged.analysis.unwrap_or_default();
 
-    // It's okay to ignore the errors here because the rules are eagerly validated
-    // during `overrides.to_settings()`.
-    let rules = rules.to_rule_selection(db, &mut Vec::new());
-    let analysis = analysis.to_settings(db, &mut Vec::new());
+    let rules = rules.to_rule_selection(db);
+    // The analysis options were already validated when building the individual overrides.
+    let analysis = analysis.to_settings(db, AnalysisOptionsContext::Override, &mut Vec::new());
 
     FileSettings::File(Arc::new(OverrideSettings { rules, analysis }))
 }
 
 /// The resolved settings for a file.
 #[derive(Debug, Eq, PartialEq, Clone, get_size2::GetSize)]
-pub enum FileSettings {
+pub(crate) enum FileSettings {
     /// The file uses the global settings.
     Global,
 
@@ -223,14 +243,14 @@ pub enum FileSettings {
 }
 
 impl FileSettings {
-    pub fn rules<'a>(&'a self, db: &'a dyn Db) -> &'a RuleSelection {
+    pub(crate) fn rules<'a>(&'a self, db: &'a dyn Db) -> &'a RuleSelection {
         match self {
             FileSettings::Global => db.project().settings(db).rules(),
             FileSettings::File(override_settings) => &override_settings.rules,
         }
     }
 
-    pub fn analysis<'a>(&'a self, db: &'a dyn Db) -> &'a AnalysisSettings {
+    pub(crate) fn analysis<'a>(&'a self, db: &'a dyn Db) -> &'a AnalysisSettings {
         match self {
             FileSettings::Global => db.project().settings(db).analysis(),
             FileSettings::File(override_settings) => &override_settings.analysis,
@@ -242,4 +262,37 @@ impl FileSettings {
 pub struct OverrideSettings {
     pub(super) rules: RuleSelection,
     pub(super) analysis: AnalysisSettings,
+}
+
+impl OverrideSettings {
+    /// Resolves rules and analysis settings using the script's inline `[tool.ty]` table
+    /// in place of the project configuration. In descending order of precedence, the layers
+    /// are CLI or LSP options, the inline table, user configuration, and fallback options.
+    fn from_script_options(db: &dyn Db, options: &Options) -> Self {
+        let mut rules = None;
+        let mut analysis = None;
+        for layer in db
+            .project()
+            .metadata(db)
+            .options_in_precedence_order(options, None)
+        {
+            rules.combine_with(layer.rules.clone());
+            analysis.combine_with(layer.analysis.clone());
+        }
+
+        let rules = rules.unwrap_or_default().to_rule_selection(db);
+        let mut diagnostics = Vec::new();
+        let analysis = analysis.unwrap_or_default().to_settings(
+            db,
+            AnalysisOptionsContext::TopLevel,
+            &mut diagnostics,
+        );
+        // Script resolution reports the error. Editor features use default analysis settings.
+        let analysis = if diagnostics.is_empty() {
+            analysis
+        } else {
+            AnalysisSettings::default()
+        };
+        Self { rules, analysis }
+    }
 }

@@ -4,12 +4,13 @@ use ruff_python_ast::{
     self as ast, AnyNodeRef, Comprehension, Expr, ModModule, Parameter, Parameters, StringLike,
 };
 use ruff_python_trivia::{
-    BackwardsTokenizer, SimpleToken, SimpleTokenKind, SimpleTokenizer, TriviaRanges,
+    PythonWhitespace, SimpleToken, SimpleTokenKind, SimpleTokenizer, TriviaRanges,
     find_only_token_in_range, first_non_trivia_token, indentation_at_offset,
 };
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 use std::cmp::Ordering;
+use std::debug_assert_matches;
 
 use crate::comments::visitor::{CommentPlacement, DecoratedComment};
 use crate::expression::expr_slice::{ExprSliceCommentSection, assign_comment_in_slice};
@@ -238,52 +239,30 @@ fn handle_enclosed_comment<'a>(
             .or_else(|comment| handle_key_value_comment(comment, source))
             .or_else(|comment| handle_bracketed_end_of_line_comment(comment, source)),
         AnyNodeRef::ExprIf(expr_if) => handle_expr_if_comment(comment, expr_if, source),
-        AnyNodeRef::ExprSlice(expr_slice) => {
-            handle_slice_comments(comment, expr_slice, trivia, source)
-        }
+        AnyNodeRef::ExprSlice(expr_slice) => handle_slice_comments(comment, expr_slice, source),
         AnyNodeRef::ExprStarred(starred) => {
             handle_trailing_expression_starred_star_end_of_line_comment(comment, starred, source)
         }
         AnyNodeRef::ExprSubscript(expr_subscript) => {
-            if let Expr::Slice(expr_slice) = expr_subscript.slice.as_ref() {
-                return handle_slice_comments(comment, expr_slice, trivia, source);
-            }
-
-            // Handle non-slice subscript end-of-line comments coming after the `[`
-            // ```python
-            // repro(
-            //     "some long string that takes up some space"
-            //  )[  # some long comment also taking up space
-            //     0
-            // ]
-            // ```
             if comment.line_position().is_end_of_line()
-                && expr_subscript.value.end() < comment.start()
+                && source[TextRange::up_to(comment.start())]
+                    .trim_whitespace_end()
+                    .ends_with('[')
             {
-                // Ensure that there are no tokens between the open bracket and the comment.
-                let mut lexer = SimpleTokenizer::new(
-                    source,
-                    TextRange::new(expr_subscript.value.end(), comment.start()),
-                )
-                .skip_trivia();
-
-                // Skip to after the opening parenthesis (may skip some closing parentheses of value)
-                if !lexer
-                    .by_ref()
-                    .any(|token| token.kind() == SimpleTokenKind::LBracket)
-                {
-                    return CommentPlacement::Default(comment);
-                }
-
-                // If there are no additional tokens between the open parenthesis and the comment, then
-                // it should be attached as a dangling comment on the brackets, rather than a leading
-                // comment on the first argument.
-                if lexer.next().is_none() {
-                    return CommentPlacement::dangling(expr_subscript, comment);
-                }
+                // Keep comments after the opening bracket outside the soft block indent.
+                // ```python
+                // "a"[  # comment
+                //     1:
+                // ]
+                // ```
+                return CommentPlacement::dangling(expr_subscript, comment);
             }
 
-            CommentPlacement::Default(comment)
+            if let Expr::Slice(expr_slice) = expr_subscript.slice.as_ref() {
+                handle_slice_comments(comment, expr_slice, source)
+            } else {
+                CommentPlacement::Default(comment)
+            }
         }
         AnyNodeRef::ModModule(module) => {
             handle_trailing_module_comment(module, comment).or_else(|comment| {
@@ -624,10 +603,9 @@ fn handle_own_line_comment_between_branches<'a>(
         //     pass
         // ```
         || {
-            comment_indentation
-            // This can be any positive number - we just
-            // want to hit the `Less` branch below
-            + TextSize::new(1)
+            // We could use any positive number here, it doesn't have to be `1`
+            // - we just want to hit the `Less` branch below
+            comment_indentation + TextSize::new(1)
         },
         ruff_text_size::TextLen::text_len,
     );
@@ -1133,7 +1111,6 @@ fn handle_module_level_own_line_comment_before_class_or_function_comment<'a>(
 fn handle_slice_comments<'a>(
     comment: DecoratedComment<'a>,
     expr_slice: &'a ast::ExprSlice,
-    trivia: &TriviaRanges,
     source: &str,
 ) -> CommentPlacement<'a> {
     let ast::ExprSlice {
@@ -1143,32 +1120,6 @@ fn handle_slice_comments<'a>(
         upper,
         step,
     } = expr_slice;
-
-    // Check for `foo[ # comment`, but only if they are on the same line
-    let after_lbracket = matches!(
-        BackwardsTokenizer::up_to(comment.start(), source, trivia.comments())
-            .skip_trivia()
-            .next(),
-        Some(SimpleToken {
-            kind: SimpleTokenKind::LBracket,
-            ..
-        })
-    );
-    if comment.line_position().is_end_of_line() && after_lbracket {
-        // Keep comments after the opening bracket there by formatting them outside the
-        // soft block indent
-        // ```python
-        // "a"[ # comment
-        //     1:
-        // ]
-        // ```
-        debug_assert!(
-            matches!(comment.enclosing_node(), AnyNodeRef::ExprSubscript(_)),
-            "{:?}",
-            comment.enclosing_node()
-        );
-        return CommentPlacement::dangling(comment.enclosing_node(), comment);
-    }
 
     let assignment = assign_comment_in_slice(comment.range(), source, expr_slice);
     let node = match assignment {
@@ -1323,10 +1274,10 @@ fn handle_dict_unpacking_comment<'a>(
     comment: DecoratedComment<'a>,
     source: &str,
 ) -> CommentPlacement<'a> {
-    debug_assert!(matches!(
+    debug_assert_matches!(
         comment.enclosing_node(),
         AnyNodeRef::ExprDict(_) | AnyNodeRef::ExprDictComp(_)
-    ));
+    );
 
     // no node after our comment so we can't be between `**` and the name (node)
     let Some(following) = comment.following_node() else {
@@ -1366,10 +1317,10 @@ fn handle_key_value_comment<'a>(
     comment: DecoratedComment<'a>,
     source: &str,
 ) -> CommentPlacement<'a> {
-    debug_assert!(matches!(
+    debug_assert_matches!(
         comment.enclosing_node(),
         AnyNodeRef::ExprDict(_) | AnyNodeRef::ExprDictComp(_)
-    ));
+    );
 
     let (Some(following), Some(preceding)) = (comment.following_node(), comment.preceding_node())
     else {
@@ -1704,51 +1655,48 @@ fn handle_pattern_match_star_comment(comment: DecoratedComment) -> CommentPlacem
     CommentPlacement::dangling(comment.enclosing_node(), comment)
 }
 
-/// Handles trailing comments after the `**` in a pattern match item. The comments can either
-/// appear between the `**` and the identifier, or after the identifier (which is just an
-/// identifier, not a node).
+/// Attaches comments around `**rest` to the capture's identifier.
 ///
 /// ```python
-/// case {
-///     **  # dangling end of line comment
-///     # dangling own line comment
-///     rest  # dangling end of line comment
-///     # dangling own line comment
-/// ): ...
+/// case {  # dangling on the mapping
+///     1: value,
+///     **  # leading on rest
+///     # leading on rest
+///     rest  # trailing on rest
+///     # trailing on rest
+/// }: ...
 /// ```
 fn handle_pattern_match_mapping_comment<'a>(
     comment: DecoratedComment<'a>,
     pattern: &'a ast::PatternMatchMapping,
     source: &str,
 ) -> CommentPlacement<'a> {
-    // The `**` has to come at the end, so there can't be another node after it. (The identifier,
-    // like `rest` above, isn't a node.)
+    // The `**rest` capture must come last. Since the comment visitor skips identifiers,
+    // a comment on the capture has no following node.
     if comment.following_node().is_some() {
         return CommentPlacement::Default(comment);
     }
-
-    // If there's no rest pattern, no need to do anything special.
-    let Some(rest) = pattern.rest.as_ref() else {
+    let Some(rest) = pattern.rest() else {
         return CommentPlacement::Default(comment);
     };
-
-    // If the comment falls after the `**rest` entirely, treat it as dangling on the enclosing
-    // node.
-    if comment.start() > rest.end() {
-        return CommentPlacement::dangling(comment.enclosing_node(), comment);
+    if comment.start() >= rest.end() {
+        return CommentPlacement::trailing(rest, comment);
     }
-
-    // Look at the tokens between the previous node (or the start of the pattern) and the comment.
-    let preceding_end = match comment.preceding_node() {
-        Some(preceding) => preceding.end(),
-        None => comment.enclosing_node().start(),
+    let Some(preceding) = comment.preceding_node() else {
+        // Opening brace comments have already been handled.
+        return CommentPlacement::leading(rest, comment);
     };
-    let mut tokens =
-        SimpleTokenizer::new(source, TextRange::new(preceding_end, comment.start())).skip_trivia();
 
-    // If the remaining tokens from the previous node include `**`, mark as a dangling comment.
-    if tokens.any(|token| token.kind == SimpleTokenKind::DoubleStar) {
-        CommentPlacement::dangling(comment.enclosing_node(), comment)
+    let mut tokens = SimpleTokenizer::new(source, TextRange::new(preceding.end(), comment.start()))
+        .skip_trivia();
+
+    // Formatting moves comments between `**` and the name onto their own line before
+    // `**rest`. Keep them with the capture on the next pass, outside the preceding pattern.
+    if tokens.any(|token| {
+        token.kind == SimpleTokenKind::DoubleStar
+            || (token.kind == SimpleTokenKind::Comma && comment.line_position().is_own_line())
+    }) {
+        CommentPlacement::leading(rest, comment)
     } else {
         CommentPlacement::Default(comment)
     }
@@ -2005,10 +1953,10 @@ fn handle_bracketed_end_of_line_comment<'a>(
         let Some(paren) = lexer.next() else {
             return CommentPlacement::Default(comment);
         };
-        debug_assert!(matches!(
+        debug_assert_matches!(
             paren.kind(),
             SimpleTokenKind::LParen | SimpleTokenKind::LBrace | SimpleTokenKind::LBracket
-        ));
+        );
 
         // If there are no additional tokens between the open parenthesis and the comment, then
         // it should be attached as a dangling comment on the brackets, rather than a leading

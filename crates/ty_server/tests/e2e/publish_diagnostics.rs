@@ -8,7 +8,8 @@ use lsp_types::{
     TextDocumentContentChangePartial, TextDocumentContentChangeWholeDocument, TextDocumentItem,
     Uri,
 };
-use ruff_db::system::SystemPath;
+use ruff_db::system::{SystemPath, SystemVirtualPath};
+use ruff_python_trivia::textwrap::dedent;
 use ty_server::ClientOptions;
 
 use crate::notebook::NotebookBuilder;
@@ -142,7 +143,7 @@ def foo() -> str:
 #[test]
 fn on_did_open_non_existing_file_workspace_with_untitled_uri() -> Result<()> {
     let workspace_root = SystemPath::new("src");
-    let foo = SystemPath::new("src/foo.py");
+    let foo = SystemVirtualPath::new("untitled:foo.py");
     let foo_content = "\
 def foo() -> str:
     return 42
@@ -159,19 +160,95 @@ def foo() -> str:
         .build()
         .wait_until_workspaces_are_initialized();
 
-    server.send_notification::<DidOpenTextDocumentNotification>(DidOpenTextDocumentParams {
-        text_document: TextDocumentItem {
-            uri: {
-                let uri = server.file_uri(foo);
-                Uri::parse(&format!("untitled://{}", uri.path())).unwrap()
-            },
-            language_id: LanguageKind::Python,
-            version: 1,
-            text: foo_content.to_string(),
-        },
-    });
+    server.open_virtual_text_document(foo, foo_content, 1)?;
     let diagnostics = server.await_notification::<PublishDiagnosticsNotification>();
     insta::assert_debug_snapshot!(diagnostics);
+
+    Ok(())
+}
+
+#[test]
+fn workspace_publishes_settings_diagnostics_without_pull_support() -> Result<()> {
+    let manifest = SystemPath::new("src/pyproject.toml");
+    let pyproject = dedent(
+        r#"
+        [tool.ty.rules]
+        unknown-rule = "warn"
+        "#,
+    );
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(
+            SystemPath::new("src"),
+            Some(
+                ClientOptions::default().with_diagnostic_mode(ty_server::DiagnosticMode::Workspace),
+            ),
+        )?
+        .with_file(manifest, pyproject)?
+        .enable_pull_diagnostics(false)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    let initial = server.await_notification::<PublishDiagnosticsNotification>();
+    insta::assert_json_snapshot!(initial, @r#"
+    {
+      "uri": "file://<temp_dir>/src/pyproject.toml",
+      "diagnostics": [
+        {
+          "range": {
+            "start": {
+              "line": 2,
+              "character": 0
+            },
+            "end": {
+              "line": 2,
+              "character": 12
+            }
+          },
+          "severity": 2,
+          "code": "unknown-rule",
+          "source": "ty",
+          "message": "Unknown rule `unknown-rule`. Did you mean `unknown-argument`?"
+        }
+      ]
+    }
+    "#);
+
+    // We used to push the unknown-rule warning at startup, then skip the notification
+    // that clears it once workspace mode took effect.
+    server.write_file(manifest, "[tool.ty.rules]")?;
+    server.did_change_watched_file(manifest, FileChangeType::Changed);
+    let cleared = server.await_notification::<PublishDiagnosticsNotification>();
+    insta::assert_json_snapshot!(cleared, @r#"
+    {
+      "uri": "file://<temp_dir>/src/pyproject.toml",
+      "diagnostics": []
+    }
+    "#);
+
+    Ok(())
+}
+
+#[test]
+fn no_settings_diagnostics_at_startup_when_diagnostics_are_off() -> Result<()> {
+    let pyproject = dedent(
+        r#"
+        [tool.ty.rules]
+        unknown-rule = "warn"
+        "#,
+    );
+    let server = TestServerBuilder::new()?
+        .with_workspace(
+            SystemPath::new("src"),
+            Some(ClientOptions::default().with_diagnostic_mode(ty_server::DiagnosticMode::Off)),
+        )?
+        .with_file("src/pyproject.toml", pyproject)?
+        .enable_pull_diagnostics(false)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    // We used to push the unknown-rule warning for pyproject.toml before applying
+    // the diagnostic mode. Dropping the server checks for unexpected notifications.
+    drop(server);
 
     Ok(())
 }
@@ -240,6 +317,236 @@ def foo() -> str:
 
     assert_eq!(diagnostics.version, Some(2));
 
+    insta::assert_debug_snapshot!(diagnostics);
+
+    Ok(())
+}
+
+#[test]
+fn on_did_open_invalid_script_reports_only_configuration_diagnostics() -> Result<()> {
+    let workspace_root = SystemPath::new("src");
+    let script = SystemPath::new("src/script.py");
+    let content = r#"# /// script
+# requires-python =
+# ///
+
+def function():
+    unused = 1
+    return missing
+"#;
+
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(workspace_root, None)?
+        .with_file(script, content)?
+        .enable_pull_diagnostics(false)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_text_document(script, content, 1);
+
+    let diagnostics = server.await_notification::<PublishDiagnosticsNotification>();
+    insta::assert_debug_snapshot!(diagnostics);
+
+    Ok(())
+}
+
+#[test]
+fn on_did_change_invalid_script_metadata_restores_semantic_diagnostics() -> Result<()> {
+    let workspace_root = SystemPath::new("src");
+    let script = SystemPath::new("src/script.py");
+    let invalid = r#"# /// script
+# requires-python =
+# ///
+
+missing
+"#;
+    let valid = r#"# /// script
+# requires-python = ">=3.12"
+# ///
+
+missing
+"#;
+
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(workspace_root, None)?
+        .with_file(script, invalid)?
+        .enable_pull_diagnostics(false)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_text_document(script, invalid, 1);
+    let initial = server.await_notification::<PublishDiagnosticsNotification>();
+    insta::assert_debug_snapshot!(initial);
+
+    server.change_text_document(
+        script,
+        vec![
+            lsp_types::TextDocumentContentChangeEvent::TextDocumentContentChangeWholeDocument(
+                TextDocumentContentChangeWholeDocument {
+                    text: valid.to_string(),
+                },
+            ),
+        ],
+        2,
+    );
+
+    let updated = server.await_notification::<PublishDiagnosticsNotification>();
+    insta::assert_debug_snapshot!(updated);
+
+    Ok(())
+}
+
+#[test]
+fn on_did_change_script_python_requirement() -> Result<()> {
+    let workspace_root = SystemPath::new("src");
+    let script = SystemPath::new("src/script.py");
+    let initial = r#"# /// script
+# requires-python = ">=3.12"
+# ///
+
+PythonFinalizationError
+"#;
+    let updated = r#"# /// script
+# requires-python = ">=3.13"
+# ///
+
+PythonFinalizationError
+"#;
+
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(workspace_root, None)?
+        .with_file(script, initial)?
+        .enable_pull_diagnostics(false)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_text_document(script, initial, 1);
+    let initial_diagnostics = server.await_notification::<PublishDiagnosticsNotification>();
+    insta::assert_debug_snapshot!(initial_diagnostics);
+
+    server.change_text_document(
+        script,
+        vec![
+            lsp_types::TextDocumentContentChangeEvent::TextDocumentContentChangeWholeDocument(
+                TextDocumentContentChangeWholeDocument {
+                    text: updated.to_string(),
+                },
+            ),
+        ],
+        2,
+    );
+
+    let updated_diagnostics = server.await_notification::<PublishDiagnosticsNotification>();
+    insta::assert_debug_snapshot!(updated_diagnostics, @r#"
+    PublishDiagnosticsParams {
+        uri: Url {
+            scheme: "file",
+            cannot_be_a_base: false,
+            username: "",
+            password: None,
+            host: None,
+            port: None,
+            path: "<temp_dir>/src/script.py",
+            query: None,
+            fragment: None,
+        },
+        version: Some(
+            2,
+        ),
+        diagnostics: [],
+    }
+    "#);
+
+    Ok(())
+}
+
+#[test]
+fn on_did_open_virtual_script_reports_invalid_metadata() -> Result<()> {
+    let workspace_root = SystemPath::new("src");
+    let script = SystemVirtualPath::new("untitled:script.py");
+    let content = r#"# /// script
+# requires-python =
+# ///
+
+missing
+"#;
+
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(workspace_root, None)?
+        .enable_pull_diagnostics(false)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_virtual_text_document(script, content, 1)?;
+
+    let diagnostics = server.await_notification::<PublishDiagnosticsNotification>();
+    insta::assert_debug_snapshot!(diagnostics);
+
+    Ok(())
+}
+
+#[test]
+fn on_did_open_virtual_script_uses_its_python_requirement() -> Result<()> {
+    let workspace_root = SystemPath::new("src");
+    let script = SystemVirtualPath::new("untitled:script.py");
+    let content = r#"# /// script
+# requires-python = ">=3.13"
+# ///
+
+PythonFinalizationError
+"#;
+
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(workspace_root, None)?
+        .enable_pull_diagnostics(false)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_virtual_text_document(script, content, 1)?;
+
+    let diagnostics = server.await_notification::<PublishDiagnosticsNotification>();
+    insta::assert_debug_snapshot!(diagnostics, @r#"
+    PublishDiagnosticsParams {
+        uri: Url {
+            scheme: "untitled",
+            cannot_be_a_base: true,
+            username: "",
+            password: None,
+            host: None,
+            port: None,
+            path: "script.py",
+            query: None,
+            fragment: None,
+        },
+        version: Some(
+            1,
+        ),
+        diagnostics: [],
+    }
+    "#);
+
+    Ok(())
+}
+
+#[test]
+fn on_did_open_virtual_script_reports_inline_configuration_diagnostics() -> Result<()> {
+    let workspace_root = SystemPath::new("src");
+    let script = SystemVirtualPath::new("untitled:script.py");
+    let content = r#"# /// script
+# [tool.ty.rules]
+# unknown-rule = "warn"
+# ///
+"#;
+
+    let mut server = TestServerBuilder::new()?
+        .with_workspace(workspace_root, None)?
+        .enable_pull_diagnostics(false)
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    server.open_virtual_text_document(script, content, 1)?;
+
+    let diagnostics = server.await_notification::<PublishDiagnosticsNotification>();
     insta::assert_debug_snapshot!(diagnostics);
 
     Ok(())
@@ -737,4 +1044,231 @@ fn collect_publish_diagnostic_notifications_with_versions(
     }
 
     results
+}
+
+mod uv_metadata {
+    #[cfg(feature = "test-uv")]
+    use std::process::Command;
+
+    use anyhow::Result;
+    #[cfg(feature = "test-uv")]
+    use lsp_types::Message;
+    use lsp_types::{Code, PublishDiagnosticsNotification};
+    use ruff_db::diagnostic::DiagnosticId;
+    use ruff_db::system::SystemPath;
+    use ruff_python_trivia::textwrap::dedent;
+    use serde_json::json;
+    use ty_project::UseUv;
+    #[cfg(feature = "test-uv")]
+    use ty_project::uv_test_env_vars;
+    #[cfg(feature = "test-uv")]
+    use ty_server::{ClientOptions, DiagnosticMode};
+
+    use crate::TestServerBuilder;
+
+    #[cfg(feature = "test-uv")]
+    #[test]
+    fn uv_error_includes_summary_and_details() -> Result<()> {
+        let script = SystemPath::new("src/script.py");
+        let source = dedent(
+            "
+            # /// script
+            # dependencies = ['not a valid requirement ???']
+            #
+            # [tool.ty]
+            # project-manager.script = 'uv'
+            # ///
+
+            value = 1
+        ",
+        );
+        let mut server = TestServerBuilder::new()?
+            .with_workspace(
+                SystemPath::new("src"),
+                Some(ClientOptions::default().with_diagnostic_mode(DiagnosticMode::Workspace)),
+            )?
+            .with_file(script, &source)?
+            .with_real_uv()?
+            .enable_work_done_progress(true)
+            .enable_diagnostic_related_information(true)
+            .enable_pull_diagnostics(false)
+            .build()
+            .wait_until_workspaces_are_initialized();
+
+        server.assert_work_done_progress("Synchronizing scripts")?;
+        server.open_text_document(script, source, 1);
+        let diagnostics = server.await_notification::<PublishDiagnosticsNotification>();
+        let [diagnostic] = diagnostics.diagnostics.as_slice() else {
+            anyhow::bail!("expected the uv diagnostic: {diagnostics:?}");
+        };
+        let Message::String(message) = &diagnostic.message else {
+            anyhow::bail!("expected a plain-text diagnostic: {diagnostic:?}");
+        };
+        insta::assert_snapshot!(message, @"
+        Setting up the Python environment with uv failed
+
+        error: TOML parse error at line 1, column 17
+          |
+        1 | dependencies = ['not a valid requirement ???']
+          |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        Expected one of `@`, `(`, `<`, `=`, `>`, `~`, `!`, `;`, found `a`
+        not a valid requirement ???
+            ^
+        error: `uv workspace metadata` exited with status 2
+        ");
+        Ok(())
+    }
+
+    #[cfg(feature = "test-uv")]
+    #[test]
+    fn project_refresh_reports_progress_and_clears_errors() -> Result<()> {
+        let manifest = r#"
+[project]
+name = "example"
+version = "0.1.0"
+requires-python = ">=3.8"
+"#;
+        let mut server = TestServerBuilder::new()?
+            .with_workspace(SystemPath::new("src"), None)?
+            .with_file(
+                "src/pyproject.toml",
+                format!(
+                    r#"{manifest}
+[tool.uv]
+package = "invalid"
+"#
+                ),
+            )?
+            .with_real_uv()?
+            .with_env_var("TY_UV", "1")
+            .enable_work_done_progress(true)
+            .build()
+            .wait_until_workspaces_are_initialized();
+        let event = lsp_types::FileEvent {
+            uri: server.file_uri("src/pyproject.toml"),
+            kind: lsp_types::FileChangeType::Changed,
+        };
+        let diagnostics = server.collect_publish_diagnostic_notifications(1);
+        assert_eq!(diagnostics[&event.uri].len(), 1);
+        assert_eq!(
+            diagnostics[&event.uri][0].code,
+            Some(Code::String(DiagnosticId::ProjectManager.as_str().into()))
+        );
+
+        server.write_file("src/pyproject.toml", manifest)?;
+        let output = Command::new("uv")
+            .env_clear()
+            .envs(uv_test_env_vars())
+            .current_dir(server.file_path("src"))
+            .args(["sync", "--offline"])
+            .output()?;
+        anyhow::ensure!(
+            output.status.success(),
+            "uv sync failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        server.did_change_watched_files(vec![event.clone()]);
+
+        server.assert_work_done_progress("Refreshing example metadata")?;
+
+        // The existing warning is republished while the refresh is pending, then cleared.
+        assert_eq!(
+            server.collect_publish_diagnostic_notifications(1),
+            diagnostics
+        );
+        assert!(server.collect_publish_diagnostic_notifications(1)[&event.uri].is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn untrusted_workspace_keeps_semantic_diagnostics() -> Result<()> {
+        let workspace_root = SystemPath::new("src");
+        let script = SystemPath::new("src/script.py");
+        let source = dedent(
+            "
+            # /// script
+            # dependencies = []
+            # ///
+            missing
+            ",
+        );
+
+        let mut server = TestServerBuilder::new()?
+            .with_workspace(workspace_root, None)?
+            .with_file(script, &source)?
+            .with_raw_initialization_options(json!({"untrustedWorkspace": true}))
+            .with_use_uv(UseUv::On)
+            .with_env_var("TY_UV", "true")
+            .with_env_var("UV", "missing-ty-script-uv-executable")
+            .enable_pull_diagnostics(false)
+            .build()
+            .wait_until_workspaces_are_initialized();
+
+        server.open_text_document(script, source, 1);
+
+        // An attempted synchronization would replace this with a `project-manager` error.
+        let diagnostics = server.await_notification::<PublishDiagnosticsNotification>();
+        assert_eq!(diagnostics.uri, server.file_uri(script));
+        assert_eq!(
+            diagnostics
+                .diagnostics
+                .iter()
+                .map(|diagnostic| diagnostic.code.as_ref())
+                .collect::<Vec<_>>(),
+            [Some(&Code::String("unresolved-reference".to_string()))],
+        );
+
+        Ok(())
+    }
+
+    #[test]
+    fn pushes_empty_diagnostics_while_the_initial_environment_is_pending() -> Result<()> {
+        let workspace_root = SystemPath::new("src");
+        let script = SystemPath::new("src/script.py");
+        let source = dedent(
+            "
+            # /// script
+            # dependencies = []
+            #
+            # [tool.ty]
+            # project-manager.script = 'uv'
+            # ///
+
+            missing
+            ",
+        );
+
+        let mut server = TestServerBuilder::new()?
+            .with_workspace(workspace_root, None)?
+            .with_file(script, &source)?
+            // Exclude the script from discovery so `didOpen` starts its first sync.
+            // `didOpen` publishes before the main loop can apply the sync result.
+            .with_file(
+                "src/ty.toml",
+                r"
+                [src]
+                exclude-scripts = true
+                ",
+            )?
+            .with_env_var("UV", "missing-ty-script-uv-executable")
+            .enable_pull_diagnostics(false)
+            .build()
+            .wait_until_workspaces_are_initialized();
+
+        server.open_text_document(script, source, 1);
+
+        let pending = server.await_notification::<PublishDiagnosticsNotification>();
+        assert_eq!(pending.uri, server.file_uri(script));
+        assert!(pending.diagnostics.is_empty());
+
+        let synchronized = server.await_notification::<PublishDiagnosticsNotification>();
+        assert!(synchronized.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == Some(Code::String(DiagnosticId::ProjectManager.as_str().into()))
+        }));
+        assert!(!synchronized.diagnostics.iter().any(|diagnostic| {
+            diagnostic.code == Some(Code::String("unresolved-reference".to_string()))
+        }));
+
+        Ok(())
+    }
 }

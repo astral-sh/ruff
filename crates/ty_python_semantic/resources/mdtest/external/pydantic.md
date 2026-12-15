@@ -2,11 +2,11 @@
 
 ```toml
 [environment]
-python-version = "3.12"
+python-version = "3.13"
 python-platform = "linux"
 
 [project]
-dependencies = ["pydantic==2.13.4", "pydantic-settings==2.14.2"]
+dependencies = ["pydantic==2.14.4", "pydantic-settings==2.16.4"]
 ```
 
 ## Basic model
@@ -20,7 +20,7 @@ class User(BaseModel):
     id: int
     name: str
 
-reveal_type(User.__init__)  # revealed: (self: User, *, id: LaxInt, name: LaxStr, **extra: Any) -> None
+reveal_type(User.__init__)  # revealed: (self: User, /, *, id: LaxInt, name: LaxStr, **extra: Any) -> None
 
 user = User(id=1, name="John Doe")
 reveal_type(user.id)  # revealed: int
@@ -28,6 +28,21 @@ reveal_type(user.name)  # revealed: str
 
 # error: [missing-argument] "No argument provided for required parameter `name`"
 invalid_user = User(id=2)
+```
+
+## Field named `self`
+
+The constructor's receiver is positional-only, so `self` can be used as a field name:
+
+```py
+from pydantic import BaseModel
+
+class Links(BaseModel):
+    self: str
+
+links = Links(self="/items")
+reveal_type(links.self)  # revealed: str
+Links(self=1)  # error: [invalid-argument-type]
 ```
 
 ## Usage of `Field`
@@ -43,7 +58,7 @@ class Product(BaseModel):
     tags: list[str] = Field(default_factory=list)
     internal_price_cent: int = Field(gt=0, alias="price_cent")
 
-# revealed: (self: Product, *, name: LaxStr, tags: Iterable[LaxStr] = ..., price_cent: LaxInt, **extra: Any) -> None
+# revealed: (self: Product, /, *, name: LaxStr, tags: Iterable[LaxStr] = ..., price_cent: LaxInt, **extra: Any) -> None
 reveal_type(Product.__init__)
 
 product = Product(name="Laptop", price_cent=999_00)
@@ -77,7 +92,7 @@ Product(name="Laptop", internal_price_cent=999_00)
 Conversely, accessing a field through the alias is also not allowed:
 
 ```py
-product.price_cent  # error: [unresolved-attribute]
+product.price_cent  # error: [missing-attribute]
 ```
 
 ## Usage of ellipsis in `Field`
@@ -152,6 +167,7 @@ Scalar types follow the Python-input conversions in Pydantic's [conversion table
 import re
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+from fractions import Fraction
 from ipaddress import (
     IPv4Address,
     IPv4Interface,
@@ -174,6 +190,7 @@ LaxBool(value=1.0)
 LaxBool(value=1)
 LaxBool(value=Decimal(1))
 LaxBool(value="true")
+LaxBool(value=b"true")
 LaxBool(value=[True])  # error: [invalid-argument-type]
 
 class LaxBytes(BaseModel):
@@ -217,6 +234,7 @@ LaxFloat(value=True)
 LaxFloat(value=b"1.0")
 LaxFloat(value="1.0")
 LaxFloat(value=Decimal("1.0"))
+LaxFloat(value=Fraction(1, 2))
 LaxFloat(value=(1, 0))  # error: [invalid-argument-type]
 
 class LaxInt(BaseModel):
@@ -228,6 +246,7 @@ LaxInt(value=b"1")
 LaxInt(value=1.0)
 LaxInt(value="1")
 LaxInt(value=Decimal(1))
+LaxInt(value=Fraction(2, 1))
 LaxInt(value=(1,))  # error: [invalid-argument-type]
 
 class LaxStr(BaseModel):
@@ -395,7 +414,7 @@ from pydantic import BaseModel
 class Model(BaseModel):
     value: AliasedDatetime
 
-reveal_type(Model.__init__)  # revealed: (self: Model, *, value: LaxDatetime, **extra: Any) -> None
+reveal_type(Model.__init__)  # revealed: (self: Model, /, *, value: LaxDatetime, **extra: Any) -> None
 ```
 
 For collections, we widen something like `list[int]` to `Iterable[LaxInt]`. Pydantic can coerce a
@@ -408,8 +427,9 @@ For mappings, we do the same, but only widen the value type, since `Mapping` is 
 type. This can (in principle) lead to false positives, as documented in a comment below.
 
 ```py
-from collections import deque
-from collections.abc import Mapping
+from collections import OrderedDict, defaultdict, deque
+from collections.abc import Generator, Mapping, MutableMapping, MutableSequence, MutableSet, Set
+from typing import AbstractSet
 
 class LaxListInt(BaseModel):
     value: list[int]
@@ -435,6 +455,26 @@ LaxListInt(value="abc")
 def _(list_int: list[int]):
     LaxListInt(value=list_int)
 
+class LaxAbstractSet(BaseModel):
+    value: Set[int]
+    alias: AbstractSet[int]
+
+LaxAbstractSet(value=["1"], alias={2})
+LaxAbstractSet(value=42, alias={2})  # error: [invalid-argument-type]
+LaxAbstractSet(value={1}, alias=[None])  # error: [invalid-argument-type]
+
+class LaxIterables(BaseModel):
+    items: MutableSet[int]
+    sequence: MutableSequence[int]
+    generator: Generator[int, None, None]
+
+LaxIterables(items=["1"], sequence=("2",), generator=["3"])
+LaxIterables(
+    items=[None],  # error: [invalid-argument-type]
+    sequence=[None],  # error: [invalid-argument-type]
+    generator=[None],  # error: [invalid-argument-type]
+)
+
 class LaxDictStrInt(BaseModel):
     value: dict[str, int]
 
@@ -457,6 +497,23 @@ def _(map_str_int: Mapping[str, int]):
 
 def _(map_str_str: Mapping[str, str]):
     LaxDictStrInt(value=map_str_str)
+
+class LaxMappings(BaseModel):
+    mutable: MutableMapping[str, int]
+    ordered: OrderedDict[str, int]
+    default: defaultdict[str, int]
+
+LaxMappings(mutable={"a": "1"}, ordered={"b": "2"}, default={"c": "3"})
+LaxMappings(
+    mutable={"a": None},  # error: [invalid-argument-type]
+    ordered={"b": None},  # error: [invalid-argument-type]
+    default={"c": None},  # error: [invalid-argument-type]
+)
+LaxMappings(
+    mutable={1: 1},  # error: [invalid-argument-type]
+    ordered={2: 2},  # error: [invalid-argument-type]
+    default={3: 3},  # error: [invalid-argument-type]
+)
 ```
 
 This also works for nested collections:
@@ -467,6 +524,191 @@ class Nested(BaseModel):
 
 Nested(value=[{"a": 1}, {"b": "2", "c": 3.0}])
 Nested(value=[{"a": 1}, {"b": None}])  # error: [invalid-argument-type]
+```
+
+In lax mode, fields that refer to an ordinary Pydantic model accept either an instance of that model
+or a mapping:
+
+```py
+class Child(BaseModel):
+    value: int
+
+class Stranger(BaseModel):
+    value: int
+
+class Parent(BaseModel):
+    child: Child
+    children: list[Child]
+
+# revealed: (self: Parent, /, *, child: Child | Mapping[str, Any], children: Iterable[Child | Mapping[str, Any]], **extra: Any) -> None
+reveal_type(Parent.__init__)
+
+child_input = {"value": "1"}
+
+Parent(child=Child(value=1), children=[Child(value=2), Child(value=3)])
+Parent(child={"value": "1"}, children=[{"value": "2"}, {"value": "3"}])
+
+Parent(child=Stranger(value=1), children=[])  # error: [invalid-argument-type]
+Parent(child=1, children=[])  # error: [invalid-argument-type]
+Parent(child={"value": 1}, children=[Stranger(value=2)])  # error: [invalid-argument-type]
+Parent(child={"value": 1}, children=[2])  # error: [invalid-argument-type]
+```
+
+"before" and "plain" field validators can accept input of a different type, so for now, we widen the
+input types of affected fields to `Any`:
+
+```py
+from pydantic import field_validator
+
+class BeforeValidatedParent(BaseModel):
+    child: Child
+    untouched_child: Child
+
+    @field_validator("child", mode="before")
+    @classmethod
+    def coerce_child(cls, value: object) -> object:
+        if isinstance(value, int):
+            return {"value": value}
+        return value
+
+# revealed: (self: BeforeValidatedParent, /, *, child: Any, untouched_child: Child | Mapping[str, Any], **extra: Any) -> None
+reveal_type(BeforeValidatedParent.__init__)
+
+BeforeValidatedParent(child=1, untouched_child={"value": "2"})
+BeforeValidatedParent(child=1, untouched_child=1)  # error: [invalid-argument-type]
+```
+
+"before" field validators are inherited:
+
+```py
+class BeforeValidatorBase(BaseModel):
+    @field_validator("child", mode="before", check_fields=False)
+    @classmethod
+    def coerce_child(cls, value: object) -> object:
+        if isinstance(value, int):
+            return {"value": value}
+        return value
+
+class InheritedBeforeValidatedParent(BeforeValidatorBase):
+    child: Child
+
+# revealed: (self: InheritedBeforeValidatedParent, /, *, child: Any, **extra: Any) -> None
+reveal_type(InheritedBeforeValidatedParent.__init__)
+```
+
+A subclass can override a validator to target different fields. Only the new targets accept
+arbitrary input:
+
+```py
+class RetargetedValidator(InheritedBeforeValidatedParent):
+    left: Child
+    right: Child
+
+    @field_validator("left", "right", mode="before")
+    @classmethod
+    def coerce_child(cls, value: object) -> object:
+        return value
+
+# revealed: (self: RetargetedValidator, /, *, child: Child | Mapping[str, Any], left: Any, right: Any, **extra: Any) -> None
+reveal_type(RetargetedValidator.__init__)
+```
+
+A wildcard "before" validator applies to every field:
+
+```py
+class WildcardBeforeValidatedParent(BaseModel):
+    child: Child
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def coerce_fields(cls, value: object) -> object:
+        if isinstance(value, int):
+            return {"value": value}
+        return value
+
+# revealed: (self: WildcardBeforeValidatedParent, /, *, child: Any, **extra: Any) -> None
+reveal_type(WildcardBeforeValidatedParent.__init__)
+
+WildcardBeforeValidatedParent(child=1)
+```
+
+A "plain" field validator also bypasses Pydantic's validation against the field's declared type:
+
+```py
+class PlainValidatedParent(BaseModel):
+    child: Child
+    untouched_child: Child
+
+    @field_validator("child", mode="plain")
+    @classmethod
+    def accept_child(cls, value: object) -> object:
+        return value
+
+# revealed: (self: PlainValidatedParent, /, *, child: Any, untouched_child: Child | Mapping[str, Any], **extra: Any) -> None
+reveal_type(PlainValidatedParent.__init__)
+
+PlainValidatedParent(child=1, untouched_child={"value": "2"})
+PlainValidatedParent(child=1, untouched_child=1)  # error: [invalid-argument-type]
+```
+
+An "after" field validator does not change the raw input accepted by the field:
+
+```py
+class AfterValidatedParent(BaseModel):
+    child: Child
+
+    @field_validator("child", mode="after")
+    @classmethod
+    def validate_child(cls, value: Child) -> Child:
+        return value
+
+# revealed: (self: AfterValidatedParent, /, *, child: Child | Mapping[str, Any], **extra: Any) -> None
+reveal_type(AfterValidatedParent.__init__)
+
+AfterValidatedParent(child=1)  # error: [invalid-argument-type]
+```
+
+For fields that refer to generic models, we widen to a gradual specialization, since Pydantic
+revalidates same-origin generic model instances against the target specialization:
+
+```py
+class Box[T](BaseModel):
+    value: T
+
+class HasBox(BaseModel):
+    box: Box[int]
+
+# revealed: (self: HasBox, /, *, box: Box[Unknown] | Mapping[str, Any], **extra: Any) -> None
+reveal_type(HasBox.__init__)
+
+HasBox(box=Box(value=1))
+HasBox(box=Box(value="1"))
+HasBox(box=1)  # error: [invalid-argument-type]
+
+# This would ideally be an error, but we currently do not attempt to detect this:
+HasBox(box=Box(value=None))
+```
+
+Models configured to validate from attributes can accept arbitrary objects, so their field
+parameters remain `Any`:
+
+```py
+class AttributeChild(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    value: int
+
+class AttributeParent(BaseModel):
+    child: AttributeChild
+
+class AttributeSource:
+    def __init__(self, value: int) -> None:
+        self.value = value
+
+# revealed: (self: AttributeParent, /, *, child: Any, **extra: Any) -> None
+reveal_type(AttributeParent.__init__)
+
+AttributeParent(child=AttributeSource(1))
 ```
 
 For enums, we currently fall back to a very permissive `Any`, because Pydantic allows certain
@@ -483,7 +725,7 @@ class Color(Enum):
 class LaxColor(BaseModel):
     value: Color
 
-reveal_type(LaxColor.__init__)  # revealed: (self: LaxColor, *, value: Any, **extra: Any) -> None
+reveal_type(LaxColor.__init__)  # revealed: (self: LaxColor, /, *, value: Any, **extra: Any) -> None
 
 LaxColor(value=Color.RED)
 LaxColor(value="red")
@@ -513,7 +755,7 @@ Unions are converted element-wise:
 class LaxUnion(BaseModel):
     value: int | list[str] | None
 
-reveal_type(LaxUnion.__init__)  # revealed: (self: LaxUnion, *, value: LaxInt | Iterable[LaxStr] | None, **extra: Any) -> None
+reveal_type(LaxUnion.__init__)  # revealed: (self: LaxUnion, /, *, value: LaxInt | Iterable[LaxStr] | None, **extra: Any) -> None
 
 LaxUnion(value=1)
 LaxUnion(value="1")
@@ -543,6 +785,31 @@ LaxNestedList(value=1)  # error: [invalid-argument-type]
 LaxNestedList(value=[1, [2, None]])
 ```
 
+Implicit recursive aliases also retain their outer input requirements in lax mode, including when
+recursive specializations grow. As with PEP 695 aliases above, nested recursive values are currently
+approximated by `Any` during input conversion.
+
+```py
+from typing import TypeVar
+
+Tree = int | list["Tree"]
+T = TypeVar("T")
+Growing = T | list["Growing[list[T]]"]
+
+class LaxTree(BaseModel):
+    value: Tree
+
+class LaxGrowing(BaseModel):
+    value: Growing[int]
+
+LaxTree(value="1")
+LaxTree(value=["1", [2]])
+LaxTree(value=object())  # error: [invalid-argument-type]
+LaxGrowing(value="1")
+LaxGrowing(value=[[1]])
+LaxGrowing(value=object())  # error: [invalid-argument-type]
+```
+
 We support validation of `JsonValue` fields in lax mode:
 
 ```py
@@ -568,6 +835,101 @@ JsonValueModel(value=SomethingElse())  # error: [invalid-argument-type]
 
 # TODO: this should be an error once we support recursive types
 JsonValueModel(value={"outer": [1, {"inner": SomethingElse()}]})
+```
+
+### Enum values for string fields
+
+In lax mode, Pydantic converts enum members to strings regardless of the member's underlying value.
+
+```py
+from enum import Enum
+
+from pydantic import BaseModel, ConfigDict, Field
+
+class StringEnum(Enum):
+    VALUE = "value"
+
+class IntegerEnum(Enum):
+    VALUE = 1
+
+class LaxModel(BaseModel):
+    value: str
+
+LaxModel(value=StringEnum.VALUE)
+LaxModel(value=IntegerEnum.VALUE)
+```
+
+Strict models and fields reject ordinary enum members because they are not strings.
+
+```py
+class StrictModel(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    value: str
+
+class StrictFieldModel(BaseModel):
+    value: str = Field(strict=True)
+
+StrictModel(value=StringEnum.VALUE)  # error: [invalid-argument-type]
+StrictModel(value=IntegerEnum.VALUE)  # error: [invalid-argument-type]
+StrictFieldModel(value=StringEnum.VALUE)  # error: [invalid-argument-type]
+StrictFieldModel(value=IntegerEnum.VALUE)  # error: [invalid-argument-type]
+```
+
+A field that opts out of model-wide strict mode accepts enum members again.
+
+```py
+class LaxFieldModel(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    value: str = Field(strict=False)
+
+LaxFieldModel(value=StringEnum.VALUE)
+LaxFieldModel(value=IntegerEnum.VALUE)
+```
+
+### Enum values for integer fields
+
+In lax mode, Pydantic accepts enum members as integers by using their underlying values.
+
+```py
+from enum import Enum
+
+from pydantic import BaseModel, ConfigDict, Field
+
+class IntegerEnum(Enum):
+    VALUE = 1
+
+class LaxModel(BaseModel):
+    value: int
+
+LaxModel(value=IntegerEnum.VALUE)
+```
+
+Strict models and fields reject ordinary enum members because they are not integers.
+
+```py
+class StrictModel(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    value: int
+
+class StrictFieldModel(BaseModel):
+    value: int = Field(strict=True)
+
+StrictModel(value=IntegerEnum.VALUE)  # error: [invalid-argument-type]
+StrictFieldModel(value=IntegerEnum.VALUE)  # error: [invalid-argument-type]
+```
+
+A field that opts out of model-wide strict mode accepts enum members again.
+
+```py
+class LaxFieldModel(BaseModel):
+    model_config = ConfigDict(strict=True)
+
+    value: int = Field(strict=False)
+
+LaxFieldModel(value=IntegerEnum.VALUE)
 ```
 
 ### Changing a specific field
@@ -639,6 +1001,27 @@ class StrictFields(BaseModel):
 StrictFields(strict_int=1, strict_str="foo")
 StrictFields(strict_int="1", strict_str="foo")  # error: [invalid-argument-type]
 StrictFields(strict_int=1, strict_str=b"foo")  # error: [invalid-argument-type]
+
+type Direct = Annotated[int, Strict()]
+type Indirect = StrictInt
+
+class AliasedStrictFields(BaseModel):
+    direct: Direct
+    indirect: Indirect
+
+AliasedStrictFields(direct=1, indirect=1)  # ok
+AliasedStrictFields(direct="1", indirect=1)  # error: [invalid-argument-type]
+AliasedStrictFields(direct=1, indirect="1")  # error: [invalid-argument-type]
+
+type StrictField[T] = Annotated[T, Strict()]
+
+class SpecializedStrictFields(BaseModel):
+    integer: StrictField[int]
+    text: StrictField[str]
+
+SpecializedStrictFields(integer=1, text="foo")  # ok
+SpecializedStrictFields(integer="1", text="foo")  # error: [invalid-argument-type]
+SpecializedStrictFields(integer=1, text=b"foo")  # error: [invalid-argument-type]
 
 class StrictMetadataOrder(BaseModel):
     field_then_lax: Annotated[int, Field(strict=True), Strict(False)]
@@ -797,7 +1180,7 @@ class PersonWithoutExtras(BaseModel):
 
     name: str
 
-# revealed: (self: PersonWithoutExtras, *, name: LaxStr) -> None
+# revealed: (self: PersonWithoutExtras, /, *, name: LaxStr) -> None
 reveal_type(PersonWithoutExtras.__init__)
 PersonWithoutExtras(name="Alice", something_else=7)  # error: [unknown-argument]
 ```
@@ -819,7 +1202,7 @@ class FrameworkBase(BaseModel):
 class User(FrameworkBase):
     name: str
 
-reveal_type(User.__init__)  # revealed: (self: User, *, name: LaxStr, **extra: Any) -> None
+reveal_type(User.__init__)  # revealed: (self: User, /, *, name: LaxStr, **extra: Any) -> None
 User(name="Alice", city="Berlin")
 ```
 
@@ -853,7 +1236,7 @@ class PersonWithExtraField(BaseModel):
 
     extra: int
 
-# revealed: (self: PersonWithExtraField, *, extra: LaxInt, **extra_: Any) -> None
+# revealed: (self: PersonWithExtraField, /, *, extra: LaxInt, **extra_: Any) -> None
 reveal_type(PersonWithExtraField.__init__)
 PersonWithExtraField(extra=1, something_else=2)
 ```
@@ -872,7 +1255,7 @@ class Person(BaseModel):
     _private_with_default: int = 1
     _explicit_private: int = PrivateAttr(default=0)
 
-# revealed: (self: Person, *, name: LaxStr, **extra: Any) -> None
+# revealed: (self: Person, /, *, name: LaxStr, **extra: Any) -> None
 reveal_type(Person.__init__)
 
 person = Person(name="Alice")
@@ -901,6 +1284,16 @@ Person(name="Alice")
 
 Person(name=None, id=1)  # error: [invalid-argument-type]
 Person(id=1)  # error: [missing-argument]
+```
+
+Quoting the annotation preserves the field's alias.
+
+```py
+class Quoted(BaseModel):
+    x: "Annotated[int, Field(alias='y')]"
+
+Quoted(y=1)  # no diagnostic
+Quoted(x=1)  # error: [missing-argument] "No argument provided for required parameter `y`"
 ```
 
 Multiple `Field(...)` calls in `Annotated[...]` are merged:
@@ -936,8 +1329,26 @@ AliasField = Annotated[int, Field(default=0)]
 
 class ModelWithAliasField(BaseModel):
     value: AliasField
+    quoted: "AliasField"
 
-ModelWithAliasField()
+ModelWithAliasField()  # no diagnostic
+```
+
+Field metadata is also collected through a generic alias, where the `Field(...)` default is carried
+on a type variable that is only specialized at the use site:
+
+```py
+from typing import TypeVar
+
+T = TypeVar("T")
+GenericAliasField = Annotated[T, Field(default=0)]
+
+class ModelWithGenericAliasField(BaseModel):
+    value: GenericAliasField[int]
+
+# `value` is optional because the alias supplies `Field(default=0)`.
+ModelWithGenericAliasField()
+ModelWithGenericAliasField(value=1)
 ```
 
 ## Frozen models and fields
@@ -946,7 +1357,7 @@ There are various ways to make a field immutable. A model can be globally frozen
 parameter:
 
 ```py
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, PrivateAttr
 
 class PersonFrozenName1(BaseModel, frozen=True):
     name: str
@@ -975,9 +1386,17 @@ class PersonFrozenName3(BaseModel):
     age: int
 
 person = PersonFrozenName3(name="Alice", age=20)
-# TODO: this should be an error
-person.name = "Bob"
+person.name = "Bob"  # snapshot: invalid-assignment
 person.age += 1
+person.name += "!"  # error: [invalid-assignment]
+```
+
+```snapshot
+error[invalid-assignment]: Property `name` defined in `PersonFrozenName3` is read-only
+  --> src/mdtest_snippet.py:20:1
+   |
+20 | person.name = "Bob"  # snapshot: invalid-assignment
+   | ^^^^^^^^^^^
 ```
 
 No error is raised when a frozen model is subclassed. The child model is also frozen:
@@ -991,6 +1410,303 @@ class Derived(Base):
 
 derived = Derived(value=1)
 derived.value = 2  # error: [invalid-assignment]
+```
+
+Pydantic allows a frozen model to be subclassed and then made mutable again. This is generally
+unsound (a violation of the Liskov substitution principle), but we currently support it without
+emitting any errors:
+
+```py
+class MutableChildOfFrozenBase(Base):
+    model_config = ConfigDict(frozen=False)
+
+mutable = MutableChildOfFrozenBase(value=1)
+mutable.value = 2
+```
+
+Subclasses of the mutable child (with unspecified `frozen`) are also mutable:
+
+```py
+class GrandChild(MutableChildOfFrozenBase):
+    text: str
+
+grandchild = GrandChild(value=1, text="before")
+grandchild.value = 2
+grandchild.text = "after"
+```
+
+Freezing the model again makes both fields read-only:
+
+```py
+class FrozenAgain(GrandChild):
+    model_config = ConfigDict(frozen=True)
+
+frozen_again = FrozenAgain(value=1, text="before")
+frozen_again.value = 2  # error: [invalid-assignment]
+frozen_again.text = "after"  # error: [invalid-assignment]
+```
+
+If there is a custom `__setattr__` method on a frozen model, we allow mutation, unless that
+`__setattr__` return `Never`:
+
+```py
+from typing_extensions import Never
+
+class FrozenWithCustomSetattr(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    value: int
+
+    def __setattr__(self, name, value):
+        object.__setattr__(self, name, value)
+
+frozen_custom = FrozenWithCustomSetattr(value=1)
+frozen_custom.value = 2
+
+class FrozenWithCustomSetattrNever(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    value: int
+
+    def __setattr__(self, name, value) -> Never:
+        raise AttributeError(name)
+
+frozen_custom_never = FrozenWithCustomSetattrNever(value=1)
+frozen_custom_never.value = 2  # error: [invalid-assignment]
+```
+
+Private attributes on models with `frozen=True` can be mutated:
+
+```py
+class FrozenPerson(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    _implicit_private: int
+    _private_with_default: int = 1
+    _explicit_private: int = PrivateAttr(default=0)
+
+person = FrozenPerson()
+
+person._implicit_private = 2
+person._private_with_default = 2
+person._explicit_private = 2
+```
+
+A field can also be frozen using `Field(...)` in an `Annotated` annotation. A `Field(...)` on the
+right-hand side takes precedence over one in the annotation, and a later `Field(...)` in the
+annotation takes precedence over an earlier one. Pydantic treats an explicit `frozen=None` as a
+mutable setting that also overrides an earlier `frozen=True`:
+
+```py
+from typing import Annotated
+
+class AnnotatedFrozenFields(BaseModel):
+    annotated: Annotated[int, Field(frozen=True)] = 0
+    unfrozen_by_assignment: Annotated[int, Field(frozen=True)] = Field(default=0, frozen=False)
+    frozen_by_assignment: Annotated[int, Field(frozen=False)] = Field(default=0, frozen=True)
+    unfrozen_by_none_assignment: Annotated[int, Field(frozen=True)] = Field(default=0, frozen=None)
+    unfrozen_by_none_annotation: Annotated[int, Field(frozen=True), Field(frozen=None)] = 0
+
+fields = AnnotatedFrozenFields()
+fields.annotated = 1  # error: [invalid-assignment]
+fields.unfrozen_by_assignment = 1  # ok
+fields.frozen_by_assignment = 1  # error: [invalid-assignment]
+fields.unfrozen_by_none_assignment = 1  # ok
+fields.unfrozen_by_none_annotation = 1  # ok
+```
+
+This also works through a type alias:
+
+```py
+FrozenInt = Annotated[int, Field(frozen=True)]
+
+class AliasFrozenField(BaseModel):
+    value: FrozenInt = 0
+
+AliasFrozenField().value = 1  # error: [invalid-assignment]
+```
+
+`Field(frozen=False)` and `Field(frozen=None)` leave a field mutable. We also allow assignments if
+the `frozen` argument cannot be resolved statically:
+
+```py
+import os
+
+class MutableFields(BaseModel):
+    disabled: int = Field(default=0, frozen=False)
+    none: int = Field(default=0, frozen=None)
+    unknown: int = Field(default=0, frozen=os.environ.get("FROZEN") == "1")
+
+fields = MutableFields()
+fields.disabled = 1  # ok
+fields.none = 1  # ok
+fields.unknown = 1  # ok
+```
+
+Pydantic checks whether the model is frozen before checking the field, so `Field(frozen=False)` does
+not make a field of a frozen model mutable:
+
+```py
+class FrozenModelWithMutableField(BaseModel, frozen=True):
+    value: int = Field(frozen=False)
+
+FrozenModelWithMutableField(value=1).value = 2  # error: [invalid-assignment]
+```
+
+A frozen field remains frozen in subclasses, unless the subclass declares the field again:
+
+```py
+class FrozenFieldBase(BaseModel):
+    value: int = Field(frozen=True)
+
+class InheritsFrozenField(FrozenFieldBase):
+    pass
+
+class RedeclaresFrozenField(FrozenFieldBase):
+    value: int
+
+InheritsFrozenField(value=1).value = 2  # error: [invalid-assignment]
+RedeclaresFrozenField(value=1).value = 2  # ok
+```
+
+Frozen fields are also supported on generic models:
+
+```py
+class GenericFrozenField[T](BaseModel):
+    value: T = Field(frozen=True)
+
+GenericFrozenField[int](value=1).value = 2  # error: [invalid-assignment]
+```
+
+Like a frozen model, a frozen field can be mutated if the model has a custom `__setattr__` method:
+
+```py
+class FrozenFieldWithCustomSetattr(BaseModel):
+    value: int = Field(frozen=True)
+
+    def __setattr__(self, name, value):
+        object.__setattr__(self, name, value)
+
+FrozenFieldWithCustomSetattr(value=1).value = 2  # ok
+```
+
+## Model hashability
+
+Pydantic models are unhashable by default.
+
+```py
+from collections.abc import Hashable
+from typing import Literal
+from pydantic import BaseModel
+
+def accepts_hashable(value: Hashable) -> None: ...
+
+class Mutable(BaseModel):
+    value: int = 0
+
+reveal_type(BaseModel.__hash__)  # revealed: None
+reveal_type(Mutable.__hash__)  # revealed: None
+accepts_hashable(Mutable())  # error: [invalid-argument-type]
+```
+
+Pydantic generates a hash for frozen models even when they define their own equality method.
+
+```py
+class Frozen(BaseModel, frozen=True):
+    value: int = 0
+    __eq__ = object.__eq__
+
+class Child(Frozen):
+    __eq__ = object.__eq__
+
+accepts_hashable(Frozen())
+accepts_hashable(Child())
+Frozen.__hash__(1)  # error: [invalid-argument-type]
+```
+
+If a base defines a custom hash, Pydantic leaves it alone. A subclass can then inherit that hash or
+disable it by defining `__eq__`.
+
+```py
+class Custom(BaseModel):
+    def __hash__(self) -> Literal[7]:
+        return 7
+
+class Inherited(Custom, frozen=True): ...
+
+class Disabled(Custom, frozen=True):
+    __eq__ = object.__eq__
+
+accepts_hashable(Custom())
+reveal_type(Inherited().__hash__())  # revealed: Literal[7]
+accepts_hashable(Disabled())  # error: [invalid-argument-type]
+```
+
+## Frozen models and protocols
+
+Frozen models cannot satisfy a protocol that requires a writable field, but can satisfy one that
+only requires reading it:
+
+```py
+from typing import Protocol
+from pydantic import BaseModel, ConfigDict
+
+class Frozen(BaseModel, frozen=True):
+    value: int
+
+class Mutable(Frozen):
+    model_config = ConfigDict(frozen=False)
+
+class Writable(Protocol):
+    value: int
+
+class Readable(Protocol):
+    @property
+    def value(self) -> int: ...
+
+def update(model: Writable) -> None:
+    model.value = 2
+
+def read(model: Readable) -> int:
+    return model.value
+
+update(Frozen(value=1))  # error: [invalid-argument-type]
+update(Mutable(value=1))
+read(Frozen(value=1))
+read(Mutable(value=1))
+```
+
+The same applies to models with an individual frozen field:
+
+```py
+from pydantic import Field
+
+class FrozenField(BaseModel):
+    value: int = Field(frozen=True)
+
+update(FrozenField(value=1))  # error: [invalid-argument-type]
+read(FrozenField(value=1))  # ok
+```
+
+## Frozen models and variance
+
+### Python 3.13 and later
+
+On Python 3.13 and later, the synthesized `__replace__` method takes field values as arguments. A
+frozen model is therefore invariant in the type of its generic field.
+
+```py
+from pydantic import BaseModel, ConfigDict
+
+class Animal(BaseModel): ...
+class Dog(Animal): ...
+
+class Frozen[T](BaseModel):
+    model_config = ConfigDict(frozen=True)
+    value: T
+
+def check(dog: Frozen[Dog]):
+    animal: Frozen[Animal] = dog  # error: [invalid-assignment]
 ```
 
 ## Validation of default values
@@ -1047,6 +1763,7 @@ A model derived from `BaseSettings` can use environment variables, so we assume 
 to provide their values:
 
 ```py
+from pydantic import Field
 from pydantic_settings import BaseSettings
 
 class Settings(BaseSettings):
@@ -1060,8 +1777,101 @@ Settings(port=8000)
 Settings(host="localhost", port=8000)
 Settings(host=None)  # error: [invalid-argument-type]
 
+# `BaseSettings` accepts underscore-prefixed parameters that override settings configuration.
+Settings(_secrets_dir="./secrets")
+# An unknown leading-underscore keyword is not a control argument and is still rejected.
+Settings(_not_a_control_kwarg=1)  # error: [unknown-argument]
+
+class AliasedSettings(BaseSettings):
+    env_file: int = Field(alias="_env_file")
+
+# `_env_file` binds the control argument (not the `int` field).
+AliasedSettings(_env_file=".env")
+AliasedSettings(_env_file=1)  # error: [invalid-argument-type]
+
 # `BaseSettings` defines a specialized constructor and forbids extra values by default.
 Settings(host="localhost", port=8000, something_else=7)  # error: [unknown-argument]
+```
+
+A custom initializer continues to control the accepted arguments:
+
+```py
+from pydantic_settings import BaseSettings
+
+class CustomInit(BaseSettings):
+    def __init__(self, value: int) -> None: ...
+
+class DerivedSettings(CustomInit):
+    host: str
+
+DerivedSettings(1)
+
+# `CustomInit.__init__` overrides the constructor, so `_secrets_dir` is not accepted.
+DerivedSettings(1, _secrets_dir="./secrets")  # error: [unknown-argument]
+```
+
+## BaseSettings extra fields
+
+Settings models forbid extra fields by default, but can allow them through `SettingsConfigDict`.
+
+```py
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+class Settings(BaseSettings):
+    model_config = SettingsConfigDict(extra="allow")
+    name: str
+
+Settings(name="app", debug=True)
+Settings(debug=True, _secrets_dir="./secrets")
+```
+
+Declared fields and settings control parameters are still checked against their expected types:
+
+```py
+Settings(name=None, debug=True)  # error: [invalid-argument-type]
+Settings(debug=True, _secrets_dir=1)  # error: [invalid-argument-type]
+```
+
+With `extra="forbid"`, unknown arguments are rejected:
+
+```py
+class ForbidSettings(BaseSettings):
+    model_config = SettingsConfigDict(extra="forbid")
+
+ForbidSettings(debug=True)  # error: [unknown-argument]
+```
+
+Settings control parameters are still accepted when extra fields are forbidden:
+
+```py
+ForbidSettings(_secrets_dir="./secrets")  # ok
+```
+
+With `extra="ignore"`, extra arguments are accepted but discarded, so ty warns about them:
+
+```py
+class IgnoreSettings(BaseSettings):
+    model_config = SettingsConfigDict(extra="ignore")
+
+IgnoreSettings(debug=True)  # error: [pydantic-discarded-extra-argument]
+IgnoreSettings(_secrets_dir="./secrets")  # ok
+```
+
+## SettingsConfigDict subclasses
+
+Subclasses of `SettingsConfigDict` can add application-specific configuration keys while retaining
+Pydantic's model options:
+
+```py
+from pydantic_settings import BaseSettings, SettingsConfigDict
+
+class AppConfig(SettingsConfigDict, total=False):
+    deployment: str
+
+class Settings(BaseSettings):
+    model_config = AppConfig(extra="forbid", deployment="production")
+
+Settings(debug=True)  # error: [unknown-argument]
 ```
 
 ## Root models
@@ -1074,7 +1884,7 @@ from pydantic import RootModel, BaseModel
 
 class IntList(RootModel[list[int]]): ...
 
-reveal_type(IntList.__init__)  # revealed: (self: IntList, root: Iterable[LaxInt]) -> None
+reveal_type(IntList.__init__)  # revealed: (self: IntList, /, root: Iterable[LaxInt]) -> None
 
 IntList([1, 2, 3])
 IntList(root=[1, 2, 3])
@@ -1094,6 +1904,54 @@ Model(int_list=[1, 2, 3])
 Model(int_list=["1", "2", "3"])
 
 Model(int_list=1)  # error: [invalid-argument-type]
+```
+
+Generic root models can accept root models with a different specialization:
+
+```py
+class GenericRoot[T](RootModel[T]): ...
+
+class HasGenericRoot(BaseModel):
+    root: GenericRoot[int]
+
+HasGenericRoot(root=GenericRoot(1))
+HasGenericRoot(root=GenericRoot("1"))
+
+# This would ideally be an error, but we currently do not attempt to detect this:
+HasGenericRoot(root=GenericRoot(None))
+```
+
+## Generic models
+
+Generic models inherit model configuration with both PEP 695 and legacy generic syntax. An explicit
+`Generic[T]` base does not override the inherited configuration.
+
+```py
+from typing import Generic, TypeVar
+
+from pydantic import BaseModel, ConfigDict
+
+class ForbidExtras(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+class Model[T](ForbidExtras):
+    value: T
+
+Model[int](value=1)
+Model[int](value=1, something_else=7)  # error: [unknown-argument]
+
+T = TypeVar("T")
+
+class LegacyModel(ForbidExtras, Generic[T]):
+    value: T
+
+LegacyModel[int](value=1)
+LegacyModel[int](value=1, something_else=7)  # error: [unknown-argument]
+
+class InheritsLegacyModel(LegacyModel[int]): ...
+
+InheritsLegacyModel(value=1)
+InheritsLegacyModel(value=1, something_else=7)  # error: [unknown-argument]
 ```
 
 ## Model configuration
@@ -1184,6 +2042,18 @@ class AliasedConfigDict(BaseModel):
 AliasedConfigDict(name="Alice", something_else=7)  # error: [unknown-argument]
 ```
 
+Subclasses of `ConfigDict` are also recognized:
+
+```py
+class AppConfig(ConfigDict, total=False):
+    deployment: str
+
+class CustomConfigModel(BaseModel):
+    model_config = AppConfig(extra="forbid", deployment="production")
+
+CustomConfigModel(something_else=7)  # error: [unknown-argument]
+```
+
 Pydantic also accepts a plain dictionary as `model_config`:
 
 ```py
@@ -1216,9 +2086,83 @@ class Mixin:
 class MyModel(BaseModel, Mixin):
     model_field: bool
 
-# revealed: (self: MyModel, *, mixin_field: LaxBool, model_field: LaxBool, **extra: Any) -> None
+# revealed: (self: MyModel, /, *, mixin_field: LaxBool, model_field: LaxBool, **extra: Any) -> None
 reveal_type(MyModel.__init__)
 MyModel(model_field=True, mixin_field=False)
+```
+
+## Class variables overriding model fields
+
+Redeclaring an inherited model field as a `ClassVar` removes it from the synthesized constructor,
+even though the override itself is invalid. Other inherited fields remain constructor parameters.
+
+```py
+from typing import ClassVar
+from pydantic import BaseModel
+
+class Parent(BaseModel):
+    params: int
+    name: str
+
+class Child(Parent):
+    params: ClassVar[int] = 1  # error: [incompatible-attribute-override]
+
+reveal_type(Child.__init__)  # revealed: (self: Child, /, *, name: LaxStr, **extra: Any) -> None
+Child(name="child")  # ok
+Child()  # error: [missing-argument] "No argument provided for required parameter `name`"
+```
+
+The field stays excluded in subclasses, including their synthesized `__replace__` methods.
+
+```py
+class Grandchild(Child):
+    pass
+
+reveal_type(Grandchild.__init__)  # revealed: (self: Grandchild, /, *, name: LaxStr, **extra: Any) -> None
+reveal_type(Grandchild.__replace__)  # revealed: (self: Grandchild, *, name: str = ...) -> Grandchild
+Grandchild(name="grandchild")  # ok
+```
+
+A `ClassVar` declaration without a value also excludes the inherited field.
+
+```py
+class AnnotationOnly(Parent):
+    params: ClassVar[int]  # error: [incompatible-attribute-override]
+
+reveal_type(AnnotationOnly.__init__)  # revealed: (self: AnnotationOnly, /, *, name: LaxStr, **extra: Any) -> None
+AnnotationOnly(name="child")  # ok
+```
+
+## Class variables overriding mixin attributes
+
+The same exclusion applies to attributes inherited from ordinary classes.
+
+```py
+from typing import ClassVar
+from pydantic import BaseModel
+
+class Parent:
+    params: int
+
+class Child(BaseModel, Parent):
+    params: ClassVar[int] = 1  # error: [incompatible-attribute-override]
+
+reveal_type(Child.__init__)  # revealed: (self: Child, /, **extra: Any) -> None
+child = Child()  # ok
+reveal_type(child.params)  # revealed: int
+```
+
+The overriding `ClassVar` can itself be inherited from an ordinary class.
+
+```py
+class Mixin(Parent):
+    params: ClassVar[int] = 1  # error: [incompatible-attribute-override]
+
+class Model(BaseModel, Mixin):
+    pass
+
+reveal_type(Model.__init__)  # revealed: (self: Model, /, **extra: Any) -> None
+Model()  # ok
 ```
 
 ## Differences from dataclasses
@@ -1236,7 +2180,7 @@ class RequiredAfterDefault(BaseModel):
     defaulted: int = 0
     required: int
 
-# revealed: (self: RequiredAfterDefault, *, defaulted: LaxInt = 0, required: LaxInt, **extra: Any) -> None
+# revealed: (self: RequiredAfterDefault, /, *, defaulted: LaxInt = 0, required: LaxInt, **extra: Any) -> None
 reveal_type(RequiredAfterDefault.__init__)
 RequiredAfterDefault(required=1)
 ```
@@ -1244,9 +2188,9 @@ RequiredAfterDefault(required=1)
 Pydantic models do not expose some of the special attributes of dataclasses:
 
 ```py
-RequiredAfterDefault.__dataclass_fields__  # error: [unresolved-attribute]
-RequiredAfterDefault.__dataclass_params__  # error: [unresolved-attribute]
-RequiredAfterDefault.__match_args__  # error: [unresolved-attribute]
+RequiredAfterDefault.__dataclass_fields__  # error: [missing-attribute]
+RequiredAfterDefault.__dataclass_params__  # error: [missing-attribute]
+RequiredAfterDefault.__match_args__  # error: [missing-attribute]
 ```
 
 They do, however, expose various Pydantic-specific fields (inherited from `BaseModel`), for example:
@@ -1269,6 +2213,187 @@ class InvalidFieldQualifiers(BaseModel):
     required: Required[int]
 ```
 
+## Replacement
+
+Pydantic models support `copy.replace` and expose a synthesized `__replace__` method on Python 3.13
+and later.
+
+### Frozen models
+
+```py
+from copy import replace
+
+from pydantic import BaseModel
+
+class Model(BaseModel, frozen=True):
+    value: int
+
+model = Model(value=1)
+
+# revealed: (self: Model, *, value: int = ...) -> Model
+reveal_type(Model.__replace__)
+
+reveal_type(model.__replace__(value=2))  # revealed: Model
+reveal_type(replace(model, value=2))  # revealed: Model
+```
+
+### Mutable models
+
+Replacement is available on mutable models and accepts only real model fields.
+
+```py
+from copy import replace
+
+from pydantic import BaseModel
+
+class Model(BaseModel):
+    value: int
+    _private: int = 0
+
+model = Model(value=1)
+
+# revealed: (self: Model, *, value: int = ...) -> Model
+reveal_type(Model.__replace__)
+
+reveal_type(model.__replace__(value=2))  # revealed: Model
+reveal_type(replace(model, value=2))  # revealed: Model
+
+model.__replace__(value="two")  # error: [invalid-argument-type]
+model.__replace__(_private=2)  # error: [unknown-argument]
+model.__replace__(missing=2)  # error: [unknown-argument]
+```
+
+### Field aliases
+
+Replacement updates model fields by name, even when initialization uses an alias.
+
+```py
+from copy import replace
+
+from pydantic import BaseModel, Field
+
+class Model(BaseModel):
+    value: int = Field(alias="external_value")
+
+model = Model(external_value=1)
+
+# revealed: (self: Model, *, value: int = ...) -> Model
+reveal_type(Model.__replace__)
+
+reveal_type(model.__replace__(value=2))  # revealed: Model
+reveal_type(replace(model, value=2))  # revealed: Model
+
+model.__replace__(external_value=2)  # error: [unknown-argument]
+```
+
+### Member discovery
+
+The synthesized method is available in completions for both a model class and its instances. Models
+do not expose attributes that belong only to standard-library dataclasses.
+
+```py
+from pydantic import BaseModel
+from ty_extensions import static_assert
+from ty_extensions._internal import has_member
+
+class Model(BaseModel):
+    value: int
+
+model = Model(value=1)
+
+static_assert(has_member(Model, "__replace__"))
+static_assert(has_member(model, "__replace__"))
+static_assert(not has_member(Model, "__dataclass_fields__"))
+static_assert(not has_member(Model, "__dataclass_params__"))
+static_assert(not has_member(Model, "__match_args__"))
+```
+
+### Inherited fields
+
+```py
+from copy import replace
+
+from pydantic import BaseModel
+
+class Parent(BaseModel):
+    inherited: int
+
+class Child(Parent):
+    own: str
+
+model = Child(inherited=1, own="first")
+
+# revealed: (self: Child, *, inherited: int = ..., own: str = ...) -> Child
+reveal_type(Child.__replace__)
+
+reveal_type(model.__replace__(inherited=2))  # revealed: Child
+reveal_type(model.__replace__(own="second"))  # revealed: Child
+reveal_type(replace(model, inherited=2, own="second"))  # revealed: Child
+
+model.__replace__(inherited="two")  # error: [invalid-argument-type]
+model.__replace__(own=2)  # error: [invalid-argument-type]
+```
+
+### Generic models
+
+```py
+from copy import replace
+
+from pydantic import BaseModel
+
+class Model[T](BaseModel):
+    value: T
+
+model = Model[int](value=1)
+
+reveal_type(model.__replace__(value=2))  # revealed: Model[int]
+reveal_type(replace(model, value=2))  # revealed: Model[int]
+
+model.__replace__(value="two")  # error: [invalid-argument-type]
+```
+
+### Root models
+
+```py
+from copy import replace
+
+from pydantic import RootModel
+
+class Model(RootModel[int]): ...
+
+model = Model(1)
+
+# revealed: (self: Model, *, root: int = ...) -> Model
+reveal_type(Model.__replace__)
+
+reveal_type(model.__replace__(root=2))  # revealed: Model
+reveal_type(replace(model, root=2))  # revealed: Model
+
+model.__replace__(root="two")  # error: [invalid-argument-type]
+```
+
+### Settings models
+
+```py
+from copy import replace
+
+from pydantic_settings import BaseSettings
+
+class Model(BaseSettings):
+    value: int
+
+model = Model(value=1)
+
+# revealed: (self: Model, *, value: int = ...) -> Model
+reveal_type(Model.__replace__)
+
+reveal_type(model.__replace__(value=2))  # revealed: Model
+reveal_type(replace(model, value=2))  # revealed: Model
+
+model.__replace__(value="two")  # error: [invalid-argument-type]
+model.__replace__(_secrets_dir=".")  # error: [unknown-argument]
+```
+
 ## Pydantic dataclasses
 
 Pydantic's dataclasses are similar to the standard library dataclasses:
@@ -1284,11 +2409,21 @@ class Person:
     age: int = Field(default=0)
 
 # `id` is absent in the constructor signature:
-reveal_type(Person.__init__)  # revealed: (self: Person, name: str, age: int = 0) -> None
+reveal_type(Person.__init__)  # revealed: (self: Person, /, name: str, age: int = 0) -> None
 
 Person(name="Alice")
 Person(name="Alice", age=20)
 Person(name="Alice", something_else=7)  # error: [unknown-argument]
+```
+
+Fields excluded from initialization are also excluded from replacement.
+
+```py
+from copy import replace
+
+person = Person(name="Alice")
+reveal_type(replace(person, age=21))  # revealed: Person
+replace(person, id=1)  # error: [unknown-argument]
 ```
 
 ## Inherited `ModelMetaclass`
@@ -1306,7 +2441,7 @@ class User(BaseModel, metaclass=RegistryMeta):
     name: str
     age: int = 0
 
-reveal_type(User.__init__)  # revealed: (self: User, *, name: LaxStr, age: LaxInt = 0, **extra: Any) -> None
+reveal_type(User.__init__)  # revealed: (self: User, /, *, name: LaxStr, age: LaxInt = 0, **extra: Any) -> None
 
 User(name="alice")
 User(name="alice", age=1)
@@ -1387,7 +2522,7 @@ from pydantic import BaseModel
 class Person(BaseModel):
     name: str
 
-reveal_type(Person.__init__)  # revealed: (self: Person, *, name: str) -> None
+reveal_type(Person.__init__)  # revealed: (self: Person, /, *, name: str) -> None
 Person(name="Alice")
 Person(name="Alice", something_else=7)  # error: [unknown-argument]
 ```

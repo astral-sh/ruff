@@ -495,7 +495,7 @@ def _(maybe_float: float | None, certain_int: int, flag: bool) -> None:
         if flag:
             x = certain_int
         assert x is not None
-        reveal_type(x)  # revealed: int | float
+        reveal_type(x)  # revealed: float
         +x
 ```
 
@@ -638,7 +638,9 @@ Normal branching and merging rules apply to the shadowing behavior described in 
 section:
 
 ```py
-def flag(): ...
+def flag() -> bool:
+    return True
+
 def foo():
     x = 2
 
@@ -724,6 +726,30 @@ def f():
     reveal_type(x)  # revealed: Literal[2, 3]
 ```
 
+## Nonlocal writes in methods do not shadow inherited attributes
+
+The write contributes to the enclosing function's variable. Looking up the same name on the subclass
+still finds the inherited attribute.
+
+```py
+def outer():
+    reset = 0
+
+    class Base:
+        reset = "initial"
+
+    class Queue(Base):
+        def enqueue(self):
+            nonlocal reset
+            reset = 1
+
+        reveal_type(reset)  # revealed: Literal[1, 0]
+
+    reveal_type(reset)  # revealed: Literal[0, 1]
+    reveal_type(Queue.reset)  # revealed: str
+    reveal_type(Queue().reset)  # revealed: str
+```
+
 ## Large reachability constraint graphs fall back to `Unknown`
 
 We have an "excessive complexity" cutoff beyond which we stop considering nested bindings
@@ -774,6 +800,18 @@ def f(flag: bool):
         flag and (x := 38),
         flag and (x := 36),
         flag and (x := 36),
+        flag and (x := 39),
+        flag and (x := 40),
+        flag and (x := 41),
+        flag and (x := 42),
+        flag and (x := 43),
+        flag and (x := 44),
+        flag and (x := 45),
+        flag and (x := 46),
+        flag and (x := 47),
+        flag and (x := 48),
+        flag and (x := 49),
+        flag and (x := 50),
     )
 
     # Normally this `nonlocal` write would make us infer `int` for `y`, but now we ignore it.

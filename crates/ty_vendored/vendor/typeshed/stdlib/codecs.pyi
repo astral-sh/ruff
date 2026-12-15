@@ -248,7 +248,7 @@ def getwriter(encoding: str) -> _StreamWriter:
 
     """
 
-@deprecated("Deprecated since Python 3.14. Use `open()` instead.")
+@deprecated("Deprecated. Use `open()` instead.")
 def open(
     filename: str, mode: str = "r", encoding: str | None = None, errors: str = "strict", buffering: int = -1
 ) -> StreamReaderWriter:
@@ -398,7 +398,7 @@ class Codec:
 
         """
 
-    def decode(self, input: bytes, errors: str = "strict") -> tuple[str, int]:
+    def decode(self, input: ReadableBuffer, errors: str = "strict") -> tuple[str, int]:
         """Decodes the object input and returns a tuple (output
         object, length consumed).
 

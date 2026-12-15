@@ -30,7 +30,7 @@ are strings, not numbers, since they are rarely used for calculations.
 import datetime
 import socket
 import ssl
-from _typeshed import Unused
+from _typeshed import FloatInt, Unused
 from builtins import list as _list  # conflicts with a method named "list"
 from collections.abc import Iterable
 from typing import IO, Any, Final, NamedTuple, TypeAlias
@@ -116,7 +116,7 @@ class NNTP:
         password: str | None = None,
         readermode: bool | None = None,
         usenetrc: bool = False,
-        timeout: float = ...,
+        timeout: FloatInt = ...,
     ) -> None:
         """Initialize an instance.  Arguments:
         - host: hostname to connect to
@@ -304,7 +304,7 @@ class NNTP:
         """
 
     def over(
-        self, message_spec: None | str | _list[Any] | tuple[Any, ...], *, file: _File = None
+        self, message_spec: str | _list[Any] | tuple[Any, ...] | None, *, file: _File = None
     ) -> tuple[str, _list[tuple[int, dict[str, str]]]]:
         """Process an OVER command.  If the command isn't supported, fall
         back to XOVER. Arguments:
@@ -369,7 +369,7 @@ class NNTP_SSL(NNTP):
         ssl_context: ssl.SSLContext | None = None,
         readermode: bool | None = None,
         usenetrc: bool = False,
-        timeout: float = ...,
+        timeout: FloatInt = ...,
     ) -> None:
         """This works identically to NNTP.__init__, except for the change
         in default port and the `ssl_context` argument for SSL connections.

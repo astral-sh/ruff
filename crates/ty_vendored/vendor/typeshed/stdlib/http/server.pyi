@@ -18,7 +18,7 @@ import io
 import socketserver
 import sys
 from _ssl import _PasswordType
-from _typeshed import ReadableBuffer, StrOrBytesPath, StrPath, SupportsRead, SupportsWrite
+from _typeshed import FloatInt, ReadableBuffer, StrOrBytesPath, StrPath, SupportsRead, SupportsWrite
 from collections.abc import Callable, Iterable, Mapping, Sequence
 from ssl import Purpose, SSLContext
 from typing import Any, AnyStr, BinaryIO, ClassVar, Protocol, type_check_only
@@ -295,7 +295,7 @@ class BaseHTTPRequestHandler(socketserver.StreamRequestHandler):
     def version_string(self) -> str:
         """Return the server software version string."""
 
-    def date_time_string(self, timestamp: float | None = None) -> str:
+    def date_time_string(self, timestamp: FloatInt | None = None) -> str:
         """Return the current date and time formatted for a message header."""
 
     def log_date_time_string(self) -> str:
@@ -422,7 +422,7 @@ def executable(path: StrPath) -> bool:  # undocumented
     """Test for executable file."""
 
 if sys.version_info < (3, 15):
-    @deprecated("Deprecated since Python 3.13; will be removed in Python 3.15.")
+    @deprecated("Deprecated and unsafe; removed in Python 3.15.")
     class CGIHTTPRequestHandler(SimpleHTTPRequestHandler):
         """Complete HTTP server with GET, HEAD and POST commands.
 

@@ -4,21 +4,32 @@
 //! constraints and definite truthiness while remaining conservative around custom comparison
 //! methods.
 
-use ruff_python_ast::name::Name;
-use rustc_hash::FxHashSet;
+use std::collections::hash_map::Entry;
+use std::ops::ControlFlow;
 
-use crate::{Db, place::PlaceAndQualifiers};
+use rustc_hash::FxHashMap;
+use smallvec::SmallVec;
+use ty_python_core::definition::Definition;
+
+use crate::{AnalysisSettings, Db, Program, ProgramEnvironment, place::PlaceAndQualifiers};
 
 use super::{
-    EnumLiteralType, IntersectionBuilder, KnownBoundMethodType, KnownClass, LiteralValueType,
-    LiteralValueTypeKind, MemberLookupPolicy, Truthiness, Type, TypeVarBoundOrConstraints,
-    UnionBuilder,
+    CallArguments, EnumLiteralType, IntersectionBuilder, KnownBoundMethodType, KnownClass,
+    LiteralValueType, LiteralValueTypeKind, MemberLookupPolicy, SubclassOfInner, Truthiness, Type,
+    TypeContext, TypeVarBoundOrConstraints, UnionBuilder, UnionType,
+    bool::BoolError,
+    cyclic::ActiveRecursionDetector,
     enums::{enum_member_literals, enum_metadata},
+    infer::RichCompareOperator,
+    literal::{LiteralComparisonKind, WideLiteralComparison},
 };
 
 mod enums;
 
-use self::enums::evaluate_enum_domains;
+use self::enums::evaluate_enum_comparison;
+pub(super) use self::enums::{
+    complement_member_truthiness, enum_has_distinct_member_equality, enum_value_comparison_pairs,
+};
 
 /// The result of evaluating a runtime comparison between two types.
 ///
@@ -52,7 +63,7 @@ enum ComparisonResult<'db> {
     /// The comparison allows the operand being constrained to be narrowed to the wrapped type.
     ///
     /// For example, if an object of type `LiteralString` compares equal to an object of type
-    /// `Literal["foo"]`, the equality branch can safely narrow either operand to `Literal["foo"]`.
+    /// `Literal["foo"]`, the equality branch narrows the `LiteralString` operand to `Literal["foo"]`.
     CanNarrow(Type<'db>),
 
     /// The comparison may evaluate to true or false, depending on runtime values.
@@ -126,64 +137,36 @@ impl<'db> ComparisonResult<'db> {
 /// constrain `left`.
 pub(super) fn evaluate_type_equality<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
     is_positive: bool,
     soundness_policy: ComparisonSoundnessPolicy,
 ) -> Option<Type<'db>> {
-    let branch = ComparisonBranch::from(is_positive);
-    let condition_expects_equality =
-        ComparisonOperator::Equality.condition_expects_equality(branch);
-    enum_literal_constraint(
+    evaluate_type_comparison(
         db,
+        env,
         left,
         right,
+        is_positive,
         ComparisonOperator::Equality,
-        condition_expects_equality,
+        soundness_policy,
     )
-    .or_else(|| {
-        builtin_literal_constraint(
-            db,
-            left,
-            right,
-            ComparisonOperator::Equality,
-            condition_expects_equality,
-        )
-    })
-    .or_else(|| {
-        evaluate_enum_domains(db, left, right, branch, ComparisonOperator::Equality)
-            .and_then(|result| result.constraint(branch))
-    })
-    .or_else(|| {
-        if comparison_domain(db, left, right, ComparisonOperator::Equality)
-            == ComparisonDomain::Known
-        {
-            ComparisonEvaluator::new(db, soundness_policy)
-                .evaluate(left, right, branch, ComparisonOperator::Equality)
-                .constraint(branch)
-        } else {
-            None
-        }
-    })
 }
 
 /// Return a constraint excluding every value known to compare equal to `ty`.
 pub(super) fn equality_exclusion_constraint<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
+    soundness_policy: ComparisonSoundnessPolicy,
 ) -> Option<Type<'db>> {
     let ty = ty.resolve_type_alias(db);
-    builtin_literal_constraint(db, ty, ty, ComparisonOperator::Equality, false)
-        .or_else(|| ty.is_single_valued(db).then(|| ty.negate(db)))
-        .or_else(|| {
-            (ComparisonEvaluator::conservative(db).evaluate(
-                ty,
-                ty,
-                ComparisonBranch::Positive,
-                ComparisonOperator::Equality,
-            ) == ComparisonResult::AlwaysTrue)
-                .then(|| ty.negate(db))
-        })
+    builtin_literal_constraint(db, env, ty, ty, ComparisonOperator::Equality, false).or_else(|| {
+        let mut evaluator = ComparisonEvaluator::new(db, env, soundness_policy);
+        all_values_compare_equal(&mut evaluator, ty, ComparisonOperator::Equality)
+            .then(|| ty.negate(db, env))
+    })
 }
 
 /// Return a constraint for `left` in a branch where `left != right` has the given truthiness.
@@ -208,35 +191,79 @@ pub(super) fn equality_exclusion_constraint<'db>(
 /// ```
 pub(super) fn evaluate_type_inequality<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
     is_positive: bool,
     soundness_policy: ComparisonSoundnessPolicy,
 ) -> Option<Type<'db>> {
-    let branch = ComparisonBranch::from(is_positive);
-    let condition_expects_equality =
-        ComparisonOperator::Inequality.condition_expects_equality(branch);
-    enum_literal_constraint(
+    evaluate_type_comparison(
         db,
+        env,
         left,
         right,
+        is_positive,
         ComparisonOperator::Inequality,
-        condition_expects_equality,
+        soundness_policy,
     )
-    .or_else(|| {
-        builtin_literal_constraint(
-            db,
-            left,
-            right,
-            ComparisonOperator::Inequality,
-            condition_expects_equality,
-        )
-    })
-    .or_else(|| {
-        ComparisonEvaluator::new(db, soundness_policy)
-            .evaluate(left, right, branch, ComparisonOperator::Inequality)
-            .constraint(branch)
-    })
+}
+
+/// Return a constraint for `left` in the selected branch of an equality or inequality comparison.
+fn evaluate_type_comparison<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    left: Type<'db>,
+    right: Type<'db>,
+    is_positive: bool,
+    operator: ComparisonOperator,
+    soundness_policy: ComparisonSoundnessPolicy,
+) -> Option<Type<'db>> {
+    let right = right.resolve_type_alias(db);
+    let branch = ComparisonBranch::from(is_positive);
+    let condition_expects_equality = operator.condition_expects_equality(branch);
+
+    // Preserve the shared specialization of a constrained TypeVar. Expanding it before comparing
+    // with `left` would lose the correlation with other occurrences in the function.
+    if condition_expects_equality
+        && let Type::TypeVar(typevar) = right
+        && let Some(TypeVarBoundOrConstraints::Constraints(constraints)) =
+            typevar.typevar(db).bound_or_constraints(db, env)
+        && constraints.elements(db).iter().all(|constraint| {
+            evaluate_type_comparison(
+                db,
+                env,
+                left,
+                *constraint,
+                is_positive,
+                operator,
+                soundness_policy,
+            )
+            .is_some_and(|narrowed| {
+                equality_truthiness(db, env, narrowed, *constraint, soundness_policy)
+                    == Truthiness::AlwaysTrue
+                    // Equal values need not have the same type: `False == 0` does not make
+                    // `Literal[False]` a valid specialization of a `Literal[0]` constraint.
+                    && IntersectionBuilder::new(db, env)
+                        .add_positive(left)
+                        .add_positive(narrowed)
+                        .build()
+                        .is_subtype_of(db, env, *constraint)
+            })
+        })
+    {
+        return Some(right);
+    }
+
+    enum_literal_constraint(db, env, left, right, operator, condition_expects_equality)
+        .or_else(|| {
+            builtin_literal_constraint(db, env, left, right, operator, condition_expects_equality)
+        })
+        .or_else(|| enums::enum_value_constraint(db, env, left, right, operator, branch))
+        .or_else(|| {
+            ComparisonEvaluator::new(db, env, soundness_policy)
+                .evaluate(left, right, branch, operator)
+                .constraint(branch)
+        })
 }
 
 /// Return the truthiness of `left == right` when it is known for every represented runtime value.
@@ -244,10 +271,19 @@ pub(super) fn evaluate_type_inequality<'db>(
 /// A result that only permits narrowing remains ambiguous because it can still evaluate either way.
 pub(crate) fn equality_truthiness<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
+    soundness_policy: ComparisonSoundnessPolicy,
 ) -> Truthiness {
-    comparison_truthiness(db, left, right, ComparisonOperator::Equality)
+    comparison_truthiness(
+        db,
+        env,
+        left,
+        right,
+        ComparisonOperator::Equality,
+        soundness_policy,
+    )
 }
 
 /// Return the truthiness of `left != right` when it is known for every represented runtime value.
@@ -255,19 +291,124 @@ pub(crate) fn equality_truthiness<'db>(
 /// A result that only permits narrowing remains ambiguous because it can still evaluate either way.
 pub(super) fn inequality_truthiness<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
+    soundness_policy: ComparisonSoundnessPolicy,
 ) -> Truthiness {
-    comparison_truthiness(db, left, right, ComparisonOperator::Inequality)
+    comparison_truthiness(
+        db,
+        env,
+        left,
+        right,
+        ComparisonOperator::Inequality,
+        soundness_policy,
+    )
+}
+
+/// Evaluates container elements using identity or equality.
+///
+/// Reuses comparison results across elements, including repeated pairs in nested containers.
+pub(super) struct ContainerElementEqualityEvaluator<'db> {
+    evaluator: ComparisonEvaluator<'db>,
+}
+
+impl<'db> ContainerElementEqualityEvaluator<'db> {
+    pub(super) fn new(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        soundness_policy: ComparisonSoundnessPolicy,
+    ) -> Self {
+        Self {
+            evaluator: ComparisonEvaluator::for_truthiness(db, env, soundness_policy),
+        }
+    }
+
+    pub(super) fn element_truthiness(
+        &mut self,
+        left: Type<'db>,
+        right: Type<'db>,
+    ) -> Result<Truthiness, BoolError<'db>> {
+        let db = self.evaluator.db;
+        if let Some(comparison) = WideLiteralComparison::new(db, &self.evaluator.env, left, right) {
+            // Builtin literal equality is reflexive and returns a boolean, so neither identity
+            // nor a rich-comparison method call can add an outcome here.
+            return Ok(comparison.truthiness(db, LiteralComparisonKind::Equality));
+        }
+        let truthiness = evaluate_container_element_equality(&mut self.evaluator, left, right);
+        if !truthiness.is_ambiguous() {
+            return Ok(truthiness);
+        }
+
+        // Both the normal and reflected methods on these builtins return `bool`.
+        // Calling them cannot refine an ambiguous result, and binding a reflected
+        // method to every literal in a wide union can itself be quadratic.
+        if has_builtin_scalar_equality(db, left) && has_builtin_scalar_equality(db, right) {
+            return Ok(Truthiness::Ambiguous);
+        }
+
+        let Some(result) = RichCompareOperator::Eq.try_call(
+            db,
+            &self.evaluator.env,
+            left,
+            right,
+            MemberLookupPolicy::default(),
+        ) else {
+            return Ok(Truthiness::Ambiguous);
+        };
+
+        // Identity can turn a false equality result true, but cannot turn a true result false.
+        Ok(match result.try_bool(db, &self.evaluator.env)? {
+            Truthiness::AlwaysTrue => Truthiness::AlwaysTrue,
+            // If equality cannot return, shared identity is the only completing path.
+            Truthiness::Uninhabited => Truthiness::AlwaysTrue,
+            Truthiness::AlwaysFalse | Truthiness::Ambiguous => Truthiness::Ambiguous,
+        })
+    }
+}
+
+fn is_builtin_scalar<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+    match ty {
+        Type::LiteralValue(literal) => literal.kind().known_class().is_some(),
+        Type::NominalInstance(instance) => matches!(
+            instance.known_class(db),
+            Some(
+                KnownClass::Int
+                    | KnownClass::Bool
+                    | KnownClass::Str
+                    | KnownClass::Bytes
+                    | KnownClass::NoneType
+            )
+        ),
+        _ => false,
+    }
+}
+
+fn has_builtin_scalar_equality<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+    // Membership can compare the same union against every element in a container.
+    #[salsa::tracked(returns(copy))]
+    fn all_builtin_scalars<'db>(db: &'db dyn Db, union: UnionType<'db>) -> bool {
+        union
+            .elements(db)
+            .iter()
+            .all(|&ty| is_builtin_scalar(db, ty))
+    }
+
+    match ty.resolve_type_alias(db) {
+        Type::Union(union) => all_builtin_scalars(db, union),
+        ty => is_builtin_scalar(db, ty),
+    }
 }
 
 fn comparison_truthiness<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
     operator: ComparisonOperator,
+    soundness_policy: ComparisonSoundnessPolicy,
 ) -> Truthiness {
-    match ComparisonEvaluator::for_truthiness(db).evaluate(
+    match ComparisonEvaluator::for_truthiness(db, env, soundness_policy).evaluate(
         left,
         right,
         ComparisonBranch::Positive,
@@ -309,23 +450,24 @@ enum ComparisonGoal {
     Truthiness,
 }
 
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub(super) enum ComparisonSoundnessPolicy {
-    Conservative,
-    UnsafeLiteralNarrowing,
+#[derive(Debug, Copy, Clone)]
+pub(crate) struct ComparisonSoundnessPolicy {
+    allow_unsafe_equality: bool,
 }
 
 impl ComparisonSoundnessPolicy {
-    pub(super) fn from_strict_literal_narrowing(enabled: bool) -> Self {
-        if enabled {
-            Self::Conservative
-        } else {
-            Self::UnsafeLiteralNarrowing
+    pub(super) const CONSERVATIVE: Self = Self {
+        allow_unsafe_equality: false,
+    };
+
+    pub(crate) fn from_analysis_settings(settings: &AnalysisSettings) -> Self {
+        Self {
+            allow_unsafe_equality: !settings.strict_equality_semantics,
         }
     }
 }
 
-/// Identifies an active comparison evaluation.
+/// Identifies a comparison evaluation.
 ///
 /// Operand order and branch are significant because the left operand is the narrowing target.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
@@ -336,35 +478,125 @@ struct ComparisonKey<'db> {
     operator: ComparisonOperator,
 }
 
-/// Tracks comparisons that are already in progress so recursive evaluation terminates.
+#[derive(Clone, Copy)]
+struct PendingComparison<'db> {
+    key: ComparisonKey<'db>,
+    generation: usize,
+}
+
+/// Memoizes completed comparisons and tracks active comparisons for cycle detection.
+#[derive(Default)]
+struct ComparisonCache<'db> {
+    /// An entry with no result is still being evaluated.
+    entries: FxHashMap<ComparisonKey<'db>, Option<ComparisonResult<'db>>>,
+    /// Number of `Some` entries. The cache limit applies only to completed results.
+    completed: usize,
+    /// Changes when an active evaluation encounters a cycle or the cache is cleared.
+    generation: usize,
+}
+
+impl<'db> ComparisonCache<'db> {
+    /// Large unions can visit a Cartesian product of distinct pairs with little reuse.
+    const MAX_CACHED_COMPARISONS: usize = 1024;
+
+    /// Return a cached result or register the comparison as active.
+    ///
+    /// If the comparison is already active, return `Ambiguous`. This fallback can depend on
+    /// which comparisons are active, so it makes every active comparison ineligible for caching.
+    fn begin(
+        &mut self,
+        key: ComparisonKey<'db>,
+    ) -> ControlFlow<ComparisonResult<'db>, PendingComparison<'db>> {
+        match self.entries.entry(key) {
+            Entry::Occupied(entry) => match *entry.get() {
+                Some(result) => ControlFlow::Break(result),
+                None => {
+                    self.generation += 1;
+                    ControlFlow::Break(ComparisonResult::Ambiguous)
+                }
+            },
+            Entry::Vacant(entry) => {
+                entry.insert(None);
+                ControlFlow::Continue(PendingComparison {
+                    key,
+                    generation: self.generation,
+                })
+            }
+        }
+    }
+
+    /// Finish a comparison, caching its result if the generation is unchanged.
+    ///
+    /// When adding a result would exceed the cache limit, discard the completed entries and
+    /// keep the active ones for cycle detection. Comparisons in progress may have used the
+    /// discarded entries, so advance the generation to keep their results out of the cache.
+    fn finish(&mut self, pending: PendingComparison<'db>, result: ComparisonResult<'db>) {
+        let PendingComparison { key, generation } = pending;
+        if self.generation == generation {
+            if self.completed < Self::MAX_CACHED_COMPARISONS {
+                self.entries.insert(key, Some(result));
+                self.completed += 1;
+                return;
+            }
+
+            self.entries.retain(|_, result| result.is_none());
+            self.completed = 0;
+            self.generation += 1;
+        }
+        self.entries.remove(&key);
+    }
+}
+
 struct ComparisonEvaluator<'db> {
     db: &'db dyn Db,
-    active: FxHashSet<ComparisonKey<'db>>,
+    env: ProgramEnvironment<'db>,
+    cache: ComparisonCache<'db>,
     goal: ComparisonGoal,
     soundness_policy: ComparisonSoundnessPolicy,
 }
 
 impl<'db> ComparisonEvaluator<'db> {
-    fn new(db: &'db dyn Db, soundness_policy: ComparisonSoundnessPolicy) -> Self {
+    fn new(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        soundness_policy: ComparisonSoundnessPolicy,
+    ) -> Self {
         Self {
             db,
-            active: FxHashSet::default(),
+            env: env.clone(),
+            cache: ComparisonCache::default(),
             goal: ComparisonGoal::Constraint,
             soundness_policy,
         }
     }
 
-    fn conservative(db: &'db dyn Db) -> Self {
-        Self::new(db, ComparisonSoundnessPolicy::Conservative)
-    }
-
-    fn for_truthiness(db: &'db dyn Db) -> Self {
+    fn for_truthiness(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        soundness_policy: ComparisonSoundnessPolicy,
+    ) -> Self {
         Self {
             db,
-            active: FxHashSet::default(),
+            env: env.clone(),
+            cache: ComparisonCache::default(),
             goal: ComparisonGoal::Truthiness,
-            soundness_policy: ComparisonSoundnessPolicy::Conservative,
+            soundness_policy,
         }
+    }
+
+    fn comparison_semantics(
+        &self,
+        ty: Type<'db>,
+        operator: ComparisonOperator,
+    ) -> Option<KnownComparisonSemantics> {
+        let db = self.db;
+        KnownComparisonSemantics::of_type_with_policy(
+            db,
+            &self.env,
+            ty,
+            operator,
+            self.soundness_policy,
+        )
     }
 
     /// Evaluate a comparison recursively, treating `left` as the operand being constrained.
@@ -394,8 +626,9 @@ impl<'db> ComparisonEvaluator<'db> {
         branch: ComparisonBranch,
         operator: ComparisonOperator,
     ) -> ComparisonResult<'db> {
-        let left = left.resolve_type_alias(self.db);
-        let right = right.resolve_type_alias(self.db);
+        let db = self.db;
+        let left = left.resolve_type_alias(db);
+        let right = right.resolve_type_alias(db);
         let key = ComparisonKey {
             left,
             right,
@@ -403,19 +636,20 @@ impl<'db> ComparisonEvaluator<'db> {
             operator,
         };
 
-        // A repeated key means that the result depends on itself. Treating it as ambiguous is
-        // conservative: callers only narrow from definite truthiness or an explicit constraint.
-        if !self.active.insert(key) {
-            return ComparisonResult::Ambiguous;
-        }
-
+        let pending = match self.cache.begin(key) {
+            ControlFlow::Break(result) => return result,
+            ControlFlow::Continue(pending) => pending,
+        };
         let result = evaluate_comparison_once(self, left, right, branch, operator);
-        self.active.remove(&key);
+        self.cache.finish(pending, result);
         result
     }
 }
 
-/// Evaluate a comparison whose aliases are resolved and whose key is registered as active.
+/// Evaluate one comparison after resolving aliases and checking for recursion.
+///
+/// Handle enums and dynamic values such as `Any` before checking individual enum members.
+/// Otherwise, checking each member separately can incorrectly narrow `Any`.
 ///
 /// Recursive comparisons must use [`ComparisonEvaluator::evaluate`] so cycles are detected.
 fn evaluate_comparison_once<'db>(
@@ -425,18 +659,106 @@ fn evaluate_comparison_once<'db>(
     branch: ComparisonBranch,
     operator: ComparisonOperator,
 ) -> ComparisonResult<'db> {
+    if let Some(comparison) = WideLiteralComparison::new(evaluator.db, &evaluator.env, left, right)
+    {
+        if evaluator.goal == ComparisonGoal::Constraint
+            && operator.condition_expects_equality(branch)
+        {
+            return match comparison.positive_constraint(
+                evaluator.db,
+                &evaluator.env,
+                LiteralComparisonKind::Equality,
+            ) {
+                Some(Type::Never) => operator.result_from_equality(false),
+                Some(constraint) => ComparisonResult::CanNarrow(constraint),
+                None => ComparisonResult::Ambiguous,
+            };
+        }
+        return if comparison
+            .truthiness(evaluator.db, LiteralComparisonKind::Equality)
+            .is_always_false()
+        {
+            operator.result_from_equality(false)
+        } else {
+            ComparisonResult::Ambiguous
+        };
+    }
+    evaluate_enum_comparison(evaluator, left, right, branch, operator)
+        .or_else(|| evaluate_dynamic_comparison(evaluator, left, right, branch, operator))
+        .or_else(|| evaluate_finite_comparison(evaluator, left, right, branch, operator))
+        .unwrap_or_else(|| evaluate_structural_comparison(evaluator, left, right, branch, operator))
+}
+
+/// Handle dynamic values such as `Any` before checking individual enum members.
+///
+/// A one-member enum can exclude that member from `Any`. An enum with several members must not
+/// exclude all of its members one at a time.
+fn evaluate_dynamic_comparison<'db>(
+    evaluator: &mut ComparisonEvaluator<'db>,
+    left: Type<'db>,
+    right: Type<'db>,
+    branch: ComparisonBranch,
+    operator: ComparisonOperator,
+) -> Option<ComparisonResult<'db>> {
     let db = evaluator.db;
+    let env = evaluator.env.clone();
+    match (left, right) {
+        (Type::Dynamic(_), other)
+            if !operator.condition_expects_equality(branch)
+                && all_values_compare_equal(evaluator, other, operator) =>
+        {
+            let excluded = if other.is_enum(db, &env)
+                && let Some(alternatives) = finite_alternatives(db, &env, other, operator)
+                && let [alternative] = alternatives.as_slice()
+            {
+                *alternative
+            } else {
+                other
+            };
+            Some(ComparisonResult::CanNarrow(
+                IntersectionBuilder::new(db, &env)
+                    .add_positive(left)
+                    .add_negative(excluded)
+                    .build(),
+            ))
+        }
+        (Type::Dynamic(_), _) | (_, Type::Dynamic(_)) => Some(ComparisonResult::Ambiguous),
+        _ => None,
+    }
+}
 
-    if let Some(result) = evaluate_enum_domains(db, left, right, branch, operator) {
-        return result;
-    }
+/// Compare finite sets of values after handling enums and dynamic values.
+///
+/// Start with the side being narrowed so its restrictions are not applied to the other side.
+fn evaluate_finite_comparison<'db>(
+    evaluator: &mut ComparisonEvaluator<'db>,
+    left: Type<'db>,
+    right: Type<'db>,
+    branch: ComparisonBranch,
+    operator: ComparisonOperator,
+) -> Option<ComparisonResult<'db>> {
+    let db = evaluator.db;
+    let env = evaluator.env.clone();
+    finite_alternatives(db, &env, left, operator)
+        .map(|alternatives| evaluate_union_left(evaluator, &alternatives, right, branch, operator))
+        .or_else(|| {
+            finite_alternatives(db, &env, right, operator).map(|alternatives| {
+                evaluate_union_right(evaluator, left, &alternatives, branch, operator)
+            })
+        })
+}
 
-    if let Some(alternatives) = finite_alternatives(db, left, operator) {
-        return evaluate_union_left(evaluator, &alternatives, right, branch, operator);
-    }
-    if let Some(alternatives) = finite_alternatives(db, right, operator) {
-        return evaluate_union_right(evaluator, left, &alternatives, branch, operator);
-    }
+/// Compare values not handled by the enum, dynamic, or finite-value stages.
+fn evaluate_structural_comparison<'db>(
+    evaluator: &mut ComparisonEvaluator<'db>,
+    left: Type<'db>,
+    right: Type<'db>,
+    branch: ComparisonBranch,
+    operator: ComparisonOperator,
+) -> ComparisonResult<'db> {
+    let db = evaluator.db;
+    let env = evaluator.env.clone();
+    let env = &env;
 
     match (left, right) {
         (
@@ -467,7 +789,7 @@ fn evaluate_comparison_once<'db>(
                 && all_values_compare_equal(evaluator, other, operator)
             {
                 ComparisonResult::CanNarrow(
-                    IntersectionBuilder::new(db)
+                    IntersectionBuilder::new(db, env)
                         .add_positive(left)
                         .add_negative(other)
                         .build(),
@@ -478,24 +800,36 @@ fn evaluate_comparison_once<'db>(
         }
         (_, Type::Dynamic(_)) => ComparisonResult::Ambiguous,
 
-        (Type::TypeVar(var), other) => match var.typevar(db).bound_or_constraints(db) {
+        // A constrained TypeVar selects one constraint for the entire specialization, so each
+        // alternative can be checked independently without losing that correlation.
+        (Type::TypeVar(left_var), Type::TypeVar(right_var))
+            if left_var.is_same_typevar_as(db, right_var)
+                && let Some(TypeVarBoundOrConstraints::Constraints(constraints)) =
+                    left_var.typevar(db).bound_or_constraints(db, env)
+                && constraints.elements(db).iter().all(|constraint| {
+                    all_values_compare_equal(evaluator, *constraint, operator)
+                }) =>
+        {
+            operator.result_from_equality(true)
+        }
+        (Type::TypeVar(var), other) => match var.typevar(db).bound_or_constraints(db, env) {
             None => ComparisonResult::Ambiguous,
             Some(TypeVarBoundOrConstraints::UpperBound(_)) => {
                 if !operator.condition_expects_equality(branch)
                     && all_values_compare_equal(evaluator, other, operator)
                 {
-                    ComparisonResult::CanNarrow(other.negate(db))
+                    ComparisonResult::CanNarrow(other.negate(db, env))
                 } else {
                     ComparisonResult::Ambiguous
                 }
             }
             Some(TypeVarBoundOrConstraints::Constraints(constraints)) => {
-                evaluator.evaluate(constraints.as_type(db), other, branch, operator)
+                evaluator.evaluate(constraints.as_type(db, env), other, branch, operator)
             }
         },
-        (other, Type::TypeVar(var)) => match var.typevar(db).bound_or_constraints(db) {
+        (other, Type::TypeVar(var)) => match var.typevar(db).bound_or_constraints(db, env) {
             Some(TypeVarBoundOrConstraints::Constraints(constraints)) => {
-                evaluator.evaluate(other, constraints.as_type(db), branch, operator)
+                evaluator.evaluate(other, constraints.as_type(db, env), branch, operator)
             }
             None | Some(TypeVarBoundOrConstraints::UpperBound(_)) => ComparisonResult::Ambiguous,
         },
@@ -513,6 +847,23 @@ fn evaluate_comparison_once<'db>(
         (other, Type::Union(union)) => {
             evaluate_union_right(evaluator, other, union.elements(db), branch, operator)
         }
+        // An excluded string literal rules out its runtime value only when the intersection
+        // already proves that the string has literal origin.
+        (Type::Intersection(intersection), Type::LiteralValue(literal))
+        | (Type::LiteralValue(literal), Type::Intersection(intersection))
+            if literal.is_string()
+                && intersection
+                    .positive(db)
+                    .iter()
+                    .any(|element| element.is_subtype_of(db, env, Type::literal_string()))
+                && Type::Intersection(intersection).is_disjoint_from(
+                    db,
+                    env,
+                    Type::LiteralValue(literal),
+                ) =>
+        {
+            operator.result_from_equality(false)
+        }
         (Type::Intersection(intersection), other) => evaluate_intersection_left(
             evaluator,
             Type::Intersection(intersection),
@@ -523,14 +874,19 @@ fn evaluate_comparison_once<'db>(
         ),
 
         (Type::LiteralValue(left_literal), Type::LiteralValue(right_literal)) => {
-            match known_literal_equality(db, left_literal.kind(), right_literal.kind(), operator) {
+            match known_literal_equality(
+                db,
+                env,
+                left_literal.kind(),
+                right_literal.kind(),
+                operator,
+            ) {
                 Some(equal) => operator.result_from_equality(equal),
                 None => narrow_literal_comparison(
                     db,
-                    left,
-                    right,
-                    left_literal.kind(),
-                    right_literal.kind(),
+                    env,
+                    left_literal,
+                    right_literal,
                     operator.condition_expects_equality(branch),
                 ),
             }
@@ -557,7 +913,7 @@ fn evaluate_comparison_once<'db>(
 
         (Type::TypedDict(_), Type::TypedDict(_)) => ComparisonResult::Ambiguous,
         (Type::TypedDict(_), other) | (other, Type::TypedDict(_)) => {
-            match KnownComparisonSemantics::of_type(db, other, operator) {
+            match evaluator.comparison_semantics(other, operator) {
                 Some(KnownComparisonSemantics::Dict) | None => ComparisonResult::Ambiguous,
                 Some(_) => operator.result_from_equality(false),
             }
@@ -565,11 +921,6 @@ fn evaluate_comparison_once<'db>(
 
         (Type::ModuleLiteral(left_module), Type::ModuleLiteral(right_module)) => {
             operator.result_from_equality(left_module.module(db) == right_module.module(db))
-        }
-        (Type::GenericAlias(left_alias), Type::GenericAlias(right_alias))
-            if left_alias == right_alias =>
-        {
-            operator.result_from_equality(true)
         }
         (Type::WrapperDescriptor(left_descriptor), Type::WrapperDescriptor(right_descriptor))
             if left_descriptor == right_descriptor =>
@@ -581,25 +932,58 @@ fn evaluate_comparison_once<'db>(
             Type::KnownBoundMethod(KnownBoundMethodType::FunctionTypeDunderGet(right_function)),
         )
         | (
-            Type::KnownBoundMethod(KnownBoundMethodType::FunctionTypeDunderCall(left_function)),
-            Type::KnownBoundMethod(KnownBoundMethodType::FunctionTypeDunderCall(right_function)),
-        ) if left_function == right_function => operator.result_from_equality(true),
-        (Type::KnownInstance(left_instance), Type::KnownInstance(right_instance))
-            if left_instance == right_instance
-                && left.is_single_valued(db)
-                && operator == ComparisonOperator::Equality =>
-        {
-            ComparisonResult::AlwaysTrue
+            Type::KnownBoundMethod(KnownBoundMethodType::DunderCall(left_function)),
+            Type::KnownBoundMethod(KnownBoundMethodType::DunderCall(right_function)),
+        ) if left_function.inner(db).is_function_literal() && left_function == right_function => {
+            operator.result_from_equality(true)
         }
         (left, right)
-            if has_known_identity_comparison_semantics(db, left, operator)
-                && has_known_identity_comparison_semantics(db, right, operator) =>
+            if has_known_identity_comparison_semantics(db, env, left, operator)
+                && has_known_identity_comparison_semantics(db, env, right, operator) =>
         {
             operator.result_from_equality(left == right)
         }
+        // A bare generic class can be the runtime class of any of its specializations.
+        // Comparing a specialized constructor with its origin must preserve its type arguments.
+        (Type::SubclassOf(subclass), Type::ClassLiteral(class))
+        | (Type::ClassLiteral(class), Type::SubclassOf(subclass))
+            if class.generic_context(db).is_some()
+                && let SubclassOfInner::Class(base) = subclass.subclass_of()
+                && base.is_generic() =>
+        {
+            ComparisonResult::Ambiguous
+        }
+        (Type::ClassLiteral(_), Type::SubclassOf(_) | Type::NominalInstance(_))
+        | (Type::SubclassOf(_) | Type::NominalInstance(_), Type::ClassLiteral(_))
+            if [left, right].into_iter().all(|ty| {
+                evaluator.comparison_semantics(ty, operator)
+                    == Some(KnownComparisonSemantics::Object)
+            }) =>
+        {
+            if left.is_disjoint_from(db, env, right) {
+                operator.result_from_equality(false)
+            } else if matches!(right, Type::ClassLiteral(_)) {
+                ComparisonResult::CanNarrow(right.negate_if(
+                    db,
+                    env,
+                    !operator.condition_expects_equality(branch),
+                ))
+            } else {
+                ComparisonResult::Ambiguous
+            }
+        }
 
         (Type::NominalInstance(left_instance), Type::NominalInstance(right_instance)) => {
-            compare_nominal_instances(db, left_instance, right_instance, operator)
+            compare_nominal_instances(evaluator, left_instance, right_instance, operator)
+        }
+
+        (left, right)
+            if left.is_singleton(db, env)
+                && left.is_equivalent_to(db, env, right)
+                && KnownComparisonSemantics::of_type(db, env, left, operator)
+                    == Some(KnownComparisonSemantics::Object) =>
+        {
+            operator.result_from_equality(true)
         }
 
         _ => ComparisonResult::Ambiguous,
@@ -617,24 +1001,6 @@ fn all_values_compare_equal<'db>(
 ) -> bool {
     evaluator.evaluate(ty, ty, ComparisonBranch::Positive, operator)
         == operator.result_from_equality(true)
-}
-
-/// Return whether `ty` is handled by [`builtin_literal_constraint`].
-///
-/// This includes `int`, `bool`, `str`, and `bytes` literals, along with `bool` itself because its
-/// only possible values are `Literal[True]` and `Literal[False]`.
-fn is_builtin_literal_type(db: &dyn Db, ty: Type) -> bool {
-    match ty.resolve_type_alias(db) {
-        Type::LiteralValue(literal) => matches!(
-            literal.kind(),
-            LiteralValueTypeKind::Int(_)
-                | LiteralValueTypeKind::Bool(_)
-                | LiteralValueTypeKind::String(_)
-                | LiteralValueTypeKind::Bytes(_)
-        ),
-        Type::NominalInstance(instance) => instance.has_known_class(db, KnownClass::Bool),
-        _ => false,
-    }
 }
 
 /// Return a constraint for comparison with an `int`, `bool`, `str`, or `bytes` literal.
@@ -659,6 +1025,7 @@ fn is_builtin_literal_type(db: &dyn Db, ty: Type) -> bool {
 /// both `Literal[0]` and `Literal[False]`, while `x != 1` excludes `Literal[1]` and `Literal[True]`.
 fn builtin_literal_constraint<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
     operator: ComparisonOperator,
@@ -668,26 +1035,27 @@ fn builtin_literal_constraint<'db>(
         return None;
     };
 
-    let equal_to_right = builtin_literals_equal_to(db, Type::LiteralValue(right), right.kind())?;
+    let equal_to_right =
+        builtin_literals_equal_to(db, env, Type::LiteralValue(right), right.kind())?;
 
     if !condition_expects_equality {
         let equal_to_right = add_equal_enum_literals(
             db,
+            env,
             left,
             right.kind(),
             operator,
-            UnionBuilder::new(db).add(equal_to_right),
+            UnionBuilder::new(db, env).add(equal_to_right),
         );
-        return Some(equal_to_right.build().negate(db));
+        return Some(equal_to_right.build().negate(db, env));
     }
 
     match left.resolve_type_alias(db) {
         Type::Union(union) => union
             .elements(db)
             .iter()
-            .copied()
-            .all(|element| is_builtin_literal_type(db, element)),
-        left => is_builtin_literal_type(db, left),
+            .all(|ty| ty.resolve_type_alias(db).is_builtin_literal_or_bool(db)),
+        left => left.is_builtin_literal_or_bool(db),
     }
     .then_some(equal_to_right)
 }
@@ -695,22 +1063,23 @@ fn builtin_literal_constraint<'db>(
 /// Return the builtin literal values that compare equal to `literal_type`.
 fn builtin_literals_equal_to<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     literal_type: Type<'db>,
     literal: LiteralValueTypeKind<'db>,
 ) -> Option<Type<'db>> {
     let builder = match literal {
         LiteralValueTypeKind::Int(value) => {
-            let mut builder = UnionBuilder::new(db).add(literal_type);
+            let mut builder = UnionBuilder::new(db, env).add(literal_type);
             if matches!(value.as_i64(), 0 | 1) {
                 builder = builder.add(Type::bool_literal(value.as_i64() == 1));
             }
             builder
         }
-        LiteralValueTypeKind::Bool(value) => UnionBuilder::new(db)
+        LiteralValueTypeKind::Bool(value) => UnionBuilder::new(db, env)
             .add(literal_type)
             .add(Type::int_literal(i64::from(value))),
         LiteralValueTypeKind::String(_) | LiteralValueTypeKind::Bytes(_) => {
-            UnionBuilder::new(db).add(literal_type)
+            UnionBuilder::new(db, env).add(literal_type)
         }
         LiteralValueTypeKind::LiteralString | LiteralValueTypeKind::Enum(_) => return None,
     };
@@ -720,6 +1089,7 @@ fn builtin_literals_equal_to<'db>(
 /// Add finite enum members in `ty` that are known to compare equal to `right`.
 fn add_equal_enum_literals<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     right: LiteralValueTypeKind<'db>,
     operator: ComparisonOperator,
@@ -728,23 +1098,22 @@ fn add_equal_enum_literals<'db>(
     match ty.resolve_type_alias(db) {
         Type::Union(union) => {
             for element in union.elements(db) {
-                builder = add_equal_enum_literals(db, *element, right, operator, builder);
+                builder = add_equal_enum_literals(db, env, *element, right, operator, builder);
             }
         }
         Type::LiteralValue(literal) => {
             if matches!(literal.kind(), LiteralValueTypeKind::Enum(_))
-                && known_literal_equality(db, literal.kind(), right, operator) == Some(true)
+                && known_literal_equality(db, env, literal.kind(), right, operator) == Some(true)
             {
                 builder = builder.add(Type::LiteralValue(literal));
             }
         }
-        ty => {
-            if let Some(alternatives) = finite_alternatives(db, ty, operator) {
-                for alternative in alternatives {
-                    builder = add_equal_enum_literals(db, alternative, right, operator, builder);
-                }
+        ty if let Some(alternatives) = finite_alternatives(db, env, ty, operator) => {
+            for alternative in alternatives {
+                builder = add_equal_enum_literals(db, env, alternative, right, operator, builder);
             }
         }
+        _ => {}
     }
     builder
 }
@@ -771,6 +1140,7 @@ fn add_equal_enum_literals<'db>(
 /// because those methods can change whether two members compare equal.
 fn enum_literal_constraint<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     left: Type<'db>,
     right: Type<'db>,
     operator: ComparisonOperator,
@@ -782,47 +1152,88 @@ fn enum_literal_constraint<'db>(
     let LiteralValueTypeKind::Enum(right) = right_literal.kind() else {
         return None;
     };
-    if !is_same_enum_domain(db, left, right)
-        || KnownComparisonSemantics::of_instance(db, right.enum_class_instance(db), operator)
-            .is_none()
+    if !is_same_enum_domain(db, env, left, right)
+        || KnownComparisonSemantics::of_instance(
+            db,
+            env,
+            right.enum_class_instance(db, env),
+            operator,
+        )
+        .is_none()
     {
         return None;
     }
 
     let enum_class_literal = right.enum_class_literal(db);
-    let name = enum_class_literal
-        .resolve_member(db, right.name(db))?
-        .clone();
+    let name = enum_class_literal.resolve_member(db, right.name(db))?;
     let equal_to_right = Type::from(LiteralValueType::new(
         EnumLiteralType::new(db, enum_class_literal, name),
         right_literal.is_promotable(),
     ));
-    Some(equal_to_right.negate_if(db, !condition_expects_equality))
+    Some(equal_to_right.negate_if(db, env, !condition_expects_equality))
 }
 
 /// Return whether every possible value of `ty` belongs to the same enum as `right`.
 pub(super) fn is_same_enum_domain<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     right: EnumLiteralType<'db>,
 ) -> bool {
-    match ty.resolve_type_alias(db) {
-        Type::LiteralValue(literal) => matches!(
-            literal.kind(),
-            LiteralValueTypeKind::Enum(left)
-                if left.enum_class(db) == right.enum_class(db)
-        ),
-        Type::Union(union) => union
-            .elements(db)
-            .iter()
-            .all(|element| is_same_enum_domain(db, *element, right)),
-        Type::NominalInstance(instance) => instance.class_literal(db) == right.enum_class(db),
-        Type::EnumComplement(complement) => complement.enum_class(db) == right.enum_class(db),
-        Type::Intersection(intersection) => intersection
-            .enum_complement(db)
-            .is_some_and(|complement| complement.enum_class(db) == right.enum_class(db)),
-        _ => false,
+    // A proof made while another alias is active can still be disproved by a later union arm, so
+    // completed visits must not be cached.
+    #[derive(Default)]
+    struct EnumDomainVisitor<'db> {
+        active_specializations: ActiveRecursionDetector<Type<'db>>,
+        active_definitions: ActiveRecursionDetector<Definition<'db>>,
     }
+
+    fn visit<'db>(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+        right: EnumLiteralType<'db>,
+        visitor: &EnumDomainVisitor<'db>,
+    ) -> bool {
+        match ty {
+            // The same specialization preserves the domain; different arguments can introduce
+            // values outside it even when the alias definition is the same.
+            Type::TypeAlias(alias) => visitor.active_specializations.visit(
+                &ty,
+                || true,
+                || {
+                    visitor.active_definitions.visit(
+                        &alias.definition(db),
+                        || false,
+                        || visit(db, env, alias.value_type(db), right, visitor),
+                    )
+                },
+            ),
+            Type::LiteralValue(literal) => matches!(
+                literal.kind(),
+                LiteralValueTypeKind::Enum(left)
+                    if left.enum_class(db) == right.enum_class(db)
+            ),
+            Type::Union(union) => union
+                .elements(db)
+                .iter()
+                .all(|&element| visit(db, env, element, right, visitor)),
+            Type::NewTypeInstance(newtype) => {
+                visit(db, env, newtype.concrete_base_type(db), right, visitor)
+            }
+            Type::NominalInstance(instance) => {
+                instance.class_literal(db, env) == right.enum_class(db)
+            }
+            Type::EnumComplement(complement) => complement.enum_class(db) == right.enum_class(db),
+            Type::Intersection(intersection) => intersection
+                .positive(db)
+                .iter()
+                .any(|&element| visit(db, env, element, right, visitor)),
+            _ => false,
+        }
+    }
+
+    visit(db, env, ty, right, &EnumDomainVisitor::default())
 }
 
 /// Evaluate each alternative of the union being constrained and combine their branch results.
@@ -833,6 +1244,7 @@ fn evaluate_union_left<'db>(
     branch: ComparisonBranch,
     operator: ComparisonOperator,
 ) -> ComparisonResult<'db> {
+    let db = evaluator.db;
     if evaluator.goal == ComparisonGoal::Truthiness {
         return combine_definite_truthiness(
             elements
@@ -841,8 +1253,8 @@ fn evaluate_union_left<'db>(
         );
     }
 
-    let db = evaluator.db;
-    evaluate_target_union(db, elements, branch, |element| {
+    let env = evaluator.env.clone();
+    evaluate_target_union(db, &env, elements, branch, |element| {
         evaluator.evaluate(element, other, branch, operator)
     })
 }
@@ -853,6 +1265,7 @@ fn evaluate_union_left<'db>(
 /// negative constraints for removed arms so that the result still describes the branch predicate.
 fn evaluate_target_union<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     elements: &[Type<'db>],
     branch: ComparisonBranch,
     mut evaluate: impl FnMut(Type<'db>) -> ComparisonResult<'db>,
@@ -864,7 +1277,7 @@ fn evaluate_target_union<'db>(
     let mut all_true = true;
     let mut all_false = true;
     let mut narrowed = Vec::with_capacity(elements.len());
-    let mut removed = UnionBuilder::new(db);
+    let mut removed = UnionBuilder::new(db, env);
     let mut removed_any = false;
 
     for element in elements {
@@ -910,16 +1323,22 @@ fn evaluate_target_union<'db>(
     }
 
     let removed = removed_any.then(|| removed.build());
-    let mut builder = UnionBuilder::new(db);
+    let mut builder = UnionBuilder::new(db, env);
     for narrowed in narrowed {
         let Some(mut narrowed) = narrowed else {
             continue;
         };
-        if let Some(removed) = removed {
-            narrowed = IntersectionBuilder::new(db)
+        // A surviving alternative that is disjoint from every rejected alternative already
+        // satisfies their exclusions. Constructing those redundant exclusions can exponentially
+        // expand intersections such as `Any & Literal["a"]` when the rejected alternatives are
+        // similarly shaped intersections with other string literals.
+        if let Some(removed) = removed
+            && !narrowed.is_disjoint_from(db, env, removed)
+        {
+            narrowed = IntersectionBuilder::new(db, env)
                 .add_positive(narrowed)
-                .add_negative(removed)
-                .build();
+                .bounded_add_negative(removed)
+                .map_or(narrowed, IntersectionBuilder::build);
         }
         builder = builder.add(narrowed);
     }
@@ -934,6 +1353,7 @@ fn evaluate_union_right<'db>(
     branch: ComparisonBranch,
     operator: ComparisonOperator,
 ) -> ComparisonResult<'db> {
+    let db = evaluator.db;
     if evaluator.goal == ComparisonGoal::Truthiness {
         return combine_definite_truthiness(
             elements
@@ -942,9 +1362,10 @@ fn evaluate_union_right<'db>(
         );
     }
 
-    let db = evaluator.db;
+    let env = evaluator.env.clone();
     evaluate_against_results(
         db,
+        &env,
         left,
         branch,
         elements
@@ -987,14 +1408,16 @@ fn combine_definite_truthiness<'db>(
 /// truthiness is reported only when every alternative agrees.
 fn evaluate_against_results<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     target: Type<'db>,
     branch: ComparisonBranch,
     results: impl IntoIterator<Item = ComparisonResult<'db>>,
 ) -> ComparisonResult<'db> {
     let mut all_true = true;
     let mut all_false = true;
-    let mut builder = UnionBuilder::new(db);
+    let mut builder = UnionBuilder::new(db, env);
     let mut any = false;
+    let mut excluded_member = None;
 
     for result in results {
         any = true;
@@ -1012,6 +1435,30 @@ fn evaluate_against_results<'db>(
                 }
             }
             ComparisonResult::CanNarrow(narrowed) => {
+                // Suppose `text` is a `str` and `code` is a member of a `StrEnum` called
+                // `Code`, either `Code.A` or `Code.B`. Then `text != code` constrains
+                // `text` to `~Literal[Code.A] | ~Literal[Code.B]`.
+                //
+                // If we know `A` and `B` are distinct, the union of their negations
+                // simplifies to `object`, just as it does for two distinct non-enum
+                // literals. If we know they are aliases, both names resolve to the
+                // same member, so we only have a single exclusion.
+                //
+                // The expensive case is when we can't tell whether the names are
+                // aliases, for example because their values are computed at runtime.
+                // Neither simplification applies, so building the union can require
+                // comparing every pair of exclusions in a large enum. To avoid this,
+                // we conservatively stop narrowing `text` as soon as we see two
+                // different enum literals.
+                if let Type::Intersection(exclusion) = narrowed
+                    && exclusion.is_simple_negation(db)
+                    && let Some(excluded) = exclusion.iter_negative(db).next()
+                    && let Some(member) = excluded.as_enum_literal()
+                    && let Some(previous) = excluded_member.replace(member)
+                    && previous != member
+                {
+                    return ComparisonResult::Ambiguous;
+                }
                 all_true = false;
                 all_false = false;
                 builder = builder.add(narrowed);
@@ -1039,11 +1486,12 @@ fn evaluate_against_results<'db>(
 fn evaluate_intersection_left<'db>(
     evaluator: &mut ComparisonEvaluator<'db>,
     original: Type<'db>,
-    positive: &crate::FxOrderSet<Type<'db>>,
+    positive: &super::IntersectionElements<'db>,
     other: Type<'db>,
     branch: ComparisonBranch,
     operator: ComparisonOperator,
 ) -> ComparisonResult<'db> {
+    let db = evaluator.db;
     if evaluator.goal == ComparisonGoal::Truthiness {
         return combine_definite_truthiness(
             positive
@@ -1052,26 +1500,35 @@ fn evaluate_intersection_left<'db>(
         );
     }
 
-    let db = evaluator.db;
     let mut any_true = false;
     let mut any_false = false;
     let mut any_ambiguous = false;
-    let mut any_narrowing = false;
-    let mut builder = IntersectionBuilder::new(db).add_positive(original);
+    let mut narrowed_types = SmallVec::<[_; 1]>::new();
 
     for element in positive {
         match evaluator.evaluate(*element, other, branch, operator) {
             ComparisonResult::AlwaysTrue => any_true = true,
             ComparisonResult::AlwaysFalse => any_false = true,
             ComparisonResult::CanNarrow(narrowed) => {
-                any_narrowing = true;
-                builder = builder.add_positive(narrowed);
+                // Literal-string origin is a static proof, not a runtime object property. An
+                // untrusted string can therefore equal a literal even when their static types
+                // are disjoint. Keep its original proof instead of making that branch unreachable.
+                if operator.condition_expects_equality(branch)
+                    && original.is_disjoint_from(db, &evaluator.env, narrowed)
+                    && original
+                        .identity_comparison_truthiness(db, &evaluator.env, narrowed)
+                        .may_be_true()
+                {
+                    return ComparisonResult::Ambiguous;
+                }
+
+                narrowed_types.push(narrowed);
             }
             ComparisonResult::Ambiguous => any_ambiguous = true,
         }
     }
 
-    if any_ambiguous || (any_narrowing && (any_true || any_false)) {
+    if any_ambiguous || (!narrowed_types.is_empty() && (any_true || any_false)) {
         return ComparisonResult::Ambiguous;
     }
 
@@ -1079,7 +1536,12 @@ fn evaluate_intersection_left<'db>(
         (true, false) => ComparisonResult::AlwaysTrue,
         (false, true) => ComparisonResult::AlwaysFalse,
         (true, true) => ComparisonResult::Ambiguous,
-        (false, false) => ComparisonResult::CanNarrow(builder.build()),
+        (false, false) => ComparisonResult::CanNarrow(
+            IntersectionBuilder::new(db, &evaluator.env)
+                .add_positive(original)
+                .positive_elements(narrowed_types)
+                .build(),
+        ),
     }
 }
 
@@ -1089,26 +1551,60 @@ fn evaluate_intersection_left<'db>(
 /// may compare equal to values outside the enum domain.
 fn finite_alternatives<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     operator: ComparisonOperator,
 ) -> Option<Vec<Type<'db>>> {
     match ty {
-        Type::EnumComplement(complement) => KnownComparisonSemantics::of_type(db, ty, operator)
-            .is_some()
-            .then(|| complement.remaining_literal_types(db)),
-        Type::Intersection(intersection) => {
-            let complement = intersection.enum_complement(db)?;
-            KnownComparisonSemantics::of_type(db, ty, operator)
+        Type::EnumComplement(complement) => {
+            KnownComparisonSemantics::of_type(db, env, ty, operator)
                 .is_some()
-                .then(|| complement.remaining_literal_types(db))
+                .then(|| complement.remaining_literal_types(db, env))
+        }
+        Type::Intersection(intersection) => {
+            let (comparison_type, complement) = if let Some(complement) =
+                intersection.enum_complement(db, env)
+            {
+                (ty, complement)
+            } else {
+                if !intersection.positive(db).iter().any(|positive| {
+                    matches!(positive.resolve_type_alias(db), Type::NewTypeInstance(_))
+                }) {
+                    return None;
+                }
+
+                let expanded = intersection.with_expanded_typevars_and_newtypes(db, env);
+                let complement = match expanded {
+                    Type::LiteralValue(literal) if literal.is_enum() => {
+                        return KnownComparisonSemantics::of_type(db, env, expanded, operator)
+                            .is_some()
+                            .then(|| vec![expanded]);
+                    }
+                    Type::EnumComplement(complement) => complement,
+                    Type::Intersection(intersection) => intersection.enum_complement(db, env)?,
+                    _ => return None,
+                };
+                (expanded, complement)
+            };
+            KnownComparisonSemantics::of_type(db, env, comparison_type, operator)
+                .is_some()
+                .then(|| complement.remaining_literal_types(db, env))
+        }
+        Type::NewTypeInstance(newtype) => {
+            let base = newtype.concrete_base_type(db);
+            if base.is_enum(db, env) {
+                finite_alternatives(db, env, base, operator)
+            } else {
+                None
+            }
         }
         Type::NominalInstance(instance) if instance.has_known_class(db, KnownClass::Bool) => {
             Some(vec![Type::bool_literal(true), Type::bool_literal(false)])
         }
         Type::NominalInstance(instance)
-            if KnownComparisonSemantics::of_type(db, ty, operator).is_some() =>
+            if KnownComparisonSemantics::of_type(db, env, ty, operator).is_some() =>
         {
-            enum_member_literals(db, instance.class_literal(db), None).map(Iterator::collect)
+            enum_member_literals(db, instance.class_literal(db, env), None).map(Iterator::collect)
         }
         _ => None,
     }
@@ -1116,28 +1612,21 @@ fn finite_alternatives<'db>(
 
 /// Return a constraint for literal pairs whose equality cannot be decided statically.
 ///
-/// This primarily handles `LiteralString`, which can be constrained by a concrete string literal
-/// or a string-valued enum member without having a single statically known runtime value.
+/// A concrete string or string-valued enum member can constrain a `LiteralString` operand.
+/// In the reverse direction, the unknown string value places no constraint on the concrete operand.
 fn narrow_literal_comparison<'db>(
     db: &'db dyn Db,
-    left: Type<'db>,
-    right: Type<'db>,
-    left_literal: LiteralValueTypeKind<'db>,
-    right_literal: LiteralValueTypeKind<'db>,
+    env: &ProgramEnvironment<'db>,
+    left: LiteralValueType<'db>,
+    right: LiteralValueType<'db>,
     equality_is_positive: bool,
 ) -> ComparisonResult<'db> {
-    match (left_literal, right_literal) {
+    match (left.kind(), right.kind()) {
         (LiteralValueTypeKind::LiteralString, LiteralValueTypeKind::String(_)) => {
-            ComparisonResult::CanNarrow(right.negate_if(db, !equality_is_positive))
-        }
-        (LiteralValueTypeKind::String(_), LiteralValueTypeKind::LiteralString) => {
-            ComparisonResult::CanNarrow(left.negate_if(db, !equality_is_positive))
+            ComparisonResult::CanNarrow(Type::from(right).negate_if(db, env, !equality_is_positive))
         }
         (LiteralValueTypeKind::LiteralString, LiteralValueTypeKind::Enum(enum_literal)) => {
-            narrow_literal_string_against_enum(db, enum_literal, equality_is_positive)
-        }
-        (LiteralValueTypeKind::Enum(enum_literal), LiteralValueTypeKind::LiteralString) => {
-            narrow_literal_string_against_enum(db, enum_literal, equality_is_positive)
+            narrow_literal_string_against_enum(db, env, enum_literal, equality_is_positive)
         }
         _ => ComparisonResult::Ambiguous,
     }
@@ -1146,32 +1635,34 @@ fn narrow_literal_comparison<'db>(
 /// Narrow `LiteralString` against a string-valued enum member with inherited `str` semantics.
 fn narrow_literal_string_against_enum<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     enum_literal: EnumLiteralType<'db>,
     equality_is_positive: bool,
 ) -> ComparisonResult<'db> {
     if KnownComparisonSemantics::of_type(
         db,
+        env,
         Type::enum_literal(enum_literal),
         ComparisonOperator::Equality,
     ) != Some(KnownComparisonSemantics::Str)
     {
         return ComparisonResult::Ambiguous;
     }
-    let Some(value @ Type::LiteralValue(_)) = enum_literal_value(db, enum_literal) else {
+    let Some(value @ Type::LiteralValue(_)) = enum_literal_value(db, env, enum_literal) else {
         return ComparisonResult::Ambiguous;
     };
     let Some(LiteralValueTypeKind::String(_)) = value.as_literal_value_kind() else {
         return ComparisonResult::Ambiguous;
     };
-    let narrowed = UnionBuilder::new(db)
+    let narrowed = UnionBuilder::new(db, env)
         .add(value)
         .add(Type::enum_literal(enum_literal))
         .build()
-        .negate_if(db, !equality_is_positive);
+        .negate_if(db, env, !equality_is_positive);
     ComparisonResult::CanNarrow(narrowed)
 }
 
-/// Return the builtin comparison semantics assumed by unsafe literal narrowing.
+/// Return the builtin comparison semantics assumed by unsafe equality narrowing.
 fn unsafe_narrowable_builtin_semantics(db: &dyn Db, ty: Type) -> Option<KnownComparisonSemantics> {
     let Type::NominalInstance(instance) = ty.resolve_type_alias(db) else {
         return None;
@@ -1202,44 +1693,61 @@ fn compare_literal_to_other<'db>(
     literal_operand: LiteralOperand,
 ) -> ComparisonResult<'db> {
     let db = evaluator.db;
+    let env = evaluator.env.clone();
+    let env = &env;
 
     if matches!(literal, LiteralValueTypeKind::LiteralString) {
-        return match KnownComparisonSemantics::of_type(db, other, operator) {
+        return match evaluator.comparison_semantics(other, operator) {
             Some(KnownComparisonSemantics::Str) => ComparisonResult::Ambiguous,
-            Some(_) => ComparisonResult::from_bool(operator == ComparisonOperator::Inequality),
+            Some(_) => compare_different_semantics(db, env, literal_type, other, operator),
             None => ComparisonResult::Ambiguous,
         };
     }
 
-    let Some(literal_semantics) = KnownComparisonSemantics::of_literal(db, literal, operator)
+    let Some(literal_semantics) = KnownComparisonSemantics::of_literal(db, env, literal, operator)
     else {
         return ComparisonResult::Ambiguous;
     };
     let condition_expects_equality = operator.condition_expects_equality(branch);
 
-    // Treat broad builtin types as if they exclude subclasses with custom equality. This is
-    // intentionally unsafe: an instance of such a subclass can compare equal to the literal
-    // without inhabiting its literal type. Explicitly typed subclasses do not take this path.
-    if evaluator.soundness_policy == ComparisonSoundnessPolicy::UnsafeLiteralNarrowing
+    let literal_constraint = || {
+        if !condition_expects_equality {
+            ComparisonResult::CanNarrow(literal_type.negate(db, env))
+        } else if matches!(literal, LiteralValueTypeKind::Enum(_))
+            && literal_semantics != KnownComparisonSemantics::Object
+        {
+            // A plain string can compare equal to a `StrEnum` member.
+            ComparisonResult::Ambiguous
+        } else {
+            ComparisonResult::CanNarrow(literal_type)
+        }
+    };
+
+    // Treat broad builtin types as if only the builtin literal itself can compare equal. This is
+    // intentionally unsafe: subclasses, including `bool` for `int`, can compare equal without
+    // inhabiting the literal type. Explicitly typed subclasses do not take this path.
+    if evaluator.soundness_policy.allow_unsafe_equality
         && condition_expects_equality
         && literal_operand == LiteralOperand::Other
-        && let Some(equal_to_literal) = builtin_literals_equal_to(db, literal_type, literal)
         && let Some(other_semantics) = unsafe_narrowable_builtin_semantics(db, other)
     {
         return if literal_semantics == other_semantics {
-            ComparisonResult::CanNarrow(equal_to_literal)
+            literal_constraint()
         } else {
             operator.result_from_equality(false)
         };
     }
 
-    match KnownComparisonSemantics::of_type(db, other, operator) {
+    match evaluator.comparison_semantics(other, operator) {
         Some(other_semantics) if literal_semantics != other_semantics => {
-            ComparisonResult::from_bool(operator == ComparisonOperator::Inequality)
+            compare_different_semantics(db, env, literal_type, other, operator)
         }
+        // Object equality compares identity. `NewType` operands are evaluated using their concrete
+        // base before reaching this arm, so erased identities cannot make these types appear
+        // disjoint here.
         Some(KnownComparisonSemantics::Object)
             if literal_semantics == KnownComparisonSemantics::Object
-                && other.is_disjoint_from(db, literal_type) =>
+                && other.is_disjoint_from(db, env, literal_type) =>
         {
             ComparisonResult::from_bool(operator == ComparisonOperator::Inequality)
         }
@@ -1247,53 +1755,150 @@ fn compare_literal_to_other<'db>(
         // `int` subclass can compare equal to `1` despite being disjoint from `Literal[1]`.
         Some(_)
             if literal_operand == LiteralOperand::Other
-                && literal_type.is_single_valued(db)
-                && !other.is_disjoint_from(db, literal_type) =>
+                && !other.is_disjoint_from(db, env, literal_type) =>
         {
-            ComparisonResult::CanNarrow(literal_type.negate_if(db, !condition_expects_equality))
+            literal_constraint()
         }
-        Some(_) => ComparisonResult::Ambiguous,
-        None if literal_operand == LiteralOperand::Other
-            && !condition_expects_equality
-            && literal_type.is_single_valued(db) =>
+        None if literal_operand == LiteralOperand::Other && !condition_expects_equality => {
+            literal_constraint()
+        }
+        _ => ComparisonResult::Ambiguous,
+    }
+}
+
+/// Compare types that inherit different builtin comparison implementations.
+///
+/// A base-class annotation can contain instances of a known subclass with a different
+/// implementation. For example, `Sequence[object]` can contain tuples, so its inherited
+/// `object.__eq__` cannot rule out equality with `tuple[()]`. Only consider known inheritance
+/// here: hypothetical multiple-inheritance subclasses should not prevent the default equality
+/// semantics from narrowing unrelated classes.
+fn compare_different_semantics<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    left: Type<'db>,
+    right: Type<'db>,
+    operator: ComparisonOperator,
+) -> ComparisonResult<'db> {
+    // NoneType is final and inherits only from object. This common case does not need
+    // ancestry checks, which would otherwise be repeated for each member of an optional enum.
+    if left.is_none(db) || right.is_none(db) {
+        return operator.result_from_equality(false);
+    }
+
+    match (left, right) {
+        (Type::Intersection(intersection), other) | (other, Type::Intersection(intersection)) => {
+            // An intersection can only compare equal if all of its positive elements can.
+            intersection
+                .positive(db)
+                .iter()
+                .map(|&element| compare_different_semantics(db, env, element, other, operator))
+                .find(|result| *result != ComparisonResult::Ambiguous)
+                .unwrap_or(ComparisonResult::Ambiguous)
+        }
+        (left, right)
+            if let (Some(left_class), Some(right_class)) =
+                (left.nominal_class(db, env), right.nominal_class(db, env))
+                && (left_class.is_subtype_of_class_literal(db, right_class.class_literal(db))
+                    || right_class
+                        .is_subtype_of_class_literal(db, left_class.class_literal(db))) =>
         {
-            ComparisonResult::CanNarrow(literal_type.negate(db))
+            ComparisonResult::Ambiguous
         }
-        None => ComparisonResult::Ambiguous,
+        _ => operator.result_from_equality(false),
     }
 }
 
 /// Compare nominal instances when their inherited comparison implementations are known.
 ///
 /// The result is definite only when the implementations cannot compare equal, or when both types
-/// denote the same singleton.
+/// denote the same singleton, or when their fixed tuple elements have a definite comparison.
 fn compare_nominal_instances<'db>(
-    db: &'db dyn Db,
+    evaluator: &mut ComparisonEvaluator<'db>,
     left_instance: super::NominalInstanceType<'db>,
     right_instance: super::NominalInstanceType<'db>,
     operator: ComparisonOperator,
 ) -> ComparisonResult<'db> {
+    let db = evaluator.db;
+    let env = &evaluator.env;
     let left = Type::NominalInstance(left_instance);
     let right = Type::NominalInstance(right_instance);
-    let Some(left_semantics) = KnownComparisonSemantics::of_type(db, left, operator) else {
+    let Some(left_semantics) = evaluator.comparison_semantics(left, operator) else {
         return ComparisonResult::Ambiguous;
     };
-    let Some(right_semantics) = KnownComparisonSemantics::of_type(db, right, operator) else {
+    let Some(right_semantics) = evaluator.comparison_semantics(right, operator) else {
         return ComparisonResult::Ambiguous;
     };
 
-    let classes_differ = left_instance.class_literal(db) != right_instance.class_literal(db);
+    if left_semantics != right_semantics {
+        return compare_different_semantics(db, env, left, right, operator);
+    }
 
-    if left_semantics != right_semantics
-        || (left_semantics == KnownComparisonSemantics::Object && classes_differ)
-    {
+    if left_semantics == KnownComparisonSemantics::Object && left.is_disjoint_from(db, env, right) {
         return ComparisonResult::from_bool(operator == ComparisonOperator::Inequality);
     }
 
-    if left == right && left.is_singleton(db) {
+    if left == right && left.is_singleton(db, env) {
         ComparisonResult::from_bool(operator == ComparisonOperator::Equality)
+    } else if left_semantics == KnownComparisonSemantics::Tuple
+        && let Some(left_tuple) = left_instance.tuple_spec(db, env)
+        && let Some(right_tuple) = right_instance.tuple_spec(db, env)
+        && let Some(left_tuple) = left_tuple.as_fixed_length()
+        && let Some(right_tuple) = right_tuple.as_fixed_length()
+    {
+        let left_elements = left_tuple.all_elements();
+        let right_elements = right_tuple.all_elements();
+        if left_elements.len() != right_elements.len() {
+            return operator.result_from_equality(false);
+        }
+
+        let mut all_equal = true;
+        for (&left, &right) in left_elements.iter().zip(right_elements) {
+            match evaluate_container_element_equality(evaluator, left, right) {
+                Truthiness::AlwaysTrue => {}
+                Truthiness::AlwaysFalse => return operator.result_from_equality(false),
+                Truthiness::Ambiguous | Truthiness::Uninhabited => all_equal = false,
+            }
+        }
+
+        if all_equal {
+            operator.result_from_equality(true)
+        } else {
+            ComparisonResult::Ambiguous
+        }
     } else {
         ComparisonResult::Ambiguous
+    }
+}
+
+fn evaluate_container_element_equality<'db>(
+    evaluator: &mut ComparisonEvaluator<'db>,
+    left: Type<'db>,
+    right: Type<'db>,
+) -> Truthiness {
+    let db = evaluator.db;
+    if left == right && left.is_singleton(db, &evaluator.env) {
+        return Truthiness::AlwaysTrue;
+    }
+
+    match evaluator.evaluate(
+        left,
+        right,
+        ComparisonBranch::Positive,
+        ComparisonOperator::Equality,
+    ) {
+        ComparisonResult::AlwaysTrue => Truthiness::AlwaysTrue,
+        // Known comparison semantics are reflexive, so a false result rules out shared runtime
+        // identity. Static disjointness alone is insufficient because `NewType` and similar
+        // wrappers can erase their distinction at runtime.
+        ComparisonResult::AlwaysFalse
+            if [left, right]
+                .into_iter()
+                .all(|ty| has_reflexive_equality_semantics(evaluator, ty)) =>
+        {
+            Truthiness::AlwaysFalse
+        }
+        _ => Truthiness::Ambiguous,
     }
 }
 
@@ -1304,6 +1909,14 @@ enum ComparisonOperator {
 }
 
 impl ComparisonOperator {
+    fn from_rich(op: RichCompareOperator) -> Option<Self> {
+        match op {
+            RichCompareOperator::Eq => Some(Self::Equality),
+            RichCompareOperator::Ne => Some(Self::Inequality),
+            _ => None,
+        }
+    }
+
     const fn dunder(self) -> &'static str {
         match self {
             ComparisonOperator::Equality => "__eq__",
@@ -1330,8 +1943,10 @@ impl ComparisonOperator {
 
 /// A known builtin implementation that determines the runtime behavior of a comparison.
 ///
-/// Two types with different known semantics cannot compare equal. Types with custom or otherwise
-/// unknown comparison methods are not assigned a value of this enum.
+/// Runtime values with different known semantics cannot compare equal. The implementation inferred
+/// for a static type may differ from that of a known subclass; see
+/// [`compare_different_semantics`]. Types with custom or otherwise unknown comparison methods are not
+/// assigned a value of this enum.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, get_size2::GetSize)]
 enum KnownComparisonSemantics {
     Object,
@@ -1339,6 +1954,7 @@ enum KnownComparisonSemantics {
     Str,
     Bytes,
     Tuple,
+    List,
     Dict,
 }
 
@@ -1346,37 +1962,98 @@ impl KnownComparisonSemantics {
     /// Determine the builtin comparison implementation inherited by `ty`.
     ///
     /// Returns `None` when dunder lookup finds custom or conflicting comparison behavior.
-    fn of_type<'db>(db: &'db dyn Db, ty: Type<'db>, operator: ComparisonOperator) -> Option<Self> {
+    fn of_type<'db>(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+        operator: ComparisonOperator,
+    ) -> Option<Self> {
+        Self::of_type_with_policy(
+            db,
+            env,
+            ty,
+            operator,
+            ComparisonSoundnessPolicy::CONSERVATIVE,
+        )
+    }
+
+    /// Determine comparison semantics, optionally assuming that subclasses do not override the
+    /// inherited comparison method.
+    fn of_type_with_policy<'db>(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+        operator: ComparisonOperator,
+        soundness_policy: ComparisonSoundnessPolicy,
+    ) -> Option<Self> {
         match ty {
-            Type::LiteralValue(literal) => Self::of_literal(db, literal.kind(), operator),
+            Type::LiteralValue(literal) => Self::of_literal(db, env, literal.kind(), operator),
+            Type::ClassLiteral(class)
+                if let metaclass @ Type::ClassLiteral(_) = class.metaclass(db) =>
+            {
+                class_comparison_semantics(db, env.program(db), metaclass, operator)
+            }
+            // A subclass of C may use a subclass of C's metaclass. In strict mode we can
+            // rely on its comparison method only if the metaclass itself is final.
+            Type::SubclassOf(subclass)
+                if let SubclassOfInner::Class(class) = subclass.subclass_of()
+                    && let Type::ClassLiteral(metaclass) =
+                        class.inferred_metaclass(db).for_inheritance(db, env)
+                    && (soundness_policy.allow_unsafe_equality || metaclass.is_final(db)) =>
+            {
+                class_comparison_semantics(
+                    db,
+                    env.program(db),
+                    Type::ClassLiteral(metaclass),
+                    operator,
+                )
+            }
             Type::TypedDict(_) => Some(Self::Dict),
             Type::EnumComplement(complement) => Self::of_instance(
                 db,
-                complement.enum_class(db).to_non_generic_instance(db),
+                env,
+                complement.enum_class(db).to_non_generic_instance(db, env),
                 operator,
             ),
+            Type::Intersection(intersection)
+                if let Some(complement) = intersection.enum_complement(db, env) =>
+            {
+                let instance = complement.enum_class(db).to_non_generic_instance(db, env);
+                Self::of_instance(db, env, instance, operator)
+            }
             Type::Intersection(intersection) => {
-                if let Some(complement) = intersection.enum_complement(db) {
-                    return Self::of_instance(
-                        db,
-                        complement.enum_class(db).to_non_generic_instance(db),
-                        operator,
-                    );
-                }
-                let mut semantics = intersection
-                    .positive(db)
-                    .iter()
-                    .filter_map(|element| Self::of_type(db, *element, operator));
-                let first = semantics.next()?;
+                let mut semantics = intersection.positive(db).iter().map(|element| {
+                    Self::of_type_with_policy(db, env, *element, operator, soundness_policy)
+                });
+                let first = semantics.next().flatten()?;
                 semantics
-                    .all(|semantics| semantics == first)
+                    .all(|semantics| semantics == Some(first))
                     .then_some(first)
             }
             Type::NominalInstance(instance)
-                if instance.class(db).is_final(db) || instance.tuple_spec(db).is_some() =>
+                if instance.class(db, env).is_final(db)
+                    || soundness_policy.allow_unsafe_equality
+                        && (
+                            // `object` can contain values whose classes define their own comparison
+                            // method, so treating it as exact would incorrectly eliminate those values.
+                            !instance.has_known_class(db, KnownClass::Object)
+                        ) =>
             {
-                Self::of_instance(db, ty, operator)
+                Self::of_instance(db, env, ty, operator)
             }
+            Type::SpecialForm(special_form) => KnownComparisonSemantics::of_type_with_policy(
+                db,
+                env,
+                special_form.instance_fallback(db, env),
+                operator,
+                soundness_policy,
+            ),
+            Type::KnownInstance(instance) => KnownComparisonSemantics::of_instance(
+                db,
+                env,
+                instance.instance_fallback(db, env),
+                operator,
+            ),
             _ => None,
         }
     }
@@ -1384,6 +2061,7 @@ impl KnownComparisonSemantics {
     /// Return the builtin comparison implementation used by a literal value.
     fn of_literal<'db>(
         db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
         literal: LiteralValueTypeKind<'db>,
         operator: ComparisonOperator,
     ) -> Option<Self> {
@@ -1394,7 +2072,7 @@ impl KnownComparisonSemantics {
             }
             LiteralValueTypeKind::Bytes(_) => Some(Self::Bytes),
             LiteralValueTypeKind::Enum(enum_literal) => {
-                Self::of_instance(db, enum_literal.enum_class_instance(db), operator)
+                Self::of_instance(db, env, enum_literal.enum_class_instance(db, env), operator)
             }
         }
     }
@@ -1404,134 +2082,174 @@ impl KnownComparisonSemantics {
     /// Returns `None` when lookup finds custom comparison behavior.
     fn of_instance<'db>(
         db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
         instance: Type<'db>,
         operator: ComparisonOperator,
     ) -> Option<Self> {
-        let class = instance.to_meta_type(db);
-        let dunder = lookup_dunder(db, class, operator.dunder());
-
-        if dunder.place.is_undefined() {
-            if operator == ComparisonOperator::Inequality
-                && !lookup_dunder(db, class, "__eq__").place.is_undefined()
-            {
-                return None;
-            }
-            return Some(Self::Object);
-        }
-
-        for (known_class, semantics) in [
-            (KnownClass::Int, Self::Int),
-            (KnownClass::Str, Self::Str),
-            (KnownClass::Bytes, Self::Bytes),
-            (KnownClass::Tuple, Self::Tuple),
-            (KnownClass::Dict, Self::Dict),
-        ] {
-            if dunder == lookup_dunder(db, known_class.to_class_literal(db), operator.dunder()) {
-                return Some(semantics);
-            }
-        }
-        None
+        instance.nominal_class(db, env)?;
+        class_comparison_semantics(
+            db,
+            env.program(db),
+            instance.to_meta_type(db, env),
+            operator,
+        )
     }
 }
 
-/// Whether the non-target operand has a comparison domain that can safely constrain the target.
-#[derive(Debug, Copy, Clone, PartialEq, Eq)]
-enum ComparisonDomain {
-    /// The operand may use comparison behavior that `ty` does not model.
-    Unknown,
-    /// The operand can be handled by `ty`'s equality-narrowing evaluator.
-    Known,
-}
-
-/// Classify whether `ty` has comparison behavior that can constrain `target`.
-///
-/// Unions only have a known domain if every arm does. Broad nominal types require full dunder
-/// analysis, which is only useful here when it can eliminate an arm from a union target.
-fn comparison_domain<'db>(
+/// Classify the implementation once per class so every enum member can reuse it.
+#[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+fn class_comparison_semantics<'db>(
     db: &'db dyn Db,
-    target: Type<'db>,
-    ty: Type<'db>,
+    program: Program<'db>,
+    class: Type<'db>,
     operator: ComparisonOperator,
-) -> ComparisonDomain {
-    let target = target.resolve_type_alias(db);
-    let ty = ty.resolve_type_alias(db);
+) -> Option<KnownComparisonSemantics> {
+    let env = &ProgramEnvironment::from_program(program);
+    let dunder = lookup_dunder(db, env, class, operator.dunder())?;
 
-    match ty {
-        Type::Union(union) => {
-            if union.elements(db).iter().all(|element| {
-                comparison_domain(db, target, *element, operator) == ComparisonDomain::Known
-            }) {
-                ComparisonDomain::Known
-            } else {
-                ComparisonDomain::Unknown
+    if dunder.place.is_undefined() {
+        return match operator {
+            ComparisonOperator::Equality => Some(KnownComparisonSemantics::Object),
+            // Typeshed omits `__ne__` for builtins like `list`, `tuple`, and `dict` whose
+            // inequality negates equality. Custom equality remains unknown.
+            ComparisonOperator::Inequality => {
+                class_comparison_semantics(db, program, class, ComparisonOperator::Equality)
             }
-        }
-        Type::LiteralValue(_) | Type::EnumComplement(_) | Type::TypedDict(_) => {
-            ComparisonDomain::Known
-        }
-        Type::Intersection(intersection) if intersection.enum_complement(db).is_some() => {
-            ComparisonDomain::Known
-        }
-        Type::NominalInstance(instance) => {
-            if instance.tuple_spec(db).is_some()
-                || ty.is_singleton(db)
-                || instance.has_known_class(db, KnownClass::Bool)
-                || target.is_union()
-                    && KnownComparisonSemantics::of_type(db, ty, operator).is_some()
-            {
-                ComparisonDomain::Known
-            } else {
-                ComparisonDomain::Unknown
-            }
-        }
-        _ if ty.is_single_valued(db) => ComparisonDomain::Known,
-        _ => ComparisonDomain::Unknown,
+        };
     }
+
+    for (known_class, semantics) in [
+        (KnownClass::Int, KnownComparisonSemantics::Int),
+        (KnownClass::Str, KnownComparisonSemantics::Str),
+        (KnownClass::Bytes, KnownComparisonSemantics::Bytes),
+        (KnownClass::Tuple, KnownComparisonSemantics::Tuple),
+        (KnownClass::List, KnownComparisonSemantics::List),
+        (KnownClass::Dict, KnownComparisonSemantics::Dict),
+    ] {
+        if same_member_implementation(
+            db,
+            dunder,
+            lookup_dunder(
+                db,
+                env,
+                known_class.to_class_literal(db, env),
+                operator.dunder(),
+            )?,
+        ) {
+            return Some(semantics);
+        }
+    }
+    None
+}
+
+/// Return whether equality on `ty` is reflexive and therefore rules out shared identity when false.
+fn has_reflexive_equality_semantics<'db>(
+    evaluator: &ComparisonEvaluator<'db>,
+    ty: Type<'db>,
+) -> bool {
+    // `comparison_semantics` identifies a single builtin comparison implementation. The evaluator
+    // normally distributes unions before that lookup, but this check receives the original operands.
+    // A union such as `Literal[1, "a"]` has reflexive equality in every alternative without sharing
+    // one comparison implementation, so check each alternative here.
+    if let Type::Union(union) = ty.resolve_type_alias(evaluator.db) {
+        return union
+            .elements(evaluator.db)
+            .iter()
+            .all(|element| has_reflexive_equality_semantics(evaluator, *element));
+    }
+    evaluator
+        .comparison_semantics(ty, ComparisonOperator::Equality)
+        .is_some()
 }
 
 /// Return whether `ty` is a singleton whose comparison uses object identity semantics.
 fn has_known_identity_comparison_semantics<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     operator: ComparisonOperator,
 ) -> bool {
     match ty {
-        Type::FunctionLiteral(_) | Type::ModuleLiteral(_) | Type::SpecialForm(_) => true,
-        Type::ClassLiteral(class) => {
-            KnownComparisonSemantics::of_instance(db, class.metaclass_instance_type(db), operator)
-                == Some(KnownComparisonSemantics::Object)
-        }
+        Type::FunctionLiteral(_) | Type::ModuleLiteral(_) => true,
         _ => {
-            ty.is_singleton(db)
-                && KnownComparisonSemantics::of_type(db, ty, operator)
+            ty.is_singleton(db, env)
+                && KnownComparisonSemantics::of_type(db, env, ty, operator)
                     == Some(KnownComparisonSemantics::Object)
         }
     }
 }
 
-/// Look up a comparison method without falling back to `object`.
+/// Return whether two looked-up members originate from the same implementation.
+fn same_member_implementation(
+    db: &dyn Db,
+    left: PlaceAndQualifiers<'_>,
+    right: PlaceAndQualifiers<'_>,
+) -> bool {
+    if left.qualifiers != right.qualifiers {
+        return false;
+    }
+
+    match (
+        left.ignore_possibly_undefined()
+            .and_then(Type::as_function_literal),
+        right
+            .ignore_possibly_undefined()
+            .and_then(Type::as_function_literal),
+    ) {
+        (Some(left), Some(right)) => left.literal(db) == right.literal(db),
+        _ => left == right,
+    }
+}
+
+/// Look up a comparison method in the class's MRO, excluding `object`'s identity fallback.
 fn lookup_dunder<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     name: &'static str,
-) -> PlaceAndQualifiers<'db> {
-    ty.member_lookup_with_policy(
-        db,
-        Name::new_static(name),
-        MemberLookupPolicy::MRO_NO_OBJECT_FALLBACK,
-    )
+) -> Option<PlaceAndQualifiers<'db>> {
+    ty.find_name_in_mro_with_policy(db, env, name, MemberLookupPolicy::MRO_NO_OBJECT_FALLBACK)
 }
 
 /// Return the comparison result for two literals when their runtime values determine it.
 ///
-/// This accounts for integer/boolean equality and enum aliases or enum values. `None` means custom
-/// or insufficiently known comparison behavior prevents a definitive result.
+/// This accounts for integer/boolean equality, enum aliases or enum values, and reflexive custom
+/// enum comparison methods with a definite return type. `None` means comparison behavior is
+/// insufficiently known to produce a definitive result.
 fn known_literal_equality<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     left: LiteralValueTypeKind<'db>,
     right: LiteralValueTypeKind<'db>,
     operator: ComparisonOperator,
 ) -> Option<bool> {
+    if let (LiteralValueTypeKind::Enum(left_enum), LiteralValueTypeKind::Enum(right_enum)) =
+        (left, right)
+        && same_enum_member(db, left_enum, right_enum)
+        && KnownComparisonSemantics::of_instance(
+            db,
+            env,
+            left_enum.enum_class_instance(db, env),
+            operator,
+        )
+        .is_none()
+        && let Ok(bindings) = Type::enum_literal(left_enum).try_call_dunder_with_policy(
+            db,
+            env,
+            operator.dunder(),
+            &mut CallArguments::positional([Type::unknown()]),
+            TypeContext::default(),
+            MemberLookupPolicy::MRO_NO_OBJECT_FALLBACK
+                | MemberLookupPolicy::MRO_NO_INT_OR_STR_LOOKUP,
+        )
+        && let Some(result) = bindings
+            .return_type(db, env)
+            .as_literal_value()
+            .and_then(LiteralValueType::as_bool)
+    {
+        return Some(result == (operator == ComparisonOperator::Equality));
+    }
+
     match (left, right) {
         (LiteralValueTypeKind::Int(left), LiteralValueTypeKind::Int(right)) => {
             Some(left.as_i64() == right.as_i64())
@@ -1550,10 +2268,18 @@ fn known_literal_equality<'db>(
             Some(left.value(db) == right.value(db))
         }
         (LiteralValueTypeKind::Enum(left), LiteralValueTypeKind::Enum(right)) => {
-            let left_semantics =
-                KnownComparisonSemantics::of_instance(db, left.enum_class_instance(db), operator)?;
-            let right_semantics =
-                KnownComparisonSemantics::of_instance(db, right.enum_class_instance(db), operator)?;
+            let left_semantics = KnownComparisonSemantics::of_instance(
+                db,
+                env,
+                left.enum_class_instance(db, env),
+                operator,
+            )?;
+            let right_semantics = KnownComparisonSemantics::of_instance(
+                db,
+                env,
+                right.enum_class_instance(db, env),
+                operator,
+            )?;
             if left_semantics != right_semantics {
                 return Some(false);
             }
@@ -1569,8 +2295,9 @@ fn known_literal_equality<'db>(
             }
             known_literal_equality(
                 db,
-                enum_literal_value(db, left)?.as_literal_value_kind()?,
-                enum_literal_value(db, right)?.as_literal_value_kind()?,
+                env,
+                enum_literal_value(db, env, left)?.as_literal_value_kind()?,
+                enum_literal_value(db, env, right)?.as_literal_value_kind()?,
                 ComparisonOperator::Equality,
             )
         }
@@ -1578,15 +2305,17 @@ fn known_literal_equality<'db>(
         | (other, LiteralValueTypeKind::Enum(enum_literal)) => {
             let enum_semantics = KnownComparisonSemantics::of_instance(
                 db,
-                enum_literal.enum_class_instance(db),
+                env,
+                enum_literal.enum_class_instance(db, env),
                 operator,
             )?;
-            if enum_semantics != KnownComparisonSemantics::of_literal(db, other, operator)? {
+            if enum_semantics != KnownComparisonSemantics::of_literal(db, env, other, operator)? {
                 return Some(false);
             }
             known_literal_equality(
                 db,
-                enum_literal_value(db, enum_literal)?.as_literal_value_kind()?,
+                env,
+                enum_literal_value(db, env, enum_literal)?.as_literal_value_kind()?,
                 other,
                 ComparisonOperator::Equality,
             )
@@ -1597,8 +2326,8 @@ fn known_literal_equality<'db>(
         )
         | (LiteralValueTypeKind::String(_), LiteralValueTypeKind::LiteralString) => None,
         (left, right) => {
-            let left_semantics = KnownComparisonSemantics::of_literal(db, left, operator)?;
-            let right_semantics = KnownComparisonSemantics::of_literal(db, right, operator)?;
+            let left_semantics = KnownComparisonSemantics::of_literal(db, env, left, operator)?;
+            let right_semantics = KnownComparisonSemantics::of_literal(db, env, right, operator)?;
             (left_semantics != right_semantics).then_some(false)
         }
     }
@@ -1607,11 +2336,15 @@ fn known_literal_equality<'db>(
 /// Return the statically known runtime value of an enum member.
 ///
 /// Custom enum construction can replace the declared value, so members of such enums return `None`.
-fn enum_literal_value<'db>(db: &'db dyn Db, literal: EnumLiteralType<'db>) -> Option<Type<'db>> {
+fn enum_literal_value<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    literal: EnumLiteralType<'db>,
+) -> Option<Type<'db>> {
     let enum_class_literal = literal.enum_class_literal(db);
     let metadata = enum_metadata(db, enum_class_literal.class_literal(db))?;
     let name = enum_class_literal.resolve_member(db, literal.name(db))?;
-    metadata.concrete_value_type(db, name)
+    metadata.concrete_value_type(db, env, name)
 }
 
 /// Return whether two enum literals resolve to the same member, including aliases.

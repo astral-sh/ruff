@@ -508,7 +508,9 @@ async def compare_check(
     config_overrides: ConfigOverrides,
     cloned_repo: ClonedRepository,
 ) -> Comparison:
-    with config_overrides.patch_config(cloned_repo.path, options.preview):
+    with config_overrides.patch_config(
+        cloned_repo.path, options.preview, ruff_comparison_executable.resolve()
+    ):
         async with asyncio.TaskGroup() as tg:
             baseline_task = tg.create_task(
                 ruff_check(

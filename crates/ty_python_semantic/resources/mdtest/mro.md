@@ -166,7 +166,7 @@ reveal_mro(Z)
 
 ```py
 from ty_extensions._internal import reveal_mro
-from does_not_exist import DoesNotExist  # error: [unresolved-import]
+from does_not_exist import DoesNotExist  # error: [import-not-found]
 
 class A(DoesNotExist): ...
 class B: ...
@@ -189,7 +189,7 @@ disjoint from `type`.
 
 ```py
 from ty_extensions._internal import reveal_mro
-from does_not_exist import DoesNotExist  # error: [unresolved-import]
+from does_not_exist import DoesNotExist  # error: [import-not-found]
 
 reveal_type(DoesNotExist)  # revealed: Unknown
 
@@ -227,8 +227,8 @@ guarantee:
 
 ```py
 from typing import Any
-from ty_extensions import Unknown, Intersection
-from ty_extensions._internal import reveal_mro
+from ty_extensions import Intersection
+from ty_extensions._internal import Unknown, reveal_mro
 
 def f(x: type[Any], y: Intersection[Unknown, type[Any]]):
     class Foo(x): ...
@@ -276,9 +276,43 @@ class AA(Z): ...
 reveal_mro(AA)  # revealed: (<class 'AA'>, <class 'Z'>, Unknown, <class 'object'>)
 ```
 
-## `__bases__` includes a `Union`
+## Fallback MROs keep `object` last
 
-<!-- snapshot-diagnostics -->
+A class cannot inherit from `object` before another base. Its fallback MRO retains the known bases
+for member lookup, but defers `object` to the end. Subclasses also keep `object` last, whether they
+use single or multiple inheritance.
+
+```py
+from typing import Any
+from ty_extensions._internal import reveal_mro
+
+class A:
+    value: int
+
+class Other: ...
+
+# error: [inconsistent-mro]
+Broken = type("Broken", (object, A), {})
+
+class Child(Broken): ...
+class Multiple(Broken, Other): ...
+
+reveal_mro(Broken)  # revealed: (<class 'Broken'>, <class 'A'>, <class 'object'>)
+reveal_mro(Child)  # revealed: (<class 'Child'>, <class 'Broken'>, <class 'A'>, <class 'object'>)
+# revealed: (<class 'Multiple'>, <class 'Broken'>, <class 'A'>, <class 'Other'>, <class 'object'>)
+reveal_mro(Multiple)
+reveal_type(Multiple().value)  # revealed: int
+```
+
+The same fallback applies when a gradual base suppresses the MRO error.
+
+```py
+Gradual = type("Gradual", (object, A, Any), {})
+
+reveal_mro(Gradual)  # revealed: (<class 'Gradual'>, <class 'A'>, Any, <class 'object'>)
+```
+
+## `__bases__` includes a `Union`
 
 We don't support union types in a class's bases; a base must resolve to a single `ClassType`. If we
 find a union type in a class's bases, we infer the class's `__mro__` as being
@@ -300,7 +334,7 @@ else:
 
 reveal_type(x)  # revealed: <class 'A'> | <class 'B'>
 
-# error: 11 [unsupported-base] "Unsupported class base with type `<class 'A'> | <class 'B'>`"
+# snapshot: unsupported-base
 class Foo(x): ...
 
 reveal_mro(Foo)  # revealed: (<class 'Foo'>, Unknown, <class 'object'>)
@@ -312,7 +346,26 @@ def f():
     else:
         class C: ...
 
-    class D(C): ...  # error: [unsupported-base]
+    class D(C): ...  # snapshot: unsupported-base
+```
+
+```snapshot
+warning[unsupported-base]: Unsupported class base
+  --> src/mdtest_snippet.py:17:11
+   |
+17 | class Foo(x): ...
+   |           ^ Has type `<class 'A'> | <class 'B'>`
+info: ty cannot resolve a consistent method resolution order (MRO) for class `Foo` due to this base
+info: Only class objects or `Any` are supported as class bases
+
+
+warning[unsupported-base]: Unsupported class base
+  --> src/mdtest_snippet.py:28:13
+   |
+28 |     class D(C): ...  # snapshot: unsupported-base
+   |             ^ Has type `<class 'mdtest_snippet.<locals of function 'f'>.C @ src/mdtest_snippet.py:23:15'> | <class 'mdtest_snippet.<locals of function 'f'>.C @ src/mdtest_snippet.py:26:15'>`
+info: ty cannot resolve a consistent method resolution order (MRO) for class `D` due to this base
+info: Only class objects or `Any` are supported as class bases
 ```
 
 ## `UnionType` instances are now allowed as a base
@@ -425,10 +478,17 @@ reveal_mro(Z)  # revealed: (<class 'Z'>, Unknown, <class 'object'>)
 
 ## `__bases__` lists that include objects that are not instances of `type`
 
-<!-- snapshot-diagnostics -->
-
 ```py
-class Foo(2): ...  # error: [invalid-base]
+class Foo(2): ...  # snapshot: invalid-base
+```
+
+```snapshot
+error[invalid-base]: Invalid class base with type `Literal[2]`
+ --> src/mdtest_snippet.py:1:11
+  |
+1 | class Foo(2): ...  # snapshot: invalid-base
+  |           ^
+info: Definition of class `Foo` will raise `TypeError` at runtime
 ```
 
 A base that is not an instance of `type` but does have an `__mro_entries__` method will not raise an
@@ -439,7 +499,17 @@ class Foo:
     def __mro_entries__(self, bases: tuple[type, ...]) -> tuple[type, ...]:
         return ()
 
-class Bar(Foo()): ...  # error: [unsupported-base]
+class Bar(Foo()): ...  # snapshot: unsupported-base
+```
+
+```snapshot
+warning[unsupported-base]: Unsupported class base
+ --> src/mdtest_snippet.py:6:11
+  |
+6 | class Bar(Foo()): ...  # snapshot: unsupported-base
+  |           ^^^^^ Has type `Foo`
+info: ty cannot resolve a consistent method resolution order (MRO) for class `Bar` due to this base
+info: Only class objects or `Any` are supported as class bases
 ```
 
 But for objects that have badly defined `__mro_entries__`, `invalid-base` is emitted rather than
@@ -454,8 +524,30 @@ class Bad2:
     def __mro_entries__(self, bases) -> int:
         return 42
 
-class BadSub1(Bad1()): ...  # error: [invalid-base]
-class BadSub2(Bad2()): ...  # error: [invalid-base]
+class BadSub1(Bad1()): ...  # snapshot: invalid-base
+class BadSub2(Bad2()): ...  # snapshot: invalid-base
+```
+
+```snapshot
+error[invalid-base]: Invalid class base with type `Bad1`
+  --> src/mdtest_snippet.py:15:15
+   |
+15 | class BadSub1(Bad1()): ...  # snapshot: invalid-base
+   |               ^^^^^^
+info: Definition of class `BadSub1` will raise `TypeError` at runtime
+info: An instance type is only a valid class base if it has a valid `__mro_entries__` method
+info: Type `Bad1` has an `__mro_entries__` method, but it cannot be called with the expected arguments
+info: Expected a signature at least as permissive as `def __mro_entries__(self, bases: tuple[type, ...], /) -> tuple[type, ...]`
+
+
+error[invalid-base]: Invalid class base with type `Bad2`
+  --> src/mdtest_snippet.py:16:15
+   |
+16 | class BadSub2(Bad2()): ...  # snapshot: invalid-base
+   |               ^^^^^^
+info: Definition of class `BadSub2` will raise `TypeError` at runtime
+info: An instance type is only a valid class base if it has a valid `__mro_entries__` method
+info: Type `Bad2` has an `__mro_entries__` method, but it does not return a tuple of types
 ```
 
 For a union base where one member lacks `__mro_entries__`, `invalid-base` should be emitted with a
@@ -469,20 +561,43 @@ class HasMroEntries:
 class NoMroEntries: ...
 
 def _(base: HasMroEntries | NoMroEntries):
-    class Foo(base): ...  # error: [invalid-base]
+    class Foo(base): ...  # snapshot: invalid-base
+```
+
+```snapshot
+error[invalid-base]: Invalid class base with type `HasMroEntries | NoMroEntries`
+  --> src/mdtest_snippet.py:24:15
+   |
+24 |     class Foo(base): ...  # snapshot: invalid-base
+   |               ^^^^
+info: Definition of class `Foo` will raise `TypeError` at runtime
+info: An instance type is only a valid class base if it has a valid `__mro_entries__` method
+info: Type `HasMroEntries | NoMroEntries` may have an `__mro_entries__` attribute, but it may be missing
+info: `NoMroEntries` does not implement `__mro_entries__`
 ```
 
 ## `__bases__` lists with duplicate bases
 
-<!-- snapshot-diagnostics -->
-
 ```py
 from ty_extensions._internal import reveal_mro
 
-class Foo(str, str): ...  # error: [duplicate-base] "Duplicate base class `str`"
+class Foo(str, str): ...  # snapshot: duplicate-base
 
 reveal_mro(Foo)  # revealed: (<class 'Foo'>, Unknown, <class 'object'>)
+```
 
+```snapshot
+error[duplicate-base]: Duplicate base class `str`
+ --> src/mdtest_snippet.py:3:7
+  |
+3 | class Foo(str, str): ...  # snapshot: duplicate-base
+  |       ^^^ ---  ^^^ Class `str` later repeated here
+  |           |
+  |           Class `str` first included in bases list here
+info: Definition of class `Foo` will raise `TypeError` at runtime
+```
+
+```py
 class Spam: ...
 class Eggs: ...
 class Bar: ...
@@ -490,8 +605,8 @@ class Baz: ...
 
 # fmt: off
 
-# error: [duplicate-base] "Duplicate base class `Spam`"
-# error: [duplicate-base] "Duplicate base class `Eggs`"
+# snapshot: duplicate-base
+# snapshot: duplicate-base
 class Ham(
     Spam,
     Eggs,
@@ -504,15 +619,62 @@ class Ham(
 # fmt: on
 
 reveal_mro(Ham)  # revealed: (<class 'Ham'>, Unknown, <class 'object'>)
+```
 
+```snapshot
+error[duplicate-base]: Duplicate base class `Eggs`
+  --> src/mdtest_snippet.py:15:7
+   |
+15 | class Ham(
+   |       ^^^
+16 |     Spam,
+17 |     Eggs,
+   |     ---- Class `Eggs` first included in bases list here
+18 |     Bar,
+19 |     Baz,
+20 |     Spam,
+21 |     Eggs,
+   |     ^^^^ Class `Eggs` later repeated here
+info: Definition of class `Ham` will raise `TypeError` at runtime
+
+
+error[duplicate-base]: Duplicate base class `Spam`
+  --> src/mdtest_snippet.py:15:7
+   |
+15 | class Ham(
+   |       ^^^
+16 |     Spam,
+   |     ---- Class `Spam` first included in bases list here
+17 |     Eggs,
+18 |     Bar,
+19 |     Baz,
+20 |     Spam,
+   |     ^^^^ Class `Spam` later repeated here
+info: Definition of class `Ham` will raise `TypeError` at runtime
+```
+
+```py
 class Mushrooms: ...
-class Omelette(Spam, Eggs, Mushrooms, Mushrooms): ...  # error: [duplicate-base]
+class Omelette(Spam, Eggs, Mushrooms, Mushrooms): ...  # snapshot: duplicate-base
 
 reveal_mro(Omelette)  # revealed: (<class 'Omelette'>, Unknown, <class 'object'>)
+```
 
+```snapshot
+error[duplicate-base]: Duplicate base class `Mushrooms`
+  --> src/mdtest_snippet.py:28:7
+   |
+28 | class Omelette(Spam, Eggs, Mushrooms, Mushrooms): ...  # snapshot: duplicate-base
+   |       ^^^^^^^^             ---------  ^^^^^^^^^ Class `Mushrooms` later repeated here
+   |                            |
+   |                            Class `Mushrooms` first included in bases list here
+info: Definition of class `Omelette` will raise `TypeError` at runtime
+```
+
+```py
 # fmt: off
 
-# error: [duplicate-base] "Duplicate base class `Eggs`"
+# snapshot: duplicate-base
 class VeryEggyOmelette(
     Eggs,
     Ham,
@@ -528,6 +690,28 @@ class VeryEggyOmelette(
 # fmt: off
 ```
 
+```snapshot
+error[duplicate-base]: Duplicate base class `Eggs`
+  --> src/mdtest_snippet.py:34:7
+   |
+34 | class VeryEggyOmelette(
+   |       ^^^^^^^^^^^^^^^^
+35 |     Eggs,
+   |     ---- Class `Eggs` first included in bases list here
+36 |     Ham,
+37 |     Spam,
+38 |     Eggs,
+   |     ^^^^ Class `Eggs` later repeated here
+39 |     Mushrooms,
+40 |     Bar,
+41 |     Eggs,
+   |     ^^^^ Class `Eggs` later repeated here
+42 |     Baz,
+43 |     Eggs,
+   |     ^^^^ Class `Eggs` later repeated here
+info: Definition of class `VeryEggyOmelette` will raise `TypeError` at runtime
+```
+
 A `type: ignore` comment can only suppress `duplicate-bases` errors if it is on the same line as the
 class name:
 
@@ -541,14 +725,41 @@ class B(  # type: ignore[ty:duplicate-base]
     A,
 ): ...
 
-class C(  # error: [duplicate-base]
+class C(  # snapshot: duplicate-base
     A,
     A
-# error: [unused-type-ignore-comment]
+# snapshot: unused-type-ignore-comment
 ):  # type: ignore[ty:duplicate-base]
     x: int
 
 # fmt: on
+```
+
+```snapshot
+error[duplicate-base]: Duplicate base class `A`
+  --> src/mdtest_snippet.py:56:7
+   |
+56 | class C(  # snapshot: duplicate-base
+   |       ^
+57 |     A,
+   |     - Class `A` first included in bases list here
+58 |     A
+   |     ^ Class `A` later repeated here
+info: Definition of class `C` will raise `TypeError` at runtime
+
+
+warning[unused-type-ignore-comment]: Unused `type: ignore` directive
+  --> src/mdtest_snippet.py:60:5
+   |
+60 | ):  # type: ignore[ty:duplicate-base]
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove the unused suppression comment
+   |
+59 | # snapshot: unused-type-ignore-comment
+   - ):  # type: ignore[ty:duplicate-base]
+60 + ):
+61 |     x: int
+   |
 ```
 
 This is a limitation that we live with for now, since it seems anyway highly unlikely that anybody
@@ -564,7 +775,7 @@ the dynamic base can usually be materialised to a type that would lead to a reso
 
 ```py
 from ty_extensions._internal import reveal_mro
-from unresolvable_module import UnknownBase1, UnknownBase2  # error: [unresolved-import]
+from unresolvable_module import UnknownBase1, UnknownBase2  # error: [import-not-found]
 
 reveal_type(UnknownBase1)  # revealed: Unknown
 reveal_type(UnknownBase2)  # revealed: Unknown
@@ -639,20 +850,37 @@ class BareGenericInStarred(*(int, Generic)): ...
 
 ## Inline tuple-literal starred bases point diagnostics at unpacked elements
 
-<!-- snapshot-diagnostics -->
-
 ```py
-# error: [duplicate-base]
+# snapshot: duplicate-base
 class InlineTupleDuplicateBases(*(int, int)): ...
 
-# error: [invalid-base]
+# snapshot: invalid-base
 class InlineTupleInvalidBases(*(int, 1)): ...
+```
+
+```snapshot
+error[duplicate-base]: Duplicate base class `int`
+ --> src/mdtest_snippet.py:2:7
+  |
+2 | class InlineTupleDuplicateBases(*(int, int)): ...
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^   ---  ^^^ Class `int` later repeated here
+  |                                   |
+  |                                   Class `int` first included in bases list here
+info: Definition of class `InlineTupleDuplicateBases` will raise `TypeError` at runtime
+
+
+error[invalid-base]: Invalid class base with type `Literal[1]`
+ --> src/mdtest_snippet.py:5:38
+  |
+5 | class InlineTupleInvalidBases(*(int, 1)): ...
+  |                                      ^
+info: Definition of class `InlineTupleInvalidBases` will raise `TypeError` at runtime
 ```
 
 ## Unrelated objects inferred as `Any`/`Unknown` do not have special `__mro__` attributes
 
 ```py
-from does_not_exist import unknown_object  # error: [unresolved-import]
+from does_not_exist import unknown_object  # error: [import-not-found]
 
 reveal_type(unknown_object)  # revealed: Unknown
 reveal_type(unknown_object.__mro__)  # revealed: Unknown
@@ -684,18 +912,99 @@ class Sub(Intermediate[T], Base): ...
 reveal_mro(Sub)
 ```
 
-## Unresolvable MROs involving generics have the original bases reported in the error message, not the resolved bases
+## Generic ancestors shared by multiple inheritance paths
 
-<!-- snapshot-diagnostics -->
+A generic ancestor appears only once in the MRO, even when one inheritance path leaves its type
+arguments unspecified. A concrete override on the other path takes precedence over that ancestor.
+
+```py
+from typing import Generic, TypeVar
+from ty_extensions._internal import reveal_mro
+
+T = TypeVar("T")
+
+class Base(Generic[T]):
+    item: T
+
+    def method(self) -> object: ...
+
+class Unspecified(Base): ...  # error: [missing-type-argument]
+
+class Concrete(Base[int]):
+    def method(self) -> int:
+        return 0
+
+class Child(Unspecified, Concrete): ...
+
+# revealed: (<class 'Child'>, <class 'Unspecified'>, <class 'Concrete'>, <class 'Base[Unknown]'>, typing.Generic, <class 'object'>)
+reveal_mro(Child)
+reveal_type(Child().method())  # revealed: int
+reveal_type(Child().item)  # revealed: Unknown
+```
+
+The same ordering applies when the first path supplies the type argument and the concrete override
+inherits an unspecified specialization. The first path's specialization remains available for
+inherited attributes.
+
+```py
+class Specialized(Base[int]): ...
+
+class UnspecifiedConcrete(Unspecified):
+    def method(self) -> int:
+        return 0
+
+class Other(Specialized, UnspecifiedConcrete): ...
+
+# revealed: (<class 'Other'>, <class 'Specialized'>, <class 'UnspecifiedConcrete'>, <class 'Unspecified'>, <class 'Base[int]'>, typing.Generic, <class 'object'>)
+reveal_mro(Other)
+reveal_type(Other().method())  # revealed: int
+reveal_type(Other().item)  # revealed: int
+```
+
+Classes created with `type()` use the same ordering.
+
+```py
+Dynamic = type("Dynamic", (Unspecified, Concrete), {})
+
+# revealed: (<class 'Dynamic'>, <class 'Unspecified'>, <class 'Concrete'>, <class 'Base[Unknown]'>, typing.Generic, <class 'object'>)
+reveal_mro(Dynamic)
+reveal_type(Dynamic().method())  # revealed: int
+```
+
+## Duplicate generic bases
+
+Different specializations of the same class are still duplicate bases when both appear directly in
+the bases list.
+
+```py
+from typing import Generic, TypeVar
+
+T = TypeVar("T")
+
+class Base(Generic[T]): ...
+
+# error: [duplicate-base]
+class Duplicate(Base[int], Base[str]): ...
+```
+
+## Unresolvable MROs involving generics have the original bases reported in the error message, not the resolved bases
 
 ```py
 from typing_extensions import Protocol, TypeVar, Generic
 
-T = TypeVar("T")
+T = TypeVar("T", covariant=True)
 
 class Foo(Protocol): ...
 class Bar(Protocol[T]): ...
-class Baz(Protocol[T], Foo, Bar[T]): ...  # error: [inconsistent-mro]
+class Baz(Protocol[T], Foo, Bar[T]): ...  # snapshot: inconsistent-mro
+```
+
+```snapshot
+error[inconsistent-mro]: Cannot create a consistent method resolution order (MRO) for class `Baz` with bases list `[<special-form 'typing.Protocol[T]'>, <class 'Foo'>, <class 'Bar[T@Baz]'>]`
+ --> src/mdtest_snippet.py:7:7
+  |
+7 | class Baz(Protocol[T], Foo, Bar[T]): ...  # snapshot: inconsistent-mro
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
 ## Classes that inherit from themselves
@@ -747,6 +1056,18 @@ class Baz(Foo, Spam): ...  # error: [cyclic-class-definition]
 reveal_mro(Foo)  # revealed: (<class 'Foo'>, Unknown, <class 'object'>)
 reveal_mro(Bar)  # revealed: (<class 'Bar'>, Unknown, <class 'object'>)
 reveal_mro(Baz)  # revealed: (<class 'Baz'>, Unknown, <class 'object'>)
+```
+
+## Overlapping inheritance cycles
+
+`B` and `C` form a cycle, but `C`'s other base closes a second cycle through `A`. Only `D` inherits
+a cycle without participating in one.
+
+```pyi
+class A(B): ...  # error: [cyclic-class-definition]
+class B(C): ...  # error: [cyclic-class-definition]
+class C(B, A): ...  # error: [cyclic-class-definition]
+class D(B): ...
 ```
 
 ## Classes with cycles in their MRO, and a sub-graph

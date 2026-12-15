@@ -4,7 +4,7 @@ See the socket module for documentation.
 """
 
 import sys
-from _typeshed import ReadableBuffer, WriteableBuffer
+from _typeshed import FloatInt, ReadableBuffer, WriteableBuffer
 from collections.abc import Iterable
 from socket import error as error, gaierror as gaierror, herror as herror, timeout as timeout
 from typing import Any, Final, SupportsIndex, TypeAlias, overload
@@ -103,6 +103,8 @@ if sys.platform != "win32" and sys.platform != "darwin" and sys.platform != "lin
     SO_SETFIB: Final[int]
 if sys.platform == "linux" and sys.version_info >= (3, 13):
     SO_BINDTOIFINDEX: Final[int]
+if sys.platform == "linux" and sys.version_info >= (3, 15):
+    SO_PASSRIGHTS: Final[int]
 
 SOMAXCONN: Final[int]
 
@@ -698,7 +700,7 @@ if sys.platform != "darwin":
     BDADDR_ANY: Final = "00:00:00:00:00:00"
     BDADDR_LOCAL: Final = "00:00:00:FF:FF:FF"
 
-if sys.platform != "win32" and sys.platform != "darwin" and sys.platform != "linux":
+if sys.platform != "win32" and sys.platform != "darwin":
     HCI_FILTER: Final[int]  # not in NetBSD or DragonFlyBSD
     HCI_TIME_STAMP: Final[int]  # not in FreeBSD, NetBSD, or DragonFlyBSD
     HCI_DATA_DIR: Final[int]  # not in FreeBSD, NetBSD, or DragonFlyBSD
@@ -1182,7 +1184,7 @@ class socket:
         setblocking(False) is equivalent to settimeout(0.0).
         """
 
-    def settimeout(self, value: float | None, /) -> None:
+    def settimeout(self, value: FloatInt | None, /) -> None:
         """settimeout(timeout)
 
         Set a timeout on socket operations.  'timeout' can be a float,
@@ -1343,7 +1345,7 @@ def getdefaulttimeout() -> float | None:
     """
 
 # F811: "Redefinition of unused `timeout`"
-def setdefaulttimeout(timeout: float | None, /) -> None:
+def setdefaulttimeout(timeout: FloatInt | None, /) -> None:
     """setdefaulttimeout(timeout)
 
     Set the default timeout in seconds (real number) for new socket objects.

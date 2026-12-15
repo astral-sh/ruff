@@ -1,0 +1,190 @@
+---
+source: crates/ruff_linter/src/rules/pycodestyle/mod.rs
+---
+E502 [*] Redundant backslash
+ --> E502.py:1:9
+  |
+1 | a = (3 -\
+  |         ^
+2 |     2 +   \
+3 |     7)
+  |
+help: Remove redundant backslash
+  |
+  - a = (3 -\
+1 + a = (3 -
+2 |     2 +   \
+  |
+
+E502 [*] Redundant backslash
+ --> E502.py:2:11
+  |
+1 | a = (3 -\
+2 |     2 +   \
+  |           ^
+3 |     7)
+  |
+help: Remove redundant backslash
+  |
+1 | a = (3 -\
+  -     2 +   \
+2 +     2 +   
+3 |     7)
+  |
+
+E502 [*] Redundant backslash
+ --> E502.py:6:9
+  |
+5 | z = 5 + \
+6 |     (3 -\
+  |         ^
+7 |     2 +   \
+8 |     7) + \
+  |
+help: Remove redundant backslash
+  |
+5 | z = 5 + \
+  -     (3 -\
+6 +     (3 -
+7 |     2 +   \
+  |
+
+E502 [*] Redundant backslash
+ --> E502.py:7:11
+  |
+5 | z = 5 + \
+6 |     (3 -\
+7 |     2 +   \
+  |           ^
+8 |     7) + \
+9 |     4
+  |
+help: Remove redundant backslash
+  |
+6 |     (3 -\
+  -     2 +   \
+7 +     2 +   
+8 |     7) + \
+  |
+
+E502 [*] Redundant backslash
+  --> E502.py:12:17
+   |
+11 | b = [
+12 |     2 + 4 + 5 + \
+   |                 ^
+13 |     44 \
+14 |     - 5
+   |
+help: Remove redundant backslash
+   |
+11 | b = [
+   -     2 + 4 + 5 + \
+12 +     2 + 4 + 5 + 
+13 |     44 \
+   |
+
+E502 [*] Redundant backslash
+  --> E502.py:13:8
+   |
+11 | b = [
+12 |     2 + 4 + 5 + \
+13 |     44 \
+   |        ^
+14 |     - 5
+15 | ]
+   |
+help: Remove redundant backslash
+   |
+12 |     2 + 4 + 5 + \
+   -     44 \
+13 +     44 
+14 |     - 5
+   |
+
+E502 [*] Redundant backslash
+  --> E502.py:18:11
+   |
+17 | c = (True and
+18 |     False \
+   |           ^
+19 |     or False \
+20 |     and True \
+   |
+help: Remove redundant backslash
+   |
+17 | c = (True and
+   -     False \
+18 +     False 
+19 |     or False \
+   |
+
+E502 [*] Redundant backslash
+  --> E502.py:19:14
+   |
+17 | c = (True and
+18 |     False \
+19 |     or False \
+   |              ^
+20 |     and True \
+21 | )
+   |
+help: Remove redundant backslash
+   |
+18 |     False \
+   -     or False \
+19 +     or False 
+20 |     and True \
+   |
+
+E502 [*] Redundant backslash
+  --> E502.py:20:14
+   |
+18 |     False \
+19 |     or False \
+20 |     and True \
+   |              ^
+21 | )
+   |
+help: Remove redundant backslash
+   |
+19 |     or False \
+   -     and True \
+20 +     and True 
+21 | )
+   |
+
+E502 [*] Redundant backslash
+  --> E502.py:24:11
+   |
+23 | x = [
+24 |     "a" + \
+   |           ^
+25 | f"""
+26 | b
+   |
+help: Remove redundant backslash
+   |
+23 | x = [
+   -     "a" + \
+24 +     "a" + 
+25 | f"""
+   |
+
+E502 [*] Redundant backslash
+  --> E502.py:27:7
+   |
+25 | f"""
+26 | b
+27 | """ + \
+   |       ^
+28 |     "c"
+29 | ]
+   |
+help: Remove redundant backslash
+   |
+26 | b
+   - """ + \
+27 + """ + 
+28 |     "c"
+   |

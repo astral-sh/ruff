@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use ruff_db::Db as SourceDb;
 use ruff_db::files::Files;
 use ruff_db::system::{DbWithWritableSystem, InMemorySystem, System, SystemPath, WritableSystem};
@@ -7,7 +9,7 @@ use ruff_db::vendored::VendoredFileSystem;
 #[derive(Clone, Default)]
 pub(crate) struct Db {
     storage: salsa::Storage<Self>,
-    files: Files,
+    files: Arc<Files>,
     system: InMemorySystem,
     vendored: VendoredFileSystem,
 }
@@ -40,18 +42,13 @@ impl SourceDb for Db {
     fn files(&self) -> &Files {
         &self.files
     }
-
-    fn python_version(&self) -> ruff_python_ast::PythonVersion {
-        ruff_python_ast::PythonVersion::latest()
-    }
 }
 
 #[salsa::db]
 impl salsa::Database for Db {}
 
 impl DbWithWritableSystem for Db {
-    type System = InMemorySystem;
-    fn writable_system(&self) -> &Self::System {
-        &self.system
+    fn writable_system(&self) -> ruff_db::system::Result<&dyn WritableSystem> {
+        Ok(&self.system)
     }
 }

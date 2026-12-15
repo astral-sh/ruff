@@ -1,0 +1,535 @@
+---
+source: crates/ruff_linter/src/rules/flake8_pie/mod.rs
+---
+PIE790 [*] Unnecessary `pass` statement
+ --> PIE790.py:3:5
+  |
+1 | if foo:
+2 |     """foo"""
+3 |     pass
+  |     ^^^^
+help: Remove unnecessary `pass`
+  |
+2 |     """foo"""
+  -     pass
+3 |
+  |
+
+PIE790 [*] Unnecessary `pass` statement
+ --> PIE790.py:8:5
+  |
+6 | def multi_statement() -> None:
+7 |     """This is a function."""
+8 |     pass; print("hello")
+  |     ^^^^
+help: Remove unnecessary `pass`
+  |
+7 |     """This is a function."""
+  -     pass; print("hello")
+8 +     print("hello")
+9 |
+  |
+
+PIE790 [*] Unnecessary `pass` statement
+  --> PIE790.py:15:5
+   |
+13 | else:
+14 |     """bar"""
+15 |     pass
+   |     ^^^^
+help: Remove unnecessary `pass`
+   |
+14 |     """bar"""
+   -     pass
+15 |
+   |
+
+PIE790 [*] Unnecessary `pass` statement
+  --> PIE790.py:22:5
+   |
+20 | else:
+21 |     """bar"""
+22 |     pass
+   |     ^^^^
+help: Remove unnecessary `pass`
+   |
+21 |     """bar"""
+   -     pass
+22 |
+   |
+
+PIE790 [*] Unnecessary `pass` statement
+  --> PIE790.py:29:5
+   |
+27 | else:
+28 |     """bar"""
+29 |     pass
+   |     ^^^^
+help: Remove unnecessary `pass`
+   |
+28 |     """bar"""
+   -     pass
+29 |
+   |
+
+PIE790 [*] Unnecessary `pass` statement
+  --> PIE790.py:36:5
+   |
+34 | else:
+35 |     """bar"""
+36 |     pass
+   |     ^^^^
+help: Remove unnecessary `pass`
+   |
+35 |     """bar"""
+   -     pass
+36 |
+   |
+
+PIE790 [*] Unnecessary `pass` statement
+  --> PIE790.py:44:5
+   |
+42 |     """
+43 |
+44 |     pass
+   |     ^^^^
+help: Remove unnecessary `pass`
+   |
+43 |
+   -     pass
+44 |
+   |
+
+PIE790 [*] Unnecessary `pass` statement
+  --> PIE790.py:52:5
+   |
+50 |     """
+51 |
+52 |     pass
+   |     ^^^^
+help: Remove unnecessary `pass`
+   |
+51 |
+   -     pass
+52 |
+   |
+
+PIE790 [*] Unnecessary `pass` statement
+  --> PIE790.py:59:5
+   |
+57 |     buzz
+58 |     """
+59 |     pass
+   |     ^^^^
+60 | except ValueError:
+61 |     pass
+   |
+help: Remove unnecessary `pass`
+   |
+58 |     """
+   -     pass
+59 | except ValueError:
+   |
+
+PIE790 [*] Unnecessary `pass` statement
+  --> PIE790.py:68:5
+   |
+66 | except ValueError:
+67 |     """bar"""
+68 |     pass
+   |     ^^^^
+help: Remove unnecessary `pass`
+   |
+67 |     """bar"""
+   -     pass
+68 |
+   |
+
+PIE790 [*] Unnecessary `pass` statement
+  --> PIE790.py:73:5
+   |
+71 | for _ in range(10):
+72 |     """buzz"""
+73 |     pass
+   |     ^^^^
+74 |
+75 | async for _ in range(10):
+   |
+help: Remove unnecessary `pass`
+   |
+72 |     """buzz"""
+   -     pass
+73 |
+   |
+
+PIE790 [*] Unnecessary `pass` statement
+  --> PIE790.py:77:5
+   |
+75 | async for _ in range(10):
+76 |     """buzz"""
+77 |     pass
+   |     ^^^^
+78 |
+79 | while cond:
+   |
+help: Remove unnecessary `pass`
+   |
+76 |     """buzz"""
+   -     pass
+77 |
+   |
+
+PIE790 [*] Unnecessary `pass` statement
+  --> PIE790.py:81:5
+   |
+79 | while cond:
+80 |     """buzz"""
+81 |     pass
+   |     ^^^^
+help: Remove unnecessary `pass`
+   |
+80 |     """buzz"""
+   -     pass
+81 |
+   |
+
+PIE790 [*] Unnecessary `pass` statement
+  --> PIE790.py:86:5
+   |
+84 | with bar:
+85 |     """buzz"""
+86 |     pass
+   |     ^^^^
+87 |
+88 | async with bar:
+   |
+help: Remove unnecessary `pass`
+   |
+85 |     """buzz"""
+   -     pass
+86 |
+   |
+
+PIE790 [*] Unnecessary `pass` statement
+  --> PIE790.py:90:5
+   |
+88 | async with bar:
+89 |     """buzz"""
+90 |     pass
+   |     ^^^^
+help: Remove unnecessary `pass`
+   |
+89 |     """buzz"""
+   -     pass
+90 |
+   |
+
+PIE790 [*] Unnecessary `pass` statement
+  --> PIE790.py:95:5
+   |
+93 | def foo() -> None:
+94 |     """buzz"""
+95 |     pass  # bar
+   |     ^^^^
+help: Remove unnecessary `pass`
+   |
+94 |     """buzz"""
+   -     pass  # bar
+95 +     # bar
+96 |
+   |
+
+PIE790 [*] Unnecessary `pass` statement
+   --> PIE790.py:124:5
+    |
+122 | def foo():
+123 |     print("foo")
+124 |     pass
+    |     ^^^^
+help: Remove unnecessary `pass`
+    |
+123 |     print("foo")
+    -     pass
+124 |
+    |
+
+PIE790 [*] Unnecessary `pass` statement
+   --> PIE790.py:130:5
+    |
+128 |     """A docstring."""
+129 |     print("foo")
+130 |     pass
+    |     ^^^^
+help: Remove unnecessary `pass`
+    |
+129 |     print("foo")
+    -     pass
+130 |
+    |
+
+PIE790 [*] Unnecessary `pass` statement
+   --> PIE790.py:134:5
+    |
+133 | for i in range(10):
+134 |     pass
+    |     ^^^^
+135 |     pass
+    |
+help: Remove unnecessary `pass`
+    |
+134 |     pass
+    -     pass
+135 |
+    |
+
+PIE790 [*] Unnecessary `pass` statement
+   --> PIE790.py:135:5
+    |
+133 | for i in range(10):
+134 |     pass
+135 |     pass
+    |     ^^^^
+136 |
+137 | for i in range(10):
+    |
+help: Remove unnecessary `pass`
+    |
+134 |     pass
+    -     pass
+135 |
+    |
+
+PIE790 [*] Unnecessary `pass` statement
+   --> PIE790.py:138:5
+    |
+137 | for i in range(10):
+138 |     pass
+    |     ^^^^
+139 |
+140 |     pass
+    |
+help: Remove unnecessary `pass`
+    |
+137 | for i in range(10):
+    -     pass
+138 |
+    |
+
+PIE790 [*] Unnecessary `pass` statement
+   --> PIE790.py:140:5
+    |
+138 |     pass
+139 |
+140 |     pass
+    |     ^^^^
+141 |
+142 | for i in range(10):
+    |
+help: Remove unnecessary `pass`
+    |
+139 |
+    -     pass
+140 |
+    |
+
+PIE790 [*] Unnecessary `pass` statement
+   --> PIE790.py:143:5
+    |
+142 | for i in range(10):
+143 |     pass  # comment
+    |     ^^^^
+144 |     pass
+    |
+help: Remove unnecessary `pass`
+    |
+142 | for i in range(10):
+    -     pass  # comment
+143 +     # comment
+144 |     pass
+    |
+
+PIE790 [*] Unnecessary `pass` statement
+   --> PIE790.py:144:5
+    |
+142 | for i in range(10):
+143 |     pass  # comment
+144 |     pass
+    |     ^^^^
+help: Remove unnecessary `pass`
+    |
+143 |     pass  # comment
+    -     pass
+144 |
+    |
+
+PIE790 [*] Unnecessary `...` literal
+   --> PIE790.py:149:5
+    |
+147 | def foo():
+148 |     print("foo")
+149 |     ...
+    |     ^^^
+help: Remove unnecessary `...`
+    |
+148 |     print("foo")
+    -     ...
+149 |
+    |
+
+PIE790 [*] Unnecessary `...` literal
+   --> PIE790.py:155:5
+    |
+153 |     """A docstring."""
+154 |     print("foo")
+155 |     ...
+    |     ^^^
+help: Remove unnecessary `...`
+    |
+154 |     print("foo")
+    -     ...
+155 |
+    |
+
+PIE790 [*] Unnecessary `...` literal
+   --> PIE790.py:159:5
+    |
+158 | for i in range(10):
+159 |     ...
+    |     ^^^
+160 |     ...
+    |
+help: Remove unnecessary `...`
+    |
+159 |     ...
+    -     ...
+160 |
+    |
+
+PIE790 [*] Unnecessary `...` literal
+   --> PIE790.py:160:5
+    |
+158 | for i in range(10):
+159 |     ...
+160 |     ...
+    |     ^^^
+161 |
+162 | for i in range(10):
+    |
+help: Remove unnecessary `...`
+    |
+159 |     ...
+    -     ...
+160 |
+    |
+
+PIE790 [*] Unnecessary `...` literal
+   --> PIE790.py:163:5
+    |
+162 | for i in range(10):
+163 |     ...
+    |     ^^^
+164 |
+165 |     ...
+    |
+help: Remove unnecessary `...`
+    |
+162 | for i in range(10):
+    -     ...
+163 |
+    |
+
+PIE790 [*] Unnecessary `...` literal
+   --> PIE790.py:165:5
+    |
+163 |     ...
+164 |
+165 |     ...
+    |     ^^^
+166 |
+167 | for i in range(10):
+    |
+help: Remove unnecessary `...`
+    |
+164 |
+    -     ...
+165 |
+    |
+
+PIE790 [*] Unnecessary `...` literal
+   --> PIE790.py:168:5
+    |
+167 | for i in range(10):
+168 |     ...  # comment
+    |     ^^^
+169 |     ...
+    |
+help: Remove unnecessary `...`
+    |
+167 | for i in range(10):
+    -     ...  # comment
+168 +     # comment
+169 |     ...
+    |
+
+PIE790 [*] Unnecessary `...` literal
+   --> PIE790.py:169:5
+    |
+167 | for i in range(10):
+168 |     ...  # comment
+169 |     ...
+    |     ^^^
+170 |
+171 | for i in range(10):
+    |
+help: Remove unnecessary `...`
+    |
+168 |     ...  # comment
+    -     ...
+169 |
+    |
+
+PIE790 [*] Unnecessary `...` literal
+   --> PIE790.py:172:5
+    |
+171 | for i in range(10):
+172 |     ...
+    |     ^^^
+173 |     pass
+    |
+help: Remove unnecessary `...`
+    |
+171 | for i in range(10):
+    -     ...
+172 |     pass
+    |
+
+PIE790 [*] Unnecessary `pass` statement
+   --> PIE790.py:173:5
+    |
+171 | for i in range(10):
+172 |     ...
+173 |     pass
+    |     ^^^^
+174 |
+175 | from typing import Protocol
+    |
+help: Remove unnecessary `pass`
+    |
+172 |     ...
+    -     pass
+173 |
+    |
+
+PIE790 [*] Unnecessary `...` literal
+   --> PIE790.py:203:9
+    |
+201 |     def stub(self) -> str:
+202 |         """Docstring"""
+203 |         ...
+    |         ^^^
+help: Remove unnecessary `...`
+    |
+202 |         """Docstring"""
+    -         ...
+203 |
+    |

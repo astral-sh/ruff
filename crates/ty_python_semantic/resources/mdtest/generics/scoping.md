@@ -28,6 +28,72 @@ def f() -> None:
     x: T
 ```
 
+## Constructor calls require bound type variables
+
+A type argument in a constructor call must be bound in an enclosing generic scope. Assigning the
+result to a variable does not introduce a generic context, and nested type arguments follow the same
+rule.
+
+```py
+from typing import Generic, TypeVar
+
+T = TypeVar("T")
+
+# error: [unbound-type-variable]
+list[T]()
+# error: [unbound-type-variable]
+items = list[T]()
+# error: [unbound-type-variable]
+list[list[T]]()
+
+class Box(Generic[T]): ...
+
+# error: [unbound-type-variable]
+Box[T]()
+```
+
+Generic functions and classes can use their own type variables when calling constructors.
+
+```py
+def make(value: T) -> list[T]:
+    result = list[T]([value])
+    reveal_type(result)  # revealed: list[T@make]
+    return result
+
+class Factory(Generic[T]):
+    def make(self, value: T) -> list[T]:
+        return list[T]([value])
+
+def modern[T](value: T) -> list[T]:
+    return list[T]([value])
+```
+
+An alias assignment or a class base can introduce a generic context. Calling a generic alias without
+explicit type arguments also remains valid.
+
+```py
+Alias = list[T]
+reveal_type(Alias[int]())  # revealed: list[int]
+Alias()
+
+class Derived(list[T]): ...
+```
+
+## Constructor calls in stubs
+
+Constructor calls in stubs follow the same scoping rules as calls in Python source files.
+
+```pyi
+from typing import TypeVar
+
+T = TypeVar("T")
+
+# error: [unbound-type-variable]
+list[T]()
+# error: [unbound-type-variable]
+items = list[T]()
+```
+
 ## Legacy typevar used multiple times
 
 > A type variable used in a generic function could be inferred to represent different types in the
@@ -87,9 +153,91 @@ c.m2(1)
 c.m2("string")
 ```
 
+## Passing bounded class typevars to broader parameters
+
+A class typevar is fixed by the receiver. Passing it to an `object` parameter must not infer a new
+specialization of the class typevar from that parameter's annotation.
+
+```py
+class G[T: int]:
+    def takes_object(self, value: object) -> None: ...
+    def echo(self, value: T) -> T:
+        return value
+
+    def caller(self, value: T, other: "G[int]") -> None:
+        self.takes_object(value)
+        other.takes_object(value)
+        reveal_type(self.echo(value))  # revealed: T@G
+        # error: [invalid-argument-type] "Expected `int`"
+        other.echo("bad")
+
+    def explicit_receiver(self: "G[T]", value: T) -> None:
+        self.takes_object(value)
+```
+
+The same applies to classmethods and to membership tests, which call `__contains__`.
+
+```py
+class Container[T: int]:
+    @classmethod
+    def takes_object(cls, value: object) -> None: ...
+    def __contains__(self, value: object) -> bool:
+        return False
+
+    def caller(self, value: T) -> None:
+        self.takes_object(value)
+        self.__contains__(value)
+        reveal_type(value in self)  # revealed: bool
+```
+
+## Passing class typevars to a superclass of their bound
+
+The parameter need not be `object`: any superclass of the typevar's bound accepts its values.
+
+```py
+class Base: ...
+class Child(Base): ...
+
+class G[T: Child]:
+    def takes_base(self, value: Base) -> None: ...
+    def caller(self, value: T) -> None:
+        self.takes_base(value)
+```
+
+## Passing constrained class typevars to broader parameters
+
+Every allowed specialization is assignable to `object`, without selecting one of the constraints
+again at the method call.
+
+```py
+class G[T: (int, str)]:
+    def takes_object(self, value: object) -> None: ...
+    def echo(self, value: T) -> T:
+        return value
+
+    def caller(self, value: T) -> None:
+        self.takes_object(value)
+        reveal_type(self.echo(value))  # revealed: T@G
+```
+
+## Passing legacy class typevars to broader parameters
+
+Legacy class typevars follow the same rule.
+
+```py
+from typing import Generic, TypeVar
+
+T = TypeVar("T", bound=int)
+
+class G(Generic[T]):
+    def takes_object(self, value: object) -> None: ...
+    def caller(self, value: T) -> None:
+        self.takes_object(value)
+```
+
 ## Functions on generic classes are descriptors
 
-This repeats the tests in the [Functions as descriptors](./call/methods.md) test suite, but on a
+This repeats the tests in the [Functions as descriptors](../call/methods.md) test suite, but on a
 generic class. This ensures that we are carrying any specializations through the entirety of the
 descriptor protocol, which is how `self` parameters are bound to instance methods.
 
@@ -116,7 +264,7 @@ reveal_type(bound_method.__func__)  # revealed: def f(self, x: int) -> str
 reveal_type(C[int]().f(1))  # revealed: str
 reveal_type(bound_method(1))  # revealed: str
 
-# error: [invalid-argument-type] "Argument to function `C.f` is incorrect: Argument type `Literal[1]` does not satisfy upper bound `C[T@C]` of type variable `Self`"
+# error: [invalid-argument-type] "Argument to function `C.f` is incorrect: Argument type `Literal[1]` does not satisfy upper bound `C[int]` of type variable `Self`"
 C[int].f(1)  # error: [missing-argument]
 reveal_type(C[int].f(C[int](), 1))  # revealed: str
 
@@ -279,56 +427,147 @@ We assume that the more general form holds.
 
 ### Generic function within generic function
 
-<!-- snapshot-diagnostics -->
-
 ```py
 def f[T](x: T, y: T) -> None:
     def ok[S](a: S, b: S) -> None: ...
 
-    # error: [shadowed-type-variable]
+    # snapshot: shadowed-type-variable
     def bad[T](a: T, b: T) -> None: ...
 ```
 
-### Generic method within generic class
+```snapshot
+error[shadowed-type-variable]: Generic function `bad` uses type variable `T` already bound by an enclosing scope
+ --> src/mdtest_snippet.py:5:9
+  |
+5 |     def bad[T](a: T, b: T) -> None: ...
+  |         ^^^ `T` used in function definition here
+  |
+ ::: src/mdtest_snippet.py:1:5
+  |
+1 | def f[T](x: T, y: T) -> None:
+  |     ------------------------ Type variable `T` is bound in this enclosing scope
+```
 
-<!-- snapshot-diagnostics -->
+### Generic TypeVarTuple within generic function
+
+```py
+def outer[*Ts](*args: *Ts) -> None:
+    def ok[*Us](*ok_args: *Us) -> None: ...
+
+    # snapshot: shadowed-type-variable
+    def bad[*Ts](*bad_args: *Ts) -> None: ...
+```
+
+```snapshot
+error[shadowed-type-variable]: Generic function `bad` uses TypeVarTuple `Ts` already bound by an enclosing scope
+ --> src/mdtest_snippet.py:5:9
+  |
+5 |     def bad[*Ts](*bad_args: *Ts) -> None: ...
+  |         ^^^ `Ts` used in function definition here
+  |
+ ::: src/mdtest_snippet.py:1:5
+  |
+1 | def outer[*Ts](*args: *Ts) -> None:
+  |     ------------------------------ TypeVarTuple `Ts` is bound in this enclosing scope
+```
+
+### Generic method within generic class
 
 ```py
 class C[T]:
     def ok[S](self, a: S, b: S) -> None: ...
 
-    # error: [shadowed-type-variable]
+    # snapshot: shadowed-type-variable
     def bad[T](self, a: T, b: T) -> None: ...
 ```
 
-### Generic class within generic function
+```snapshot
+error[shadowed-type-variable]: Generic function `bad` uses type variable `T` already bound by an enclosing scope
+ --> src/mdtest_snippet.py:5:9
+  |
+5 |     def bad[T](self, a: T, b: T) -> None: ...
+  |         ^^^ `T` used in function definition here
+  |
+ ::: src/mdtest_snippet.py:1:7
+  |
+1 | class C[T]:
+  |       - Type variable `T` is bound in this enclosing scope
+```
 
-<!-- snapshot-diagnostics -->
+### Generic class within generic function
 
 ```py
 from typing import Iterable
 
 def f[T](x: T, y: T) -> None:
     class Ok[S]: ...
-    # error: [shadowed-type-variable]
+    # snapshot: shadowed-type-variable
     class Bad1[T]: ...
-    # error: [shadowed-type-variable]
+    # snapshot: shadowed-type-variable
     class Bad2(Iterable[T]): ...
 ```
 
-### Generic class within generic class
+```snapshot
+error[shadowed-type-variable]: Generic class `Bad1` uses type variable `T` already bound by an enclosing scope
+ --> src/mdtest_snippet.py:6:11
+  |
+3 | def f[T](x: T, y: T) -> None:
+  |     ------------------------ Type variable `T` is bound in this enclosing scope
+4 |     class Ok[S]: ...
+5 |     # snapshot: shadowed-type-variable
+6 |     class Bad1[T]: ...
+  |           ^^^^ `T` used in class definition here
 
-<!-- snapshot-diagnostics -->
+
+error[shadowed-type-variable]: Generic class `Bad2` uses type variable `T` already bound by an enclosing scope
+ --> src/mdtest_snippet.py:8:11
+  |
+3 | def f[T](x: T, y: T) -> None:
+  |     ------------------------ Type variable `T` is bound in this enclosing scope
+4 |     class Ok[S]: ...
+5 |     # snapshot: shadowed-type-variable
+6 |     class Bad1[T]: ...
+7 |     # snapshot: shadowed-type-variable
+8 |     class Bad2(Iterable[T]): ...
+  |           ^^^^^^^^^^^^^^^^^ `T` used in class definition here
+```
+
+### Generic class within generic class
 
 ```py
 from typing import Iterable
 
 class C[T]:
     class Ok1[S]: ...
-    # error: [shadowed-type-variable]
+    # snapshot: shadowed-type-variable
     class Bad1[T]: ...
-    # error: [shadowed-type-variable]
+    # snapshot: shadowed-type-variable
     class Bad2(Iterable[T]): ...
+```
+
+```snapshot
+error[shadowed-type-variable]: Generic class `Bad1` uses type variable `T` already bound by an enclosing scope
+ --> src/mdtest_snippet.py:6:11
+  |
+3 | class C[T]:
+  |       - Type variable `T` is bound in this enclosing scope
+4 |     class Ok1[S]: ...
+5 |     # snapshot: shadowed-type-variable
+6 |     class Bad1[T]: ...
+  |           ^^^^ `T` used in class definition here
+
+
+error[shadowed-type-variable]: Generic class `Bad2` uses type variable `T` already bound by an enclosing scope
+ --> src/mdtest_snippet.py:8:11
+  |
+3 | class C[T]:
+  |       - Type variable `T` is bound in this enclosing scope
+4 |     class Ok1[S]: ...
+5 |     # snapshot: shadowed-type-variable
+6 |     class Bad1[T]: ...
+7 |     # snapshot: shadowed-type-variable
+8 |     class Bad2(Iterable[T]): ...
+  |           ^^^^^^^^^^^^^^^^^ `T` used in class definition here
 ```
 
 ### Generic class with base that has same-named typevar as enclosing scope
@@ -392,21 +631,95 @@ def foo():
         ): ...
 ```
 
-## Class scopes do not cover inner scopes
+## Legacy class typevars do not cover inner class scopes
 
-Just like regular symbols, the typevars of a generic class are only available in that class's scope,
-and are not available in nested scopes.
+Legacy typevars bound by a generic class are not available in nested class scopes. A method of the
+nested class can introduce its own independent binding for the same typevar.
 
 ```py
-class C[T]:
+from typing import Generic, TypeVar
+
+T = TypeVar("T")
+S = TypeVar("S")
+
+class C(Generic[T]):
     ok1: list[T] = []
 
     class Bad:
         # error: [unbound-type-variable]
         bad: list[T] = []
 
-    class Inner[S]: ...
+        def method(self, value: T) -> T:
+            return value
+
+    class Inner(Generic[S]): ...
     ok2: Inner[T]
+
+reveal_type(C.Bad.method)  # revealed: def method[T](self, value: T) -> T
+```
+
+## PEP 695 class type parameters remain bound in inner scopes
+
+PEP 695 type parameters belong to the class that declares them and remain visible in nested classes.
+References in a nested class body or method retain that binding.
+
+```py
+class Outer[T]:
+    class Inner:
+        values: list[T] = []
+
+        def method(self, value: T) -> T:
+            reveal_type(value)  # revealed: T@Outer
+            return value
+
+reveal_type(Outer.Inner.method)  # revealed: def method(self, value: T@Outer) -> T@Outer
+```
+
+## PEP 695 type parameters in generic nested classes
+
+A generic nested class can use both its own type parameters and those of the outer class. Nested
+functions inside its methods also retain the outer class's binding.
+
+```py
+class Outer[T]:
+    class Inner[U]:
+        def method(self, value: T, other: U) -> tuple[T, U]:
+            reveal_type(value)  # revealed: T@Outer
+            reveal_type(other)  # revealed: U@Inner
+
+            def nested(value: T) -> T:
+                return value
+
+            reveal_type(nested)  # revealed: def nested(value: T@Outer) -> T@Outer
+            return nested(value), other
+```
+
+## PEP 695 `TypeVarTuple` bindings in nested classes
+
+The same rule applies to a `TypeVarTuple` declared by the outer class.
+
+```py
+class Outer[*Ts]:
+    class Inner:
+        def method(self, value: tuple[*Ts]) -> tuple[*Ts]:
+            return value
+
+# revealed: def method(self, value: tuple[*Ts@Outer]) -> tuple[*Ts@Outer]
+reveal_type(Outer.Inner.method)
+```
+
+## PEP 695 type parameters across intervening methods
+
+An intervening method does not hide the outer class's type parameter from a nested class.
+
+```py
+class Outer[T]:
+    def method(self, value: T) -> None:
+        class Inner:
+            def nested(self, value: T) -> T:
+                return value
+
+        reveal_type(Inner.nested)  # revealed: def nested(self, value: T@Outer) -> T@Outer
 ```
 
 ## Type parameter defaults cannot reference outer-scope type parameters
@@ -423,41 +736,95 @@ alias scopes, as well as legacy `TypeVar`s used in function/method signatures.
 
 ### Nested functions
 
-<!-- snapshot-diagnostics -->
-
 ```py
 def outer[T]():
-    # error: [invalid-type-variable-default] "Type parameter `U` cannot use outer-scope type parameter `T` as its default"
+    # snapshot: invalid-type-variable-default
     def inner[U = T](): ...
     def ok[U = int](): ...  # OK
 ```
 
-### Function nested in class
+```snapshot
+error[invalid-type-variable-default]: Invalid default for type parameter `U`
+ --> src/mdtest_snippet.py:3:19
+  |
+1 | def outer[T]():
+  |           - `T` defined here
+2 |     # snapshot: invalid-type-variable-default
+3 |     def inner[U = T](): ...
+  |                   ^ `T` is a type parameter bound in an outer scope
+info: See https://typing.python.org/en/latest/spec/generics.html#scoping-rules
+```
 
-<!-- snapshot-diagnostics -->
+### Function nested in class
 
 ```py
 class C[T]:
-    # error: [invalid-type-variable-default]
+    # snapshot: invalid-type-variable-default
     def f[U = T](self): ...
     def g[U = int](self): ...  # OK
 ```
 
-### Type alias nested in class
+```snapshot
+error[invalid-type-variable-default]: Invalid default for type parameter `U`
+ --> src/mdtest_snippet.py:3:15
+  |
+1 | class C[T]:
+  |         - `T` defined here
+2 |     # snapshot: invalid-type-variable-default
+3 |     def f[U = T](self): ...
+  |               ^ `T` is a type parameter bound in an outer scope
+info: See https://typing.python.org/en/latest/spec/generics.html#scoping-rules
+```
 
-<!-- snapshot-diagnostics -->
+### Type alias nested in class
 
 ```py
 class C[T]:
-    # error: [invalid-type-variable-default]
+    # snapshot: invalid-type-variable-default
     type Alias[U = T] = list[U]
 
     type Ok[U = int] = list[U]  # OK
 ```
 
-### Legacy TypeVar in method with outer-scope class TypeVar
+```snapshot
+error[invalid-type-variable-default]: Invalid default for type parameter `U`
+ --> src/mdtest_snippet.py:3:20
+  |
+1 | class C[T]:
+  |         - `T` defined here
+2 |     # snapshot: invalid-type-variable-default
+3 |     type Alias[U = T] = list[U]
+  |                    ^ `T` is a type parameter bound in an outer scope
+info: See https://typing.python.org/en/latest/spec/generics.html#scoping-rules
+```
 
-<!-- snapshot-diagnostics -->
+### Unbound type variable tuple in a default
+
+A type variable tuple declared at module scope cannot supply the default for a PEP 695 type
+parameter. A function can use a pack declared earlier in its own parameter list.
+
+```py
+from typing import TypeVarTuple, Unpack
+
+Ts = TypeVarTuple("Ts")
+
+# error: [unbound-type-variable]
+type Alias[*Us = Unpack[Ts]] = tuple[*Us]
+
+# error: [unbound-type-variable]
+def invalid[*Us = *Ts](*args: *Us) -> tuple[*Us]:
+    return args
+
+# error: [unbound-type-variable]
+type Nested[*Us = Unpack[tuple[int, Unpack[Ts]]]] = tuple[*Us]
+
+type Valid[T, *Us = Unpack[tuple[T]]] = tuple[*Us]  # ok
+
+def valid[*Ts, *Us = Unpack[Ts]](x: tuple[*Ts], y: tuple[*Us]) -> tuple[*Us]:  # ok
+    return y
+```
+
+### Legacy TypeVar in method with outer-scope class TypeVar
 
 ```py
 from typing import TypeVar, Generic
@@ -466,14 +833,26 @@ T1 = TypeVar("T1")
 T2 = TypeVar("T2", default=T1)
 
 class Foo(Generic[T1]):
-    # error: [invalid-type-variable-default] "Invalid use of type variable `T2`: default of `T2` refers to out-of-scope type variable `T1`"
+    # snapshot: invalid-type-variable-default
     def method(self, x: T2) -> T2:
         return x
 ```
 
-### Legacy TypeVar in nested function
+```snapshot
+error[invalid-type-variable-default]: Invalid use of type variable `T2`
+ --> src/mdtest_snippet.py:8:25
+  |
+4 | T2 = TypeVar("T2", default=T1)
+  | ------------------------------ `T2` defined here
+5 |
+6 | class Foo(Generic[T1]):
+7 |     # snapshot: invalid-type-variable-default
+8 |     def method(self, x: T2) -> T2:
+  |                         ^^ Default of `T2` references out-of-scope type variable `T1`
+info: See https://typing.python.org/en/latest/spec/generics.html#scoping-rules
+```
 
-<!-- snapshot-diagnostics -->
+### Legacy TypeVar in nested function
 
 ```py
 from typing import TypeVar, Generic
@@ -482,15 +861,27 @@ T = TypeVar("T")
 U = TypeVar("U", default=T)
 
 def outer(x: T) -> T:
-    # error: [invalid-type-variable-default]
+    # snapshot: invalid-type-variable-default
     def inner(y: U) -> U:
         return y
     return x
 ```
 
-### Legacy TypeVar with default referring to later Typevar
+```snapshot
+error[invalid-type-variable-default]: Invalid use of type variable `U`
+ --> src/mdtest_snippet.py:8:18
+  |
+4 | U = TypeVar("U", default=T)
+  | --------------------------- `U` defined here
+5 |
+6 | def outer(x: T) -> T:
+7 |     # snapshot: invalid-type-variable-default
+8 |     def inner(y: U) -> U:
+  |                  ^ Default of `U` references out-of-scope type variable `T`
+info: See https://typing.python.org/en/latest/spec/generics.html#scoping-rules
+```
 
-<!-- snapshot-diagnostics -->
+### Legacy TypeVar with default referring to later Typevar
 
 ```py
 from typing import TypeVar, Generic
@@ -498,7 +889,7 @@ from typing import TypeVar, Generic
 T = TypeVar("T", default=int)
 U = TypeVar("U", default=T)
 
-# error: [invalid-type-variable-default]
+# snapshot: invalid-type-variable-default
 def bad(y: U, z: T) -> tuple[U, T]:
     return y, z
 
@@ -507,9 +898,20 @@ def fine(y: T, z: U) -> tuple[U, T]:
     return z, y
 ```
 
-### Legacy TypeVar ordering: default before non-default in function
+```snapshot
+error[invalid-type-variable-default]: Invalid use of type variable `U`
+ --> src/mdtest_snippet.py:7:12
+  |
+4 | U = TypeVar("U", default=T)
+  | --------------------------- `U` defined here
+5 |
+6 | # snapshot: invalid-type-variable-default
+7 | def bad(y: U, z: T) -> tuple[U, T]:
+  |            ^ Default of `U` references later type parameter `T`
+info: See https://typing.python.org/en/latest/spec/generics.html#scoping-rules
+```
 
-<!-- snapshot-diagnostics -->
+### Legacy TypeVar ordering: default before non-default in function
 
 ```py
 from typing import TypeVar
@@ -519,15 +921,15 @@ T2 = TypeVar("T2")
 T3 = TypeVar("T3")
 DefaultStrT = TypeVar("DefaultStrT", default=str)
 
-# error: [invalid-type-variable-default]
+# snapshot: invalid-type-variable-default
 def f(x: T1, y: T2) -> tuple[T1, T2]:
     return x, y
 
-# error: [invalid-type-variable-default]
+# snapshot: invalid-type-variable-default
 def g(x: T2, y: T1, z: T3) -> tuple[T2, T1, T3]:
     return x, y, z
 
-# error: [invalid-type-variable-default]
+# snapshot: invalid-type-variable-default
 def h(x: T1, y: T2, z: DefaultStrT, w: T3) -> tuple[T1, T2, DefaultStrT, T3]:
     return x, y, z, w
 
@@ -536,6 +938,56 @@ def ok(x: T2, y: T1) -> tuple[T2, T1]:
 
 def ok2(x: T1, y: DefaultStrT) -> tuple[T1, DefaultStrT]:
     return x, y
+```
+
+```snapshot
+error[invalid-type-variable-default]: Type parameters without defaults cannot follow type parameters with defaults
+ --> src/mdtest_snippet.py:9:17
+  |
+9 | def f(x: T1, y: T2) -> tuple[T1, T2]:
+  |          --     ^^ Type variable `T2` does not have a default
+  |          |
+  |          Earlier TypeVar `T1` has a default
+  |
+ ::: src/mdtest_snippet.py:3:1
+  |
+3 | T1 = TypeVar("T1", default=int)
+  | ------------------------------- `T1` defined here
+4 | T2 = TypeVar("T2")
+  | ------------------ `T2` defined here
+
+
+error[invalid-type-variable-default]: Type parameters without defaults cannot follow type parameters with defaults
+  --> src/mdtest_snippet.py:13:24
+   |
+13 | def g(x: T2, y: T1, z: T3) -> tuple[T2, T1, T3]:
+   |                 --     ^^ Type variable `T3` does not have a default
+   |                 |
+   |                 Earlier TypeVar `T1` has a default
+   |
+  ::: src/mdtest_snippet.py:3:1
+   |
+ 3 | T1 = TypeVar("T1", default=int)
+   | ------------------------------- `T1` defined here
+ 4 | T2 = TypeVar("T2")
+ 5 | T3 = TypeVar("T3")
+   | ------------------ `T3` defined here
+
+
+error[invalid-type-variable-default]: Type parameters without defaults cannot follow type parameters with defaults
+  --> src/mdtest_snippet.py:17:17
+   |
+17 | def h(x: T1, y: T2, z: DefaultStrT, w: T3) -> tuple[T1, T2, DefaultStrT, T3]:
+   |          --     ^^ Type variables `T2` and `T3` do not have defaults
+   |          |
+   |          Earlier TypeVar `T1` has a default
+   |
+  ::: src/mdtest_snippet.py:3:1
+   |
+ 3 | T1 = TypeVar("T1", default=int)
+   | ------------------------------- `T1` defined here
+ 4 | T2 = TypeVar("T2")
+   | ------------------ `T2` defined here
 ```
 
 ## Mixed-scope type parameters

@@ -28,6 +28,7 @@ from _typeshed import (
     FileDescriptor,
     FileDescriptorLike,
     FileDescriptorOrPath,
+    FloatInt,
     GenericPath,
     OpenBinaryMode,
     OpenBinaryModeReading,
@@ -56,7 +57,6 @@ from typing import (
     Final,
     Generic,
     Literal,
-    NoReturn,
     Protocol,
     TypeAlias,
     TypeVar,
@@ -65,7 +65,7 @@ from typing import (
     runtime_checkable,
     type_check_only,
 )
-from typing_extensions import LiteralString, Self, Unpack, deprecated
+from typing_extensions import LiteralString, Never, Self, Unpack, deprecated
 
 from . import path as _path
 
@@ -258,12 +258,15 @@ if sys.platform == "linux" and sys.version_info >= (3, 15):
         "AT_STATX_DONT_SYNC",
         "AT_STATX_FORCE_SYNC",
         "AT_STATX_SYNC_AS_STAT",
+        "RWF_ATOMIC",
+        "RWF_DONTCACHE",
         "STATX_ATIME",
         "STATX_BASIC_STATS",
         "STATX_BLOCKS",
         "STATX_BTIME",
         "STATX_CTIME",
         "STATX_DIOALIGN",
+        "STATX_DIO_READ_ALIGN",
         "STATX_GID",
         "STATX_INO",
         "STATX_MNT_ID",
@@ -272,8 +275,10 @@ if sys.platform == "linux" and sys.version_info >= (3, 15):
         "STATX_MTIME",
         "STATX_NLINK",
         "STATX_SIZE",
+        "STATX_SUBVOL",
         "STATX_TYPE",
         "STATX_UID",
+        "STATX_WRITE_ATOMIC",
         "statx",
         "statx_result",
     ]
@@ -727,12 +732,15 @@ if sys.platform == "linux" and sys.version_info >= (3, 15):
     AT_STATX_DONT_SYNC: Final[int]
     AT_STATX_FORCE_SYNC: Final[int]
     AT_STATX_SYNC_AS_STAT: Final[int]
+    RWF_ATOMIC: Final[int]
+    RWF_DONTCACHE: Final[int]
     STATX_ATIME: Final[int]
     STATX_BASIC_STATS: Final[int]
     STATX_BLOCKS: Final[int]
     STATX_BTIME: Final[int]
     STATX_CTIME: Final[int]
     STATX_DIOALIGN: Final[int]
+    STATX_DIO_READ_ALIGN: Final[int]
     STATX_GID: Final[int]
     STATX_INO: Final[int]
     STATX_MNT_ID: Final[int]
@@ -741,8 +749,10 @@ if sys.platform == "linux" and sys.version_info >= (3, 15):
     STATX_MTIME: Final[int]
     STATX_NLINK: Final[int]
     STATX_SIZE: Final[int]
+    STATX_SUBVOL: Final[int]
     STATX_TYPE: Final[int]
     STATX_UID: Final[int]
+    STATX_WRITE_ATOMIC: Final[int]
 
 if sys.platform != "win32":
     O_FSYNC: Final[int]
@@ -1026,7 +1036,7 @@ In the future, this property will contain the last metadata change time.""")
 # At runtime it inherits from ABC and is not a Protocol, but it will be
 # on the allowlist for use as a Protocol starting in 3.14.
 @runtime_checkable
-class PathLike(ABC, Protocol[AnyStr_co]):  # type: ignore[misc]  # pyright: ignore[reportGeneralTypeIssues]
+class PathLike(ABC, Protocol[AnyStr_co]):  # type: ignore[misc]  # pyright: ignore[reportGeneralTypeIssues]  # ty:ignore[invalid-protocol]  # pyrefly: ignore [invalid-inheritance]
     """Abstract base class for implementing the file system path protocol."""
 
     __slots__ = ()
@@ -2254,6 +2264,18 @@ if sys.platform == "linux" and sys.version_info >= (3, 15):
         def stx_dio_mem_align(self) -> int | None: ...
         @property
         def stx_dio_offset_align(self) -> int | None: ...
+        @property
+        def stx_subvol(self) -> int | None: ...
+        @property
+        def stx_atomic_write_unit_min(self) -> int | None: ...
+        @property
+        def stx_atomic_write_unit_max(self) -> int | None: ...
+        @property
+        def stx_atomic_write_segments_max(self) -> int | None: ...
+        @property
+        def stx_dio_read_offset_align(self) -> int | None: ...
+        @property
+        def stx_atomic_write_unit_max_opt(self) -> int | None: ...
 
     def statx(
         path: FileDescriptorOrPath, mask: int, *, flags: int = 0, dir_fd: int | None = None, follow_symlinks: bool = True
@@ -2298,7 +2320,7 @@ def unlink(path: StrOrBytesPath, *, dir_fd: int | None = None) -> None:
 
 def utime(
     path: FileDescriptorOrPath,
-    times: tuple[int, int] | tuple[float, float] | None = None,
+    times: tuple[int, int] | tuple[FloatInt, FloatInt] | None = None,
     *,
     ns: tuple[int, int] = ...,
     dir_fd: int | None = None,
@@ -2496,7 +2518,7 @@ if sys.platform != "win32":
             of the file the link points to.
             """
 
-def abort() -> NoReturn:
+def abort() -> Never:
     """Abort the interpreter immediately.
 
     This function 'dumps core' or otherwise fails in the hardest way
@@ -2504,14 +2526,14 @@ def abort() -> NoReturn:
     """
 
 # These are defined as execl(file, *args) but the first *arg is mandatory.
-def execl(file: StrOrBytesPath, *args: Unpack[tuple[StrOrBytesPath, Unpack[tuple[StrOrBytesPath, ...]]]]) -> NoReturn:
+def execl(file: StrOrBytesPath, *args: Unpack[tuple[StrOrBytesPath, Unpack[tuple[StrOrBytesPath, ...]]]]) -> Never:
     """execl(file, *args)
 
     Execute the executable file with argument list args, replacing the
     current process.
     """
 
-def execlp(file: StrOrBytesPath, *args: Unpack[tuple[StrOrBytesPath, Unpack[tuple[StrOrBytesPath, ...]]]]) -> NoReturn:
+def execlp(file: StrOrBytesPath, *args: Unpack[tuple[StrOrBytesPath, Unpack[tuple[StrOrBytesPath, ...]]]]) -> Never:
     """execlp(file, *args)
 
     Execute the executable file (which is searched for along $PATH)
@@ -2519,14 +2541,14 @@ def execlp(file: StrOrBytesPath, *args: Unpack[tuple[StrOrBytesPath, Unpack[tupl
     """
 
 # These are: execle(file, *args, env) but env is pulled from the last element of the args.
-def execle(file: StrOrBytesPath, *args: Unpack[tuple[StrOrBytesPath, Unpack[tuple[StrOrBytesPath, ...]], _ExecEnv]]) -> NoReturn:
+def execle(file: StrOrBytesPath, *args: Unpack[tuple[StrOrBytesPath, Unpack[tuple[StrOrBytesPath, ...]], _ExecEnv]]) -> Never:
     """execle(file, *args, env)
 
     Execute the executable file with argument list args and
     environment env, replacing the current process.
     """
 
-def execlpe(file: StrOrBytesPath, *args: Unpack[tuple[StrOrBytesPath, Unpack[tuple[StrOrBytesPath, ...]], _ExecEnv]]) -> NoReturn:
+def execlpe(file: StrOrBytesPath, *args: Unpack[tuple[StrOrBytesPath, Unpack[tuple[StrOrBytesPath, ...]], _ExecEnv]]) -> Never:
     """execlpe(file, *args, env)
 
     Execute the executable file (which is searched for along $PATH)
@@ -2555,7 +2577,7 @@ _ExecVArgs: TypeAlias = (
 # we limit to str | bytes.
 _ExecEnv: TypeAlias = Mapping[bytes, bytes | str] | Mapping[str, bytes | str]
 
-def execv(path: StrOrBytesPath, argv: _ExecVArgs, /) -> NoReturn:
+def execv(path: StrOrBytesPath, argv: _ExecVArgs, /) -> Never:
     """Execute an executable path with arguments, replacing current process.
 
     path
@@ -2564,7 +2586,7 @@ def execv(path: StrOrBytesPath, argv: _ExecVArgs, /) -> NoReturn:
       Tuple or list of strings.
     """
 
-def execve(path: FileDescriptorOrPath, argv: _ExecVArgs, env: _ExecEnv) -> NoReturn:
+def execve(path: FileDescriptorOrPath, argv: _ExecVArgs, env: _ExecEnv) -> Never:
     """Execute an executable path with arguments, replacing current process.
 
     path
@@ -2575,7 +2597,7 @@ def execve(path: FileDescriptorOrPath, argv: _ExecVArgs, env: _ExecEnv) -> NoRet
       Dictionary of strings mapping to strings.
     """
 
-def execvp(file: StrOrBytesPath, args: _ExecVArgs) -> NoReturn:
+def execvp(file: StrOrBytesPath, args: _ExecVArgs) -> Never:
     """execvp(file, args)
 
     Execute the executable file (which is searched for along $PATH)
@@ -2583,7 +2605,7 @@ def execvp(file: StrOrBytesPath, args: _ExecVArgs) -> NoReturn:
     args may be a list or tuple of strings.
     """
 
-def execvpe(file: StrOrBytesPath, args: _ExecVArgs, env: _ExecEnv) -> NoReturn:
+def execvpe(file: StrOrBytesPath, args: _ExecVArgs, env: _ExecEnv) -> Never:
     """execvpe(file, args, env)
 
     Execute the executable file (which is searched for along $PATH)
@@ -2592,7 +2614,7 @@ def execvpe(file: StrOrBytesPath, args: _ExecVArgs, env: _ExecEnv) -> NoReturn:
     args may be a list or tuple of strings.
     """
 
-def _exit(status: int) -> NoReturn:
+def _exit(status: int) -> Never:
     """Exit to the system with specified status, without normal exit processing."""
 
 def kill(pid: int, signal: int, /) -> None:
@@ -2716,7 +2738,6 @@ else:
           Dictionary of strings mapping to strings.
         """
 
-@deprecated("Soft deprecated. Use the subprocess module instead.")
 def system(command: StrOrBytesPath) -> int:
     """Execute the command in a subshell."""
 
@@ -3394,8 +3415,8 @@ if sys.platform == "linux":
     def pidfd_open(pid: int, flags: int = 0) -> int:
         """Return a file descriptor referring to the process *pid*.
 
-        The descriptor can be used to perform process management without races and
-        signals.
+        The descriptor can be used to perform process management without races
+        and signals.
         """
 
 if sys.version_info >= (3, 12) and sys.platform == "linux":
@@ -3560,7 +3581,7 @@ if sys.version_info >= (3, 13) and sys.platform == "linux":
         """
 
     def timerfd_settime(
-        fd: FileDescriptor, /, *, flags: int = 0, initial: float = 0.0, interval: float = 0.0
+        fd: FileDescriptor, /, *, flags: int = 0, initial: FloatInt = 0.0, interval: FloatInt = 0.0
     ) -> tuple[float, float]:
         """Alter a timer file descriptor's internal timer in seconds.
 
@@ -3582,20 +3603,20 @@ if sys.version_info >= (3, 13) and sys.platform == "linux":
         flags
           0 or a bit mask of TFD_TIMER_ABSTIME or TFD_TIMER_CANCEL_ON_SET.
         initial
-          initial expiration timing in seconds.
+          initial expiration timing in nanoseconds.
         interval
-          interval for the timer in seconds.
+          interval for the timer in nanoseconds.
         """
 
     def timerfd_gettime(fd: FileDescriptor, /) -> tuple[float, float]:
-        """Return a tuple of a timer file descriptor's (interval, next expiration) in float seconds.
+        """Return a tuple of a timer file descriptor's (next expiration, interval) in float seconds.
 
         fd
           A timer file descriptor.
         """
 
     def timerfd_gettime_ns(fd: FileDescriptor, /) -> tuple[int, int]:
-        """Return a tuple of a timer file descriptor's (interval, next expiration) in nanoseconds.
+        """Return a tuple of a timer file descriptor's (next expiration, interval) in nanoseconds.
 
         fd
           A timer file descriptor.

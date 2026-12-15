@@ -1,6 +1,5 @@
 use std::collections::BTreeSet;
 use std::fmt;
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use dashmap::mapref::entry::Entry;
@@ -21,7 +20,8 @@ use crate::files::file_root::FileRoots;
 use crate::files::private::FileStatus;
 use crate::source::SourceText;
 use crate::system::{
-    SystemPath, SystemPathBuf, SystemVirtualPath, SystemVirtualPathBuf, deduplicate_nested_paths,
+    Metadata, SystemPath, SystemPathBuf, SystemVirtualPath, SystemVirtualPathBuf,
+    deduplicate_nested_paths,
 };
 use crate::vendored::{VendoredPath, VendoredPathBuf};
 use crate::{Db, FxDashMap, vendored};
@@ -58,13 +58,12 @@ pub fn vendored_path_to_file(
 }
 
 /// Lookup table that maps [file paths](`FilePath`) to salsa interned [`File`] instances.
-#[derive(Default, Clone)]
-pub struct Files {
-    inner: Arc<FilesInner>,
-}
-
+///
+/// Databases share this table through an `Arc<Files>` and expose only `&Files`.
+/// Keep the maps here so their guards borrow the database. A Salsa write needs
+/// `&mut Db` and can wait for a reader that needs one of those locks.
 #[derive(Default)]
-struct FilesInner {
+pub struct Files {
     /// Whether inputs on newly created files should be frozen.
     frozen: AtomicBool,
 
@@ -90,11 +89,11 @@ impl Files {
     /// Existing files retain their current durability. Callers should therefore call this before
     /// discovering any files if they need the freeze to apply to the entire project.
     pub fn freeze(&self) {
-        self.inner.frozen.store(true, Ordering::Relaxed);
+        self.frozen.store(true, Ordering::Relaxed);
     }
 
     fn input_durability(&self, default: Durability) -> Durability {
-        if self.inner.frozen.load(Ordering::Relaxed) {
+        if self.frozen.load(Ordering::Relaxed) {
             Durability::NEVER_CHANGE
         } else {
             default
@@ -108,15 +107,27 @@ impl Files {
     /// The operation always succeeds even if the path doesn't exist on disk, isn't accessible or if the path points to a directory.
     /// In these cases, a file with the appropriate [`FileStatus`] is returned.
     fn system(&self, db: &dyn Db, path: &SystemPath) -> File {
+        // All cache keys are normalized, absolute paths. However, an absolute path does not need
+        // to be fully normalized for this lookup: Camino's equality and hashing ignore redundant
+        // separators and `.` components, so `/foo/bar.py`, `/foo//bar.py`, and `/foo/./bar.py`
+        // all match the same cached `File`. A `..` component is not ignored, so a path such as
+        // `/foo/baz/../bar.py` misses the cache and falls through to full normalization. Since
+        // this fast path only returns an existing entry and never inserts one, it cannot create
+        // separate `File` identities for different spellings of the same path.
+        if path.is_absolute()
+            && let Some(file) = self.system_by_path.get(path)
+        {
+            return *file;
+        }
+
         let absolute = SystemPath::absolute(path, db.system().current_directory());
 
         // DashMap's entry API requires an owned key. Avoid cloning it for cached paths.
-        if let Some(file) = self.inner.system_by_path.get(absolute.as_path()) {
+        if let Some(file) = self.system_by_path.get(absolute.as_path()) {
             return *file;
         }
 
         *self
-            .inner
             .system_by_path
             .entry(absolute.clone())
             .or_insert_with(|| {
@@ -126,7 +137,7 @@ impl Files {
 
                 let durability = self.input_durability(
                     self.root(db, &absolute)
-                        .map_or(Durability::default(), |root| root.durability(db)),
+                        .map_or_default(|root| root.durability(db)),
                 );
 
                 let builder = File::builder(FilePath::from(absolute))
@@ -153,9 +164,15 @@ impl Files {
 
     /// Tries to look up the file for the given system path, returns `None` if no such file exists yet
     pub fn try_system(&self, db: &dyn Db, path: &SystemPath) -> Option<File> {
+        // As in `system`, path equality normalizes redundant separators and `.`, but not `..`.
+        if path.is_absolute()
+            && let Some(file) = self.system_by_path.get(path)
+        {
+            return Some(*file);
+        }
+
         let absolute = SystemPath::absolute(path, db.system().current_directory());
-        self.inner
-            .system_by_path
+        self.system_by_path
             .get(&absolute)
             .map(|entry| *entry.value())
     }
@@ -163,11 +180,11 @@ impl Files {
     /// Looks up a vendored file by its path. Returns `Some` if a vendored file for the given path
     /// exists and `None` otherwise.
     fn vendored(&self, db: &dyn Db, path: &VendoredPath) -> Result<File, FileError> {
-        if let Some(file) = self.inner.vendored_by_path.get(path) {
+        if let Some(file) = self.vendored_by_path.get(path) {
             return Ok(*file);
         }
 
-        let file = match self.inner.vendored_by_path.entry(path.to_path_buf()) {
+        let file = match self.vendored_by_path.entry(path.to_path_buf()) {
             Entry::Occupied(entry) => *entry.get(),
             Entry::Vacant(entry) => {
                 let metadata = match db.vendored().metadata(path) {
@@ -210,16 +227,14 @@ impl Files {
                 .permissions_durability(Durability::NEVER_CHANGE)
                 .new(db),
         );
-        self.inner
-            .system_virtual_by_path
+        self.system_virtual_by_path
             .insert(path.to_path_buf(), virtual_file);
         virtual_file
     }
 
     /// Tries to look up a virtual file by its path. Returns `None` if no such file exists yet.
     pub fn try_virtual_file(&self, path: &SystemVirtualPath) -> Option<VirtualFile> {
-        self.inner
-            .system_virtual_by_path
+        self.system_virtual_by_path
             .get(path)
             .map(|entry| *entry.value())
     }
@@ -228,7 +243,7 @@ impl Files {
     ///
     /// Roots can be nested, in which case the closest root is returned.
     pub fn root(&self, db: &dyn Db, path: &SystemPath) -> Option<FileRoot> {
-        let roots = self.inner.roots.read().unwrap();
+        let roots = self.roots.read().unwrap();
 
         let absolute = SystemPath::absolute(path, db.system().current_directory());
         roots.at(&absolute)
@@ -238,7 +253,7 @@ impl Files {
     ///
     /// The root isn't added nor is the file root's kind updated if a root for `path` already exists.
     pub fn try_add_root(&self, db: &dyn Db, path: &SystemPath, kind: FileRootKind) -> FileRoot {
-        let mut roots = self.inner.roots.write().unwrap();
+        let mut roots = self.roots.write().unwrap();
 
         let absolute = SystemPath::absolute(path, db.system().current_directory());
         roots.try_add(db, absolute, kind)
@@ -274,18 +289,13 @@ impl Files {
             .filter_map(|path| path.parent().map(SystemPath::to_path_buf))
             .collect::<BTreeSet<_>>();
 
-        let inner = Arc::clone(&db.files().inner);
-        for entry in inner.system_by_path.iter_mut() {
-            let path = entry.key();
-            if paths
+        Self::sync_matching(db, |path| {
+            paths
                 .range(..=path.to_path_buf())
                 .next_back()
                 .is_some_and(|candidate| path.starts_with(candidate.as_path()))
                 || parents.contains(path)
-            {
-                File::sync_system_path(db, path, Some(*entry.value()));
-            }
-        }
+        });
     }
 
     /// Refreshes the state of all known files.
@@ -298,9 +308,25 @@ impl Files {
     /// issuing a system call to get the latest status of each file.
     pub fn sync_all(db: &mut dyn Db) {
         tracing::debug!("Syncing all files");
-        let inner = Arc::clone(&db.files().inner);
-        for entry in inner.system_by_path.iter_mut() {
-            File::sync_system_path(db, entry.key(), Some(*entry.value()));
+        Self::sync_matching(db, |_| true);
+    }
+
+    fn sync_matching(db: &mut dyn Db, matches: impl Fn(&SystemPath) -> bool) {
+        // A Salsa write waits for snapshots that may need to look up or insert a file
+        // in the same shard. Drop the iterator and its shard locks before any writes.
+        let files: Vec<File> = db
+            .files()
+            .system_by_path
+            .iter()
+            .filter(|entry| matches(entry.key()))
+            .map(|entry| *entry.value())
+            .collect();
+
+        for file in files {
+            if let Some(path) = file.path(db).as_system_path() {
+                let metadata = db.system().path_metadata(path);
+                File::sync_system_metadata(db, file, metadata);
+            }
         }
     }
 }
@@ -310,18 +336,15 @@ impl fmt::Debug for Files {
         if f.alternate() {
             let mut map = f.debug_map();
 
-            for entry in self.inner.system_by_path.iter() {
+            for entry in self.system_by_path.iter() {
                 map.entry(entry.key(), entry.value());
             }
             map.finish()
         } else {
             f.debug_struct("Files")
-                .field("system_by_path", &self.inner.system_by_path.len())
-                .field(
-                    "system_virtual_by_path",
-                    &self.inner.system_virtual_by_path.len(),
-                )
-                .field("vendored_by_path", &self.inner.vendored_by_path.len())
+                .field("system_by_path", &self.system_by_path.len())
+                .field("system_virtual_by_path", &self.system_virtual_by_path.len())
+                .field("vendored_by_path", &self.vendored_by_path.len())
                 .finish()
         }
     }
@@ -384,7 +407,7 @@ impl File {
     ///
     /// Reading the same file multiple times isn't guaranteed to return the same content. It's possible
     /// that the file has been modified in between the reads.
-    pub fn read_to_string(&self, db: &dyn Db) -> crate::system::Result<String> {
+    pub(crate) fn read_to_string(&self, db: &dyn Db) -> crate::system::Result<String> {
         let path = self.path(db);
 
         match path {
@@ -408,7 +431,7 @@ impl File {
     ///
     /// Reading the same file multiple times isn't guaranteed to return the same content. It's possible
     /// that the file has been modified in between the reads.
-    pub fn read_to_notebook(&self, db: &dyn Db) -> Result<Notebook, NotebookError> {
+    pub(crate) fn read_to_notebook(&self, db: &dyn Db) -> Result<Notebook, NotebookError> {
         let path = self.path(db);
 
         match path {
@@ -483,7 +506,16 @@ impl File {
             };
         };
 
-        let (status, revision, permission) = match db.system().path_metadata(path) {
+        let metadata = db.system().path_metadata(path);
+        Self::sync_system_metadata(db, file, metadata)
+    }
+
+    fn sync_system_metadata(
+        db: &mut dyn Db,
+        file: File,
+        metadata: crate::system::Result<Metadata>,
+    ) -> SyncPathResult {
+        let (status, revision, permission) = match metadata {
             Ok(metadata) if metadata.file_type().is_file() => (
                 FileStatus::Exists,
                 metadata.revision(),
@@ -546,11 +578,6 @@ impl File {
     /// Returns `true` if the file should be analyzed as a type stub.
     pub fn is_stub(self, db: &dyn Db) -> bool {
         self.source_type(db).is_stub()
-    }
-
-    /// Returns `true` if the file is an `__init__.pyi`
-    pub fn is_package_stub(self, db: &dyn Db) -> bool {
-        self.path(db).as_str().ends_with("__init__.pyi")
     }
 
     /// Returns `true` if the file is an `__init__.pyi`
@@ -668,6 +695,14 @@ impl FileRange {
     pub const fn file(&self) -> File {
         self.file
     }
+
+    /// Return a new [`FileRange`] instance where `self.range`
+    /// has been extended to cover `range` as well.
+    #[must_use]
+    pub fn cover_range(mut self, range: TextRange) -> Self {
+        self.range = self.range.cover(range);
+        self
+    }
 }
 
 impl Ranged for FileRange {
@@ -706,9 +741,9 @@ mod tests {
 
     use crate::Db as _;
     use crate::file_revision::FileRevision;
-    use crate::files::{FileError, system_path_to_file, vendored_path_to_file};
+    use crate::files::{File, FileError, system_path_to_file, vendored_path_to_file};
     use crate::source::source_text;
-    use crate::system::DbWithWritableSystem as _;
+    use crate::system::{DbWithWritableSystem as _, SystemPath};
     use crate::tests::TestDb;
     use crate::vendored::VendoredFileSystemBuilder;
     use zip::CompressionMethod;
@@ -739,17 +774,27 @@ mod tests {
 
     #[test]
     fn system_normalize_paths() {
-        let db = TestDb::new();
+        #[track_caller]
+        fn assert_normalized_path(db: &TestDb, path: &str, canonical: File) {
+            assert_eq!(system_path_to_file(db, path), Ok(canonical));
+            assert_eq!(
+                db.files().try_system(db, SystemPath::new(path)),
+                Some(canonical)
+            );
+        }
 
-        assert_eq!(
-            system_path_to_file(&db, "test.py"),
-            system_path_to_file(&db, "/test.py")
-        );
+        let mut db = TestDb::new();
+        db.write_file("/foo/bar.py", "x = 1").unwrap();
+        db.write_file("/foo/baz/bar.py", "x = 2").unwrap();
 
-        assert_eq!(
-            system_path_to_file(&db, "/root/.././test.py"),
-            system_path_to_file(&db, "/root/test.py")
-        );
+        let canonical = system_path_to_file(&db, "/foo/bar.py").unwrap();
+        assert_normalized_path(&db, "foo/bar.py", canonical);
+        assert_normalized_path(&db, "/foo//bar.py", canonical);
+        assert_normalized_path(&db, "/foo/./bar.py", canonical);
+        assert_normalized_path(&db, "/foo/baz/../bar.py", canonical);
+
+        let distinct = system_path_to_file(&db, "/foo/baz/bar.py").unwrap();
+        assert_ne!(canonical, distinct);
     }
 
     #[test]

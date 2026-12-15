@@ -1,0 +1,45 @@
+---
+source: crates/ruff_linter/src/rules/flake8_pyi/mod.rs
+---
+PYI016 [*] Duplicate union member `set[int]`
+  --> PYI016.pyi:8:5
+   |
+ 6 |           int  # foo
+ 7 |       ],
+ 8 | /     set[
+ 9 | |         int  # bar
+10 | |     ],
+   | |_____^
+11 |   ]  # Error, newline and comment will not be emitted in message
+   |
+help: Remove duplicate union member `set[int]`
+  |
+3 | # Should emit in cases with newlines
+  - field18: typing.Union[
+  -     set[
+  -         int  # foo
+  -     ],
+  -     set[
+  -         int  # bar
+  -     ],
+  - ]  # Error, newline and comment will not be emitted in message
+4 + field18: set[int]  # Error, newline and comment will not be emitted in message
+5 |
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+PYI016 [*] Duplicate union member `set[int]`
+  --> PYI016.pyi:16:12
+   |
+14 | # Should emit in cases with newlines
+15 | field23: set[  # foo
+16 |     int] | set[int]
+   |            ^^^^^^^^
+help: Remove duplicate union member `set[int]`
+   |
+14 | # Should emit in cases with newlines
+   - field23: set[  # foo
+   -     int] | set[int]
+15 + field23: set[int]
+   |
+note: This is an unsafe fix and may change runtime behavior

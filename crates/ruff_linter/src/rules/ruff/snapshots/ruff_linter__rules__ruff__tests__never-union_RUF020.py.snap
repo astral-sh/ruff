@@ -1,0 +1,24 @@
+---
+source: crates/ruff_linter/src/rules/ruff/mod.rs
+---
+RUF020 [*] `Union[Never, T]` is equivalent to `T`
+  --> RUF020.py:9:5
+   |
+ 8 | x: Union[
+ 9 |     Never,
+   |     ^^^^^
+10 |     Literal["LongLiteralNumberOne"]
+11 |     | Literal["LongLiteralNumberTwo"]
+   |
+help: Remove `Never`
+   |
+7  |
+   - x: Union[
+   -     Never,
+   -     Literal["LongLiteralNumberOne"]
+8  + x: (Literal["LongLiteralNumberOne"]
+9  |     | Literal["LongLiteralNumberTwo"]
+   -     | Literal["LongLiteralNumberThree"]
+   - ]
+10 +     | Literal["LongLiteralNumberThree"])
+   |

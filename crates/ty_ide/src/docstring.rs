@@ -9,20 +9,10 @@
 mod document;
 mod markdown;
 
-use indexmap::IndexMap;
-use regex::Regex;
 use ruff_python_trivia::{PythonWhitespace, expand_tabs, leading_indentation};
 use ruff_source_file::UniversalNewlines;
-use std::sync::LazyLock;
 
-use crate::MarkupKind;
-
-static NUMPY_SECTION_REGEX: LazyLock<Regex> = LazyLock::new(|| {
-    Regex::new(r"(?i)^\s*Parameters\s*$").expect("NumPy section regex should be valid")
-});
-
-static NUMPY_UNDERLINE_REGEX: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"^\s*-+\s*$").expect("NumPy underline regex should be valid"));
+use crate::{FxIndexMap, MarkupKind};
 
 /// A docstring which hasn't yet been interpreted or rendered
 ///
@@ -39,27 +29,16 @@ impl Docstring {
     /// Render the docstring to the given markup format
     pub fn render(&self, kind: MarkupKind) -> String {
         match kind {
-            MarkupKind::PlainText => self.render_plaintext(),
-            MarkupKind::Markdown => self.render_markdown(),
+            MarkupKind::PlainText => documentation_trim(&self.0),
+            MarkupKind::Markdown => markdown::render(&documentation_trim(&self.0)),
         }
-    }
-
-    /// Render the docstring for plaintext display
-    pub fn render_plaintext(&self) -> String {
-        documentation_trim(&self.0)
-    }
-
-    /// Render the docstring for markdown display
-    pub fn render_markdown(&self) -> String {
-        let trimmed = documentation_trim(&self.0);
-        markdown::render(&trimmed)
     }
 
     /// Extract parameter documentation from popular docstring formats.
     /// Returns a map of parameter names to their documentation.
-    pub fn parameter_documentation(&self) -> IndexMap<String, String> {
+    pub fn parameter_documentation(&self) -> FxIndexMap<String, String> {
         let normalized_source = documentation_trim(&self.0);
-        document::parameter_documentation(&normalized_source, extract_numpy_style_params(&self.0))
+        document::parameter_documentation(&normalized_source)
     }
 }
 
@@ -156,183 +135,6 @@ fn documentation_trim(docs: &str) -> String {
     output
 }
 
-/// Calculate the indentation level of a line.
-///
-/// Based on python's expandtabs (where tabs are considered 8 spaces).
-fn get_indentation_level(line: &str) -> usize {
-    leading_indentation(line)
-        .chars()
-        .map(|s| if s == '\t' { 8 } else { 1 })
-        .sum()
-}
-
-/// Extract parameter documentation from NumPy-style docstrings.
-fn extract_numpy_style_params(docstring: &str) -> IndexMap<String, String> {
-    let mut param_docs = IndexMap::new();
-
-    let mut lines = docstring
-        .universal_newlines()
-        .map(|line| line.as_str())
-        .peekable();
-    let mut in_params_section = false;
-    let mut found_underline = false;
-    let mut current_param: Option<String> = None;
-    let mut current_doc = String::new();
-    let mut base_param_indent: Option<usize> = None;
-    let mut base_content_indent: Option<usize> = None;
-
-    while let Some(line) = lines.next() {
-        if NUMPY_SECTION_REGEX.is_match(line) {
-            // Check if the next line is an underline
-            if let Some(next_line) = lines.peek() {
-                if NUMPY_UNDERLINE_REGEX.is_match(next_line) {
-                    in_params_section = true;
-                    found_underline = false;
-                    base_param_indent = None;
-                    base_content_indent = None;
-                    continue;
-                }
-            }
-        }
-
-        if in_params_section && !found_underline {
-            if NUMPY_UNDERLINE_REGEX.is_match(line) {
-                found_underline = true;
-                continue;
-            }
-        }
-
-        if in_params_section && found_underline {
-            let current_indent = get_indentation_level(line);
-            let trimmed = line.trim();
-
-            // Skip empty lines
-            if trimmed.is_empty() {
-                continue;
-            }
-
-            // Check if we hit another section
-            if current_indent == 0 {
-                if let Some(next_line) = lines.peek() {
-                    if NUMPY_UNDERLINE_REGEX.is_match(next_line) {
-                        // This is another section
-                        if let Some(param_name) = current_param.take() {
-                            param_docs.insert(param_name, current_doc.trim().to_string());
-                            current_doc.clear();
-                        }
-                        in_params_section = false;
-                        continue;
-                    }
-                }
-            }
-
-            // Determine if this could be a parameter line
-            let could_be_param = if let Some(base_indent) = base_param_indent {
-                // We've seen parameters before - check if this matches the expected parameter indentation
-                current_indent == base_indent
-            } else {
-                // First potential parameter - check if it has reasonable indentation and content
-                current_indent > 0
-                    && (trimmed.contains(':')
-                        || trimmed.chars().all(|c| c.is_alphanumeric() || c == '_'))
-            };
-
-            if could_be_param {
-                // Check if this could be a section header by looking at the next line
-                if let Some(next_line) = lines.peek() {
-                    if NUMPY_UNDERLINE_REGEX.is_match(next_line) {
-                        // This is a section header, not a parameter
-                        if let Some(param_name) = current_param.take() {
-                            param_docs.insert(param_name, current_doc.trim().to_string());
-                            current_doc.clear();
-                        }
-                        in_params_section = false;
-                        continue;
-                    }
-                }
-
-                // Set base indentation levels on first parameter
-                if base_param_indent.is_none() {
-                    base_param_indent = Some(current_indent);
-                }
-
-                // Handle parameter with type annotation (param : type)
-                if trimmed.contains(':') {
-                    // Save previous parameter if exists
-                    if let Some(param_name) = current_param.take() {
-                        param_docs.insert(param_name, current_doc.trim().to_string());
-                        current_doc.clear();
-                    }
-
-                    // Extract parameter name and description
-                    let parts: Vec<&str> = trimmed.splitn(2, ':').collect();
-                    if parts.len() == 2 {
-                        let param_name = parts[0].trim();
-
-                        // Extract just the parameter name (before any type info)
-                        let param_name = param_name.split_whitespace().next().unwrap_or(param_name);
-                        current_param = Some(param_name.to_string());
-                        current_doc.clear(); // Description comes on following lines, not on this line
-                    }
-                } else {
-                    // Handle parameter without type annotation
-                    // Save previous parameter if exists
-                    if let Some(param_name) = current_param.take() {
-                        param_docs.insert(param_name, current_doc.trim().to_string());
-                        current_doc.clear();
-                    }
-
-                    // This line is the parameter name
-                    current_param = Some(trimmed.to_string());
-                    current_doc.clear();
-                }
-            } else if current_param.is_some() {
-                // Determine if this is content for the current parameter
-                let is_content = if let Some(base_content) = base_content_indent {
-                    // We've seen content before - check if this matches expected content indentation
-                    current_indent >= base_content
-                } else {
-                    // First potential content line - should be more indented than parameter
-                    if let Some(base_param) = base_param_indent {
-                        current_indent > base_param
-                    } else {
-                        // Fallback: any indented content
-                        current_indent > 0
-                    }
-                };
-
-                if is_content {
-                    // Set base content indentation on first content line
-                    if base_content_indent.is_none() {
-                        base_content_indent = Some(current_indent);
-                    }
-
-                    // This is a continuation of the current parameter documentation
-                    if !current_doc.is_empty() {
-                        current_doc.push('\n');
-                    }
-                    current_doc.push_str(trimmed);
-                } else {
-                    // This line doesn't match our expected indentation patterns
-                    // Save current parameter and stop processing
-                    if let Some(param_name) = current_param.take() {
-                        param_docs.insert(param_name, current_doc.trim().to_string());
-                        current_doc.clear();
-                    }
-                    in_params_section = false;
-                }
-            }
-        }
-    }
-
-    // Don't forget the last parameter
-    if let Some(param_name) = current_param {
-        param_docs.insert(param_name, current_doc.trim().to_string());
-    }
-
-    param_docs
-}
-
 #[cfg(test)]
 mod tests {
     use insta::Settings;
@@ -394,7 +196,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @r"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @r"
         Here \_this\_ and \_\_\_that\_\_ should be escaped<HB>
         Here *this* and **that** should be untouched<HB>
         Here `this` and ``that`` should be untouched<HB>
@@ -435,7 +237,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @r#"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @r#"
         Parse a URL into 6 components:<HB>
         &lt;scheme&gt;://&lt;netloc&gt;/&lt;path&gt;;&lt;params&gt;?&lt;query&gt;#&lt;fragment&gt;<HB>
         <HB>
@@ -471,7 +273,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @r#"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @r#"
         Check out this great example code:  <HB>
         ```````````python
             x_y = "hello"
@@ -510,7 +312,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @r#"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @r#"
         Check out this great example code  <HB>
         ```````````python
             x_y = "hello"
@@ -550,7 +352,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @r#"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @r#"
         Check out this great example code<HB>
         &nbsp;&nbsp;&nbsp;&nbsp;  <HB>
         ```````````python
@@ -588,7 +390,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @r#"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @r#"
         Check out this great example code:<HB>
         ```````````python
             x_y = "hello"
@@ -623,7 +425,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @r#"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @r#"
         Check out this great example code:  <HB>
         ```````````python
             x_y = "hello"
@@ -661,7 +463,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @r#"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @r#"
         The thing you need to understand is that computers are hard.<HB>
         <HB>
         **Warning:**<HB>
@@ -701,7 +503,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
         Some much-updated docs<HB>
         <HB>
         **Added in version 3.0:**<HB>
@@ -730,7 +532,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
         **wow this is some changes Deprecated since version 1.2.3:**<HB>
         &nbsp;&nbsp;&nbsp;&nbsp;x = 2
         ");
@@ -753,7 +555,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
         My cool func:<HB>
         <HB>
         ```python
@@ -781,7 +583,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
         My cool func:<HB>
         <HB>
         `````python
@@ -808,7 +610,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
         My cool func:<HB>
         <HB>
         ~~~~~python
@@ -840,17 +642,18 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @"
-        My cool func...<HB>
-        <HB>
-        Returns:<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;Some details<HB>
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
+        My cool func...
+
+        ## Returns
+        Some details
+
         `````python
-            x_y = thing_do();
-            ``` # this should't close the fence!
-            a_b = other_thing();
+        x_y = thing_do();
+        ``` # this should't close the fence!
+        a_b = other_thing();
         `````<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;And so on.
+        And so on.
         ");
     }
 
@@ -875,17 +678,18 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @"
-        My cool func...<HB>
-        <HB>
-        Returns:<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;Some details<HB>
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
+        My cool func...
+
+        ## Returns
+        Some details
+
         ~~~~~~python
-            x_y = thing_do();
-            ~~~ # this should't close the fence!
-            a_b = other_thing();
+        x_y = thing_do();
+        ~~~ # this should't close the fence!
+        a_b = other_thing();
         ~~~~~~<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;And so on.
+        And so on.
         ");
     }
 
@@ -902,7 +706,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
         My cool func:<HB>
         <HB>
         ````python
@@ -924,7 +728,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
         My cool func:<HB>
         <HB>
         ~~~~~python
@@ -948,7 +752,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @r"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @r"
         My cool func:<HB>
         <HB>
         &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;``````we still think this is a codefence```<HB>
@@ -973,7 +777,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
         My cool func:<HB>
         <HB>
         ~~~~~~we still think this is a codefence~~~
@@ -997,7 +801,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @r#"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @r#"
         Here's some code!<HB>
         <HB>
         <HB>
@@ -1024,7 +828,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @r#"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @r#"
         Here's some Rust code!<HB>
         <HB>
         <HB>
@@ -1047,7 +851,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
         wow this is some code<HB>
         ```````````abc
             x = 2
@@ -1070,7 +874,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @r#"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @r#"
         Here's some code!<HB>
         <HB>
         <HB>
@@ -1097,7 +901,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @r#"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @r#"
         Here's some Rust code!<HB>
         <HB>
         <HB>
@@ -1126,7 +930,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
         This is a function description<HB>
         <HB>
         ```````````python
@@ -1156,7 +960,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
         This is a function description<HB>
         <HB>
         ```````````python
@@ -1180,7 +984,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
         ```````````python
         >>> thing.do_thing()
         wow it did the thing
@@ -1207,7 +1011,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
         This is a function description:  <HB>
         ```````````python
             >>> thing.do_thing()
@@ -1232,7 +1036,7 @@ Summary.
 
         let docstring = Docstring::new(docstring.to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
         And so you can see that<HB>
         ```````````python
             >>> thing.do_thing()
@@ -1270,7 +1074,7 @@ Summary.
         );
         assert_eq!(&param_docs["param3"], "A parameter without type annotation");
 
-        assert_snapshot!(docstring.render_plaintext(), @"
+        assert_snapshot!(docstring.render(MarkupKind::PlainText), @"
         This is a function description.
 
         Args:
@@ -1283,17 +1087,22 @@ Summary.
             str: The return value description
         ");
 
-        assert_snapshot!(docstring.render_markdown(), @"
-        This is a function description.<HB>
-        <HB>
-        Args:<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;param1 (str): The first parameter description<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;param2 (int): The second parameter description<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;This is a continuation of param2 description.<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;param3: A parameter without type annotation<HB>
-        <HB>
-        Returns:<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;str: The return value description
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
+        This is a function description.
+
+        ## Arguments
+        **param1**: `str`<HB>
+        The first parameter description
+
+        **param2**: `int`<HB>
+        The second parameter description<HB>
+        This is a continuation of param2 description.
+
+        **param3**<HB>
+        A parameter without type annotation
+
+        ## Returns
+        str: The return value description
         ");
     }
 
@@ -1336,7 +1145,7 @@ Summary.
             "A parameter without type annotation"
         );
 
-        assert_snapshot!(docstring.render_plaintext(), @"
+        assert_snapshot!(docstring.render(MarkupKind::PlainText), @"
         This is a function description.
 
         Parameters
@@ -1355,23 +1164,23 @@ Summary.
             The return value description
         ");
 
-        assert_snapshot!(docstring.render_markdown(), @"
-        This is a function description.<HB>
-        <HB>
-        Parameters<HB>
-        ----------<HB>
-        param1 : str<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;The first parameter description<HB>
-        param2 : int<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;The second parameter description<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;This is a continuation of param2 description.<HB>
-        param3<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;A parameter without type annotation<HB>
-        <HB>
-        Returns<HB>
-        -------<HB>
-        str<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;The return value description
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
+        This is a function description.
+
+        ## Parameters
+        **param1**: `str`<HB>
+        The first parameter description
+
+        **param2**: `int`<HB>
+        The second parameter description<HB>
+        This is a continuation of param2 description.
+
+        **param3**<HB>
+        A parameter without type annotation
+
+        ## Returns
+        `str`<HB>
+        The return value description
         ");
     }
 
@@ -1397,7 +1206,7 @@ Summary.
         let param_docs = docstring.parameter_documentation();
         assert!(param_docs.is_empty());
 
-        assert_snapshot!(docstring.render_plaintext(), @r"
+        assert_snapshot!(docstring.render(MarkupKind::PlainText), @r"
         Insert an entry into the list of warnings filters (at the front).
 
         'param1' -- The first parameter description
@@ -1413,7 +1222,7 @@ Summary.
         'This is the second line of the docstring.'
         ");
 
-        assert_snapshot!(docstring.render_markdown(), @r"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @r"
         Insert an entry into the list of warnings filters (at the front).<HB>
         <HB>
         'param1' -- The first parameter description<HB>
@@ -1443,9 +1252,9 @@ Summary.
         let param_docs = docstring.parameter_documentation();
         assert!(param_docs.is_empty());
 
-        assert_snapshot!(docstring.render_plaintext(), @"This is a simple function description without parameter documentation.");
+        assert_snapshot!(docstring.render(MarkupKind::PlainText), @"This is a simple function description without parameter documentation.");
 
-        assert_snapshot!(docstring.render_markdown(), @"This is a simple function description without parameter documentation.");
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"This is a simple function description without parameter documentation.");
     }
 
     #[test]
@@ -1481,7 +1290,7 @@ Summary.
             "NumPy-style parameter"
         );
 
-        assert_snapshot!(docstring.render_plaintext(), @"
+        assert_snapshot!(docstring.render(MarkupKind::PlainText), @"
         This is a function description.
 
         Args:
@@ -1494,17 +1303,19 @@ Summary.
             NumPy-style parameter
         ");
 
-        assert_snapshot!(docstring.render_markdown(), @"
-        This is a function description.<HB>
-        <HB>
-        Args:<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;param1 (str): Google-style parameter<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;param2 (int): Another Google-style parameter<HB>
-        <HB>
-        Parameters<HB>
-        ----------<HB>
-        param3 : bool<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;NumPy-style parameter
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
+        This is a function description.
+
+        ## Arguments
+        **param1**: `str`<HB>
+        Google-style parameter
+
+        **param2**: `int`<HB>
+        Another Google-style parameter
+
+        ## Parameters
+        **param3**: `bool`<HB>
+        NumPy-style parameter
         ");
     }
 
@@ -1517,7 +1328,7 @@ Summary.
         let _snap = bind_docstring_snapshot_filters();
         let docstring = Docstring::new(":param value: First line.\n    Second line.".to_owned());
 
-        assert_snapshot!(docstring.render_markdown(), @"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
         ## Parameters
         **value**<HB>
         First line.
@@ -1557,7 +1368,7 @@ Summary.
             "A parameter without type annotation"
         );
 
-        assert_snapshot!(docstring.render_plaintext(), @"
+        assert_snapshot!(docstring.render(MarkupKind::PlainText), @"
         This is a function description.
 
         :param str param1: The first parameter description
@@ -1568,7 +1379,7 @@ Summary.
         :rtype: str
         ");
 
-        assert_snapshot!(docstring.render_markdown(), @"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
         This is a function description.
 
         ## Parameters
@@ -1630,7 +1441,7 @@ Summary.
             "NumPy-style parameter"
         );
 
-        assert_snapshot!(docstring.render_plaintext(), @"
+        assert_snapshot!(docstring.render(MarkupKind::PlainText), @"
         This is a function description.
 
         Args:
@@ -1648,12 +1459,15 @@ Summary.
             NumPy-style parameter
         ");
 
-        assert_snapshot!(docstring.render_markdown(), @"
-        This is a function description.<HB>
-        <HB>
-        Args:<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;param1 (str): Google-style parameter<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;param2 (int): Google-style duplicate parameter
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
+        This is a function description.
+
+        ## Arguments
+        **param1**: `str`<HB>
+        Google-style parameter
+
+        **param2**: `int`<HB>
+        Google-style duplicate parameter
 
         ## Parameters
         **param2**: `int`<HB>
@@ -1662,90 +1476,12 @@ Summary.
         **param3**<HB>
         Another reST-style parameter
 
-        Parameters<HB>
-        ----------<HB>
-        param3 : str<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;NumPy-style duplicate parameter<HB>
-        param4 : bool<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;NumPy-style parameter
-        ");
-    }
+        ## Parameters
+        **param3**: `str`<HB>
+        NumPy-style duplicate parameter
 
-    #[test]
-    fn test_numpy_style_with_different_indentation() {
-        let _snap = bind_docstring_snapshot_filters();
-        let docstring = r#"
-        This is a function description.
-
-        Parameters
-        ----------
-        param1 : str
-            The first parameter description
-        param2 : int
-            The second parameter description
-            This is a continuation of param2 description.
-        param3
-            A parameter without type annotation
-
-        Returns
-        -------
-        str
-            The return value description
-        "#;
-
-        let docstring = Docstring::new(docstring.to_owned());
-        let param_docs = docstring.parameter_documentation();
-
-        assert_eq!(param_docs.len(), 3);
-        assert_eq!(
-            param_docs.get("param1").expect("param1 should exist"),
-            "The first parameter description"
-        );
-        assert_eq!(
-            param_docs.get("param2").expect("param2 should exist"),
-            "The second parameter description\nThis is a continuation of param2 description."
-        );
-        assert_eq!(
-            param_docs.get("param3").expect("param3 should exist"),
-            "A parameter without type annotation"
-        );
-
-        assert_snapshot!(docstring.render_plaintext(), @"
-        This is a function description.
-
-        Parameters
-        ----------
-        param1 : str
-            The first parameter description
-        param2 : int
-            The second parameter description
-            This is a continuation of param2 description.
-        param3
-            A parameter without type annotation
-
-        Returns
-        -------
-        str
-            The return value description
-        ");
-
-        assert_snapshot!(docstring.render_markdown(), @"
-        This is a function description.<HB>
-        <HB>
-        Parameters<HB>
-        ----------<HB>
-        param1 : str<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;The first parameter description<HB>
-        param2 : int<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;The second parameter description<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;This is a continuation of param2 description.<HB>
-        param3<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;A parameter without type annotation<HB>
-        <HB>
-        Returns<HB>
-        -------<HB>
-        str<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;The return value description
+        **param4**: `bool`<HB>
+        NumPy-style parameter
         ");
     }
 
@@ -1784,7 +1520,7 @@ Summary.
             "A parameter without type annotation"
         );
 
-        assert_snapshot!(docstring.render_plaintext(), @"
+        assert_snapshot!(docstring.render(MarkupKind::PlainText), @"
         This is a function description.
 
         Parameters
@@ -1798,18 +1534,19 @@ Summary.
                 A parameter without type annotation
         ");
 
-        assert_snapshot!(docstring.render_markdown(), @"
-        This is a function description.<HB>
-        <HB>
-        Parameters<HB>
-        ----------<HB>
-        param1 : str<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;The first parameter description<HB>
-        param2 : int<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;The second parameter description<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;This is a continuation of param2 description.<HB>
-        param3<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;A parameter without type annotation
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @"
+        This is a function description.
+
+        ## Parameters
+        **param1**: `str`<HB>
+        The first parameter description
+
+        **param2**: `int`<HB>
+        The second parameter description<HB>
+        This is a continuation of param2 description.
+
+        **param3**<HB>
+        A parameter without type annotation
         ");
     }
 
@@ -1841,7 +1578,7 @@ Summary.
             Some(&"The first parameter".to_string())
         );
 
-        let plaintext = docstring_windows.render_plaintext();
+        let plaintext = docstring_windows.render(MarkupKind::PlainText);
         assert_snapshot!(plaintext.as_str(), @"
         This is a function description.
 
@@ -1849,19 +1586,22 @@ Summary.
             param1 (str): The first parameter
             param2 (int): The second parameter
         ");
-        assert_eq!(docstring_mac.render_plaintext(), plaintext);
-        assert_eq!(docstring_unix.render_plaintext(), plaintext);
+        assert_eq!(docstring_mac.render(MarkupKind::PlainText), plaintext);
+        assert_eq!(docstring_unix.render(MarkupKind::PlainText), plaintext);
 
-        let markdown = docstring_windows.render_markdown();
+        let markdown = docstring_windows.render(MarkupKind::Markdown);
         assert_snapshot!(markdown.as_str(), @"
-        This is a function description.<HB>
-        <HB>
-        Args:<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;param1 (str): The first parameter<HB>
-        &nbsp;&nbsp;&nbsp;&nbsp;param2 (int): The second parameter
+        This is a function description.
+
+        ## Arguments
+        **param1**: `str`<HB>
+        The first parameter
+
+        **param2**: `int`<HB>
+        The second parameter
         ");
-        assert_eq!(docstring_mac.render_markdown(), markdown);
-        assert_eq!(docstring_unix.render_markdown(), markdown);
+        assert_eq!(docstring_mac.render(MarkupKind::Markdown), markdown);
+        assert_eq!(docstring_unix.render(MarkupKind::Markdown), markdown);
     }
 
     // Regression test: a doctest followed by a literal block with blank lines inside.
@@ -1893,7 +1633,7 @@ Done.
 
         // The blank line between foo() and bar() should be preserved inside the code block,
         // NOT cause the code block to end early with bar() rendered as regular text.
-        assert_snapshot!(docstring.render_markdown(), @r#"
+        assert_snapshot!(docstring.render(MarkupKind::Markdown), @r#"
         Example:<HB>
         <HB>
         ```````````python

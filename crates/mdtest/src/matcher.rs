@@ -3,17 +3,20 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
+use std::collections::BTreeSet;
 use std::ops::Range;
 use std::sync::LazyLock;
 
 use colored::Colorize;
-use path_slash::PathExt;
 use ruff_db::Db;
+use ruff_db::PythonFile;
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId};
 use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
 use ruff_db::source::{SourceText, line_index, source_text};
+use ruff_python_ast::PythonVersion;
 use ruff_source_file::{LineIndex, OneIndexed};
+use ruff_text_size::TextSize;
 use smallvec::SmallVec;
 
 use crate::RunOptions;
@@ -29,7 +32,7 @@ pub struct FailuresByLine {
 }
 
 impl FailuresByLine {
-    pub fn iter(&self) -> impl Iterator<Item = (OneIndexed, &[Failure])> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (OneIndexed, &[Failure])> {
         self.lines.iter().map(|line_failures| {
             (
                 line_failures.line_number,
@@ -90,17 +93,27 @@ struct LineFailures {
     range: Range<usize>,
 }
 
+#[derive(Debug)]
+pub struct InlineSnapshots {
+    /// Diagnostics matched by `# snapshot` assertions in this run, in rendering order.
+    pub(super) diagnostics: Vec<Diagnostic>,
+    /// Start offsets of lines in the embedded file targeted by `# snapshot` assertions
+    /// qualified for another run.
+    pub(super) inactive: BTreeSet<TextSize>,
+}
+
 pub fn match_file(
     db: &dyn Db,
     file: File,
+    python_version: PythonVersion,
     diagnostics: &[Diagnostic],
     options: RunOptions,
-) -> Result<Vec<Diagnostic>, FailuresByLine> {
+) -> Result<InlineSnapshots, FailuresByLine> {
     // Parse assertions from comments in the file, and get diagnostics from the file; both
     // ordered by line number.
     let source = source_text(db, file);
     let line_index = line_index(db, file);
-    let (assertions, diagnostics) = if file.path(db).extension() == Some("toml") {
+    let (mut assertions, diagnostics) = if file.path(db).extension() == Some("toml") {
         let assertions =
             InlineFileAssertions::from_file(source.as_str(), AssertionSource::Toml, &line_index);
         let diagnostics = SortedDiagnostics::new(diagnostics, &|diagnostic_range| {
@@ -108,10 +121,11 @@ pub fn match_file(
         });
         (assertions, diagnostics)
     } else {
-        let parsed = parsed_module(db, file).load(db);
+        let parsed = parsed_module(db, PythonFile::new(db, file, python_version)).load(db);
+        let tokens = parsed.tokens(db);
         let assertions = InlineFileAssertions::from_file(
             source.as_str(),
-            AssertionSource::Python(&parsed),
+            AssertionSource::Python(tokens),
             &line_index,
         );
 
@@ -119,14 +133,41 @@ pub fn match_file(
         // which the diagnostic appears. This can differ from the line containing the start of the
         // diagnostic range, for example for syntax errors inside stringized annotations.
         let diagnostics = SortedDiagnostics::new(diagnostics, &|diagnostic_range| {
-            let token_start = parsed
-                .tokens()
-                .token_range(diagnostic_range.start())
-                .start();
+            let token_start = tokens.token_range(diagnostic_range.start()).start();
             line_index.line_index(token_start)
         });
         (assertions, diagnostics)
     };
+
+    // An assertion qualified for another run is inactive in this run. For example,
+    // `# snapshot(preview)` is inactive in stable mode. Group stacked comments before
+    // filtering so a `# error(stable)` above it still targets the statement below it.
+    let mut failures = FailuresByLine::default();
+    let mut inactive = BTreeSet::new();
+    let qualifiers = options.qualifiers.unwrap_or(options.qualifier.as_slice());
+    assertions.retain(|line_number, assertion| {
+        let (UnparsedAssertion::Error(_, Some(qualifier))
+        | UnparsedAssertion::Snapshot(_, Some(qualifier))) = assertion
+        else {
+            return true;
+        };
+        if Some(*qualifier) == options.qualifier {
+            return true;
+        }
+        if options.qualifier.is_none() {
+            return false;
+        }
+        if !qualifiers.contains(qualifier) {
+            let message = format!(
+                "No run matches `({qualifier})`. Available qualifiers: {}.",
+                qualifiers.join(", ")
+            );
+            failures.push(line_number, vec![Failure::new(message)]);
+        } else if matches!(assertion, UnparsedAssertion::Snapshot(..)) {
+            inactive.insert(line_index.line_start(line_number, source.as_str()));
+        }
+        false
+    });
 
     let mut line_diagnostics = diagnostics.iter_lines();
 
@@ -136,7 +177,6 @@ pub fn match_file(
     let mut current_diagnostics = line_diagnostics.next();
 
     let matcher = Matcher::from_file(db, file, options);
-    let mut failures = FailuresByLine::default();
     let mut snapshot_diagnostics: Vec<Diagnostic> = Vec::new();
 
     loop {
@@ -193,8 +233,11 @@ pub fn match_file(
     if failures.is_empty() {
         // We need to re-sort the diagnostics because matching uses `swap_remove` internally, which can change ordering.
         snapshot_diagnostics
-            .sort_unstable_by(|a, b| a.rendering_sort_key(db).cmp(&b.rendering_sort_key(db)));
-        Ok(snapshot_diagnostics)
+            .sort_unstable_by(|a, b| a.rendering_sort_key(&db).cmp(&b.rendering_sort_key(&db)));
+        Ok(InlineSnapshots {
+            diagnostics: snapshot_diagnostics,
+            inactive,
+        })
     } else {
         Err(failures)
     }
@@ -273,31 +316,13 @@ impl UnmatchedWithColumn for &Diagnostic {
 
 /// Discard `@Todo`-type metadata from expected types, which is not available
 /// when running in release mode.
-///
-/// Some `@Todo` variants (like `@Todo(StarredExpression)` and `@Todo(typing.Unpack)`)
-/// are hardcoded enum variants that always display their message, so we preserve those.
 fn discard_todo_metadata(ty: &str) -> Cow<'_, str> {
     #[cfg(not(debug_assertions))]
     {
-        /// `@Todo` variants that are hardcoded and always display their message,
-        /// even in release mode.
-        const PRESERVED_TODO_VARIANTS: &[&str] = &[
-            "@Todo(StarredExpression)",
-            "@Todo(typing.Unpack)",
-            "@Todo(TypeVarTuple)",
-        ];
-
         static TODO_METADATA_REGEX: LazyLock<regex::Regex> =
             LazyLock::new(|| regex::Regex::new(r"@Todo\([^)]*\)").unwrap());
 
-        TODO_METADATA_REGEX.replace_all(ty, |caps: &regex::Captures| {
-            let matched = caps.get(0).unwrap().as_str();
-            if PRESERVED_TODO_VARIANTS.contains(&matched) {
-                matched.to_string()
-            } else {
-                "@Todo".to_string()
-            }
-        })
+        TODO_METADATA_REGEX.replace_all(ty, "@Todo")
     }
 
     #[cfg(debug_assertions)]
@@ -309,14 +334,12 @@ fn discard_todo_metadata(ty: &str) -> Cow<'_, str> {
 /// tests, since in some edge cases the display of a type can include a path to the
 /// file in which the type was defined (e.g. `foo.bar.A @ src/foo/bar.py:10:5` on Unix,
 /// but `foo.bar.A @ src\foo\bar.py:10:5` on Windows).
-fn normalize_paths(ty: &str) -> Cow<'_, str> {
+pub(crate) fn normalize_paths(ty: &str) -> Cow<'_, str> {
     static PATH_IN_CLASS_DISPLAY_REGEX: LazyLock<regex::Regex> =
-        LazyLock::new(|| regex::Regex::new(r"( @ )([^\.]+?)(\.pyi?:\d)").unwrap());
+        LazyLock::new(|| regex::Regex::new(r"( @ )(.+?)(\.pyi?:\d)").unwrap());
 
     fn normalize_path_captures(path_captures: &regex::Captures) -> String {
-        let normalized_path = std::path::Path::new(&path_captures[2])
-            .to_slash()
-            .expect("Python module paths should be valid UTF-8");
+        let normalized_path = path_captures[2].replace('\\', "/");
 
         format!(
             "{}{}{}",
@@ -480,7 +503,7 @@ fn match_reveal_type_diagnostic(
             return false;
         }
 
-        let primary_message = diagnostic.primary_message();
+        let headline_message = diagnostic.headline_message();
         let Some(primary_annotation) =
             (diagnostic.primary_annotation()).and_then(|a| a.get_message())
         else {
@@ -491,7 +514,7 @@ fn match_reveal_type_diagnostic(
 
         // reveal_type, reveal_protocol_interface
         if matches!(
-            primary_message,
+            headline_message,
             "Revealed type" | "Revealed protocol interface"
         ) && expected_reveal_type_message.is_none_or(|expected_reveal_type_message| {
             primary_annotation == expected_reveal_type_message
@@ -501,7 +524,7 @@ fn match_reveal_type_diagnostic(
 
         // reveal_when_assignable_to, reveal_when_subtype_of, reveal_mro
         if matches!(
-            primary_message,
+            headline_message,
             "Assignability holds" | "Subtyping holds" | "Revealed MRO"
         ) && expected_reveal_type
             .is_none_or(|expected_reveal_type| primary_annotation == expected_reveal_type)
@@ -546,6 +569,7 @@ mod tests {
     use ruff_db::diagnostic::{Annotation, Diagnostic, DiagnosticId, Severity, Span};
     use ruff_db::files::{File, system_path_to_file};
     use ruff_db::system::DbWithWritableSystem as _;
+    use ruff_python_ast::PythonVersion;
     use ruff_python_trivia::textwrap::dedent;
     use ruff_source_file::OneIndexed;
     use ruff_text_size::TextRange;
@@ -606,7 +630,8 @@ mod tests {
             .into_iter()
             .map(|diagnostic| diagnostic.into_diagnostic(file))
             .collect();
-        super::match_file(&db, file, &diagnostics, options)
+        super::match_file(&db, file, PythonVersion::latest_ty(), &diagnostics, options)
+            .map(|s| s.diagnostics)
     }
 
     fn assert_fail(result: Result<Vec<Diagnostic>, FailuresByLine>, messages: &[(usize, &[&str])]) {
@@ -663,6 +688,7 @@ mod tests {
         };
         let options = RunOptions {
             default_error_rule: Some("example-rule"),
+            ..RunOptions::default()
         };
 
         assert_ok(&get_result_with_options(

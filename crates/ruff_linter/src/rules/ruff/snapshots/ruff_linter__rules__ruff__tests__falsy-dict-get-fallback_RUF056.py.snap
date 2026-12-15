@@ -1,0 +1,21 @@
+---
+source: crates/ruff_linter/src/rules/ruff/mod.rs
+---
+RUF056 [*] Avoid providing a falsy fallback to `dict.get()` in boolean test positions. The default fallback `None` is already falsy.
+ --> RUF056.py:5:22
+  |
+3 | # Removing an argument with inline comments must remain unsafe.
+4 | value = not my_dict.get("key", # comment1
+5 |                      [] # comment2
+  |                      ^^
+6 |                      ) # [RUF056]
+  |
+help: Remove falsy fallback from `dict.get()`
+  |
+3 | # Removing an argument with inline comments must remain unsafe.
+  - value = not my_dict.get("key", # comment1
+  -                      [] # comment2
+4 + value = not my_dict.get("key" # comment2
+5 |                      ) # [RUF056]
+  |
+note: This is an unsafe fix and may change runtime behavior

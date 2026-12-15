@@ -1,0 +1,18 @@
+---
+source: crates/ruff_linter/src/rules/pylint/mod.rs
+---
+PLR1716 [*] Contains chained boolean comparison that can be simplified
+  --> boolean_chained_comparison.py:8:1
+   |
+ 7 |   # more involved examples (all should error and fix)
+ 8 | / a < ( # sneaky comment
+ 9 | |     b
+10 | |   # more comments 
+11 | | ) and b < c
+   | |___________^
+help: Use a single compare expression
+   |
+10 |   # more comments 
+   - ) and b < c
+11 + ) < c
+   |

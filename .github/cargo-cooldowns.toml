@@ -1,0 +1,7 @@
+cooldown-days = 7
+exclusions = [
+  { name = "char_str", version = "0.0.5", reason = "Verified the published crate against the release tag. Its only dependency change is the get-size2 upgrade to 0.12.0." },
+  { name = "salsa", version = "0.28.7", reason = "Salsa release artifacts and dependency changes were reviewed for this upgrade." },
+  { name = "salsa-macro-rules", version = "0.28.7", reason = "Salsa release artifacts and dependency changes were reviewed for this upgrade." },
+  { name = "salsa-macros", version = "0.28.7", reason = "Salsa release artifacts and dependency changes were reviewed for this upgrade." },
+]

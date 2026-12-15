@@ -141,8 +141,9 @@ class A:
 
         return self
 
-    def implicit_self_generic[T](self, x: T) -> T:
-        reveal_type(self)  # revealed: Self@implicit_self_generic
+    def implicit_self_generic[T](receiver, /, other, x: T) -> T:
+        reveal_type(receiver)  # revealed: Self@implicit_self_generic
+        reveal_type(other)  # revealed: Unknown
 
         return x
 
@@ -413,6 +414,7 @@ class GenericShape[T]:
     @classmethod
     def baz[U](cls, u: U) -> "GenericShape[U]":
         reveal_type(cls)  # revealed: type[Self@baz]
+        # error: [invalid-explicit-return]
         return cls()
 
 class GenericCircle[T](GenericShape[T]): ...
@@ -426,6 +428,42 @@ reveal_type(GenericCircle().foo())  # revealed: GenericCircle[Unknown]
 reveal_type(GenericCircle.bar())  # revealed: GenericCircle[Unknown]
 reveal_type(GenericCircle[int].bar())  # revealed: GenericCircle[int]
 reveal_type(GenericCircle.baz(1))  # revealed: GenericShape[Literal[1]]
+```
+
+### Union arguments containing `Self`
+
+The receiver and argument jointly determine `Self`. An argument member matching `int` contributes no
+evidence for `Self` and does not need to satisfy its bound.
+
+```py
+from typing import Self
+
+class Shape:
+    @classmethod
+    def ensure(cls, value: Self | int) -> Self:
+        raise NotImplementedError
+
+class Circle(Shape): ...
+
+def check(value: Circle | int):
+    reveal_type(Circle.ensure(value))  # revealed: Circle
+```
+
+An inherited method can infer the base class from another argument. `Self = Shape` satisfies the
+declared bound and accepts both the subclass receiver and a base-class argument:
+
+```py
+reveal_type(Circle.ensure(Shape()))  # revealed: Shape
+
+def base_argument(value: Shape | int):
+    reveal_type(Circle.ensure(value))  # revealed: Shape
+```
+
+We also reject a union containing an unrelated type:
+
+```py
+def invalid_member(value: Circle | str):
+    Circle.ensure(value)  # error: [invalid-argument-type]
 ```
 
 ### Calling `super()` in overridden methods with `Self` return type
@@ -488,6 +526,36 @@ class Child(Parent):
         assert_type(self.create(), Self)
 ```
 
+Truthiness narrowing must also preserve `Self` when an instance accesses a class method.
+
+```py
+from typing import Self, assert_type
+
+class MaybeEmpty:
+    @classmethod
+    def create(cls, other: Self) -> Self:
+        return cls()
+
+    def copy_if_empty(self, other: Self) -> Self:
+        if not self:
+            assert_type(self.create(other), Self)
+            return self.create(other)
+        return self
+```
+
+A mixin narrowed to an unrelated class can also call that class's class methods.
+
+```py
+class Base:
+    @classmethod
+    def warn(cls) -> None: ...
+
+class Mixin:
+    def method(self) -> None:
+        assert isinstance(self, Base)
+        self.warn()
+```
+
 ## Attributes
 
 ```py
@@ -504,7 +572,8 @@ class LinkedList:
 reveal_type(LinkedList().next())  # revealed: LinkedList
 ```
 
-Dataclass fields can also use `Self` in their annotations:
+Dataclass fields can also use `Self` in their annotations. The generated methods infer `Self` from
+their arguments, just like handwritten methods. A base-class argument can widen the inferred type:
 
 ```py
 from dataclasses import dataclass
@@ -514,8 +583,20 @@ from typing import Self
 class Node:
     parent: Self | None = None
 
-Node(Node())
+class Child(Node): ...
+
+Node(Node())  # ok
+Child(Child())  # ok
+Child(Node())  # ok
+Child().__replace__(parent=Child())  # ok
+Child().__replace__(parent=Node())  # ok
 ```
+
+`Child` is not itself decorated with `@dataclass`, so it inherits `Node.__init__`. That method's
+`Self` is a method-scoped type variable whose upper bound remains `Node`, allowing `Child(Node())`
+just as a handwritten initializer would. This is unsound for `Child.parent`, but reflects the
+existing unsoundness of mutable `Self` attributes: assigning `node.parent = Node()` through a `Node`
+reference also permits a `Node` parent on a `Child` instance.
 
 Attributes annotated with `Self` can be assigned on instances:
 
@@ -527,6 +608,20 @@ class MyClass:
 
 def _(c: MyClass):
     c.field = c
+```
+
+A generic type alias preserves `Self` when it is used in an attribute annotation:
+
+```py
+type Identity[T] = T
+
+class AliasedNode:
+    parent: Identity[Self]
+
+    def __init__(self) -> None:
+        self.parent = self
+
+reveal_type(AliasedNode().parent)  # revealed: AliasedNode
 ```
 
 Self from class body annotations and method signatures represent the same logical type variable.
@@ -616,6 +711,40 @@ def _(s: Sub):
     reveal_type(s.maker())  # revealed: Sub
 ```
 
+## Passing `self` as a callable
+
+When `self` is passed to a generic function expecting a callable type, the parameter and return
+types of the callable are inferred from the class's `__call__` method:
+
+```py
+from typing import Callable
+
+def apply[T](callback: Callable[[int], T]) -> T:
+    return callback(1)
+
+class Printer:
+    def __call__(self, value: int) -> str:
+        return str(value)
+
+    def format(self, values: list[int]) -> str:
+        reveal_type(apply(self))  # revealed: str
+        return ", ".join(map(self, values))
+```
+
+If `__call__` returns `Self`, the class's `Self` type is preserved as the inferred return type:
+
+```py
+from typing import Self
+
+class Clone:
+    def __call__(self, value: int) -> Self:
+        return self
+
+    def clone(self) -> Self:
+        reveal_type(apply(self))  # revealed: Self@clone
+        return apply(self)
+```
+
 ## Generic Classes
 
 ```py
@@ -631,6 +760,25 @@ class Container(Generic[T]):
 int_container: Container[int] = Container[int]()
 reveal_type(int_container)  # revealed: Container[int]
 reveal_type(int_container.set_value(1))  # revealed: Container[int]
+```
+
+## Unbound inherited methods on generic classes
+
+When an inherited method returns `Self`, its return type is the type of the instance passed to it.
+This includes the subclass and its type arguments, even when the call uses `Child` rather than
+`Child[int]`.
+
+```py
+from typing import Self
+
+class Parent[T]:
+    def get_self(self) -> Self:
+        return self
+
+class Child[U](Parent[U]): ...
+
+def _(child: Child[int]):
+    reveal_type(Child.get_self(child))  # revealed: Child[int]
 ```
 
 ## Generic class with bounded type variable
@@ -798,15 +946,10 @@ def x(s: Self): ...
 # error: [invalid-type-form]
 b: Self
 
-# TODO: "Self" cannot be used in a function with a `self` or `cls` parameter that has a type annotation other than "Self"
 class Foo:
-    # TODO: This `self: T` annotation should be rejected because `T` is not `Self`
-    def has_existing_self_annotation(self: T) -> Self:
-        return self  # error: [invalid-return-type]
-
     def return_concrete_type(self) -> Self:
         # TODO: We could emit a hint that suggests annotating with `Foo` instead of `Self`
-        # error: [invalid-return-type]
+        # error: [invalid-explicit-return]
         return Foo()
 
     @staticmethod
@@ -818,6 +961,261 @@ class Bar(Generic[T]): ...
 
 # error: [invalid-type-form]
 class Baz(Bar[Self]): ...
+```
+
+## Explicit instance-method receivers with `Self`
+
+An instance method can use `Self` when its first parameter is unannotated or annotated as `Self`:
+
+```py
+from __future__ import annotations
+
+from typing import Self, TypeVar
+
+T = TypeVar("T")
+
+class Valid:
+    def implicit(self) -> Self:
+        return self
+
+    def explicit(self: Self) -> Self:
+        return self
+```
+
+A different receiver annotation is valid when the method's signature does not use `Self`:
+
+```py
+class WithoutSelf:
+    def method(self: T) -> T:
+        return self
+```
+
+Any other annotation for the first parameter is incompatible with `Self`, even an annotation that
+names the class itself:
+
+```py
+class Invalid:
+    def type_variable(self: T) -> Self:  # error: [invalid-type-form]
+        raise NotImplementedError
+
+    def concrete(self: Invalid) -> Self:  # error: [invalid-type-form]
+        raise NotImplementedError
+
+    def union(self: T | None) -> Self:  # error: [invalid-type-form]
+        raise NotImplementedError
+
+    def class_object(self: type[Self]) -> Self:  # error: [invalid-type-form]
+        raise NotImplementedError
+```
+
+The invalid receiver does not change the inferred return type of the bound method:
+
+```py
+reveal_type(Invalid().concrete)  # revealed: bound method Invalid.concrete() -> Invalid
+```
+
+## Explicit classmethod receivers with `Self`
+
+A class method receives the class as its first argument. When the method uses `Self`, that argument
+can be unannotated or annotated as `type[Self]`:
+
+```py
+from __future__ import annotations
+
+from typing import Self, TypeVar
+
+T = TypeVar("T")
+
+class Valid:
+    @classmethod
+    def implicit(cls) -> Self:
+        return cls()
+
+    @classmethod
+    def explicit(cls: type[Self]) -> Self:
+        return cls()
+```
+
+A class method can also use a different receiver annotation when its signature does not use `Self`:
+
+```py
+class WithoutSelf:
+    @classmethod
+    def method(cls: type[T]) -> T:
+        return cls()
+```
+
+Other annotations are incompatible with `Self`, including `Self` without the enclosing `type`:
+
+```py
+class Invalid:
+    @classmethod
+    def type_variable(cls: type[T]) -> Self:  # error: [invalid-type-form]
+        raise NotImplementedError
+
+    @classmethod
+    def concrete(cls: type[Invalid]) -> Self:  # error: [invalid-type-form]
+        raise NotImplementedError
+
+    @classmethod
+    def instance(cls: Self) -> Self:  # error: [invalid-type-form]
+        raise NotImplementedError
+```
+
+## `Self` in unions with explicit receivers
+
+An incompatible receiver makes `Self` invalid even when the surrounding union simplifies to
+`object`. This applies to both return and parameter annotations:
+
+```py
+from typing import Self
+
+class Example:
+    def return_type(self: object) -> Self | object: ...  # error: [invalid-type-form]
+    def parameter(self: object, value: Self | object) -> None: ...  # error: [invalid-type-form]
+```
+
+## `Self` in type aliases with explicit receivers
+
+An incompatible receiver also makes `Self` invalid when it appears as an argument to a generic type
+alias, whether the alias is used in a return or parameter annotation:
+
+```py
+from typing import Self
+
+type Identity[T] = T
+
+class Example:
+    def return_type(self: object) -> Identity[Self]:  # error: [invalid-type-form]
+        raise NotImplementedError
+
+    def parameter(self: object, value: Identity[Self]) -> None: ...  # error: [invalid-type-form]
+```
+
+## Multiple `Self` annotations with explicit receivers
+
+An incompatible receiver produces a separate error for each `Self` annotation:
+
+```py
+from typing import Self, Union
+
+class Multiple:
+    def method(
+        self: object,
+        other: Self,  # error: [invalid-type-form]
+    ) -> Self:  # error: [invalid-type-form]
+        raise NotImplementedError
+```
+
+Two occurrences in the same annotation also produce separate errors, each pointing at its own
+`Self`:
+
+```py
+class Repeated:
+    # snapshot: invalid-type-form
+    # snapshot: invalid-type-form
+    def method(self: object, other: Union[Self, Self]) -> None: ...
+```
+
+```snapshot
+error[invalid-type-form]: `Self` requires `self: Self` or `cls: type[Self]` for annotated receivers
+  --> src/mdtest_snippet.py:12:43
+   |
+12 |     def method(self: object, other: Union[Self, Self]) -> None: ...
+   |                                           ^^^^
+
+
+error[invalid-type-form]: `Self` requires `self: Self` or `cls: type[Self]` for annotated receivers
+  --> src/mdtest_snippet.py:12:49
+   |
+12 |     def method(self: object, other: Union[Self, Self]) -> None: ...
+   |                                                 ^^^^
+```
+
+Suppressing the error on the return annotation does not suppress the error on a parameter
+annotation:
+
+```py
+class SuppressedReturn:
+    def method(
+        self: object,
+        other: Self,  # error: [invalid-type-form]
+    ) -> Self:  # ty: ignore[invalid-type-form]
+        raise NotImplementedError
+```
+
+## Generic methods with explicit receiver annotations
+
+Methods with their own type parameters follow the same rules for `Self` in both instance methods and
+class methods:
+
+```py
+from typing import Self
+
+class Valid:
+    def instance[T](self: Self, value: T) -> Self:
+        return self
+
+    @classmethod
+    def class_method[T](cls: type[Self], value: T) -> Self:
+        return cls()
+```
+
+A method's own type parameter cannot replace `Self` in its receiver annotation:
+
+```py
+class Invalid:
+    def instance[T](self: T) -> Self:  # error: [invalid-type-form]
+        raise NotImplementedError
+
+    @classmethod
+    def class_method[T](cls: type[T]) -> Self:  # error: [invalid-type-form]
+        raise NotImplementedError
+```
+
+## Quoted `Self` with explicit receiver annotations
+
+A receiver annotation and a `Self` return annotation can both be quoted:
+
+```py
+from typing import Self
+
+class Valid:
+    def instance(self: "Self") -> "Self":
+        return self
+
+    @classmethod
+    def class_method(cls: "type[Self]") -> "Self":
+        return cls()
+```
+
+An incompatible receiver makes a quoted `Self` invalid, including when the quoted union simplifies
+to `object`:
+
+```py
+class InvalidReturn:
+    def simple(self: object) -> "Self":  # error: [invalid-type-form]
+        raise NotImplementedError
+
+    # snapshot: invalid-type-form
+    def union(self: object) -> "Self | object": ...
+```
+
+```snapshot
+error[invalid-type-form]: `Self` requires `self: Self` or `cls: type[Self]` for annotated receivers
+  --> src/mdtest_snippet.py:15:33
+   |
+15 |     def union(self: object) -> "Self | object": ...
+   |                                 ^^^^
+```
+
+A quoted parameter annotation is also invalid when it passes `Self` to a type alias:
+
+```py
+type Identity[T] = T
+
+class InvalidParameter:
+    def method(self: object, value: "Identity[Self]") -> None: ...  # error: [invalid-type-form]
 ```
 
 ## Self usage in static methods
@@ -1091,7 +1489,7 @@ class ExplicitGeneric[T]:
 
 ExplicitGeneric[int]().special()
 
-# TODO: this should be an `invalid-argument-type` error
+# error: [invalid-argument-type] "Argument to bound method `ExplicitGeneric.special` is incorrect: Expected `ExplicitGeneric[int]`, found `ExplicitGeneric[str]`"
 ExplicitGeneric[str]().special()
 ```
 
@@ -1122,6 +1520,48 @@ class D(C): ...
 reveal_type(D().instance_method)
 # revealed: bound method <class 'D'>.class_method() -> D
 reveal_type(D.class_method)
+```
+
+A generic type alias does not prevent binding `Self` in the method signature:
+
+```py
+from typing import Self
+
+type Identity[T] = T
+
+class Aliased:
+    def copy(self, other: Identity[Self]) -> Identity[Self]:
+        return other
+
+# revealed: bound method Aliased.copy(other: Aliased) -> Aliased
+reveal_type(Aliased().copy)
+```
+
+`Self` also binds in a parameter annotation when the return type does not contain `Self`:
+
+```py
+class ParameterOnly:
+    def consume(self, other: Identity[Self]) -> None: ...
+
+# revealed: bound method ParameterOnly.consume(other: ParameterOnly) -> None
+reveal_type(ParameterOnly().consume)
+
+ParameterOnly().consume(ParameterOnly())
+ParameterOnly().consume(object())  # error: [invalid-argument-type]
+```
+
+Nested uses of the same alias still bind `Self` to the concrete receiver, including when a subclass
+inherits the method:
+
+```py
+class NestedAlias:
+    def copy(self, other: Identity[Identity[Self]]) -> Identity[Identity[Self]]:
+        return other
+
+class NestedChild(NestedAlias): ...
+
+# revealed: bound method NestedChild.copy(other: NestedChild) -> NestedChild
+reveal_type(NestedChild().copy)
 ```
 
 In nested functions `self` binds to the method. So in the following example the `self` in `C.b` is

@@ -225,8 +225,8 @@ Module(
 
   |
 1 | def foo(a: int, b:
+  |                   ^ Syntax Error: Expected `)`, found newline
 2 | def foo():
-  | ^^^ Syntax Error: Expected an expression
 3 |     return 42
 4 | def foo(a: int, b: str
   |
@@ -234,8 +234,8 @@ Module(
 
   |
 1 | def foo(a: int, b:
-  |                   ^ Syntax Error: Expected `)`, found newline
 2 | def foo():
+  | ^^^ Syntax Error: Expected an expression
 3 |     return 42
 4 | def foo(a: int, b: str
   |
@@ -254,12 +254,10 @@ Module(
 3 |     return 42
 4 | def foo(a: int, b: str
 5 | x = 10
-  | ^ Syntax Error: Expected `,`, found name
-  |
+  | ^ Syntax Error: Expected `,`, found identifier
 
 
   |
 4 | def foo(a: int, b: str
 5 | x = 10
   |       ^ Syntax Error: unexpected EOF while parsing
-  |
