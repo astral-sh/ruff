@@ -266,22 +266,53 @@ class C: ...
 
 ## Unresolvable module import
 
-<!-- snapshot-diagnostics -->
-
 ```py
-import zqzqzqzqzqzqzq  # error: [import-not-found] "Cannot resolve imported module `zqzqzqzqzqzqzq`"
+import zqzqzqzqzqzqzq  # snapshot: import-not-found
+```
+
+```snapshot
+error[import-not-found]: Cannot resolve imported module `zqzqzqzqzqzqzq`
+ --> src/mdtest_snippet.py:1:8
+  |
+1 | import zqzqzqzqzqzqzq  # snapshot: import-not-found
+  |        ^^^^^^^^^^^^^^
+info: Searched in the following paths during module resolution:
+info:   1. /src (first-party code)
+info:   2. vendored://stdlib (stdlib typeshed stubs vendored by ty)
+info: make sure your Python environment is properly configured: https://docs.astral.sh/ty/modules/#python-environment
 ```
 
 ## Unresolvable submodule imports
 
-<!-- snapshot-diagnostics -->
-
 ```py
 # Topmost component resolvable, submodule not resolvable:
-import a.foo  # error: [import-not-found] "Cannot resolve imported module `a.foo`"
+import a.foo  # snapshot: import-not-found
 
 # Topmost component unresolvable:
-import b.foo  # error: [import-not-found] "Cannot resolve imported module `b.foo`"
+import b.foo  # snapshot: import-not-found
+```
+
+```snapshot
+error[import-not-found]: Cannot resolve imported module `a.foo`
+ --> src/mdtest_snippet.py:2:8
+  |
+2 | import a.foo  # snapshot: import-not-found
+  |        ^^^^^
+info: Searched in the following paths during module resolution:
+info:   1. /src (first-party code)
+info:   2. vendored://stdlib (stdlib typeshed stubs vendored by ty)
+info: make sure your Python environment is properly configured: https://docs.astral.sh/ty/modules/#python-environment
+
+
+error[import-not-found]: Cannot resolve imported module `b.foo`
+ --> src/mdtest_snippet.py:5:8
+  |
+5 | import b.foo  # snapshot: import-not-found
+  |        ^^^^^
+info: Searched in the following paths during module resolution:
+info:   1. /src (first-party code)
+info:   2. vendored://stdlib (stdlib typeshed stubs vendored by ty)
+info: make sure your Python environment is properly configured: https://docs.astral.sh/ty/modules/#python-environment
 ```
 
 `a/__init__.py`:
@@ -315,19 +346,27 @@ reveal_type(Foo())  # revealed: Foo
 
 ## Multiple objects imported from an unresolved module
 
-<!-- snapshot-diagnostics -->
-
 If multiple members are imported from a module that cannot be resolved, only a single diagnostic is
 emitted for the `import from` statement:
 
 ```py
-# error: [import-not-found]
+# snapshot: import-not-found
 from does_not_exist import foo, bar, baz
 ```
 
-## Attempting to import a stdlib module that's not yet been added
+```snapshot
+error[import-not-found]: Cannot resolve imported module `does_not_exist`
+ --> src/mdtest_snippet.py:2:6
+  |
+2 | from does_not_exist import foo, bar, baz
+  |      ^^^^^^^^^^^^^^
+info: Searched in the following paths during module resolution:
+info:   1. /src (first-party code)
+info:   2. vendored://stdlib (stdlib typeshed stubs vendored by ty)
+info: make sure your Python environment is properly configured: https://docs.astral.sh/ty/modules/#python-environment
+```
 
-<!-- snapshot-diagnostics -->
+## Attempting to import a stdlib module that's not yet been added
 
 ```toml
 [environment]
@@ -335,9 +374,37 @@ python-version = "3.10"
 ```
 
 ```py
-import tomllib  # error: [import-not-found]
-from string.templatelib import Template  # error: [import-not-found]
-from importlib.resources import abc  # error: [missing-module-member]
+import tomllib  # snapshot: import-not-found
+from string.templatelib import Template  # snapshot: import-not-found
+from importlib.resources import abc  # snapshot: missing-module-member
+```
+
+```snapshot
+error[import-not-found]: Cannot resolve imported module `tomllib`
+ --> src/mdtest_snippet.py:1:8
+  |
+1 | import tomllib  # snapshot: import-not-found
+  |        ^^^^^^^
+info: The stdlib module `tomllib` is only available on Python 3.11+
+info: Python 3.10 was assumed when resolving modules because it was specified on the command line
+
+
+error[import-not-found]: Cannot resolve imported module `string.templatelib`
+ --> src/mdtest_snippet.py:2:6
+  |
+2 | from string.templatelib import Template  # snapshot: import-not-found
+  |      ^^^^^^^^^^^^^^^^^^
+info: The stdlib module `string.templatelib` is only available on Python 3.14+
+info: Python 3.10 was assumed when resolving modules because it was specified on the command line
+
+
+error[missing-module-member]: Module `importlib.resources` has no member `abc`
+ --> src/mdtest_snippet.py:3:33
+  |
+3 | from importlib.resources import abc  # snapshot: missing-module-member
+  |                                 ^^^
+info: The stdlib module `importlib.resources` only has a `abc` submodule on Python 3.11+
+info: Python 3.10 was assumed when resolving modules because it was specified on the command line
 ```
 
 ## Attempting to import a stdlib submodule when both parts haven't yet been added
@@ -346,23 +413,56 @@ from importlib.resources import abc  # error: [missing-module-member]
 for `compression` but not `compression.zstd`. We can't be confident `compression.zstd` exists but we
 do know `compression` does and can still give good diagnostics about it.
 
-<!-- snapshot-diagnostics -->
-
 ```toml
 [environment]
 python-version = "3.10"
 ```
 
 ```py
-import compression.zstd  # error: [import-not-found]
-from compression import zstd  # error: [import-not-found]
-import compression.fakebutwhocansay  # error: [import-not-found]
-from compression import fakebutwhocansay  # error: [import-not-found]
+import compression.zstd  # snapshot: import-not-found
+from compression import zstd  # snapshot: import-not-found
+import compression.fakebutwhocansay  # snapshot: import-not-found
+from compression import fakebutwhocansay  # snapshot: import-not-found
+```
+
+```snapshot
+error[import-not-found]: Cannot resolve imported module `compression.zstd`
+ --> src/mdtest_snippet.py:1:8
+  |
+1 | import compression.zstd  # snapshot: import-not-found
+  |        ^^^^^^^^^^^^^^^^
+info: The stdlib module `compression` is only available on Python 3.14+
+info: Python 3.10 was assumed when resolving modules because it was specified on the command line
+
+
+error[import-not-found]: Cannot resolve imported module `compression`
+ --> src/mdtest_snippet.py:2:6
+  |
+2 | from compression import zstd  # snapshot: import-not-found
+  |      ^^^^^^^^^^^
+info: The stdlib module `compression` is only available on Python 3.14+
+info: Python 3.10 was assumed when resolving modules because it was specified on the command line
+
+
+error[import-not-found]: Cannot resolve imported module `compression.fakebutwhocansay`
+ --> src/mdtest_snippet.py:3:8
+  |
+3 | import compression.fakebutwhocansay  # snapshot: import-not-found
+  |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+info: The stdlib module `compression` is only available on Python 3.14+
+info: Python 3.10 was assumed when resolving modules because it was specified on the command line
+
+
+error[import-not-found]: Cannot resolve imported module `compression`
+ --> src/mdtest_snippet.py:4:6
+  |
+4 | from compression import fakebutwhocansay  # snapshot: import-not-found
+  |      ^^^^^^^^^^^
+info: The stdlib module `compression` is only available on Python 3.14+
+info: Python 3.10 was assumed when resolving modules because it was specified on the command line
 ```
 
 ## Attempting to import a stdlib module that was previously removed
-
-<!-- snapshot-diagnostics -->
 
 ```toml
 [environment]
@@ -370,8 +470,27 @@ python-version = "3.13"
 ```
 
 ```py
-import aifc  # error: [import-not-found]
-from distutils import sysconfig  # error: [import-not-found]
+import aifc  # snapshot: import-not-found
+from distutils import sysconfig  # snapshot: import-not-found
+```
+
+```snapshot
+error[import-not-found]: Cannot resolve imported module `aifc`
+ --> src/mdtest_snippet.py:1:8
+  |
+1 | import aifc  # snapshot: import-not-found
+  |        ^^^^
+info: The stdlib module `aifc` is only available on Python <=3.12
+info: Python 3.13 was assumed when resolving modules because it was specified on the command line
+
+
+error[import-not-found]: Cannot resolve imported module `distutils`
+ --> src/mdtest_snippet.py:2:6
+  |
+2 | from distutils import sysconfig  # snapshot: import-not-found
+  |      ^^^^^^^^^
+info: The stdlib module `distutils` is only available on Python <=3.11
+info: Python 3.13 was assumed when resolving modules because it was specified on the command line
 ```
 
 ## Cannot shadow core standard library modules
