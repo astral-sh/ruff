@@ -1655,14 +1655,15 @@ fn handle_pattern_match_star_comment(comment: DecoratedComment) -> CommentPlacem
     CommentPlacement::dangling(comment.enclosing_node(), comment)
 }
 
-/// Handles dangling comments around a mapping pattern's `**rest` capture.
+/// Attaches comments around `**rest` to the capture's identifier.
 ///
 /// ```python
-/// case {
-///     **  # dangling end of line comment
-///     # dangling own line comment
-///     rest  # dangling end of line comment
-///     # dangling own line comment
+/// case {  # dangling on the mapping
+///     1: value,
+///     **  # leading on rest
+///     # leading on rest
+///     rest  # trailing on rest
+///     # trailing on rest
 /// }: ...
 /// ```
 fn handle_pattern_match_mapping_comment<'a>(
@@ -1670,30 +1671,24 @@ fn handle_pattern_match_mapping_comment<'a>(
     pattern: &'a ast::PatternMatchMapping,
     source: &str,
 ) -> CommentPlacement<'a> {
-    // The `**` has to come at the end, so there can't be another node after it. (The identifier,
-    // like `rest` above, isn't a node.)
+    // The `**rest` capture must come last. Since the comment visitor skips identifiers,
+    // a comment on the capture has no following node.
     if comment.following_node().is_some() {
         return CommentPlacement::Default(comment);
     }
-
-    // If there's no rest pattern, no need to do anything special.
     let Some(rest) = pattern.rest.as_ref() else {
         return CommentPlacement::Default(comment);
     };
-
-    // If the comment falls after the `**rest` entirely, treat it as dangling on the enclosing
-    // node.
-    if comment.start() > rest.end() {
-        return CommentPlacement::dangling(comment.enclosing_node(), comment);
+    if comment.start() >= rest.end() {
+        return CommentPlacement::trailing(rest, comment);
     }
-
-    // Look at the tokens between the previous node (or the start of the pattern) and the comment.
-    let preceding_end = match comment.preceding_node() {
-        Some(preceding) => preceding.end(),
-        None => comment.enclosing_node().start(),
+    let Some(preceding) = comment.preceding_node() else {
+        // Opening brace comments have already been handled.
+        return CommentPlacement::leading(rest, comment);
     };
-    let mut tokens =
-        SimpleTokenizer::new(source, TextRange::new(preceding_end, comment.start())).skip_trivia();
+
+    let mut tokens = SimpleTokenizer::new(source, TextRange::new(preceding.end(), comment.start()))
+        .skip_trivia();
 
     // Formatting moves comments between `**` and the name onto their own line before
     // `**rest`. Keep them with the capture on the next pass, outside the preceding pattern.
@@ -1701,7 +1696,7 @@ fn handle_pattern_match_mapping_comment<'a>(
         token.kind == SimpleTokenKind::DoubleStar
             || (token.kind == SimpleTokenKind::Comma && comment.line_position().is_own_line())
     }) {
-        CommentPlacement::dangling(comment.enclosing_node(), comment)
+        CommentPlacement::leading(rest, comment)
     } else {
         CommentPlacement::Default(comment)
     }

@@ -217,7 +217,13 @@ fn can_pattern_omit_optional_parentheses(pattern: &Pattern, context: &PyFormatCo
                     !sequence.patterns.is_empty() || context.comments().has_dangling(pattern)
                 }
                 Pattern::MatchMapping(mapping) => {
-                    !mapping.patterns.is_empty() || context.comments().has_dangling(pattern)
+                    // A lone `**name` only counts as a place to break if it has comments.
+                    !mapping.patterns.is_empty()
+                        || mapping
+                            .rest
+                            .as_ref()
+                            .is_some_and(|name| context.comments().has(name))
+                        || context.comments().has_dangling(pattern)
                 }
                 Pattern::MatchClass(class) => !class.arguments.patterns.is_empty(),
             };
