@@ -382,8 +382,8 @@ def _(author: Author):
 
 ### Inherited foreign key ID annotation
 
-An explicit annotation on a base class determines the type of the foreign key ID for both reads
-and writes.
+An explicit annotation on a base class determines the type of the foreign key ID for both reads and
+writes.
 
 ```py
 from django.db import models
