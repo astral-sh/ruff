@@ -880,7 +880,7 @@ impl Violation for SuspiciousXMLETreeUsage {
 /// server.
 ///
 /// To support legacy environments, `ssl._create_unverified_context` reverts to
-/// the previous behavior that does perform verification. Otherwise, use
+/// the previous behavior that does not perform verification. Otherwise, use
 /// `ssl.create_default_context` to create a secure context.
 ///
 /// In [preview], this rule will also flag references to `ssl._create_unverified_context`.
