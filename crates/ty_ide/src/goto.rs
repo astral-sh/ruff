@@ -18,7 +18,7 @@ use ty_python_core::ProgramFile;
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_semantic::types::Type;
 use ty_python_semantic::types::ide_support::{
-    call_signature_details, call_type_simplified_by_overloads, constructor_signature,
+    call_type_simplified_by_overloads, constructor_signature, definitions_for_callable,
     definitions_for_keyword_argument, function_definitions_rev, typed_dict_key_definition,
 };
 use ty_python_semantic::{Db as SemanticDb, ResolvedDefinition};
@@ -776,14 +776,12 @@ impl GotoTarget<'_> {
             //
             // Prefer the function impl over the callable so that its docstrings win if defined.
             GotoTarget::Call { callable, call, .. } => {
-                let mut definitions = Vec::new();
-
-                // We prefer the specific overload for hover, go-to-def etc. However,
-                // `definitions_for_callable` always resolves import aliases. That's why we
-                // skip it in cases import alias resolution is turned of (rename, highlight references).
-                if alias_resolution == ImportAliasResolution::ResolveAliases {
-                    definitions.extend(definitions_for_callable(model, call));
-                }
+                // Signature definitions always resolve import aliases.
+                let mut definitions = if alias_resolution == ImportAliasResolution::ResolveAliases {
+                    definitions_for_callable(model, call)
+                } else {
+                    Vec::new()
+                };
 
                 let expr_definitions =
                     definitions_for_expression(model, *callable, alias_resolution)
@@ -1447,18 +1445,6 @@ fn definitions_for_expression<'db>(
         )),
         _ => None,
     }
-}
-
-fn definitions_for_callable<'db>(
-    model: &SemanticModel<'db>,
-    call: &ast::ExprCall,
-) -> Vec<ResolvedDefinition<'db>> {
-    // Attempt to refine to a specific call
-    let signature_info = call_signature_details(model, call);
-    signature_info
-        .into_iter()
-        .filter_map(|signature| signature.definition.map(ResolvedDefinition::Definition))
-        .collect()
 }
 
 /// A call or type hierarchy item usually points at a declaration name. Resolve it

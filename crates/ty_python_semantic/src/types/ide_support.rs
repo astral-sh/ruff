@@ -1142,6 +1142,40 @@ fn displayed_parameters_for_signature<'db>(
     }
 }
 
+fn call_signature_type<'db>(model: &SemanticModel<'db>, call: &ast::ExprCall) -> Option<Type<'db>> {
+    let db = model.db();
+    let env = &model.program_environment();
+    let callables = call
+        .func
+        .inferred_type(model)?
+        .try_upcast_to_callable(db, env)?;
+    Some(callables.to_type(db, env))
+}
+
+/// Definitions of the signatures used by signature help, in the same order.
+pub fn definitions_for_callable<'db>(
+    model: &SemanticModel<'db>,
+    call: &ast::ExprCall,
+) -> Vec<ResolvedDefinition<'db>> {
+    let db = model.db();
+    let Some(ty) = call_signature_type(model, call) else {
+        return Vec::new();
+    };
+    // Use the simplified union, as signature help does. Matching arguments specializes
+    // signatures but retains every overload, even those that don't match the call.
+    let types = match ty {
+        Type::Union(union) => union.elements(db),
+        _ => std::slice::from_ref(&ty),
+    };
+    types
+        .iter()
+        .filter_map(|ty| ty.as_callable())
+        .flat_map(|callable| callable.signatures(db))
+        .filter_map(Signature::definition)
+        .map(ResolvedDefinition::Definition)
+        .collect()
+}
+
 /// Extract signature details from a function call expression.
 /// This function analyzes the callable being invoked and returns zero or more
 /// `CallSignatureDetails` objects, each representing one possible signature
@@ -1151,16 +1185,8 @@ pub fn call_signature_details<'db>(
     call_expr: &ast::ExprCall,
 ) -> Vec<CallSignatureDetails<'db>> {
     let db = model.db();
-    let Some(func_type) = call_expr.func.inferred_type(model) else {
-        return Vec::new();
-    };
-
-    // Use into_callable to handle all the complex type conversions
     let env = &model.program_environment();
-    if let Some(callable_type) = func_type
-        .try_upcast_to_callable(db, env)
-        .map(|callables| callables.to_type(db, env))
-    {
+    if let Some(callable_type) = call_signature_type(model, call_expr) {
         // Use from_arguments_typed so that check_types can infer TypeVar
         // specializations from the actual argument types at this call site.
         let call_arguments =
