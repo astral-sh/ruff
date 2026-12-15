@@ -47,7 +47,8 @@ its arguments.
 
 if sys.platform == "win32":
     @overload
-    def filter(names: Iterable[_PathT_str], pat: str | PathLike[str]) -> list[_PathT_str]: ...
+    def filter(names: Iterable[_PathT_str], pat: str | PathLike[str]) -> list[_PathT_str]:
+        """Construct a list from those elements of the iterable NAMES that match PAT."""
     @overload
     def filter(names: Iterable[_PathT_bytes], pat: bytes | PathLike[bytes]) -> list[_PathT_bytes]: ...
 else:
@@ -66,7 +67,8 @@ There is no way to quote meta-characters.
 if sys.version_info >= (3, 14):
     if sys.platform == "win32":
         @overload
-        def filterfalse(names: Iterable[_PathT_str], pat: str | PathLike[str]) -> list[_PathT_str]: ...
+        def filterfalse(names: Iterable[_PathT_str], pat: str | PathLike[str]) -> list[_PathT_str]:
+            """Construct a list from those elements of the iterable NAMES that do not match PAT."""
         @overload
         def filterfalse(names: Iterable[_PathT_bytes], pat: bytes | PathLike[bytes]) -> list[_PathT_bytes]: ...
     else:
