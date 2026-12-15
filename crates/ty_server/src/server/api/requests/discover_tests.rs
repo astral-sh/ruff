@@ -150,7 +150,9 @@ impl BackgroundRequestHandler for DiscoverTestsRequestHandler {
     }
 }
 
-impl RetriableRequestHandler for DiscoverTestsRequestHandler {}
+impl RetriableRequestHandler for DiscoverTestsRequestHandler {
+    const RETRY_ON_CANCELLATION: bool = true;
+}
 
 fn path_label(path: &SystemPath) -> String {
     path.file_name()
