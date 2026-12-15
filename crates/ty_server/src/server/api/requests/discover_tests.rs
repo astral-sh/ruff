@@ -279,7 +279,6 @@ fn walk_test_files(
 /// These are the directories matching pytest's default `norecursedirs` patterns, plus
 /// `__pycache__` and virtual environments, which pytest always skips:
 /// <https://docs.pytest.org/en/stable/reference/reference.html#confval-norecursedirs>
-/// <https://github.com/pytest-dev/pytest/blob/9.1.1/src/_pytest/main.py#L416-L472>
 fn is_default_pytest_skipped_dir(system: &dyn System, path: &SystemPath) -> bool {
     let Some(name) = path.file_name() else {
         return false;
