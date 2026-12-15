@@ -6,8 +6,6 @@ Decorating a method with `typing.override` decorator is an explicit indication t
 that the method is intended to override a method on a superclass. If the decorated method does not
 in fact override anything, a type checker should report a diagnostic on that method.
 
-<!-- snapshot-diagnostics -->
-
 ```pyi
 from typing_extensions import Any, Callable, TypeVar, override
 
@@ -104,58 +102,226 @@ class Grandchild(OtherChild):
     @lossy_decorator
     @override
     def decorated_3(self): ...  # fine: overrides `Parent.decorated_3`
+```
 
+```pyi
 class Invalid:
     @override
-    def ___reprrr__(self): ...  # error: [invalid-explicit-override]
+    def ___reprrr__(self): ...  # snapshot: invalid-explicit-override
     @override
     @classmethod
-    def foo(self): ...  # error: [invalid-explicit-override]
+    def foo(self): ...  # snapshot: invalid-explicit-override
     @classmethod
     @override
-    def bar(self): ...  # error: [invalid-explicit-override]
+    def bar(self): ...  # snapshot: invalid-explicit-override
     @staticmethod
     @override
-    def baz(): ...  # error: [invalid-explicit-override]
+    def baz(): ...  # snapshot: invalid-explicit-override
     @override
     @staticmethod
-    def eggs(): ...  # error: [invalid-explicit-override]
+    def eggs(): ...  # snapshot: invalid-explicit-override
     @property
     @override
-    def bad_property1(self) -> int: ...  # error: [invalid-explicit-override]
+    def bad_property1(self) -> int: ...  # snapshot: invalid-explicit-override
     @override
     @property
-    def bad_property2(self) -> int: ...  # error: [invalid-explicit-override]
+    def bad_property2(self) -> int: ...  # snapshot: invalid-explicit-override
     @property
     @override
-    def bad_settable_property(self) -> int: ...  # error: [invalid-explicit-override]
+    def bad_settable_property(self) -> int: ...  # snapshot: invalid-explicit-override
     @bad_settable_property.setter
     def bad_settable_property(self, x: int) -> None: ...
     @lossy_decorator
     @override
-    def lossy(self): ...  # error: [invalid-explicit-override]
+    def lossy(self): ...  # snapshot: invalid-explicit-override
     @override
     @lossy_decorator
-    def lossy2(self): ...  # error: [invalid-explicit-override]
+    def lossy2(self): ...  # snapshot: invalid-explicit-override
+```
 
+```snapshot
+error[invalid-explicit-override]: Method `___reprrr__` is decorated with `@override` but does not override anything
+  --> src/mdtest_snippet.pyi:98:9
+   |
+97 |     @override
+   |     ---------
+98 |     def ___reprrr__(self): ...  # snapshot: invalid-explicit-override
+   |         ^^^^^^^^^^^
+info: No `___reprrr__` definitions were found on any superclasses of `Invalid`
+
+
+error[invalid-explicit-override]: Method `foo` is decorated with `@override` but does not override anything
+   --> src/mdtest_snippet.pyi:101:9
+    |
+ 99 |     @override
+    |     ---------
+100 |     @classmethod
+101 |     def foo(self): ...  # snapshot: invalid-explicit-override
+    |         ^^^
+info: No `foo` definitions were found on any superclasses of `Invalid`
+
+
+error[invalid-explicit-override]: Method `bar` is decorated with `@override` but does not override anything
+   --> src/mdtest_snippet.pyi:104:9
+    |
+103 |     @override
+    |     ---------
+104 |     def bar(self): ...  # snapshot: invalid-explicit-override
+    |         ^^^
+info: No `bar` definitions were found on any superclasses of `Invalid`
+
+
+error[invalid-explicit-override]: Method `baz` is decorated with `@override` but does not override anything
+   --> src/mdtest_snippet.pyi:107:9
+    |
+106 |     @override
+    |     ---------
+107 |     def baz(): ...  # snapshot: invalid-explicit-override
+    |         ^^^
+info: No `baz` definitions were found on any superclasses of `Invalid`
+
+
+error[invalid-explicit-override]: Method `eggs` is decorated with `@override` but does not override anything
+   --> src/mdtest_snippet.pyi:110:9
+    |
+108 |     @override
+    |     ---------
+109 |     @staticmethod
+110 |     def eggs(): ...  # snapshot: invalid-explicit-override
+    |         ^^^^
+info: No `eggs` definitions were found on any superclasses of `Invalid`
+
+
+error[invalid-explicit-override]: Method `bad_property1` is decorated with `@override` but does not override anything
+   --> src/mdtest_snippet.pyi:113:9
+    |
+112 |     @override
+    |     ---------
+113 |     def bad_property1(self) -> int: ...  # snapshot: invalid-explicit-override
+    |         ^^^^^^^^^^^^^
+info: No `bad_property1` definitions were found on any superclasses of `Invalid`
+
+
+error[invalid-explicit-override]: Method `bad_property2` is decorated with `@override` but does not override anything
+   --> src/mdtest_snippet.pyi:116:9
+    |
+114 |     @override
+    |     ---------
+115 |     @property
+116 |     def bad_property2(self) -> int: ...  # snapshot: invalid-explicit-override
+    |         ^^^^^^^^^^^^^
+info: No `bad_property2` definitions were found on any superclasses of `Invalid`
+
+
+error[invalid-explicit-override]: Method `bad_settable_property` is decorated with `@override` but does not override anything
+   --> src/mdtest_snippet.pyi:119:9
+    |
+118 |     @override
+    |     ---------
+119 |     def bad_settable_property(self) -> int: ...  # snapshot: invalid-explicit-override
+    |         ^^^^^^^^^^^^^^^^^^^^^
+info: No `bad_settable_property` definitions were found on any superclasses of `Invalid`
+
+
+error[invalid-explicit-override]: Method `lossy` is decorated with `@override` but does not override anything
+   --> src/mdtest_snippet.pyi:124:9
+    |
+123 |     @override
+    |     ---------
+124 |     def lossy(self): ...  # snapshot: invalid-explicit-override
+    |         ^^^^^
+info: No `lossy` definitions were found on any superclasses of `Invalid`
+
+
+error[invalid-explicit-override]: Method `lossy2` is decorated with `@override` but does not override anything
+   --> src/mdtest_snippet.pyi:127:9
+    |
+125 |     @override
+    |     ---------
+126 |     @lossy_decorator
+127 |     def lossy2(self): ...  # snapshot: invalid-explicit-override
+    |         ^^^^^^
+info: No `lossy2` definitions were found on any superclasses of `Invalid`
+```
+
+```pyi
 # These members override an inherited name,
 # but violate its Liskov contract.
 class LiskovViolatingButNotOverrideViolating(Parent):
     @override
     @property
-    def foo(self) -> int: ...  # error: [incompatible-property-override]
+    def foo(self) -> int: ...  # snapshot: incompatible-property-override
     @override
-    def my_property1(self) -> int: ...  # error: [incompatible-property-override]
+    def my_property1(self) -> int: ...  # snapshot: incompatible-property-override
 
     # Class and static methods can override each other when "bound" signatures match,
     # but here, we deliberately add a new parameter to introduce a Liskov violation
     @staticmethod
     @override
-    def class_method1(x: int) -> int: ...  # error: [incompatible-method-override]
+    def class_method1(x: int) -> int: ...  # snapshot: incompatible-method-override
     @classmethod
     @override
-    def static_method1(cls, x: int) -> int: ...  # error: [incompatible-method-override]
+    def static_method1(cls, x: int) -> int: ...  # snapshot: incompatible-method-override
+```
 
+```snapshot
+error[incompatible-property-override]: Invalid override of attribute `foo`
+   --> src/mdtest_snippet.pyi:133:9
+    |
+133 |     def foo(self) -> int: ...  # snapshot: incompatible-property-override
+    |         ^^^ Read type `int` is not assignable to inherited read type `() -> Unknown`
+    |
+   ::: src/mdtest_snippet.pyi:11:9
+    |
+ 11 |     def foo(self): ...
+    |         --- `Parent.foo` declared here
+
+
+error[incompatible-property-override]: Invalid override of attribute `my_property1`
+   --> src/mdtest_snippet.pyi:135:9
+    |
+135 |     def my_property1(self) -> int: ...  # snapshot: incompatible-property-override
+    |         ^^^^^^^^^^^^ Read type `() -> int` is not assignable to inherited read type `int`
+    |
+   ::: src/mdtest_snippet.pyi:13:9
+    |
+ 13 |     def my_property1(self) -> int: ...
+    |         ------------ `Parent.my_property1` declared here
+
+
+error[incompatible-method-override]: Invalid override of method `class_method1`
+   --> src/mdtest_snippet.pyi:141:9
+    |
+141 |     def class_method1(x: int) -> int: ...  # snapshot: incompatible-method-override
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Definition is incompatible with `Parent.class_method1`
+    |
+   ::: src/mdtest_snippet.pyi:20:9
+    |
+ 20 |     def class_method1(cls) -> int: ...
+    |         ------------------------- `Parent.class_method1` defined here
+info: `LiskovViolatingButNotOverrideViolating.class_method1` is a staticmethod but `Parent.class_method1` is a classmethod
+info: unexpected extra parameter `x`
+help: Parameter `x` must have a default value
+info: This violates the Liskov Substitution Principle
+
+
+error[incompatible-method-override]: Invalid override of method `static_method1`
+   --> src/mdtest_snippet.pyi:144:9
+    |
+144 |     def static_method1(cls, x: int) -> int: ...  # snapshot: incompatible-method-override
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Definition is incompatible with `Parent.static_method1`
+    |
+   ::: src/mdtest_snippet.pyi:22:9
+    |
+ 22 |     def static_method1() -> int: ...
+    |         ----------------------- `Parent.static_method1` defined here
+info: `LiskovViolatingButNotOverrideViolating.static_method1` is a classmethod but `Parent.static_method1` is a staticmethod
+info: unexpected extra parameter `x`
+help: Parameter `x` must have a default value
+info: This violates the Liskov Substitution Principle
+```
+
+```pyi
 # Diagnostic edge case: `override` is very far away from the method definition in the source code:
 
 T = TypeVar("T")
@@ -182,7 +348,21 @@ class Foo:
     @identity
     @identity
     @identity
-    def bar(self): ...  # error: [invalid-explicit-override]
+    def bar(self): ...  # snapshot: invalid-explicit-override
+```
+
+```snapshot
+error[invalid-explicit-override]: Method `bar` is decorated with `@override` but does not override anything
+   --> src/mdtest_snippet.pyi:171:9
+    |
+171 |     def bar(self): ...  # snapshot: invalid-explicit-override
+    |         ^^^
+    |
+   ::: src/mdtest_snippet.pyi:152:5
+    |
+152 |     @override
+    |     ---------
+info: No `bar` definitions were found on any superclasses of `Foo`
 ```
 
 ## Constructor signature compatibility
