@@ -1,14 +1,26 @@
 # Invalid await diagnostics
 
-<!-- snapshot-diagnostics -->
-
 ## Basic
 
 This is a test showcasing a primitive case where an object is not awaitable.
 
 ```py
 async def main() -> None:
-    await 1  # error: [invalid-await]
+    await 1  # snapshot: invalid-await
+```
+
+```snapshot
+error[invalid-await]: `Literal[1]` is not awaitable
+   --> src/mdtest_snippet.py:2:11
+    |
+  2 |     await 1  # snapshot: invalid-await
+    |           ^
+    |
+   ::: stdlib/builtins.pyi:378:7
+    |
+378 | class int:
+    |       --- type defined here
+info: `__await__` is missing
 ```
 
 ## Custom type with missing `__await__`
@@ -20,7 +32,21 @@ class MissingAwait:
     pass
 
 async def main() -> None:
-    await MissingAwait()  # error: [invalid-await]
+    await MissingAwait()  # snapshot: invalid-await
+```
+
+```snapshot
+error[invalid-await]: `MissingAwait` is not awaitable
+ --> src/mdtest_snippet.py:5:11
+  |
+5 |     await MissingAwait()  # snapshot: invalid-await
+  |           ^^^^^^^^^^^^^^
+  |
+ ::: src/mdtest_snippet.py:1:7
+  |
+1 | class MissingAwait:
+  |       ------------ type defined here
+info: `__await__` is missing
 ```
 
 ## Custom type with possibly missing `__await__`
@@ -36,7 +62,21 @@ class PossiblyUnbound:
             yield
 
 async def main() -> None:
-    await PossiblyUnbound()  # error: [invalid-await]
+    await PossiblyUnbound()  # snapshot: invalid-await
+```
+
+```snapshot
+error[invalid-await]: `PossiblyUnbound` is not awaitable
+ --> src/mdtest_snippet.py:9:11
+  |
+9 |     await PossiblyUnbound()  # snapshot: invalid-await
+  |           ^^^^^^^^^^^^^^^^^
+  |
+ ::: src/mdtest_snippet.py:5:13
+  |
+5 |         def __await__(self):
+  |             --------------- method defined here
+info: `__await__` may be missing
 ```
 
 ## Union type where one member lacks `__await__`
@@ -49,7 +89,22 @@ class Awaitable:
 class NotAwaitable: ...
 
 async def _(x: Awaitable | NotAwaitable) -> None:
-    await x  # error: [invalid-await]
+    await x  # snapshot: invalid-await
+```
+
+```snapshot
+error[invalid-await]: `Awaitable | NotAwaitable` is not awaitable
+ --> src/mdtest_snippet.py:8:11
+  |
+8 |     await x  # snapshot: invalid-await
+  |           ^
+  |
+ ::: src/mdtest_snippet.py:2:9
+  |
+2 |     def __await__(self):
+  |         --------------- method defined here
+info: `__await__` may be missing
+info: `NotAwaitable` does not implement `__await__`
 ```
 
 ## `__await__` definition with extra arguments
@@ -64,7 +119,21 @@ class InvalidAwaitArgs:
         yield value
 
 async def main() -> None:
-    await InvalidAwaitArgs()  # error: [invalid-await]
+    await InvalidAwaitArgs()  # snapshot: invalid-await
+```
+
+```snapshot
+error[invalid-await]: `InvalidAwaitArgs` is not awaitable
+ --> src/mdtest_snippet.py:6:11
+  |
+6 |     await InvalidAwaitArgs()  # snapshot: invalid-await
+  |           ^^^^^^^^^^^^^^^^^^
+  |
+ ::: src/mdtest_snippet.py:2:18
+  |
+2 |     def __await__(self, value: int):
+  |                  ------------------ parameters here
+info: `__await__` requires arguments and cannot be called implicitly
 ```
 
 ## Non-callable `__await__`
@@ -76,7 +145,20 @@ class NonCallableAwait:
     __await__ = 42
 
 async def main() -> None:
-    await NonCallableAwait()  # error: [invalid-await]
+    await NonCallableAwait()  # snapshot: invalid-await
+```
+
+```snapshot
+error[invalid-await]: `NonCallableAwait` is not awaitable
+ --> src/mdtest_snippet.py:5:11
+  |
+2 |     __await__ = 42
+  |     --------- attribute defined here
+3 |
+4 | async def main() -> None:
+5 |     await NonCallableAwait()  # snapshot: invalid-await
+  |           ^^^^^^^^^^^^^^^^^^
+info: `__await__` is not callable
 ```
 
 If `__await__` is inherited from a base class, the diagnostic follows the MRO and points at the base
@@ -90,7 +172,21 @@ class IntermediateAwait(BaseWithBadAwait): ...
 class DeepInheritedNonCallableAwait(IntermediateAwait): ...
 
 async def main() -> None:
-    await DeepInheritedNonCallableAwait()  # error: [invalid-await]
+    await DeepInheritedNonCallableAwait()  # snapshot: invalid-await
+```
+
+```snapshot
+error[invalid-await]: `DeepInheritedNonCallableAwait` is not awaitable
+  --> src/mdtest_snippet.py:13:11
+   |
+13 |     await DeepInheritedNonCallableAwait()  # snapshot: invalid-await
+   |           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:7:5
+   |
+ 7 |     __await__ = 42
+   |     --------- attribute defined here
+info: `__await__` is not callable
 ```
 
 When multiple union members contribute different binding sites, the diagnostic does not include a
@@ -107,7 +203,16 @@ class B:
 x: A | B
 
 async def main() -> None:
-    await x  # error: [invalid-await]
+    await x  # snapshot: invalid-await
+```
+
+```snapshot
+error[invalid-await]: `A | B` is not awaitable
+  --> src/mdtest_snippet.py:23:11
+   |
+23 |     await x  # snapshot: invalid-await
+   |           ^
+info: `__await__` is not callable
 ```
 
 ## Non-callable `__await__` on a re-exported class
@@ -128,7 +233,21 @@ class HasBadAwait:
 from other import HasBadAwait
 
 async def main() -> None:
-    await HasBadAwait()  # error: [invalid-await]
+    await HasBadAwait()  # snapshot: invalid-await
+```
+
+```snapshot
+error[invalid-await]: `HasBadAwait` is not awaitable
+ --> src/main.py:4:11
+  |
+4 |     await HasBadAwait()  # snapshot: invalid-await
+  |           ^^^^^^^^^^^^^
+  |
+ ::: src/other.py:2:5
+  |
+2 |     __await__ = 42
+  |     --------- attribute defined here
+info: `__await__` is not callable
 ```
 
 ## `__await__` definition with explicit invalid return type
@@ -142,7 +261,21 @@ class InvalidAwaitReturn:
         return 5
 
 async def main() -> None:
-    await InvalidAwaitReturn()  # error: [invalid-await]
+    await InvalidAwaitReturn()  # snapshot: invalid-await
+```
+
+```snapshot
+error[invalid-await]: `InvalidAwaitReturn` is not awaitable
+ --> src/mdtest_snippet.py:6:11
+  |
+6 |     await InvalidAwaitReturn()  # snapshot: invalid-await
+  |           ^^^^^^^^^^^^^^^^^^^^
+  |
+ ::: src/mdtest_snippet.py:2:9
+  |
+2 |     def __await__(self) -> int:
+  |         ---------------------- method defined here
+info: `__await__` returns `int`, which is not a valid iterator
 ```
 
 ## Invalid union return type
@@ -164,5 +297,14 @@ class UnawaitableUnion:
             return 5
 
 async def main() -> None:
-    await UnawaitableUnion()  # error: [invalid-await]
+    await UnawaitableUnion()  # snapshot: invalid-await
+```
+
+```snapshot
+error[invalid-await]: `UnawaitableUnion` is not awaitable
+  --> src/mdtest_snippet.py:14:11
+   |
+14 |     await UnawaitableUnion()  # snapshot: invalid-await
+   |           ^^^^^^^^^^^^^^^^^^
+info: `__await__` returns `Generator[Any, None, None] | int`, which is not a valid iterator
 ```
