@@ -1008,7 +1008,6 @@ mod tests {
         	numpy2-deprecation (NPY201),
         	pandas-use-of-dot-read-table (PD012),
         	pandas-use-of-pd-merge (PD015),
-        	try-except-in-loop (PERF203),
         	not-in-test (E713),
         	not-is-test (E714),
         	escape-sequence-in-docstring (D301),
