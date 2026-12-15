@@ -868,18 +868,174 @@ class Constrained(Generic[ConstrainedT]): ...
 
 reveal_type(Constrained[int]())  # revealed: Constrained[int]
 
-# TODO: error: [invalid-argument-type]
-# TODO: revealed: Constrained[Unknown]
-reveal_type(Constrained[IntSubclass]())  # revealed: Constrained[IntSubclass]
+# error: [invalid-type-arguments] "Type `IntSubclass` does not satisfy constraints `int`, `str` of type variable `ConstrainedT@Constrained`"
+reveal_type(Constrained[IntSubclass]())  # revealed: Constrained[Unknown]
 
 reveal_type(Constrained[str]())  # revealed: Constrained[str]
 
-# TODO: error: [invalid-argument-type]
-# TODO: revealed: Unknown
-reveal_type(Constrained[int | str]())  # revealed: Constrained[int | str]
+# error: [invalid-type-arguments] "Type `int | str` does not satisfy constraints `int`, `str` of type variable `ConstrainedT@Constrained`"
+reveal_type(Constrained[int | str]())  # revealed: Constrained[Unknown]
 
 # error: [invalid-type-arguments] "Type `object` does not satisfy constraints `int`, `str` of type variable `ConstrainedT@Constrained`"
 reveal_type(Constrained[object]())  # revealed: Constrained[Unknown]
+```
+
+A constrained type variable can only be specialized to exactly one of its constraints, not to a
+subtype of one. A gradual type argument is accepted if a constraint is assignable to it and it is
+assignable to that constraint:
+
+```py
+from typing import Any, Literal, NewType
+from typing_extensions import Never
+
+ExactT = TypeVar("ExactT", int, str)
+GradualT = TypeVar("GradualT", tuple[Any, ...], str)
+
+class Exact(Generic[ExactT]): ...
+class GradualConstraint(Generic[GradualT]): ...
+class TupleSubclass(tuple[int, ...]): ...
+
+# error: [invalid-type-arguments] "Type `bool` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+reveal_type(Exact[bool]())  # revealed: Exact[Unknown]
+
+StrNewType = NewType("StrNewType", str)
+
+# error: [invalid-type-arguments] "Type `StrNewType` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+reveal_type(Exact[StrNewType]())  # revealed: Exact[Unknown]
+
+# error: [invalid-type-arguments] "Type `Literal["a"]` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+reveal_type(Exact[Literal["a"]]())  # revealed: Exact[Unknown]
+
+# error: [invalid-type-arguments] "Type `Never` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+reveal_type(Exact[Never]())  # revealed: Exact[Unknown]
+
+reveal_type(Exact[Any]())  # revealed: Exact[Any]
+reveal_type(GradualConstraint[tuple[int, ...]]())  # revealed: GradualConstraint[tuple[int, ...]]
+
+# error: [invalid-type-arguments] "Type `TupleSubclass` does not satisfy constraints `tuple[Any, ...]`, `str` of type variable `GradualT@GradualConstraint`"
+reveal_type(GradualConstraint[TupleSubclass]())  # revealed: GradualConstraint[Unknown]
+```
+
+A type variable is a valid type argument if each of its own constraints is one of the constraints. A
+bounded type variable is not, since it can be specialized to a subtype of its bound:
+
+```py
+SameConstraintsT = TypeVar("SameConstraintsT", str, int)
+SubtypeConstraintT = TypeVar("SubtypeConstraintT", bool, str)
+BoundedStrT = TypeVar("BoundedStrT", bound=str)
+
+def same_constraints(x: Exact[SameConstraintsT]) -> None:
+    reveal_type(x)  # revealed: Exact[SameConstraintsT@same_constraints]
+
+# error: [invalid-type-arguments] "Type `SubtypeConstraintT@subtype_constraint` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+def subtype_constraint(x: Exact[SubtypeConstraintT]) -> None: ...
+
+# error: [invalid-type-arguments] "Type `BoundedStrT@bounded` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+def bounded(x: Exact[BoundedStrT]) -> None: ...
+
+WiderConstraintsT = TypeVar("WiderConstraintsT", int, str, bytes)
+
+# error: [invalid-type-arguments] "Type `WiderConstraintsT@wider_constraints` does not satisfy constraints `int`, `str` of type variable `ExactT@Exact`"
+def wider_constraints(x: Exact[WiderConstraintsT]) -> None: ...
+
+WideT = TypeVar("WideT", int, str, bytes)
+
+class Wide(Generic[WideT]): ...
+
+def fewer_constraints(x: Wide[SameConstraintsT]) -> None:
+    reveal_type(x)  # revealed: Wide[SameConstraintsT@fewer_constraints]
+```
+
+In a `@final` class, `Self` can only be the class itself, so it is checked like the class. In other
+classes, `Self` can be a subclass:
+
+```py
+from typing import Self, final
+
+@final
+class Closed:
+    def method(self, x: "ClosedOrStr[Self]") -> None:
+        reveal_type(x)  # revealed: ClosedOrStr[Self@method]
+
+class Open:
+    # error: [invalid-type-arguments] "Type `Self@method` does not satisfy constraints `Open`, `str` of type variable `OpenOrStrT@OpenOrStr`"
+    def method(self, x: "OpenOrStr[Self]") -> None: ...
+
+ClosedOrStrT = TypeVar("ClosedOrStrT", Closed, str)
+OpenOrStrT = TypeVar("OpenOrStrT", Open, str)
+
+class ClosedOrStr(Generic[ClosedOrStrT]): ...
+class OpenOrStr(Generic[OpenOrStrT]): ...
+```
+
+A type variable passed through a transparent type alias is checked like the type variable itself:
+
+```py
+from typing_extensions import TypeAliasType
+
+X = TypeVar("X")
+Identity = TypeAliasType("Identity", X, type_params=(X,))
+
+def through_alias(x: Exact[Identity[SameConstraintsT]]) -> None:
+    reveal_type(x)  # revealed: Exact[Identity[SameConstraintsT@through_alias]]
+```
+
+Type variables are also found through aliases nested inside the argument:
+
+```py
+OverlapT = TypeVar("OverlapT", int, int | str)
+
+class Overlap(Generic[OverlapT]): ...
+
+def aliased_union(x: Overlap[int | Identity[SameConstraintsT]]) -> None:
+    reveal_type(x)  # revealed: Overlap[int | Identity[SameConstraintsT@aliased_union]]
+
+class Outer(Generic[SameConstraintsT]):
+    Captured = TypeAliasType("Captured", SameConstraintsT)
+
+    def method(self, x: Overlap[int | Captured]) -> None:
+        reveal_type(x)  # revealed: Overlap[int | Captured]
+```
+
+So can the members of a protocol or a `TypedDict`, which are only checked against the union of the
+constraints:
+
+```py
+from typing import Protocol, TypedDict
+from typing_extensions import ReadOnly
+
+V = TypeVar("V")
+VCo = TypeVar("VCo", covariant=True)
+
+class Readable(Protocol[VCo]):
+    def get(self) -> VCo: ...
+
+class ReadableDict(TypedDict, Generic[V]):
+    value: ReadOnly[V]
+
+ProtocolBoxT = TypeVar("ProtocolBoxT", Readable[int], Readable[int | str])
+DictBoxT = TypeVar("DictBoxT", ReadableDict[int], ReadableDict[int | str])
+MetaBoxT = TypeVar("MetaBoxT", type[Readable[int]], type[Readable[int | str]])
+
+class ProtocolBox(Generic[ProtocolBoxT]): ...
+class DictBox(Generic[DictBoxT]): ...
+class MetaBox(Generic[MetaBoxT]): ...
+
+def members(u: SameConstraintsT) -> None:
+    class CapturedProtocol(Protocol):
+        def get(self) -> int | SameConstraintsT: ...
+
+    class CapturedDict(TypedDict):
+        value: ReadOnly[int | SameConstraintsT]
+
+    def protocol(x: ProtocolBox[CapturedProtocol]) -> None:
+        reveal_type(x)  # revealed: ProtocolBox[CapturedProtocol]
+
+    def typed_dict(x: DictBox[CapturedDict]) -> None:
+        reveal_type(x)  # revealed: DictBox[CapturedDict]
+
+    def protocol_class(x: MetaBox[type[CapturedProtocol]]) -> None:
+        reveal_type(x)  # revealed: MetaBox[type[CapturedProtocol]]
 ```
 
 If the type variable has a default, it can be omitted:
