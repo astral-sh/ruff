@@ -1,10 +1,10 @@
 use ruff_python_ast::token::TokenKind;
 use ruff_python_ast::{Expr, InterpolatedStringElement, IpyEscapeKind, Number, Stmt};
-use ruff_text_size::{Ranged, TextRange, TextSize};
+use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
 use crate::{
-    Mode, ParseError, ParseErrorType, ParseOptions, parse, parse_cells_unchecked, parse_expression,
-    parse_module, parse_unchecked,
+    InterpolatedStringErrorType, LexicalErrorType, Mode, ParseError, ParseErrorType, ParseOptions,
+    parse, parse_cells_unchecked, parse_expression, parse_module, parse_unchecked,
 };
 
 #[test]
@@ -338,6 +338,30 @@ foo.bar[0].baz[2].egg??
     )
     .unwrap();
     insta::assert_debug_snapshot!(parsed.syntax());
+}
+
+#[test]
+fn re_lexing_preserves_implicit_parentheses() {
+    let source = "f\"{x\n";
+    let parsed = parse_unchecked(source, ParseOptions::from(Mode::ParenthesizedExpression));
+
+    // At EOF the lexer has already popped the f-string and restored the initial nesting
+    // level. Re-lexing the newline would discard the missing-quote error.
+    assert!(
+        parsed
+            .tokens()
+            .iter()
+            .any(|token| token.kind() == TokenKind::NonLogicalNewline)
+    );
+    assert_eq!(
+        parsed.errors(),
+        [ParseError {
+            error: ParseErrorType::Lexical(LexicalErrorType::FStringError(
+                InterpolatedStringErrorType::UnterminatedString,
+            )),
+            location: TextRange::empty(source.text_len()),
+        }]
+    );
 }
 
 #[test]
