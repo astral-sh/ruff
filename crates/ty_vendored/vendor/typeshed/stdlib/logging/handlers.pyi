@@ -252,7 +252,7 @@ class SocketHandler(Handler):
         logging call.
         """
 
-    def makeSocket(self, timeout: FloatInt = 1) -> socket:  # timeout is undocumented
+    def makeSocket(self, timeout: float | int = 1) -> socket:  # timeout is undocumented
         """
         A factory method which allows subclasses to define the precise
         type of socket they want.

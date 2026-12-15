@@ -472,7 +472,7 @@ class _RLock:
     """
 
     _count: int
-    def acquire(self, blocking: bool = True, timeout: FloatInt = -1) -> bool:
+    def acquire(self, blocking: bool = True, timeout: float | int = -1) -> bool:
         """Acquire a lock, blocking or non-blocking.
 
         When invoked without arguments: if this thread already owns the lock,
@@ -542,7 +542,7 @@ class Condition:
     def __exit__(
         self, exc_type: type[BaseException] | None, exc_val: BaseException | None, exc_tb: TracebackType | None
     ) -> None: ...
-    def acquire(self, blocking: bool = True, timeout: FloatInt = -1) -> bool: ...
+    def acquire(self, blocking: bool = True, timeout: float | int = -1) -> bool: ...
     def release(self) -> None: ...
     if sys.version_info >= (3, 14):
         def locked(self) -> bool: ...
