@@ -2,15 +2,23 @@
 
 ## New builtin used on old Python version
 
-<!-- snapshot-diagnostics -->
-
 ```toml
 [environment]
 python-version = "3.12"
 ```
 
 ```py
-PythonFinalizationError  # error: [unresolved-reference]
+PythonFinalizationError  # snapshot: unresolved-reference
+```
+
+```snapshot
+error[unresolved-reference]: Name `PythonFinalizationError` used when not defined
+ --> src/mdtest_snippet.py:1:1
+  |
+1 | PythonFinalizationError  # snapshot: unresolved-reference
+  | ^^^^^^^^^^^^^^^^^^^^^^^
+info: `PythonFinalizationError` was added as a builtin in Python 3.13
+info: Python 3.12 was assumed when resolving types because it was specified on the command line
 ```
 
 ## Typing builtin has Info help
@@ -81,14 +89,27 @@ error[unresolved-reference]: Name `List` used when not defined
 
 ### Info not present before Python 3.9
 
-<!-- snapshot-diagnostics -->
-
 ```toml
 [environment]
 python-version = "3.8"
 ```
 
 ```py
-foo: List[int]  # error: [unresolved-reference]
-bar: Type  # error: [unresolved-reference]
+foo: List[int]  # snapshot: unresolved-reference
+bar: Type  # snapshot: unresolved-reference
+```
+
+```snapshot
+error[unresolved-reference]: Name `List` used when not defined
+ --> src/mdtest_snippet.py:1:6
+  |
+1 | foo: List[int]  # snapshot: unresolved-reference
+  |      ^^^^
+
+
+error[unresolved-reference]: Name `Type` used when not defined
+ --> src/mdtest_snippet.py:2:6
+  |
+2 | bar: Type  # snapshot: unresolved-reference
+  |      ^^^^
 ```
