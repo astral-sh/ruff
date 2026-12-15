@@ -833,8 +833,7 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
     ) -> Option<FixtureRequest<'db>> {
         let signature_parameters = self
             .function_type
-            .unmodified_signature_for_definition(db, self.function_definition)
-            .unwrap_or_else(|| self.function_type.last_definition_signature(db))
+            .last_definition_signature(db)
             .parameters();
 
         let parameter = signature_parameters

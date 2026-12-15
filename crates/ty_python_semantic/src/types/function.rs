@@ -1829,17 +1829,13 @@ impl<'db> FunctionType<'db> {
             .unwrap_or_else(|| self.literal_signature(db))
     }
 
-    /// Returns the callable signature for this definition if the function has no overloads
-    /// and no decorator has modified its signature.
-    pub(super) fn unmodified_signature_for_definition(
-        self,
-        db: &'db dyn Db,
-        definition: Definition<'db>,
-    ) -> Option<&'db Signature<'db>> {
+    /// Returns the callable signature if it comes from a single, unmodified definition.
+    pub(super) fn unmodified_signature(self, db: &'db dyn Db) -> Option<&'db Signature<'db>> {
         if self.updated_signature(db).is_none()
-            && let ([], Some(_)) = self.overloads_and_implementation(db)
-            && let [signature] = self.signature(db).overloads.as_slice()
-            && signature.definition == Some(definition)
+            && !self.literal(db).overloaded
+            && let [signature] = self.literal_signature(db).overloads.as_slice()
+            // The initial signature in a Salsa cycle has no source definition.
+            && signature.definition.is_some()
         {
             Some(signature)
         } else {
@@ -2113,21 +2109,22 @@ impl<'db> FunctionType<'db> {
         self.signature(db).variance_of(db, &env, typevar)
     }
 
-    /// Typed externally-visible signature of the last overload or implementation of this function.
+    /// Returns the signature of the implementation, or the last overload if there is no implementation.
+    pub(crate) fn last_definition_signature(self, db: &'db dyn Db) -> &'db Signature<'db> {
+        self.unmodified_signature(db)
+            .unwrap_or_else(|| self.last_definition_signature_fallback(db))
+    }
+
+    /// Computes the last definition's signature when we can't reuse the callable signature.
     ///
-    /// ## Why is this a salsa query?
-    ///
-    /// This is a salsa query to short-circuit the invalidation
-    /// when the function's AST node changes.
-    ///
-    /// Were this not a salsa query, then the calling query
-    /// would depend on the function's AST and rerun for every change in that file.
+    /// Tracking this separately prevents edits to the function's AST from invalidating
+    /// callers when the signature stays the same.
     #[salsa::tracked(
         returns(ref),
-        cycle_initial=|_, _, _, _|Signature::bottom(),
+        cycle_initial=|_, _, _, _| Signature::bottom(),
         heap_size=ruff_memory_usage::heap_size,
     )]
-    pub(crate) fn last_definition_signature(self, db: &'db dyn Db) -> Signature<'db> {
+    fn last_definition_signature_fallback(self, db: &'db dyn Db) -> Signature<'db> {
         let literal = self.literal(db);
         if literal.has_separate_implementation(db) {
             self.updated_implementation_signature(db)
