@@ -17,7 +17,11 @@ pub fn source_text(db: &dyn Db, file: File) -> SourceText {
     read_source_text(db, file)
 }
 
-pub(crate) fn read_source_text(db: &dyn Db, file: File) -> SourceText {
+/// Reads the source text of a Python file or notebook without caching it in Salsa.
+///
+/// Prefer [`source_text`] unless the caller caches a smaller result and is unlikely
+/// to need the source again.
+pub fn read_source_text(db: &dyn Db, file: File) -> SourceText {
     let path = file.path(db);
     let _span = tracing::trace_span!("source_text", file = %path).entered();
     let mut read_error = None;
