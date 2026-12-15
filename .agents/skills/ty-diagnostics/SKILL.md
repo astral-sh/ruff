@@ -32,8 +32,8 @@ Choose snapshot examples that demonstrate distinct aspects of the diagnostic's p
 secondary annotations, suggestions, version-specific notes, and how multiple diagnostics appear together on the same
 code. Use ordinary `# error` assertions for additional examples that exercise the same presentation.
 
-When asserting diagnostic text with an `# error` assertion, prefer the full message if a short substring would make
-it unclear what behaviour the test is checking.
+When asserting diagnostic text with an `# error` assertion, prefer readable phrases or the full message if a
+short fragment would make it unclear what behaviour the test is checking.
 
 Each removed rule should generally have at least one snapshot showing the warning and its subdiagnostics,
 including the reason for removal. Prefer an inline snapshot in an mdtest that names the removed rule in
