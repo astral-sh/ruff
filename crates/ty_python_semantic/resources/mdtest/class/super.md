@@ -851,6 +851,26 @@ class TD(typing.TypedDict):
 super(typing.TypedDict, TD)
 ```
 
+### `type[object]` as the first argument to `super()`
+
+For a first argument of type `type[A]`, ty starts attribute lookup after `A` in the owner's MRO. For
+`type[object]` (or equivalently, `type`), there are no classes after `object` to search.
+
+```py
+class A: ...
+
+def specific(pivot: type[A], cls: type[A]):
+    super(pivot, cls).__init_subclass__()  # ok
+
+def explicit(pivot: type[object], cls: type[object]):
+    # error: [invalid-super-argument] "Cannot resolve `super()` for `type[object]` because `object` has no base class"
+    super(pivot, cls).__init_subclass__()
+
+def bare(pivot: type, cls: type):
+    # error: [invalid-super-argument] "Cannot resolve `super()` for `type[object]` because `object` has no base class"
+    super(pivot, cls).__init_subclass__()
+```
+
 ### Diagnostic when the invalid type is rendered very verbosely
 
 ```py

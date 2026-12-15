@@ -133,6 +133,14 @@ impl<'db> BoundSuperError<'db> {
                 if let Some(builder) = context.report_lint(&INVALID_SUPER_ARGUMENT, node) {
                     let env = context.program_environment();
                     match pivot_class {
+                        // We represent both `type[object]` and bare `type` as instances of `type`.
+                        Type::NominalInstance(instance)
+                            if instance.has_known_class(db, KnownClass::Type) =>
+                        {
+                            builder.into_diagnostic(
+                                "Cannot resolve `super()` for `type[object]` because `object` has no base class",
+                            );
+                        }
                         Type::GenericAlias(alias) => {
                             builder.into_diagnostic(format_args!(
                                 "`types.GenericAlias` instance `{}` is not a valid class",
