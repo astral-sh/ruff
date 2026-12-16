@@ -1093,6 +1093,7 @@ mod tests {
         	exec (S102),
         	in-dict-keys (SIM118),
         	useless-import-alias (PLC0414),
+        	unnecessary-class-parentheses (UP039),
         ]
         ");
     }
