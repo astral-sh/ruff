@@ -161,7 +161,7 @@ pub(crate) fn non_self_return_type(
         return;
     };
 
-    if parameters.args.is_empty() && parameters.posonlyargs.is_empty() {
+    if parameters.first_positional().is_none() {
         return;
     }
 
@@ -263,12 +263,12 @@ fn replace_with_self_fix(
 
     let remove_first_argument_type_hint = || -> Option<Edit> {
         let ast::StmtFunctionDef { parameters, .. } = stmt.as_function_def_stmt()?;
-        let first = parameters.iter().next()?;
+        let first = parameters.first_positional()?;
         let annotation = first.annotation()?;
 
         // The parameter's range includes any parentheses around the annotation, e.g. `self: (Foo)`.
         is_class_reference(semantic, annotation, &class_def.name)
-            .then(|| Edit::deletion(first.name().end(), first.as_parameter().end()))
+            .then(|| Edit::deletion(first.name().end(), first.parameter.end()))
     };
 
     others.extend(remove_first_argument_type_hint());

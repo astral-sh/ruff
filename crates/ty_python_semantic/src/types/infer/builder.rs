@@ -8975,8 +8975,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         let parameters = if let Some(parameters) = parameters {
             let positional_only = parameters
-                .posonlyargs
-                .iter()
+                .iter_positional_only()
                 .map(|param| {
                     let parameter = Parameter::positional_only(Some(param.name().id.clone()))
                         .with_inferred_type(Type::Dynamic(DynamicType::UnknownLambdaParameter))
@@ -8993,8 +8992,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 })
                 .collect::<Vec<_>>();
             let positional_or_keyword = parameters
-                .args
-                .iter()
+                .iter_positional_or_keyword()
                 .map(|param| {
                     let parameter = Parameter::positional_or_keyword(param.name().id.clone())
                         .with_inferred_type(Type::Dynamic(DynamicType::UnknownLambdaParameter))
@@ -9010,13 +9008,12 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     }
                 })
                 .collect::<Vec<_>>();
-            let variadic = parameters.vararg.as_ref().map(|param| {
+            let variadic = parameters.vararg().map(|param| {
                 Parameter::variadic(param.name().id.clone())
                     .with_inferred_type(Type::Dynamic(DynamicType::UnknownLambdaParameter))
             });
             let keyword_only = parameters
-                .kwonlyargs
-                .iter()
+                .iter_keyword_only()
                 .map(|param| {
                     Parameter::keyword_only(param.name().id.clone())
                         .with_inferred_type(Type::Dynamic(DynamicType::UnknownLambdaParameter))
@@ -9026,7 +9023,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         }))
                 })
                 .collect::<Vec<_>>();
-            let keyword_variadic = parameters.kwarg.as_ref().map(|param| {
+            let keyword_variadic = parameters.kwarg().map(|param| {
                 Parameter::keyword_variadic(param.name().id.clone())
                     .with_inferred_type(Type::Dynamic(DynamicType::UnknownLambdaParameter))
             });
@@ -10915,7 +10912,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let function_parameters = &*current_function.parameters;
 
         // `self`/`cls` can't be a keyword-only parameter.
-        if function_parameters.posonlyargs.is_empty() && function_parameters.args.is_empty() {
+        if function_parameters.first_positional().is_none() {
             return;
         }
 

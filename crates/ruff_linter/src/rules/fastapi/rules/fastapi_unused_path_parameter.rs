@@ -179,8 +179,7 @@ pub(crate) fn fastapi_unused_path_parameter(
         // to make the parameter non-positional-only.
         let is_positional = function_def
             .parameters
-            .posonlyargs
-            .iter()
+            .iter_positional_only()
             .any(|param| param.name() == path_param);
 
         let mut diagnostic = checker.report_diagnostic(
@@ -212,9 +211,8 @@ fn non_posonly_non_variadic_parameters(
 ) -> impl Iterator<Item = &ParameterWithDefault> {
     function_def
         .parameters
-        .args
-        .iter()
-        .chain(&function_def.parameters.kwonlyargs)
+        .iter_positional_or_keyword()
+        .chain(function_def.parameters.iter_keyword_only())
 }
 
 #[derive(Debug, is_macro::Is)]

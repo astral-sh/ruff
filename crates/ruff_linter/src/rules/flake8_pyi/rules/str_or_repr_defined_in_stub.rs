@@ -70,8 +70,8 @@ pub(crate) fn str_or_repr_defined_in_stub(checker: &Checker, stmt: &Stmt) {
 
     // It is a violation only if the method signature matches that of `object.__str__`
     // or `object.__repr__` exactly and the method is not decorated as abstract.
-    if !parameters.kwonlyargs.is_empty()
-        || (parameters.args.len() + parameters.posonlyargs.len()) > 1
+    if parameters.iter_keyword_only().next().is_some()
+        || (parameters.iter_positionals().count()) > 1
     {
         return;
     }

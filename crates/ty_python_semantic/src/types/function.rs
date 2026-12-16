@@ -671,11 +671,11 @@ impl<'db> OverloadLiteral<'db> {
         ) -> bool {
             let parameters = &node.parameters;
 
-            if !parameters.posonlyargs.is_empty() {
+            if parameters.iter_positional_only().next().is_some() {
                 return false;
             }
 
-            let Some(first_param) = parameters.args.first() else {
+            let Some(first_param) = parameters.iter_positional_or_keyword().next() else {
                 return false;
             };
 
@@ -694,8 +694,8 @@ impl<'db> OverloadLiteral<'db> {
             // `self` and `cls` are always positional-only if the next parameter uses the
             // PEP-484 convention.
             if parameters
-                .args
-                .get(1)
+                .iter_positional_or_keyword()
+                .nth(1)
                 .is_some_and(ParameterWithDefault::uses_pep_484_positional_only_convention)
             {
                 return true;

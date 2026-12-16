@@ -50,16 +50,6 @@ impl FormatRuleWithOptions<Parameters, PyFormatContext<'_>> for FormatParameters
 
 impl FormatNodeRule<Parameters> for FormatParameters {
     fn fmt_fields(&self, item: &Parameters, f: &mut PyFormatter) -> FormatResult<()> {
-        let Parameters {
-            range: _,
-            node_index: _,
-            posonlyargs,
-            args,
-            vararg,
-            kwonlyargs,
-            kwarg,
-        } = item;
-
         let parsed_tokens = f.context().tokens();
         let source = f.context().source();
         let comments = f.context().comments().clone();
@@ -113,7 +103,7 @@ impl FormatNodeRule<Parameters> for FormatParameters {
             let mut joiner = f.join_with(separator);
             let mut last_node: Option<AnyNodeRef> = None;
 
-            for parameter_with_default in posonlyargs {
+            for parameter_with_default in item.iter_positional_only() {
                 joiner.entry(&parameter_with_default.format());
 
                 last_node = Some(parameter_with_default.into());
@@ -130,12 +120,15 @@ impl FormatNodeRule<Parameters> for FormatParameters {
             //     y,
             // ): ...
             // ```
-            let slash_comments_end = if let Some(last) = posonlyargs.last() {
+            let slash_comments_end = if let Some(last) = item.iter_positional_only().next_back() {
                 let end = if !parameters_dangling.is_empty()
-                    && vararg.is_none()
-                    && let Some(first_keyword) = kwonlyargs.first()
+                    && item.vararg().is_none()
+                    && let Some(first_keyword) = item.iter_keyword_only().next()
                 {
-                    let next = args.first().unwrap_or(first_keyword);
+                    let next = item
+                        .iter_positional_or_keyword()
+                        .next()
+                        .unwrap_or(first_keyword);
                     let range = TextRange::new(last.end(), next.start());
                     let tokens = parsed_tokens.in_range(range);
                     let (slash, _) = find_parameter_separators(tokens, range);
@@ -156,7 +149,7 @@ impl FormatNodeRule<Parameters> for FormatParameters {
                 0
             };
 
-            for parameter_with_default in args {
+            for parameter_with_default in item.iter_positional_or_keyword() {
                 joiner.entry(&parameter_with_default.format());
 
                 last_node = Some(parameter_with_default.into());
@@ -165,14 +158,14 @@ impl FormatNodeRule<Parameters> for FormatParameters {
             // kw only args need either a `*args` ahead of them capturing all var args or a `*`
             // pseudo-argument capturing all fields. We can also have `*args` without any kwargs
             // afterwards.
-            if let Some(vararg) = vararg {
+            if let Some(vararg) = item.vararg() {
                 joiner.entry(&format_args![
-                    leading_node_comments(vararg.as_ref()),
+                    leading_node_comments(vararg),
                     token("*"),
                     vararg.format()
                 ]);
-                last_node = Some(vararg.as_ref().into());
-            } else if !kwonlyargs.is_empty() {
+                last_node = Some(vararg.into());
+            } else if item.iter_keyword_only().next().is_some() {
                 // Even if a comment after the comma belongs to the slash, keep
                 // the remaining comments together so their order stays stable.
                 // ```python
@@ -194,19 +187,19 @@ impl FormatNodeRule<Parameters> for FormatParameters {
                 });
             }
 
-            for parameter_with_default in kwonlyargs {
+            for parameter_with_default in item.iter_keyword_only() {
                 joiner.entry(&parameter_with_default.format());
 
                 last_node = Some(parameter_with_default.into());
             }
 
-            if let Some(kwarg) = kwarg {
+            if let Some(kwarg) = item.kwarg() {
                 joiner.entry(&format_args![
-                    leading_node_comments(kwarg.as_ref()),
+                    leading_node_comments(kwarg),
                     token("**"),
                     kwarg.format()
                 ]);
-                last_node = Some(kwarg.as_ref().into());
+                last_node = Some(kwarg.into());
             }
 
             joiner.finish()?;
@@ -251,7 +244,10 @@ impl FormatNodeRule<Parameters> for FormatParameters {
             let mut f = WithNodeLevel::new(NodeLevel::ParenthesizedExpression, f);
             // No parameters, format any dangling comments between `()`
             write!(f, [empty_parenthesized("(", dangling, ")")])
-        } else if num_parameters == 1 && posonlyargs.is_empty() && kwonlyargs.is_empty() {
+        } else if num_parameters == 1
+            && item.iter_positional_only().next().is_none()
+            && item.iter_keyword_only().next().is_none()
+        {
             // If we have a single argument, avoid the inner group, to ensure that we insert a
             // trailing comma if the outer group breaks.
             let mut f = WithNodeLevel::new(NodeLevel::ParenthesizedExpression, f);
@@ -437,11 +433,11 @@ fn has_trailing_comma(
         return false;
     };
 
-    let ends_with_pos_only_argument_separator = !parameters.posonlyargs.is_empty()
-        && parameters.args.is_empty()
-        && parameters.vararg.is_none()
-        && parameters.kwonlyargs.is_empty()
-        && parameters.kwarg.is_none();
+    let ends_with_pos_only_argument_separator = parameters.iter_positional_only().next().is_some()
+        && parameters.iter_positional_or_keyword().next().is_none()
+        && parameters.vararg().is_none()
+        && parameters.iter_keyword_only().next().is_none()
+        && parameters.kwarg().is_none();
 
     let mut tokens = SimpleTokenizer::starts_at(last_node.end(), source).skip_trivia();
     // `def a(b, c, /): ... `

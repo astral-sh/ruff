@@ -3370,6 +3370,48 @@ pub struct Parameters {
 }
 
 impl Parameters {
+    /// Iterates parameters before the positional-only separator.
+    pub fn iter_positional_only(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &ParameterWithDefault> + Clone {
+        self.posonlyargs.iter()
+    }
+
+    /// Iterates parameters that accept either positional or keyword arguments.
+    pub fn iter_positional_or_keyword(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &ParameterWithDefault> + Clone {
+        self.args.iter()
+    }
+
+    /// Iterates parameters that accept only keyword arguments.
+    pub fn iter_keyword_only(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &ParameterWithDefault> + Clone {
+        self.kwonlyargs.iter()
+    }
+
+    pub fn vararg(&self) -> Option<&Parameter> {
+        self.vararg.as_deref()
+    }
+
+    pub fn kwarg(&self) -> Option<&Parameter> {
+        self.kwarg.as_deref()
+    }
+
+    /// Returns the first parameter that can receive a positional argument.
+    pub fn first_positional(&self) -> Option<&ParameterWithDefault> {
+        self.iter_positionals().next()
+    }
+
+    /// Iterates parameters that can receive positional arguments, excluding `*args`.
+    pub fn iter_positionals(
+        &self,
+    ) -> impl DoubleEndedIterator<Item = &ParameterWithDefault> + Clone {
+        self.iter_positional_only()
+            .chain(self.iter_positional_or_keyword())
+    }
+
     /// Returns an iterator over all non-variadic parameters included in this [`Parameters`] node.
     ///
     /// The variadic parameters (`.vararg` and `.kwarg`) can never have default values;

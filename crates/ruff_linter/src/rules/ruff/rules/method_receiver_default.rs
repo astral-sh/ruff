@@ -111,11 +111,7 @@ pub(crate) fn method_receiver_default(checker: &Checker, scope: &Scope) {
     }
 
     // Get the first parameter (the receiver)
-    let Some(first_param) = parameters
-        .posonlyargs
-        .first()
-        .or_else(|| parameters.args.first())
-    else {
+    let Some(first_param) = parameters.first_positional() else {
         return;
     };
 
