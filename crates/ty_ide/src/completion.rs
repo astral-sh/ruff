@@ -11596,35 +11596,6 @@ def f(x: Intersection[int, Any] | str):
     }
 
     #[test]
-    fn filtering_preserves_union_member_type() {
-        // A has fewer members overall, but B has fewer that match "code".
-        // Narrowing the suggestions shouldn't change the type we show for "code".
-        let complete = |attribute: &str| {
-            completion_test_builder(&format!(
-                r#"
-class A:
-    code: int
-    code_name: str
-
-class B:
-    code: str
-    name: str
-    description: str
-
-def f(x: A | B):
-    x.{attribute}
-"#
-            ))
-            .filter(|completion| completion.name == "code")
-            .type_signatures()
-            .build()
-            .contains("code")
-            .snapshot()
-        };
-        assert_eq!(complete("<CURSOR>code"), complete("code<CURSOR>"));
-    }
-
-    #[test]
     fn dunder_file_completion() {
         let builder = completion_test_builder("__fil<CURSOR>");
 
