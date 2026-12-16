@@ -2278,6 +2278,16 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         target_type: Type<'db>,
         target_materialization: MaterializationKind,
     ) -> ConstraintSet<'db, 'c> {
+        // An unrestricted materialization admits every type argument. Its endpoints
+        // (`Never` and `object`) should not become inference evidence.
+        if (target_materialization == MaterializationKind::Top
+            && matches!(target_type, Type::Dynamic(_)))
+            || (source_materialization == MaterializationKind::Bottom
+                && matches!(source_type, Type::Dynamic(_)))
+        {
+            return self.always();
+        }
+
         let source_top =
             source_type.materialize(db, MaterializationKind::Top, self.materialization_visitor);
         let source_bottom = source_type.materialize(
