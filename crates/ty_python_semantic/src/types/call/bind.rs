@@ -1808,7 +1808,7 @@ impl<'db> Bindings<'db> {
                     binding.check_direct_overloads(
                         check,
                         &arguments,
-                        DirectOverloadPass::Preselected(candidates),
+                        OverloadTypeCheckingPass::Preselected(candidates),
                     )
                 })?;
         Some(PendingOverloadChecks {
@@ -3810,21 +3810,21 @@ struct OverloadCheckContext<'a, 'db> {
     call_expression_tcx: TypeContext<'db>,
 }
 
-/// Which arity-compatible overloads to check against the unexpanded arguments.
-enum DirectOverloadPass<'a> {
+/// A pass over the arity-compatible overloads in step 2, before argument expansion.
+enum OverloadTypeCheckingPass<'a> {
     /// Check every candidate, then retry all overloads with expanded arguments.
     ProvisionalArity,
     /// Signature help and provisional inference need types even for losing candidates.
     All,
     /// Argument inference supplied these candidates in declaration order.
     Preselected(&'a [usize]),
-    /// Try the candidates that step 4 would prefer before the other candidates.
+    /// Try the literal-compatible candidates that step 4 would prefer.
     Variadic,
     /// Try all remaining candidates except those ruled out by a literal argument.
     LiteralCompatible,
 }
 
-impl DirectOverloadPass<'_> {
+impl OverloadTypeCheckingPass<'_> {
     /// Visit candidates in declaration order, consuming preselected indexes as we go.
     fn should_check<'db>(
         &mut self,
@@ -3842,10 +3842,11 @@ impl DirectOverloadPass<'_> {
                 *indexes = rest;
                 true
             }
-            Self::Variadic if !overload.variadic_argument_matched_to_variadic_parameter => false,
-            Self::Variadic | Self::LiteralCompatible => {
-                !overload.has_disjoint_literal_argument(db, arguments)
+            Self::Variadic => {
+                overload.variadic_argument_matched_to_variadic_parameter
+                    && !overload.has_disjoint_literal_argument(db, arguments)
             }
+            Self::LiteralCompatible => !overload.has_disjoint_literal_argument(db, arguments),
         }
     }
 }
@@ -4601,12 +4602,12 @@ impl<'db> CallableBinding<'db> {
 
         let argument_expansions = call_arguments.expansions(db, env);
         let pass = if self.should_retry_after_provisional_arity(&argument_expansions) {
-            DirectOverloadPass::ProvisionalArity
+            OverloadTypeCheckingPass::ProvisionalArity
         } else {
             match mode {
-                CheckTypesMode::Finalize => DirectOverloadPass::Variadic,
+                CheckTypesMode::Finalize => OverloadTypeCheckingPass::Variadic,
                 CheckTypesMode::SignatureDetails | CheckTypesMode::Provisional => {
-                    DirectOverloadPass::All
+                    OverloadTypeCheckingPass::All
                 }
             }
         };
@@ -4631,7 +4632,7 @@ impl<'db> CallableBinding<'db> {
         &'a mut self,
         check: OverloadCheckContext<'a, 'db>,
         call_arguments: &CallArguments<'_, 'db>,
-        mut pass: DirectOverloadPass<'_>,
+        mut pass: OverloadTypeCheckingPass<'_>,
     ) -> Option<PendingOverloadCheck<'a, 'db>> {
         let OverloadCheckContext {
             db,
@@ -4651,7 +4652,8 @@ impl<'db> CallableBinding<'db> {
         // provisional. If we have an arity-2 overload and an arity-3 overload, and the call has
         // `*arg` where `arg` is a union of a 2-tuple and a 3-tuple, we shouldn't eliminate any
         // overload for arity reasons before trying argument expansion.
-        let overloads_for_expansion = if matches!(pass, DirectOverloadPass::ProvisionalArity) {
+        let overloads_for_expansion = if matches!(pass, OverloadTypeCheckingPass::ProvisionalArity)
+        {
             // We will retry all overloads after argument expansion.
             (0..self.overloads.len()).collect()
         } else {
@@ -4678,10 +4680,10 @@ impl<'db> CallableBinding<'db> {
 
         // Step 2: Evaluate each remaining overload as a regular (non-overloaded) call to determine
         // whether it is compatible with the supplied argument list.
-        if matches!(pass, DirectOverloadPass::Variadic)
+        if matches!(pass, OverloadTypeCheckingPass::Variadic)
             && !self.prefers_variadic_overloads(&overloads_for_expansion)
         {
-            pass = DirectOverloadPass::LiteralCompatible;
+            pass = OverloadTypeCheckingPass::LiteralCompatible;
         }
 
         let mut deferred = SmallVec::<[usize; 4]>::new();
@@ -4698,7 +4700,7 @@ impl<'db> CallableBinding<'db> {
             }
 
             match pass {
-                DirectOverloadPass::ProvisionalArity => break,
+                OverloadTypeCheckingPass::ProvisionalArity => break,
                 _ if found_match => {
                     for index in deferred {
                         self.overloads[index].mark_as_unmatched_overload();
@@ -4706,10 +4708,10 @@ impl<'db> CallableBinding<'db> {
                     self.resolve_direct_match(check, call_arguments);
                     return None;
                 }
-                DirectOverloadPass::Variadic if !deferred.is_empty() => {
+                OverloadTypeCheckingPass::Variadic if !deferred.is_empty() => {
                     // No preferred overload matched, so step 4 can't rule out any others.
                     // Failed overloads are already excluded by `matching_overloads_mut`.
-                    pass = DirectOverloadPass::LiteralCompatible;
+                    pass = OverloadTypeCheckingPass::LiteralCompatible;
                     deferred.clear();
                 }
                 _ => break,

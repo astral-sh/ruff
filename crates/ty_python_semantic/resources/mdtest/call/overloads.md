@@ -1681,6 +1681,41 @@ def _(foo: Foo, kwargs: dict[str, int]):
     reveal_type(f(**kwargs))  # revealed: tuple[int, ...]
 ```
 
+### Recursive attribute inference
+
+Only the first overload can match because each node's path contains a string. Checking the variadic
+overload first enters the inference cycle through `path` instead of `name`. We lose the `str` from
+`"root"` and incorrectly select the variadic overload.
+
+```py
+from typing import Protocol, overload
+
+class Named(Protocol):
+    name: str
+    path: tuple[str]
+
+class HasIntPath(Protocol):
+    path: tuple[int]
+
+@overload
+def visit(item: Named, x: int, /) -> int: ...
+@overload
+def visit(item: HasIntPath, *xs: int) -> str: ...
+def visit(item, *xs):
+    return 0 if isinstance(item.path[0], str) else "visited"
+
+class Node:
+    def __init__(self, parent: "Node | None", xs: list[int]):
+        if parent is not None:
+            # TODO: We should infer int for this call.
+            # error: [invalid-assignment] "Object of type `str` is not assignable to `int`"
+            count: int = visit(parent, *xs)
+            # TODO: This assignment should fail because the path contains a string.
+            depth: int = parent.path[0]
+        self.name = parent.path[0] if parent else "root"
+        self.path = (self.name,)
+```
+
 ## Filtering based on `Any` / `Unknown`
 
 This is the step 5 of the overload call evaluation algorithm which specifies that:

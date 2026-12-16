@@ -1480,6 +1480,19 @@ def test(xs: list[int], ys: list[str]) -> tuple[int, int, str]:
     assert_file_diagnostics(&db, "/src/main.py", &[]);
     let events = db.take_salsa_events();
     assert_function_query_was_not_run_by_name(&db, "infer_generic_arguments", None, &events);
+
+    // If the variadic overload rejects the element type for mode 2, we need generic inference.
+    db.write_dedented(
+        "/src/fallback.py",
+        r#"
+from typing_extensions import reveal_type
+from api import f
+
+def test(xs: list[bytes]):
+    reveal_type(f(2, *xs))
+"#,
+    )?;
+    assert_revealed_type(&db, "/src/fallback.py", "bytes");
     Ok(())
 }
 
