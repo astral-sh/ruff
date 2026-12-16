@@ -235,7 +235,7 @@ fn is_method_receiver(
         return false;
     };
 
-    if binding.range != first_parameter.parameter.name.range() {
+    if binding.range != first_parameter.name.range() {
         return false;
     }
 

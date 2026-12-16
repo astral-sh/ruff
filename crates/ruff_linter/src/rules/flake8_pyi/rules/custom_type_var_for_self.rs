@@ -343,7 +343,7 @@ fn replace_custom_typevar_with_self(
     importer: &TypingImporter,
     function_def: &ast::StmtFunctionDef,
     custom_typevar: TypeVar,
-    self_or_cls_parameter: &ast::ParameterWithDefault,
+    self_or_cls_parameter: &ast::Parameter,
     self_or_cls_annotation: &ast::Expr,
 ) -> anyhow::Result<Fix> {
     // (1) Import `Self` (if necessary)

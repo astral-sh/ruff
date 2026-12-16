@@ -3,7 +3,7 @@
 use ruff_python_ast::helpers::{any_over_expr, map_subscript};
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::{
-    self as ast, Expr, ExprCall, ExprName, Operator, ParameterItem, Stmt, StmtAssign,
+    self as ast, Expr, ExprCall, ExprName, Operator, ParameterRole, Stmt, StmtAssign,
 };
 use ruff_python_stdlib::typing::{
     as_pep_585_generic, is_immutable_generic_type, is_immutable_non_generic_type,
@@ -708,21 +708,21 @@ pub fn check_type<T: TypeChecker>(binding: &Binding, semantic: &SemanticModel) -
 
         BindingKind::Argument => match binding.statement(semantic) {
             Some(Stmt::FunctionDef(ast::StmtFunctionDef { parameters, .. })) => {
-                let Some(item) = parameters.item_containing(binding.range()) else {
+                let Some(param) = parameters.item_containing(binding.range()) else {
                     return false;
                 };
                 // The binding can belong to a lambda inside a parameter's default.
-                if item.as_ref().name().range() != binding.range() {
+                if param.name.range() != binding.range() {
                     return false;
                 }
                 // In `def f(*args: int, **kwargs: str)`, the annotations describe the
                 // elements, while `args` and `kwargs` themselves are a tuple and a dict.
-                match item {
-                    ParameterItem::Vararg(_) => T::match_variadic_type(PythonType::Tuple),
-                    ParameterItem::Kwarg(_) => T::match_variadic_type(PythonType::Dict),
-                    ParameterItem::PositionalOnly(param)
-                    | ParameterItem::PositionalOrKeyword(param)
-                    | ParameterItem::KeywordOnly(param) => param
+                match param.role {
+                    ParameterRole::Vararg => T::match_variadic_type(PythonType::Tuple),
+                    ParameterRole::Kwarg => T::match_variadic_type(PythonType::Dict),
+                    ParameterRole::PositionalOnly
+                    | ParameterRole::PositionalOrKeyword
+                    | ParameterRole::KeywordOnly => param
                         .annotation()
                         .is_some_and(|annotation| T::match_annotation(annotation, semantic)),
                 }

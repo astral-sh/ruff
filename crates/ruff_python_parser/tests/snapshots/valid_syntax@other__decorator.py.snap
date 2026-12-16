@@ -471,23 +471,18 @@ Module(
                                             range: 222..223,
                                             node_index: NodeIndex(None),
                                             items: [
-                                                PositionalOrKeyword(
-                                                    ParameterWithDefault {
+                                                Parameter {
+                                                    range: 222..223,
+                                                    node_index: NodeIndex(None),
+                                                    role: PositionalOrKeyword,
+                                                    name: Identifier {
+                                                        id: Name("x"),
                                                         range: 222..223,
                                                         node_index: NodeIndex(None),
-                                                        parameter: Parameter {
-                                                            range: 222..223,
-                                                            node_index: NodeIndex(None),
-                                                            name: Identifier {
-                                                                id: Name("x"),
-                                                                range: 222..223,
-                                                                node_index: NodeIndex(None),
-                                                            },
-                                                            annotation: None,
-                                                        },
-                                                        default: None,
                                                     },
-                                                ),
+                                                    annotation: None,
+                                                    default: None,
+                                                },
                                             ],
                                         },
                                     ),

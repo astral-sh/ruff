@@ -1382,12 +1382,8 @@ impl<'a> Visitor<'a> for Checker<'a> {
                         self.semantic(),
                     );
 
-                // The default values of the parameters needs to be evaluated in the enclosing
-                // scope.
-                for default in parameters
-                    .iter_non_variadic_params()
-                    .filter_map(ast::ParameterWithDefault::default)
-                {
+                // Evaluate parameter defaults in the enclosing scope.
+                for default in parameters.iter().filter_map(Parameter::default) {
                     self.visit_expr(default);
                 }
 
@@ -1418,7 +1414,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
 
                 // The AST checker runs only on syntactically valid modules, so parameters
                 // are already in binding order.
-                for parameter in parameters.iter() {
+                for parameter in parameters.as_ref() {
                     if let Some(expr) = parameter.annotation() {
                         if singledispatch && !parameter.is_variadic() {
                             self.visit_runtime_required_annotation(expr);
@@ -1931,10 +1927,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
             ) => {
                 // Visit the default arguments, but avoid the body, which will be deferred.
                 if let Some(parameters) = parameters {
-                    for default in parameters
-                        .iter_non_variadic_params()
-                        .filter_map(|param| param.default.as_deref())
-                    {
+                    for default in parameters.iter().filter_map(Parameter::default) {
                         self.visit_expr(default);
                     }
                 }
@@ -2472,8 +2465,8 @@ impl<'a> Visitor<'a> for Checker<'a> {
         // Step 1: Binding.
         // Bind, but intentionally avoid walking default expressions, as we handle them
         // upstream.
-        for parameter in parameters.iter() {
-            self.visit_parameter(parameter.as_parameter());
+        for parameter in parameters {
+            self.visit_parameter(parameter);
         }
 
         // Step 4: Analysis

@@ -1564,9 +1564,8 @@ impl<'m> ContextCursor<'m> {
             ast::AnyNodeRef::Arguments(args) => {
                 args.args.iter().any(contains) || args.keywords.iter().any(|kw| contains(&kw.value))
             }
-            ast::AnyNodeRef::Parameter(param) => param.annotation.as_deref().is_some_and(contains),
-            ast::AnyNodeRef::ParameterWithDefault(param) => {
-                param.default.as_deref().is_some_and(contains)
+            ast::AnyNodeRef::Parameter(param) => {
+                param.annotation().is_some_and(contains) || param.default().is_some_and(contains)
             }
             _ => false,
         }

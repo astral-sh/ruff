@@ -61,7 +61,7 @@ use std::fmt::{self, Formatter};
 use ty_module_resolver::{
     KnownModule, Module, ModuleName, SearchPath, file_to_module, resolve_real_shadowable_module,
 };
-use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinitionNodeKind};
+use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::place::{PlaceTable, ScopedPlaceId};
 use ty_python_core::{ProgramFile, global_scope, place_table, use_def_map};
 
@@ -2275,26 +2275,15 @@ fn assignment_declaration_annotation<'db>(
         DefinitionKind::AnnotatedAssignment(assignment) => {
             Some((assignment.annotation(context.module()), kind))
         }
-        DefinitionKind::Parameter(ParameterDefinitionNodeKind::Parameter(parameter)) => parameter
-            .node(context.module())
-            .parameter
-            .annotation
-            .as_deref()
-            .map(|annotation| (annotation, DeclarationKind::Regular)),
-        DefinitionKind::Parameter(ParameterDefinitionNodeKind::VariadicPositionalParameter(
-            parameter,
-        )) => parameter
-            .node(context.module())
-            .annotation
-            .as_deref()
-            .map(|annotation| (annotation, DeclarationKind::VariadicParameter)),
-        DefinitionKind::Parameter(ParameterDefinitionNodeKind::VariadicKeywordParameter(
-            parameter,
-        )) => parameter
-            .node(context.module())
-            .annotation
-            .as_deref()
-            .map(|annotation| (annotation, DeclarationKind::KeywordVariadicParameter)),
+        DefinitionKind::Parameter(parameter) => {
+            let parameter = parameter.node(context.module());
+            let kind = match parameter.role {
+                ast::ParameterRole::Vararg => DeclarationKind::VariadicParameter,
+                ast::ParameterRole::Kwarg => DeclarationKind::KeywordVariadicParameter,
+                _ => DeclarationKind::Regular,
+            };
+            Some((parameter.annotation()?, kind))
+        }
         DefinitionKind::Import(_)
         | DefinitionKind::ImportFrom(_)
         | DefinitionKind::ImportFromSubmodule(_)

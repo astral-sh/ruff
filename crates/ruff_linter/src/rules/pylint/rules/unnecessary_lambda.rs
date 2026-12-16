@@ -1,6 +1,6 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::visitor::Visitor;
-use ruff_python_ast::{self as ast, ArgOrKeyword, Expr, ExprLambda, ParameterItem, visitor};
+use ruff_python_ast::{self as ast, ArgOrKeyword, Expr, ExprLambda, ParameterRole, visitor};
 use ruff_text_size::Ranged;
 
 use crate::checkers::ast::Checker;
@@ -153,19 +153,19 @@ pub(crate) fn unnecessary_lambda(checker: &Checker, lambda: &ExprLambda) {
 fn forwards_arguments(parameters: &ast::Parameters, arguments: &ast::Arguments) -> bool {
     let mut vararg = None;
     let mut kwarg = None;
-    let mut positional = parameters.items.iter().filter_map(|item| match item {
-        ParameterItem::PositionalOrKeyword(parameter) => Some(parameter),
-        ParameterItem::Vararg(parameter) => {
+    let mut positional = parameters.iter().filter(|&parameter| match parameter.role {
+        ParameterRole::PositionalOrKeyword => true,
+        ParameterRole::Vararg => {
             // Parameter lookup selects the first `*` parameter on parser recovery.
             vararg.get_or_insert(parameter);
-            None
+            false
         }
-        ParameterItem::Kwarg(parameter) => {
+        ParameterRole::Kwarg => {
             // It selects the last `**` parameter.
             kwarg = Some(parameter);
-            None
+            false
         }
-        ParameterItem::PositionalOnly(_) | ParameterItem::KeywordOnly(_) => None,
+        ParameterRole::PositionalOnly | ParameterRole::KeywordOnly => false,
     });
     let mut starred = None;
     let mut keyword = None;
@@ -176,9 +176,7 @@ fn forwards_arguments(parameters: &ast::Parameters, arguments: &ast::Arguments) 
                     let Some(parameter) = positional.next() else {
                         return false;
                     };
-                    if parameter.default.is_some()
-                        || parameter.parameter.name.as_str() != name.id.as_str()
-                    {
+                    if parameter.default.is_some() || parameter.name.as_str() != name.id.as_str() {
                         return false;
                     }
                     continue;

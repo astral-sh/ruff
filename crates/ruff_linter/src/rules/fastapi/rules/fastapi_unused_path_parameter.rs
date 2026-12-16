@@ -5,7 +5,7 @@ use regex::{CaptureMatches, Regex};
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast as ast;
-use ruff_python_ast::{Arguments, Expr, ExprCall, ExprSubscript, Parameter, ParameterWithDefault};
+use ruff_python_ast::{Arguments, Expr, ExprCall, ExprSubscript, Parameter};
 use ruff_python_semantic::{BindingKind, Modules, ScopeKind, SemanticModel};
 use ruff_python_stdlib::identifiers::is_identifier;
 use ruff_text_size::{Ranged, TextSize};
@@ -147,17 +147,11 @@ pub(crate) fn fastapi_unused_path_parameter(
     let mut named_args = vec![];
     let mut positional_only_args = vec![];
 
-    for item in &function_def.parameters.items {
-        let parameter_with_default = match item {
-            ast::ParameterItem::PositionalOnly(param) => {
-                positional_only_args.push(param.name().as_str());
-                continue;
-            }
-            ast::ParameterItem::PositionalOrKeyword(param)
-            | ast::ParameterItem::KeywordOnly(param) => param,
-            ast::ParameterItem::Vararg(_) | ast::ParameterItem::Kwarg(_) => continue,
-        };
-        let ParameterWithDefault { parameter, .. } = parameter_with_default;
+    for parameter in function_def.parameters.iter_non_variadic_params() {
+        if parameter.role == ast::ParameterRole::PositionalOnly {
+            positional_only_args.push(parameter.name().as_str());
+            continue;
+        }
 
         if let Some(alias) = parameter_alias(parameter, checker.semantic()) {
             named_args.push(alias);
@@ -165,9 +159,7 @@ pub(crate) fn fastapi_unused_path_parameter(
             named_args.push(parameter.name.as_str());
         }
 
-        let Some(dependency) =
-            Dependency::from_parameter(parameter_with_default, checker.semantic())
-        else {
+        let Some(dependency) = Dependency::from_parameter(parameter, checker.semantic()) else {
             continue;
         };
 
@@ -258,10 +250,7 @@ impl<'a> Dependency<'a> {
     ///     #  ^^^   ^^^^^^^^^
     /// ): ...
     /// ```
-    fn from_parameter(
-        parameter: &'a ParameterWithDefault,
-        semantic: &SemanticModel<'a>,
-    ) -> Option<Self> {
+    fn from_parameter(parameter: &'a Parameter, semantic: &SemanticModel<'a>) -> Option<Self> {
         if let Some(dependency) = parameter
             .default()
             .and_then(|default| Self::from_default(default, parameter.annotation(), semantic))

@@ -84,47 +84,42 @@ Module(
                         range: 74..89,
                         node_index: NodeIndex(None),
                         items: [
-                            PositionalOrKeyword(
-                                ParameterWithDefault {
-                                    range: 75..88,
+                            Parameter {
+                                range: 75..88,
+                                node_index: NodeIndex(None),
+                                role: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("arg"),
+                                    range: 75..78,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 75..88,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("arg"),
-                                            range: 75..78,
+                                },
+                                annotation: Some(
+                                    Named(
+                                        ExprNamed {
                                             node_index: NodeIndex(None),
-                                        },
-                                        annotation: Some(
-                                            Named(
-                                                ExprNamed {
+                                            range: 81..87,
+                                            target: Name(
+                                                ExprName {
                                                     node_index: NodeIndex(None),
-                                                    range: 81..87,
-                                                    target: Name(
-                                                        ExprName {
-                                                            node_index: NodeIndex(None),
-                                                            range: 81..82,
-                                                            id: Name("x"),
-                                                            ctx: Store,
-                                                        },
-                                                    ),
-                                                    value: NumberLiteral(
-                                                        ExprNumberLiteral {
-                                                            node_index: NodeIndex(None),
-                                                            range: 86..87,
-                                                            value: Int(
-                                                                1,
-                                                            ),
-                                                        },
+                                                    range: 81..82,
+                                                    id: Name("x"),
+                                                    ctx: Store,
+                                                },
+                                            ),
+                                            value: NumberLiteral(
+                                                ExprNumberLiteral {
+                                                    node_index: NodeIndex(None),
+                                                    range: 86..87,
+                                                    value: Int(
+                                                        1,
                                                     ),
                                                 },
                                             ),
-                                        ),
-                                    },
-                                    default: None,
-                                },
-                            ),
+                                        },
+                                    ),
+                                ),
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,
@@ -179,41 +174,36 @@ Module(
                                     range: 117..131,
                                     node_index: NodeIndex(None),
                                     items: [
-                                        PositionalOrKeyword(
-                                            ParameterWithDefault {
-                                                range: 118..130,
+                                        Parameter {
+                                            range: 118..130,
+                                            node_index: NodeIndex(None),
+                                            role: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("x"),
+                                                range: 118..119,
                                                 node_index: NodeIndex(None),
-                                                parameter: Parameter {
-                                                    range: 118..130,
-                                                    node_index: NodeIndex(None),
-                                                    name: Identifier {
-                                                        id: Name("x"),
-                                                        range: 118..119,
-                                                        node_index: NodeIndex(None),
-                                                    },
-                                                    annotation: Some(
-                                                        Yield(
-                                                            ExprYield {
-                                                                node_index: NodeIndex(None),
-                                                                range: 122..129,
-                                                                value: Some(
-                                                                    NumberLiteral(
-                                                                        ExprNumberLiteral {
-                                                                            node_index: NodeIndex(None),
-                                                                            range: 128..129,
-                                                                            value: Int(
-                                                                                1,
-                                                                            ),
-                                                                        },
-                                                                    ),
-                                                                ),
-                                                            },
-                                                        ),
-                                                    ),
-                                                },
-                                                default: None,
                                             },
-                                        ),
+                                            annotation: Some(
+                                                Yield(
+                                                    ExprYield {
+                                                        node_index: NodeIndex(None),
+                                                        range: 122..129,
+                                                        value: Some(
+                                                            NumberLiteral(
+                                                                ExprNumberLiteral {
+                                                                    node_index: NodeIndex(None),
+                                                                    range: 128..129,
+                                                                    value: Int(
+                                                                        1,
+                                                                    ),
+                                                                },
+                                                            ),
+                                                        ),
+                                                    },
+                                                ),
+                                            ),
+                                            default: None,
+                                        },
                                     ],
                                 },
                                 returns: None,
@@ -301,39 +291,34 @@ Module(
                                     range: 176..195,
                                     node_index: NodeIndex(None),
                                     items: [
-                                        PositionalOrKeyword(
-                                            ParameterWithDefault {
-                                                range: 177..194,
+                                        Parameter {
+                                            range: 177..194,
+                                            node_index: NodeIndex(None),
+                                            role: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("x"),
+                                                range: 177..178,
                                                 node_index: NodeIndex(None),
-                                                parameter: Parameter {
-                                                    range: 177..194,
-                                                    node_index: NodeIndex(None),
-                                                    name: Identifier {
-                                                        id: Name("x"),
-                                                        range: 177..178,
+                                            },
+                                            annotation: Some(
+                                                YieldFrom(
+                                                    ExprYieldFrom {
                                                         node_index: NodeIndex(None),
-                                                    },
-                                                    annotation: Some(
-                                                        YieldFrom(
-                                                            ExprYieldFrom {
+                                                        range: 181..193,
+                                                        value: NumberLiteral(
+                                                            ExprNumberLiteral {
                                                                 node_index: NodeIndex(None),
-                                                                range: 181..193,
-                                                                value: NumberLiteral(
-                                                                    ExprNumberLiteral {
-                                                                        node_index: NodeIndex(None),
-                                                                        range: 192..193,
-                                                                        value: Int(
-                                                                            1,
-                                                                        ),
-                                                                    },
+                                                                range: 192..193,
+                                                                value: Int(
+                                                                    1,
                                                                 ),
                                                             },
                                                         ),
-                                                    ),
-                                                },
-                                                default: None,
-                                            },
-                                        ),
+                                                    },
+                                                ),
+                                            ),
+                                            default: None,
+                                        },
                                     ],
                                 },
                                 returns: None,
@@ -491,39 +476,34 @@ Module(
                                     range: 294..310,
                                     node_index: NodeIndex(None),
                                     items: [
-                                        PositionalOrKeyword(
-                                            ParameterWithDefault {
-                                                range: 295..309,
+                                        Parameter {
+                                            range: 295..309,
+                                            node_index: NodeIndex(None),
+                                            role: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("arg"),
+                                                range: 295..298,
                                                 node_index: NodeIndex(None),
-                                                parameter: Parameter {
-                                                    range: 295..309,
-                                                    node_index: NodeIndex(None),
-                                                    name: Identifier {
-                                                        id: Name("arg"),
-                                                        range: 295..298,
+                                            },
+                                            annotation: Some(
+                                                Await(
+                                                    ExprAwait {
                                                         node_index: NodeIndex(None),
-                                                    },
-                                                    annotation: Some(
-                                                        Await(
-                                                            ExprAwait {
+                                                        range: 301..308,
+                                                        value: NumberLiteral(
+                                                            ExprNumberLiteral {
                                                                 node_index: NodeIndex(None),
-                                                                range: 301..308,
-                                                                value: NumberLiteral(
-                                                                    ExprNumberLiteral {
-                                                                        node_index: NodeIndex(None),
-                                                                        range: 307..308,
-                                                                        value: Int(
-                                                                            1,
-                                                                        ),
-                                                                    },
+                                                                range: 307..308,
+                                                                value: Int(
+                                                                    1,
                                                                 ),
                                                             },
                                                         ),
-                                                    ),
-                                                },
-                                                default: None,
-                                            },
-                                        ),
+                                                    },
+                                                ),
+                                            ),
+                                            default: None,
+                                        },
                                     ],
                                 },
                                 returns: None,

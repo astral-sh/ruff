@@ -5,7 +5,7 @@ use crate::{FixAvailability, Violation};
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::{
-    Arguments, Expr, ExprAttribute, ExprCall, Identifier, ParameterItem, StmtFunctionDef,
+    Arguments, Expr, ExprAttribute, ExprCall, Identifier, ParameterRole, StmtFunctionDef,
 };
 use ruff_python_semantic::Modules;
 use ruff_python_semantic::analyze::typing;
@@ -119,21 +119,20 @@ pub(crate) fn airflow_3_incompatible_method_signature_def(
             )
         },
     ) {
-        let parameters = &function_def.parameters;
         let mut positional_count = 0;
         let mut has_ti_key = false;
-        for item in &parameters.items {
-            match item {
-                ParameterItem::PositionalOnly(p) | ParameterItem::PositionalOrKeyword(p) => {
+        for parameter in function_def.parameters.as_ref() {
+            match parameter.role {
+                ParameterRole::PositionalOnly | ParameterRole::PositionalOrKeyword => {
                     positional_count += 1;
                     if positional_count == 3 {
-                        has_ti_key = p.name().as_str() == "ti_key";
+                        has_ti_key = parameter.name().as_str() == "ti_key";
                     } else if positional_count > 3 {
                         break;
                     }
                 }
-                ParameterItem::KeywordOnly(p) if positional_count < 3 => {
-                    has_ti_key |= p.name().as_str() == "ti_key";
+                ParameterRole::KeywordOnly if positional_count < 3 => {
+                    has_ti_key |= parameter.name().as_str() == "ti_key";
                 }
                 _ => {}
             }

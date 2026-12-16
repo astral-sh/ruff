@@ -26,39 +26,34 @@ Module(
                         range: 7..18,
                         node_index: NodeIndex(None),
                         items: [
-                            PositionalOrKeyword(
-                                ParameterWithDefault {
-                                    range: 8..17,
+                            Parameter {
+                                range: 8..17,
+                                node_index: NodeIndex(None),
+                                role: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("arg"),
+                                    range: 8..11,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 8..17,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("arg"),
-                                            range: 8..11,
+                                },
+                                annotation: Some(
+                                    Starred(
+                                        ExprStarred {
                                             node_index: NodeIndex(None),
-                                        },
-                                        annotation: Some(
-                                            Starred(
-                                                ExprStarred {
+                                            range: 13..17,
+                                            value: Name(
+                                                ExprName {
                                                     node_index: NodeIndex(None),
-                                                    range: 13..17,
-                                                    value: Name(
-                                                        ExprName {
-                                                            node_index: NodeIndex(None),
-                                                            range: 14..17,
-                                                            id: Name("int"),
-                                                            ctx: Load,
-                                                        },
-                                                    ),
+                                                    range: 14..17,
+                                                    id: Name("int"),
                                                     ctx: Load,
                                                 },
                                             ),
-                                        ),
-                                    },
-                                    default: None,
-                                },
-                            ),
+                                            ctx: Load,
+                                        },
+                                    ),
+                                ),
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,
@@ -94,40 +89,35 @@ Module(
                         range: 31..47,
                         node_index: NodeIndex(None),
                         items: [
-                            PositionalOrKeyword(
-                                ParameterWithDefault {
-                                    range: 32..46,
+                            Parameter {
+                                range: 32..46,
+                                node_index: NodeIndex(None),
+                                role: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("arg"),
+                                    range: 32..35,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 32..46,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("arg"),
-                                            range: 32..35,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: Some(
-                                            Yield(
-                                                ExprYield {
-                                                    node_index: NodeIndex(None),
-                                                    range: 37..46,
-                                                    value: Some(
-                                                        Name(
-                                                            ExprName {
-                                                                node_index: NodeIndex(None),
-                                                                range: 43..46,
-                                                                id: Name("int"),
-                                                                ctx: Load,
-                                                            },
-                                                        ),
-                                                    ),
-                                                },
-                                            ),
-                                        ),
-                                    },
-                                    default: None,
                                 },
-                            ),
+                                annotation: Some(
+                                    Yield(
+                                        ExprYield {
+                                            node_index: NodeIndex(None),
+                                            range: 37..46,
+                                            value: Some(
+                                                Name(
+                                                    ExprName {
+                                                        node_index: NodeIndex(None),
+                                                        range: 43..46,
+                                                        id: Name("int"),
+                                                        ctx: Load,
+                                                    },
+                                                ),
+                                            ),
+                                        },
+                                    ),
+                                ),
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,
@@ -163,49 +153,39 @@ Module(
                         range: 60..75,
                         node_index: NodeIndex(None),
                         items: [
-                            PositionalOrKeyword(
-                                ParameterWithDefault {
-                                    range: 61..67,
+                            Parameter {
+                                range: 61..67,
+                                node_index: NodeIndex(None),
+                                role: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("arg"),
+                                    range: 61..64,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 61..67,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("arg"),
-                                            range: 61..64,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: Some(
-                                            Name(
-                                                ExprName {
-                                                    node_index: NodeIndex(None),
-                                                    range: 66..67,
-                                                    id: Name("x"),
-                                                    ctx: Load,
-                                                },
-                                            ),
-                                        ),
-                                    },
-                                    default: None,
                                 },
-                            ),
-                            PositionalOrKeyword(
-                                ParameterWithDefault {
+                                annotation: Some(
+                                    Name(
+                                        ExprName {
+                                            node_index: NodeIndex(None),
+                                            range: 66..67,
+                                            id: Name("x"),
+                                            ctx: Load,
+                                        },
+                                    ),
+                                ),
+                                default: None,
+                            },
+                            Parameter {
+                                range: 71..74,
+                                node_index: NodeIndex(None),
+                                role: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("int"),
                                     range: 71..74,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 71..74,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("int"),
-                                            range: 71..74,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: None,
-                                    },
-                                    default: None,
                                 },
-                            ),
+                                annotation: None,
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,

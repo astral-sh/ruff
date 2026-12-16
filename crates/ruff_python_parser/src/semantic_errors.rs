@@ -485,10 +485,7 @@ impl SemanticSyntaxChecker {
                 } else {
                     return;
                 }
-                for param in parameters
-                    .iter()
-                    .filter_map(ast::AnyParameterRef::annotation)
-                {
+                for param in parameters.iter().filter_map(ast::Parameter::annotation) {
                     visitor.visit_expr(param);
                 }
                 if let Some(returns) = returns {
@@ -782,7 +779,7 @@ impl SemanticSyntaxChecker {
         let mut all_arg_names =
             FxHashSet::with_capacity_and_hasher(parameters.len(), FxBuildHasher);
 
-        for parameter in parameters.iter() {
+        for parameter in parameters {
             let range = parameter.name().range();
             let param_name = parameter.name().as_str();
             if !all_arg_names.insert(param_name) {

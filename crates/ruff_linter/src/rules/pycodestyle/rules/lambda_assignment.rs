@@ -203,11 +203,10 @@ fn function(
     if let Some(annotation) = annotation {
         if let Some((arg_types, return_type)) = extract_types(annotation, checker.semantic()) {
             let mut parameters = parameters;
-            let positional = parameters.items.iter_mut().filter_map(|item| match item {
-                ast::ParameterItem::PositionalOnly(p)
-                | ast::ParameterItem::PositionalOrKeyword(p) => Some(&mut p.parameter),
-                _ => None,
-            });
+            let positional = parameters
+                .items
+                .iter_mut()
+                .filter(|parameter| parameter.is_positional());
             for (idx, parameter) in positional.enumerate() {
                 parameter.annotation = arg_types.get(idx).cloned().map(Box::new);
             }

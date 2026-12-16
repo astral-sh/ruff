@@ -8,9 +8,8 @@ use ruff_python_ast::{
     self as ast, Alias, AnyStringFlags, ArgOrKeyword, BoolOp, BytesLiteralFlags, CmpOp,
     Comprehension, ConversionFlag, DebugText, ExceptHandler, Expr, Identifier, MatchCase, Operator,
     Parameter, Parameters, Pattern, PatternOrKeyword, Singleton, Stmt, StringFlags, Suite,
-    TypeParam, TypeParamParamSpec, TypeParamTypeVar, TypeParamTypeVarTuple, WithItem,
+    TypeParam, TypeParamParamSpec, TypeParamTypeVar, TypeParamTypeVarTuple, TypeParams, WithItem,
 };
-use ruff_python_ast::{ParameterWithDefault, TypeParams};
 use ruff_python_literal::escape::{AsciiEscape, Escape, UnicodeEscape};
 use ruff_source_file::LineEnding;
 
@@ -1403,34 +1402,23 @@ impl<'a> Generator<'a> {
             .rposition(|role| role == ast::ParameterRole::PositionalOnly);
         let mut seen_star = false;
 
-        for (index, item) in parameters.items.iter().enumerate() {
+        for (index, parameter) in parameters.iter().enumerate() {
             self.p_delim(&mut first, ", ");
-            match item {
-                ast::ParameterItem::PositionalOnly(p) => {
-                    self.unparse_parameter_with_default(p);
-                    if slash_after == Some(index) {
-                        self.p(", /");
-                    }
-                }
-                ast::ParameterItem::PositionalOrKeyword(p) => {
-                    self.unparse_parameter_with_default(p);
-                }
-                ast::ParameterItem::Vararg(p) => {
+            match parameter.role {
+                ast::ParameterRole::Vararg => {
                     self.p("*");
-                    self.unparse_parameter(p);
                     seen_star = true;
                 }
-                ast::ParameterItem::KeywordOnly(p) => {
-                    if !seen_star {
-                        self.p("*, ");
-                        seen_star = true;
-                    }
-                    self.unparse_parameter_with_default(p);
+                ast::ParameterRole::KeywordOnly if !seen_star => {
+                    self.p("*, ");
+                    seen_star = true;
                 }
-                ast::ParameterItem::Kwarg(p) => {
-                    self.p("**");
-                    self.unparse_parameter(p);
-                }
+                ast::ParameterRole::Kwarg => self.p("**"),
+                _ => {}
+            }
+            self.unparse_parameter(parameter);
+            if slash_after == Some(index) {
+                self.p(", /");
             }
         }
     }
@@ -1441,11 +1429,7 @@ impl<'a> Generator<'a> {
             self.p(": ");
             self.unparse_expr(ann, precedence::COMMA);
         }
-    }
-
-    fn unparse_parameter_with_default(&mut self, parameter_with_default: &ParameterWithDefault) {
-        self.unparse_parameter(&parameter_with_default.parameter);
-        if let Some(default) = &parameter_with_default.default {
+        if let Some(default) = &parameter.default {
             self.p("=");
             self.unparse_expr(default, precedence::COMMA);
         }

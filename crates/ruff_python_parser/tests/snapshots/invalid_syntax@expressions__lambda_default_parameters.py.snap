@@ -23,67 +23,52 @@ Module(
                                     range: 7..17,
                                     node_index: NodeIndex(None),
                                     items: [
-                                        PositionalOrKeyword(
-                                            ParameterWithDefault {
+                                        Parameter {
+                                            range: 7..8,
+                                            node_index: NodeIndex(None),
+                                            role: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("a"),
                                                 range: 7..8,
                                                 node_index: NodeIndex(None),
-                                                parameter: Parameter {
-                                                    range: 7..8,
-                                                    node_index: NodeIndex(None),
-                                                    name: Identifier {
-                                                        id: Name("a"),
-                                                        range: 7..8,
-                                                        node_index: NodeIndex(None),
-                                                    },
-                                                    annotation: None,
-                                                },
-                                                default: None,
                                             },
-                                        ),
-                                        PositionalOrKeyword(
-                                            ParameterWithDefault {
-                                                range: 10..14,
+                                            annotation: None,
+                                            default: None,
+                                        },
+                                        Parameter {
+                                            range: 10..14,
+                                            node_index: NodeIndex(None),
+                                            role: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("b"),
+                                                range: 10..11,
                                                 node_index: NodeIndex(None),
-                                                parameter: Parameter {
-                                                    range: 10..11,
-                                                    node_index: NodeIndex(None),
-                                                    name: Identifier {
-                                                        id: Name("b"),
-                                                        range: 10..11,
-                                                        node_index: NodeIndex(None),
-                                                    },
-                                                    annotation: None,
-                                                },
-                                                default: Some(
-                                                    NumberLiteral(
-                                                        ExprNumberLiteral {
-                                                            node_index: NodeIndex(None),
-                                                            range: 12..14,
-                                                            value: Int(
-                                                                20,
-                                                            ),
-                                                        },
-                                                    ),
-                                                ),
                                             },
-                                        ),
-                                        PositionalOrKeyword(
-                                            ParameterWithDefault {
+                                            annotation: None,
+                                            default: Some(
+                                                NumberLiteral(
+                                                    ExprNumberLiteral {
+                                                        node_index: NodeIndex(None),
+                                                        range: 12..14,
+                                                        value: Int(
+                                                            20,
+                                                        ),
+                                                    },
+                                                ),
+                                            ),
+                                        },
+                                        Parameter {
+                                            range: 16..17,
+                                            node_index: NodeIndex(None),
+                                            role: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("c"),
                                                 range: 16..17,
                                                 node_index: NodeIndex(None),
-                                                parameter: Parameter {
-                                                    range: 16..17,
-                                                    node_index: NodeIndex(None),
-                                                    name: Identifier {
-                                                        id: Name("c"),
-                                                        range: 16..17,
-                                                        node_index: NodeIndex(None),
-                                                    },
-                                                    annotation: None,
-                                                },
-                                                default: None,
                                             },
-                                        ),
+                                            annotation: None,
+                                            default: None,
+                                        },
                                     ],
                                 },
                             ),

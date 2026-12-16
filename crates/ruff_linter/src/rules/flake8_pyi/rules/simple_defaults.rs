@@ -512,7 +512,7 @@ fn is_annotatable_type_alias(value: &Expr, semantic: &SemanticModel) -> bool {
 
 /// PYI011
 pub(crate) fn typed_argument_simple_defaults(checker: &Checker, parameters: &Parameters) {
-    for parameter in parameters.iter_non_variadic_params() {
+    for parameter in parameters {
         let Some(default) = parameter.default() else {
             continue;
         };
@@ -537,7 +537,7 @@ pub(crate) fn typed_argument_simple_defaults(checker: &Checker, parameters: &Par
 
 /// PYI014
 pub(crate) fn argument_simple_defaults(checker: &Checker, parameters: &Parameters) {
-    for parameter in parameters.iter_non_variadic_params() {
+    for parameter in parameters {
         let Some(default) = parameter.default() else {
             continue;
         };

@@ -148,7 +148,7 @@ pub(crate) fn function_call_in_parameter_default(checker: &Checker, parameters: 
         .collect();
 
     let mut visitor = ParameterDefaultVisitor::new(checker, &extend_immutable_calls);
-    for parameter in parameters.iter_non_variadic_params() {
+    for parameter in parameters {
         if let Some(default) = parameter.default() {
             if !parameter.annotation().is_some_and(|expr| {
                 is_immutable_annotation(expr, checker.semantic(), &extend_immutable_calls)

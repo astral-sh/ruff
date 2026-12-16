@@ -351,21 +351,21 @@ pub(crate) fn add_parameter(
     let mut first_regular = None;
     let mut last_positional_only = None;
     let mut separator = None;
-    for item in parameters.items.iter().rev() {
-        match item {
-            ast::ParameterItem::PositionalOrKeyword(arg) => {
+    for arg in parameters.iter().rev() {
+        match arg.role {
+            ast::ParameterRole::PositionalOrKeyword => {
                 if arg.default.is_none() {
                     return Some(Edit::insertion(format!(", {parameter}"), arg.end()));
                 }
                 first_regular = Some(arg);
             }
-            ast::ParameterItem::PositionalOnly(arg) => {
+            ast::ParameterRole::PositionalOnly => {
                 last_positional_only.get_or_insert(arg);
             }
-            ast::ParameterItem::Vararg(_) | ast::ParameterItem::KeywordOnly(_) => {
+            ast::ParameterRole::Vararg | ast::ParameterRole::KeywordOnly => {
                 separator = Some(SimpleTokenKind::Star);
             }
-            ast::ParameterItem::Kwarg(_) => {
+            ast::ParameterRole::Kwarg => {
                 separator.get_or_insert(SimpleTokenKind::DoubleStar);
             }
         }

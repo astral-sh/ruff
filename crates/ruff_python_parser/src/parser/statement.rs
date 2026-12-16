@@ -3174,21 +3174,12 @@ impl<'src> Parser<'src> {
         statements
     }
 
-    /// Parses a single parameter for the given function kind.
-    ///
-    /// Matches either the `param_no_default_star_annotation` or `param_no_default`
-    /// rule in the [Python grammar] depending on whether star annotation is allowed
-    /// or not.
-    ///
-    /// Use [`Parser::parse_parameter_with_default`] to allow parameter with default
-    /// values.
-    ///
-    /// [Python grammar]: https://docs.python.org/3/reference/grammar.html
+    /// Parses one parameter, including its annotation and default value if present.
     fn parse_parameter(
         &mut self,
         start: TextSize,
         function_kind: FunctionKind,
-        allow_star_annotation: AllowStarAnnotation,
+        role: ast::ParameterRole,
     ) -> ast::Parameter {
         let name = self.parse_identifier();
 
@@ -3197,60 +3188,57 @@ impl<'src> Parser<'src> {
         let annotation = match function_kind {
             FunctionKind::FunctionDef if self.eat(TokenKind::Colon) => {
                 if self.at_expr() {
-                    let parsed_expr = match allow_star_annotation {
-                        AllowStarAnnotation::Yes => {
-                            // test_ok param_with_star_annotation
-                            // def foo(*args: *int | str): ...
-                            // def foo(*args: *(int or str)): ...
+                    let parsed_expr = if role == ast::ParameterRole::Vararg {
+                        // test_ok param_with_star_annotation
+                        // def foo(*args: *int | str): ...
+                        // def foo(*args: *(int or str)): ...
 
-                            // test_err param_with_invalid_star_annotation
-                            // def foo(*args: *): ...
-                            // def foo(*args: (*tuple[int])): ...
-                            // def foo(*args: *int or str): ...
-                            // def foo(*args: *yield x): ...
-                            // # def foo(*args: **int): ...
-                            let parsed_expr = self.parse_conditional_expression_or_higher_impl(
-                                ExpressionContext::starred_bitwise_or(),
+                        // test_err param_with_invalid_star_annotation
+                        // def foo(*args: *): ...
+                        // def foo(*args: (*tuple[int])): ...
+                        // def foo(*args: *int or str): ...
+                        // def foo(*args: *yield x): ...
+                        // # def foo(*args: **int): ...
+                        let parsed_expr = self.parse_conditional_expression_or_higher_impl(
+                            ExpressionContext::starred_bitwise_or(),
+                        );
+
+                        // test_ok param_with_star_annotation_py311
+                        // # parse_options: {"target-version": "3.11"}
+                        // def foo(*args: *Ts): ...
+
+                        // test_ok param_with_star_annotation_py310
+                        // # parse_options: {"target-version": "3.10"}
+                        // # regression tests for https://github.com/astral-sh/ruff/issues/16874
+                        // # starred parameters are fine, just not the annotation
+                        // from typing import Annotated, Literal
+                        // def foo(*args: Ts): ...
+                        // def foo(*x: Literal["this should allow arbitrary strings"]): ...
+                        // def foo(*x: Annotated[str, "this should allow arbitrary strings"]): ...
+                        // def foo(*args: str, **kwds: int): ...
+                        // def union(*x: A | B): ...
+
+                        // test_err param_with_star_annotation_py310
+                        // # parse_options: {"target-version": "3.10"}
+                        // def foo(*args: *Ts): ...
+                        if parsed_expr.is_starred_expr() {
+                            self.add_unsupported_syntax_error(
+                                UnsupportedSyntaxErrorKind::StarAnnotation,
+                                parsed_expr.range(),
                             );
-
-                            // test_ok param_with_star_annotation_py311
-                            // # parse_options: {"target-version": "3.11"}
-                            // def foo(*args: *Ts): ...
-
-                            // test_ok param_with_star_annotation_py310
-                            // # parse_options: {"target-version": "3.10"}
-                            // # regression tests for https://github.com/astral-sh/ruff/issues/16874
-                            // # starred parameters are fine, just not the annotation
-                            // from typing import Annotated, Literal
-                            // def foo(*args: Ts): ...
-                            // def foo(*x: Literal["this should allow arbitrary strings"]): ...
-                            // def foo(*x: Annotated[str, "this should allow arbitrary strings"]): ...
-                            // def foo(*args: str, **kwds: int): ...
-                            // def union(*x: A | B): ...
-
-                            // test_err param_with_star_annotation_py310
-                            // # parse_options: {"target-version": "3.10"}
-                            // def foo(*args: *Ts): ...
-                            if parsed_expr.is_starred_expr() {
-                                self.add_unsupported_syntax_error(
-                                    UnsupportedSyntaxErrorKind::StarAnnotation,
-                                    parsed_expr.range(),
-                                );
-                            }
-
-                            parsed_expr
                         }
-                        AllowStarAnnotation::No => {
-                            // test_ok param_with_annotation
-                            // def foo(arg: int): ...
-                            // def foo(arg: lambda x: x): ...
 
-                            // test_err param_with_invalid_annotation
-                            // def foo(arg: *int): ...
-                            // def foo(arg: yield int): ...
-                            // def foo(arg: x := int): ...
-                            self.parse_conditional_expression_or_higher()
-                        }
+                        parsed_expr
+                    } else {
+                        // test_ok param_with_annotation
+                        // def foo(arg: int): ...
+                        // def foo(arg: lambda x: x): ...
+
+                        // test_err param_with_invalid_annotation
+                        // def foo(arg: *int): ...
+                        // def foo(arg: yield int): ...
+                        // def foo(arg: x := int): ...
+                        self.parse_conditional_expression_or_higher()
                     };
                     Some(Box::new(parsed_expr.expr))
                 } else {
@@ -3267,30 +3255,23 @@ impl<'src> Parser<'src> {
             _ => None,
         };
 
-        ast::Parameter {
-            range: self.node_range(start),
-            name,
-            annotation,
-            node_index: AtomicNodeIndex::NONE,
-        }
-    }
+        let default = if self.at(TokenKind::Equal) {
+            // test_err params_var_keyword_with_default
+            // def foo(a, **kwargs={'b': 1, 'c': 2}): ...
 
-    /// Parses a parameter with an optional default expression.
-    ///
-    /// Matches the `param_maybe_default` rule in the [Python grammar].
-    ///
-    /// This method doesn't allow star annotation. Use [`Parser::parse_parameter`]
-    /// instead.
-    ///
-    /// [Python grammar]: https://docs.python.org/3/reference/grammar.html
-    fn parse_parameter_with_default(
-        &mut self,
-        start: TextSize,
-        function_kind: FunctionKind,
-    ) -> ast::ParameterWithDefault {
-        let parameter = self.parse_parameter(start, function_kind, AllowStarAnnotation::No);
+            // test_err params_var_positional_with_default
+            // def foo(a, *args=(1, 2)): ...
 
-        let default = if self.eat(TokenKind::Equal) {
+            // test_err params_variadic_defaults_recovery
+            // def f(*args=1, x=2, **kwargs=3): ...
+            // lambda *args=1, x=2, **kwargs=3: x
+            if matches!(role, ast::ParameterRole::Vararg | ast::ParameterRole::Kwarg) {
+                self.add_error(
+                    ParseErrorType::VarParameterWithDefault,
+                    self.current_token_range(),
+                );
+            }
+            self.bump(TokenKind::Equal);
             if self.at_expr() {
                 // test_ok param_with_default
                 // def foo(x=lambda y: y): ...
@@ -3317,9 +3298,11 @@ impl<'src> Parser<'src> {
             None
         };
 
-        ast::ParameterWithDefault {
+        ast::Parameter {
             range: self.node_range(start),
-            parameter,
+            role,
+            name,
+            annotation,
             default,
             node_index: AtomicNodeIndex::NONE,
         }
@@ -3368,18 +3351,8 @@ impl<'src> Parser<'src> {
                         let param = parser.parse_parameter(
                             param_start,
                             function_kind,
-                            AllowStarAnnotation::Yes,
+                            ast::ParameterRole::Vararg,
                         );
-                        let param_star_range = parser.node_range(star_range.start());
-
-                        if parser.at(TokenKind::Equal) {
-                            // test_err params_var_positional_with_default
-                            // def foo(a, *args=(1, 2)): ...
-                            parser.add_error(
-                                ParseErrorType::VarParameterWithDefault,
-                                parser.current_token_range(),
-                            );
-                        }
 
                         if seen_keyword_only_separator || seen_vararg {
                             // test_err params_multiple_varargs
@@ -3391,14 +3364,12 @@ impl<'src> Parser<'src> {
                                 ParseErrorType::OtherError(
                                     "Only one '*' parameter allowed".to_string(),
                                 ),
-                                param_star_range,
+                                &param,
                             );
                         }
 
                         seen_vararg = true;
-                        parser
-                            .parameter_scratch
-                            .push(ast::ParameterItem::Vararg(param));
+                        parser.parameter_scratch.push(param);
 
                         last_keyword_only_separator_range = None;
                     } else {
@@ -3433,12 +3404,13 @@ impl<'src> Parser<'src> {
                     }
                 }
                 TokenKind::DoubleStar => {
-                    let double_star_range = parser.current_token_range();
                     parser.bump(TokenKind::DoubleStar);
 
-                    let param =
-                        parser.parse_parameter(param_start, function_kind, AllowStarAnnotation::No);
-                    let param_double_star_range = parser.node_range(double_star_range.start());
+                    let param = parser.parse_parameter(
+                        param_start,
+                        function_kind,
+                        ast::ParameterRole::Kwarg,
+                    );
 
                     if seen_kwarg {
                         // test_err params_multiple_kwargs
@@ -3447,16 +3419,7 @@ impl<'src> Parser<'src> {
                             ParseErrorType::OtherError(
                                 "Only one '**' parameter allowed".to_string(),
                             ),
-                            param_double_star_range,
-                        );
-                    }
-
-                    if parser.at(TokenKind::Equal) {
-                        // test_err params_var_keyword_with_default
-                        // def foo(a, **kwargs={'b': 1, 'c': 2}): ...
-                        parser.add_error(
-                            ParseErrorType::VarParameterWithDefault,
-                            parser.current_token_range(),
+                            &param,
                         );
                     }
 
@@ -3467,16 +3430,11 @@ impl<'src> Parser<'src> {
 
                         // test_err params_kwarg_after_star_separator
                         // def foo(*, **kwargs): ...
-                        parser.add_error(
-                            ParseErrorType::ExpectedKeywordParam,
-                            param_double_star_range,
-                        );
+                        parser.add_error(ParseErrorType::ExpectedKeywordParam, &param);
                     }
 
                     seen_kwarg = true;
-                    parser
-                        .parameter_scratch
-                        .push(ast::ParameterItem::Kwarg(param));
+                    parser.parameter_scratch.push(param);
 
                     last_keyword_only_separator_range = None;
                 }
@@ -3546,7 +3504,12 @@ impl<'src> Parser<'src> {
                     last_keyword_only_separator_range = None;
                 }
                 _ if parser.at_identifier_or_soft_keyword() => {
-                    let param = parser.parse_parameter_with_default(param_start, function_kind);
+                    let role = if seen_keyword_only_separator || seen_vararg {
+                        ast::ParameterRole::KeywordOnly
+                    } else {
+                        ast::ParameterRole::PositionalOrKeyword
+                    };
+                    let param = parser.parse_parameter(param_start, function_kind, role);
 
                     // TODO(dhruvmanila): Pyright seems to only highlight the first non-default argument
                     // https://github.com/microsoft/pyright/blob/3b70417dd549f6663b8f86a76f75d8dfd450f4a8/packages/pyright-internal/src/parser/parser.ts#L2038-L2042
@@ -3570,13 +3533,7 @@ impl<'src> Parser<'src> {
                         seen_keyword_only_param_after_separator = true;
                     }
 
-                    parser
-                        .parameter_scratch
-                        .push(if seen_keyword_only_separator || seen_vararg {
-                            ast::ParameterItem::KeywordOnly(param)
-                        } else {
-                            ast::ParameterItem::PositionalOrKeyword(param)
-                        });
+                    parser.parameter_scratch.push(param);
 
                     last_keyword_only_separator_range = None;
                 }
@@ -3601,19 +3558,15 @@ impl<'src> Parser<'src> {
             self.expect(TokenKind::Rpar);
         }
 
-        let items = self
-            .parameter_scratch
-            .drain_snapshot(snapshot)
-            .enumerate()
-            .map(|(i, item)| match item {
-                ast::ParameterItem::PositionalOrKeyword(param)
-                    if slash_index.is_some_and(|slash| i < slash) =>
-                {
-                    ast::ParameterItem::PositionalOnly(param)
+        let mut items: Vec<ast::Parameter> = self.parameter_scratch.take(snapshot);
+        if let Some(slash) = slash_index {
+            for parameter in &mut items[..slash] {
+                if parameter.role == ast::ParameterRole::PositionalOrKeyword {
+                    parameter.role = ast::ParameterRole::PositionalOnly;
                 }
-                item => item,
-            })
-            .collect();
+            }
+        }
+
         ast::Parameters {
             range: self.node_range(start),
             node_index: AtomicNodeIndex::NONE,
@@ -4207,12 +4160,6 @@ impl ExceptClauseKind {
     const fn is_star(self) -> bool {
         matches!(self, ExceptClauseKind::Star(..))
     }
-}
-
-#[derive(Debug, Copy, Clone)]
-enum AllowStarAnnotation {
-    Yes,
-    No,
 }
 
 #[derive(Debug, Copy, Clone)]

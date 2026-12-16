@@ -26,47 +26,42 @@ Module(
                         range: 7..32,
                         node_index: NodeIndex(None),
                         items: [
-                            PositionalOrKeyword(
-                                ParameterWithDefault {
+                            Parameter {
+                                range: 8..9,
+                                node_index: NodeIndex(None),
+                                role: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("a"),
                                     range: 8..9,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 8..9,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("a"),
-                                            range: 8..9,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: None,
-                                    },
-                                    default: None,
                                 },
-                            ),
-                            Kwarg(
-                                Parameter {
-                                    range: 11..20,
+                                annotation: None,
+                                default: None,
+                            },
+                            Parameter {
+                                range: 11..20,
+                                node_index: NodeIndex(None),
+                                role: Kwarg,
+                                name: Identifier {
+                                    id: Name("kwargs1"),
+                                    range: 13..20,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("kwargs1"),
-                                        range: 13..20,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
-                            ),
-                            Kwarg(
-                                Parameter {
-                                    range: 22..31,
+                                annotation: None,
+                                default: None,
+                            },
+                            Parameter {
+                                range: 22..31,
+                                node_index: NodeIndex(None),
+                                role: Kwarg,
+                                name: Identifier {
+                                    id: Name("kwargs2"),
+                                    range: 24..31,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("kwargs2"),
-                                        range: 24..31,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
-                            ),
+                                annotation: None,
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,

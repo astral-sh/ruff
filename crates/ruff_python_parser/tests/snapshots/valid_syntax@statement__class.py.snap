@@ -74,23 +74,18 @@ Module(
                                     range: 56..62,
                                     node_index: NodeIndex(None),
                                     items: [
-                                        PositionalOrKeyword(
-                                            ParameterWithDefault {
+                                        Parameter {
+                                            range: 57..61,
+                                            node_index: NodeIndex(None),
+                                            role: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("self"),
                                                 range: 57..61,
                                                 node_index: NodeIndex(None),
-                                                parameter: Parameter {
-                                                    range: 57..61,
-                                                    node_index: NodeIndex(None),
-                                                    name: Identifier {
-                                                        id: Name("self"),
-                                                        range: 57..61,
-                                                        node_index: NodeIndex(None),
-                                                    },
-                                                    annotation: None,
-                                                },
-                                                default: None,
                                             },
-                                        ),
+                                            annotation: None,
+                                            default: None,
+                                        },
                                     ],
                                 },
                                 returns: None,
@@ -325,23 +320,18 @@ Module(
                                     range: 205..211,
                                     node_index: NodeIndex(None),
                                     items: [
-                                        PositionalOrKeyword(
-                                            ParameterWithDefault {
+                                        Parameter {
+                                            range: 206..210,
+                                            node_index: NodeIndex(None),
+                                            role: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("self"),
                                                 range: 206..210,
                                                 node_index: NodeIndex(None),
-                                                parameter: Parameter {
-                                                    range: 206..210,
-                                                    node_index: NodeIndex(None),
-                                                    name: Identifier {
-                                                        id: Name("self"),
-                                                        range: 206..210,
-                                                        node_index: NodeIndex(None),
-                                                    },
-                                                    annotation: None,
-                                                },
-                                                default: None,
                                             },
-                                        ),
+                                            annotation: None,
+                                            default: None,
+                                        },
                                     ],
                                 },
                                 returns: None,
@@ -371,62 +361,52 @@ Module(
                                     range: 254..275,
                                     node_index: NodeIndex(None),
                                     items: [
-                                        PositionalOrKeyword(
-                                            ParameterWithDefault {
+                                        Parameter {
+                                            range: 255..259,
+                                            node_index: NodeIndex(None),
+                                            role: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("self"),
                                                 range: 255..259,
                                                 node_index: NodeIndex(None),
-                                                parameter: Parameter {
-                                                    range: 255..259,
-                                                    node_index: NodeIndex(None),
-                                                    name: Identifier {
-                                                        id: Name("self"),
-                                                        range: 255..259,
-                                                        node_index: NodeIndex(None),
-                                                    },
-                                                    annotation: None,
-                                                },
-                                                default: None,
                                             },
-                                        ),
-                                        PositionalOrKeyword(
-                                            ParameterWithDefault {
-                                                range: 261..274,
+                                            annotation: None,
+                                            default: None,
+                                        },
+                                        Parameter {
+                                            range: 261..274,
+                                            node_index: NodeIndex(None),
+                                            role: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("arg"),
+                                                range: 261..264,
                                                 node_index: NodeIndex(None),
-                                                parameter: Parameter {
-                                                    range: 261..264,
-                                                    node_index: NodeIndex(None),
-                                                    name: Identifier {
-                                                        id: Name("arg"),
-                                                        range: 261..264,
-                                                        node_index: NodeIndex(None),
-                                                    },
-                                                    annotation: None,
-                                                },
-                                                default: Some(
-                                                    StringLiteral(
-                                                        ExprStringLiteral {
-                                                            node_index: NodeIndex(None),
-                                                            range: 265..274,
-                                                            value: StringLiteralValue {
-                                                                inner: Single(
-                                                                    StringLiteral {
-                                                                        range: 265..274,
-                                                                        node_index: NodeIndex(None),
-                                                                        value: "default",
-                                                                        flags: StringLiteralFlags {
-                                                                            quote_style: Single,
-                                                                            prefix: Empty,
-                                                                            triple_quoted: false,
-                                                                            unclosed: false,
-                                                                        },
-                                                                    },
-                                                                ),
-                                                            },
-                                                        },
-                                                    ),
-                                                ),
                                             },
-                                        ),
+                                            annotation: None,
+                                            default: Some(
+                                                StringLiteral(
+                                                    ExprStringLiteral {
+                                                        node_index: NodeIndex(None),
+                                                        range: 265..274,
+                                                        value: StringLiteralValue {
+                                                            inner: Single(
+                                                                StringLiteral {
+                                                                    range: 265..274,
+                                                                    node_index: NodeIndex(None),
+                                                                    value: "default",
+                                                                    flags: StringLiteralFlags {
+                                                                        quote_style: Single,
+                                                                        prefix: Empty,
+                                                                        triple_quoted: false,
+                                                                        unclosed: false,
+                                                                    },
+                                                                },
+                                                            ),
+                                                        },
+                                                    },
+                                                ),
+                                            ),
+                                        },
                                     ],
                                 },
                                 returns: None,

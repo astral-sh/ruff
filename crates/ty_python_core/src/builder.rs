@@ -38,8 +38,8 @@ use crate::definition::{
     ForStmtDefinitionNodeRef, ImportDefinitionNodeRef, ImportFromDefinitionNodeRef,
     ImportFromSubmoduleDefinitionNodeRef, LambdaParameterDefinitionNodeRef,
     LoopHeaderDefinitionNodeRef, LoopStmtRef, MatchPatternDefinitionNodeRef,
-    NestedBindingExecution, NestedBindingsDefinitionKind, ParameterDefinitionNodeRef,
-    StarImportDefinitionNodeRef, WithItemDefinitionNodeRef,
+    NestedBindingExecution, NestedBindingsDefinitionKind, StarImportDefinitionNodeRef,
+    WithItemDefinitionNodeRef,
 };
 use crate::expression::{Expression, ExpressionContext, ExpressionKind};
 use crate::frozen::{FrozenMap, FrozenSet};
@@ -3390,7 +3390,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             let position =
                 u32::try_from(position).expect("parameter positions fit in a node index");
             self.deferred_parameters
-                .push((node.parameter().into(), (scope, position)));
+                .push((node.into(), (scope, position)));
         }
 
         // Keep the scope of the docstring and any ellipses.
@@ -3411,7 +3411,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             self.current_use_def_map_mut().stub_parameters = Some(stubs);
         } else {
             for node in nodes {
-                let symbol = self.add_symbol(node.parameter().name.id().clone());
+                let symbol = self.add_symbol(node.name.id().clone());
                 self.add_definition(symbol.into(), node);
                 self.current_place_table_mut()
                     .symbol_mut(symbol)
@@ -3422,23 +3422,19 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
     /// Creates the definition now so the semantic index can resolve the parameter's AST node.
     /// Its binding and optional declaration are recorded when the scope's use-def map is finished.
-    fn declare_stub_parameter(
-        &mut self,
-        node: ParameterDefinitionNodeRef<'ast>,
-    ) -> StubParameter<'db> {
+    fn declare_stub_parameter(&mut self, node: &'ast ast::Parameter) -> StubParameter<'db> {
         let symbol = Self::declare_stub_symbol(self.current_place_table_mut(), node);
         StubParameter {
             symbol,
             definition: self.create_definition(symbol.into(), node),
-            annotated: node.parameter().annotation.is_some(),
+            annotated: node.annotation.is_some(),
         }
     }
 
     fn declare_stub_symbol(
         places: &mut PlaceTableBuilder,
-        node: ParameterDefinitionNodeRef<'ast>,
+        parameter: &'ast ast::Parameter,
     ) -> ScopedSymbolId {
-        let parameter = node.parameter();
         let (symbol, _) = places.add_name(parameter.name.id());
         let info = places.symbol_mut(symbol);
         info.mark_bound();
@@ -3455,15 +3451,14 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         lambda: &'ast ast::ExprLambda,
     ) {
         // The index identifies the parameter in the inferred lambda signature.
-        for (index, item) in parameters.items_in_binding_order().enumerate() {
-            let node = ParameterDefinitionNodeRef::from(item);
-            let symbol = self.add_symbol(node.parameter().name.id().clone());
+        for (index, parameter) in parameters.iter_in_binding_order().enumerate() {
+            let symbol = self.add_symbol(parameter.name.id().clone());
             self.add_definition(
                 symbol.into(),
                 LambdaParameterDefinitionNodeRef {
                     index,
+                    parameter,
                     lambda,
-                    parameter: node,
                 },
             );
             self.current_place_table_mut()
@@ -3765,10 +3760,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 if let Some(parameters) = &lambda.parameters {
                     // The default value of the parameters needs to be evaluated in the
                     // enclosing scope.
-                    for default in parameters
-                        .iter_non_variadic_params()
-                        .filter_map(|param| param.default.as_deref())
-                    {
+                    for default in parameters.iter().filter_map(ast::Parameter::default) {
                         self.visit_expr(default);
                     }
                     self.visit_parameters(parameters);
@@ -4077,10 +4069,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 //     x = 2
                 // reveal_type(x)  # Literal[1, 2]
                 // ```
-                for default in parameters
-                    .iter_non_variadic_params()
-                    .filter_map(|param| param.default.as_deref())
-                {
+                for default in parameters.iter().filter_map(ast::Parameter::default) {
                     self.visit_expr(default);
                 }
 
@@ -4115,7 +4104,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         let mut first_parameter_name = parameters
                             .iter_non_variadic_params()
                             .next()
-                            .map(|first_param| first_param.parameter.name.id().as_str());
+                            .map(|first_param| first_param.name.id().as_str());
                         std::mem::swap(
                             &mut builder.current_first_parameter_name,
                             &mut first_parameter_name,
@@ -5602,27 +5591,24 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 }
 
 /// Iterate in the order in which the function scope assigns symbol IDs.
-fn parameter_nodes(
-    parameters: &ast::Parameters,
-) -> impl Iterator<Item = ParameterDefinitionNodeRef<'_>> {
+fn parameter_nodes(parameters: &ast::Parameters) -> impl Iterator<Item = &ast::Parameter> {
     // Definitions use the same positions for eager and deferred stub parameters.
     // Visit the stored list once, yielding *args and **kwargs after the named parameters.
-    let mut items = parameters.items.iter();
+    let mut items = parameters.iter();
     let mut vararg = None;
     let mut kwarg = None;
     std::iter::from_fn(move || {
         for item in items.by_ref() {
-            match item {
-                ast::ParameterItem::Vararg(_) => {
+            match item.role {
+                ast::ParameterRole::Vararg => {
                     vararg.get_or_insert(item);
                 }
-                ast::ParameterItem::Kwarg(_) => kwarg = Some(item),
+                ast::ParameterRole::Kwarg => kwarg = Some(item),
                 _ => return Some(item),
             }
         }
         vararg.take().or_else(|| kwarg.take())
     })
-    .map(ParameterDefinitionNodeRef::from)
 }
 
 /// Create a stub function's parameter definitions on first use. Signature inference and
@@ -5637,12 +5623,11 @@ pub(super) fn stub_parameters<'db>(
     let table =
         crate::semantic_index(db, scope.program_file(db)).place_table(scope.file_scope_id(db));
     let mut stubs = Vec::with_capacity(function.parameters.len());
-    stubs.extend(parameter_nodes(&function.parameters).map(|node| {
-        let parameter = node.parameter();
+    stubs.extend(parameter_nodes(&function.parameters).map(|parameter| {
         let symbol = table
             .symbol_id(parameter.name.id())
             .expect("stub parameter has an indexed symbol");
-        let kind = DefinitionNodeRef::from(node).into_owned(&module);
+        let kind = DefinitionNodeRef::from(parameter).into_owned(&module);
         let is_reexported = kind.is_reexported();
         StubParameter {
             symbol,
@@ -5757,8 +5742,8 @@ impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {
         // repeated variadic parameters that don't introduce a binding.
         // FIXME: Create definitions for all recovered variadic parameters. Currently
         // only the first `*args` and the last `**kwargs` bind names in the body.
-        for parameter in parameters.iter() {
-            self.visit_parameter(parameter.as_parameter());
+        for parameter in parameters {
+            self.visit_parameter(parameter);
         }
     }
 

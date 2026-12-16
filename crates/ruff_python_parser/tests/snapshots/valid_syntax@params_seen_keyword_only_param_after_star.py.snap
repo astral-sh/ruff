@@ -26,35 +26,30 @@ Module(
                         range: 7..23,
                         node_index: NodeIndex(None),
                         items: [
-                            KeywordOnly(
-                                ParameterWithDefault {
+                            Parameter {
+                                range: 11..12,
+                                node_index: NodeIndex(None),
+                                role: KeywordOnly,
+                                name: Identifier {
+                                    id: Name("a"),
                                     range: 11..12,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 11..12,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("a"),
-                                            range: 11..12,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: None,
-                                    },
-                                    default: None,
                                 },
-                            ),
-                            Kwarg(
-                                Parameter {
-                                    range: 14..22,
+                                annotation: None,
+                                default: None,
+                            },
+                            Parameter {
+                                range: 14..22,
+                                node_index: NodeIndex(None),
+                                role: Kwarg,
+                                name: Identifier {
+                                    id: Name("kwargs"),
+                                    range: 16..22,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("kwargs"),
-                                        range: 16..22,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
-                            ),
+                                annotation: None,
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,
@@ -90,45 +85,40 @@ Module(
                         range: 36..55,
                         node_index: NodeIndex(None),
                         items: [
-                            KeywordOnly(
-                                ParameterWithDefault {
-                                    range: 40..44,
+                            Parameter {
+                                range: 40..44,
+                                node_index: NodeIndex(None),
+                                role: KeywordOnly,
+                                name: Identifier {
+                                    id: Name("a"),
+                                    range: 40..41,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 40..41,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("a"),
-                                            range: 40..41,
+                                },
+                                annotation: None,
+                                default: Some(
+                                    NumberLiteral(
+                                        ExprNumberLiteral {
                                             node_index: NodeIndex(None),
+                                            range: 42..44,
+                                            value: Int(
+                                                10,
+                                            ),
                                         },
-                                        annotation: None,
-                                    },
-                                    default: Some(
-                                        NumberLiteral(
-                                            ExprNumberLiteral {
-                                                node_index: NodeIndex(None),
-                                                range: 42..44,
-                                                value: Int(
-                                                    10,
-                                                ),
-                                            },
-                                        ),
                                     ),
-                                },
-                            ),
-                            Kwarg(
-                                Parameter {
-                                    range: 46..54,
+                                ),
+                            },
+                            Parameter {
+                                range: 46..54,
+                                node_index: NodeIndex(None),
+                                role: Kwarg,
+                                name: Identifier {
+                                    id: Name("kwargs"),
+                                    range: 48..54,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("kwargs"),
-                                        range: 48..54,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
-                            ),
+                                annotation: None,
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,

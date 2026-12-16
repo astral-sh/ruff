@@ -26,18 +26,18 @@ Module(
                         range: 7..20,
                         node_index: NodeIndex(None),
                         items: [
-                            Kwarg(
-                                Parameter {
-                                    range: 11..19,
+                            Parameter {
+                                range: 11..19,
+                                node_index: NodeIndex(None),
+                                role: Kwarg,
+                                name: Identifier {
+                                    id: Name("kwargs"),
+                                    range: 13..19,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("kwargs"),
-                                        range: 13..19,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
-                            ),
+                                annotation: None,
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,

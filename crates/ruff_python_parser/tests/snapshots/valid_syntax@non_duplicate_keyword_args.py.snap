@@ -26,23 +26,18 @@ Module(
                         range: 7..10,
                         node_index: NodeIndex(None),
                         items: [
-                            PositionalOrKeyword(
-                                ParameterWithDefault {
+                            Parameter {
+                                range: 8..9,
+                                node_index: NodeIndex(None),
+                                role: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("x"),
                                     range: 8..9,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 8..9,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("x"),
-                                            range: 8..9,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: None,
-                                    },
-                                    default: None,
                                 },
-                            ),
+                                annotation: None,
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,
@@ -125,57 +120,42 @@ Module(
                         range: 32..41,
                         node_index: NodeIndex(None),
                         items: [
-                            PositionalOrKeyword(
-                                ParameterWithDefault {
+                            Parameter {
+                                range: 33..34,
+                                node_index: NodeIndex(None),
+                                role: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("x"),
                                     range: 33..34,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 33..34,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("x"),
-                                            range: 33..34,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: None,
-                                    },
-                                    default: None,
                                 },
-                            ),
-                            PositionalOrKeyword(
-                                ParameterWithDefault {
+                                annotation: None,
+                                default: None,
+                            },
+                            Parameter {
+                                range: 36..37,
+                                node_index: NodeIndex(None),
+                                role: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("y"),
                                     range: 36..37,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 36..37,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("y"),
-                                            range: 36..37,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: None,
-                                    },
-                                    default: None,
                                 },
-                            ),
-                            PositionalOrKeyword(
-                                ParameterWithDefault {
+                                annotation: None,
+                                default: None,
+                            },
+                            Parameter {
+                                range: 39..40,
+                                node_index: NodeIndex(None),
+                                role: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("z"),
                                     range: 39..40,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 39..40,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("z"),
-                                            range: 39..40,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: None,
-                                    },
-                                    default: None,
                                 },
-                            ),
+                                annotation: None,
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,

@@ -34,11 +34,23 @@ fn parameter_containing_annotation() {
     let args = parameters.vararg().unwrap();
     let annotation = args.annotation().unwrap();
     let item = parameters.item_containing(annotation.range()).unwrap();
-    assert_eq!(item.as_ref().as_parameter(), args);
+    assert_eq!(item, args);
 
     let x = parameters.first_positional().unwrap();
     let gap = TextRange::new(x.end(), args.start());
     assert!(parameters.item_containing(gap).is_none());
+}
+
+#[test]
+fn range_excludes_equal_when_default_is_missing() {
+    let source = "def f(x: (int) =): ...";
+    let parsed = parse_unchecked_source(source, PySourceType::Python);
+    let function = parsed.syntax().body[0].as_function_def_stmt().unwrap();
+    let parameter = &function.parameters.items[0];
+    assert_eq!(
+        &source[parameter.range_without_default(parsed.tokens())],
+        "x: (int)"
+    );
 }
 
 #[test]

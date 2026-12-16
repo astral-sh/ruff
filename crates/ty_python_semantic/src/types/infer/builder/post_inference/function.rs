@@ -379,15 +379,12 @@ fn check_legacy_positional_only_convention<'db>(
         return;
     }
     let parsed_parameters = signature.parameters();
-    let mut previous_non_positional_only: Option<&ast::ParameterWithDefault> = None;
+    let mut previous_non_positional_only: Option<&ast::Parameter> = None;
 
     for (param_node, param) in
         std::iter::zip(ast_parameters.iter_in_binding_order(), parsed_parameters)
     {
-        let ast::AnyParameterRef::NonVariadic(param_node) = param_node else {
-            continue;
-        };
-        if param.is_positional_only() {
+        if param_node.is_variadic() || param.is_positional_only() {
             continue;
         }
 
@@ -544,7 +541,7 @@ fn find_typevar_annotation_range<'db>(
 
     node.parameters
         .iter_in_binding_order()
-        .filter_map(ast::AnyParameterRef::annotation)
+        .filter_map(ast::Parameter::annotation)
         .chain(node.returns.as_deref())
         .find(|ann| file_expression_type(ann).references_typevar(db, env, typevar_id))
         .map(Ranged::range)

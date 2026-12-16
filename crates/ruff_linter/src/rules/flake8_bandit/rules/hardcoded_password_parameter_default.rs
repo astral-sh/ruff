@@ -74,10 +74,10 @@ fn check_password_kwarg(checker: &Checker, parameter: &Parameter, default: &Expr
 
 /// S107
 pub(crate) fn hardcoded_password_parameter_default(checker: &Checker, parameters: &Parameters) {
-    for parameter in parameters.iter_non_variadic_params() {
+    for parameter in parameters {
         let Some(default) = parameter.default() else {
             continue;
         };
-        check_password_kwarg(checker, &parameter.parameter, default);
+        check_password_kwarg(checker, parameter, default);
     }
 }

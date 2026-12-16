@@ -26,52 +26,42 @@ Module(
                         range: 7..23,
                         node_index: NodeIndex(None),
                         items: [
-                            PositionalOrKeyword(
-                                ParameterWithDefault {
+                            Parameter {
+                                range: 8..9,
+                                node_index: NodeIndex(None),
+                                role: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("a"),
                                     range: 8..9,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 8..9,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("a"),
-                                            range: 8..9,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: None,
-                                    },
-                                    default: None,
                                 },
-                            ),
-                            Vararg(
-                                Parameter {
-                                    range: 14..19,
+                                annotation: None,
+                                default: None,
+                            },
+                            Parameter {
+                                range: 14..19,
+                                node_index: NodeIndex(None),
+                                role: Vararg,
+                                name: Identifier {
+                                    id: Name("args"),
+                                    range: 15..19,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("args"),
-                                        range: 15..19,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
-                            ),
-                            KeywordOnly(
-                                ParameterWithDefault {
+                                annotation: None,
+                                default: None,
+                            },
+                            Parameter {
+                                range: 21..22,
+                                node_index: NodeIndex(None),
+                                role: KeywordOnly,
+                                name: Identifier {
+                                    id: Name("b"),
                                     range: 21..22,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 21..22,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("b"),
-                                            range: 21..22,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: None,
-                                    },
-                                    default: None,
                                 },
-                            ),
+                                annotation: None,
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,
@@ -107,64 +97,54 @@ Module(
                         range: 70..92,
                         node_index: NodeIndex(None),
                         items: [
-                            PositionalOrKeyword(
-                                ParameterWithDefault {
+                            Parameter {
+                                range: 71..72,
+                                node_index: NodeIndex(None),
+                                role: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("a"),
                                     range: 71..72,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 71..72,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("a"),
-                                            range: 71..72,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: None,
-                                    },
-                                    default: None,
                                 },
-                            ),
-                            Vararg(
-                                Parameter {
-                                    range: 74..80,
+                                annotation: None,
+                                default: None,
+                            },
+                            Parameter {
+                                range: 74..80,
+                                node_index: NodeIndex(None),
+                                role: Vararg,
+                                name: Identifier {
+                                    id: Name("args1"),
+                                    range: 75..80,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("args1"),
-                                        range: 75..80,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
-                            ),
-                            Vararg(
-                                Parameter {
-                                    range: 82..88,
+                                annotation: None,
+                                default: None,
+                            },
+                            Parameter {
+                                range: 82..88,
+                                node_index: NodeIndex(None),
+                                role: Vararg,
+                                name: Identifier {
+                                    id: Name("args2"),
+                                    range: 83..88,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("args2"),
-                                        range: 83..88,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
-                            ),
-                            KeywordOnly(
-                                ParameterWithDefault {
+                                annotation: None,
+                                default: None,
+                            },
+                            Parameter {
+                                range: 90..91,
+                                node_index: NodeIndex(None),
+                                role: KeywordOnly,
+                                name: Identifier {
+                                    id: Name("b"),
                                     range: 90..91,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 90..91,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("b"),
-                                            range: 90..91,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: None,
-                                    },
-                                    default: None,
                                 },
-                            ),
+                                annotation: None,
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,
@@ -200,81 +180,66 @@ Module(
                         range: 105..130,
                         node_index: NodeIndex(None),
                         items: [
-                            PositionalOrKeyword(
-                                ParameterWithDefault {
+                            Parameter {
+                                range: 106..107,
+                                node_index: NodeIndex(None),
+                                role: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("a"),
                                     range: 106..107,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 106..107,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("a"),
-                                            range: 106..107,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: None,
-                                    },
-                                    default: None,
                                 },
-                            ),
-                            Vararg(
-                                Parameter {
-                                    range: 109..115,
+                                annotation: None,
+                                default: None,
+                            },
+                            Parameter {
+                                range: 109..115,
+                                node_index: NodeIndex(None),
+                                role: Vararg,
+                                name: Identifier {
+                                    id: Name("args1"),
+                                    range: 110..115,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("args1"),
-                                        range: 110..115,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
-                            ),
-                            KeywordOnly(
-                                ParameterWithDefault {
+                                annotation: None,
+                                default: None,
+                            },
+                            Parameter {
+                                range: 117..118,
+                                node_index: NodeIndex(None),
+                                role: KeywordOnly,
+                                name: Identifier {
+                                    id: Name("b"),
                                     range: 117..118,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 117..118,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("b"),
-                                            range: 117..118,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: None,
-                                    },
-                                    default: None,
                                 },
-                            ),
-                            KeywordOnly(
-                                ParameterWithDefault {
+                                annotation: None,
+                                default: None,
+                            },
+                            Parameter {
+                                range: 120..121,
+                                node_index: NodeIndex(None),
+                                role: KeywordOnly,
+                                name: Identifier {
+                                    id: Name("c"),
                                     range: 120..121,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 120..121,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("c"),
-                                            range: 120..121,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: None,
-                                    },
-                                    default: None,
                                 },
-                            ),
-                            Vararg(
-                                Parameter {
-                                    range: 123..129,
+                                annotation: None,
+                                default: None,
+                            },
+                            Parameter {
+                                range: 123..129,
+                                node_index: NodeIndex(None),
+                                role: Vararg,
+                                name: Identifier {
+                                    id: Name("args2"),
+                                    range: 124..129,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("args2"),
-                                        range: 124..129,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: None,
                                 },
-                            ),
+                                annotation: None,
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,

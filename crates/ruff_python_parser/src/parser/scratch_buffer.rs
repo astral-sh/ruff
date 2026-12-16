@@ -67,7 +67,7 @@ impl<T> ScratchBuffer<T> {
     }
 
     #[inline]
-    pub(super) fn drain_snapshot(&mut self, mut snapshot: ScratchSnapshot) -> Drain<'_, T> {
+    fn drain_snapshot(&mut self, mut snapshot: ScratchSnapshot) -> Drain<'_, T> {
         debug_assert!(
             self.buffer.len() >= snapshot.len,
             "Scratch buffer snapshots must be restored in reverse order of creation."

@@ -156,23 +156,18 @@ Module(
                                         range: 74..75,
                                         node_index: NodeIndex(None),
                                         items: [
-                                            PositionalOrKeyword(
-                                                ParameterWithDefault {
+                                            Parameter {
+                                                range: 74..75,
+                                                node_index: NodeIndex(None),
+                                                role: PositionalOrKeyword,
+                                                name: Identifier {
+                                                    id: Name("x"),
                                                     range: 74..75,
                                                     node_index: NodeIndex(None),
-                                                    parameter: Parameter {
-                                                        range: 74..75,
-                                                        node_index: NodeIndex(None),
-                                                        name: Identifier {
-                                                            id: Name("x"),
-                                                            range: 74..75,
-                                                            node_index: NodeIndex(None),
-                                                        },
-                                                        annotation: None,
-                                                    },
-                                                    default: None,
                                                 },
-                                            ),
+                                                annotation: None,
+                                                default: None,
+                                            },
                                         ],
                                     },
                                 ),
@@ -435,23 +430,18 @@ Module(
                                         range: 233..234,
                                         node_index: NodeIndex(None),
                                         items: [
-                                            PositionalOrKeyword(
-                                                ParameterWithDefault {
+                                            Parameter {
+                                                range: 233..234,
+                                                node_index: NodeIndex(None),
+                                                role: PositionalOrKeyword,
+                                                name: Identifier {
+                                                    id: Name("x"),
                                                     range: 233..234,
                                                     node_index: NodeIndex(None),
-                                                    parameter: Parameter {
-                                                        range: 233..234,
-                                                        node_index: NodeIndex(None),
-                                                        name: Identifier {
-                                                            id: Name("x"),
-                                                            range: 233..234,
-                                                            node_index: NodeIndex(None),
-                                                        },
-                                                        annotation: None,
-                                                    },
-                                                    default: None,
                                                 },
-                                            ),
+                                                annotation: None,
+                                                default: None,
+                                            },
                                         ],
                                     },
                                 ),

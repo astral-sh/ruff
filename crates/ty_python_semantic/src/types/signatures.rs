@@ -52,7 +52,7 @@ use crate::{Db, FxOrderSet};
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::{self as ast, name::Name};
 use ty_python_core::SemanticIndex;
-use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinitionNodeKind};
+use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::scope::NodeWithScopeRef;
 
 /// Selects which binding context to use for type variables that only appear in a return-position
@@ -5636,69 +5636,47 @@ impl<'db> Parameters<'db> {
         has_implicitly_positional_first_parameter: bool,
         annotation: &impl Fn(&ast::Expr) -> (Type<'db>, TypeExpressionFlags),
     ) -> Self {
-        let default_type = |param: &ast::ParameterWithDefault| {
-            param.default().map(|_| {
-                ParameterDefault::Deferred(index.expect_single_definition(db, &param.parameter))
-            })
-        };
-
         // Without a slash, a leading run of `__name` parameters follows the PEP 484
         // positional-only convention. A method receiver can start that run.
         let mut legacy_positional_prefix = true;
         let parameters = parameters
-            .items_in_binding_order()
+            .iter_in_binding_order()
             .enumerate()
-            .map(|(i, item)| {
-                let (node, kind) = match item {
-                    ast::ParameterItem::PositionalOnly(p) => {
+            .map(|(i, node)| {
+                let definition = index.expect_single_definition(db, node);
+                let name = node.name.id.clone();
+                let default_type = node
+                    .default()
+                    .map(|_| ParameterDefault::Deferred(definition));
+                let kind = match node.role {
+                    ast::ParameterRole::PositionalOnly => {
                         legacy_positional_prefix = false;
-                        (
-                            &p.parameter,
-                            ParameterKind::PositionalOnly {
-                                name: Some(p.parameter.name.id.clone()),
-                                default_type: default_type(p),
-                            },
-                        )
+                        ParameterKind::PositionalOnly {
+                            name: Some(name),
+                            default_type,
+                        }
                     }
-                    ast::ParameterItem::PositionalOrKeyword(p) => {
-                        let kind = if legacy_positional_prefix
+                    ast::ParameterRole::PositionalOrKeyword
+                        if legacy_positional_prefix
                             && ((i == 0 && has_implicitly_positional_first_parameter)
-                                || p.uses_pep_484_positional_only_convention())
-                        {
-                            ParameterKind::PositionalOnly {
-                                name: Some(p.parameter.name.id.clone()),
-                                default_type: default_type(p),
-                            }
-                        } else {
-                            legacy_positional_prefix = false;
-                            ParameterKind::PositionalOrKeyword {
-                                name: p.parameter.name.id.clone(),
-                                default_type: default_type(p),
-                            }
-                        };
-                        (&p.parameter, kind)
+                                || node.uses_pep_484_positional_only_convention()) =>
+                    {
+                        ParameterKind::PositionalOnly {
+                            name: Some(name),
+                            default_type,
+                        }
                     }
-                    ast::ParameterItem::KeywordOnly(p) => (
-                        &p.parameter,
-                        ParameterKind::KeywordOnly {
-                            name: p.parameter.name.id.clone(),
-                            default_type: default_type(p),
-                        },
-                    ),
-                    ast::ParameterItem::Vararg(p) => (
-                        p,
-                        ParameterKind::Variadic {
-                            name: p.name.id.clone(),
-                        },
-                    ),
-                    ast::ParameterItem::Kwarg(p) => (
-                        p,
-                        ParameterKind::KeywordVariadic {
-                            name: p.name.id.clone(),
-                        },
-                    ),
+                    ast::ParameterRole::PositionalOrKeyword => {
+                        legacy_positional_prefix = false;
+                        ParameterKind::PositionalOrKeyword { name, default_type }
+                    }
+                    ast::ParameterRole::KeywordOnly => {
+                        ParameterKind::KeywordOnly { name, default_type }
+                    }
+                    ast::ParameterRole::Vararg => ParameterKind::Variadic { name },
+                    ast::ParameterRole::Kwarg => ParameterKind::KeywordVariadic { name },
                 };
-                Parameter::from_node_and_kind(db, index, annotation, node, kind)
+                Parameter::from_node_and_kind(db, definition, annotation, node, kind)
                     .with_source_parameter_index(Some(i))
             });
         Self::from_annotation(db, parameters)
@@ -6374,13 +6352,11 @@ impl<'db> Parameter<'db> {
 
     fn from_node_and_kind(
         db: &'db dyn Db,
-        index: &SemanticIndex<'db>,
+        definition: Definition<'db>,
         infer_annotation: &impl Fn(&ast::Expr) -> (Type<'db>, TypeExpressionFlags),
         parameter: &ast::Parameter,
         kind: ParameterKind<'db>,
     ) -> Self {
-        let definition = Some(index.expect_single_definition(db, parameter));
-
         let (annotated_type, inferred_annotation, annotation_flags, has_starred_annotation) =
             if let Some(annotation) = parameter.annotation() {
                 let (ty, flags) = infer_annotation(annotation);
@@ -6402,7 +6378,7 @@ impl<'db> Parameter<'db> {
         };
         Self {
             annotated_type,
-            definition,
+            definition: Some(definition),
             inferred_annotation,
             annotation_kind,
             source_parameter_index: None,
@@ -6614,9 +6590,7 @@ impl<'db> ParameterDefault<'db> {
     heap_size=ruff_memory_usage::heap_size
 )]
 fn parameter_default_type<'db>(db: &'db dyn Db, parameter: Definition<'db>) -> Type<'db> {
-    let DefinitionKind::Parameter(ParameterDefinitionNodeKind::Parameter(node)) =
-        parameter.kind(db)
-    else {
+    let DefinitionKind::Parameter(node) = parameter.kind(db) else {
         return Type::unknown();
     };
     let Some(function) = parameter.scope(db).node(db).as_function() else {

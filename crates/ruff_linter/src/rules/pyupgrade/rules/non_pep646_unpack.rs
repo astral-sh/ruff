@@ -1,5 +1,5 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{Expr, ExprSubscript, ParameterItem, PythonVersion};
+use ruff_python_ast::{Expr, ExprSubscript, ParameterRole, PythonVersion};
 use ruff_python_semantic::SemanticModel;
 
 use crate::checkers::ast::Checker;
@@ -140,8 +140,9 @@ fn in_vararg(expr: &ExprSubscript, semantic: &SemanticModel) -> bool {
     let Some(parent) = semantic.current_statement().as_function_def_stmt() else {
         return false;
     };
-    let Some(ParameterItem::Vararg(vararg)) = parent.parameters.item_containing(expr.range) else {
+    let Some(vararg) = parent.parameters.item_containing(expr.range) else {
         return false;
     };
-    vararg.annotation().and_then(Expr::as_subscript_expr) == Some(expr)
+    vararg.role == ParameterRole::Vararg
+        && vararg.annotation().and_then(Expr::as_subscript_expr) == Some(expr)
 }

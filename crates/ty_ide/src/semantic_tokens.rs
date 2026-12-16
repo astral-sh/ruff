@@ -44,7 +44,7 @@ use toml_parser::decoder::ScalarKind;
 use toml_parser::parser::{Event, EventKind};
 use ty_project::script_tag;
 use ty_python_core::ProgramFile;
-use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinitionNodeKind};
+use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_semantic::{
     HasType, ImportAliasResolution, ResolvedDefinition, SemanticModel, definitions_for_attribute,
     definitions_for_imported_symbol,
@@ -499,11 +499,12 @@ impl<'db> SemanticTokenVisitor<'db> {
             DefinitionKind::TypeVar(_) | DefinitionKind::ParamSpec(_) => {
                 Some((SemanticTokenType::TypeParameter, modifiers))
             }
-            DefinitionKind::Parameter(ParameterDefinitionNodeKind::Parameter(parameter)) => {
-                let parsed = parsed_module(db, definition.python_file(db));
-                let ty = parameter.node(&parsed.load(db)).inferred_type(&model);
-
-                if let Some(ty) = ty {
+            DefinitionKind::Parameter(parameter) => {
+                let parsed = parsed_module(db, definition.python_file(db)).load(db);
+                let parameter = parameter.node(&parsed);
+                if !parameter.is_variadic()
+                    && let Some(ty) = parameter.inferred_type(&model)
+                {
                     let type_var = match ty {
                         Type::TypeVar(type_var) => Some((type_var, false)),
                         Type::SubclassOf(subclass_of) => {
@@ -530,7 +531,6 @@ impl<'db> SemanticTokenVisitor<'db> {
 
                 Some((SemanticTokenType::Parameter, modifiers))
             }
-            DefinitionKind::Parameter(_) => Some((SemanticTokenType::Parameter, modifiers)),
             DefinitionKind::Import(_)
             | DefinitionKind::ImportFrom(_)
             | DefinitionKind::StarImport(_) => {
@@ -756,11 +756,11 @@ impl<'db> SemanticTokenVisitor<'db> {
 
     fn classify_parameter(
         &self,
-        _param: &ast::Parameter,
+        parameter: &ast::Parameter,
         is_first: bool,
         func: &ast::StmtFunctionDef,
     ) -> SemanticTokenType {
-        if is_first && self.in_class_scope {
+        if is_first && self.in_class_scope && !parameter.is_variadic() {
             let method_decorator = func
                 .inferred_type(self.model)
                 .and_then(Type::as_function_literal)
@@ -828,17 +828,10 @@ impl<'db> SemanticTokenVisitor<'db> {
         parameters: &ast::Parameters,
         func: Option<&ast::StmtFunctionDef>,
     ) {
-        for (param_index, any_param) in parameters.iter().enumerate() {
-            let parameter = any_param.as_parameter();
-
-            let token_type = match any_param {
-                // For non-variadic parameters in function defs, preserve self/cls classification.
-                ast::AnyParameterRef::NonVariadic(_) => func
-                    .map_or(SemanticTokenType::Parameter, |func| {
-                        self.classify_parameter(parameter, param_index == 0, func)
-                    }),
-                ast::AnyParameterRef::Variadic(_) => SemanticTokenType::Parameter,
-            };
+        for (param_index, parameter) in parameters.iter().enumerate() {
+            let token_type = func.map_or(SemanticTokenType::Parameter, |func| {
+                self.classify_parameter(parameter, param_index == 0, func)
+            });
 
             self.add_token(
                 parameter.name.range(),
@@ -851,7 +844,7 @@ impl<'db> SemanticTokenVisitor<'db> {
                 self.visit_annotation(annotation);
             }
 
-            if let Some(default) = any_param.default() {
+            if let Some(default) = parameter.default() {
                 self.visit_expr(default);
             }
         }

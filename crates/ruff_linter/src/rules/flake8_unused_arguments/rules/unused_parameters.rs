@@ -315,7 +315,7 @@ fn check_parameters(
     };
     let (vararg, kwarg) = parameters.split_variadic(|parameter| {
         if !std::mem::take(&mut skip_receiver) {
-            check_argument(&parameter.parameter);
+            check_argument(parameter);
         }
     });
     if !checker

@@ -61,7 +61,7 @@ use ty_module_resolver::{
     resolve_real_module, resolve_real_module_confident, stub_file_to_real_module,
 };
 use ty_python_core::ast_node_ref::AstNodeRef;
-use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinitionNodeKind};
+use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::scope::{FileScopeId, ScopeId, ScopeKind};
 use ty_python_core::{
     EvaluationMode, Program, ProgramFile, global_scope, place_table, semantic_index, use_def_map,
@@ -368,10 +368,9 @@ pub fn fixture_bindings_for_parameter<'db>(
     db: &'db dyn Db,
     parameter: Definition<'db>,
 ) -> &'db [FixtureBinding<'db>] {
-    let DefinitionKind::Parameter(ParameterDefinitionNodeKind::Parameter(_)) = parameter.kind(db)
-    else {
+    if !parameter.kind(db).is_parameter_def() {
         return &[];
-    };
+    }
 
     fixture_bindings_for_parameter_impl(db, parameter)
 }

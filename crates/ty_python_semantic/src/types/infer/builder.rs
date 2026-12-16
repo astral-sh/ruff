@@ -157,8 +157,8 @@ use ty_python_core::definition::{
     AnnotatedAssignmentDefinitionKind, AssignmentDefinitionKind, BindingsOwner,
     ComprehensionDefinitionKind, Definition, DefinitionKind, DefinitionNodeKey, DefinitionState,
     ExceptHandlerDefinitionKind, ForStmtDefinitionKind, LambdaParameterDefinitionNodeKind,
-    LoopHeaderDefinitionKind, NestedBindingExecution, NestedBindingsDefinitionKind,
-    ParameterDefinitionNodeKind, TargetKind, WithItemDefinitionKind,
+    LoopHeaderDefinitionKind, NestedBindingExecution, NestedBindingsDefinitionKind, TargetKind,
+    WithItemDefinitionKind,
 };
 use ty_python_core::expression::{Expression, ExpressionContext, ExpressionKind};
 use ty_python_core::narrowing_constraints::ConstraintKey;
@@ -1566,59 +1566,26 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             DefinitionKind::Comprehension(comprehension) => {
                 self.infer_comprehension_definition(comprehension, definition);
             }
-            DefinitionKind::Parameter(
-                ParameterDefinitionNodeKind::VariadicPositionalParameter(parameter),
-            ) => {
-                self.infer_variadic_positional_parameter_definition(
-                    parameter.node(self.module()),
-                    definition,
-                );
+            DefinitionKind::Parameter(parameter) => {
+                let parameter = parameter.node(self.module());
+                match parameter.role {
+                    ast::ParameterRole::Vararg => {
+                        self.infer_variadic_positional_parameter_definition(parameter, definition);
+                    }
+                    ast::ParameterRole::Kwarg => {
+                        self.infer_variadic_keyword_parameter_definition(parameter, definition);
+                    }
+                    _ => self.infer_parameter_definition(parameter, Some(definition)),
+                }
             }
-            DefinitionKind::Parameter(ParameterDefinitionNodeKind::VariadicKeywordParameter(
+            DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
+                index,
+                lambda,
                 parameter,
-            )) => {
-                self.infer_variadic_keyword_parameter_definition(
-                    parameter.node(self.module()),
-                    definition,
-                );
-            }
-            DefinitionKind::Parameter(ParameterDefinitionNodeKind::Parameter(
-                parameter_with_default,
-            )) => {
-                self.infer_parameter_definition(
-                    parameter_with_default.node(self.module()),
-                    Some(definition),
-                );
-            }
-            DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
-                index,
-                lambda,
-                parameter: ParameterDefinitionNodeKind::VariadicPositionalParameter(parameter),
-            }) => {
-                self.infer_variadic_positional_lambda_parameter_definition(
-                    *index,
-                    parameter.node(self.module()),
-                    lambda.node(self.module()),
-                    definition,
-                );
-            }
-            DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
-                parameter: ParameterDefinitionNodeKind::VariadicKeywordParameter(parameter),
-                ..
-            }) => {
-                self.infer_variadic_keyword_lambda_parameter_definition(
-                    parameter.node(self.module()),
-                    definition,
-                );
-            }
-            DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
-                index,
-                lambda,
-                parameter: ParameterDefinitionNodeKind::Parameter(parameter_with_default),
             }) => {
                 self.infer_lambda_parameter_definition(
                     *index,
-                    parameter_with_default.node(self.module()),
+                    parameter.node(self.module()),
                     lambda.node(self.module()),
                     definition,
                 );
@@ -8974,39 +8941,40 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         });
 
         let parameters = if let Some(parameters) = parameters {
-            let parameters = parameters.items_in_binding_order().map(|item| {
-                let (parameter, default, positional) = match item {
-                    ast::ParameterItem::PositionalOnly(p) => (
-                        Parameter::positional_only(Some(p.name().id.clone())),
-                        p.default(),
-                        true,
-                    ),
-                    ast::ParameterItem::PositionalOrKeyword(p) => (
-                        Parameter::positional_or_keyword(p.name().id.clone()),
-                        p.default(),
-                        true,
-                    ),
-                    ast::ParameterItem::KeywordOnly(p) => (
-                        Parameter::keyword_only(p.name().id.clone()),
-                        p.default(),
-                        false,
-                    ),
-                    ast::ParameterItem::Vararg(p) => {
-                        (Parameter::variadic(p.name().id.clone()), None, false)
+            // Recovered variadic defaults need checking even on repeated parameters that
+            // have no binding. They never become part of the callable signature.
+            if !self.module().has_valid_syntax() {
+                for default in parameters
+                    .iter()
+                    .filter(|p| p.is_variadic())
+                    .filter_map(ast::Parameter::default)
+                {
+                    self.infer_expression(default, TypeContext::default());
+                }
+            }
+
+            let parameters = parameters.iter_in_binding_order().map(|node| {
+                let name = node.name.id.clone();
+                let parameter = match node.role {
+                    ast::ParameterRole::PositionalOnly => Parameter::positional_only(Some(name)),
+                    ast::ParameterRole::PositionalOrKeyword => {
+                        Parameter::positional_or_keyword(name)
                     }
-                    ast::ParameterItem::Kwarg(p) => (
-                        Parameter::keyword_variadic(p.name().id.clone()),
-                        None,
-                        false,
-                    ),
-                };
-                let parameter = parameter
-                    .with_inferred_type(Type::Dynamic(DynamicType::UnknownLambdaParameter))
-                    .with_optional_default_type(default.map(|expr| {
-                        self.infer_expression(expr, TypeContext::default())
-                            .replace_parameter_defaults(db, env)
-                    }));
-                if positional && let Some(annotated_type) = parameter_types.next().flatten() {
+                    ast::ParameterRole::KeywordOnly => Parameter::keyword_only(name),
+                    ast::ParameterRole::Vararg => Parameter::variadic(name),
+                    ast::ParameterRole::Kwarg => Parameter::keyword_variadic(name),
+                }
+                .with_inferred_type(Type::Dynamic(DynamicType::UnknownLambdaParameter));
+                if node.is_variadic() {
+                    return parameter;
+                }
+                let parameter = parameter.with_optional_default_type(node.default().map(|expr| {
+                    self.infer_expression(expr, TypeContext::default())
+                        .replace_parameter_defaults(db, env)
+                }));
+                if parameter.is_positional()
+                    && let Some(annotated_type) = parameter_types.next().flatten()
+                {
                     parameter.with_annotated_type(annotated_type)
                 } else {
                     parameter

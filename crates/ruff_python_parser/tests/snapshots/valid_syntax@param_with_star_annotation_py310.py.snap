@@ -63,27 +63,27 @@ Module(
                         range: 214..225,
                         node_index: NodeIndex(None),
                         items: [
-                            Vararg(
-                                Parameter {
-                                    range: 215..224,
+                            Parameter {
+                                range: 215..224,
+                                node_index: NodeIndex(None),
+                                role: Vararg,
+                                name: Identifier {
+                                    id: Name("args"),
+                                    range: 216..220,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("args"),
-                                        range: 216..220,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: Some(
-                                        Name(
-                                            ExprName {
-                                                node_index: NodeIndex(None),
-                                                range: 222..224,
-                                                id: Name("Ts"),
-                                                ctx: Load,
-                                            },
-                                        ),
-                                    ),
                                 },
-                            ),
+                                annotation: Some(
+                                    Name(
+                                        ExprName {
+                                            node_index: NodeIndex(None),
+                                            range: 222..224,
+                                            id: Name("Ts"),
+                                            ctx: Load,
+                                        },
+                                    ),
+                                ),
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,
@@ -119,55 +119,55 @@ Module(
                         range: 238..290,
                         node_index: NodeIndex(None),
                         items: [
-                            Vararg(
-                                Parameter {
-                                    range: 239..289,
+                            Parameter {
+                                range: 239..289,
+                                node_index: NodeIndex(None),
+                                role: Vararg,
+                                name: Identifier {
+                                    id: Name("x"),
+                                    range: 240..241,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("x"),
-                                        range: 240..241,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: Some(
-                                        Subscript(
-                                            ExprSubscript {
-                                                node_index: NodeIndex(None),
-                                                range: 243..289,
-                                                value: Name(
-                                                    ExprName {
-                                                        node_index: NodeIndex(None),
-                                                        range: 243..250,
-                                                        id: Name("Literal"),
-                                                        ctx: Load,
-                                                    },
-                                                ),
-                                                slice: StringLiteral(
-                                                    ExprStringLiteral {
-                                                        node_index: NodeIndex(None),
-                                                        range: 251..288,
-                                                        value: StringLiteralValue {
-                                                            inner: Single(
-                                                                StringLiteral {
-                                                                    range: 251..288,
-                                                                    node_index: NodeIndex(None),
-                                                                    value: "this should allow arbitrary strings",
-                                                                    flags: StringLiteralFlags {
-                                                                        quote_style: Double,
-                                                                        prefix: Empty,
-                                                                        triple_quoted: false,
-                                                                        unclosed: false,
-                                                                    },
-                                                                },
-                                                            ),
-                                                        },
-                                                    },
-                                                ),
-                                                ctx: Load,
-                                            },
-                                        ),
-                                    ),
                                 },
-                            ),
+                                annotation: Some(
+                                    Subscript(
+                                        ExprSubscript {
+                                            node_index: NodeIndex(None),
+                                            range: 243..289,
+                                            value: Name(
+                                                ExprName {
+                                                    node_index: NodeIndex(None),
+                                                    range: 243..250,
+                                                    id: Name("Literal"),
+                                                    ctx: Load,
+                                                },
+                                            ),
+                                            slice: StringLiteral(
+                                                ExprStringLiteral {
+                                                    node_index: NodeIndex(None),
+                                                    range: 251..288,
+                                                    value: StringLiteralValue {
+                                                        inner: Single(
+                                                            StringLiteral {
+                                                                range: 251..288,
+                                                                node_index: NodeIndex(None),
+                                                                value: "this should allow arbitrary strings",
+                                                                flags: StringLiteralFlags {
+                                                                    quote_style: Double,
+                                                                    prefix: Empty,
+                                                                    triple_quoted: false,
+                                                                    unclosed: false,
+                                                                },
+                                                            },
+                                                        ),
+                                                    },
+                                                },
+                                            ),
+                                            ctx: Load,
+                                        },
+                                    ),
+                                ),
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,
@@ -203,73 +203,73 @@ Module(
                         range: 303..362,
                         node_index: NodeIndex(None),
                         items: [
-                            Vararg(
-                                Parameter {
-                                    range: 304..361,
+                            Parameter {
+                                range: 304..361,
+                                node_index: NodeIndex(None),
+                                role: Vararg,
+                                name: Identifier {
+                                    id: Name("x"),
+                                    range: 305..306,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("x"),
-                                        range: 305..306,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: Some(
-                                        Subscript(
-                                            ExprSubscript {
-                                                node_index: NodeIndex(None),
-                                                range: 308..361,
-                                                value: Name(
-                                                    ExprName {
-                                                        node_index: NodeIndex(None),
-                                                        range: 308..317,
-                                                        id: Name("Annotated"),
-                                                        ctx: Load,
-                                                    },
-                                                ),
-                                                slice: Tuple(
-                                                    ExprTuple {
-                                                        node_index: NodeIndex(None),
-                                                        range: 318..360,
-                                                        elts: [
-                                                            Name(
-                                                                ExprName {
-                                                                    node_index: NodeIndex(None),
-                                                                    range: 318..321,
-                                                                    id: Name("str"),
-                                                                    ctx: Load,
-                                                                },
-                                                            ),
-                                                            StringLiteral(
-                                                                ExprStringLiteral {
-                                                                    node_index: NodeIndex(None),
-                                                                    range: 323..360,
-                                                                    value: StringLiteralValue {
-                                                                        inner: Single(
-                                                                            StringLiteral {
-                                                                                range: 323..360,
-                                                                                node_index: NodeIndex(None),
-                                                                                value: "this should allow arbitrary strings",
-                                                                                flags: StringLiteralFlags {
-                                                                                    quote_style: Double,
-                                                                                    prefix: Empty,
-                                                                                    triple_quoted: false,
-                                                                                    unclosed: false,
-                                                                                },
-                                                                            },
-                                                                        ),
-                                                                    },
-                                                                },
-                                                            ),
-                                                        ],
-                                                        ctx: Load,
-                                                        parenthesized: false,
-                                                    },
-                                                ),
-                                                ctx: Load,
-                                            },
-                                        ),
-                                    ),
                                 },
-                            ),
+                                annotation: Some(
+                                    Subscript(
+                                        ExprSubscript {
+                                            node_index: NodeIndex(None),
+                                            range: 308..361,
+                                            value: Name(
+                                                ExprName {
+                                                    node_index: NodeIndex(None),
+                                                    range: 308..317,
+                                                    id: Name("Annotated"),
+                                                    ctx: Load,
+                                                },
+                                            ),
+                                            slice: Tuple(
+                                                ExprTuple {
+                                                    node_index: NodeIndex(None),
+                                                    range: 318..360,
+                                                    elts: [
+                                                        Name(
+                                                            ExprName {
+                                                                node_index: NodeIndex(None),
+                                                                range: 318..321,
+                                                                id: Name("str"),
+                                                                ctx: Load,
+                                                            },
+                                                        ),
+                                                        StringLiteral(
+                                                            ExprStringLiteral {
+                                                                node_index: NodeIndex(None),
+                                                                range: 323..360,
+                                                                value: StringLiteralValue {
+                                                                    inner: Single(
+                                                                        StringLiteral {
+                                                                            range: 323..360,
+                                                                            node_index: NodeIndex(None),
+                                                                            value: "this should allow arbitrary strings",
+                                                                            flags: StringLiteralFlags {
+                                                                                quote_style: Double,
+                                                                                prefix: Empty,
+                                                                                triple_quoted: false,
+                                                                                unclosed: false,
+                                                                            },
+                                                                        },
+                                                                    ),
+                                                                },
+                                                            },
+                                                        ),
+                                                    ],
+                                                    ctx: Load,
+                                                    parenthesized: false,
+                                                },
+                                            ),
+                                            ctx: Load,
+                                        },
+                                    ),
+                                ),
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,
@@ -305,48 +305,48 @@ Module(
                         range: 375..400,
                         node_index: NodeIndex(None),
                         items: [
-                            Vararg(
-                                Parameter {
-                                    range: 376..386,
+                            Parameter {
+                                range: 376..386,
+                                node_index: NodeIndex(None),
+                                role: Vararg,
+                                name: Identifier {
+                                    id: Name("args"),
+                                    range: 377..381,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("args"),
-                                        range: 377..381,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: Some(
-                                        Name(
-                                            ExprName {
-                                                node_index: NodeIndex(None),
-                                                range: 383..386,
-                                                id: Name("str"),
-                                                ctx: Load,
-                                            },
-                                        ),
-                                    ),
                                 },
-                            ),
-                            Kwarg(
-                                Parameter {
-                                    range: 388..399,
+                                annotation: Some(
+                                    Name(
+                                        ExprName {
+                                            node_index: NodeIndex(None),
+                                            range: 383..386,
+                                            id: Name("str"),
+                                            ctx: Load,
+                                        },
+                                    ),
+                                ),
+                                default: None,
+                            },
+                            Parameter {
+                                range: 388..399,
+                                node_index: NodeIndex(None),
+                                role: Kwarg,
+                                name: Identifier {
+                                    id: Name("kwds"),
+                                    range: 390..394,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("kwds"),
-                                        range: 390..394,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: Some(
-                                        Name(
-                                            ExprName {
-                                                node_index: NodeIndex(None),
-                                                range: 396..399,
-                                                id: Name("int"),
-                                                ctx: Load,
-                                            },
-                                        ),
-                                    ),
                                 },
-                            ),
+                                annotation: Some(
+                                    Name(
+                                        ExprName {
+                                            node_index: NodeIndex(None),
+                                            range: 396..399,
+                                            id: Name("int"),
+                                            ctx: Load,
+                                        },
+                                    ),
+                                ),
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,
@@ -382,42 +382,42 @@ Module(
                         range: 415..426,
                         node_index: NodeIndex(None),
                         items: [
-                            Vararg(
-                                Parameter {
-                                    range: 416..425,
+                            Parameter {
+                                range: 416..425,
+                                node_index: NodeIndex(None),
+                                role: Vararg,
+                                name: Identifier {
+                                    id: Name("x"),
+                                    range: 417..418,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("x"),
-                                        range: 417..418,
-                                        node_index: NodeIndex(None),
-                                    },
-                                    annotation: Some(
-                                        BinOp(
-                                            ExprBinOp {
-                                                node_index: NodeIndex(None),
-                                                range: 420..425,
-                                                left: Name(
-                                                    ExprName {
-                                                        node_index: NodeIndex(None),
-                                                        range: 420..421,
-                                                        id: Name("A"),
-                                                        ctx: Load,
-                                                    },
-                                                ),
-                                                op: BitOr,
-                                                right: Name(
-                                                    ExprName {
-                                                        node_index: NodeIndex(None),
-                                                        range: 424..425,
-                                                        id: Name("B"),
-                                                        ctx: Load,
-                                                    },
-                                                ),
-                                            },
-                                        ),
-                                    ),
                                 },
-                            ),
+                                annotation: Some(
+                                    BinOp(
+                                        ExprBinOp {
+                                            node_index: NodeIndex(None),
+                                            range: 420..425,
+                                            left: Name(
+                                                ExprName {
+                                                    node_index: NodeIndex(None),
+                                                    range: 420..421,
+                                                    id: Name("A"),
+                                                    ctx: Load,
+                                                },
+                                            ),
+                                            op: BitOr,
+                                            right: Name(
+                                                ExprName {
+                                                    node_index: NodeIndex(None),
+                                                    range: 424..425,
+                                                    id: Name("B"),
+                                                    ctx: Load,
+                                                },
+                                            ),
+                                        },
+                                    ),
+                                ),
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,

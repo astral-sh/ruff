@@ -47,6 +47,7 @@ pub trait Transformer {
     fn visit_parameters(&self, parameters: &mut Parameters) {
         walk_parameters(self, parameters);
     }
+    /// Visits the annotation. [`walk_parameters`] visits all defaults before the first annotation.
     fn visit_parameter(&self, parameter: &mut Parameter) {
         walk_parameter(self, parameter);
     }
@@ -662,23 +663,13 @@ pub fn walk_arguments<V: Transformer + ?Sized>(visitor: &V, arguments: &mut Argu
 
 pub fn walk_parameters<V: Transformer + ?Sized>(visitor: &V, parameters: &mut Parameters) {
     // Defaults are evaluated before annotations.
-    for item in &mut parameters.items {
-        if let ast::ParameterItem::PositionalOnly(p)
-        | ast::ParameterItem::PositionalOrKeyword(p)
-        | ast::ParameterItem::KeywordOnly(p) = item
-            && let Some(default) = &mut p.default
-        {
+    for parameter in &mut parameters.items {
+        if let Some(default) = &mut parameter.default {
             visitor.visit_expr(default);
         }
     }
 
-    for item in &mut parameters.items {
-        let parameter = match item {
-            ast::ParameterItem::PositionalOnly(p)
-            | ast::ParameterItem::PositionalOrKeyword(p)
-            | ast::ParameterItem::KeywordOnly(p) => &mut p.parameter,
-            ast::ParameterItem::Vararg(p) | ast::ParameterItem::Kwarg(p) => p,
-        };
+    for parameter in &mut parameters.items {
         visitor.visit_parameter(parameter);
     }
 }

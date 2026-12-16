@@ -202,23 +202,18 @@ Module(
                                                 range: 110..111,
                                                 node_index: NodeIndex(None),
                                                 items: [
-                                                    PositionalOrKeyword(
-                                                        ParameterWithDefault {
+                                                    Parameter {
+                                                        range: 110..111,
+                                                        node_index: NodeIndex(None),
+                                                        role: PositionalOrKeyword,
+                                                        name: Identifier {
+                                                            id: Name("a"),
                                                             range: 110..111,
                                                             node_index: NodeIndex(None),
-                                                            parameter: Parameter {
-                                                                range: 110..111,
-                                                                node_index: NodeIndex(None),
-                                                                name: Identifier {
-                                                                    id: Name("a"),
-                                                                    range: 110..111,
-                                                                    node_index: NodeIndex(None),
-                                                                },
-                                                                annotation: None,
-                                                            },
-                                                            default: None,
                                                         },
-                                                    ),
+                                                        annotation: None,
+                                                        default: None,
+                                                    },
                                                 ],
                                             },
                                         ),

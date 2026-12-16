@@ -890,23 +890,18 @@ Module(
                                                     range: 471..472,
                                                     node_index: NodeIndex(None),
                                                     items: [
-                                                        PositionalOrKeyword(
-                                                            ParameterWithDefault {
+                                                        Parameter {
+                                                            range: 471..472,
+                                                            node_index: NodeIndex(None),
+                                                            role: PositionalOrKeyword,
+                                                            name: Identifier {
+                                                                id: Name("y"),
                                                                 range: 471..472,
                                                                 node_index: NodeIndex(None),
-                                                                parameter: Parameter {
-                                                                    range: 471..472,
-                                                                    node_index: NodeIndex(None),
-                                                                    name: Identifier {
-                                                                        id: Name("y"),
-                                                                        range: 471..472,
-                                                                        node_index: NodeIndex(None),
-                                                                    },
-                                                                    annotation: None,
-                                                                },
-                                                                default: None,
                                                             },
-                                                        ),
+                                                            annotation: None,
+                                                            default: None,
+                                                        },
                                                     ],
                                                 },
                                             ),
@@ -1124,23 +1119,18 @@ Module(
                                                         range: 582..583,
                                                         node_index: NodeIndex(None),
                                                         items: [
-                                                            PositionalOrKeyword(
-                                                                ParameterWithDefault {
+                                                            Parameter {
+                                                                range: 582..583,
+                                                                node_index: NodeIndex(None),
+                                                                role: PositionalOrKeyword,
+                                                                name: Identifier {
+                                                                    id: Name("y"),
                                                                     range: 582..583,
                                                                     node_index: NodeIndex(None),
-                                                                    parameter: Parameter {
-                                                                        range: 582..583,
-                                                                        node_index: NodeIndex(None),
-                                                                        name: Identifier {
-                                                                            id: Name("y"),
-                                                                            range: 582..583,
-                                                                            node_index: NodeIndex(None),
-                                                                        },
-                                                                        annotation: None,
-                                                                    },
-                                                                    default: None,
                                                                 },
-                                                            ),
+                                                                annotation: None,
+                                                                default: None,
+                                                            },
                                                         ],
                                                     },
                                                 ),

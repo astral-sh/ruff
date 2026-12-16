@@ -650,7 +650,6 @@ Comprehension = {}
 Arguments = {}
 Parameters = {}
 Parameter = {}
-ParameterWithDefault = {}
 Keyword = {}
 Alias = {}
 WithItem = {}

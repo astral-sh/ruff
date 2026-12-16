@@ -1,7 +1,5 @@
 use crate::visitor::source_order::SourceOrderVisitor;
-use crate::{
-    self as ast, Alias, AnyNodeRef, AnyParameterRef, ArgOrKeyword, MatchCase, PatternKeyword,
-};
+use crate::{self as ast, Alias, AnyNodeRef, ArgOrKeyword, MatchCase, PatternKeyword};
 
 impl ast::ElifElseClause {
     pub(crate) fn visit_source_order<'a, V>(&'a self, visitor: &mut V)
@@ -314,13 +312,8 @@ impl ast::Parameters {
     where
         V: SourceOrderVisitor<'a> + ?Sized,
     {
-        for parameter in self.iter() {
-            match parameter {
-                AnyParameterRef::NonVariadic(parameter_with_default) => {
-                    visitor.visit_parameter_with_default(parameter_with_default);
-                }
-                AnyParameterRef::Variadic(parameter) => visitor.visit_parameter(parameter),
-            }
+        for parameter in self {
+            visitor.visit_parameter(parameter);
         }
     }
 }
@@ -334,28 +327,15 @@ impl ast::Parameter {
             range: _,
             node_index: _,
             name,
+            role: _,
             annotation,
+            default,
         } = self;
 
         visitor.visit_identifier(name);
         if let Some(expr) = annotation {
             visitor.visit_annotation(expr);
         }
-    }
-}
-
-impl ast::ParameterWithDefault {
-    pub(crate) fn visit_source_order<'a, V>(&'a self, visitor: &mut V)
-    where
-        V: SourceOrderVisitor<'a> + ?Sized,
-    {
-        let ast::ParameterWithDefault {
-            range: _,
-            node_index: _,
-            parameter,
-            default,
-        } = self;
-        visitor.visit_parameter(parameter);
         if let Some(expr) = default {
             visitor.visit_expr(expr);
         }

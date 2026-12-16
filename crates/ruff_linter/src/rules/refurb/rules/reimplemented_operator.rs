@@ -443,8 +443,8 @@ fn cmp_op(expr: &ast::ExprCompare, params: &Parameters) -> Option<&'static str> 
 
 /// Returns `true` if the given arguments match the expected operands.
 fn match_arguments(
-    arg1: &ast::ParameterWithDefault,
-    arg2: &ast::ParameterWithDefault,
+    arg1: &ast::Parameter,
+    arg2: &ast::Parameter,
     operand1: &Expr,
     operand2: &Expr,
 ) -> bool {
@@ -454,7 +454,7 @@ fn match_arguments(
 /// Returns `true` if the given argument is the "same" as the given expression. For example, if
 /// the argument has a default, it is not considered the same as any expression; if both match the
 /// same name, they are considered the same.
-fn is_same_expression(param: &ast::ParameterWithDefault, expr: &Expr) -> bool {
+fn is_same_expression(param: &ast::Parameter, expr: &Expr) -> bool {
     if param.default.is_some() {
         false
     } else if let Expr::Name(name) = expr {

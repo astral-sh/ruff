@@ -267,19 +267,16 @@ pub(crate) fn redundant_super_arguments(checker: &Checker, call: &ast::ExprCall)
 }
 
 /// Returns the first parameter that accepts both positional and keyword arguments.
-fn first_positional_or_keyword(parameters: &ast::Parameters) -> Option<&ast::ParameterWithDefault> {
+fn first_positional_or_keyword(parameters: &ast::Parameters) -> Option<&ast::Parameter> {
     // AST rules only run on valid syntax, so positional-only parameters form a prefix.
     // Avoid scanning that prefix for every `super` call in the same method.
-    let items = &parameters.items;
-    let index = if matches!(items.first(), Some(ast::ParameterItem::PositionalOnly(_))) {
-        items.partition_point(|item| matches!(item, ast::ParameterItem::PositionalOnly(_)))
+    let (first, rest) = parameters.items.split_first()?;
+    let parameter = if first.role == ast::ParameterRole::PositionalOnly {
+        rest.get(rest.partition_point(|p| p.role == ast::ParameterRole::PositionalOnly))?
     } else {
-        0
+        first
     };
-    match items.get(index)? {
-        ast::ParameterItem::PositionalOrKeyword(parameter) => Some(parameter),
-        _ => None,
-    }
+    (parameter.role == ast::ParameterRole::PositionalOrKeyword).then_some(parameter)
 }
 
 /// Collects the chain of names from an attribute expression.

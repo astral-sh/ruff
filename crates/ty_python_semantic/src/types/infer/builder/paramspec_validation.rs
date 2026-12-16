@@ -78,7 +78,7 @@ pub(super) fn validate_paramspec_components<'db>(
             } else {
                 let paramspec_is_bound_by_parameter = parameters
                     .iter_in_binding_order()
-                    .filter_map(ast::AnyParameterRef::annotation)
+                    .filter_map(ast::Parameter::annotation)
                     .map(&infer_type)
                     .filter(|ty| {
                         !matches!(

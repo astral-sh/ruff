@@ -114,23 +114,18 @@ Module(
                         range: 90..101,
                         node_index: NodeIndex(None),
                         items: [
-                            PositionalOrKeyword(
-                                ParameterWithDefault {
+                            Parameter {
+                                range: 91..100,
+                                node_index: NodeIndex(None),
+                                role: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("__debug__"),
                                     range: 91..100,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 91..100,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("__debug__"),
-                                            range: 91..100,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: None,
-                                    },
-                                    default: None,
                                 },
-                            ),
+                                annotation: None,
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,
@@ -163,23 +158,18 @@ Module(
                                     range: 132..141,
                                     node_index: NodeIndex(None),
                                     items: [
-                                        PositionalOrKeyword(
-                                            ParameterWithDefault {
+                                        Parameter {
+                                            range: 132..141,
+                                            node_index: NodeIndex(None),
+                                            role: PositionalOrKeyword,
+                                            name: Identifier {
+                                                id: Name("__debug__"),
                                                 range: 132..141,
                                                 node_index: NodeIndex(None),
-                                                parameter: Parameter {
-                                                    range: 132..141,
-                                                    node_index: NodeIndex(None),
-                                                    name: Identifier {
-                                                        id: Name("__debug__"),
-                                                        range: 132..141,
-                                                        node_index: NodeIndex(None),
-                                                    },
-                                                    annotation: None,
-                                                },
-                                                default: None,
                                             },
-                                        ),
+                                            annotation: None,
+                                            default: None,
+                                        },
                                     ],
                                 },
                             ),

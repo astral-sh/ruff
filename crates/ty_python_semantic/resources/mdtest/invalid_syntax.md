@@ -274,6 +274,25 @@ def f(*args: int, *other: Missing, **extra: bytes, **kwargs: bool):
     extra  # error: [unresolved-reference]
 ```
 
+## Defaults on variadic parameters
+
+We check invalid default expressions in the enclosing scope, but omit them from the signature.
+
+```py
+# error: [invalid-syntax] "Parameter with `*` or `**` cannot have default value"
+# error: [unresolved-reference] "Name `args` used when not defined"
+def f(*args: int = args) -> None:
+    reveal_type(args)  # revealed: tuple[int, ...]
+
+reveal_type(f)  # revealed: def f(*args: int) -> None
+```
+
+```py
+# error: [invalid-syntax] "Parameter with `*` or `**` cannot have default value"
+# error: [unresolved-reference] "Name `kwargs` used when not defined"
+reveal_type(lambda **kwargs=kwargs: kwargs)  # revealed: (**kwargs) -> dict[str, Unknown]
+```
+
 ## Global declaration after a repeated variadic parameter
 
 A `global` declaration only conflicts with a parameter that binds its name.

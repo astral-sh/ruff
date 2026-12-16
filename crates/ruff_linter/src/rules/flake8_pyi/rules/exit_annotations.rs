@@ -1,11 +1,9 @@
 use std::fmt::{Display, Formatter};
 
-use itertools::Itertools;
 use ruff_python_ast::{
-    Expr, ExprBinOp, ExprSubscript, ExprTuple, Operator, ParameterWithDefault, Parameters, Stmt,
-    StmtClassDef, StmtFunctionDef,
+    Expr, ExprBinOp, ExprSubscript, ExprTuple, Operator, Parameter, ParameterRole, Parameters,
+    Stmt, StmtClassDef, StmtFunctionDef,
 };
-use ruff_python_ast::{ParameterItem, ParameterRole};
 use smallvec::SmallVec;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
@@ -165,63 +163,54 @@ pub(crate) fn bad_exit_annotation(checker: &Checker, function: &StmtFunctionDef)
         return;
     }
 
-    let mut skip_receiver = true;
-    let mut non_self_positional_args: SmallVec<[&ParameterWithDefault; 3]> = SmallVec::new();
-    let mut vararg = None;
-    let mut required_keyword_ranges = Vec::new();
-    for item in &parameters.items {
-        match item {
-            ParameterItem::PositionalOnly(p) | ParameterItem::PositionalOrKeyword(p) => {
-                if std::mem::take(&mut skip_receiver) {
-                    continue;
-                }
-                if non_self_positional_args.len() < 3 {
-                    non_self_positional_args.push(p);
-                } else if p.default.is_none() {
-                    checker.report_diagnostic(
-                        BadExitAnnotation {
-                            func_kind,
-                            error_kind: ErrorKind::ArgsAfterFirstFourMustHaveDefault,
-                        },
-                        p.range(),
-                    );
-                }
+    // Positional parameters form a prefix. Only the first four (including `self`)
+    // need annotation checks, even if the method accepts more.
+    let count = parameters
+        .iter()
+        .take(4)
+        .take_while(|p| p.is_positional())
+        .count();
+    let (first_four, remaining) = parameters.items.split_at(count);
+    let non_self_positional_args = first_four.get(1..).unwrap_or_default();
+
+    // After `self`, the method must accept three positional arguments. If it declares
+    // fewer, `*args` must accept the rest.
+    if non_self_positional_args.len() < 3 {
+        check_short_args_list(checker, remaining.first(), parameters.range(), func_kind);
+    }
+
+    // Every additional positional argument and every keyword-only argument must have a default.
+    for parameter in remaining {
+        let error_kind = match parameter.role {
+            ParameterRole::PositionalOnly | ParameterRole::PositionalOrKeyword => {
+                ErrorKind::ArgsAfterFirstFourMustHaveDefault
             }
-            ParameterItem::KeywordOnly(p) if p.default.is_none() => {
-                required_keyword_ranges.push(p.range());
-            }
-            ParameterItem::Vararg(p) => {
-                vararg.get_or_insert(p);
-            }
-            ParameterItem::KeywordOnly(_) | ParameterItem::Kwarg(_) => {}
+            ParameterRole::KeywordOnly => ErrorKind::AllKwargsMustHaveDefault,
+            ParameterRole::Vararg | ParameterRole::Kwarg => continue,
+        };
+        if parameter.default.is_none() {
+            checker.report_diagnostic(
+                BadExitAnnotation {
+                    func_kind,
+                    error_kind,
+                },
+                parameter.range(),
+            );
         }
     }
 
-    if non_self_positional_args.len() < 3 {
-        check_short_args_list(checker, vararg, parameters.range(), func_kind);
-    }
-    for range in required_keyword_ranges {
-        checker.report_diagnostic(
-            BadExitAnnotation {
-                func_kind,
-                error_kind: ErrorKind::AllKwargsMustHaveDefault,
-            },
-            range,
-        );
-    }
-
-    check_positional_args_for_non_overloaded_method(checker, &non_self_positional_args, func_kind);
+    check_positional_args_for_non_overloaded_method(checker, non_self_positional_args, func_kind);
 }
 
 /// Determine whether a "short" argument list (i.e., an argument list with less than four elements)
 /// contains a star-args argument annotated with `object`. If not, report an error.
 fn check_short_args_list(
     checker: &Checker,
-    vararg: Option<&ruff_python_ast::Parameter>,
+    next: Option<&Parameter>,
     parameters_range: TextRange,
     func_kind: FuncKind,
 ) {
-    if let Some(varargs) = vararg {
+    if let Some(varargs) = next.filter(|p| p.role == ParameterRole::Vararg) {
         if let Some(annotation) = varargs.annotation().filter(|ann| {
             !checker.match_maybe_stringized_annotation(ann, |expr| {
                 is_object_or_unused(expr, checker.semantic())
@@ -260,7 +249,7 @@ fn check_short_args_list(
 /// (that is not decorated with `@typing.overload`) are annotated correctly.
 fn check_positional_args_for_non_overloaded_method(
     checker: &Checker,
-    non_self_positional_params: &[&ParameterWithDefault],
+    non_self_positional_params: &[Parameter],
     kind: FuncKind,
 ) {
     // For each argument, define the predicate against which to check the annotation.
@@ -274,9 +263,7 @@ fn check_positional_args_for_non_overloaded_method(
         (ErrorKind::ThirdArgBadAnnotation, is_traceback_type),
     ];
 
-    for (param, (error_info, predicate)) in
-        non_self_positional_params.iter().take(3).zip(validations)
-    {
+    for (param, (error_info, predicate)) in non_self_positional_params.iter().zip(validations) {
         let Some(annotation) = param.annotation() else {
             continue;
         };
@@ -315,7 +302,7 @@ fn check_positional_args_for_overloaded_method(
     parent_class_def: &StmtClassDef,
 ) {
     fn parameter_annotation_loosely_matches_predicate(
-        parameter: &ParameterWithDefault,
+        parameter: &Parameter,
         predicate: impl FnOnce(&Expr) -> bool,
         checker: &Checker,
     ) -> bool {
@@ -361,14 +348,7 @@ fn check_positional_args_for_overloaded_method(
         }
 
         // Each overload must have exactly four positional parameters, including self.
-        if parameters.len() != 4
-            || !parameters.roles().all(|role| {
-                matches!(
-                    role,
-                    ParameterRole::PositionalOnly | ParameterRole::PositionalOrKeyword
-                )
-            })
-        {
+        if parameters.len() != 4 || !parameters.iter().all(Parameter::is_positional) {
             return;
         }
     }
@@ -397,11 +377,10 @@ fn check_positional_args_for_overloaded_method(
     // - If not: emit a diagnostic.
 
     // Start by checking the first possibility:
-    let Some(non_self_positional_args) = parameters.iter_positionals().skip(1).collect_array::<3>()
-    else {
+    let [_, first, second, third] = parameters.items.as_slice() else {
         return;
     };
-    if non_self_positional_args.iter().all(|parameter| {
+    if [first, second, third].into_iter().all(|parameter| {
         parameter_annotation_loosely_matches_predicate(
             parameter,
             Expr::is_none_literal_expr,
@@ -413,15 +392,15 @@ fn check_positional_args_for_overloaded_method(
 
     // Now check the second:
     if parameter_annotation_loosely_matches_predicate(
-        non_self_positional_args[0],
+        first,
         |annotation| is_base_exception_type(annotation, semantic),
         checker,
     ) && parameter_annotation_loosely_matches_predicate(
-        non_self_positional_args[1],
+        second,
         |annotation| semantic.match_builtin_expr(annotation, "BaseException"),
         checker,
     ) && parameter_annotation_loosely_matches_predicate(
-        non_self_positional_args[2],
+        third,
         |annotation| is_traceback_type(annotation, semantic),
         checker,
     ) {

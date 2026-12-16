@@ -1,6 +1,6 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast as ast;
-use ruff_python_ast::ParameterItem;
+use ruff_python_ast::ParameterRole;
 use ruff_python_ast::identifier::Identifier;
 use ruff_python_semantic::analyze::function_type;
 
@@ -63,16 +63,14 @@ pub(crate) fn pep_484_positional_parameter(checker: &Checker, function_def: &ast
         return;
     }
 
-    let mut positional = function_def.parameters.items.iter().filter(|item| {
-        matches!(
-            item,
-            ParameterItem::PositionalOnly(_) | ParameterItem::PositionalOrKeyword(_)
-        )
-    });
     // An explicit `/` makes the first positional parameter positional-only.
-    let Some(ParameterItem::PositionalOrKeyword(first)) = positional.next() else {
+    let mut positional = function_def.parameters.iter_positionals();
+    let Some(first) = positional.next() else {
         return;
     };
+    if first.role == ParameterRole::PositionalOnly {
+        return;
+    }
 
     let semantic = checker.semantic();
     let scope = semantic.current_scope();
@@ -92,7 +90,7 @@ pub(crate) fn pep_484_positional_parameter(checker: &Checker, function_def: &ast
             | function_type::FunctionType::ClassMethod
             | function_type::FunctionType::NewMethod
     ) {
-        let Some(ParameterItem::PositionalOrKeyword(second)) = positional.next() else {
+        let Some(second) = positional.next() else {
             return;
         };
         second

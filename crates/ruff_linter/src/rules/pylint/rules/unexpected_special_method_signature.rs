@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use ruff_python_ast::{Decorator, ParameterItem, Parameters, Stmt};
+use ruff_python_ast::{Decorator, ParameterRole, Parameters, Stmt};
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::identifier::Identifier;
@@ -148,29 +148,18 @@ pub(crate) fn unexpected_special_method_signature(
         return;
     }
 
-    let mut actual_params = 0;
-    let mut mandatory_params = 0;
-    let mut has_positional_or_keyword = false;
-    let mut has_vararg = false;
-    for item in &parameters.items {
-        let parameter = match item {
-            ParameterItem::KeywordOnly(_) | ParameterItem::Kwarg(_) => return,
-            ParameterItem::Vararg(_) => {
-                has_vararg = true;
-                continue;
-            }
-            ParameterItem::PositionalOrKeyword(p) => {
-                has_positional_or_keyword = true;
-                p
-            }
-            ParameterItem::PositionalOnly(p) => p,
-        };
-        actual_params += 1;
-        mandatory_params += usize::from(parameter.default().is_none());
-    }
-    if !has_positional_or_keyword && !has_vararg {
-        return;
-    }
+    // In a valid signature, keyword-only parameters and `**kwargs` come last.
+    // Also skip methods with no positional-or-keyword or variadic parameter.
+    let has_vararg = match parameters.items.last().map(|p| p.role) {
+        Some(ParameterRole::Vararg) => true,
+        Some(ParameterRole::PositionalOrKeyword) => false,
+        _ => return,
+    };
+    let actual_params = parameters.len() - usize::from(has_vararg);
+    let mandatory_params = parameters.items[..actual_params]
+        .iter()
+        .take_while(|arg| arg.default.is_none())
+        .count();
 
     let Some(expected_params) =
         ExpectedParams::from_method(name, is_staticmethod(decorator_list, checker.semantic()))

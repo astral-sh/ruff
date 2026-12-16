@@ -267,21 +267,16 @@ pub(super) fn parameter_at_index<'a>(
     module: &ParsedModuleRef,
     parameters: &'a ast::Parameters,
     index: usize,
-) -> Option<ast::AnyParameterRef<'a>> {
-    let item = parameters.items.get(index)?;
+) -> Option<&'a ast::Parameter> {
+    let parameter = parameters.items.get(index)?;
     if module.has_valid_syntax() {
-        return Some(item.as_ref());
+        return Some(parameter);
     }
 
     // Even during recovery, a leading positional parameter or *args binds first.
     // A leading **kwargs or keyword-only parameter can move past a later parameter.
-    if index == 0
-        && !matches!(
-            item,
-            ast::ParameterItem::Kwarg(_) | ast::ParameterItem::KeywordOnly(_)
-        )
-    {
-        return Some(item.as_ref());
+    if index == 0 && (parameter.is_positional() || parameter.role == ast::ParameterRole::Vararg) {
+        return Some(parameter);
     }
     parameters.iter_in_binding_order().nth(index)
 }
@@ -695,20 +690,15 @@ impl<'db> OverloadLiteral<'db> {
         ) -> bool {
             let parameters = &node.parameters;
 
-            let mut positional = parameters.items.iter().filter(|item| {
-                matches!(
-                    item,
-                    ast::ParameterItem::PositionalOnly(_)
-                        | ast::ParameterItem::PositionalOrKeyword(_)
-                )
-            });
-            // An explicit `/` makes the first positional parameter positional-only.
-            let Some(ast::ParameterItem::PositionalOrKeyword(first_param)) = positional.next()
-            else {
+            let mut positional = parameters.iter_positionals();
+            let Some(first_param) = positional.next() else {
                 return false;
             };
 
-            if first_param.uses_pep_484_positional_only_convention() {
+            // An explicit `/` makes the first positional parameter positional-only.
+            if first_param.role == ast::ParameterRole::PositionalOnly
+                || first_param.uses_pep_484_positional_only_convention()
+            {
                 return false;
             }
 
@@ -722,7 +712,8 @@ impl<'db> OverloadLiteral<'db> {
 
             // `self` and `cls` are always positional-only if the next parameter uses the
             // PEP-484 convention.
-            if let Some(ast::ParameterItem::PositionalOrKeyword(next)) = positional.next()
+            if let Some(next) = positional.next()
+                && next.role == ast::ParameterRole::PositionalOrKeyword
                 && next.uses_pep_484_positional_only_convention()
             {
                 return true;
@@ -874,7 +865,7 @@ impl<'db> OverloadLiteral<'db> {
         let range = parameter_index
             .and_then(|parameter_index| {
                 parameter_at_index(&module, &func_def.parameters, parameter_index)
-                    .map(|param| param.range())
+                    .map(Ranged::range)
             })
             .unwrap_or(func_def.parameters.range);
         let name_span = span.clone().with_range(func_def.name.range);

@@ -693,7 +693,7 @@ pub(crate) fn definition(
                         UnannotatedParameter {
                             name: parameter.name().to_string(),
                         },
-                        parameter.parameter.range(),
+                        parameter.name.range(),
                     ));
                 }
             }

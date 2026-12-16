@@ -235,11 +235,11 @@ fn lambda_has_expected_arity(lambda: &ExprLambda) -> bool {
         return false;
     };
 
-    let [ast::ParameterItem::PositionalOrKeyword(parameter)] = parameters.items.as_slice() else {
+    let [parameter] = parameters.items.as_slice() else {
         return false;
     };
 
-    if parameter.default.is_some() {
+    if parameter.role != ast::ParameterRole::PositionalOrKeyword || parameter.default.is_some() {
         return false;
     }
     if late_binding(parameters, &lambda.body) {

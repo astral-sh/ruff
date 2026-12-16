@@ -26,40 +26,30 @@ Module(
                         range: 12..25,
                         node_index: NodeIndex(None),
                         items: [
-                            PositionalOrKeyword(
-                                ParameterWithDefault {
+                            Parameter {
+                                range: 13..17,
+                                node_index: NodeIndex(None),
+                                role: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("flag"),
                                     range: 13..17,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 13..17,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("flag"),
-                                            range: 13..17,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: None,
-                                    },
-                                    default: None,
                                 },
-                            ),
-                            PositionalOrKeyword(
-                                ParameterWithDefault {
+                                annotation: None,
+                                default: None,
+                            },
+                            Parameter {
+                                range: 19..24,
+                                node_index: NodeIndex(None),
+                                role: PositionalOrKeyword,
+                                name: Identifier {
+                                    id: Name("items"),
                                     range: 19..24,
                                     node_index: NodeIndex(None),
-                                    parameter: Parameter {
-                                        range: 19..24,
-                                        node_index: NodeIndex(None),
-                                        name: Identifier {
-                                            id: Name("items"),
-                                            range: 19..24,
-                                            node_index: NodeIndex(None),
-                                        },
-                                        annotation: None,
-                                    },
-                                    default: None,
                                 },
-                            ),
+                                annotation: None,
+                                default: None,
+                            },
                         ],
                     },
                     returns: None,

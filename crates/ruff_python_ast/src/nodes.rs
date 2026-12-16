@@ -22,6 +22,7 @@ use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 use crate::str_prefix::{
     AnyStringPrefix, ByteStringPrefix, FStringPrefix, StringLiteralPrefix, TStringPrefix,
 };
+use crate::token::{TokenKind, Tokens};
 use crate::{
     Expr, ExprRef, InterpolatedStringElement, LiteralExpressionRef, OperatorPrecedence, Pattern,
     PythonVersion, Stmt, TypeParam, int,
@@ -3024,14 +3025,28 @@ pub struct ExceptHandlerExceptHandler {
     pub body: Suite,
 }
 
-/// See also [arg](https://docs.python.org/3/library/ast.html#ast.arg)
+/// A parameter's role in a signature, ordered by argument binding order.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
+pub enum ParameterRole {
+    PositionalOnly,
+    PositionalOrKeyword,
+    Vararg,
+    KeywordOnly,
+    Kwarg,
+}
+
+/// A parameter in a function or lambda signature, including any leading stars and default value.
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 pub struct Parameter {
     pub range: TextRange,
     pub node_index: AtomicNodeIndex,
+    pub role: ParameterRole,
     pub name: Identifier,
     pub annotation: Option<Box<Expr>>,
+    /// Variadic parameters can have a default only in invalid syntax.
+    pub default: Option<Box<Expr>>,
 }
 
 impl Parameter {
@@ -3041,6 +3056,52 @@ impl Parameter {
 
     pub fn annotation(&self) -> Option<&Expr> {
         self.annotation.as_deref()
+    }
+
+    pub fn default(&self) -> Option<&Expr> {
+        self.default.as_deref()
+    }
+
+    pub const fn is_variadic(&self) -> bool {
+        matches!(self.role, ParameterRole::Vararg | ParameterRole::Kwarg)
+    }
+
+    /// Returns whether the parameter accepts a positional argument, excluding `*args`.
+    pub const fn is_positional(&self) -> bool {
+        matches!(
+            self.role,
+            ParameterRole::PositionalOnly | ParameterRole::PositionalOrKeyword
+        )
+    }
+
+    /// Returns the range through the name or annotation, excluding the default value and its `=`.
+    pub fn range_without_default(&self, tokens: &Tokens) -> TextRange {
+        let mut end = self
+            .annotation()
+            .map_or_else(|| self.name.end(), Ranged::end);
+        if end == self.range.end() {
+            return self.range;
+        }
+
+        // The annotation range omits surrounding parentheses. Recovery can also leave a
+        // colon without an annotation in `x:`, or an equals sign without a default in `x=`.
+        for token in tokens.after(end) {
+            if token.start() >= self.range.end() || token.kind() == TokenKind::Equal {
+                break;
+            }
+            if !token.kind().is_trivia() {
+                end = token.end();
+            }
+        }
+        TextRange::new(self.range.start(), end)
+    }
+
+    /// Return `true` if the parameter name uses the pre-PEP-570 convention
+    /// (specified in PEP 484) to indicate to a type checker that it should be treated
+    /// as positional-only.
+    pub fn uses_pep_484_positional_only_convention(&self) -> bool {
+        let name = self.name();
+        name.starts_with("__") && !name.ends_with("__")
     }
 }
 
@@ -3290,122 +3351,20 @@ pub struct Decorator {
     pub expression: Expr,
 }
 
-/// Enumeration of the two kinds of parameter
-#[derive(Debug, PartialEq, Clone, Copy)]
-pub enum AnyParameterRef<'a> {
-    /// Variadic parameters cannot have default values,
-    /// e.g. both `*args` and `**kwargs` in the following function:
-    ///
-    /// ```python
-    /// def foo(*args, **kwargs): pass
-    /// ```
-    Variadic(&'a Parameter),
-
-    /// Non-variadic parameters can have default values,
-    /// though they won't necessarily always have them:
-    ///
-    /// ```python
-    /// def bar(a=1, /, b=2, *, c=3): pass
-    /// ```
-    NonVariadic(&'a ParameterWithDefault),
-}
-
-impl<'a> AnyParameterRef<'a> {
-    pub const fn as_parameter(self) -> &'a Parameter {
-        match self {
-            Self::NonVariadic(param) => &param.parameter,
-            Self::Variadic(param) => param,
-        }
-    }
-
-    pub const fn name(self) -> &'a Identifier {
-        &self.as_parameter().name
-    }
-
-    pub const fn is_variadic(self) -> bool {
-        matches!(self, Self::Variadic(_))
-    }
-
-    pub fn annotation(self) -> Option<&'a Expr> {
-        self.as_parameter().annotation.as_deref()
-    }
-
-    pub fn default(self) -> Option<&'a Expr> {
-        match self {
-            Self::NonVariadic(param) => param.default.as_deref(),
-            Self::Variadic(_) => None,
-        }
-    }
-}
-
-impl Ranged for AnyParameterRef<'_> {
-    fn range(&self) -> TextRange {
-        match self {
-            Self::NonVariadic(param) => param.range,
-            Self::Variadic(param) => param.range,
-        }
-    }
-}
-
-/// A parameter's role in a signature, ordered by argument binding order.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub enum ParameterRole {
-    PositionalOnly,
-    PositionalOrKeyword,
-    Vararg,
-    KeywordOnly,
-    Kwarg,
-}
-
-/// One parameter in a function or lambda signature, in its written position.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
-pub enum ParameterItem {
-    PositionalOnly(ParameterWithDefault),
-    PositionalOrKeyword(ParameterWithDefault),
-    Vararg(Parameter),
-    KeywordOnly(ParameterWithDefault),
-    Kwarg(Parameter),
-}
-
-impl ParameterItem {
-    fn role(&self) -> ParameterRole {
-        match self {
-            Self::PositionalOnly(_) => ParameterRole::PositionalOnly,
-            Self::PositionalOrKeyword(_) => ParameterRole::PositionalOrKeyword,
-            Self::Vararg(_) => ParameterRole::Vararg,
-            Self::KeywordOnly(_) => ParameterRole::KeywordOnly,
-            Self::Kwarg(_) => ParameterRole::Kwarg,
-        }
-    }
-
-    pub fn as_ref(&self) -> AnyParameterRef<'_> {
-        match self {
-            Self::PositionalOnly(p) | Self::PositionalOrKeyword(p) | Self::KeywordOnly(p) => {
-                AnyParameterRef::NonVariadic(p)
-            }
-            Self::Vararg(p) | Self::Kwarg(p) => AnyParameterRef::Variadic(p),
-        }
-    }
-}
-
-/// Parameters of a function or lambda, in source order. The item kind records which
+/// Parameters of a function or lambda, in source order. The role records which
 /// side of a `/` or `*` separator the parameter belongs to.
 #[derive(Clone, Debug, PartialEq, Default)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 pub struct Parameters {
     pub range: TextRange,
     pub node_index: AtomicNodeIndex,
-    pub items: Vec<ParameterItem>,
+    pub items: Vec<Parameter>,
 }
 
 impl Parameters {
-    fn is_in_binding_order(&self) -> bool {
-        self.items.iter().is_sorted_by(|left, right| {
-            let a = left.role();
-            let b = right.role();
-            a < b || (a == b && !matches!(left, ParameterItem::Vararg(_) | ParameterItem::Kwarg(_)))
-        })
+    /// Iterates all parameters in source order, including repeated `*args` and `**kwargs`.
+    pub fn iter(&self) -> Iter<'_, Parameter> {
+        self.items.iter()
     }
 
     /// Iterates the parameter roles in source order.
@@ -3413,181 +3372,127 @@ impl Parameters {
         &self,
     ) -> impl DoubleEndedIterator<Item = ParameterRole> + ExactSizeIterator + FusedIterator + Clone
     {
-        self.items.iter().map(ParameterItem::role)
+        self.iter().map(|p| p.role)
     }
 
     /// Iterates parameters that accept either positional or keyword arguments.
     pub fn iter_positional_or_keyword(
         &self,
-    ) -> impl DoubleEndedIterator<Item = &ParameterWithDefault> + Clone {
-        self.items.iter().filter_map(|item| match item {
-            ParameterItem::PositionalOrKeyword(p) => Some(p),
-            _ => None,
-        })
+    ) -> impl DoubleEndedIterator<Item = &Parameter> + Clone {
+        self.iter()
+            .filter(|p| p.role == ParameterRole::PositionalOrKeyword)
     }
 
     /// Iterates parameters that accept only keyword arguments.
-    pub fn iter_keyword_only(
-        &self,
-    ) -> impl DoubleEndedIterator<Item = &ParameterWithDefault> + Clone {
-        self.items.iter().filter_map(|item| match item {
-            ParameterItem::KeywordOnly(p) => Some(p),
-            _ => None,
-        })
+    pub fn iter_keyword_only(&self) -> impl DoubleEndedIterator<Item = &Parameter> + Clone {
+        self.iter().filter(|p| p.role == ParameterRole::KeywordOnly)
     }
 
     /// Returns the first `*args` parameter, even if error recovery preserved more than one.
     pub fn vararg(&self) -> Option<&Parameter> {
-        self.items.iter().find_map(|item| match item {
-            ParameterItem::Vararg(p) => Some(p),
-            _ => None,
-        })
+        self.iter().find(|p| p.role == ParameterRole::Vararg)
     }
 
     /// Returns the last `**kwargs` parameter, even if error recovery preserved more than one.
     pub fn kwarg(&self) -> Option<&Parameter> {
-        self.items.iter().rev().find_map(|item| match item {
-            ParameterItem::Kwarg(p) => Some(p),
-            _ => None,
-        })
+        self.iter().rfind(|p| p.role == ParameterRole::Kwarg)
     }
 
     /// Returns the first parameter that can receive a positional argument.
-    pub fn first_positional(&self) -> Option<&ParameterWithDefault> {
+    pub fn first_positional(&self) -> Option<&Parameter> {
         // Recovery can put `**kwargs` before a positional parameter. After a bare `*`
         // or `*args`, the parser treats all remaining named parameters as keyword-only.
-        match self
-            .items
-            .iter()
-            .find(|item| !matches!(item, ParameterItem::Kwarg(_)))?
-        {
-            ParameterItem::PositionalOnly(p) | ParameterItem::PositionalOrKeyword(p) => Some(p),
-            _ => None,
-        }
+        self.iter()
+            .find(|p| p.role != ParameterRole::Kwarg)
+            .filter(|p| p.is_positional())
     }
 
     /// Iterates parameters that can receive positional arguments, excluding `*args`.
-    pub fn iter_positionals(
-        &self,
-    ) -> impl DoubleEndedIterator<Item = &ParameterWithDefault> + Clone {
-        self.items.iter().filter_map(|item| match item {
-            ParameterItem::PositionalOnly(p) | ParameterItem::PositionalOrKeyword(p) => Some(p),
-            _ => None,
-        })
+    pub fn iter_positionals(&self) -> impl DoubleEndedIterator<Item = &Parameter> + Clone {
+        self.iter().filter(|p| p.is_positional())
     }
 
     /// Iterates parameters that can receive keyword arguments, excluding `**kwargs`.
-    pub fn iter_keywords(&self) -> impl DoubleEndedIterator<Item = &ParameterWithDefault> + Clone {
-        self.items.iter().filter_map(|item| match item {
-            ParameterItem::PositionalOrKeyword(p) | ParameterItem::KeywordOnly(p) => Some(p),
-            _ => None,
+    pub fn iter_keywords(&self) -> impl DoubleEndedIterator<Item = &Parameter> + Clone {
+        self.iter().filter(|p| {
+            matches!(
+                p.role,
+                ParameterRole::PositionalOrKeyword | ParameterRole::KeywordOnly
+            )
         })
     }
 
-    /// Parameters which can have defaults, including keyword-only parameters.
-    pub fn iter_non_variadic_params(
-        &self,
-    ) -> impl DoubleEndedIterator<Item = &ParameterWithDefault> {
-        self.items.iter().filter_map(|item| match item.as_ref() {
-            AnyParameterRef::NonVariadic(p) => Some(p),
-            AnyParameterRef::Variadic(_) => None,
-        })
+    /// Iterates all parameters except `*args` and `**kwargs`.
+    pub fn iter_non_variadic_params(&self) -> impl DoubleEndedIterator<Item = &Parameter> {
+        self.iter().filter(|p| !p.is_variadic())
     }
 
-    /// Visits parameters that can have defaults and returns the first `*args` and last `**kwargs`.
+    /// Visits non-variadic parameters and returns the first `*args` and last `**kwargs`.
     /// Callers that process variadic parameters last can do so in the same pass.
     pub fn split_variadic<'a>(
         &'a self,
-        mut non_variadic: impl FnMut(&'a ParameterWithDefault),
+        mut non_variadic: impl FnMut(&'a Parameter),
     ) -> (Option<&'a Parameter>, Option<&'a Parameter>) {
         let mut vararg = None;
         let mut kwarg = None;
-        for item in &self.items {
-            match item {
-                ParameterItem::PositionalOnly(p)
-                | ParameterItem::PositionalOrKeyword(p)
-                | ParameterItem::KeywordOnly(p) => non_variadic(p),
-                ParameterItem::Vararg(p) => {
-                    vararg.get_or_insert(p);
+        for parameter in &self.items {
+            match parameter.role {
+                ParameterRole::Vararg => {
+                    vararg.get_or_insert(parameter);
                 }
-                ParameterItem::Kwarg(p) => kwarg = Some(p),
+                ParameterRole::Kwarg => kwarg = Some(parameter),
+                ParameterRole::PositionalOnly
+                | ParameterRole::PositionalOrKeyword
+                | ParameterRole::KeywordOnly => non_variadic(parameter),
             }
         }
         (vararg, kwarg)
     }
 
     /// Returns the parameter that contains the given source range, if any.
-    pub fn item_containing(&self, range: TextRange) -> Option<&ParameterItem> {
+    pub fn item_containing(&self, range: TextRange) -> Option<&Parameter> {
         // Parameters are in source order and never overlap. A range between
         // parameters can still end before the next parameter, so check its start too.
         let (first, rest) = self.items.split_first()?;
-        let item = if first.as_ref().end() >= range.end() {
+        let item = if first.end() >= range.end() {
             first
         } else {
-            rest.get(rest.partition_point(|item| item.as_ref().end() < range.end()))?
+            rest.get(rest.partition_point(|item| item.end() < range.end()))?
         };
-        item.as_ref().range().contains_range(range).then_some(item)
+        item.range().contains_range(range).then_some(item)
     }
 
-    pub fn find(&self, name: &str) -> Option<&ParameterWithDefault> {
+    pub fn find(&self, name: &str) -> Option<&Parameter> {
         self.iter_non_variadic_params()
-            .find(|p| p.parameter.name.as_str() == name)
+            .find(|p| p.name.as_str() == name)
     }
 
     pub fn index(&self, name: &str) -> Option<usize> {
         self.iter_non_variadic_params()
-            .position(|p| p.parameter.name.as_str() == name)
+            .position(|p| p.name.as_str() == name)
     }
 
-    /// Iterates all parameters in source order, including repeated `*args` and `**kwargs`.
-    pub fn iter(
-        &self,
-    ) -> impl DoubleEndedIterator<Item = AnyParameterRef<'_>> + ExactSizeIterator + FusedIterator + Clone
-    {
-        self.items.iter().map(ParameterItem::as_ref)
-    }
-
-    /// Iterates parameters in argument-binding order, preserving their roles.
+    /// Iterates parameters in argument-binding order.
     ///
     /// In recovered signatures, only the first `*args` and the last `**kwargs` bind.
     /// Use [`Self::iter`] to visit every written parameter.
-    pub fn items_in_binding_order(&self) -> impl DoubleEndedIterator<Item = &ParameterItem> {
+    pub fn iter_in_binding_order(&self) -> impl DoubleEndedIterator<Item = &Parameter> {
         // Only malformed signatures need regrouping. In `def f(**kw, x)`, `x`
         // still occupies the first positional slot, even though it follows `**kw`.
-        let items = self.items.iter();
-        if self.is_in_binding_order() {
-            return itertools::Either::Left(items);
+        if self.iter().is_sorted_by(|left, right| {
+            left.role < right.role || (left.role == right.role && !left.is_variadic())
+        }) {
+            return itertools::Either::Left(self.iter());
         }
-        itertools::Either::Right(
-            items
-                .clone()
-                .filter(|p| matches!(p, ParameterItem::PositionalOnly(_)))
-                .chain(
-                    items
-                        .clone()
-                        .filter(|p| matches!(p, ParameterItem::PositionalOrKeyword(_))),
-                )
-                .chain(
-                    items
-                        .clone()
-                        .find(|p| matches!(p, ParameterItem::Vararg(_))),
-                )
-                .chain(
-                    items
-                        .clone()
-                        .filter(|p| matches!(p, ParameterItem::KeywordOnly(_))),
-                )
-                .chain(
-                    items
-                        .clone()
-                        .rfind(|p| matches!(p, ParameterItem::Kwarg(_))),
-                ),
-        )
-    }
 
-    /// Iterates parameters in the same order as [`Self::items_in_binding_order`].
-    pub fn iter_in_binding_order(&self) -> impl DoubleEndedIterator<Item = AnyParameterRef<'_>> {
-        self.items_in_binding_order().map(ParameterItem::as_ref)
+        itertools::Either::Right(
+            self.iter()
+                .filter(|p| p.role == ParameterRole::PositionalOnly)
+                .chain(self.iter_positional_or_keyword())
+                .chain(self.vararg())
+                .chain(self.iter_keyword_only())
+                .chain(self.kwarg()),
+        )
     }
 
     /// Returns the number of written parameters, including repeated variadic parameters.
@@ -3605,38 +3510,12 @@ impl Parameters {
     }
 }
 
-/// An alternative type of AST `arg`. This is used for each function argument that might have a default value.
-/// Used by `Arguments` original type.
-///
-/// NOTE: This type is different from original Python AST.
-#[derive(Clone, Debug, PartialEq)]
-#[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
-pub struct ParameterWithDefault {
-    pub range: TextRange,
-    pub node_index: AtomicNodeIndex,
-    pub parameter: Parameter,
-    pub default: Option<Box<Expr>>,
-}
+impl<'a> IntoIterator for &'a Parameters {
+    type Item = &'a Parameter;
+    type IntoIter = Iter<'a, Parameter>;
 
-impl ParameterWithDefault {
-    pub fn default(&self) -> Option<&Expr> {
-        self.default.as_deref()
-    }
-
-    pub const fn name(&self) -> &Identifier {
-        self.parameter.name()
-    }
-
-    pub fn annotation(&self) -> Option<&Expr> {
-        self.parameter.annotation()
-    }
-
-    /// Return `true` if the parameter name uses the pre-PEP-570 convention
-    /// (specified in PEP 484) to indicate to a type checker that it should be treated
-    /// as positional-only.
-    pub fn uses_pep_484_positional_only_convention(&self) -> bool {
-        let name = self.name();
-        name.starts_with("__") && !name.ends_with("__")
+    fn into_iter(self) -> Self::IntoIter {
+        self.iter()
     }
 }
 
