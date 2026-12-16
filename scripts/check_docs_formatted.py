@@ -224,9 +224,14 @@ def format_file(file: Path, error_known: bool, args: argparse.Namespace) -> int:
             print(f"Docs for `{file.name}` are missing the `What it does` section.")
             return 1
 
-        # Check contents contains "Why is this bad?" section
-        if "## Why is this bad?" not in contents:
-            print(f"Docs for `{file.name}` are missing the `Why is this bad?` section.")
+        # Check contents contains "Why is this bad?" or "Why restrict this?" sections
+        if (
+            "## Why is this bad?" not in contents
+            and "## Why restrict this?" not in contents
+        ):
+            print(
+                f"Docs for `{file.name}` are missing the `Why is this bad?` or `Why restrict this?` section."
+            )
             return 1
 
     # Remove everything before the first example
