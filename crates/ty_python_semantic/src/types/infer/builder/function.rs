@@ -733,9 +733,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             ));
         } else if is_decorated_overload {
             let has_unknown_signature = match inferred_ty {
-                // A typed decorator with an untyped fallback can return the original
-                // function or `Unknown`.
                 Type::Union(union) => {
+                    // TODO: We might want to infer a union of two overload sets here instead of
+                    // treating the entire signature as unknown.
                     let elements = union.elements(db);
                     elements.iter().any(Type::is_unknown)
                         && elements.iter().all(|ty| match ty {
@@ -748,7 +748,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 _ => inferred_ty.is_unknown(),
             };
             if has_unknown_signature {
-                // An untyped decorator obscures this signature without breaking the overload chain.
                 inferred_ty = Type::Callable(CallableType::unknown(db));
             }
         }
