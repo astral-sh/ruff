@@ -1,6 +1,7 @@
 use compact_str::CompactString;
 use rayon::prelude::*;
 use ruff_db::files::File;
+use ruff_text_size::TextRange;
 use ty_module_resolver::{Module, all_modules};
 use ty_project::{Db, parallel::ParallelIteratorExt};
 use ty_python_core::ProgramFile;
@@ -58,9 +59,10 @@ pub fn all_symbols<'db>(
             );
             let _entered = symbols_for_file_span.entered();
 
+            let module_name = name.as_str();
             let mut symbols = vec![];
-            if query.is_match_symbol_name(module.name(db)) {
-                symbols.push(AllSymbolInfo::from_module(db, module, file));
+            if query.is_match_symbol_name(module_name) {
+                symbols.push(AllSymbolInfo::from_module(module_name, module, file));
             }
             for (_, symbol) in symbols_for_file_global_only(db, program_file).search(query) {
                 // Test functions (starting with `test_`) in third-party
@@ -68,9 +70,9 @@ pub fn all_symbols<'db>(
                 if is_non_first_party && symbol.name.starts_with("test_") {
                     continue;
                 }
-                symbols.push(AllSymbolInfo::from_non_module_symbol(
-                    db,
-                    symbol.to_owned(),
+                symbols.push(AllSymbolInfo::from_module_member(
+                    module_name,
+                    symbol,
                     module,
                     file,
                 ));
@@ -83,14 +85,26 @@ pub fn all_symbols<'db>(
     merge::merge(db, results)
 }
 
+/// Information about a module member. We store its name as part of the qualified name
+/// so we can sort by both names without copying the member name or looking up the module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ModuleMember {
+    /// Byte offset of the dot separating the module and member names in `qualified`.
+    /// The indexed name for a dotted import can itself contain dots.
+    separator: usize,
+    kind: SymbolKind,
+    deprecated: bool,
+    imported_from: Option<ImportedFrom>,
+    name_range: TextRange,
+    full_range: TextRange,
+}
+
 /// A symbol found in the workspace and dependencies, including the
 /// file it was found in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AllSymbolInfo<'db> {
-    /// The symbol information.
-    ///
-    /// When absent, this implies the symbol is the module itself.
-    symbol: Option<SymbolInfo<'static>>,
+    /// The module member, or `None` if this symbol is the module itself.
+    member: Option<ModuleMember>,
     /// The fully qualified name of this symbol.
     qualified: CompactString,
     /// The module containing the symbol.
@@ -103,19 +117,25 @@ pub struct AllSymbolInfo<'db> {
 }
 
 impl<'db> AllSymbolInfo<'db> {
-    fn from_non_module_symbol(
-        db: &'_ dyn Db,
-        symbol: SymbolInfo<'static>,
+    fn from_module_member(
+        module_name: &str,
+        symbol: SymbolInfo<'_>,
         module: Module<'db>,
         file: File,
     ) -> AllSymbolInfo<'db> {
-        let qualified = compact_str::format_compact!(
-            "{module_name}.{name}",
-            module_name = module.name(db),
-            name = symbol.name,
-        );
+        let mut qualified = CompactString::with_capacity(module_name.len() + 1 + symbol.name.len());
+        qualified.push_str(module_name);
+        qualified.push('.');
+        qualified.push_str(&symbol.name);
         AllSymbolInfo {
-            symbol: Some(symbol),
+            member: Some(ModuleMember {
+                separator: module_name.len(),
+                kind: symbol.kind,
+                deprecated: symbol.deprecated,
+                imported_from: symbol.imported_from,
+                name_range: symbol.name_range,
+                full_range: symbol.full_range,
+            }),
             qualified,
             module,
             file,
@@ -123,23 +143,20 @@ impl<'db> AllSymbolInfo<'db> {
     }
 
     /// Creates a new symbol referencing an entire module.
-    fn from_module(db: &'_ dyn Db, module: Module<'db>, file: File) -> AllSymbolInfo<'db> {
+    fn from_module(module_name: &str, module: Module<'db>, file: File) -> AllSymbolInfo<'db> {
         AllSymbolInfo {
-            symbol: None,
-            qualified: module.name(db).as_str().into(),
+            member: None,
+            qualified: module_name.into(),
             module,
             file,
         }
     }
 
-    /// Returns the name of this symbol as it exists in a file.
-    ///
-    /// When absent, there is no concrete symbol in a module
-    /// somewhere. Instead, this represents importing a module.
-    /// In this case, if the caller needs a symbol name, they
-    /// should use `AllSymbolInfo::module().name()`.
+    /// Returns the member name, or `None` if this symbol is the module itself.
     pub fn name_in_file(&self) -> Option<&str> {
-        self.symbol.as_ref().map(|symbol| &*symbol.name)
+        self.member
+            .as_ref()
+            .map(|member| &self.qualified[member.separator + 1..])
     }
 
     /// Returns the fully qualified name for this symbol.
@@ -152,21 +169,35 @@ impl<'db> AllSymbolInfo<'db> {
         &self.qualified
     }
 
+    /// Returns the name matched against the query, which is the full
+    /// module name for modules and the member name otherwise.
+    fn name(&self) -> &str {
+        self.name_in_file().unwrap_or_else(|| self.qualified())
+    }
+
+    /// Returns the absolute name of the module exporting this symbol.
+    fn module_name(&self) -> &str {
+        match &self.member {
+            Some(member) => &self.qualified[..member.separator],
+            None => self.qualified(),
+        }
+    }
+
     /// Returns the "kind" of this symbol.
     ///
     /// The kind of a symbol in the context of auto-import is
     /// determined on a best effort basis. It may be imprecise
     /// in some cases, e.g., reporting a module as a variable.
     pub fn kind(&self) -> SymbolKind {
-        self.symbol
+        self.member
             .as_ref()
-            .map(|symbol| symbol.kind)
+            .map(|member| member.kind)
             .unwrap_or(SymbolKind::Module)
     }
 
     /// Returns whether this symbol has a `@deprecated` decorator.
     pub fn deprecated(&self) -> bool {
-        self.symbol.as_ref().is_some_and(|symbol| symbol.deprecated)
+        self.member.as_ref().is_some_and(|member| member.deprecated)
     }
 
     /// Returns the module this symbol is exported from.
@@ -187,9 +218,9 @@ impl<'db> AllSymbolInfo<'db> {
     /// This is only available for symbols that have been imported
     /// into `Self::module()` *and* are determined to be re-exports.
     fn imported_from(&self) -> Option<&ImportedFrom> {
-        self.symbol
+        self.member
             .as_ref()
-            .and_then(|symbol| symbol.imported_from.as_ref())
+            .and_then(|member| member.imported_from.as_ref())
     }
 }
 
@@ -351,9 +382,7 @@ mod merge {
         /// in this group.
         fn add(&mut self, sym: AllSymbolInfo<'db>) {
             assert!(
-                self.name().is_none_or(
-                    |name| name == sym.name_in_file().unwrap_or_else(|| sym.qualified())
-                ),
+                self.name().is_none_or(|name| name == sym.name()),
                 "expected name of symbol provided to match the name of other symbols in this group",
             );
             if sym.imported_from().is_none() {
@@ -407,11 +436,11 @@ mod merge {
                     // exactly what we're doing here! We have the original
                     // definition. So assign the kind from the original,
                     // even when it crosses package hierarchies.
-                    if let (Some(origin_sym), &mut Some(ref mut reexport_sym)) =
-                        (&origin.symbol, &mut reexport.symbol)
+                    if let (Some(origin_member), Some(reexport_member)) =
+                        (&origin.member, &mut reexport.member)
                     {
-                        reexport_sym.kind = origin_sym.kind;
-                        reexport_sym.deprecated = origin_sym.deprecated;
+                        reexport_member.kind = origin_member.kind;
+                        reexport_member.deprecated = origin_member.deprecated;
                     }
 
                     // Now we want to find the shortest (in terms of
@@ -517,7 +546,7 @@ mod merge {
             self.origin
                 .first()
                 .or_else(|| self.reexport.first())
-                .map(|sym| sym.name_in_file().unwrap_or_else(|| sym.qualified()))
+                .map(AllSymbolInfo::name)
         }
     }
 
@@ -526,27 +555,10 @@ mod merge {
         sym1: &'a AllSymbolInfo<'_>,
         sym2: &'a AllSymbolInfo<'_>,
     ) -> std::cmp::Ordering {
-        let name1 = sym1
-            .name_in_file()
-            .unwrap_or_else(|| sym1.module().name(db).as_str());
-        let name2 = sym2
-            .name_in_file()
-            .unwrap_or_else(|| sym2.module().name(db).as_str());
-        let ord = name1.cmp(name2);
-        if !ord.is_eq() {
-            return ord;
-        }
-
-        let mod1 = sym1.module().name(db).as_str();
-        let mod2 = sym2.module().name(db).as_str();
-        let ord = mod1.cmp(mod2);
-        if !ord.is_eq() {
-            return ord;
-        }
-
-        let path1 = sym1.file.path(db).as_str();
-        let path2 = sym2.file.path(db).as_str();
-        path1.cmp(path2)
+        sym1.name()
+            .cmp(sym2.name())
+            .then_with(|| sym1.module_name().cmp(sym2.module_name()))
+            .then_with(|| sym1.file.path(db).as_str().cmp(sym2.file.path(db).as_str()))
     }
 }
 
@@ -704,11 +716,11 @@ def zqzqzq():
             test.program_file(test.cursor.file),
             &QueryPattern::fuzzy("zqzqzq"),
         );
-        let symbol = symbols
+        let member = symbols
             .iter()
-            .find_map(|info| info.symbol.as_ref())
-            .expect("wildcard-imported symbol");
-        assert_eq!(symbol.full_range, symbol.name_range);
+            .find_map(|info| info.member.as_ref())
+            .expect("wildcard-imported member");
+        assert_eq!(member.full_range, member.name_range);
     }
 
     /// This tests that when we have multiple re-exports
@@ -1111,32 +1123,13 @@ def test_helper_xyzxyzxyz():
                 return "No symbols found".to_string();
             }
 
-            self.render_diagnostics(symbols.into_iter().map(|symbol_info| AllSymbolDiagnostic {
-                db: &self.db,
-                symbol_info,
-            }))
+            self.render_diagnostics(symbols)
         }
     }
 
-    struct AllSymbolDiagnostic<'db> {
-        db: &'db dyn Db,
-        symbol_info: AllSymbolInfo<'db>,
-    }
-
-    impl IntoDiagnostic for AllSymbolDiagnostic<'_> {
+    impl IntoDiagnostic for AllSymbolInfo<'_> {
         fn into_diagnostic(self) -> Diagnostic {
-            let symbol_kind_str = self.symbol_info.kind().to_string();
-
-            let info_text = format!(
-                "{} {}",
-                symbol_kind_str,
-                self.symbol_info.name_in_file().unwrap_or_else(|| self
-                    .symbol_info
-                    .module()
-                    .name(self.db)
-                    .as_str())
-            );
-
+            let info_text = format!("{} {}", self.kind().to_string(), self.name());
             let sub = SubDiagnostic::new(SubDiagnosticSeverity::Info, info_text);
 
             let mut main = Diagnostic::new(
@@ -1145,9 +1138,9 @@ def test_helper_xyzxyzxyz():
                 "AllSymbolInfo".to_string(),
             );
 
-            let mut span = Span::from(self.symbol_info.file());
-            if let Some(ref symbol) = self.symbol_info.symbol {
-                span = span.with_range(symbol.name_range);
+            let mut span = Span::from(self.file());
+            if let Some(ref member) = self.member {
+                span = span.with_range(member.name_range);
             }
             main.annotate(Annotation::primary(span));
             main.sub(sub);
