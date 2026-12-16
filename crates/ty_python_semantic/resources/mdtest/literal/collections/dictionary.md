@@ -58,7 +58,8 @@ def _(a: dict[str, int], b: Mapping[str, int], c: HasKeysAndGetItem, d: object):
     reveal_type({**d})  # revealed: dict[Unknown, Unknown]
 ```
 
-When unpacking a union, a member whose `keys()` never returns contributes no keys or values.
+We infer key and value types independently. Even if `keys()` never returns, we still infer the value
+type from `__getitem__`.
 
 ```py
 from typing_extensions import Never
@@ -67,8 +68,9 @@ class Raises(HasKeysAndGetItem):
     def keys(self) -> Never:
         raise RuntimeError
 
-def _(source: Raises | dict[str, str]):
-    reveal_type({**source})  # revealed: dict[str, str]
+def _(raises: Raises, source: Raises | dict[str, str]):
+    reveal_type({**raises})  # revealed: dict[Never, int]
+    reveal_type({**source})  # revealed: dict[str, int | str]
 ```
 
 ## Unpacking a `TypedDict` into a `dict`

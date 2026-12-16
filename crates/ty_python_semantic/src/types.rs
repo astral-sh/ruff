@@ -7477,16 +7477,10 @@ impl<'db> Type<'db> {
                     return None;
                 };
 
-                let keys = keys_method
+                let key_ty = keys_method
                     .try_call(db, env, &CallArguments::none())
                     .ok()?
-                    .return_type(db, env);
-                // If `keys()` never returns, this alternative contributes neither keys nor values.
-                if keys.resolve_type_alias(db).is_never() {
-                    return Some((Type::Never, Type::Never));
-                }
-
-                let key_ty = keys
+                    .return_type(db, env)
                     .try_iterate(db, env)
                     .ok()?
                     .homogeneous_element_type(db, env);
