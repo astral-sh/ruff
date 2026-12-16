@@ -1434,6 +1434,7 @@ error[invalid-explicit-return]: Return type does not match returned value
    |            ^^^^^^ expected `((int, /) -> Source[str]) | HasPacket[str]`, found `Source[bytes]`
 info: type `Source[bytes]` is not assignable to any element of the union `((int, /) -> Source[str]) | HasPacket[str]`
 info: ├── type `Source[bytes]` has inferred callable type `Overload[(x: int) -> Source[bytes], (x: str) -> Source[tuple[bytes]]]`
+info: │   └── in overload 1, incompatible return types: `Source[bytes]` is not assignable to `Source[str]`
 info: └── protocol `Source[bytes]` is not assignable to protocol `HasPacket[str]`
 info:     └── protocol member `packet` is incompatible
 info:         └── incompatible return types: `Packet[bytes]` is not assignable to `Packet[str]`
@@ -1766,6 +1767,103 @@ info: type `IncompatibleFoo` is not assignable to protocol `SupportsFooAndBar`
 info: └── protocol member `foo` is incompatible
 info:     └── the parameter named `name_` does not match `name` (and can be used as a keyword parameter)
 help: `IncompatibleFoo` might be assignable to `SupportsFooAndBar` if the parameter `name` were made positional-only in `SupportsFooAndBar.foo`
+```
+
+`SupportsIndexing` allows `obj.__getitem__(key=0)`. Only the second overload would match if the
+protocol made `key` positional-only. The first overload takes a slice and returns a list.
+
+```py
+class SupportsIndexing(Protocol):
+    def __getitem__(self, key: int) -> int: ...
+
+class Items:
+    @overload
+    def __getitem__(self, index: slice, /) -> list[int]: ...
+    @overload
+    def __getitem__(self, index: int, /) -> int: ...
+    def __getitem__(self, index: int | slice, /) -> int | list[int]:
+        raise NotImplementedError
+
+items: SupportsIndexing = Items()  # snapshot
+```
+
+```snapshot
+error[invalid-assignment]: Object of type `Items` is not assignable to `SupportsIndexing`
+  --> src/mdtest_snippet.py:28:27
+   |
+28 | items: SupportsIndexing = Items()  # snapshot
+   |        ----------------   ^^^^^^^ Incompatible value of type `Items`
+   |        |
+   |        Declared type
+info: type `Items` is not assignable to protocol `SupportsIndexing`
+info: └── protocol member `__getitem__` is incompatible
+info:     └── in overload 2, parameter `index` is positional-only but must also accept keyword arguments
+help: `Items` might be assignable to `SupportsIndexing` if the parameter `key` were made positional-only in `SupportsIndexing.__getitem__`
+```
+
+When both overloads are one annotation away from matching, we explain both. The first would have to
+accept an `int` and the second would have to return a `list[int]`.
+
+```py
+from typing import Callable
+
+get_list: Callable[[int], list[int]] = Items().__getitem__  # snapshot
+```
+
+```snapshot
+error[invalid-assignment]: Object of type `Overload[(index: slice[Any, Any, Any], /) -> list[int], (index: int, /) -> int]` is not assignable to `(int, /) -> list[int]`
+  --> src/mdtest_snippet.py:31:40
+   |
+31 | get_list: Callable[[int], list[int]] = Items().__getitem__  # snapshot
+   |           --------------------------   ^^^^^^^^^^^^^^^^^^^ Incompatible value of type `Overload[(index: slice[Any, Any, Any], /) -> list[int], (index: int, /) -> int]`
+   |           |
+   |           Declared type
+info: no overload matches
+info: ├── in overload 1, the first parameter has an incompatible type: `int` is not assignable to `slice[Any, Any, Any]`
+info: └── in overload 2, incompatible return types: `int` is not assignable to `list[int]`
+```
+
+`SupportsBoth` also requires the slice overload, so replacing `slice` with `int` would break part of
+the contract. Changing the second overload's return type satisfies both signatures.
+
+```py
+class SupportsBoth(Protocol):
+    @overload
+    def __getitem__(self, index: slice, /) -> list[int]: ...
+    @overload
+    def __getitem__(self, index: int, /) -> list[int]: ...
+
+both: SupportsBoth = Items()  # snapshot
+```
+
+```snapshot
+error[invalid-assignment]: Object of type `Items` is not assignable to `SupportsBoth`
+  --> src/mdtest_snippet.py:38:22
+   |
+38 | both: SupportsBoth = Items()  # snapshot
+   |       ------------   ^^^^^^^ Incompatible value of type `Items`
+   |       |
+   |       Declared type
+info: type `Items` is not assignable to protocol `SupportsBoth`
+info: └── protocol member `__getitem__` is incompatible
+info:     └── in overload 2, incompatible return types: `int` is not assignable to `list[int]`
+```
+
+Neither overload accepts a `str` or returns a `str`. Reporting just the first mismatch would hide
+the fact that both annotations would have to change.
+
+```py
+get_str: Callable[[str], str] = Items().__getitem__  # snapshot
+```
+
+```snapshot
+error[invalid-assignment]: Object of type `Overload[(index: slice[Any, Any, Any], /) -> list[int], (index: int, /) -> int]` is not assignable to `(str, /) -> str`
+  --> src/mdtest_snippet.py:39:33
+   |
+39 | get_str: Callable[[str], str] = Items().__getitem__  # snapshot
+   |          --------------------   ^^^^^^^^^^^^^^^^^^^ Incompatible value of type `Overload[(index: slice[Any, Any, Any], /) -> list[int], (index: int, /) -> int]`
+   |          |
+   |          Declared type
 ```
 
 ## Assigning to `Iterable`
