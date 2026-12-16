@@ -129,7 +129,7 @@ impl Violation for ExtraneousDocstringParameter {
 /// - `lint.pydocstyle.convention`
 /// - `lint.pydocstyle.property-decorators`
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "0.5.6", category = Category::Pedantic)]
+#[violation_metadata(preview_since = "0.5.6", category = Category::Restriction)]
 pub(crate) struct MissingDocstringReturnsSection;
 
 impl Violation for MissingDocstringReturnsSection {
@@ -244,7 +244,7 @@ impl Violation for ExtraneousDocstringReturnsSection {
 /// - `lint.pydoclint.ignore-one-line-docstrings`
 /// - `lint.pydocstyle.convention`
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "0.5.7", category = Category::Pedantic)]
+#[violation_metadata(preview_since = "0.5.7", category = Category::Restriction)]
 pub(crate) struct MissingDocstringYieldsSection;
 
 impl Violation for MissingDocstringYieldsSection {
@@ -378,7 +378,7 @@ impl Violation for ExtraneousDocstringYieldsSection {
 /// - `lint.pydoclint.ignore-one-line-docstrings`
 /// - `lint.pydocstyle.convention`
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "0.5.5", category = Category::Pedantic)]
+#[violation_metadata(preview_since = "0.5.5", category = Category::Restriction)]
 pub(crate) struct UndocumentedRaisedException {
     id: String,
 }
