@@ -1648,6 +1648,28 @@ def _(xs: OpenItem | list[OpenItem]):
         reveal_type(xs)  # revealed: OpenItem & ~Top[list[Unknown]]
 ```
 
+#### Variadic generics
+
+In gradual mode, we accept any number of arguments when the sink's argument types and arity are
+unknown. This also applies when we pass the arguments as a single tuple.
+
+```py
+from ty_extensions._internal import into_callable
+
+class Sink[*Ts]:
+    def send(self, *args: *Ts) -> None: ...
+    def send_tuple(self, args: tuple[*Ts]) -> None: ...
+
+def flush(value: object) -> None:
+    if isinstance(value, Sink):
+        reveal_type(value)  # revealed: Sink[*tuple[Unknown, ...]]
+        reveal_type(into_callable(value.send))  # revealed: (*args: Unknown) -> None
+        value.send()
+        value.send(1)
+        value.send_tuple(())
+        value.send_tuple((1,))
+```
+
 #### Exhaustiveness checking
 
 ```py
