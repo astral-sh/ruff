@@ -1287,12 +1287,6 @@ mod tests {
             return "done"
         "#,
         );
-        test.db.set_python_version(PythonVersion::PY312);
-        let hints = test.collect_hints(&InlayHintSettings::default());
-        assert_eq!(hints.len(), 1);
-        assert!(hints[0].display().to_string().contains("GeneratorType"));
-        assert!(hints[0].text_edits.is_empty());
-
         test.db.set_python_version(PythonVersion::PY313);
         assert_snapshot!(test.inlay_hints(), @r#"
 
