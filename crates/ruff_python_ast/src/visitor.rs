@@ -359,12 +359,7 @@ pub fn walk_decorator<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, decorator: &
     visitor.visit_expr(&decorator.expression);
 }
 
-// Keep recursive stack frames small in debug builds.
-#[cfg_attr(
-    not(debug_assertions),
-    expect(clippy::inline_always, reason = "reuse the visitor expression match"),
-    inline(always)
-)]
+#[inline]
 pub fn walk_expr<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, expr: &'a Expr) {
     match expr {
         Expr::BoolOp(ast::ExprBoolOp {
