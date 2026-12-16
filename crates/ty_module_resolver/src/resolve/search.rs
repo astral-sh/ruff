@@ -14,11 +14,12 @@
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::rc::Rc;
 
 use compact_str::CompactString;
 use itertools::Either;
+use ruff_db::files::directory_listing;
 use ruff_db::system::FileType;
 use ruff_python_stdlib::identifiers::is_identifier;
 
@@ -59,6 +60,45 @@ pub(crate) fn list_all_modules<'db>(
     }
     modules.sort_by_cached_key(|module| module.name(db));
     modules.into_boxed_slice()
+}
+
+/// Find the outermost occurrences of a module name under first-party search roots.
+///
+/// Only collect candidate names here so callers can resolve matches without resolving
+/// every intervening package. A candidate may be shadowed or not importable at all.
+pub fn first_party_module_candidates<'db>(
+    db: &'db dyn Db,
+    resolver_environment: ResolverEnvironment<'db>,
+    name: &str,
+) -> BTreeSet<ModuleName> {
+    let mut candidates = BTreeSet::new();
+    for root in resolver_environment.search_paths(db).first_party_roots() {
+        let mut pending = vec![(root.to_path_buf(), None)];
+        while let Some((directory, prefix)) = pending.pop() {
+            let Ok(entries) = directory_listing(db, &directory) else {
+                continue;
+            };
+            for (file_name, kind) in entries.iter() {
+                let entry = ModuleDirectoryEntry::System(file_name, kind);
+                let Some(component) = entry.enumerable_module_name(prefix.is_none()) else {
+                    continue;
+                };
+                // Never recurse through directory symlinks, which may form cycles.
+                if component != name && kind != FileType::Directory {
+                    continue;
+                }
+                let Some(qualified) = full_module_name(prefix.as_ref(), component) else {
+                    continue;
+                };
+                if component == name {
+                    candidates.insert(qualified);
+                } else {
+                    pending.push((directory.join(file_name), Some(qualified)));
+                }
+            }
+        }
+    }
+    candidates
 }
 
 /// Lists top-level modules across the configured search paths.
@@ -201,7 +241,7 @@ impl<'a, 'db> ModuleSearchCursor<'a, 'db> {
 
         for directory in self.directories_allowed_for_enumeration() {
             for entry in directory.entries(db) {
-                if let Some(name) = self.enumerable_module_name(&entry) {
+                if let Some(name) = entry.enumerable_module_name(self.prefix().is_none()) {
                     *has_directory_by_name
                         .entry(CompactString::new(name))
                         .or_default() |= entry.file_type() == FileType::Directory;
@@ -323,16 +363,27 @@ impl<'a, 'db> ModuleSearchCursor<'a, 'db> {
         }
     }
 
+    /// Appends a component name to this search's module name prefix.
+    fn full_module_name(&self, component_name: &str) -> Option<ModuleName> {
+        full_module_name(self.prefix(), component_name)
+    }
+
+    /// Returns the module name prefix, or `None` before the first component.
+    fn prefix(&self) -> Option<&ModuleName> {
+        match &self.position {
+            Position::Root(_) => None,
+            Position::Prefix(resolver) => Some(resolver.prefix()),
+        }
+    }
+}
+
+impl ModuleDirectoryEntry<'_> {
     /// Returns the candidate module name supplied by the given directory entry
     /// (if the entry does indeed supply a valid module name).
     ///
     /// `Some(name)` does not guarantee that the name resolves to an importable module.
-    fn enumerable_module_name<'entry>(
-        &self,
-        entry: &'entry ModuleDirectoryEntry<'db>,
-    ) -> Option<&'entry str> {
-        let name = entry.file_name()?;
-        let at_search_root = self.prefix().is_none();
+    fn enumerable_module_name(&self, at_search_root: bool) -> Option<&str> {
+        let name = self.file_name()?;
 
         // Below search roots, initializers define the parent package.
         if !at_search_root && matches!(name, "__init__.py" | "__init__.pyi") {
@@ -343,7 +394,7 @@ impl<'a, 'db> ModuleSearchCursor<'a, 'db> {
             name.strip_suffix(".py")
                 .or_else(|| name.strip_suffix(".pyi"))
         };
-        let name = match entry.file_type() {
+        let name = match self.file_type() {
             FileType::Directory => name,
             // A symlink may name either a Python file or a directory.
             FileType::Symlink => python_stem().unwrap_or(name),
@@ -359,19 +410,6 @@ impl<'a, 'db> ModuleSearchCursor<'a, 'db> {
 
         // Reject invalid Python identifiers and keywords.
         is_identifier(name).then_some(name)
-    }
-
-    /// Appends a component name to this search's module name prefix.
-    fn full_module_name(&self, component_name: &str) -> Option<ModuleName> {
-        full_module_name(self.prefix(), component_name)
-    }
-
-    /// Returns the module name prefix, or `None` before the first component.
-    fn prefix(&self) -> Option<&ModuleName> {
-        match &self.position {
-            Position::Root(_) => None,
-            Position::Prefix(resolver) => Some(resolver.prefix()),
-        }
     }
 }
 

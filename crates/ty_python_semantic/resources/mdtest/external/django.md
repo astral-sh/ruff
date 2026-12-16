@@ -361,13 +361,8 @@ parameter overrides this name:
 
 ```py
 def _(author: Author):
-    # TODO: Should not be an error, and the type should be `QuerySet[Book]`.
-    # error: [missing-attribute]
-    reveal_type(author.book_set.all())  # revealed: Unknown
-
-    # TODO: Should not be an error, and the type should be `QuerySet[Book]`.
-    # error: [missing-attribute]
-    reveal_type(author.edited_books.all())  # revealed: Unknown
+    reveal_type(author.book_set.all())  # revealed: QuerySet[Book, Book]
+    reveal_type(author.edited_books.all())  # revealed: QuerySet[Book, Book]
 ```
 
 Setting `related_name="+"` disables the reverse accessor:
@@ -739,6 +734,8 @@ def _(article: NewsArticle):
     static_assert(has_member(article, "get_next_by_published"))
     static_assert(has_member(article, "get_previous_by_published"))
 
+    static_assert(has_member(article.author, "article_set"))
+    static_assert(has_member(Author, "article_set"))
     static_assert(has_member(Article, "get_state_display"))
     static_assert(has_member(NewsArticle, "author_id"))
 

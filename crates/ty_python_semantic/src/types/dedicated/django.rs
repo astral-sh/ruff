@@ -1,12 +1,12 @@
+mod reverse_relations;
+
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::name::Name;
 use ruff_python_stdlib::identifiers::is_identifier;
 use ty_module_resolver::KnownModule;
-use ty_python_core::{
-    definition::{Definition, DefinitionKind},
-    place_table, semantic_index, use_def_map,
-};
+use ty_python_core::{definition::Definition, place_table, semantic_index, use_def_map};
 
+use self::reverse_relations::{Relation, reverse_descriptors};
 use crate::place::{known_module_symbol, place_from_bindings};
 use crate::types::attribute_write::{DescriptorSetterDomain, descriptor_setter_domain};
 use crate::types::infer::nearest_enclosing_class;
@@ -17,15 +17,6 @@ use crate::types::{
     Specialization, StaticClassLiteral, Type, UnionType, binding_type, definition_expression_type,
 };
 use crate::{Db, ProgramEnvironment};
-
-/// Returns whether `class` is a subclass of Django's `Model`.
-pub(in crate::types) fn is_model<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> bool {
-    class
-        .iter_mro(db, None)
-        .skip(1)
-        .filter_map(ClassBase::into_class)
-        .any(|base| base.is_known(db, KnownClass::DjangoModel))
-}
 
 /// Returns whether `class` is a subclass of Django's `ModelForm`.
 pub(in crate::types) fn is_model_form<'db>(
@@ -50,6 +41,7 @@ pub(in crate::types) fn is_model_form<'db>(
 struct Field<'db> {
     name: Name,
     ty: Type<'db>,
+    relation: Option<Box<Relation<'db>>>,
     metadata: FieldMetadata,
 }
 
@@ -69,21 +61,15 @@ impl<'db> Field<'db> {
         let mut field = Field {
             name,
             ty,
+            relation: None,
             metadata: FieldMetadata::default(),
         };
         let module = parsed_module(db, definition.python_file(db)).load(db);
-        let kind = definition.kind(db);
-        let value = match &kind {
-            DefinitionKind::Assignment(assignment) => assignment.value(&module),
-            DefinitionKind::AnnotatedAssignment(assignment) => {
-                let Some(value) = assignment.value(&module) else {
-                    return field;
-                };
-                value
-            }
-            _ => return field,
-        };
-        let Some(call) = value.as_call_expr() else {
+        let Some(call) = definition
+            .kind(db)
+            .value(&module)
+            .and_then(|value| value.as_call_expr())
+        else {
             return field;
         };
 
@@ -95,6 +81,7 @@ impl<'db> Field<'db> {
             field.name = Name::new(name.value(db));
         }
 
+        field.relation = Relation::from_call(db, definition, call).map(Box::new);
         field.metadata.primary_key =
             call.arguments
                 .find_keyword("primary_key")
@@ -195,7 +182,7 @@ fn model_metadata<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> Model
             semantic_index(db, enclosing_scope.program_file(db)),
             enclosing_scope,
         ) && owner != class
-            && is_model(db, owner)
+            && owner.is_django_model(db)
             && own_meta(db, owner) == Some(meta_base)
         {
             return ModelMetadata::default();
@@ -257,6 +244,7 @@ pub(in crate::types) fn synthesized_member_names<'db>(
         let Some(literal) = base.static_class_literal(db) else {
             continue;
         };
+        names.extend(reverse_descriptors(db, literal).flat_map(|fields| fields.keys().cloned()));
         for field in own_model_fields(db, literal) {
             let name = field.name.as_str();
             if field.metadata.has_choices {
@@ -307,16 +295,7 @@ pub(in crate::types) fn synthesized_member<'db>(
     specialization: Option<Specialization<'db>>,
     name: &str,
 ) -> Option<Type<'db>> {
-    // A quick filter on the name, so that we can return quickly for almost all attribute names.
-    if !(matches!(name, "id" | "pk")
-        || name.ends_with("_id")
-        || name.starts_with("get_") && name.ends_with("_display")
-        || name.starts_with("get_next_by_")
-        || name.starts_with("get_previous_by_"))
-    {
-        return None;
-    }
-    if !is_model(db, class) {
+    if name.starts_with("__") || !class.is_django_model(db) {
         return None;
     }
     let model = || class.apply_optional_specialization(db, specialization);
@@ -350,9 +329,16 @@ pub(in crate::types) fn synthesized_member<'db>(
         return Some(date_navigation_method(db, env, model()));
     }
 
-    let field = find_field(name.strip_suffix("_id")?)?;
-    let field_ty = field.ty.apply_optional_specialization(db, specialization);
-    foreign_key_id_type(db, env, model(), field_ty, &field.metadata)
+    if let Some(field) = name.strip_suffix("_id").and_then(find_field) {
+        let field_ty = field.ty.apply_optional_specialization(db, specialization);
+        if let Some(id) = foreign_key_id_type(db, env, model(), field_ty, &field.metadata) {
+            return Some(id);
+        }
+    }
+
+    // A custom related_name can be arbitrary. Only search other models after
+    // checking the attributes we can infer from this model alone.
+    reverse_descriptors(db, class).find_map(|fields| fields.get(name).copied())
 }
 
 /// Django exposes `Model.pk` as a writable property. Its getter and setter delegate to the

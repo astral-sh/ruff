@@ -87,6 +87,33 @@ mod tests {
     }
 
     #[test]
+    fn first_party_module_candidates() {
+        let TestCase { db, .. } = TestCaseBuilder::new()
+            .with_src_files(&[
+                ("models.py", ""),
+                ("app/models.py", ""),
+                ("app/models.pyi", ""),
+                ("nested/app/models/__init__.py", ""),
+                ("nested/app/models/other/models.py", ""),
+                ("addon-stubs/models.pyi", ""),
+                ("invalid-name/models.py", ""),
+                ("other/models.txt", ""),
+            ])
+            .with_site_packages_files(&[("external/models.py", "")])
+            .build();
+
+        let candidates =
+            crate::first_party_module_candidates(&db, db.resolver_environment(), "models");
+        assert_eq!(
+            candidates
+                .iter()
+                .map(ModuleName::as_str)
+                .collect::<Vec<_>>(),
+            ["addon.models", "app.models", "models", "nested.app.models"]
+        );
+    }
+
+    #[test]
     fn stubs_over_module_source() {
         let TestCase { db, .. } = TestCaseBuilder::new()
             .with_src_files(&[("foo.py", ""), ("foo.pyi", "")])
