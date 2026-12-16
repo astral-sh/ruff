@@ -57,12 +57,6 @@ impl NameInterner {
     }
 }
 
-// Stack probes access thread-local state, so avoid them while recursive parser calls remain
-// shallow. `STACK_RED_ZONE` must cover the stack used before the first deferred probe.
-const STACK_RED_ZONE: usize = 100 * 1024;
-const STACK_SIZE: usize = 1024 * 1024;
-const MAX_UNCHECKED_RECURSION_DEPTH: usize = 20;
-
 #[derive(Debug)]
 pub(crate) struct Parser<'src> {
     source: &'src str,
@@ -99,6 +93,7 @@ pub(crate) struct Parser<'src> {
     start_offset: TextSize,
 
     /// Number of active recursive statement, expression, and pattern parsing operations.
+    #[cfg(feature = "stacker")]
     recursion_depth: usize,
 
     /// Reusable, nesting-safe scratch storage for expression lists.
@@ -134,6 +129,13 @@ impl<'src> Parser<'src> {
     ) -> Self {
         let tokens = TokenSource::from_source(source, options.mode, start_offset);
 
+        // Standalone expressions (such as quoted annotations) never contain statements
+        // and often don't need scratch storage for expression lists either.
+        let (expr_capacity, stmt_capacity) = match options.mode {
+            Mode::Module | Mode::Ipython => (16, 32),
+            Mode::Expression | Mode::ParenthesizedExpression => (0, 0),
+        };
+
         Parser {
             options,
             source,
@@ -145,44 +147,25 @@ impl<'src> Parser<'src> {
             recovery_context: RecoveryContext::empty(),
             prev_token_end: TextSize::new(0),
             start_offset,
+            #[cfg(feature = "stacker")]
             recursion_depth: 0,
             current_token_id: TokenId::default(),
-            expr_scratch: ScratchBuffer::with_capacity(16),
+            expr_scratch: ScratchBuffer::with_capacity(expr_capacity),
             keyword_scratch: ScratchBuffer::new(),
             parameter_scratch: ScratchBuffer::new(),
-            stmt_scratch: ScratchBuffer::with_capacity(32),
+            stmt_scratch: ScratchBuffer::with_capacity(stmt_capacity),
             alias_scratch: ScratchBuffer::new(),
             elif_else_scratch: ScratchBuffer::new(),
         }
     }
 
-    /// Grows the stack for recursive parser calls only after shallow nesting is exceeded.
-    #[inline]
-    fn with_recursion<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        self.recursion_depth += 1;
-
-        let result = if self.recursion_depth > MAX_UNCHECKED_RECURSION_DEPTH {
-            self.grow_stack(f)
-        } else {
-            f(self)
-        };
-
-        self.recursion_depth -= 1;
-        result
-    }
-
-    #[cold]
-    fn grow_stack<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
-        stacker::maybe_grow(STACK_RED_ZONE, STACK_SIZE, || f(self))
-    }
-
     /// Consumes the [`Parser`] and returns the parsed [`Parsed`].
     pub(crate) fn parse(mut self) -> Parsed<Mod> {
-        let syntax = stacker::maybe_grow(STACK_RED_ZONE, STACK_SIZE, || match self.options.mode {
+        let syntax = self.maybe_grow_stack(|parser| match parser.options.mode {
             Mode::Expression | Mode::ParenthesizedExpression => {
-                Mod::Expression(self.parse_single_expression())
+                Mod::Expression(parser.parse_single_expression())
             }
-            Mode::Module | Mode::Ipython => Mod::Module(self.parse_module()),
+            Mode::Module | Mode::Ipython => Mod::Module(parser.parse_module()),
         });
 
         self.finish(syntax)
@@ -253,19 +236,21 @@ impl<'src> Parser<'src> {
             "Parser should be at the end of the file."
         );
         // TODO consider re-integrating lexical error handling into the parser?
-        let parse_errors = self.errors;
+        let mut parse_errors = self.errors;
+        // Recovery can report errors at earlier positions than errors already collected.
+        parse_errors.sort_by_key(|error| error.location.start());
         let (tokens, lex_errors) = self.tokens.finish();
 
         // Fast path for when there are no lex errors.
         // There's no fast path for when there are no parse errors because a lex error
         // always results in a parse error.
         if lex_errors.is_empty() {
-            return Parsed {
+            return Parsed::new(
                 syntax,
-                tokens: Tokens::new(tokens),
-                errors: parse_errors,
-                unsupported_syntax_errors: self.unsupported_syntax_errors,
-            };
+                Tokens::new(tokens),
+                parse_errors,
+                self.unsupported_syntax_errors,
+            );
         }
 
         let mut merged = Vec::with_capacity(parse_errors.len().saturating_add(lex_errors.len()));
@@ -292,12 +277,12 @@ impl<'src> Parser<'src> {
         merged.extend(parse_errors);
         merged.extend(lex_errors.map(ParseError::from));
 
-        Parsed {
+        Parsed::new(
             syntax,
-            tokens: Tokens::new(tokens),
-            errors: merged,
-            unsupported_syntax_errors: self.unsupported_syntax_errors,
-        }
+            Tokens::new(tokens),
+            merged,
+            self.unsupported_syntax_errors,
+        )
     }
 
     /// Returns the start position for a node that starts at the current token.
@@ -968,6 +953,53 @@ impl<'src> Parser<'src> {
         self.current_token_id = current_token_id;
         self.prev_token_end = prev_token_end;
         self.recovery_context = recovery_context;
+    }
+}
+
+#[cfg(feature = "stacker")]
+impl Parser<'_> {
+    // Stack probes access thread-local state, so avoid them while recursive parser calls remain
+    // shallow. `STACK_RED_ZONE` must cover the stack used before the first deferred probe.
+    const STACK_RED_ZONE: usize = 100 * 1024;
+    const STACK_SIZE: usize = 1024 * 1024;
+    const MAX_UNCHECKED_RECURSION_DEPTH: usize = 20;
+
+    #[inline]
+    fn maybe_grow_stack<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        stacker::maybe_grow(Self::STACK_RED_ZONE, Self::STACK_SIZE, || f(self))
+    }
+
+    /// Grows the stack for recursive parser calls only after shallow nesting is exceeded.
+    #[inline]
+    fn with_recursion<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        self.recursion_depth += 1;
+
+        let result = if self.recursion_depth > Self::MAX_UNCHECKED_RECURSION_DEPTH {
+            self.grow_stack(f)
+        } else {
+            f(self)
+        };
+
+        self.recursion_depth -= 1;
+        result
+    }
+
+    #[cold]
+    fn grow_stack<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        self.maybe_grow_stack(f)
+    }
+}
+
+#[cfg(not(feature = "stacker"))]
+impl Parser<'_> {
+    #[inline]
+    fn maybe_grow_stack<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        f(self)
+    }
+
+    #[inline]
+    fn with_recursion<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
+        f(self)
     }
 }
 

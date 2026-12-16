@@ -428,6 +428,36 @@ class C(metaclass=Meta): ...
 reveal_type(C())  # revealed: int
 ```
 
+### Metaclass classmethods wrapping callable objects
+
+A metaclass can wrap a callable instance in `classmethod`. Passing the class as a callback binds the
+metaclass argument and preserves the wrapped callable's remaining parameters and return type.
+
+```py
+from typing import Callable
+
+class MetaCall:
+    def __call__(self, cls: type, value: int) -> str:
+        return str(value)
+
+class Meta(type):
+    __call__ = classmethod(MetaCall())
+
+class C(metaclass=Meta): ...
+
+def call_factory(factory: Callable[[int], str]) -> str:
+    return factory(1)
+
+reveal_type(C(1))  # revealed: str
+reveal_type(call_factory(C))  # revealed: str
+```
+
+A callback expecting a no-argument constructor returning `C` is incompatible with this metaclass.
+
+```py
+wrong_factory: Callable[[], C] = C  # error: [invalid-assignment]
+```
+
 ### Invalid overloaded downstream `__new__`
 
 If metaclass `__call__` forwards to normal construction by returning the constructed instance type,
@@ -1008,7 +1038,7 @@ class Child(WeakSet[object]): ...
 reveal_type(type(Child))  # revealed: <class 'ABCMeta'>
 
 def f(child: Child):
-    child.__abstractmethods__  # error: [unresolved-attribute]
+    child.__abstractmethods__  # error: [missing-attribute]
 ```
 
 The fallback also does not constrain the types of attributes defined in the class namespace. For
@@ -1018,6 +1048,50 @@ declaration.
 ```py
 class OwnAttribute(WeakSet[object]):
     __abstractmethods__ = 1
+```
+
+## Attributes declared on `type` in a custom typeshed
+
+Instance attributes declared on `type` or one of its bases are available through instances of
+classes created by `type`. This includes attributes assigned through `self` in a method.
+
+```toml
+[environment]
+typeshed = "/typeshed"
+```
+
+`/typeshed/stdlib/builtins.pyi`:
+
+```pyi
+class object: ...
+class tuple: ...
+
+class TypeBase:
+    __slots__ = ("inherited", "written")
+    inherited: object
+
+    def update(self, value: object) -> None:
+        self.written: object = value
+
+class type(TypeBase):
+    __slots__ = ("direct",)
+    direct: object
+```
+
+`/typeshed/stdlib/typing_extensions.pyi`:
+
+```pyi
+def reveal_type(obj, /): ...
+```
+
+```py
+class C: ...
+
+def f(c: C):
+    reveal_type(c.direct)  # revealed: object
+    reveal_type(c.inherited)  # revealed: object
+    reveal_type(c.written)  # revealed: object
+    c.missing  # error: [missing-attribute]
 ```
 
 ## Built-in collection metaclasses
@@ -1112,7 +1186,7 @@ An unresolved superclass can also provide the required inheritance relationship.
 when the unknown base is inherited indirectly.
 
 ```py
-from missing import UnknownBase  # error: [unresolved-import]
+from missing import UnknownBase  # error: [import-not-found]
 
 class RootMeta(UnknownBase): ...
 class Meta(RootMeta): ...
@@ -1228,7 +1302,7 @@ def _(base1: Any, base2: Any, other_base: Any):
 ## Unknown
 
 ```py
-from nonexistent_module import UnknownClass  # error: [unresolved-import]
+from nonexistent_module import UnknownClass  # error: [import-not-found]
 
 class C(UnknownClass): ...
 
@@ -1318,7 +1392,7 @@ def _(meta: type[Meta]):
                 assert_never(cls)
 
     def as_int(cls: type[C]) -> int:
-        return cls  # error: [invalid-return-type]
+        return cls  # error: [invalid-explicit-return]
 ```
 
 ## Diagnostic range

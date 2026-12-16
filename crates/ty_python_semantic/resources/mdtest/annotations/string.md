@@ -56,10 +56,9 @@ def f(v: "Foo"):
 
 ### Python less than 3.14
 
-"Partially stringified" PEP-604 unions can raise `TypeError` on Python \<3.14; we try to detect this
-common runtime error:
-
-<!-- snapshot-diagnostics -->
+By default, Python versions before 3.14 evaluate parameter annotations when defining the function.
+Quoting only the forward reference in `int | "Foo"` raises a `TypeError`, even though ty can infer
+the intended union.
 
 ```toml
 [environment]
@@ -67,12 +66,152 @@ python-version = "3.13"
 ```
 
 ```py
-from typing import Any, TypeVar, Callable, Protocol, TypedDict, TYPE_CHECKING
+# snapshot: unsupported-operator
+def f(x: int | "Foo"):
+    reveal_type(x)  # revealed: int | Foo
+
+def g(x: "int | Foo"):  # ok
+    reveal_type(x)  # revealed: int | Foo
+
+class Foo: ...
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+ --> src/mdtest_snippet.py:2:10
+  |
+2 | def f(x: int | "Foo"):
+  |          ---^^^-----
+  |          |     |
+  |          |     Has type `Literal["Foo"]`
+  |          Has type `<class 'int'>`
+info: All parameter annotations are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+```
+
+Quoting both operands separately still leaves the `|` operation outside the quotes. When ty infers
+the same type for both operands, it labels the whole expression with that type.
+
+```py
+# snapshot: unsupported-operator
+def f(x: "int" | "int"): ...
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+  --> src/mdtest_snippet.py:10:10
+   |
+10 | def f(x: "int" | "int"): ...
+   |          ^^^^^^^^^^^^^ Both operands have type `Literal["int"]`
+info: All parameter annotations are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+```
+
+ty suggests quoting the whole union only if at least one operand is a string literal. For example,
+`None | None` also raises a `TypeError`, but neither operand is a string.
+
+```py
+# snapshot: unsupported-operator
+def f(x: None | None):
+    reveal_type(x)  # revealed: None
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+  --> src/mdtest_snippet.py:12:10
+   |
+12 | def f(x: None | None):
+   |          ^^^^^^^^^^^ Both operands have type `None`
+info: All parameter annotations are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+```
+
+If `name` holds a string, quoting `int | name` still leaves a variable in the type expression. ty
+reports both the unsupported operation and the invalid type form without suggesting that fix.
+
+```py
+name = "Foo"
+
+# snapshot: unsupported-operator
+# snapshot: invalid-type-form
+def f(x: int | name): ...
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+  --> src/mdtest_snippet.py:18:10
+   |
+18 | def f(x: int | name): ...
+   |          ---^^^----
+   |          |     |
+   |          |     Has type `Literal["Foo"]`
+   |          Has type `<class 'int'>`
+info: All parameter annotations are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+
+
+error[invalid-type-form]: Variable of type `Literal["Foo"]` is not allowed in a parameter annotation
+  --> src/mdtest_snippet.py:18:16
+   |
+18 | def f(x: int | name): ...
+   |                ^^^^
+```
+
+A PEP 613 type alias can stand for `Foo` in a type expression even though its runtime value is the
+string `"Foo"`. Python raises a `TypeError` when defining `f`. Quoting the whole union in `g` defers
+evaluation of `int | Alias`.
+
+```py
+from typing import TypeAlias
+
+Alias: TypeAlias = "Foo"
+
+# TODO: Report [unsupported-operator] here.
+def f(x: int | Alias):
+    reveal_type(x)  # revealed: int | Foo
+
+def g(x: "int | Alias"):  # ok
+    reveal_type(x)  # revealed: int | Foo
+```
+
+ty checks each `|` operation in a chained or nested union.
+
+```py
+# error: [unsupported-operator] "Operator `|` is unsupported between objects of type `<class 'int'>` and `Literal["memoryview"]`"
+def f(x: int | "memoryview" | bytes):
+    reveal_type(x)  # revealed: int | memoryview[Any] | bytes
+
+# error: [unsupported-operator] "Operator `|` is unsupported between objects of type `Literal["int"]` and `None`"
+# error: [unsupported-operator] "Operator `|` is unsupported between objects of type `<class 'list[int | None]'>` and `Literal["bytes"]`"
+def g(x: list["int" | None] | "bytes"): ...
+```
+
+A quoted `TypedDict` or protocol name is also a string at runtime.
+
+```py
+from typing import Protocol, TypedDict
 
 class TD(TypedDict): ...
 
 class P(Protocol):
     x: int
+
+def f(
+    # error: [unsupported-operator]
+    x: "TD" | None,
+    # error: [unsupported-operator]
+    y: "P" | None,
+):
+    reveal_type(x)  # revealed: TD | None
+    reveal_type(y)  # revealed: P | None
+```
+
+Some operands accept strings through `__or__` or `__ror__`.
+
+```py
+from typing import Any, Callable, TypeVar
 
 class Meta(type):
     def __or__(cls, other: str) -> Any:
@@ -82,56 +221,129 @@ class UsesMeta(metaclass=Meta): ...
 
 T = TypeVar("T")
 
-# fmt: off
 def f(
-    # error: [unsupported-operator]
-    a: int | "Foo",
-    # error: [unsupported-operator]
-    b: int | "memoryview" | bytes,
-    # error: [unsupported-operator]
-    c: "TD" | None,
-    # error: [unsupported-operator]
-    d: "P" | None,
-    # fine: `TypeVar.__or__` accepts strings at runtime
-    e: T | "Foo",
-    # fine: _SpecialForm.__ror__` accepts strings at runtime
-    f: "Foo" | Callable[..., None],
-    # also fine due to the custom metaclass
-    g: UsesMeta | "Foo",
-    # error: [unsupported-operator]
-    h: None | None,
-    # error: [unresolved-reference] "SomethingUndefined"
-    # error: [unresolved-reference] "SomethingAlsoUndefined"
-    i: SomethingUndefined | SomethingAlsoUndefined,
-    # error: [unsupported-operator]
-    # error: [unsupported-operator]
-    j: list["int" | None] | "bytes",
+    x: T | "Foo",  # TypeVar.__or__
+    y: "Foo" | Callable[..., None],  # Callable[..., None].__ror__
+    z: UsesMeta | "Foo",  # Meta.__or__
 ):
-    reveal_type(a)  # revealed: int | Foo
-    reveal_type(b)  # revealed: int | memoryview[int] | bytes
-    reveal_type(c)  # revealed: TD | None
-    reveal_type(d)  # revealed: P | None
-    reveal_type(e)  # revealed: T@f | Foo
-    reveal_type(f)  # revealed: Foo | ((...) -> None)
-    reveal_type(g)  # revealed: UsesMeta | Foo
-    reveal_type(h)  # revealed: None
-    reveal_type(i)  # revealed: Unknown
+    reveal_type(x)  # revealed: T@f | Foo
+    reveal_type(y)  # revealed: Foo | ((...) -> None)
+    reveal_type(z)  # revealed: UsesMeta | Foo
+```
 
-# fmt: on
+If both operands are undefined, ty cannot tell whether they support `|` and reports only the
+unresolved names.
 
-class Foo: ...
+```py
+# error: [unresolved-reference] "SomethingUndefined"
+# error: [unresolved-reference] "SomethingAlsoUndefined"
+def f(x: SomethingUndefined | SomethingAlsoUndefined):
+    reveal_type(x)  # revealed: Unknown
+```
 
-# error: [unsupported-operator]
+Python evaluates the right-hand side of an ordinary assignment immediately, so `"int" | None` raises
+a `TypeError` here. This is true even with `from __future__ import annotations`, which stores
+annotations as strings, or on Python 3.14 and later, which defer annotation evaluation by default.
+
+TODO: Omit both Python version notes here. This assignment raises a `TypeError` on all Python
+versions.
+
+```py
+# snapshot: unsupported-operator
 X = list["int" | None]
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+  --> src/mdtest_snippet.py:74:10
+   |
+74 | X = list["int" | None]
+   |          -----^^^----
+   |          |       |
+   |          |       Has type `None`
+   |          Has type `Literal["int"]`
+info: All type expressions are evaluated at runtime by default on Python <3.14
+info: Python 3.13 was assumed when inferring types because it was specified on the command line
+help: Put quotes around the whole union rather than just certain elements
+```
+
+An `if TYPE_CHECKING` block is skipped at runtime, including any class body inside it.
+
+```py
+from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     bar: "int" | "None"
     def foo(x: "int" | "None"): ...
 
     class Bar:
-        # no error because this annotation is resolved inside a scope
-        # fully defined inside an `if TYPE_CHECKING` block
         def f(x: "int" | "None"): ...
+```
+
+### Generic function annotations before Python 3.14
+
+On Python 3.13, these unions raise a `TypeError` when the generic function is defined.
+
+TODO: Use the same note about eager evaluation of parameter annotations as for non-generic
+functions. The note about lazy evaluation of type parameters is misleading here.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+# snapshot: unsupported-operator
+def f[T](x: T, y: int | "str"): ...
+
+# snapshot: unsupported-operator
+def g[T](x: T, y: "int" | "int"): ...
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+ --> src/mdtest_snippet.py:2:19
+  |
+2 | def f[T](x: T, y: int | "str"): ...
+  |                   ---^^^-----
+  |                   |     |
+  |                   |     Has type `Literal["str"]`
+  |                   Has type `<class 'int'>`
+info: Type parameter scopes are lazy but may be executed at runtime if the `__bound__`, `__value__`
+                    or `__constraints__` property of a type parameter is accessed
+
+
+error[unsupported-operator]: Unsupported `|` operation
+ --> src/mdtest_snippet.py:5:19
+  |
+5 | def g[T](x: T, y: "int" | "int"): ...
+  |                   ^^^^^^^^^^^^^ Both operands have type `Literal["int"]`
+info: Type parameter scopes are lazy but may be executed at runtime if the `__bound__`, `__value__`
+                    or `__constraints__` property of a type parameter is accessed
+```
+
+### Lazy type alias values
+
+Accessing the alias's `__value__` evaluates the union. See also
+[unions with one quoted operand](../pep695_type_aliases.md#stringified-values).
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+# snapshot: unsupported-operator
+type Alias = "int" | "int"
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+ --> src/mdtest_snippet.py:2:14
+  |
+2 | type Alias = "int" | "int"
+  |              ^^^^^^^^^^^^^ Both operands have type `Literal["int"]`
+info: A type alias scope is lazy but will be executed at runtime if the `__value__` property is accessed
 ```
 
 ### Protocol metaclasses
@@ -231,9 +443,38 @@ def f(v: int | "Foo"):  # fine
     reveal_type(v)  # revealed: int | Foo
 
 class Foo: ...
+```
 
-# error: [unsupported-operator]
+Python still evaluates the right-hand side of an ordinary assignment immediately. The unions below
+raise a `TypeError` on all Python versions, so ty correctly omits the version notes.
+
+TODO: Suggest quoting the whole union on Python 3.14 and later too. For example,
+`list["int | None"]` avoids the `TypeError`.
+
+```py
+# snapshot: unsupported-operator
 X = list["int" | None]
+
+# snapshot: unsupported-operator
+Y = list["int" | "int"]
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `|` operation
+ --> src/mdtest_snippet.py:6:10
+  |
+6 | X = list["int" | None]
+  |          -----^^^----
+  |          |       |
+  |          |       Has type `None`
+  |          Has type `Literal["int"]`
+
+
+error[unsupported-operator]: Unsupported `|` operation
+ --> src/mdtest_snippet.py:9:10
+  |
+9 | Y = list["int" | "int"]
+  |          ^^^^^^^^^^^^^ Both operands have type `Literal["int"]`
 ```
 
 ## `typing.Literal`
@@ -263,9 +504,9 @@ def f1(
     # error: [invalid-type-form] "Bytes literals are not allowed in this context in a parameter annotation"
     e: b"int",
     f: "int",
-    # error: [implicit-concatenated-string-type-annotation] "Type expressions cannot span multiple string literals"
+    # error: [implicit-string-concatenation-in-annotation] "Type expressions cannot span multiple string literals"
     g: "in" "t",
-    # error: [implicit-concatenated-string-type-annotation] "Type expressions cannot span multiple string literals"
+    # error: [implicit-string-concatenation-in-annotation] "Type expressions cannot span multiple string literals"
     h: list["in" "t"],
     # error: [escape-character-in-forward-annotation] "Escape characters are not allowed in parameter annotations"
     i: "\N{LATIN SMALL LETTER I}nt",
@@ -321,13 +562,9 @@ reveal_type(Aliases.not_forward)  # revealed: str
 ```py
 a: "int" = 1
 b: "'int'" = 1
-# snapshot
-c: """'"int"'""" = 1
 d: "Foo"
 # error: [invalid-assignment] "Object of type `Literal[1]` is not assignable to `Foo`"
 e: "Foo" = 1
-# snapshot
-f: "'str | int | bool | Foo | Bar'" = 1
 
 class Foo: ...
 
@@ -335,25 +572,35 @@ d = Foo()
 
 reveal_type(a)  # revealed: Literal[1]
 reveal_type(b)  # revealed: Literal[1]
-reveal_type(c)  # revealed: Literal[1]
 reveal_type(d)  # revealed: Foo
 reveal_type(e)  # revealed: Foo
+```
+
+An extra layer of quotes can exceed ty's limits on the depth or size of nested string annotations.
+
+```py
+# snapshot: invalid-syntax-in-forward-annotation
+c: """'"int"'""" = 1
+reveal_type(c)  # revealed: Literal[1]
+
+# snapshot: invalid-syntax-in-forward-annotation
+f: "'str | int | bool | Foo | bytes'" = 1
 reveal_type(f)  # revealed: Literal[1]
 ```
 
 ```snapshot
 error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
- --> src/mdtest_snippet.py:4:8
-  |
-4 | c: """'"int"'""" = 1
-  |        ^^^^^ Too many levels of nested string annotations; remove the redundant nested quotes
+  --> src/mdtest_snippet.py:16:8
+   |
+16 | c: """'"int"'""" = 1
+   |        ^^^^^ Too many levels of nested string annotations; remove the redundant nested quotes
 
 
 error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
- --> src/mdtest_snippet.py:9:5
-  |
-9 | f: "'str | int | bool | Foo | Bar'" = 1
-  |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Nested string annotation is too long; remove the redundant nested quotes
+  --> src/mdtest_snippet.py:20:5
+   |
+20 | f: "'str | int | bool | Foo | bytes'" = 1
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Nested string annotation is too long; remove the redundant nested quotes
 ```
 
 ## Parameter
@@ -362,11 +609,12 @@ TODO: Add tests once parameter inference is supported
 
 ## Invalid expressions
 
-The expressions in these string annotations aren't valid expressions in this context but we
-shouldn't panic.
+These strings parse as Python expressions but cannot be used as types. ty reports
+`invalid-type-form` without panicking.
 
 ```py
 # Regression test for https://github.com/astral-sh/ty/issues/1865
+#
 # error: [invalid-type-form]
 stringified_fstring_with_conditional: "f'{1 if 1 else 1}'"
 # error: [invalid-type-form]
@@ -387,6 +635,7 @@ b: "(x := 1)"
 # error: [invalid-type-form]
 c: "1 + 2"
 # Regression test for https://github.com/astral-sh/ty/issues/1847
+#
 # error: [invalid-type-form]
 c2: "a*(i for i in [])"
 # error: [invalid-type-form]
@@ -407,10 +656,6 @@ j: "{i: i for i in range(5)}"
 k: "(i for i in range(5))"
 # error: [invalid-type-form]
 l: "await 1"
-# snapshot
-m: "yield 1"
-# snapshot
-n: "yield from 1"
 # error: [invalid-type-form]
 o: "1 < 2"
 # error: [invalid-type-form]
@@ -419,97 +664,101 @@ p: "call()"
 r: "[1, 2]"
 # error: [invalid-type-form] "Tuple literals are not allowed"
 s: "(1, 2)"
-# snapshot
-t: "list[yield from 1]"
-# snapshot
-u: "type]"
+```
+
+## Syntax errors in single-line annotations
+
+If the string cannot be parsed as an expression, ty suggests wrapping it in `Literal`. This fix is
+only appropriate if the annotation is meant to accept that exact string value.
+
+Here, the unparenthesized `yield` expression spans the entire string.
+
+`yield_expression.py`:
+
+```py
+# snapshot: invalid-syntax-in-forward-annotation
+m: "yield 1"
 ```
 
 ```snapshot
 error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
-  --> src/mdtest_snippet.py:43:5
-   |
-43 | m: "yield 1"
-   |     ^^^^^^^ Yield expression cannot be used here
+ --> src/yield_expression.py:2:5
+  |
+2 | m: "yield 1"
+  |     ^^^^^^^ Unparenthesized yield expression cannot be used here
 help: Did you mean `typing.Literal["yield 1"]`?
 help: Wrap in `Literal[...]`
-   |
-2  | # error: [invalid-type-form]
-3  + from typing import Literal
-4  | stringified_fstring_with_conditional: "f'{1 if 1 else 1}'"
---------------------------------------------------------------------------------
-43 | # snapshot
-   - m: "yield 1"
-44 + m: Literal["yield 1"]
-45 | # snapshot
-   |
-note: This is an unsafe fix and may change runtime behavior
-
-
-error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
-  --> src/mdtest_snippet.py:45:5
-   |
-45 | n: "yield from 1"
-   |     ^^^^^^^^^^^^ Yield expression cannot be used here
-help: Did you mean `typing.Literal["yield from 1"]`?
-help: Wrap in `Literal[...]`
-   |
-2  | # error: [invalid-type-form]
-3  + from typing import Literal
-4  | stringified_fstring_with_conditional: "f'{1 if 1 else 1}'"
---------------------------------------------------------------------------------
-45 | # snapshot
-   - n: "yield from 1"
-46 + n: Literal["yield from 1"]
-47 | # error: [invalid-type-form]
-   |
-note: This is an unsafe fix and may change runtime behavior
-
-
-error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
-  --> src/mdtest_snippet.py:55:10
-   |
-55 | t: "list[yield from 1]"
-   |     -----^^^^^^^^^^^^-
-   |          |
-   |          Yield expression cannot be used here
-help: Did you mean `typing.Literal["list[yield from 1]"]`?
-help: Wrap in `Literal[...]`
-   |
-2  | # error: [invalid-type-form]
-3  + from typing import Literal
-4  | stringified_fstring_with_conditional: "f'{1 if 1 else 1}'"
---------------------------------------------------------------------------------
-55 | # snapshot
-   - t: "list[yield from 1]"
-56 + t: Literal["list[yield from 1]"]
-57 | # snapshot
-   |
-note: This is an unsafe fix and may change runtime behavior
-
-
-error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
-  --> src/mdtest_snippet.py:57:9
-   |
-57 | u: "type]"
-   |     ----^
-   |         |
-   |         Unexpected token at the end of an expression
-help: Did you mean `typing.Literal["type]"]`?
-help: Wrap in `Literal[...]`
-   |
-2  | # error: [invalid-type-form]
-3  + from typing import Literal
-4  | stringified_fstring_with_conditional: "f'{1 if 1 else 1}'"
---------------------------------------------------------------------------------
-57 | # snapshot
-   - u: "type]"
-58 + u: Literal["type]"]
-   |
+  |
+1 | # snapshot: invalid-syntax-in-forward-annotation
+  - m: "yield 1"
+2 + from typing import Literal
+3 + m: Literal["yield 1"]
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
-## Multi line annotation
+Inside `list[...]`, ty highlights just the `yield from` expression but suggests wrapping the whole
+string in `Literal`.
+
+`subscript.py`:
+
+```py
+# snapshot: invalid-syntax-in-forward-annotation
+t: "list[yield from 1]"
+```
+
+```snapshot
+error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
+ --> src/subscript.py:2:10
+  |
+2 | t: "list[yield from 1]"
+  |     -----^^^^^^^^^^^^-
+  |          |
+  |          Unparenthesized yield expression cannot be used here
+help: Did you mean `typing.Literal["list[yield from 1]"]`?
+help: Wrap in `Literal[...]`
+  |
+1 | # snapshot: invalid-syntax-in-forward-annotation
+  - t: "list[yield from 1]"
+2 + from typing import Literal
+3 + t: Literal["list[yield from 1]"]
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+If both `Literal` and `typing` are shadowed, ty still suggests `Literal` but cannot offer an
+automatic fix.
+
+`shadowed.py`:
+
+```py
+def f(Literal: int, typing: int):
+    # snapshot: invalid-syntax-in-forward-annotation
+    n: "yield from 1"
+    # snapshot: invalid-syntax-in-forward-annotation
+    u: "type]"
+```
+
+```snapshot
+error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
+ --> src/shadowed.py:3:9
+  |
+3 |     n: "yield from 1"
+  |         ^^^^^^^^^^^^ Unparenthesized yield expression cannot be used here
+help: Did you mean `typing.Literal["yield from 1"]`?
+
+
+error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
+ --> src/shadowed.py:5:13
+  |
+5 |     u: "type]"
+  |         ----^
+  |             |
+  |             Unexpected token at the end of an expression
+help: Did you mean `typing.Literal["type]"]`?
+```
+
+## Multiline annotations
 
 Quoted type annotations should be parsed as if surrounded by parentheses.
 
@@ -527,56 +776,49 @@ def valid(
 ):
     reveal_type(a1)  # revealed: int | str
     reveal_type(a2)  # revealed: int | str
+```
 
+For a syntax error in a multiline annotation, ty highlights the offending token within the string
+without suggesting `Literal`.
+
+```py
 def invalid(
-    # snapshot
+    # snapshot: invalid-syntax-in-forward-annotation
     a1: """
   int |
 str)
 """,
-    # snapshot
+    # snapshot: invalid-syntax-in-forward-annotation
     a2: """
   int) |
 str
 """,
-    # snapshot
+    # error: [invalid-syntax-in-forward-annotation]
     a3: """
       (int)) """,
-):
-    pass
+): ...
 ```
 
 ```snapshot
 error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
-  --> src/mdtest_snippet.py:19:4
+  --> src/mdtest_snippet.py:18:4
    |
-17 |       a1: """
+16 |       a1: """
    |  ____________-
-18 | |   int |
-19 | | str)
+17 | |   int |
+18 | | str)
    | |____^-
    |      |
    |      Unexpected token at the end of an expression
 
 
 error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
-  --> src/mdtest_snippet.py:23:6
+  --> src/mdtest_snippet.py:22:6
    |
-22 |       a2: """
+21 |       a2: """
    |  ____________-
-23 | |   int) |
+22 | |   int) |
    | |      ^ Unexpected token at the end of an expression
-24 | | str
+23 | | str
    | |____-
-
-
-error[invalid-syntax-in-forward-annotation]: Syntax error in forward annotation
-  --> src/mdtest_snippet.py:28:12
-   |
-27 |       a3: """
-   |  ____________-
-28 | |       (int)) """,
-   | |____________^-
-   |              |
-   |              Unexpected token at the end of an expression
 ```

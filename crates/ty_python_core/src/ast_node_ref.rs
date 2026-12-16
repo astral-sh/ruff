@@ -78,9 +78,9 @@ where
         Self {
             index,
             #[cfg(debug_assertions)]
-            file: module_ref.module().file(),
+            file: module_ref.file(),
             #[cfg(debug_assertions)]
-            python_version: module_ref.module().python_version(),
+            python_version: module_ref.python_version(),
             #[cfg(debug_assertions)]
             kind: AnyNodeRef::from(node).kind(),
             #[cfg(debug_assertions)]
@@ -97,10 +97,7 @@ where
     pub fn node<'ast>(&self, module_ref: &'ast ParsedModuleRef) -> &'ast T {
         #[cfg(debug_assertions)]
         assert_eq!(
-            (
-                module_ref.module().file(),
-                module_ref.module().python_version()
-            ),
+            (module_ref.file(), module_ref.python_version()),
             (self.file, self.python_version),
             "an `AstNodeRef` cannot be used with a module parsed for a different file or Python version"
         );
@@ -124,16 +121,15 @@ where
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         cfg_select! {
-            debug_assertions => {
-                f.debug_struct("AstNodeRef")
-                    .field("kind", &self.kind)
-                    .field("range", &self.range)
-                    .finish()
-            },
+            debug_assertions => f
+                .debug_struct("AstNodeRef")
+                .field("kind", &self.kind)
+                .field("range", &self.range)
+                .finish(),
             _ => {
                 // Unfortunately we have no access to the AST here.
                 f.debug_tuple("AstNodeRef").finish_non_exhaustive()
-            },
+            }
         }
     }
 }

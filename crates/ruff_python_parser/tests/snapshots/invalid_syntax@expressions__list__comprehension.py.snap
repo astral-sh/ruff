@@ -1142,7 +1142,7 @@ Module(
  7 | # Invalid iter
  8 | [x for x in *y]
  9 | [x for x in yield y]
-   |             ^^^^^^^ Syntax Error: Yield expression cannot be used here
+   |             ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 10 | [x for x in yield from y]
 11 | [x for x in lambda y: y]
    |
@@ -1152,7 +1152,7 @@ Module(
  8 | [x for x in *y]
  9 | [x for x in yield y]
 10 | [x for x in yield from y]
-   |             ^^^^^^^^^^^^ Syntax Error: Yield expression cannot be used here
+   |             ^^^^^^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 11 | [x for x in lambda y: y]
 12 | [**x for x in [{1: 2}]]
    |
@@ -1251,7 +1251,7 @@ Module(
 16 | # Invalid if
 17 | [x for x in data if *y]
 18 | [x for x in data if yield y]
-   |                     ^^^^^^^ Syntax Error: Yield expression cannot be used here
+   |                     ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 19 | [x for x in data if yield from y]
 20 | [x for x in data if lambda y: y]
    |
@@ -1261,7 +1261,7 @@ Module(
 17 | [x for x in data if *y]
 18 | [x for x in data if yield y]
 19 | [x for x in data if yield from y]
-   |                     ^^^^^^^^^^^^ Syntax Error: Yield expression cannot be used here
+   |                     ^^^^^^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 20 | [x for x in data if lambda y: y]
 21 | [*x if x else y for x in z]
    |

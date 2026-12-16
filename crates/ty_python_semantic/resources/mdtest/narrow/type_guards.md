@@ -25,10 +25,10 @@ def _(
     reveal_type(e)  # revealed: Unknown
     reveal_type(f)  # revealed: Unknown
 
-# error: [empty-body] "Function always implicitly returns `None`, which is not assignable to return type `TypeGuard[str]`"
+# error: [invalid-implicit-return-in-function-with-stub-body] "Function always implicitly returns `None`, which is not assignable to return type `TypeGuard[str]`"
 def _(a) -> TypeGuard[str]: ...
 
-# error: [empty-body] "Function always implicitly returns `None`, which is not assignable to return type `TypeIs[str]`"
+# error: [invalid-implicit-return-in-function-with-stub-body] "Function always implicitly returns `None`, which is not assignable to return type `TypeIs[str]`"
 def _(a) -> TypeIs[str]: ...
 def f(a) -> TypeGuard[str]:
     return True
@@ -88,8 +88,7 @@ class _:
     def _(*, a) -> TypeGuard[str]: ...
 ```
 
-For `TypeIs` functions, the narrowed type must be assignable to the declared type of that parameter,
-if any.
+The narrowed type in a `TypeIs` function must be assignable to the declared parameter type.
 
 ```pyi
 from typing import Any
@@ -100,12 +99,78 @@ def _(a: Any) -> TypeIs[str]: ...
 def _(a: tuple[object]) -> TypeIs[tuple[str]]: ...
 def _(a: str | Any) -> TypeIs[str]: ...
 def _(a) -> TypeIs[str]: ...
+```
 
-# error: [invalid-type-guard-definition] "Narrowed type `str` is not assignable to the declared parameter type `int`"
+If the narrowed type is incompatible and disjoint from the parameter type, ty reports an error:
+
+```pyi
+# snapshot: disjoint-type-is-narrowing
 def _(a: int) -> TypeIs[str]: ...
+```
 
-# error: [invalid-type-guard-definition] "Narrowed type `int` is not assignable to the declared parameter type `bool | str`"
+```snapshot
+error[disjoint-type-is-narrowing]: Narrowed type `str` is disjoint from the declared parameter type `int`
+  --> src/mdtest_snippet.pyi:49:18
+   |
+49 | def _(a: int) -> TypeIs[str]: ...
+   |                  ^^^^^^^^^^^
+info: `int` is disjoint from `str`
+info: `str` and `int` are disjoint due to incompatible instance layouts
+```
+
+```pyi
+# snapshot: disjoint-type-is-narrowing
+def _(a: list[int]) -> TypeIs[list[str]]: ...
+```
+
+```snapshot
+error[disjoint-type-is-narrowing]: Narrowed type `list[str]` is disjoint from the declared parameter type `list[int]`
+  --> src/mdtest_snippet.pyi:51:24
+   |
+51 | def _(a: list[int]) -> TypeIs[list[str]]: ...
+   |                        ^^^^^^^^^^^^^^^^^
+info: `list[int]` is disjoint from `list[str]`
+info: `str` and `int` are not mutual subtypes of each other, but must be due to invariance
+```
+
+An incompatible narrowing to a type that can overlap the parameter type produces a warning. Here,
+`int` overlaps with `bool` but is too broad for the parameter:
+
+```pyi
+# snapshot: suspicious-type-is-narrowing
 def _(a: bool | str) -> TypeIs[int]: ...
+```
+
+```snapshot
+warning[suspicious-type-is-narrowing]: Narrowed type `int` is not assignable to the declared parameter type `bool | str`
+  --> src/mdtest_snippet.pyi:53:25
+   |
+53 | def _(a: bool | str) -> TypeIs[int]: ...
+   |                         ^^^^^^^^^^^
+info: This is not necessarily unsound, but may indicate a mistake in the signature
+```
+
+## `TypeIs` narrowing to or from `Never`
+
+`Never` is a subtype of every type, so `TypeIs[Never]` satisfies the assignability requirement for
+any parameter type. It can describe a predicate that always returns `False`.
+
+```pyi
+from typing_extensions import Never, TypeIs
+
+def always_false(a: int) -> TypeIs[Never]: ...  # ok
+def unreachable(a: Never) -> TypeIs[Never]: ...  # ok
+```
+
+A `Never` parameter follows the same assignability rule. `Any` is assignable to `Never` because it
+can materialize to `Never`.
+
+```pyi
+from typing import Any
+
+# error: [disjoint-type-is-narrowing] "Narrowed type `str` is disjoint from the declared parameter type `Never`"
+def narrow_to_str(a: Never) -> TypeIs[str]: ...
+def narrow_to_any(a: Never) -> TypeIs[Any]: ...  # ok
 ```
 
 ## Overloaded definitions
@@ -115,20 +180,20 @@ diagnostic.
 
 ```pyi
 from typing import overload
-from typing_extensions import Never, TypeIs
+from typing_extensions import TypeIs
 
 @overload
-# error: [invalid-type-guard-definition] "Narrowed type `bool` is not assignable to the declared parameter type `Never`"
-def one_invalid(value: Never) -> TypeIs[bool]: ...
+# error: [disjoint-type-is-narrowing] "Narrowed type `str` is disjoint from the declared parameter type `int`"
+def one_invalid(value: int) -> TypeIs[str]: ...
 @overload
-def one_invalid(value: object) -> TypeIs[str]: ...
+def one_invalid(value: str) -> TypeIs[str]: ...
 
 # Two distinct invalid overloads should each report their own diagnostic.
 @overload
-# error: [invalid-type-guard-definition] "Narrowed type `bool` is not assignable to the declared parameter type `Never`"
-def two_invalid(value: Never) -> TypeIs[bool]: ...
+# error: [disjoint-type-is-narrowing] "Narrowed type `int` is disjoint from the declared parameter type `str`"
+def two_invalid(value: str) -> TypeIs[int]: ...
 @overload
-# error: [invalid-type-guard-definition] "Narrowed type `str` is not assignable to the declared parameter type `int`"
+# error: [disjoint-type-is-narrowing] "Narrowed type `str` is disjoint from the declared parameter type `int`"
 def two_invalid(value: int) -> TypeIs[str]: ...
 ```
 
@@ -239,16 +304,16 @@ from typing_extensions import Literal, TypeGuard, TypeIs, assert_never
 
 def _(a: object, flag: bool) -> TypeGuard[str]:
     if flag:
-        # error: [invalid-return-type] "Return type does not match returned value: expected `TypeGuard[str]`, found `Literal[0]`"
+        # error: [invalid-explicit-return] "Return type does not match returned value: expected `TypeGuard[str]`, found `Literal[0]`"
         return 0
 
-    # error: [invalid-return-type] "Return type does not match returned value: expected `TypeGuard[str]`, found `Literal["foo"]`"
+    # error: [invalid-explicit-return] "Return type does not match returned value: expected `TypeGuard[str]`, found `Literal["foo"]`"
     return "foo"
 
-# error: [invalid-return-type] "Function can implicitly return `None`, which is not assignable to return type `TypeIs[str]`"
+# error: [invalid-implicit-return] "Function can implicitly return `None`, which is not assignable to return type `TypeIs[str]`"
 def f(a: object, flag: bool) -> TypeIs[str]:
     if flag:
-        # error: [invalid-return-type] "Return type does not match returned value: expected `TypeIs[str]`, found `float*`"
+        # error: [invalid-explicit-return] "Return type does not match returned value: expected `TypeIs[str]`, found `float*`"
         return 1.2
 
 def g(a: Literal["foo", "bar"]) -> TypeIs[Literal["foo"]]:
@@ -260,7 +325,7 @@ def g(a: Literal["foo", "bar"]) -> TypeIs[Literal["foo"]]:
 ```
 
 A valid boolean return must also be accepted when the predicate's return annotation is an alias of
-`TypeIs` or `TypeGuard`, rather than incorrectly producing an `invalid-return-type` diagnostic.
+`TypeIs` or `TypeGuard`, rather than incorrectly producing an `invalid-explicit-return` diagnostic.
 
 ```py
 from typing_extensions import TypeAliasType
@@ -322,6 +387,87 @@ def _(d: Any, guarded: object, narrowed: object, other: object, mode: bool):
 
     if overloaded(mode=mode, a=narrowed):
         reveal_type(narrowed)  # revealed: int
+```
+
+## Intersections
+
+Guards for overlapping types can share a common subtype. A function returning `TypeGuard[int]`
+satisfies both callable types below and can return `True` for an integer. Calling their intersection
+preserves both guard wrappers.
+
+```py
+from typing import Callable
+from typing_extensions import Never, TypeGuard, TypeIs
+from ty_extensions import Intersection, Not
+
+def is_int(value: object) -> TypeGuard[int]:
+    return isinstance(value, int)
+
+def check_overlapping_guards(
+    guard: Intersection[Callable[[object], TypeGuard[int | str]], Callable[[object], TypeGuard[int | bytes]]],
+    value: object,
+):
+    reveal_type(guard(value))  # revealed: TypeGuard[int | str] & TypeGuard[int | bytes]
+
+check_overlapping_guards(is_int, 1)
+```
+
+Even guards for disjoint types share `TypeGuard[Never]` as a common subtype. An always-false
+function satisfies both callable types below, so their intersection also remains inhabited.
+
+```py
+def never_true(value: object) -> TypeGuard[Never]:
+    return False
+
+def check_disjoint_guards(
+    guard: Intersection[Callable[[object], TypeGuard[int]], Callable[[object], TypeGuard[str]]],
+    value: object,
+):
+    reveal_type(guard(value))  # revealed: TypeGuard[int] & TypeGuard[str]
+
+check_disjoint_guards(never_true, object())
+```
+
+Distinct wrappers are also preserved in intersections of guard return types, including `TypeIs` and
+mixed guard kinds.
+
+```py
+def _(
+    guard: Intersection[TypeGuard[int], TypeGuard[str]],
+    type_is: Intersection[TypeIs[int], TypeIs[str]],
+    mixed: Intersection[TypeGuard[int], TypeIs[str]],
+):
+    reveal_type(guard)  # revealed: TypeGuard[int] & TypeGuard[str]
+    reveal_type(type_is)  # revealed: TypeIs[int] & TypeIs[str]
+    reveal_type(mixed)  # revealed: TypeGuard[int] & TypeIs[str]
+```
+
+Redundant components still simplify away. `TypeGuard` is covariant, whereas `TypeIs` is invariant.
+
+```py
+def _(
+    covariant: Intersection[TypeGuard[int], TypeGuard[bool]],
+    reversed: Intersection[TypeGuard[bool], TypeGuard[int]],
+    invariant: Intersection[TypeIs[int], TypeIs[bool]],
+    repeated: Intersection[TypeIs[int], TypeIs[int]],
+    boolean: Intersection[TypeGuard[int], bool],
+):
+    reveal_type(covariant)  # revealed: TypeGuard[bool]
+    reveal_type(reversed)  # revealed: TypeGuard[bool]
+    reveal_type(invariant)  # revealed: TypeIs[int] & TypeIs[bool]
+    reveal_type(repeated)  # revealed: TypeIs[int]
+    reveal_type(boolean)  # revealed: TypeGuard[int]
+```
+
+Excluding a different guard retains the exclusion. Excluding a supertype still yields `Never`.
+
+```py
+def _(
+    different: Intersection[TypeGuard[int], Not[TypeGuard[str]]],
+    supertype: Intersection[TypeGuard[bool], Not[TypeGuard[int]]],
+):
+    reveal_type(different)  # revealed: TypeGuard[int] & ~TypeGuard[str]
+    reveal_type(supertype)  # revealed: Never
 ```
 
 ## Narrowing
@@ -490,6 +636,60 @@ def _(arg: Callable[[object], str] | Callable[[object], int]):
 def _(arg: Callable[[str], object] | Callable[[int], object]):
     if is_callable_that_takes_str(arg):
         reveal_type(arg)  # revealed: (str, /) -> object
+```
+
+## Generic union parameters
+
+Guards infer type arguments separately for each union member, so narrowing preserves the selected
+member's specialization. `TypeGuard` narrows only its positive branch; `TypeIs` also narrows its
+negative branch.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Generic, TypeVar
+from typing_extensions import TypeGuard, TypeIs
+
+T = TypeVar("T", covariant=True)
+E = TypeVar("E", covariant=True)
+
+class Ok(Generic[T]): ...
+class Err(Generic[E]): ...
+
+def guard_error(value: Ok[T] | Err[E]) -> TypeGuard[Err[E]]:
+    return isinstance(value, Err)
+
+def is_error(value: Ok[T] | Err[E]) -> TypeIs[Err[E]]:
+    return isinstance(value, Err)
+
+def check(value: Ok[int] | Err[str]):
+    if reveal_type(guard_error(value)):  # revealed: TypeGuard[Err[str] @ value]
+        reveal_type(value)  # revealed: Err[str]
+    else:
+        reveal_type(value)  # revealed: Ok[int] | Err[str]
+
+def check_is(value: Ok[int] | Err[str]):
+    if reveal_type(is_error(value)):  # revealed: TypeIs[Err[str] @ value]
+        reveal_type(value)  # revealed: Err[str]
+    else:
+        reveal_type(value)  # revealed: Ok[int] & ~Err[str]
+```
+
+PEP 695 functions preserve the specialization when the union members are reversed:
+
+```py
+def guard_error_pep695[T, E](value: Ok[T] | Err[E]) -> TypeGuard[Err[E]]:
+    return isinstance(value, Err)
+
+def is_error_pep695[T, E](value: Ok[T] | Err[E]) -> TypeIs[Err[E]]:
+    return isinstance(value, Err)
+
+def check_pep695(value: Err[str] | Ok[int]):
+    reveal_type(guard_error_pep695(value))  # revealed: TypeGuard[Err[str] @ value]
+    reveal_type(is_error_pep695(value))  # revealed: TypeIs[Err[str] @ value]
 ```
 
 ## `TypeIs` narrowing with generic classes and gradual types
@@ -931,6 +1131,79 @@ def _(obj: GradualReader):
         reveal_type(obj.read())  # revealed: Any & int
 ```
 
+### Strict narrowing with a recursively inferred type argument
+
+The only assignment to `Box.value` reads the same attribute from another box, so ty cannot infer its
+type. Strict narrowing gives the tuple element type `object`. An `isinstance` check can then narrow
+the element to `str`.
+
+```toml
+[environment]
+python-version = "3.13"
+
+[analysis]
+strict-generic-narrowing = true
+```
+
+```py
+from typing import TypeIs
+
+class Box:
+    def copy_from(self, other: "Box"):
+        self.value = other.value
+
+def singleton_of[T](x: object, cls: type[T]) -> TypeIs[tuple[T]]:
+    return isinstance(x, tuple) and len(x) == 1 and isinstance(x[0], cls)
+
+def check(x: object, box: Box):
+    if singleton_of(x, type(box.value)):
+        item = x[0]
+        reveal_type(item)  # revealed: object
+        if isinstance(item, str):
+            reveal_type(item)  # revealed: str
+            item.upper()
+        item + 1  # error: [unsupported-operator]
+```
+
+## Materialized `TypeIs` narrowing
+
+A `TypeIs[Any]` guard may materialize to any type, and so it narrows its argument to `Never` in the
+negative branch:
+
+```py
+from typing import Any, Callable
+from typing_extensions import TypeIs
+from ty_extensions import Top
+
+def _(predicate: Callable[[object], TypeIs[Any]], value: int) -> None:
+    if predicate(value):
+        reveal_type(value)  # revealed: int & Any
+    else:
+        reveal_type(value)  # revealed: Never
+```
+
+The top materialization of the guard, however, does not narrow its argument, as it describes the
+union of guards for all static types:
+
+```py
+def _(predicate: Top[Callable[[object], TypeIs[Any]]], value: int) -> None:
+    if predicate(value):
+        reveal_type(value)  # revealed: int
+    else:
+        reveal_type(value)  # revealed: int
+```
+
+The static component of a top-materialized gradual `TypeIs` guard constrains the possible
+materializations of its argument:
+
+```py
+def _(predicate: Top[Callable[[object], TypeIs[int | Any]]], value: int | str) -> None:
+    if predicate(value):
+        reveal_type(value)  # revealed: int | str
+    else:
+        reveal_type(value)  # revealed: str
+```
+
 ## `TypeIs` narrowing of `NewType` instances
 
 `NewType` constructors return their arguments unchanged, so an integer-based `NewType` can contain a
@@ -1176,4 +1449,165 @@ def overwritten_target(value: object):
         reveal_type(value)  # revealed: TypeGuard[list[int] @ value] & ~AlwaysFalsy
     else:
         reveal_type(value)  # revealed: TypeGuard[list[int] @ value] & ~AlwaysTruthy
+```
+
+## Comparing exclusions that depend on the narrowed type
+
+To decide whether `~tuple[Child]` is redundant, we need to know whether `Child` implements
+`HasValue`. That depends on the type of `self.value`, which in turn depends on the narrowed type of
+`x`. We keep both exclusions.
+
+The integer check adds enough exclusions to exercise cycle recovery when we compare several
+exclusions together. Narrowing to `tuple` removes the integers from the revealed type.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Protocol, TypeIs, runtime_checkable
+
+@runtime_checkable
+class HasValue(Protocol):
+    value: object
+
+def singleton_of[T](x: object, cls: type[T]) -> TypeIs[tuple[T]]:
+    return isinstance(x, tuple) and len(x) == 1 and isinstance(x[0], cls)
+
+class Child:
+    def __init__(self, x: object):
+        if x in (2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16):
+            return
+        if not singleton_of(x, Child) and not singleton_of(x, HasValue):
+            self.value = x
+            if isinstance(x, tuple):
+                reveal_type(x)  # revealed: tuple[Unknown, ...] & ~tuple[HasValue] & ~tuple[Child]
+```
+
+## Negative TypeIs narrowing with recursive unions
+
+Excluding a recursive union still exposes its literal exclusions. Removing `True` from `bool` leaves
+a value whose truthiness is known.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Literal, assert_type
+from typing_extensions import TypeIs
+
+type RecursiveBool = Literal[True] | list[RecursiveBool]
+
+def is_recursive_bool(value: object) -> TypeIs[RecursiveBool]:
+    raise NotImplementedError
+
+def f(value: bool):
+    if not is_recursive_bool(value):
+        assert_type(bool(value), Literal[False])
+```
+
+Excluding an enum member also narrows the remaining members' `name` and `value` attributes.
+
+```py
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+
+type RecursiveColor = Literal[Color.RED] | list[RecursiveColor]
+
+def is_recursive_color(value: object) -> TypeIs[RecursiveColor]:
+    raise NotImplementedError
+
+def f(value: Color):
+    if not is_recursive_color(value):
+        assert_type(value.name, Literal["BLUE"])
+        assert_type(value.value, Literal[2])
+```
+
+## Type guard definitions with recursive signatures
+
+This chain is long enough for ty to reach its cycle recovery limit and infer `Unknown` for the
+return types in the cached signatures. The annotations still tell us that `is_str` tries to narrow a
+function to `str` and that `guard` has no parameter to narrow.
+
+```pyi
+from typing_extensions import TypeGuard, TypeIs
+from ty_extensions._internal import TypeOf
+
+def f0() -> TypeOf[f1]: ...
+def f1() -> TypeOf[f2]: ...
+def f2() -> TypeOf[f3]: ...
+def f3() -> TypeOf[f4]: ...
+def f4() -> TypeOf[f5]: ...
+def f5() -> TypeOf[f6]: ...
+def f6() -> TypeOf[f7]: ...
+def f7() -> TypeOf[f8]: ...
+def f8() -> TypeOf[f9]: ...
+def f9() -> TypeOf[f10]: ...
+def f10() -> TypeOf[f11]: ...
+def f11() -> TypeOf[f12]: ...
+def f12() -> TypeOf[f13]: ...
+def f13() -> TypeOf[f14]: ...
+def f14() -> TypeOf[f15]: ...
+def f15() -> TypeOf[is_str]: ...
+def is_str(value: TypeOf[guard]) -> TypeIs[str]: ...  # error: [disjoint-type-is-narrowing]
+def guard() -> TypeGuard[TypeOf[f0]]: ...  # error: [invalid-type-guard-definition]
+```
+
+## Recursive TypeIs targets
+
+An unresolved recursive `TypeIs` target does not make the negative branch unreachable. We retain the
+recursive input while inferring assignments in both branches.
+
+```py
+from typing import Generic, TypeVar
+from typing_extensions import TypeIs
+
+T = TypeVar("T")
+
+class Container(Generic[T]): ...
+
+def is_container(value: object, other: T) -> TypeIs[Container[T]]:
+    return True
+
+while True:
+    # error: [possibly-unresolved-reference]
+    # error: [possibly-unresolved-reference]
+    if is_container(value, type(value)):
+        value = value.__str__  # error: [possibly-unresolved-reference]
+        bad: str = 42  # error: [invalid-assignment]
+    else:
+        value = {value}  # error: [possibly-unresolved-reference]
+        bad: str = 42  # error: [invalid-assignment]
+    reveal_type(value)  # revealed: Divergent | set[Divergent]
+```
+
+## Recursive TypeIs targets with PEP 695 generics
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing_extensions import TypeIs
+
+class Container[T]: ...
+
+def is_container[T](value: object, other: T) -> TypeIs[Container[T]]:
+    return True
+
+while True:
+    # error: [possibly-unresolved-reference]
+    # error: [possibly-unresolved-reference]
+    if is_container(value, type(value)):
+        value = value.__str__  # error: [possibly-unresolved-reference]
+    else:
+        value = {value}  # error: [possibly-unresolved-reference]
+    reveal_type(value)  # revealed: Divergent | set[Divergent]
 ```

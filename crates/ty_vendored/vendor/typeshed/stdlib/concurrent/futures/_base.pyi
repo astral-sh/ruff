@@ -1,6 +1,6 @@
 import sys
 import threading
-from _typeshed import Unused
+from _typeshed import FloatInt, Unused
 from collections.abc import Callable, Iterable, Iterator
 from logging import Logger
 from types import GenericAlias, TracebackType
@@ -79,7 +79,7 @@ class Future(Generic[_T]):
                 order that they were added.
         """
 
-    def result(self, timeout: float | None = None) -> _T:
+    def result(self, timeout: FloatInt | None = None) -> _T:
         """Return the result of the call that the future represents.
 
         Args:
@@ -129,7 +129,7 @@ class Future(Generic[_T]):
         Should only be used by Executor implementations and unit tests.
         """
 
-    def exception(self, timeout: float | None = None) -> BaseException | None:
+    def exception(self, timeout: FloatInt | None = None) -> BaseException | None:
         """Return the exception raised by the call that the future represents.
 
         Args:
@@ -179,7 +179,7 @@ class Executor:
             self,
             fn: Callable[..., _T],
             *iterables: Iterable[Any],
-            timeout: float | None = None,
+            timeout: FloatInt | None = None,
             chunksize: int = 1,
             buffersize: int | None = None,
         ) -> Iterator[_T]:
@@ -212,7 +212,7 @@ class Executor:
 
     else:
         def map(
-            self, fn: Callable[..., _T], *iterables: Iterable[Any], timeout: float | None = None, chunksize: int = 1
+            self, fn: Callable[..., _T], *iterables: Iterable[Any], timeout: FloatInt | None = None, chunksize: int = 1
         ) -> Iterator[_T]:
             """Returns an iterator equivalent to map(fn, iter).
 
@@ -265,9 +265,9 @@ class _AsCompletedFuture(Protocol[_T_co]):
     _state: str
     _waiters: list[_Waiter]
     # Not used by as_completed, but needed to propagate the generic type
-    def result(self, timeout: float | None = None) -> _T_co: ...
+    def result(self, timeout: FloatInt | None = None) -> _T_co: ...
 
-def as_completed(fs: Iterable[_AsCompletedFuture[_T]], timeout: float | None = None) -> Iterator[Future[_T]]:
+def as_completed(fs: Iterable[_AsCompletedFuture[_T]], timeout: FloatInt | None = None) -> Iterator[Future[_T]]:
     """An iterator over the given futures that yields each as it completes.
 
     Args:
@@ -292,7 +292,9 @@ class DoneAndNotDoneFutures(NamedTuple, Generic[_T]):
     done: set[Future[_T]]
     not_done: set[Future[_T]]
 
-def wait(fs: Iterable[Future[_T]], timeout: float | None = None, return_when: str = "ALL_COMPLETED") -> DoneAndNotDoneFutures[_T]:
+def wait(
+    fs: Iterable[Future[_T]], timeout: FloatInt | None = None, return_when: str = "ALL_COMPLETED"
+) -> DoneAndNotDoneFutures[_T]:
     """Wait for the futures in the given sequence to complete.
 
     Args:

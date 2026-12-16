@@ -359,9 +359,9 @@ from ty_extensions._internal import is_equivalent_to
 from typing_extensions import Never, Union
 
 static_assert(is_equivalent_to(type, type[object]))
-static_assert(is_equivalent_to(tuple[Never, ...], tuple[()]))
 static_assert(is_equivalent_to(int | str, Union[int, str]))
 
+static_assert(not is_equivalent_to(tuple[Never, ...], tuple[()]))
 static_assert(not is_equivalent_to(int, str))
 static_assert(not is_equivalent_to(int | str, int | str | bytes))
 ```
@@ -639,19 +639,19 @@ def foo() -> TypeOf[foo]:  # error: [unresolved-reference]
     return foo
 
 def foo() -> TypeOf[foo]:
-    return foo  # error: [invalid-return-type]
+    return foo  # error: [invalid-explicit-return]
 
 def foo() -> TypeOf[foo]:
-    return foo  # error: [invalid-return-type]
+    return foo  # error: [invalid-explicit-return]
 
 def foo() -> TypeOf[foo]:
-    return foo  # error: [invalid-return-type]
+    return foo  # error: [invalid-explicit-return]
 
 def foo() -> TypeOf[foo]:
-    return foo  # error: [invalid-return-type]
+    return foo  # error: [invalid-explicit-return]
 
 def foo() -> TypeOf[foo]:
-    return foo  # error: [invalid-return-type]
+    return foo  # error: [invalid-explicit-return]
 
 # Truncated after 4 levels of function type nesting:
 reveal_type(foo)  # revealed: def foo() -> def foo() -> def foo() -> def foo() -> def foo(...)

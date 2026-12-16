@@ -68,22 +68,37 @@ impl QueryPattern {
         }
     }
 
-    fn is_match_symbol(&self, symbol: &SymbolInfo<'_>) -> bool {
-        self.is_match_symbol_name(&symbol.name)
-    }
-
     pub(crate) fn is_match_symbol_name(&self, symbol_name: &str) -> bool {
-        if let Some(ref re) = self.re {
-            re.is_match(symbol_name)
-        } else if self.original_is_exact {
-            symbol_name == self.original
-        } else {
-            // This is a degenerate case. The only way
-            // we should get here is if the query string
-            // was thousands (or more) characters long.
-            // ... or, if "typed" text could not be found.
-            symbol_name.contains(&self.original)
+        let query = self.original.as_str();
+        let re = match &self.re {
+            Some(re) => re,
+            None if self.original_is_exact => return symbol_name == query,
+            // Fall back to a substring search if the regex was too large to compile.
+            // An empty query also matches every symbol when there's no text at the cursor.
+            None => return symbol_name.contains(query),
+        };
+
+        // Unicode case folding can change the byte length (e.g. `ſ` matches `s`).
+        if !query.is_ascii() {
+            return re.is_match(symbol_name);
         }
+        if query.len() > symbol_name.len() {
+            return false;
+        }
+        if !symbol_name.is_ascii() {
+            return re.is_match(symbol_name);
+        }
+
+        // For ASCII, `(?i)a.*b.*` just looks for each query byte in order.
+        let mut name = symbol_name.bytes();
+        for query_byte in query.bytes() {
+            if !name.any(|byte| byte.eq_ignore_ascii_case(&query_byte)) {
+                return false;
+            }
+        }
+
+        // Only check potential matches for newlines, which `.*` can't cross.
+        !symbol_name.contains('\n') || re.is_match(symbol_name)
     }
 
     /// Returns true when it is known that this pattern will return `true` for
@@ -154,8 +169,10 @@ impl FlatSymbols {
         &self,
         query: &QueryPattern,
     ) -> impl Iterator<Item = (SymbolId, SymbolInfo<'_>)> {
-        self.iter()
-            .filter(|(_, symbol)| query.is_match_symbol(symbol))
+        self.symbols
+            .iter_enumerated()
+            .filter(|(_, symbol)| query.is_match_symbol_name(&symbol.name))
+            .map(|(id, symbol)| (id, symbol.into()))
     }
 
     /// Turns this flat sequence of symbols into a hierarchy of symbols.
@@ -394,7 +411,8 @@ impl SymbolKind {
 #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
 pub(crate) fn symbols_for_file(db: &dyn Db, file: ProgramFile<'_>) -> FlatSymbols {
     let parsed = parsed_module(db, file.python_file(db));
-    let module = parsed.load(db);
+    // Workspace symbol searches scan every project file, so release closed files' ASTs as we go.
+    let module = parsed.load_then_clear_on_drop(db);
 
     let mut visitor = SymbolVisitor::tree(db, file);
     visitor.visit_body(&module.syntax().body);
@@ -408,25 +426,17 @@ pub(crate) fn symbols_for_file(db: &dyn Db, file: ProgramFile<'_>) -> FlatSymbol
 /// returned doesn't include children.
 #[salsa::tracked(
     returns(ref),
-    cycle_initial=|_, _, _| FlatSymbols::default(),
+    cycle_initial=|_, _, _, _| FlatSymbols::default(),
     heap_size=ruff_memory_usage::heap_size,
 )]
 pub(crate) fn symbols_for_file_global_only(db: &dyn Db, file: ProgramFile<'_>) -> FlatSymbols {
-    let source_file = file.file(db);
     let parsed = parsed_module(db, file.python_file(db));
-    let module = parsed.load(db);
+    // Auto-imports scan every module, so release closed files' ASTs as we go.
+    let module = parsed.load_then_clear_on_drop(db);
 
     let mut visitor = SymbolVisitor::globals(db, file);
     visitor.visit_body(&module.syntax().body);
 
-    if source_file
-        .path(db)
-        .as_system_path()
-        .is_none_or(|path| !db.project().is_file_included(db, path).is_included())
-    {
-        // Eagerly clear ASTs of third party files.
-        parsed.clear();
-    }
     visitor.into_flat_symbols()
 }
 
@@ -600,8 +610,7 @@ impl<'db> Imports<'db> {
         name: &ModuleName,
     ) -> Option<&'db FlatSymbols> {
         let module_kind = self.module_names.get(name.as_str())?;
-        let importing_file =
-            ImportingFile::File(program_file.file(db), program_file.resolver_environment(db));
+        let importing_file = program_file.as_importing_file(db);
         let module_name = match module_kind {
             ImportModuleKind::Definitive(name) | ImportModuleKind::Possible(name) => {
                 name.to_module_name(db, importing_file)?
@@ -935,10 +944,7 @@ impl<'db> SymbolVisitor<'db> {
             AstImport::Import(_) => ImportedFrom::import(alias, import_kind),
             AstImport::ImportFrom(ast) => ImportedFrom::import_from(
                 self.db,
-                ImportingFile::File(
-                    self.file.file(self.db),
-                    self.file.resolver_environment(self.db),
-                ),
+                self.file.as_importing_file(self.db),
                 ast,
                 import_kind,
             ),
@@ -1106,10 +1112,7 @@ impl<'db> SymbolVisitor<'db> {
             .iter()
             .find(|alias| &alias.name == "*")
             .map(Ranged::range);
-        let importing_file = ImportingFile::File(
-            self.file.file(self.db),
-            self.file.resolver_environment(self.db),
-        );
+        let importing_file = self.file.as_importing_file(self.db);
         self.symbols
             .extend(symbols.symbols.iter().filter_map(|symbol| {
                 // If there's no `__all__`, then names with an underscore
@@ -1170,10 +1173,7 @@ impl<'db> SymbolVisitor<'db> {
         &self,
         import_from: &ast::StmtImportFrom,
     ) -> Option<&'db FlatSymbols> {
-        let importing_file = ImportingFile::File(
-            self.file.file(self.db),
-            self.file.resolver_environment(self.db),
-        );
+        let importing_file = self.file.as_importing_file(self.db);
         let module_name =
             ModuleName::from_import_statement(self.db, importing_file, import_from).ok()?;
         let module = resolve_module(self.db, importing_file, &module_name)?;
@@ -1598,15 +1598,8 @@ impl<'db> SourceOrderVisitor<'db> for SymbolVisitor<'db> {
     }
 
     fn visit_pattern(&mut self, pattern: &'db ast::Pattern) {
-        let binding = match pattern {
-            ast::Pattern::MatchStar(pattern) => pattern.name.as_ref(),
-            ast::Pattern::MatchAs(pattern) => pattern.name.as_ref(),
-            ast::Pattern::MatchMapping(pattern) => pattern.rest.as_ref(),
-            _ => None,
-        };
-
         let previous_binding = self.pattern_binding;
-        self.pattern_binding = binding;
+        self.pattern_binding = pattern.capture_name();
         source_order::walk_pattern(self, pattern);
         self.pattern_binding = previous_binding;
     }
@@ -1694,6 +1687,10 @@ mod tests {
         assert!(matches("ABC", "WAXBYCZ"));
         assert!(matches("aBc", "wAXbyCZ"));
 
+        assert!(matches("a.b", "A.xB"));
+        assert!(matches("ab", "a\nab"));
+        assert!(matches("s", "ſ"));
+        assert!(matches("ſ", "s"));
         assert!(matches("δ", "Δ"));
         assert!(matches("δΘπ", "ΔθΠ"));
     }
@@ -1701,6 +1698,9 @@ mod tests {
     #[test]
     fn various_no() {
         assert!(!matches("a", ""));
+        assert!(!matches("aa", "ab"));
+        assert!(!matches("a.b", "axb"));
+        assert!(!matches("ab", "a\nb"));
         assert!(!matches("abc", "bac"));
         assert!(!matches("abcd", "abc"));
         assert!(!matches("δΘπ", "θΔΠ"));

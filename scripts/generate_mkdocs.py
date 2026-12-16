@@ -6,23 +6,11 @@
 #     "pyyaml>=6.0.3",
 # ]
 #
-# [tool.ty.rules]
-# blanket-ignore-comment = "warn"
-# missing-type-argument = "warn"
-# possibly-unresolved-reference = "warn"
-# unsound-return-statement = "warn"
-# unsound-yield = "warn"
-# unsupported-dynamic-base = "warn"
-# division-by-zero = "warn"
-# dynamic-function-decorator-return = "warn"
-# unsound-assignment = "warn"
-# redundant-condition-strict = "warn"
-# disjoint-cast = "warn"
-# missing-direct-dependency = "warn"
-#
 # [tool.uv]
 # no-build = true
 # exclude-newer = "P7D"
+# require-build-hashes = true
+# preview-features = ["build-dependency-hashes", "missing-exclude-newer-package-lock"]
 # ///
 
 """Generate an MkDocs-compatible `docs` and `mkdocs.yml` from the README.md."""
@@ -35,7 +23,6 @@ import re
 import shutil
 import subprocess
 from collections.abc import Sequence
-from itertools import chain
 from pathlib import Path
 from typing import NamedTuple
 
@@ -174,10 +161,10 @@ def generate_rule_metadata(rule_doc: Path) -> None:
             what_it_does_found = True
             continue  # Skip the '## What it does' line
 
-        if what_it_does_found and not description:
+        if what_it_does_found and description is None:
             description = line.removesuffix("\n")
 
-        if title_found and description:
+        if title_found and description is not None:
             break
     else:
         if not title_found:
@@ -271,40 +258,10 @@ def main() -> None:
         config = yaml.safe_load(fp)
 
     # Add the redirect section to mkdocs.yml.
-    rules = json.loads(
-        subprocess.check_output(
-            [
-                "cargo",
-                "run",
-                "-p",
-                "ruff",
-                "--",
-                "rule",
-                "--all",
-                "--output-format",
-                "json",
-            ],
-        ),
+    redirect_maps = json.loads(
+        subprocess.check_output(["cargo", "dev", "generate-rule-redirects"]),
     )
-    config["plugins"].append(
-        {
-            "redirects": {
-                "redirect_maps": dict(
-                    chain.from_iterable(
-                        [
-                            (f"rules/{rule['code']}.md", f"rules/{rule['name']}.md"),
-                            (
-                                f"rules/{rule['code'].lower()}.md",
-                                f"rules/{rule['name']}.md",
-                            ),
-                        ]
-                        for rule in rules
-                        if rule["code"] is not None
-                    )
-                ),
-            },
-        },
-    )
+    config["plugins"].append({"redirects": {"redirect_maps": redirect_maps}})
 
     # Add the nav section to mkdocs.yml.
     config["nav"] = []

@@ -37,6 +37,31 @@ reveal_type(add(1))  # revealed: int
 reveal_type(add(1, 2))  # revealed: int
 ```
 
+## Local functions in a loop
+
+A previous iteration can bind the same local function. An overloaded local function still sees the
+overloads defined earlier in the loop body.
+
+```py
+from typing import overload
+
+def outer(values: list[int]):
+    for value in values:
+        def plain() -> int:
+            return value
+
+        reveal_type(plain)  # revealed: def plain() -> int
+
+        @overload
+        def convert(x: int) -> int: ...
+        @overload
+        def convert(x: str) -> str: ...
+        def convert(x: int | str) -> int | str:
+            return x
+
+        reveal_type(convert)  # revealed: Overload[(x: int) -> int, (x: str) -> str]
+```
+
 ## Overriding
 
 These scenarios are to verify that the overloaded and non-overloaded definitions are correctly
@@ -188,6 +213,78 @@ reveal_type(Base().narrowed)  # revealed: bound method Base.narrowed(x: int) -> 
 reveal_type(Child().narrowed)  # revealed: Overload[(x: int) -> int, (x: str) -> str]
 ```
 
+## Aliases of methods with explicit receiver annotations
+
+A class-level alias selects the same receiver-specific overload as the original method.
+
+```py
+from typing import overload
+
+class Base:
+    @overload
+    def method(self: "IntReceiver") -> int: ...
+    @overload
+    def method(self: "StrReceiver") -> str: ...
+    def method(self) -> int | str:
+        raise NotImplementedError
+
+    alias = method
+
+class IntReceiver(Base): ...
+class StrReceiver(Base): ...
+
+reveal_type(IntReceiver().method())  # revealed: int
+reveal_type(IntReceiver().alias())  # revealed: int
+reveal_type(StrReceiver().method())  # revealed: str
+reveal_type(StrReceiver().alias())  # revealed: str
+
+wrong: int = StrReceiver().alias()  # error: [invalid-assignment]
+Base().alias()  # error: [no-matching-overload]
+```
+
+## Aliases of methods with protocol receiver annotations
+
+Protocol receiver annotations can distinguish synchronous and asynchronous implementations. Calling
+an alias on an asynchronous receiver preserves the awaitable return type.
+
+Regression test for <https://github.com/astral-sh/ty/issues/4715>.
+
+```py
+from collections.abc import Awaitable
+from typing import Any, Literal, Protocol, overload
+
+class SyncClient(Protocol):
+    is_async: Literal[False]
+
+class AsyncClient(Protocol):
+    is_async: Literal[True]
+
+class Commands:
+    @overload
+    def method(self: SyncClient) -> int: ...
+    @overload
+    def method(self: AsyncClient) -> Awaitable[int]: ...
+    def method(self: Any) -> int | Awaitable[int]:
+        raise NotImplementedError
+
+    alias = method
+
+class SyncCommands(Commands):
+    is_async: Literal[False] = False
+
+class AsyncCommands(Commands):
+    is_async: Literal[True] = True
+
+reveal_type(SyncCommands().method())  # revealed: int
+reveal_type(SyncCommands().alias())  # revealed: int
+
+async def use_async(client: AsyncCommands) -> None:
+    reveal_type(client.method())  # revealed: Awaitable[int]
+    reveal_type(client.alias())  # revealed: Awaitable[int]
+    await client.method()  # ok
+    await client.alias()  # ok
+```
+
 ## Specialized generic receivers
 
 An explicit receiver annotation can also select overloads based on a generic class specialization.
@@ -245,6 +342,28 @@ def takes_base_any(base: BaseForAny[Any]) -> None:
     reveal_type(base.g)  # revealed: bound method BaseForAny[Any].g() -> int
     reveal_type(base.g())  # revealed: int
     accepts_bytes_callback(base.g)  # error: [invalid-argument-type]
+```
+
+## Overloads without a positional receiver
+
+An overload without a positional receiver cannot be called as a bound method:
+
+```py
+from collections.abc import Callable
+from typing import overload
+
+class Mixed:
+    @overload
+    def method() -> str: ...
+    @overload
+    def method(self) -> int: ...
+    def method(self: object = None) -> int | str:
+        return 1
+
+reveal_type(Mixed().method())  # revealed: int
+
+valid: Callable[[], int] = Mixed().method
+invalid: Callable[[], str] = Mixed().method  # error: [invalid-assignment]
 ```
 
 ## No matching explicit receiver
@@ -770,33 +889,51 @@ reveal_type(func(""))  # revealed: Literal[""]
 
 ### At least two overloads
 
-<!-- snapshot-diagnostics -->
-
 At least two `@overload`-decorated definitions must be present.
 
 ```py
 from typing import overload
 
 @overload
-# error: [invalid-overload]
+# snapshot: single-overload
 def func(x: int) -> int: ...
 def func(x: int | str) -> int | str:
     return x
+```
+
+```snapshot
+warning[single-overload]: Overloaded function `func` requires at least two overloads
+ --> src/mdtest_snippet.py:5:5
+  |
+3 | @overload
+  | ---------
+4 | # snapshot: single-overload
+5 | def func(x: int) -> int: ...
+  |     ^^^^ Only one overload defined here
 ```
 
 ```pyi
 from typing import overload
 
 @overload
-# error: [invalid-overload]
+# snapshot: single-overload
 def func(x: int) -> int: ...
+```
+
+```snapshot
+warning[single-overload]: Overloaded function `func` requires at least two overloads
+ --> src/mdtest_snippet.pyi:5:5
+  |
+3 | @overload
+  | ---------
+4 | # snapshot: single-overload
+5 | def func(x: int) -> int: ...
+  |     ^^^^ Only one overload defined here
 ```
 
 ### Overload without an implementation
 
 #### Regular modules
-
-<!-- snapshot-diagnostics -->
 
 In regular modules, a series of `@overload`-decorated definitions must be followed by exactly one
 non-`@overload`-decorated definition (for the same function/method).
@@ -805,17 +942,46 @@ non-`@overload`-decorated definition (for the same function/method).
 from typing import overload
 
 @overload
-# error: [invalid-overload] "Overloads for function `func` must be followed by a non-`@overload`-decorated implementation function"
+# snapshot: missing-overload-implementation
 def func(x: int) -> int: ...
 @overload
 def func(x: str) -> str: ...
 
 class Foo:
     @overload
-    # error: [invalid-overload] "Overloads for function `method` must be followed by a non-`@overload`-decorated implementation function"
+    # snapshot: missing-overload-implementation
     def method(self, x: int) -> int: ...
     @overload
     def method(self, x: str) -> str: ...
+```
+
+```snapshot
+error[missing-overload-implementation]: Overloads for function `func` must be followed by a non-`@overload`-decorated implementation function
+ --> src/mdtest_snippet.py:5:5
+  |
+5 | def func(x: int) -> int: ...
+  |     ^^^^
+info: Attempting to call `func` will raise `NotImplementedError` at runtime
+info: Overloaded functions without implementations are only permitted:
+info:  - in stub files
+info:  - in `if TYPE_CHECKING` blocks
+info:  - as methods on protocol classes
+info:  - or as `@abstractmethod`-decorated methods on abstract classes
+info: See https://docs.python.org/3/library/typing.html#typing.overload for more details
+
+
+error[missing-overload-implementation]: Overloads for function `method` must be followed by a non-`@overload`-decorated implementation function
+  --> src/mdtest_snippet.py:12:9
+   |
+12 |     def method(self, x: int) -> int: ...
+   |         ^^^^^^
+info: Attempting to call `method` will raise `NotImplementedError` at runtime
+info: Overloaded functions without implementations are only permitted:
+info:  - in stub files
+info:  - in `if TYPE_CHECKING` blocks
+info:  - as methods on protocol classes
+info:  - or as `@abstractmethod`-decorated methods on abstract classes
+info: See https://docs.python.org/3/library/typing.html#typing.overload for more details
 ```
 
 #### Stub files
@@ -881,7 +1047,7 @@ class Fine(metaclass=CustomAbstractMetaclass):
 class Foo:
     @overload
     @abstractmethod
-    # error: [invalid-overload]
+    # error: [missing-overload-implementation]
     def f(self, x: int) -> int: ...
     @overload
     @abstractmethod
@@ -894,14 +1060,14 @@ And, the `@abstractmethod` decorator must be present on all the `@overload`-ed m
 class PartialFoo1(ABC):
     @overload
     @abstractmethod
-    # error: [invalid-overload]
+    # error: [missing-overload-implementation]
     def f(self, x: int) -> int: ...
     @overload
     def f(self, x: str) -> str: ...
 
 class PartialFoo(ABC):
     @overload
-    # error: [invalid-overload]
+    # error: [missing-overload-implementation]
     def f(self, x: int) -> int: ...
     @overload
     @abstractmethod
@@ -958,15 +1124,13 @@ if TYPE_CHECKING:
 if TYPE_CHECKING:
     @overload
     # not all overloads are in a `TYPE_CHECKING` block, so this is an error
-    def c() -> None: ...  # error: [invalid-overload]
+    def c() -> None: ...  # error: [missing-overload-implementation]
 
 @overload
 def c(x: int) -> int: ...
 ```
 
 ### `@overload`-decorated functions with non-stub bodies
-
-<!-- snapshot-diagnostics -->
 
 If an `@overload`-decorated function has a non-trivial body, it likely indicates a misunderstanding
 on the part of the user. We emit a warning-level diagnostic to alert them of this.
@@ -1001,16 +1165,35 @@ Anything else, however, will trigger the lint:
 ```py
 @overload
 def foo(x: int) -> int:
-    return x  # error: [useless-overload-body]
+    return x  # snapshot: useless-overload-body
 
 @overload
 def foo(x: str) -> None:
     """Docstring"""
     pass
-    print("oh no, a string")  # error: [useless-overload-body]
+    print("oh no, a string")  # snapshot: useless-overload-body
 
 def foo(x):
     return x
+```
+
+```snapshot
+warning[useless-overload-body]: Useless body for `@overload`-decorated function `foo`
+  --> src/mdtest_snippet.py:23:5
+   |
+23 |     return x  # snapshot: useless-overload-body
+   |     ^^^^^^^^ This statement will never be executed
+info: `@overload`-decorated functions are solely for type checkers and must be overwritten at runtime by a non-`@overload`-decorated implementation
+help: Consider replacing this function body with `...` or `pass`
+
+
+warning[useless-overload-body]: Useless body for `@overload`-decorated function `foo`
+  --> src/mdtest_snippet.py:29:5
+   |
+29 |     print("oh no, a string")  # snapshot: useless-overload-body
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^ This statement will never be executed
+info: `@overload`-decorated functions are solely for type checkers and must be overwritten at runtime by a non-`@overload`-decorated implementation
+help: Consider replacing this function body with `...` or `pass`
 ```
 
 ### Implementation consistency
@@ -1025,7 +1208,7 @@ from typing import overload
 @overload
 def return_type(x: int) -> int: ...
 @overload
-# error: [invalid-overload] "Overload return type is not assignable to implementation return type"
+# error: [inconsistent-overload-implementation] "Overload return type is not assignable to implementation return type"
 def return_type(x: str) -> str: ...
 def return_type(x: int | str) -> int:
     return 1
@@ -1033,7 +1216,7 @@ def return_type(x: int | str) -> int:
 @overload
 def parameter_type(x: int) -> int: ...
 @overload
-# error: [invalid-overload] "Implementation does not accept all arguments of this overload"
+# error: [inconsistent-overload-implementation] "Implementation does not accept all arguments of this overload"
 def parameter_type(x: str) -> str: ...
 def parameter_type(x: int) -> int | str:
     return 1
@@ -1046,7 +1229,7 @@ use the overload signatures.
 class StaticMethod:
     @overload
     @staticmethod
-    # error: [invalid-overload] "Implementation does not accept all arguments of this overload"
+    # error: [inconsistent-overload-implementation] "Implementation does not accept all arguments of this overload"
     def method(x: int) -> int: ...
     @overload
     @staticmethod
@@ -1084,7 +1267,7 @@ P = ParamSpec("P")
 
 class Task(Generic[P]):
     @overload
-    # error: [invalid-overload] "Implementation does not accept all arguments of this overload"
+    # error: [inconsistent-overload-implementation] "Implementation does not accept all arguments of this overload"
     def submit(self: "Task[P]", *args: P.args, **kwargs: P.kwargs) -> int: ...
     @overload
     def submit(self: "Task[P]", value: int) -> int: ...
@@ -1095,6 +1278,42 @@ class Task(Generic[P]):
         **kwargs: object,
     ) -> int:
         return 1
+```
+
+### Implementation consistency with an enclosing bounded type variable
+
+An overload can refer to a type variable declared by its enclosing function. The implementation must
+accept every specialization allowed by that variable's bound.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import overload
+
+def outer[T: int](value: T) -> None:
+    @overload
+    def inner(value: T) -> None: ...
+    @overload
+    def inner(value: str) -> None: ...
+    def inner(value: int | str) -> None: ...
+```
+
+The same applies to legacy type variables:
+
+```py
+from typing import TypeVar, overload
+
+T = TypeVar("T", bound=int)
+
+def outer_legacy(value: T) -> None:
+    @overload
+    def inner(value: T) -> None: ...
+    @overload
+    def inner(value: str) -> None: ...
+    def inner(value: int | str) -> None: ...
 ```
 
 ### Decorated implementation consistency
@@ -1126,7 +1345,7 @@ def narrow_parameter(func: Callable[[int | str], int | str]) -> Callable[[int], 
 @overload
 def narrowed(x: int, /) -> int: ...
 @overload
-# error: [invalid-overload] "Implementation does not accept all arguments of this overload"
+# error: [inconsistent-overload-implementation] "Implementation does not accept all arguments of this overload"
 def narrowed(x: str, /) -> str: ...
 @narrow_parameter
 def narrowed(x: int | str) -> int | str:
@@ -1223,7 +1442,7 @@ def replace_with(value: R) -> Callable[[Callable[..., Any]], R]:
 @overload
 def replaced(x: int, /) -> int: ...
 @overload
-# error: [invalid-overload] "Overload signature is not consistent with implementation"
+# error: [inconsistent-overload-implementation] "Overload signature is not consistent with implementation"
 def replaced(x: str, /) -> str: ...
 @deprecated("use replacement directly")
 @replace_with(replacement)
@@ -1287,7 +1506,7 @@ def callback_valid(x: int | str) -> int | str:
 @overload
 def callback_narrowed(x: int, /) -> int: ...
 @overload
-# error: [invalid-overload] "Overload signature is not consistent with implementation"
+# error: [inconsistent-overload-implementation] "Overload signature is not consistent with implementation"
 def callback_narrowed(x: str, /) -> str: ...
 @narrow_callback
 def callback_narrowed(x: int | str) -> int | str:
@@ -1304,7 +1523,7 @@ def union_valid(x: int | str) -> int | str:
 @overload
 def union_narrowed(x: int, /) -> int: ...
 @overload
-# error: [invalid-overload] "Overload signature is not consistent with implementation"
+# error: [inconsistent-overload-implementation] "Overload signature is not consistent with implementation"
 def union_narrowed(x: str, /) -> str: ...
 @narrow_union
 def union_narrowed(x: int | str) -> int | str:
@@ -1315,7 +1534,7 @@ def not_callable(x: int, /) -> int: ...
 @overload
 def not_callable(x: str, /) -> str: ...
 @noncallable
-# error: [invalid-overload] "Overload implementation is not callable after applying decorators"
+# error: [inconsistent-overload-implementation] "Overload implementation is not callable after applying decorators"
 def not_callable(x: int | str) -> int | str:
     return x
 
@@ -1380,7 +1599,7 @@ class Invalid:
     def identity(cls, value: int) -> int: ...
     @overload
     @classmethod
-    # error: [invalid-overload] "Overload signature is not consistent with implementation"
+    # error: [inconsistent-overload-implementation] "Overload signature is not consistent with implementation"
     def identity(cls, value: str) -> str: ...
     @classmethod
     @narrow_wrap
@@ -1406,7 +1625,7 @@ class ColumnSelector:
     @overload
     def _extract(self, row_key: int) -> object: ...
     @overload
-    # snapshot: invalid-overload
+    # snapshot: inconsistent-overload-implementation
     def _extract(self, column_key: int) -> object: ...
     def _extract(self, row_key: int | None = None, column_key: int | None = None) -> object:
         return object()
@@ -1415,14 +1634,14 @@ class PositionalOnlyWithKwargs:
     @overload
     def update(self, params: Iterable[tuple[str, str | Iterable[str]]], /, **kwds: str) -> None: ...
     @overload
-    # snapshot: invalid-overload
+    # snapshot: inconsistent-overload-implementation
     def update(self, **kwds: str | Iterable[str]) -> None: ...
     def update(self, params=(), /, **kwds) -> None:
         pass
 ```
 
 ```snapshot
-error[invalid-overload]: Implementation does not accept all arguments of this overload
+error[inconsistent-overload-implementation]: Implementation does not accept all arguments of this overload
   --> src/mdtest_snippet.py:9:9
    |
  9 |     def _extract(self, column_key: int) -> object: ...
@@ -1433,7 +1652,7 @@ info: Implementation signature `(self, row_key: int | None = None, column_key: i
 info: the parameter named `row_key` does not match `column_key` (and can be used as a keyword parameter)
 
 
-error[invalid-overload]: Implementation does not accept all arguments of this overload
+error[inconsistent-overload-implementation]: Implementation does not accept all arguments of this overload
   --> src/mdtest_snippet.py:18:9
    |
 18 |     def update(self, **kwds: str | Iterable[str]) -> None: ...
@@ -1458,7 +1677,7 @@ python-version = "3.12"
 from typing import overload
 
 @overload
-# snapshot: invalid-overload
+# snapshot: inconsistent-overload-implementation
 def return_tuple(x: int) -> tuple[str]: ...
 @overload
 def return_tuple(x: str) -> tuple[int]: ...
@@ -1467,7 +1686,7 @@ def return_tuple(x: int | str) -> tuple[int]:
 ```
 
 ```snapshot
-error[invalid-overload]: Overload return type is not assignable to implementation return type
+error[inconsistent-overload-implementation]: Overload return type is not assignable to implementation return type
  --> src/mdtest_snippet.py:5:5
   |
 5 | def return_tuple(x: int) -> tuple[str]: ...
@@ -1498,7 +1717,7 @@ class CheckStaticMethod:
     @overload
     def method1(self, x: str) -> str: ...
     @staticmethod
-    # error: [invalid-overload] "Overloaded function `method1` does not use the `@staticmethod` decorator consistently"
+    # error: [inconsistent-overload-decorator] "Overloaded function `method1` does not use the `@staticmethod` decorator consistently"
     def method1(self, x: int | str) -> int | str:
         return x
 
@@ -1508,7 +1727,7 @@ class CheckStaticMethod:
     @staticmethod
     def method2(self, x: str) -> str: ...
     @staticmethod
-    # error: [invalid-overload]
+    # error: [inconsistent-overload-decorator]
     def method2(self, x: int | str) -> int | str:
         return x
 
@@ -1518,7 +1737,7 @@ class CheckStaticMethod:
     @overload
     @staticmethod
     def method3(self, x: str) -> str: ...
-    # error: [invalid-overload]
+    # error: [inconsistent-overload-decorator]
     def method3(self, x: int | str) -> int | str:
         return x
 
@@ -1563,13 +1782,13 @@ class Widget:
     @staticmethod
     def method(source: str, index: int) -> int: ...
     @overload
-    # error: [invalid-overload] "Overloaded function `method` does not use the `@staticmethod` decorator consistently"
+    # error: [inconsistent-overload-decorator] "Overloaded function `method` does not use the `@staticmethod` decorator consistently"
     def method(self, index: int) -> str: ...
     @overload
     def reversed(self, index: int) -> str: ...
     @overload
     @staticmethod
-    # error: [invalid-overload]
+    # error: [inconsistent-overload-decorator]
     def reversed(source: str, index: int) -> int: ...
 ```
 
@@ -1590,8 +1809,6 @@ reveal_type(Widget.method("a", 5))  # revealed: int
 
 #### `@classmethod`
 
-<!-- snapshot-diagnostics -->
-
 The same rules apply for `@classmethod` as for [`@staticmethod`](#staticmethod).
 
 ```py
@@ -1609,7 +1826,7 @@ class CheckClassMethod:
     @overload
     def try_from1(cls, x: str) -> None: ...
     @classmethod
-    # error: [invalid-overload] "Overloaded function `try_from1` does not use the `@classmethod` decorator consistently"
+    # snapshot: inconsistent-overload-decorator
     def try_from1(cls, x: int | str) -> CheckClassMethod | None:
         if isinstance(x, int):
             return cls(x)
@@ -1621,7 +1838,7 @@ class CheckClassMethod:
     @classmethod
     def try_from2(cls, x: str) -> None: ...
     @classmethod
-    # error: [invalid-overload]
+    # snapshot: inconsistent-overload-decorator
     def try_from2(cls, x: int | str) -> CheckClassMethod | None:
         if isinstance(x, int):
             return cls(x)
@@ -1633,10 +1850,10 @@ class CheckClassMethod:
     @overload
     @classmethod
     def try_from3(cls, x: str) -> None: ...
-    # error: [invalid-overload]
+    # snapshot: inconsistent-overload-decorator
     def try_from3(cls, x: int | str) -> CheckClassMethod | None:
         if isinstance(x, int):
-            # error: [call-non-callable]
+            # snapshot: not-callable
             return cls(x)
         return None
 
@@ -1653,6 +1870,50 @@ class CheckClassMethod:
         return None
 ```
 
+```snapshot
+error[inconsistent-overload-decorator]: Overloaded function `try_from1` does not use the `@classmethod` decorator consistently
+  --> src/mdtest_snippet.py:16:9
+   |
+12 |     @overload
+   |     ---------
+13 |     def try_from1(cls, x: str) -> None: ...
+   |         --------- Missing here
+14 |     @classmethod
+15 |     # snapshot: inconsistent-overload-decorator
+16 |     def try_from1(cls, x: int | str) -> CheckClassMethod | None:
+   |         ^^^^^^^^^
+
+
+error[inconsistent-overload-decorator]: Overloaded function `try_from2` does not use the `@classmethod` decorator consistently
+  --> src/mdtest_snippet.py:28:9
+   |
+28 |     def try_from2(cls, x: int | str) -> CheckClassMethod | None:
+   |         ^^^^^^^^^
+   |
+  ::: src/mdtest_snippet.py:21:5
+   |
+21 |     @overload
+   |     ---------
+22 |     def try_from2(cls, x: int) -> CheckClassMethod: ...
+   |         --------- Missing here
+
+
+error[inconsistent-overload-decorator]: Overloaded function `try_from3` does not use the `@classmethod` decorator consistently
+  --> src/mdtest_snippet.py:40:9
+   |
+40 |     def try_from3(cls, x: int | str) -> CheckClassMethod | None:
+   |         ^^^^^^^^^
+   |         |
+   |         Missing here
+
+
+error[not-callable]: Object of type `CheckClassMethod` is not callable
+  --> src/mdtest_snippet.py:43:20
+   |
+43 |             return cls(x)
+   |                    ^^^^^^
+```
+
 Inconsistent `@classmethod` decorators likewise do not bind the class. Calls on an instance bind
 that instance, and calls on the class require an explicit receiver.
 
@@ -1662,9 +1923,32 @@ reveal_type(instance.try_from1("a"))  # revealed: None
 reveal_type(instance.try_from2(1))  # revealed: CheckClassMethod
 reveal_type(CheckClassMethod.try_from3(CheckClassMethod, 1))  # revealed: CheckClassMethod
 reveal_type(CheckClassMethod.try_from1(instance, "a"))  # revealed: None
-CheckClassMethod.try_from1(1)  # error: [no-matching-overload]
+CheckClassMethod.try_from1(1)  # snapshot: no-matching-overload
 
 reveal_type(CheckClassMethod.try_from4(1))  # revealed: CheckClassMethod
+```
+
+```snapshot
+error[no-matching-overload]: No overload of function `CheckClassMethod.try_from1` matches arguments
+  --> src/mdtest_snippet.py:62:1
+   |
+62 | CheckClassMethod.try_from1(1)  # snapshot: no-matching-overload
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+info: First overload defined here
+  --> src/mdtest_snippet.py:9:5
+   |
+ 9 | /     @overload
+10 | |     @classmethod
+11 | |     def try_from1(cls, x: int) -> CheckClassMethod: ...
+   | |_______________________________________________________^ First overload defined here
+info: Possible overloads for function `try_from1`:
+info:   (cls, x: int) -> CheckClassMethod
+info:   (cls, x: str) -> None
+info: Overload implementation defined here
+  --> src/mdtest_snippet.py:16:9
+   |
+16 |     def try_from1(cls, x: int | str) -> CheckClassMethod | None:
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
 Consistent classmethod overloads can restrict which subclasses accept each overload by annotating
@@ -1688,8 +1972,19 @@ reveal_type(Base.from_value)  # revealed: bound method <class 'Base'>.from_value
 reveal_type(Child.from_value)  # revealed: Overload[(x: int) -> int, (x: str) -> str]
 
 good: Callable[[int], int] = Base.from_value
-# error: [invalid-assignment]
+# snapshot: invalid-assignment
 bad: Callable[[str], str] = Base.from_value
+```
+
+```snapshot
+error[invalid-assignment]: Object of type `bound method <class 'Base'>.from_value(x: int) -> int` is not assignable to `(str, /) -> str`
+  --> src/mdtest_snippet.py:83:29
+   |
+83 | bad: Callable[[str], str] = Base.from_value
+   |      --------------------   ^^^^^^^^^^^^^^^ Incompatible value of type `bound method <class 'Base'>.from_value(x: int) -> int`
+   |      |
+   |      Declared type
+info: incompatible return types: `int` is not assignable to `str`
 ```
 
 #### Inconsistent `@classmethod` decorators in stubs
@@ -1708,13 +2003,13 @@ class Factory:
     @classmethod
     def method(cls: type[Factory], value: int) -> int: ...
     @overload
-    # error: [invalid-overload] "Overloaded function `method` does not use the `@classmethod` decorator consistently"
+    # error: [inconsistent-overload-decorator] "Overloaded function `method` does not use the `@classmethod` decorator consistently"
     def method(self, value: int) -> str: ...
     @overload
     def reversed(self, value: int) -> str: ...
     @overload
     @classmethod
-    # error: [invalid-overload]
+    # error: [inconsistent-overload-decorator]
     def reversed(cls: type[Factory], value: int) -> int: ...
 ```
 
@@ -1730,8 +2025,6 @@ reveal_type(Factory.method(factory, 1))  # revealed: str
 ```
 
 #### `@final`
-
-<!-- snapshot-diagnostics -->
 
 If a `@final` decorator is supplied for a function with overloads, the decorator should be applied
 only to the overload implementation if it is present.
@@ -1750,7 +2043,7 @@ class Foo:
 
     @overload
     @final
-    # error: [invalid-overload]
+    # snapshot: misplaced-overload-decorator
     def method2(self, x: int) -> int: ...
     @overload
     def method2(self, x: str) -> str: ...
@@ -1761,10 +2054,41 @@ class Foo:
     def method3(self, x: int) -> int: ...
     @overload
     @final
-    # error: [invalid-overload]
+    # snapshot: misplaced-overload-decorator
     def method3(self, x: str) -> str: ...
     def method3(self, x: int | str) -> int | str:
         return x
+```
+
+```snapshot
+error[misplaced-overload-decorator]: `@final` decorator should be applied only to the overload implementation
+  --> src/mdtest_snippet.py:15:9
+   |
+12 |     @overload
+   |     ---------
+13 |     @final
+   |     ------
+14 |     # snapshot: misplaced-overload-decorator
+15 |     def method2(self, x: int) -> int: ...
+   |         ^^^^^^^
+16 |     @overload
+17 |     def method2(self, x: str) -> str: ...
+18 |     def method2(self, x: int | str) -> int | str:
+   |         ------- Implementation defined here
+
+
+error[misplaced-overload-decorator]: `@final` decorator should be applied only to the overload implementation
+  --> src/mdtest_snippet.py:26:9
+   |
+23 |     @overload
+   |     ---------
+24 |     @final
+   |     ------
+25 |     # snapshot: misplaced-overload-decorator
+26 |     def method3(self, x: str) -> str: ...
+   |         ^^^^^^^
+27 |     def method3(self, x: int | str) -> int | str:
+   |         ------- Implementation defined here
 ```
 
 If an overload implementation isn't present (for example, in a stub file), the `@final` decorator
@@ -1783,23 +2107,65 @@ class Foo:
     def method2(self, x: int) -> int: ...
     @final
     @overload
-    # error: [invalid-overload]
+    # snapshot: misplaced-overload-decorator
     def method2(self, x: str) -> str: ...
     @overload
     def method3(self, x: int) -> int: ...
     @final
     @overload
-    def method3(self, x: str) -> int: ...  # error: [invalid-overload]
+    def method3(self, x: str) -> int: ...  # snapshot: misplaced-overload-decorator
     @overload
     @final
-    def method3(self, x: bytes) -> bytes: ...  # error: [invalid-overload]
+    def method3(self, x: bytes) -> bytes: ...  # snapshot: misplaced-overload-decorator
     @overload
     def method3(self, x: bytearray) -> bytearray: ...
 ```
 
-#### `@override`
+```snapshot
+error[misplaced-overload-decorator]: `@final` decorator should be applied only to the first overload
+  --> src/mdtest_snippet.pyi:14:9
+   |
+ 9 | /     @overload
+10 | |     def method2(self, x: int) -> int: ...
+   | |_________________________________________- First overload defined here
+11 |       @final
+   |       ------
+12 |       @overload
+13 |       # snapshot: misplaced-overload-decorator
+14 |       def method2(self, x: str) -> str: ...
+   |           ^^^^^^^
 
-<!-- snapshot-diagnostics -->
+
+error[misplaced-overload-decorator]: `@final` decorator should be applied only to the first overload
+  --> src/mdtest_snippet.pyi:19:9
+   |
+15 | /     @overload
+16 | |     def method3(self, x: int) -> int: ...
+   | |_________________________________________- First overload defined here
+17 |       @final
+   |       ------
+18 |       @overload
+19 |       def method3(self, x: str) -> int: ...  # snapshot: misplaced-overload-decorator
+   |           ^^^^^^^
+
+
+error[misplaced-overload-decorator]: `@final` decorator should be applied only to the first overload
+  --> src/mdtest_snippet.pyi:22:9
+   |
+15 | /     @overload
+16 | |     def method3(self, x: int) -> int: ...
+   | |_________________________________________- First overload defined here
+17 |       @final
+18 |       @overload
+19 |       def method3(self, x: str) -> int: ...  # snapshot: misplaced-overload-decorator
+20 |       @overload
+21 |       @final
+   |       ------
+22 |       def method3(self, x: bytes) -> bytes: ...  # snapshot: misplaced-overload-decorator
+   |           ^^^^^^^
+```
+
+#### `@override`
 
 The same rules apply for `@override` as for [`@final`](#final).
 
@@ -1828,7 +2194,7 @@ class Sub2(Base):
     def method(self, x: int) -> int: ...
     @overload
     @override
-    # error: [invalid-overload]
+    # snapshot: misplaced-overload-decorator
     def method(self, x: str) -> str: ...
     def method(self, x: int | str) -> int | str:
         return x
@@ -1836,12 +2202,43 @@ class Sub2(Base):
 class Sub3(Base):
     @overload
     @override
-    # error: [invalid-overload]
+    # snapshot: misplaced-overload-decorator
     def method(self, x: int) -> int: ...
     @overload
     def method(self, x: str) -> str: ...
     def method(self, x: int | str) -> int | str:
         return x
+```
+
+```snapshot
+error[misplaced-overload-decorator]: `@override` decorator should be applied only to the overload implementation
+  --> src/mdtest_snippet.py:26:9
+   |
+23 |     @overload
+   |     ---------
+24 |     @override
+   |     ---------
+25 |     # snapshot: misplaced-overload-decorator
+26 |     def method(self, x: str) -> str: ...
+   |         ^^^^^^
+27 |     def method(self, x: int | str) -> int | str:
+   |         ------ Implementation defined here
+
+
+error[misplaced-overload-decorator]: `@override` decorator should be applied only to the overload implementation
+  --> src/mdtest_snippet.py:34:9
+   |
+31 |     @overload
+   |     ---------
+32 |     @override
+   |     ---------
+33 |     # snapshot: misplaced-overload-decorator
+34 |     def method(self, x: int) -> int: ...
+   |         ^^^^^^
+35 |     @overload
+36 |     def method(self, x: str) -> str: ...
+37 |     def method(self, x: int | str) -> int | str:
+   |         ------ Implementation defined here
 ```
 
 And, similarly, in stub files:
@@ -1867,8 +2264,23 @@ class Sub2(Base):
     def method(self, x: int) -> int: ...
     @overload
     @override
-    # error: [invalid-overload]
+    # snapshot: misplaced-overload-decorator
     def method(self, x: str) -> str: ...
+```
+
+```snapshot
+error[misplaced-overload-decorator]: `@override` decorator should be applied only to the first overload
+  --> src/mdtest_snippet.pyi:22:9
+   |
+17 | /     @overload
+18 | |     def method(self, x: int) -> int: ...
+   | |________________________________________- First overload defined here
+19 |       @overload
+20 |       @override
+   |       ---------
+21 |       # snapshot: misplaced-overload-decorator
+22 |       def method(self, x: str) -> str: ...
+   |           ^^^^^^
 ```
 
 ### Regression: `def` statement shadows a non-`def` symbol with the same name
@@ -2000,7 +2412,7 @@ if flag():
     def a(x: str) -> str: ...
 
 @overload
-# error: [invalid-overload] "Overloads for function `a` must be followed by a non-`@overload`-decorated implementation function"
+# error: [missing-overload-implementation] "Overloads for function `a` must be followed by a non-`@overload`-decorated implementation function"
 def a(x: bytes) -> bytes: ...
 @overload
 def a(x: bool) -> bool: ...

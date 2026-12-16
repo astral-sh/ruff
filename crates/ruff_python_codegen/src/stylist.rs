@@ -8,7 +8,7 @@ use ruff_python_ast::token::{Token, TokenKind, Tokens};
 use ruff_source_file::{LineEnding, LineRanges, find_newline};
 use ruff_text_size::Ranged;
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Stylist<'a> {
     indentation: Indentation,
     quote: Quote,
@@ -61,14 +61,18 @@ enum LineEndingDetection<'a> {
     Detected(LineEnding),
 }
 
+impl PartialEq for LineEndingDetection<'_> {
+    fn eq(&self, other: &Self) -> bool {
+        self.get() == other.get()
+    }
+}
+
 impl LineEndingDetection<'_> {
     fn get(&self) -> LineEnding {
         match self {
-            Self::Lazy { source, detected } => *detected.get_or_init(|| {
-                find_newline(source)
-                    .map(|(_, ending)| ending)
-                    .unwrap_or_default()
-            }),
+            Self::Lazy { source, detected } => {
+                *detected.get_or_init(|| find_newline(source).map_or_default(|(_, ending)| ending))
+            }
             Self::Detected(line_ending) => *line_ending,
         }
     }
@@ -187,7 +191,10 @@ mod tests {
         let stylist = {
             let source = String::from("def f():\r\n  return 'value'\r\n");
             let parsed = parse_module(&source).unwrap();
-            Stylist::from_tokens(parsed.tokens(), &source).into_owned()
+            let borrowed = Stylist::from_tokens(parsed.tokens(), &source);
+            let owned = borrowed.clone().into_owned();
+            assert_eq!(borrowed, owned);
+            owned
         };
 
         assert_eq!(stylist.indentation().as_str(), "  ");

@@ -34,7 +34,7 @@ use crate::codes::Category;
 /// ## References
 /// - [CSRC: Transitioning the Use of Cryptographic Algorithms and Key Lengths](https://csrc.nist.gov/pubs/sp/800/131/a/r2/final)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.2.0", category = Category::Security)]
+#[violation_metadata(stable_since = "v0.2.0", category = Category::Suspicious)]
 pub(crate) struct WeakCryptographicKey {
     cryptographic_key: CryptographicKey,
 }
@@ -121,10 +121,9 @@ fn extract_cryptographic_key(
             "ec" => {
                 let argument = call.arguments.find_argument_value("curve", 0)?;
                 let ExprAttribute { attr, value, .. } = argument.as_attribute_expr()?;
-                let qualified_name = checker.semantic().resolve_qualified_name(value)?;
-                if matches!(
-                    qualified_name.segments(),
-                    ["cryptography", "hazmat", "primitives", "asymmetric", "ec"]
+                if checker.semantic().matches_qualified_name(
+                    value,
+                    &["cryptography", "hazmat", "primitives", "asymmetric", "ec"],
                 ) {
                     Some((
                         CryptographicKey::Ec {

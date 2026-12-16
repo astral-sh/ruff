@@ -153,7 +153,7 @@ An exception raised while evaluating an awaited return expression can be suppres
 async def may_raise() -> str:
     raise ValueError
 
-async def interrupted_return() -> str:  # error: [invalid-return-type]
+async def interrupted_return() -> str:  # error: [invalid-implicit-return]
     async with Suppresses():
         return await may_raise()
 ```
@@ -337,8 +337,6 @@ async def main():
 
 ## Context expression with possibly-unbound union variants
 
-<!-- snapshot-diagnostics -->
-
 A union can contain a valid context manager and an object with no context-manager methods. The valid
 manager still determines the type of the value bound by `async with`.
 
@@ -352,9 +350,18 @@ class Manager1:
 class NotAContextManager: ...
 
 async def _(context_expr: Manager1 | NotAContextManager):
-    # error: [invalid-context-manager] "Object of type `Manager1 | NotAContextManager` cannot be used with `async with` because the methods `__aenter__` and `__aexit__` are possibly missing"
+    # snapshot: invalid-context-manager
     async with context_expr as f:
         reveal_type(f)  # revealed: str
+```
+
+```snapshot
+error[invalid-context-manager]: Object of type `Manager1 | NotAContextManager` cannot be used with `async with` because the methods `__aenter__` and `__aexit__` are possibly missing
+  --> src/mdtest_snippet.py:11:16
+   |
+11 |     async with context_expr as f:
+   |                ^^^^^^^^^^^^
+info: `NotAContextManager` does not implement `__aenter__` or `__aexit__`
 ```
 
 ## Missing and non-awaitable methods in a union
@@ -697,17 +704,19 @@ async def main():
         pass
 ```
 
-## Unknown return type
+## Dynamic return type
 
-An unannotated return type might also be awaitable, so it must not produce an error.
+A dynamic return type might also be awaitable, so it must not produce an error.
 
 ```py
+from typing import Any
+
 class Manager:
-    def __aenter__(self): ...
-    def __aexit__(self, exc_type, exc, tb): ...
+    def __aenter__(self) -> Any: ...
+    def __aexit__(self, exc_type, exc, tb) -> Any: ...
 
 async def main():
-    async with Manager():
+    async with Manager():  # ok
         pass
 ```
 
@@ -731,11 +740,12 @@ async def main():
         reveal_type(session)  # revealed: Session
 ```
 
-This also works with `AsyncIterator` return types:
+An `AsyncIterator` return annotation is deprecated for `@asynccontextmanager` but remains supported:
 
 ```py
 from typing import AsyncIterator
 
+# error: [deprecated] "Annotating the return type as `-> AsyncIterator[Foo]`"
 @asynccontextmanager
 async def connect_iterator() -> AsyncIterator[Session]:
     yield Session()
@@ -793,6 +803,46 @@ reveal_type(connect_async_generator)
 async def main_async_generator():
     async with connect_async_generator() as session:
         reveal_type(session)  # revealed: Session
+```
+
+## Async context manager yielding a protocol with a recursive receiver
+
+The context manager can yield a protocol whose receiver is specialized with the same protocol.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from __future__ import annotations
+
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
+from typing import Protocol
+
+class Stream[T](Protocol):
+    def flatten(self: Stream[Stream[T]]) -> None: ...
+
+@asynccontextmanager  # ok
+async def open_stream(value: Stream[int]) -> AsyncGenerator[Stream[int], None]:
+    yield value
+
+reveal_type(open_stream)  # revealed: (value: Stream[int]) -> _AsyncGeneratorContextManager[Stream[int], None]
+```
+
+The yielded protocol can also be nested in an invariant container, with a bound on its type
+parameter. Checking the decorator still terminates when the receiver's type argument grows:
+
+```py
+class Node[T: object](Protocol):
+    def read(self: Node[tuple[T, T]]) -> int: ...
+
+@asynccontextmanager  # ok
+async def open_node(value: list[Node[int]]) -> AsyncGenerator[list[Node[int]], None]:
+    yield value
+
+reveal_type(open_node)  # revealed: (value: list[Node[int]]) -> _AsyncGeneratorContextManager[list[Node[int]], None]
 ```
 
 ## `asyncio.timeout`

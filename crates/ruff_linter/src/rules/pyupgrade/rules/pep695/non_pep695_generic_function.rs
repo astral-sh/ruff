@@ -32,14 +32,11 @@ use super::{DisplayTypeVars, TypeVarReferenceVisitor, check_type_vars, in_nested
 ///
 /// ## Fix safety
 ///
-/// This fix is marked unsafe, as [PEP 695] uses inferred variance for type parameters, instead of
-/// the `covariant` and `contravariant` keywords used by `TypeVar` variables. As such, replacing a
-/// `TypeVar` variable with an inline type parameter may change its variance.
-///
-/// Additionally, if the rule cannot determine whether a parameter annotation corresponds to a type
-/// variable (e.g. for a type imported from another module), it will not add the type to the generic
-/// type parameter list. This causes the function to have a mix of old-style type variables and
-/// new-style generic type parameters, which will be rejected by type checkers.
+/// This fix is marked unsafe because the rule may be unable to determine whether a parameter
+/// annotation corresponds to a type variable (e.g. for a type imported from another module). In
+/// that case, the fix does not add the type to the generic type parameter list. This causes the
+/// function to have a mix of old-style type variables and new-style generic type parameters, which
+/// will be rejected by type checkers.
 ///
 /// ## Example
 ///
@@ -146,21 +143,15 @@ pub(crate) fn non_pep695_generic_function(checker: &Checker, function_def: &Stmt
         return;
     }
 
-    let mut type_vars = Vec::new();
+    let mut visitor = TypeVarReferenceVisitor::new(checker.semantic());
     for parameter in parameters {
         if let Some(annotation) = parameter.annotation() {
-            let vars = {
-                let mut visitor = TypeVarReferenceVisitor {
-                    vars: vec![],
-                    semantic: checker.semantic(),
-                    any_skipped: false,
-                };
-                visitor.visit_expr(annotation);
-                visitor.vars
-            };
-            type_vars.extend(vars);
+            visitor.visit_expr(annotation);
         }
     }
+    let Some(mut type_vars) = visitor.vars else {
+        return;
+    };
 
     // Deduplicate type vars that appear in multiple parameter annotations
     let mut seen = FxHashSet::default();

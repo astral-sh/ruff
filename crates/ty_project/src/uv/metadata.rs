@@ -1,10 +1,17 @@
 use std::collections::BTreeMap;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 use char_str::CharStr;
-use ruff_db::system::{System, SystemPath, SystemPathBuf};
+use pep440_rs::Version;
+use ruff_db::diagnostic::{
+    Diagnostic, DiagnosticId, Severity, SubDiagnostic, SubDiagnosticSeverity,
+};
+use ruff_db::system::{System, SystemPath, SystemPathBuf, WhichError};
 use serde::Deserialize;
 use thiserror::Error;
+
+use super::command::MINIMUM_UV_VERSION;
 
 mod dependencies;
 mod string_interner;
@@ -16,6 +23,8 @@ pub(crate) struct UvMetadata {
     workspace_root: SystemPathBuf,
     members: Box<[WorkspaceMember]>,
     environment: Option<SystemPathBuf>,
+    /// Keyed by the uv package ID used in [`ModuleOwner::package_id`].
+    installed_packages: BTreeMap<CharStr, InstalledPackage>,
     schema: Schema,
     workspace: Option<NodeReference>,
     script: Option<PathNodeReference>,
@@ -44,29 +53,45 @@ impl UvMetadata {
     ) -> Result<Self, UvMetadataError> {
         let metadata: WorkspaceMetadata = {
             let _interner = string_interner::InternerGuard::new();
-            serde_json::from_slice(metadata).map_err(UvMetadataError::InvalidMetadata)?
+            serde_json::from_slice(metadata)
+                .map_err(|error| UvMetadataError::InvalidMetadata(Arc::new(error)))?
         };
 
         let workspace_root = existing_directory(metadata.workspace_root, "workspace root", system)?;
 
-        let environment = match metadata.environment {
-            Some(environment) => Some(existing_directory(
-                environment.root,
-                "environment root",
-                system,
-            )?),
-            None => None,
+        let (environment, installed_packages) = match metadata.environment {
+            Some(environment) => (
+                Some(existing_directory(
+                    environment.root,
+                    "environment root",
+                    system,
+                )?),
+                environment.packages,
+            ),
+            // With no environment there are no installed packages to attribute.
+            None => (None, BTreeMap::new()),
         };
+
+        let mut module_owners = metadata.module_owners;
+        // If uv emits both fields, `modules` takes precedence per module, including empty owner
+        // lists that prevent dependency checks from falling back to a parent module's owners.
+        module_owners.extend(
+            metadata
+                .modules
+                .into_iter()
+                .map(|(name, module)| (name, module.owners)),
+        );
 
         Ok(Self {
             workspace_root,
             members: metadata.members,
             environment,
+            installed_packages,
             schema: metadata.schema,
             workspace: metadata.workspace,
             script: metadata.script,
             resolution: metadata.resolution,
-            module_owners: metadata.module_owners,
+            module_owners,
         })
     }
 }
@@ -80,19 +105,36 @@ pub(crate) struct WorkspaceMember {
     id: CharStr,
 }
 
-#[derive(Debug, Error)]
+#[derive(Debug, Clone, Error)]
 pub(crate) enum UvMetadataError {
-    #[error("Failed to invoke `uv workspace metadata`: {0}")]
-    Invocation(#[source] std::io::Error),
+    #[error("Found uv {version}, but uv {minimum_version} or newer is required", minimum_version = Version::new(MINIMUM_UV_VERSION))]
+    UnsupportedVersion {
+        executable: String,
+        version: Version,
+    },
 
-    #[error("`uv workspace metadata` failed with status {status}: {stderr}")]
+    #[error("{}", uv_lookup_message(*.0))]
+    Lookup(#[from] WhichError),
+
+    #[error("Failed to run `uv workspace metadata`: {0}")]
+    Initialization(#[source] Arc<std::io::Error>),
+
+    #[error("failed to run `{executable}`: {error}")]
+    Invocation {
+        executable: String,
+        from_env: bool,
+        #[source]
+        error: Arc<std::io::Error>,
+    },
+
+    #[error("`uv workspace metadata` failed with `{status}`: {stderr}")]
     CommandFailed {
         status: std::process::ExitStatus,
         stderr: String,
     },
 
     #[error("invalid `uv workspace metadata` JSON: {0}")]
-    InvalidMetadata(serde_json::Error),
+    InvalidMetadata(Arc<serde_json::Error>),
 
     #[error("non-Unicode {description} returned by `uv workspace metadata`: `{path}`", path = path.display())]
     NonUnicodePath {
@@ -106,6 +148,78 @@ pub(crate) enum UvMetadataError {
         path: SystemPathBuf,
     },
 }
+
+impl UvMetadataError {
+    pub(super) fn to_diagnostic(&self, severity: Severity, headline: &str) -> Diagnostic {
+        let mut diagnostic = Diagnostic::new(DiagnosticId::ProjectManager, severity, headline);
+        match self {
+            Self::Lookup(_) => {
+                diagnostic.set_headline_message(format_args!("{headline}: {self}"));
+                diagnostic.info("To install uv, see https://docs.astral.sh/uv/");
+            }
+            Self::Invocation { from_env, .. } => {
+                diagnostic.set_headline_message(format_args!("{headline}: {self}"));
+                if *from_env {
+                    diagnostic
+                        .info("The uv executable was specified by the `UV` environment variable");
+                }
+            }
+            Self::UnsupportedVersion { executable, .. } => {
+                let minimum = Version::new(MINIMUM_UV_VERSION);
+                diagnostic.set_headline_message(format_args!("{headline}: {self}"));
+                diagnostic.help(format_args!(
+                    "Upgrade `{executable}` to uv {minimum} or newer"
+                ));
+            }
+            Self::CommandFailed { status, stderr } => {
+                let failure = match status.code() {
+                    Some(code) => format!("`uv workspace metadata` exited with status {code}"),
+                    None => format!("`uv workspace metadata` failed with {status}"),
+                };
+                // Concise output uses uv's first error line as a summary. Keep the original
+                // stderr in full output so multiline explanations and code frames stay intact.
+                let stderr = stderr.trim_end();
+                let summary = uv_error_summary(stderr).unwrap_or(&failure);
+                diagnostic.set_concise_message(format_args!("{headline}: {summary}"));
+                if !stderr.is_empty() {
+                    // The subdiagnostic supplies uv's leading `error: ` label.
+                    let message = stderr.strip_prefix("error: ").unwrap_or(stderr);
+                    diagnostic.sub(SubDiagnostic::new(SubDiagnosticSeverity::Error, message));
+                }
+                diagnostic.sub(SubDiagnostic::new(SubDiagnosticSeverity::Error, failure));
+            }
+            _ => {
+                diagnostic.set_concise_message(format_args!("{headline}: {self}"));
+                diagnostic.sub(SubDiagnostic::new(SubDiagnosticSeverity::Error, self));
+            }
+        }
+        diagnostic
+    }
+}
+
+impl From<std::io::Error> for UvMetadataError {
+    fn from(error: std::io::Error) -> Self {
+        Self::Initialization(Arc::new(error))
+    }
+}
+
+fn uv_lookup_message(error: WhichError) -> String {
+    match error {
+        WhichError::CannotFindBinaryPath => "could not find `uv` on `PATH`".to_owned(),
+        error => error.to_string(),
+    }
+}
+
+fn uv_error_summary(stderr: &str) -> Option<&str> {
+    let stderr = stderr.trim_start();
+    stderr
+        .strip_prefix("error:")
+        .unwrap_or(stderr)
+        .trim_start()
+        .lines()
+        .next()
+}
+
 fn existing_directory(
     path: PathBuf,
     description: &'static str,
@@ -128,7 +242,7 @@ fn existing_directory(
 /// See uv's [schema documentation] and [serialization types] for the upstream format.
 ///
 /// [schema documentation]: https://docs.astral.sh/uv/reference/internals/metadata/#schema
-/// [serialization types]: https://github.com/astral-sh/uv/blob/main/crates/uv-resolver/src/lock/export/metadata.rs
+/// [serialization types]: https://github.com/astral-sh/uv/blob/main/crates/uv-lock/src/lock/export/metadata.rs
 #[derive(Deserialize)]
 struct WorkspaceMetadata {
     workspace_root: PathBuf,
@@ -142,11 +256,31 @@ struct WorkspaceMetadata {
     resolution: BTreeMap<CharStr, ResolutionNode>,
     #[serde(default, deserialize_with = "string_interner::deserialize_map")]
     module_owners: BTreeMap<CharStr, Box<[ModuleOwner]>>,
+    #[serde(default, deserialize_with = "string_interner::deserialize_map")]
+    modules: BTreeMap<CharStr, ModuleMetadata>,
+}
+
+#[derive(Deserialize)]
+struct ModuleMetadata {
+    owners: Box<[ModuleOwner]>,
 }
 
 #[derive(Deserialize)]
 struct WorkspaceEnvironment {
     root: PathBuf,
+    #[serde(deserialize_with = "string_interner::deserialize_map")]
+    packages: BTreeMap<CharStr, InstalledPackage>,
+}
+
+/// The installed package's name and editability, used for import ownership.
+///
+/// For editable installs, source roots come from the resolution: the installed package's `path`
+/// points to distribution metadata instead of source code.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, get_size2::GetSize)]
+struct InstalledPackage {
+    #[serde(deserialize_with = "string_interner::deserialize")]
+    name: CharStr,
+    editable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, get_size2::GetSize)]
@@ -269,6 +403,10 @@ mod tests {
         let input = serde_json::to_vec(&json!({
             "schema": {"version": "preview"},
             "workspace_root": root,
+            "environment": {
+                "root": root,
+                "packages": {(dependency_id): {"name": name, "editable": false}}
+            },
             "members": [{"id": member_id, "name": "app", "path": root}],
             "resolution": {
                 (member_id): {
@@ -277,8 +415,8 @@ mod tests {
                 },
                 (dependency_id): {"kind": "package", "name": name, "dependencies": []}
             },
-            "module_owners": {
-                (name): [{"package_id": dependency_id}]
+            "modules": {
+                (name): {"owners": [{"package_id": dependency_id}]}
             }
         }))?;
 
@@ -291,12 +429,18 @@ mod tests {
             .module_owners
             .get_key_value(name)
             .context("expected module ownership")?;
+        let (installed_id, package) = metadata
+            .installed_packages
+            .get_key_value(dependency_id)
+            .context("expected an installed dependency")?;
 
         assert_shared(
             dependency_key,
             &metadata.resolution[member_id].dependencies[0].id,
         );
         assert_shared(dependency_key, &owners[0].package_id);
+        assert_shared(dependency_key, installed_id);
+        assert_shared(module_name, &package.name);
 
         let dependencies = metadata.dependency_metadata()?;
         assert_shared(
@@ -326,6 +470,7 @@ mod tests {
                 "workspace_root": "/app",
                 "environment": {
                     "root": "/env",
+                    "packages": {},
                     "python": { "version": "3.13.5" }
                 },
                 "schema": { "version": schema },

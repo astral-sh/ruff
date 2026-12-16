@@ -12,6 +12,15 @@ reveal_type({})  # revealed: dict[Unknown, Unknown]
 reveal_type({1: 1, 2: 1})  # revealed: dict[int, int]
 ```
 
+## Union context
+
+A union can supply type context for a nested literal when only its dictionary member matches.
+
+```py
+data: None | dict[str, list[int | str]] = {"values": [1]}
+reveal_type(data)  # revealed: dict[str, list[int | str]]
+```
+
 ## Dict of tuples
 
 ```py
@@ -49,6 +58,72 @@ def _(a: dict[str, int], b: Mapping[str, int], c: HasKeysAndGetItem, d: object):
     reveal_type({**d})  # revealed: dict[Unknown, Unknown]
 ```
 
+When unpacking a union, a member whose `keys()` never returns contributes no keys or values.
+
+```py
+from typing_extensions import Never
+
+class Raises(HasKeysAndGetItem):
+    def keys(self) -> Never:
+        raise RuntimeError
+
+def _(source: Raises | dict[str, str]):
+    reveal_type({**source})  # revealed: dict[str, str]
+```
+
+## Unpacking a `TypedDict` into a `dict`
+
+A closed `TypedDict` can only contain its declared items, so the copy preserves their value types.
+
+```py
+from typing_extensions import NotRequired, TypedDict
+
+class Data(TypedDict, closed=True):
+    a: int
+
+def copy(data: Data) -> dict[str, str]:
+    reveal_type({**data})  # revealed: dict[str, int]
+    reveal_type({**data}["a"])  # revealed: int
+    return {**data}  # error: [invalid-explicit-return]
+```
+
+Optional items and explicitly typed extra items contribute to the union of possible values. An
+implicitly open `TypedDict` can contain hidden items of any type.
+
+```py
+class Mixed(TypedDict, closed=True):
+    a: int
+    b: NotRequired[str]
+
+class Extra(TypedDict, extra_items=str):
+    a: int
+
+class Open(TypedDict):
+    a: int
+
+def _(mixed: Mixed, extra: Extra, open_data: Open):
+    reveal_type({**mixed})  # revealed: dict[str, int | str]
+    reveal_type({**extra})  # revealed: dict[str, int | str]
+    reveal_type({**open_data})  # revealed: dict[str, object]
+```
+
+Every member of a union must support unpacking. The copy combines their key and value types.
+
+```py
+def _(data: Data | Mixed, other: Data | dict[int, bytes], invalid: Data | int):
+    reveal_type({**data})  # revealed: dict[str, int | str]
+    reveal_type({**other})  # revealed: dict[str | int, int | bytes]
+    {**invalid}  # error: [invalid-argument-type]
+```
+
+An empty closed `TypedDict` contributes no keys or values.
+
+```py
+class Empty(TypedDict, closed=True): ...
+
+reveal_type({**Empty(), 1: 1})  # revealed: dict[int, int]
+```
+
 ## Dict of functions
 
 ```py
@@ -74,6 +149,69 @@ reveal_type({"a": 1, "b": (1, 2), "c": (1, 2, 3)})
 ```py
 # revealed: dict[int, int]
 reveal_type({x: y for x, y in enumerate(range(42))})
+```
+
+## Immediately indexed dictionary literals
+
+Indexing a dictionary literal preserves the literal types of its values, since the dictionary cannot
+be mutated before the lookup. The result is the union of the value types.
+
+```py
+reveal_type({1: "a", 2: "b"}[1])  # revealed: Literal["a", "b"]
+reveal_type({"a": 1, "b": 2}["a"])  # revealed: Literal[1, 2]
+
+{"a": 1}[0]  # error: [invalid-argument-type]
+```
+
+This also allows a lookup table to convert between literal unions:
+
+```py
+from typing import Literal
+
+Letter = Literal["A", "B", "C"]
+Word = Literal["Alpha", "Beta", "Charlie"]
+
+def expand_letter(letter: Letter) -> Word:
+    return {"A": "Alpha", "B": "Beta", "C": "Charlie"}[letter]  # ok
+```
+
+The key need not itself have a literal type:
+
+```py
+def _(string_key: str, integer_key: int):
+    reveal_type({"a": 1, "b": 2}[string_key])  # revealed: Literal[1, 2]
+    reveal_type({1: "a", 2: "b"}[integer_key])  # revealed: Literal["a", "b"]
+```
+
+Nested mutable values still permit mutation:
+
+```py
+values = {"a": [1]}["a"]
+reveal_type(values)  # revealed: list[int]
+values.append(2)  # ok
+```
+
+A dictionary stored in a variable still permits later mutation and promotes its value type:
+
+```py
+def _(key: str):
+    values = {"a": 1, "b": 2}
+    reveal_type(values)  # revealed: dict[str, int]
+    reveal_type(values[key])  # revealed: int
+    values["c"] = 3  # ok
+```
+
+## Dictionary escaping through a bound view method
+
+A saved view method exposes its dictionary through `__self__`, so its key and value types still
+permit mutation:
+
+```py
+method = {"a": 1}.values
+dictionary = method.__self__
+reveal_type(dictionary)  # revealed: dict[str, int]
+dictionary["b"] = 2  # ok
+reveal_type(method())  # revealed: dict_values[str, int]
 ```
 
 ## Key narrowing
@@ -145,6 +283,22 @@ reveal_type(x12[0][1]["b"])  # revealed: Literal["4"]
 # Starred expressions and any elements that follow them are not narrowed.
 reveal_type(x12[0][2]["a"])  # revealed: int
 reveal_type(x12[0][3]["b"])  # revealed: int
+```
+
+## Key narrowing through dictionary unpacking
+
+Unpacking a dictionary literal preserves its key bindings. Later entries replace earlier entries,
+including any narrowing for their nested keys.
+
+```py
+d = {"outer": {"stale": 1}, **{"outer": {"current": 2}}}
+reveal_type(d["outer"]["current"])  # revealed: Literal[2]
+reveal_type(d["outer"]["stale"])  # revealed: int
+
+d = {"keep": 1, **{**{"outer": {"current": 2}}}, "outer": {"last": "value"}}
+reveal_type(d["keep"])  # revealed: Literal[1]
+reveal_type(d["outer"]["last"])  # revealed: Literal["value"]
+reveal_type(d["outer"]["current"])  # revealed: str
 ```
 
 ## Dict unpacking in function calls

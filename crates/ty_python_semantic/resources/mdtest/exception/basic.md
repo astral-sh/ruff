@@ -16,7 +16,7 @@ except re.error as f:
 ## Unknown type in except handler does not cause spurious diagnostic
 
 ```py
-from nonexistent_module import foo  # error: [unresolved-import]
+from nonexistent_module import foo  # error: [import-not-found]
 
 try:
     help()
@@ -65,6 +65,92 @@ def foo(
         reveal_type(j)  # revealed: ValueError
 ```
 
+## Previously narrowed tuple of exception classes
+
+Checking that the tuple is nonempty preserves the type of the caught exception.
+
+```py
+def catch(classes: tuple[type[ValueError], ...]):
+    assert classes
+    try:
+        help()
+    except classes as exc:
+        reveal_type(exc)  # revealed: ValueError
+```
+
+## Previously narrowed union of exception tuples
+
+The caught exception can come from any tuple in the union.
+
+```py
+def catch(classes: tuple[type[ValueError], ...] | tuple[type[RuntimeError], ...]):
+    assert classes
+    try:
+        help()
+    except classes as exc:
+        reveal_type(exc)  # revealed: ValueError | RuntimeError
+```
+
+## Aliases for exception classes and tuples
+
+The caught type comes from the exception classes and tuple elements described by the alias.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from ty_extensions import AlwaysFalsy, Intersection, Not
+
+type Errors = tuple[type[ValueError], ...]
+type NonemptyErrors = Intersection[tuple[type[ValueError], ...], Not[AlwaysFalsy]]
+type MixedErrors = type[ValueError] | tuple[type[RuntimeError], ...]
+
+def catch(classes: NonemptyErrors, plain: Errors, mixed: MixedErrors):
+    try:
+        help()
+    except classes as exc:
+        reveal_type(exc)  # revealed: ValueError
+
+    try:
+        help()
+    except plain as exc:
+        reveal_type(exc)  # revealed: ValueError
+
+    try:
+        help()
+    except mixed as exc:
+        reveal_type(exc)  # revealed: ValueError | RuntimeError
+```
+
+## Negated dynamic type aliases
+
+A negated alias of `Any` behaves like `Any` in both single and tuple exception handlers.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Any
+from ty_extensions import Not
+
+type Dynamic = Any
+
+def catch_negated_alias(exc: Not[Dynamic]) -> None:
+    try:
+        raise ValueError
+    except exc as single:
+        reveal_type(single)  # revealed: Any
+
+    try:
+        raise ValueError
+    except (exc,) as tuple_element:
+        reveal_type(tuple_element)  # revealed: Any
+```
+
 ## Exception-class expressions
 
 Exception-class expressions can produce intersections, gradual refinements, or unions. Positive
@@ -102,7 +188,7 @@ We do not emit an `invalid-exception-caught` if a class is caught that has `Any`
 MRO, as the dynamic element in the MRO could materialize to some subclass of `BaseException`:
 
 ```py
-from compat import BASE_EXCEPTION_CLASS  # error: [unresolved-import] "Cannot resolve imported module `compat`"
+from compat import BASE_EXCEPTION_CLASS  # error: [import-not-found] "Cannot resolve imported module `compat`"
 
 class Error(BASE_EXCEPTION_CLASS): ...
 
@@ -167,21 +253,44 @@ def silence4[T: type[BaseException] | tuple[type[BaseException], ...]](
 
 ## Invalid exception handlers
 
-<!-- snapshot-diagnostics -->
+```py
+try:
+    raise Exception
+# snapshot: invalid-exception-caught
+except 3 as e:
+    reveal_type(e)  # revealed: Unknown
+```
+
+```snapshot
+error[invalid-exception-caught]: Invalid object caught in an exception handler
+ --> src/mdtest_snippet.py:4:8
+  |
+4 | except 3 as e:
+  |        ^ Object has type `Literal[3]`
+info: Can only catch a subclass of `BaseException` or tuple of `BaseException` subclasses
+```
 
 ```py
 try:
     raise Exception
-# error: [invalid-exception-caught]
-except 3 as e:
-    reveal_type(e)  # revealed: Unknown
-
-try:
-    raise Exception
-# error: [invalid-exception-caught]
+# snapshot: invalid-exception-caught
 except (ValueError, OSError, "foo", b"bar") as e:
     reveal_type(e)  # revealed: ValueError | OSError | Unknown
+```
 
+```snapshot
+error[invalid-exception-caught]: Invalid tuple caught in an exception handler
+ --> src/mdtest_snippet.py:9:8
+  |
+9 | except (ValueError, OSError, "foo", b"bar") as e:
+  |        ^^^^^^^^^^^^^^^^^^^^^^-----^^------^
+  |                              |      |
+  |                              |      Invalid element of type `Literal[b"bar"]`
+  |                              Invalid element of type `Literal["foo"]`
+info: Can only catch a subclass of `BaseException` or tuple of `BaseException` subclasses
+```
+
+```py
 def foo(
     x: type[str],
     y: tuple[type[OSError], type[RuntimeError], int],
@@ -189,21 +298,57 @@ def foo(
 ):
     try:
         help()
-    # error: [invalid-exception-caught]
+    # snapshot: invalid-exception-caught
     except x as e:
         reveal_type(e)  # revealed: Unknown
-    # error: [invalid-exception-caught]
+    # snapshot: invalid-exception-caught
     except y as f:
         reveal_type(f)  # revealed: OSError | RuntimeError | Unknown
-    # error: [invalid-exception-caught]
+    # snapshot: invalid-exception-caught
     except z as g:
         reveal_type(g)  # revealed: Unknown
+```
 
+```snapshot
+error[invalid-exception-caught]: Invalid object caught in an exception handler
+  --> src/mdtest_snippet.py:19:12
+   |
+19 |     except x as e:
+   |            ^ Object has type `type[str]`
+info: Can only catch a subclass of `BaseException` or tuple of `BaseException` subclasses
+
+
+error[invalid-exception-caught]: Invalid tuple caught in an exception handler
+  --> src/mdtest_snippet.py:22:12
+   |
+22 |     except y as f:
+   |            ^ Object has type `tuple[type[OSError], type[RuntimeError], int]`
+info: Can only catch a subclass of `BaseException` or tuple of `BaseException` subclasses
+
+
+error[invalid-exception-caught]: Invalid tuple caught in an exception handler
+  --> src/mdtest_snippet.py:25:12
+   |
+25 |     except z as g:
+   |            ^ Object has type `tuple[type[str], ...]`
+info: Can only catch a subclass of `BaseException` or tuple of `BaseException` subclasses
+```
+
+```py
 try:
     {}.get("foo")
-# error: [invalid-exception-caught]
+# snapshot: invalid-exception-caught
 except int:
     pass
+```
+
+```snapshot
+error[invalid-exception-caught]: Invalid object caught in an exception handler
+  --> src/mdtest_snippet.py:30:8
+   |
+30 | except int:
+   |        ^^^ Object has type `<class 'int'>`
+info: Can only catch a subclass of `BaseException` or tuple of `BaseException` subclasses
 ```
 
 ## Object raised is not an exception
@@ -333,17 +478,83 @@ def f(x: type[Exception]):
 
 ## Special-cased diagnostics for `NotImplemented`
 
-<!-- snapshot-diagnostics -->
-
 ```py
 try:
-    # error: [invalid-raise]
-    # error: [invalid-raise]
+    # snapshot: invalid-raise
+    # snapshot: invalid-raise
     raise NotImplemented from NotImplemented
-# error: [invalid-exception-caught]
+# snapshot: invalid-exception-caught
 except NotImplemented:
     pass
-# error: [invalid-exception-caught]
+# snapshot: invalid-exception-caught
 except (TypeError, NotImplemented):
     pass
+```
+
+```snapshot
+error[invalid-raise]: Cannot raise `NotImplemented`
+ --> src/mdtest_snippet.py:4:11
+  |
+4 |     raise NotImplemented from NotImplemented
+  |           ^^^^^^^^^^^^^^ Did you mean `NotImplementedError`?
+info: Can only raise an instance or subclass of `BaseException`
+help: Use `NotImplementedError` instead
+  |
+3 |     # snapshot: invalid-raise
+  -     raise NotImplemented from NotImplemented
+4 +     raise NotImplementedError from NotImplemented
+5 | # snapshot: invalid-exception-caught
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[invalid-raise]: Cannot use `NotImplemented` as an exception cause
+ --> src/mdtest_snippet.py:4:31
+  |
+4 |     raise NotImplemented from NotImplemented
+  |                               ^^^^^^^^^^^^^^ Did you mean `NotImplementedError`?
+help: Use `NotImplementedError` instead
+info: An exception cause must be an instance of `BaseException`, subclass of `BaseException`, or `None`
+  |
+3 |     # snapshot: invalid-raise
+  -     raise NotImplemented from NotImplemented
+4 +     raise NotImplemented from NotImplementedError
+5 | # snapshot: invalid-exception-caught
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[invalid-exception-caught]: Cannot catch `NotImplemented` in an exception handler
+ --> src/mdtest_snippet.py:6:8
+  |
+6 | except NotImplemented:
+  |        ^^^^^^^^^^^^^^ Did you mean `NotImplementedError`?
+help: Use `NotImplementedError` instead
+info: Can only catch a subclass of `BaseException` or tuple of `BaseException` subclasses
+  |
+5 | # snapshot: invalid-exception-caught
+  - except NotImplemented:
+6 + except NotImplementedError:
+7 |     pass
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[invalid-exception-caught]: Invalid tuple caught in an exception handler
+ --> src/mdtest_snippet.py:9:8
+  |
+9 | except (TypeError, NotImplemented):
+  |        ^^^^^^^^^^^^--------------^
+  |                    |
+  |                    Invalid element of type `NotImplementedType`
+  |                    Did you mean `NotImplementedError`?
+help: Use `NotImplementedError` instead
+info: Can only catch a subclass of `BaseException` or tuple of `BaseException` subclasses
+   |
+8  | # snapshot: invalid-exception-caught
+   - except (TypeError, NotImplemented):
+9  + except (TypeError, NotImplementedError):
+10 |     pass
+   |
+note: This is an unsafe fix and may change runtime behavior
 ```

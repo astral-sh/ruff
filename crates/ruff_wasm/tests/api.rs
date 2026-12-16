@@ -183,7 +183,7 @@ fn sub_diagnostics() {
 fn diagnostic_tags() {
     ruff_wasm::before_main();
 
-    let config = js_sys::JSON::parse(r#"{"select": ["F401", "RUF071"], "preview": true}"#).unwrap();
+    let config = js_sys::JSON::parse(r#"{"select": ["F401", "RUF071"]}"#).unwrap();
     let output = Workspace::new(config, PositionEncoding::Utf8)
         .unwrap()
         .check("import os\nimport sys\nos.path.commonprefix([])\n")
@@ -282,6 +282,36 @@ fn optional_fields_serialize_as_null() {
     assert!(property(&fix, "message").is_null());
     let annotations = js_sys::Array::from(&property(&diagnostic, "annotations"));
     assert!(property(&annotations.get(0), "location").is_null());
+}
+
+#[wasm_bindgen_test]
+fn toml_config() -> Result<(), JsValue> {
+    ruff_wasm::before_main();
+
+    let workspace = Workspace::from_toml(
+        r#"
+        [lint]
+        ignore = ["F401"]
+
+        [format]
+        quote-style = "single"
+        "#,
+        PositionEncoding::Utf16,
+    )?;
+
+    let diagnostics = workspace.check("import os\n")?;
+    assert_eq!(js_sys::Array::from(&diagnostics).length(), 0);
+    assert_eq!(workspace.format("x = \"hello\"")?, "x = 'hello'\n");
+    Ok(())
+}
+
+#[wasm_bindgen_test]
+fn invalid_toml_config() {
+    ruff_wasm::before_main();
+
+    assert!(Workspace::from_toml("line-length =", PositionEncoding::Utf16).is_err());
+    // TOML distinguishes a float like `20.0` from the integer `20`.
+    assert!(Workspace::from_toml("line-length = 20.0", PositionEncoding::Utf16).is_err());
 }
 
 #[wasm_bindgen_test]

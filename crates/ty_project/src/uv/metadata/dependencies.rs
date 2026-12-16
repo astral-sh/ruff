@@ -26,10 +26,18 @@ impl UvMetadata {
                 continue;
             }
 
+            // A package resolved as editable may be installed non-editably (for example, with
+            // `uv sync --no-editable`) or not installed. Its source path only identifies imports
+            // when the package is installed as editable.
             let editable_path = node
                 .source
                 .as_ref()
-                .and_then(|source| source.editable.clone());
+                .and_then(|source| source.editable.clone())
+                .filter(|_| {
+                    self.installed_packages
+                        .get(id)
+                        .is_some_and(|package| package.editable)
+                });
             if let Some(path) = &editable_path
                 && !path.is_absolute()
             {
@@ -206,36 +214,31 @@ impl UvMetadata {
             return Err(DependencyMetadataError::MissingProjects);
         }
 
+        // Packages may remain installed after their declarations are removed, or may have been
+        // installed outside uv. We still need to know which modules they provide so we can
+        // flag imports of packages the project doesn't declare.
+        for (id, package) in &self.installed_packages {
+            distributions
+                .entry(id.clone())
+                .or_insert_with(|| DependencyDistribution {
+                    name: package.name.clone(),
+                    editable_path: None,
+                });
+        }
+
         let mut module_owners: BTreeMap<ModuleName, Box<[CharStr]>> = BTreeMap::new();
         for (module, owners) in &self.module_owners {
             let Some(module) = ModuleName::new(module) else {
                 continue;
             };
-            // Keep an empty entry when any owner is unknown. Omitting the entry would allow a
-            // caller to use a known parent module's owner for this incomplete child module.
             let owners = owners
                 .iter()
-                .map(|owner| {
-                    distributions
-                        .contains_key(&owner.package_id)
-                        .then(|| owner.package_id.clone())
-                })
-                .collect::<Option<BTreeSet<_>>>();
-            let owners = owners.map_or_else(Box::default, |owners| owners.into_iter().collect());
-            module_owners.insert(module, owners);
-        }
-
-        if module_owners.values().all(|owners| owners.is_empty())
-            && !distributions
-                .values()
-                .any(|distribution| distribution.editable_path.is_some())
-            // Check for a package outside the workspace. A dependency-free virtual workspace
-            // has no modules to attribute, so its empty ownership map is valid.
-            && distributions
-                .keys()
-                .any(|id| !self.members.iter().any(|member| member.id == *id))
-        {
-            return Err(DependencyMetadataError::MissingModuleOwnership);
+                .filter(|owner| self.installed_packages.contains_key(&owner.package_id))
+                .map(|owner| owner.package_id.clone())
+                .collect::<BTreeSet<_>>();
+            // Keep an empty entry when all owners are unknown. Omitting the entry would allow a
+            // caller to use a known parent module's owner for this child module.
+            module_owners.insert(module, owners.into_iter().collect());
         }
 
         projects.sort_by(|left, right| left.path.cmp(&right.path));
@@ -281,8 +284,6 @@ pub(crate) enum DependencyMetadataError {
     DuplicateMemberPath(SystemPathBuf),
     #[error("no workspace project information is available in uv metadata")]
     MissingProjects,
-    #[error("uv metadata has no module ownership or editable source paths")]
-    MissingModuleOwnership,
     #[error("uv did not provide a Python environment")]
     MissingEnvironment,
     #[error("could not read uv's Python environment `{path}`: {message}")]
@@ -307,21 +308,16 @@ pub(crate) enum DependencyMetadataError {
 impl DependencyMetadataError {
     pub(crate) fn to_diagnostic(&self, kind: DependencyProjectKind) -> Diagnostic {
         let mut diagnostic = Diagnostic::new(
-            DiagnosticId::UvMetadata,
+            DiagnosticId::ProjectManager,
             Severity::Warning,
             "Failed to load uv dependency metadata",
         );
         diagnostic.set_concise_message(format_args!(
             "Failed to load uv dependency metadata: {self}"
         ));
-        diagnostic.sub(SubDiagnostic::new(
-            SubDiagnosticSeverity::Info,
-            self.to_string(),
-        ));
+        diagnostic.sub(SubDiagnostic::new(SubDiagnosticSeverity::Error, self));
         match self {
-            Self::MissingModuleOwnership
-            | Self::MissingEnvironment
-            | Self::MissingSelectedEnvironment
+            Self::MissingEnvironment | Self::MissingSelectedEnvironment
                 if kind == DependencyProjectKind::Project =>
             {
                 diagnostic.sub(SubDiagnostic::new(
@@ -366,6 +362,13 @@ mod tests {
         json!({
             "schema": {"version": "preview"},
             "workspace_root": absolute("/app"),
+            "environment": {
+                "root": absolute("/app"),
+                "packages": {
+                    "direct": {"name": "a-different-distribution-name", "editable": false},
+                    "indirect": {"name": "indirect", "editable": false}
+                }
+            },
             "workspace": {"id": "workspace"},
             "members": [{"id": "member", "name": "app", "path": absolute("/app")}],
             "module_owners": {
@@ -443,6 +446,20 @@ mod tests {
 
     fn ids<const N: usize>(ids: [&str; N]) -> BTreeSet<CharStr> {
         ids.into_iter().map(CharStr::from).collect()
+    }
+
+    #[test]
+    fn empty_installed_dependency_inventory_is_authoritative() -> anyhow::Result<()> {
+        let mut input = metadata();
+        input["environment"]["packages"] = json!({});
+        let metadata = extract(&input)?;
+        assert!(
+            metadata
+                .module_owners
+                .values()
+                .all(|owners| owners.is_empty())
+        );
+        Ok(())
     }
 
     #[test]
@@ -552,6 +569,7 @@ mod tests {
         input["module_owners"] = json!({});
         input["resolution"]["direct"]["source"] =
             json!({"editable": absolute("/editable-package")});
+        input["environment"]["packages"]["direct"]["editable"] = json!(true);
         let metadata = extract(&input)?;
 
         assert!(metadata.module_owners.is_empty());
@@ -563,26 +581,38 @@ mod tests {
             Some(absolute("/editable-package").as_path())
         );
 
+        // A non-editable installation supersedes the editable source in the resolution.
+        input["environment"]["packages"]["direct"]["editable"] = json!(false);
+        assert_eq!(extract(&input)?.distributions["direct"].editable_path, None);
+
+        input["environment"]["packages"] = json!({});
+        assert_eq!(extract(&input)?.distributions["direct"].editable_path, None);
+
         Ok(())
     }
 
     #[test]
-    fn unknown_module_owners_prevent_parent_fallback() -> anyhow::Result<()> {
+    fn filters_unknown_module_owners_without_parent_fallback() -> anyhow::Result<()> {
         let mut input = metadata();
-        input["module_owners"]["namespace"] = json!([{"package_id": "direct"}]);
-        input["module_owners"]["namespace.indirect"] = json!([
-            {"package_id": "indirect"}, {"package_id": "missing-package"}
-        ]);
-        input["module_owners"]["namespace.empty"] = json!([]);
-        input["module_owners"]["not-a-module"] = json!([{"package_id": "direct"}]);
+        input["module_owners"] = json!({
+            "namespace": [
+                {"package_id": "indirect"},
+                {"package_id": "missing-package"},
+                {"package_id": "direct"},
+                {"package_id": "indirect"}
+            ],
+            "namespace.unknown": [{"package_id": "missing-package"}],
+            "namespace.empty": [],
+            "not-a-module": [{"package_id": "direct"}]
+        });
         let metadata = extract(&input)?;
 
         let namespace = ModuleName::new("namespace").context("expected a valid module name")?;
         assert_eq!(
             metadata.module_owners.get(&namespace).map(AsRef::as_ref),
-            Some([CharStr::from("direct")].as_slice())
+            Some([CharStr::from("direct"), CharStr::from("indirect")].as_slice())
         );
-        for child in ["namespace.indirect", "namespace.empty"] {
+        for child in ["namespace.unknown", "namespace.empty"] {
             let child = ModuleName::new(child).context("expected a valid module name")?;
             assert!(
                 metadata
@@ -591,7 +621,20 @@ mod tests {
                     .is_some_and(|owners| owners.is_empty())
             );
         }
-        assert_eq!(metadata.module_owners.len(), 6);
+        assert_eq!(metadata.module_owners.len(), 3);
+
+        let owners = input
+            .as_object_mut()
+            .context("expected a metadata object")?
+            .remove("module_owners")
+            .context("expected legacy module owners")?;
+        input["modules"] = owners
+            .as_object()
+            .context("expected a module ownership map")?
+            .iter()
+            .map(|(name, owners)| (name.clone(), json!({"owners": owners})))
+            .collect();
+        assert_eq!(extract(&input)?, metadata);
 
         Ok(())
     }
@@ -635,18 +678,12 @@ mod tests {
         let mut missing_projects = metadata();
         missing_projects["workspace"] = json!(null);
         missing_projects["members"] = json!([]);
-        let mut missing_owners = metadata();
-        missing_owners["module_owners"] = json!({});
 
         for (input, expected) in [
             (missing_graph, "resolution node `workspace` is missing"),
             (
                 missing_projects,
                 "no workspace project information is available in uv metadata",
-            ),
-            (
-                missing_owners,
-                "uv metadata has no module ownership or editable source paths",
             ),
         ] {
             let error = extract(&input)

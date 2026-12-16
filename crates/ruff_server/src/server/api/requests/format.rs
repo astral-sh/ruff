@@ -45,10 +45,7 @@ impl super::BackgroundDocumentRequestHandler for Format {
 pub(super) fn format_full_document(snapshot: &DocumentSnapshot) -> Result<Fixes> {
     let mut fixes = Fixes::default();
     let query = snapshot.query();
-    let backend = snapshot
-        .client_settings()
-        .editor_settings()
-        .format_backend();
+    let backend = snapshot.format_backend();
 
     match snapshot.query() {
         DocumentQuery::Notebook { notebook, .. } => {
@@ -84,10 +81,7 @@ fn format_document(snapshot: &DocumentSnapshot) -> Result<super::FormatResponse>
         .context("Failed to get text document for the format request")
         .unwrap();
     let query = snapshot.query();
-    let backend = snapshot
-        .client_settings()
-        .editor_settings()
-        .format_backend();
+    let backend = snapshot.format_backend();
     format_text_document(
         text_document,
         query,
@@ -104,7 +98,7 @@ fn format_text_document(
     is_notebook: bool,
     backend: crate::format::FormatBackend,
 ) -> Result<super::FormatResponse> {
-    let settings = query.settings();
+    let settings = query.project_settings();
     let file_path = query.virtual_file_path();
     let source_type = query.source_type_for_format();
 
@@ -118,6 +112,17 @@ fn format_text_document(
         return Ok(None);
     }
 
+    let settings = match query.settings() {
+        Ok(settings) => settings,
+        Err(diagnostic) => {
+            tracing::warn!(
+                "Unable to format {} due to invalid script metadata: {}",
+                file_path.display(),
+                diagnostic.concise_message()
+            );
+            return Ok(None);
+        }
+    };
     let source = text_document.contents();
     let formatted = crate::format::format(
         text_document,

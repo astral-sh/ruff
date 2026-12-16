@@ -1,23 +1,25 @@
 //! Inference for subscript expressions (e.g., `x[0]`, `list[int]`).
 
 use crate::Db;
-use crate::ProgramEnvironment;
+use crate::{Program, ProgramEnvironment};
+use std::cell::OnceCell;
 use std::fmt::{self, Display};
 
 use compact_str::{CompactString, ToCompactString};
+use ruff_db::diagnostic::Diagnostic;
 use ruff_python_ast as ast;
 
 use crate::subscript::{PyIndex, PySlice};
 use crate::types::special_form::TypeQualifier;
 
-use super::call::{Bindings, CallArguments, CallDunderError, CallErrorKind};
+use super::call::{CallArguments, CallDunderError, CallErrorKind};
 use super::class::KnownClass;
 use super::class_base::ClassBase;
 use super::context::InferContext;
 use super::diagnostic::{
-    CALL_NON_CALLABLE, INVALID_ARGUMENT_TYPE, INVALID_GENERIC_CLASS, NOT_SUBSCRIPTABLE,
+    INVALID_ARGUMENT_TYPE, INVALID_GENERIC_CLASS, NOT_CALLABLE, NOT_SUBSCRIPTABLE,
     POSSIBLY_MISSING_IMPLICIT_CALL, report_index_out_of_bounds, report_invalid_key_on_typed_dict,
-    report_not_subscriptable, report_slice_step_size_zero,
+    report_not_subscriptable, report_slice_step_size_zero, typed_dict_subscript_key_lint,
 };
 use super::infer::TypeContext;
 use super::instance::SliceLiteral;
@@ -52,7 +54,7 @@ impl Display for SubscriptKind {
 }
 
 /// A dunder method used for subscripting.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum DunderMethod {
     GetItem,
     ClassGetItem,
@@ -71,6 +73,93 @@ impl DunderMethod {
             Self::ClassGetItem => "__class_getitem__",
         }
     }
+
+    fn call<'db>(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        value_ty: Type<'db>,
+        slice_ty: Type<'db>,
+    ) -> Option<Result<Type<'db>, SubscriptError<'db>>> {
+        // The same receiver and key types recur across subscript expressions. Only the return
+        // type and the callable's type are needed after overload resolution.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
+        enum Outcome<'db> {
+            Returned(Type<'db>),
+            PossiblyUnbound(Type<'db>),
+            Invalid {
+                return_ty: Type<'db>,
+                callable_ty: Type<'db>,
+                kind: CallErrorKind,
+            },
+        }
+
+        #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _, _| None, heap_size=ruff_memory_usage::heap_size)]
+        fn call_subscript_method<'db>(
+            db: &'db dyn Db,
+            program: Program<'db>,
+            method: DunderMethod,
+            value_ty: Type<'db>,
+            slice_ty: Type<'db>,
+        ) -> Option<Outcome<'db>> {
+            let env = ProgramEnvironment::from_program(program);
+            let arguments = CallArguments::positional([slice_ty]);
+            let call = match method {
+                DunderMethod::GetItem => value_ty.try_call_dunder(
+                    db,
+                    &env,
+                    method.as_str(),
+                    arguments,
+                    TypeContext::default(),
+                ),
+                DunderMethod::ClassGetItem => value_ty.try_call_dunder_on_class(
+                    db,
+                    &env,
+                    method.as_str(),
+                    &arguments,
+                    TypeContext::default(),
+                ),
+            };
+            match call {
+                Ok(bindings) => Some(Outcome::Returned(bindings.return_type(db, &env))),
+                Err(CallDunderError::PossiblyUnbound { bindings, .. }) => {
+                    Some(Outcome::PossiblyUnbound(bindings.return_type(db, &env)))
+                }
+                Err(CallDunderError::CallError(kind, bindings, _)) => Some(Outcome::Invalid {
+                    return_ty: bindings.return_type(db, &env),
+                    callable_ty: bindings.callable_type(),
+                    kind,
+                }),
+                Err(CallDunderError::MethodNotAvailable) => None,
+            }
+        }
+
+        let outcome = call_subscript_method(db, env.program(db), self, value_ty, slice_ty)?;
+        Some(match outcome {
+            Outcome::Returned(ty) => Ok(ty),
+            Outcome::PossiblyUnbound(ty) => Err(SubscriptError::new(
+                ty,
+                SubscriptErrorKind::DunderPossiblyUnbound {
+                    method: self,
+                    value_ty,
+                },
+            )),
+            Outcome::Invalid {
+                return_ty,
+                callable_ty,
+                kind,
+            } => Err(SubscriptError::new(
+                return_ty,
+                SubscriptErrorKind::DunderCallError {
+                    method: self,
+                    value_ty,
+                    slice_ty,
+                    kind,
+                    callable_ty,
+                },
+            )),
+        })
+    }
 }
 
 /// The origin of a legacy generic subscription (`Generic` or `Protocol`).
@@ -86,6 +175,39 @@ impl Display for LegacyGenericOrigin {
             Self::Generic => "Generic",
             Self::Protocol => "Protocol",
         })
+    }
+}
+
+/// The full type shared by diagnostics for individual alternatives of a subscript.
+pub(super) struct SubscriptedType<'db> {
+    pub(super) ty: Type<'db>,
+    display: OnceCell<String>,
+}
+
+impl<'db> SubscriptedType<'db> {
+    pub(super) fn new(ty: Type<'db>) -> Self {
+        Self {
+            ty,
+            display: OnceCell::new(),
+        }
+    }
+
+    /// Format the full type on the first error and reuse it for other failing members.
+    pub(super) fn display(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> &str {
+        self.display
+            .get_or_init(|| self.ty.display(db, env).to_string())
+    }
+
+    pub(super) fn add_note(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        diagnostic: &mut Diagnostic,
+    ) {
+        diagnostic.info(format_args!(
+            "The full type of the subscripted object is `{}`",
+            self.display(db, env)
+        ));
     }
 }
 
@@ -121,7 +243,7 @@ pub(crate) enum SubscriptErrorKind<'db> {
         value_ty: Type<'db>,
         slice_ty: Type<'db>,
         kind: CallErrorKind,
-        bindings: Box<Bindings<'db>>,
+        callable_ty: Type<'db>,
     },
     /// A `TypedDict` was subscripted with an invalid key.
     InvalidTypedDictKey {
@@ -180,10 +302,9 @@ impl<'db> SubscriptError<'db> {
         context: &InferContext<'db, '_>,
         subscript: &ast::ExprSubscript,
     ) {
-        let value_node = subscript.value.as_ref();
-        let slice_node = subscript.slice.as_ref();
+        let mut cached_receiver = None;
         for error in &self.errors {
-            error.report_diagnostic(context, subscript, value_node, slice_node);
+            error.report_diagnostic(context, subscript, &mut cached_receiver);
         }
     }
 }
@@ -208,9 +329,10 @@ impl<'db> SubscriptErrorKind<'db> {
         &self,
         context: &InferContext<'db, '_>,
         subscript: &ast::ExprSubscript,
-        value_node: &ast::Expr,
-        slice_node: &ast::Expr,
+        cached_receiver: &mut Option<SubscriptedType<'db>>,
     ) {
+        let value_node = subscript.value.as_ref();
+        let slice_node = subscript.slice.as_ref();
         let db = context.db();
         let env = context.program_environment();
         match self {
@@ -272,14 +394,14 @@ impl<'db> SubscriptErrorKind<'db> {
                 value_ty,
                 slice_ty,
                 kind,
-                bindings,
+                callable_ty,
             } => match kind {
                 CallErrorKind::NotCallable => {
-                    if let Some(builder) = context.report_lint(&CALL_NON_CALLABLE, value_node) {
+                    if let Some(builder) = context.report_lint(&NOT_CALLABLE, value_node) {
                         builder.into_diagnostic(format_args!(
                             "Method `{method}` of type `{}` is not callable \
                             on object of type `{}`",
-                            bindings.callable_type().display(db, env),
+                            callable_ty.display(db, env),
                             value_ty.display(db, env),
                         ));
                     }
@@ -290,10 +412,10 @@ impl<'db> SubscriptErrorKind<'db> {
                             context,
                             value_node.into(),
                             slice_node.into(),
-                            *value_ty,
+                            typed_dict,
                             None,
                             *slice_ty,
-                            typed_dict.items(db),
+                            typed_dict_subscript_key_lint(context, *slice_ty),
                         );
                     } else if let Some(builder) =
                         context.report_lint(&INVALID_ARGUMENT_TYPE, value_node)
@@ -301,18 +423,18 @@ impl<'db> SubscriptErrorKind<'db> {
                         builder.into_diagnostic(format_args!(
                             "Method `{method}` of type `{}` cannot be called \
                             with key of type `{}` on object of type `{}`",
-                            bindings.callable_type().display(db, env),
+                            callable_ty.display(db, env),
                             slice_ty.display(db, env),
                             value_ty.display(db, env),
                         ));
                     }
                 }
                 CallErrorKind::PossiblyNotCallable => {
-                    if let Some(builder) = context.report_lint(&CALL_NON_CALLABLE, value_node) {
+                    if let Some(builder) = context.report_lint(&NOT_CALLABLE, value_node) {
                         builder.into_diagnostic(format_args!(
                             "Method `{method}` of type `{}` may not be callable \
                             on object of type `{}`",
-                            bindings.callable_type().display(db, env),
+                            callable_ty.display(db, env),
                             value_ty.display(db, env),
                         ));
                     }
@@ -323,15 +445,19 @@ impl<'db> SubscriptErrorKind<'db> {
                 slice_ty,
                 full_object_ty,
             } => {
-                let typed_dict_ty = Type::TypedDict(*typed_dict);
+                // Several members of a union can reject the same key. Share the
+                // formatted union across their diagnostics for this subscript.
+                if cached_receiver.as_ref().map(|receiver| receiver.ty) != *full_object_ty {
+                    *cached_receiver = full_object_ty.map(SubscriptedType::new);
+                }
                 report_invalid_key_on_typed_dict(
                     context,
                     value_node.into(),
                     slice_node.into(),
-                    typed_dict_ty,
-                    *full_object_ty,
+                    *typed_dict,
+                    cached_receiver.as_ref(),
                     *slice_ty,
-                    typed_dict.items(db),
+                    typed_dict_subscript_key_lint(context, *slice_ty),
                 );
             }
             Self::NotSubscriptable { value_ty, method } => {
@@ -498,9 +624,10 @@ where
     ))
 }
 
-// `TypedDict` subscripts need custom handling because invalid keys should emit `invalid-key` while
-// recovering with the union of value types for non-literal string keys on closed `TypedDict`s and
-// `Unknown` otherwise. This is not naturally representable via synthesized `__getitem__` overloads.
+// On a closed `TypedDict`, a successful lookup with an arbitrary string must return one of the
+// declared value types. Recover with their union after reporting the invalid subscript. Other
+// invalid keys recover with `Unknown`. Synthesized `__getitem__` overloads cannot express both
+// the error and its recovery type.
 fn typed_dict_subscript<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
@@ -580,19 +707,19 @@ impl<'db> Type<'db> {
             }
             (Type::Dynamic(_) | Type::Divergent(_) | Type::Never, _) => Some(Ok(value_ty)),
 
-            (Type::Recursive(recursive), _) => Some(recursive.map_or_else(
-                db,
-                env,
-                || Ok(value_ty),
-                |unfolded| unfolded.subscript(db, env, slice_ty, expr_context),
-            )),
+            (Type::Recursive(recursive), _) => Some(
+                recursive
+                    .unfold(db, env)
+                    .map(|unfolded| unfolded.subscript(db, env, slice_ty, expr_context))
+                    .unwrap_or(Ok(value_ty)),
+            ),
 
-            (_, Type::Recursive(recursive)) => Some(recursive.map_or_else(
-                db,
-                env,
-                || Ok(value_ty),
-                |unfolded| value_ty.subscript(db, env, unfolded, expr_context),
-            )),
+            (_, Type::Recursive(recursive)) => Some(
+                recursive
+                    .unfold(db, env)
+                    .map(|unfolded| value_ty.subscript(db, env, unfolded, expr_context))
+                    .unwrap_or(Ok(value_ty)),
+            ),
 
             (Type::TypeAlias(alias), _) => Some(alias.value_type(db).subscript(
                 db,
@@ -725,12 +852,14 @@ impl<'db> Type<'db> {
             }
 
             // Ex) Given `("a", 1, Null)[0:2]`, return `("a", 1)`
-            (
-                Type::NominalInstance(maybe_tuple_nominal),
-                Type::NominalInstance(maybe_slice_nominal),
-            ) if let Some(tuple) = maybe_tuple_nominal.tuple_spec(db, env)
-                && let Some(SliceLiteral { start, stop, step }) =
-                    maybe_slice_nominal.slice_literal(db) =>
+            (value_ty, Type::NominalInstance(maybe_slice_nominal))
+                if let Some(SliceLiteral { start, stop, step }) =
+                    maybe_slice_nominal.slice_literal(db)
+                    && let Some(tuple) = match value_ty {
+                        Type::NewTypeInstance(newtype) => newtype.concrete_base_type(db),
+                        _ => value_ty,
+                    }
+                    .tuple_instance_spec(db, env) =>
             {
                 Some(
                     tuple
@@ -947,40 +1076,8 @@ impl<'db> Type<'db> {
         // If the class defines `__getitem__`, return its return type.
         //
         // See: https://docs.python.org/3/reference/datamodel.html#class-getitem-versus-getitem
-        match value_ty.try_call_dunder(
-            db,
-            env,
-            "__getitem__",
-            CallArguments::positional([slice_ty]),
-            TypeContext::default(),
-        ) {
-            Ok(outcome) => {
-                return Ok(outcome.return_type(db, env));
-            }
-            Err(CallDunderError::PossiblyUnbound { bindings, .. }) => {
-                return Err(SubscriptError::new(
-                    bindings.return_type(db, env),
-                    SubscriptErrorKind::DunderPossiblyUnbound {
-                        method: DunderMethod::GetItem,
-                        value_ty,
-                    },
-                ));
-            }
-            Err(CallDunderError::CallError(call_error_kind, bindings, _)) => {
-                return Err(SubscriptError::new(
-                    bindings.return_type(db, env),
-                    SubscriptErrorKind::DunderCallError {
-                        method: DunderMethod::GetItem,
-                        value_ty,
-                        slice_ty,
-                        kind: call_error_kind,
-                        bindings,
-                    },
-                ));
-            }
-            Err(CallDunderError::MethodNotAvailable) => {
-                // try `__class_getitem__`
-            }
+        if let Some(result) = DunderMethod::GetItem.call(db, env, value_ty, slice_ty) {
+            return result;
         }
 
         // Otherwise, if the value is itself a class and defines `__class_getitem__`,
@@ -993,41 +1090,8 @@ impl<'db> Type<'db> {
         // despite the fact that there will be no corresponding `__class_getitem__`
         // method in these `sys.version_info` branches.
         if value_ty.is_subtype_of(db, env, KnownClass::Type.to_instance(db, env)) {
-            let call_arguments = CallArguments::positional([slice_ty]);
-            match value_ty.try_call_dunder_on_class(
-                db,
-                env,
-                "__class_getitem__",
-                &call_arguments,
-                TypeContext::default(),
-            ) {
-                Ok(bindings) => {
-                    return Ok(bindings.return_type(db, env));
-                }
-                Err(CallDunderError::PossiblyUnbound { bindings, .. }) => {
-                    return Err(SubscriptError::new(
-                        bindings.return_type(db, env),
-                        SubscriptErrorKind::DunderPossiblyUnbound {
-                            method: DunderMethod::ClassGetItem,
-                            value_ty,
-                        },
-                    ));
-                }
-                Err(CallDunderError::CallError(call_error_kind, bindings, _)) => {
-                    return Err(SubscriptError::new(
-                        bindings.return_type(db, env),
-                        SubscriptErrorKind::DunderCallError {
-                            method: DunderMethod::ClassGetItem,
-                            value_ty,
-                            slice_ty,
-                            kind: call_error_kind,
-                            bindings,
-                        },
-                    ));
-                }
-                Err(CallDunderError::MethodNotAvailable) => {
-                    // Fall through to the logic below
-                }
+            if let Some(result) = DunderMethod::ClassGetItem.call(db, env, value_ty, slice_ty) {
+                return result;
             }
 
             if let Type::ClassLiteral(class) = value_ty {

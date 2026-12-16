@@ -35,7 +35,7 @@ use crate::codes::Category;
 ///     return render(request, "app/index.html", context)
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.253", category = Category::Security)]
+#[violation_metadata(stable_since = "v0.0.253", category = Category::Pedantic)]
 pub(crate) struct DjangoLocalsInRenderFunction;
 
 impl Violation for DjangoLocalsInRenderFunction {
@@ -53,10 +53,7 @@ pub(crate) fn locals_in_render_function(checker: &Checker, call: &ast::ExprCall)
 
     if !checker
         .semantic()
-        .resolve_qualified_name(&call.func)
-        .is_some_and(|qualified_name| {
-            matches!(qualified_name.segments(), ["django", "shortcuts", "render"])
-        })
+        .matches_qualified_name(&call.func, &["django", "shortcuts", "render"])
     {
         return;
     }

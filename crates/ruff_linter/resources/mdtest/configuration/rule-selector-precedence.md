@@ -22,6 +22,8 @@ select = ["F", "restriction"]
 ```
 
 ```py
+"""Copyright 2026 Example Corp."""
+
 import os  # error: [unused-import]
 assert True  # error: [assert]
 ```

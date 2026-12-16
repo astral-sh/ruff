@@ -3,7 +3,7 @@ for documentation.
 """
 
 import sys
-from _typeshed import ReadableBuffer, StrOrBytesPath
+from _typeshed import FloatInt, ReadableBuffer, StrOrBytesPath
 from collections.abc import Callable
 from ssl import (
     SSLCertVerificationError as SSLCertVerificationError,
@@ -51,7 +51,7 @@ class _CertInfo(TypedDict):
     caIssuers: NotRequired[tuple[str, ...] | None]
     crlDistributionPoints: NotRequired[tuple[str, ...] | None]
 
-def RAND_add(string: str | ReadableBuffer, entropy: float, /) -> None:
+def RAND_add(string: str | ReadableBuffer, entropy: FloatInt, /) -> None:
     """Mix string into the OpenSSL PRNG state.
 
     entropy (a float) is a lower bound on the entropy contained in
@@ -132,7 +132,7 @@ class _SSLContext:
     security_level: int
     """The current security level."""
 
-    sni_callback: Callable[[SSLObject, str, SSLContext], None | int] | None
+    sni_callback: Callable[[SSLObject, str, SSLContext], int | None] | None
     """Set a callback that will be called when a server name is provided by the SSL/TLS client in the SNI extension.
 
     If the argument is None then the callback is disabled.  The method

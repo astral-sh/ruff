@@ -195,7 +195,7 @@ Module(
   |  _______^
 4 | | class A:
 5 | |     pass
-  | |_________^ Syntax Error: f-string: unterminated triple-quoted string
+  | |_________^ Syntax Error: f-string: missing closing triple quotes
 
 
   |
@@ -205,16 +205,6 @@ Module(
   | ^^^^^ Syntax Error: Expected `)`, found `class`
 5 |     pass
   |
-
-
-  |
-1 |   # Regression test for https://github.com/astral-sh/ty/issues/1828
-2 |   (c: int = 1,f"""{d=[
-3 |   def a(
-  |  _______^
-4 | | class A:
-5 | |     pass
-  | |_________^ Syntax Error: Expected a statement
 
 
   |
