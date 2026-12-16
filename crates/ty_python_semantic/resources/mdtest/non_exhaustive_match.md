@@ -343,7 +343,8 @@ class Color(Enum):
     WHITE = 1
 
 def mixed(first: bool, second: Color) -> None:
-    match (first, second):  # error: [non-exhaustive-match]
+    # error: [non-exhaustive-match] "tuple[Literal[True], Literal[Color.WHITE]]"
+    match (first, second):
         case (True, Color.BLACK):
             pass
         case (False, Color.BLACK):
@@ -1108,7 +1109,7 @@ help: Add a `case` branch for the remaining values
 14 |             pass
 15 +         case Color.BLUE | Color.GREEN:
 16 +             raise NotImplementedError("TODO")
-17 | def narrowed(value: T) -> None:
+17 |
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
@@ -1131,9 +1132,9 @@ def narrowed(value: T) -> None:
 
 ```snapshot
 error[non-exhaustive-match]: Match is not exhaustive: enum variant `Color.BLUE` is not covered
-  --> src/mdtest_snippet.py:17:15
+  --> src/mdtest_snippet.py:22:15
    |
-17 |         match value:  # snapshot: non-exhaustive-match
+22 |         match value:  # snapshot: non-exhaustive-match
    |               ^^^^^ Subject has type `T@narrowed & ~Literal[Color.GREEN]`
    |
   ::: src/mdtest_snippet.py:6:5
@@ -1142,10 +1143,10 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variant `Color.BLUE` 
    |     ---- enum variant `Color.BLUE` is not covered
 help: Add a `case` branch for the remaining value
    |
-19 |                 pass
-20 +             case Color.BLUE:
-21 +                 raise NotImplementedError("TODO")
-22 |
+24 |                 pass
+25 +             case Color.BLUE:
+26 +                 raise NotImplementedError("TODO")
+27 |
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
@@ -1167,9 +1168,9 @@ def constrained(value: Constrained) -> None:
 
 ```snapshot
 error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.BLUE`, `Color.GREEN` and `Shape.SQUARE` are not covered
-  --> src/mdtest_snippet.py:32:11
+  --> src/mdtest_snippet.py:36:11
    |
-32 |     match value:  # snapshot: non-exhaustive-match
+36 |     match value:  # snapshot: non-exhaustive-match
    |           ^^^^^ Subject has type `Constrained@constrained`
    |
   ::: src/mdtest_snippet.py:6:5
@@ -1179,16 +1180,16 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.BLUE`
  7 |     GREEN = 3
    |     ----- enum variant `Color.GREEN` is not covered
    |
-  ::: src/mdtest_snippet.py:27:5
+  ::: src/mdtest_snippet.py:31:5
    |
-27 |     SQUARE = 2
+31 |     SQUARE = 2
    |     ------ enum variant `Shape.SQUARE` is not covered
 help: Add a `case` branch for the remaining values
    |
-34 |             pass
-35 +         case Color.BLUE | Color.GREEN | Shape.SQUARE:
-36 +             raise NotImplementedError("TODO")
-37 | Bounded = TypeVar("Bounded", bound=Literal[Color.RED, Color.GREEN])
+38 |             pass
+39 +         case Color.BLUE | Color.GREEN | Shape.SQUARE:
+40 +             raise NotImplementedError("TODO")
+41 | Bounded = TypeVar("Bounded", bound=Literal[Color.RED, Color.GREEN])
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
@@ -1206,9 +1207,9 @@ def bounded(value: Bounded) -> None:
 
 ```snapshot
 error[non-exhaustive-match]: Match is not exhaustive: enum variant `Color.GREEN` is not covered
-  --> src/mdtest_snippet.py:38:11
+  --> src/mdtest_snippet.py:42:11
    |
-38 |     match value:  # snapshot: non-exhaustive-match
+42 |     match value:  # snapshot: non-exhaustive-match
    |           ^^^^^ Subject has type `Bounded@bounded`
    |
   ::: src/mdtest_snippet.py:7:5
@@ -1217,10 +1218,10 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variant `Color.GREEN`
    |     ----- enum variant `Color.GREEN` is not covered
 help: Add a `case` branch for the remaining value
    |
-40 |             pass
-41 +         case Color.GREEN:
-42 +             raise NotImplementedError("TODO")
-43 | Unbounded = TypeVar("Unbounded")
+44 |             pass
+45 +         case Color.GREEN:
+46 +             raise NotImplementedError("TODO")
+47 | Unbounded = TypeVar("Unbounded")
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
@@ -1238,16 +1239,16 @@ def unbounded(value: Unbounded) -> None:
 
 ```snapshot
 error[non-exhaustive-match]: Match is not exhaustive: objects of type `Unbounded@unbounded & ~Literal[Color.RED]` are not covered
-  --> src/mdtest_snippet.py:44:11
+  --> src/mdtest_snippet.py:48:11
    |
-44 |     match value:  # snapshot: non-exhaustive-match
+48 |     match value:  # snapshot: non-exhaustive-match
    |           ^^^^^ Subject has type `Unbounded@unbounded`
 help: Add a `case` branch for the remaining values
    |
-46 |             pass
-47 +         case _:
-48 +             raise NotImplementedError("TODO")
-49 | Wide = TypeVar("Wide", bound=Color | str)
+50 |             pass
+51 +         case _:
+52 +             raise NotImplementedError("TODO")
+53 | Wide = TypeVar("Wide", bound=Color | str)
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
@@ -1265,17 +1266,17 @@ def wide(value: Wide) -> None:
 
 ```snapshot
 error[non-exhaustive-match]: Match is not exhaustive: objects of type `Wide@wide & ~Literal[Color.RED]` are not covered
-  --> src/mdtest_snippet.py:50:11
+  --> src/mdtest_snippet.py:54:11
    |
-50 |     match value:  # snapshot: non-exhaustive-match
+54 |     match value:  # snapshot: non-exhaustive-match
    |           ^^^^^ Subject has type `Wide@wide`
 help: Add a `case` branch for the remaining values
    |
-51 |         case Color.RED:
+55 |         case Color.RED:
    -             pass
-52 +             pass
-53 +         case _:
-54 +             raise NotImplementedError("TODO")
+56 +             pass
+57 +         case _:
+58 +             raise NotImplementedError("TODO")
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
@@ -1556,7 +1557,7 @@ help: Add a `case` branch for the remaining values
 33 |             pass
 34 +         case _:
 35 +             raise NotImplementedError("TODO")
-36 | def uninhabited(value: Identity[Never], enabled: bool) -> None:
+36 | type BinaryTree = int | tuple[BinaryTree, BinaryTree]
    |
 note: This suggestion may be incorrect or produce invalid syntax. It requires manual review and cannot be applied automatically
 ```
@@ -1569,7 +1570,8 @@ no matter how deeply nested the tree is.
 type BinaryTree = int | tuple[BinaryTree, BinaryTree]
 
 def binary_tree(value: BinaryTree) -> None:
-    match value:  # error: [non-exhaustive-match]
+    # error: [non-exhaustive-match] "tuple[BinaryTree, tuple[BinaryTree, BinaryTree]]"
+    match value:
         case int():
             pass
         case (_, int()):
