@@ -2390,12 +2390,11 @@ impl<'a, Ctx: SemanticSyntaxContext> MatchPatternVisitor<'a, Ctx> {
                 }
             }
             Pattern::MatchClass(ast::PatternMatchClass { arguments, .. }) => {
-                for pattern in &arguments.patterns {
-                    self.visit_pattern(pattern);
-                }
                 let mut seen = FxHashSet::default();
-                for keyword in &arguments.keywords {
-                    if !seen.insert(&keyword.attr.id) {
+                for item in &arguments.items {
+                    if let ast::PatternOrKeyword::Keyword(keyword) = item
+                        && !seen.insert(&keyword.attr.id)
+                    {
                         // test_err duplicate_match_class_attr
                         // match x:
                         //     case Class(x=1, x=2): ...
@@ -2411,7 +2410,7 @@ impl<'a, Ctx: SemanticSyntaxContext> MatchPatternVisitor<'a, Ctx> {
                             keyword.attr.range,
                         );
                     }
-                    self.visit_pattern(&keyword.pattern);
+                    self.visit_pattern(item.pattern());
                 }
             }
             Pattern::MatchAs(ast::PatternMatchAs { pattern, name, .. }) => {

@@ -2728,16 +2728,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             }
             ast::Pattern::MatchClass(pattern) => pattern
                 .arguments
-                .patterns
+                .items
                 .iter()
-                .chain(
-                    pattern
-                        .arguments
-                        .keywords
-                        .iter()
-                        .map(|keyword| &keyword.pattern),
-                )
-                .any(Self::pattern_has_bindings),
+                .any(|item| Self::pattern_has_bindings(item.pattern())),
             ast::Pattern::MatchStar(pattern) => pattern.name.is_some(),
             ast::Pattern::MatchAs(pattern) => {
                 pattern.name.is_some()
@@ -2776,24 +2769,29 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             }
             ast::Pattern::MatchClass(pattern) => {
                 let cls = self.add_standalone_expression(&pattern.cls);
-
+                // Count even misplaced positional patterns so neither buffer needs
+                // to shrink when converted to a boxed slice.
+                let arguments = &pattern.arguments;
+                let positional_count = arguments.iter_positionals().count();
+                let mut positional = Vec::with_capacity(positional_count);
+                let mut keywords = Vec::with_capacity(arguments.items.len() - positional_count);
+                for item in &arguments.items {
+                    match item {
+                        ast::PatternOrKeyword::Pattern(pattern) => {
+                            positional.push(self.predicate_kind(pattern));
+                        }
+                        ast::PatternOrKeyword::Keyword(keyword) => {
+                            keywords.push(ClassPatternKeywordPredicateKind {
+                                attr: keyword.attr.id.clone(),
+                                pattern: self.predicate_kind(&keyword.pattern),
+                            });
+                        }
+                    }
+                }
                 PatternPredicateKind::Class(ClassPatternPredicateKind {
                     class: cls,
-                    positional: pattern
-                        .arguments
-                        .patterns
-                        .iter()
-                        .map(|pattern| self.predicate_kind(pattern))
-                        .collect(),
-                    keywords: pattern
-                        .arguments
-                        .keywords
-                        .iter()
-                        .map(|keyword| ClassPatternKeywordPredicateKind {
-                            attr: keyword.attr.id.clone(),
-                            pattern: self.predicate_kind(&keyword.pattern),
-                        })
-                        .collect(),
+                    positional: positional.into_boxed_slice(),
+                    keywords: keywords.into_boxed_slice(),
                 })
             }
             ast::Pattern::MatchMapping(pattern) => {

@@ -223,7 +223,7 @@ fn can_pattern_omit_optional_parentheses(pattern: &Pattern, context: &PyFormatCo
                         MappingPatternItem::Rest(name) => context.comments().has(name),
                     }) || context.comments().has_dangling(pattern)
                 }
-                Pattern::MatchClass(class) => !class.arguments.patterns.is_empty(),
+                Pattern::MatchClass(class) => class.arguments.iter_positionals().next().is_some(),
             };
 
             if has_own_non_empty {

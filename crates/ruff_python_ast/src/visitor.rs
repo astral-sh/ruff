@@ -794,11 +794,12 @@ pub fn walk_pattern_arguments<'a, V: Visitor<'a> + ?Sized>(
     visitor: &mut V,
     pattern_arguments: &'a PatternArguments,
 ) {
-    for pattern in &pattern_arguments.patterns {
-        visitor.visit_pattern(pattern);
-    }
-    for keyword in &pattern_arguments.keywords {
-        visitor.visit_pattern_keyword(keyword);
+    // In valid class patterns, positional patterns always precede keyword patterns.
+    for item in &pattern_arguments.items {
+        match item {
+            ast::PatternOrKeyword::Pattern(pattern) => visitor.visit_pattern(pattern),
+            ast::PatternOrKeyword::Keyword(keyword) => visitor.visit_pattern_keyword(keyword),
+        }
     }
 }
 

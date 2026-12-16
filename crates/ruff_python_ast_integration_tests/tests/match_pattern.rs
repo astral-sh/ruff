@@ -158,3 +158,23 @@ fn mapping_comparison_ignores_spacing() {
     let hasher = RandomState::new();
     assert_eq!(hasher.hash_one(left), hasher.hash_one(right));
 }
+
+#[test]
+fn class_pattern_comparison_preserves_keyword_position() {
+    let left = parse_pattern(
+        "
+        match subject:
+            case Point(x, y=1): ...
+        ",
+    );
+    let right = parse_pattern(
+        "
+        match subject:
+            case Point(y=1, x): ...
+        ",
+    );
+    assert_ne!(
+        ComparablePattern::from(&left),
+        ComparablePattern::from(&right)
+    );
+}
