@@ -25,14 +25,14 @@ use crate::codes::Category;
 /// ```python
 /// import os
 ///
-/// int(os.getenv("FOO", 1))
+/// os.getenv("FOO", 1)
 /// ```
 ///
 /// Use instead:
 /// ```python
 /// import os
 ///
-/// int(os.getenv("FOO", "1"))
+/// os.getenv("FOO", "1")
 /// ```
 #[derive(ViolationMetadata)]
 #[violation_metadata(stable_since = "v0.0.255", category = Category::Suspicious)]
