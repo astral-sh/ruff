@@ -1270,6 +1270,124 @@ mod tests {
         3 |     return f"{x}"
           |
         "#);
+
+        // TODO: Once we infer yield types, the hint should show `Literal[1]` and offer an annotation edit.
+        let mut test = return_type_hint_test(
+            r#"
+        def generator():
+            yield 1
+            return "done"
+        "#,
+        );
+        assert_snapshot!(test.inlay_hints(), @r#"
+
+        def generator()[ -> GeneratorType[Unknown, Any, Literal["done"]]]:
+            yield 1
+            return "done"
+
+        ---------------------------------------------
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/types.pyi:LL:7
+           |
+        LL | class GeneratorType(Generator[_YieldT_co, _SendT_contra, _ReturnT_co]):
+           |       ^^^^^^^^^^^^^
+        info: Source
+          --> main2.py:LL:21
+           |
+        LL | def generator()[ -> GeneratorType[Unknown, Any, Literal["done"]]]:
+           |                     ^^^^^^^^^^^^^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/ty_extensions/_internal.pyi:LL:1
+           |
+        LL | Unknown: _SpecialForm
+           | ^^^^^^^
+        info: Source
+          --> main2.py:LL:35
+           |
+        LL | def generator()[ -> GeneratorType[Unknown, Any, Literal["done"]]]:
+           |                                   ^^^^^^^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/typing.pyi:LL:7
+           |
+        LL | class Any:
+           |       ^^^
+        info: Source
+          --> main2.py:LL:44
+           |
+        LL | def generator()[ -> GeneratorType[Unknown, Any, Literal["done"]]]:
+           |                                            ^^^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/typing.pyi:LL:1
+           |
+        LL | Literal: _SpecialForm
+           | ^^^^^^^
+        info: Source
+          --> main2.py:LL:49
+           |
+        LL | def generator()[ -> GeneratorType[Unknown, Any, Literal["done"]]]:
+           |                                                 ^^^^^^^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/builtins.pyi:LL:7
+           |
+        LL | class str(Sequence[str]):
+           |       ^^^
+        info: Source
+          --> main2.py:LL:57
+           |
+        LL | def generator()[ -> GeneratorType[Unknown, Any, Literal["done"]]]:
+           |                                                         ^^^^^^
+        "#);
+
+        // TODO: Once we infer yield types, the hint should show `Literal[1]` and offer an annotation edit.
+        let mut test = return_type_hint_test(
+            r#"
+        async def async_generator():
+            yield 1
+        "#,
+        );
+        assert_snapshot!(test.inlay_hints(), @"
+
+        async def async_generator()[ -> AsyncGeneratorType[Unknown, Any]]:
+            yield 1
+
+        ---------------------------------------------
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/types.pyi:LL:7
+           |
+        LL | class AsyncGeneratorType(AsyncGenerator[_YieldT_co, _SendT_contra]):
+           |       ^^^^^^^^^^^^^^^^^^
+        info: Source
+          --> main2.py:LL:33
+           |
+        LL | async def async_generator()[ -> AsyncGeneratorType[Unknown, Any]]:
+           |                                 ^^^^^^^^^^^^^^^^^^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/ty_extensions/_internal.pyi:LL:1
+           |
+        LL | Unknown: _SpecialForm
+           | ^^^^^^^
+        info: Source
+          --> main2.py:LL:52
+           |
+        LL | async def async_generator()[ -> AsyncGeneratorType[Unknown, Any]]:
+           |                                                    ^^^^^^^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/typing.pyi:LL:7
+           |
+        LL | class Any:
+           |       ^^^
+        info: Source
+          --> main2.py:LL:61
+           |
+        LL | async def async_generator()[ -> AsyncGeneratorType[Unknown, Any]]:
+           |                                                             ^^^
+        ");
     }
 
     #[test]

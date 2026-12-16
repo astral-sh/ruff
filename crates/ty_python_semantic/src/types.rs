@@ -2983,15 +2983,6 @@ impl<'db> Type<'db> {
         self.is_dynamic() && !self.is_divergent()
     }
 
-    /// Wraps `self` in `types.CoroutineType[Any, Any, T]`, where `T` is `self`.
-    fn wrap_in_coroutine(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
-        KnownClass::CoroutineType.to_specialized_instance(
-            db,
-            env,
-            &[Self::any(), Self::any(), self],
-        )
-    }
-
     /// Returns `Some(R)` if `self` is `types.CoroutineType[Y, S, R]`, otherwise `None`.
     ///
     /// This reads the type argument directly. Use [`Self::try_await`] to determine the
