@@ -468,8 +468,8 @@ def _(base: Base):
 
 ### Overriding a generator method
 
-An override can return a different kind of iterator or a generator with a different return type,
-so we union with `Unknown` in order to maintain Liskov compatibility.
+An override can return a different kind of iterator or a generator with a different return type, so
+we union with `Unknown` in order to maintain Liskov compatibility.
 
 ```py
 from collections.abc import Iterator
