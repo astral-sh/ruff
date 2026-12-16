@@ -30,20 +30,20 @@ runs:
       run: |
         case "$RUNNER_OS/$RUNNER_ARCH" in
           Linux/X64)
-            uv_version="0.13.13"
-            uv_checksum="f5721ccf97321af0b405ca7d615a830a332848e3dfb293bcd93e95c829ab37a9"
+            uv_version="0.13.16"
+            uv_checksum="26978cb79bfc8ce241cbe9d991003bd83a261c4e585d54c8a02901ee4783f806"
             ;;
           Linux/ARM64)
-            uv_version="0.13.13"
-            uv_checksum="0fde2c32458c8679c6abfd391a99a3c313527d777859ac2331aa9882bff0aa9e"
+            uv_version="0.13.16"
+            uv_checksum="749fd234af76f25cbcce0d2d2e9be86e3c0d66fbfe41d8154f29f29b9face1fe"
             ;;
           macOS/ARM64)
-            uv_version="0.13.13"
-            uv_checksum="9e859ab62a9ad9a37ad8f33bb6982fd1529f1d6cd166355b77eb30fec703a5e5"
+            uv_version="0.13.16"
+            uv_checksum="6705a3fdf9d789910aeb02bcd0b5aa865c62e7a524c5ef997599f263d98ec94c"
             ;;
           Windows/X64)
-            uv_version="0.13.13"
-            uv_checksum="b656d0fee47bfac6d2656743c74131b248aaadcfa7359fa0b0c05b07d8ed576a"
+            uv_version="0.13.16"
+            uv_checksum="340717c4fb84fe07e4ffe8fa44c2108626992f7a0c8607dfe780ff7cb915c351"
             ;;
           *)
             echo "Unsupported uv runner: $RUNNER_OS/$RUNNER_ARCH" >&2
