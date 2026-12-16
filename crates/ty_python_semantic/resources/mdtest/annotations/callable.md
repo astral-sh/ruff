@@ -366,6 +366,57 @@ def expects_str_return(c: Callable[[int | str], str]) -> None:
 expects_str_return(wide_return_converter)
 ```
 
+## Keyword arguments to overloaded callables
+
+The overloads of `lookup` accept `int` and `str` positionally but only `int` by keyword. This
+satisfies `Callable[[int | str], object]` but not a protocol that allows `lookup(key="a")`.
+
+```py
+from typing import Callable, Protocol, overload
+
+class ByKey(Protocol):
+    def __call__(self, key: int | str) -> object: ...
+
+@overload
+def lookup(key: int) -> int: ...
+@overload
+def lookup(key: str, /) -> str: ...
+def lookup(key: int | str) -> int | str:
+    return key
+
+positional: Callable[[int | str], object] = lookup  # ok
+partial: ByKey = lookup  # error: [invalid-assignment]
+```
+
+The last two overloads of `get` cover the whole union for `key=`, but not for `name=`:
+
+```py
+@overload
+def get(key: int | str, /) -> object: ...
+@overload
+def get(key: int) -> int: ...
+@overload
+def get(key: str) -> str: ...
+def get(key: int | str) -> object:
+    return key
+
+class ByName(Protocol):
+    def __call__(self, name: str | int) -> object: ...
+
+by_key: ByKey = get  # ok
+by_name: ByName = get  # error: [invalid-assignment]
+```
+
+The positional-only overload gives `get(1)` the return type `object`, even though `get(key=1)`
+returns `int`:
+
+```py
+class ReturnsIntOrStr(Protocol):
+    def __call__(self, key: str | int) -> int | str: ...
+
+callback: ReturnsIntOrStr = get  # error: [invalid-assignment]
+```
+
 ## Overloaded bound method assignability
 
 When both overloads accept any receiver, their parameter types together cover the callable's input
