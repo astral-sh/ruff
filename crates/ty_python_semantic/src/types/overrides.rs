@@ -20,7 +20,8 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use crate::{
     Db, FxIndexMap, FxIndexSet, Program, ProgramEnvironment,
     lint::{LintId, LintMetadata},
-    place::{DefinedPlace, Place, PlaceAndQualifiers, TypeOrigin},
+    place::{DefinedPlace, Place, PlaceAndQualifiers, TypeOrigin, place_from_bindings},
+    reachability::DeclarationsIteratorExtension,
     types::{
         ClassBase, ClassLiteral, ClassType, IntersectionType, KnownClass, MemberLookupPolicy,
         Parameter, Parameters, Signature, StaticClassLiteral, Type, TypeContext, TypeQualifiers,
@@ -555,11 +556,37 @@ fn inherited_member_candidates<'db>(
     class: StaticClassLiteral<'db>,
 ) -> FxIndexMap<Name, Option<Definition<'db>>> {
     let mut names = FxIndexMap::default();
-    for member in all_end_of_scope_members(db, class.body_scope(db)) {
-        names
-            .entry(member.member.name)
-            .or_insert(Some(member.first_reachable_definition));
+    let scope = class.body_scope(db);
+    let map = use_def_map(db, scope);
+    let table = place_table(db, scope);
+
+    // Collect declarations before bindings, as in `all_end_of_scope_members`. We only
+    // need the definition to point to in a diagnostic. Unlike an attribute or subscript
+    // annotation, a symbol declaration can't be rejected, so reachability is enough.
+    for (id, declarations) in map.all_end_of_scope_symbol_declarations() {
+        if let Some(definition) = declarations.first_reachable_definition(db) {
+            names.insert(table.symbol(id).name().clone(), Some(definition));
+        }
     }
+
+    let env = ProgramEnvironment::from_scope(scope);
+    for (id, bindings) in map.all_end_of_scope_symbol_bindings() {
+        let name = table.symbol(id).name();
+        if names.contains_key(name) {
+            continue;
+        }
+        // A single unconditional binding needs no type either. Otherwise use the usual
+        // lookup to account for cases like a later deletion.
+        let definition = bindings.single_unconstrained_binding().or_else(|| {
+            let result = place_from_bindings(db, &env, bindings);
+            result.place.ignore_possibly_undefined()?;
+            result.first_definition
+        });
+        if let Some(definition) = definition {
+            names.insert(name.clone(), Some(definition));
+        }
+    }
+
     for name in ClassType::NonGeneric(class.into())
         .own_instance_attribute_names(db)
         .iter()
