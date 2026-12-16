@@ -776,12 +776,14 @@ impl GotoTarget<'_> {
             //
             // Prefer the function impl over the callable so that its docstrings win if defined.
             GotoTarget::Call { callable, call, .. } => {
-                // Signature definitions always resolve import aliases.
-                let mut definitions = if alias_resolution == ImportAliasResolution::ResolveAliases {
-                    definitions_for_callable(model, call)
-                } else {
-                    Vec::new()
-                };
+                let mut definitions = Vec::new();
+
+                // We prefer the specific overload for hover, go-to-def etc. However,
+                // `definitions_for_callable` always resolves import aliases. That's why we
+                // skip it in cases import alias resolution is turned of (rename, highlight references).
+                if alias_resolution == ImportAliasResolution::ResolveAliases {
+                    definitions.extend(definitions_for_callable(model, call));
+                }
 
                 let expr_definitions =
                     definitions_for_expression(model, *callable, alias_resolution)
