@@ -168,7 +168,8 @@ order of decreasing severity, are:
 - **Pedantic**: These rules are generally stylistic, like those in the `style` or similar
   categories, but enforce styles that are too opinionated or are too prone to false positives to fit
   into another category.
-- **Restriction**: These rules restrict the usage of certain features in arbitrary ways.
+- **Restriction**: These rules restrict the usage of certain features in arbitrary ways without the
+  kinds of general code quality motivations expected by other categories.
 
 The first five categories compose the default rule set:
 
@@ -283,11 +284,12 @@ inclusion in the defaults, we expect most projects to want these rules enabled. 
 enable these categories, you should feel comfortable ignoring certain rules project-wide or inline
 with suppression comments.
 
-The `formatting` category contains rules that overlap with code formatters like the Ruff formatter
-or Black. If you use a code formatter, you will likely want to leave this category off. On the other
-hand, if you don't use a code formatter and rely on lint rules to enforce a consistent code format, you can select
-those rules from this category. Note that it contains rules beyond those related to PEP 8, however,
-so you may still want to select a subset of the `formatting` rules rather than the whole category.
+The `formatting` category primarily contains rules that overlap with code formatters like the Ruff
+formatter or Black. If you use a code formatter, you will likely want to leave this category off, or
+enable only the rules that go beyond your formatter of choice. On the other hand, if you don't use a
+code formatter and rely on lint rules to enforce a consistent code format, you can select those
+rules from this category. Note that it contains rules beyond those related to PEP 8, however, so you
+may still want to select a subset of the `formatting` rules rather than the whole category.
 
 `pedantic` rules, as you may guess, are pedantic, which can mean either "noisy," leading to many
 diagnostics, or overly opinionated, suggesting changes that many Python users disagree with. You
@@ -295,9 +297,10 @@ probably will not want to enable this category as a whole. Instead, we intend fo
 `pedantic` category to be selected individually.
 
 The `restriction` category goes beyond being pedantic to arbitrarily restrict even common code
-patterns, such as `print` (`T201`) or `assert` (`S101`). Like the `pedantic` category, we do not
-recommend enabling `restriction` as a whole. If you enable any `restriction` lints, they should be
-chosen narrowly for your project's needs.
+patterns, such as `print` (`T201`) or `assert` (`S101`), or to enforce project-specific conventions
+without broader code quality motivations. Like the `pedantic` category, we do not recommend enabling
+`restriction` as a whole. If you enable any `restriction` lints, they should be chosen narrowly for
+your project's needs.
 
 If you're already using `extend-select` to extend the default rule set, you'll inherit the
 category-based defaults automatically and won't need to modify your configuration. Similarly, if
