@@ -1339,42 +1339,59 @@ enum InferredReturnType<'db> {
     Coroutine { return_ty: Type<'db> },
     /// The type of `yield from f()` for a generator function `f`. In a generator
     /// that yields a string and returns an integer, this is the integer's type.
-    Generator { return_ty: Type<'db> },
+    Generator {
+        return_ty: Type<'db>,
+        overridable: bool,
+    },
     /// Calling an async generator function returns an async generator.
     /// Python only allows a bare `return` in an async generator, so there is
     /// no return type to store.
-    AsyncGenerator,
+    AsyncGenerator { overridable: bool },
 }
 
 impl<'db> InferredReturnType<'db> {
     fn into_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         // We use `Any` for yield and send types we don't plan to infer and `Unknown`
         // for generator yield types we plan to infer later.
-        match self {
-            Self::Plain(ty) => ty,
-            Self::Coroutine { return_ty } => KnownClass::CoroutineType.to_specialized_instance(
-                db,
-                env,
-                &[Type::any(), Type::any(), return_ty],
-            ),
-            Self::Generator { return_ty } => {
+        let (generator, overridable) = match self {
+            Self::Plain(ty) => return ty,
+            Self::Coroutine { return_ty } => {
+                return KnownClass::CoroutineType.to_specialized_instance(
+                    db,
+                    env,
+                    &[Type::any(), Type::any(), return_ty],
+                );
+            }
+            Self::Generator {
+                return_ty,
+                overridable,
+            } => {
                 // TODO: Infer the yield type.
                 let yield_ty = Type::unknown();
-                KnownClass::GeneratorType.to_specialized_instance(
+                let generator = KnownClass::GeneratorType.to_specialized_instance(
                     db,
                     env,
                     &[yield_ty, Type::any(), return_ty],
-                )
+                );
+                (generator, overridable)
             }
-            Self::AsyncGenerator => {
+            Self::AsyncGenerator { overridable } => {
                 // TODO: Infer the yield type.
                 let yield_ty = Type::unknown();
-                KnownClass::AsyncGeneratorType.to_specialized_instance(
+                let generator = KnownClass::AsyncGeneratorType.to_specialized_instance(
                     db,
                     env,
                     &[yield_ty, Type::any()],
-                )
+                );
+                (generator, overridable)
             }
+        };
+        // An override can return a different kind of iterator, not just a generator
+        // with a different return type.
+        if overridable {
+            UnionType::from_two_elements(db, env, generator, Type::unknown())
+        } else {
+            generator
         }
     }
 
@@ -1388,8 +1405,8 @@ impl<'db> InferredReturnType<'db> {
         let previous = match previous {
             Self::Plain(ty)
             | Self::Coroutine { return_ty: ty }
-            | Self::Generator { return_ty: ty } => ty,
-            Self::AsyncGenerator => return self,
+            | Self::Generator { return_ty: ty, .. } => ty,
+            Self::AsyncGenerator { .. } => return self,
         };
         let normalize = |ty: Type<'db>| ty.cycle_normalized(db, env, previous, cycle);
         match self {
@@ -1397,10 +1414,14 @@ impl<'db> InferredReturnType<'db> {
             Self::Coroutine { return_ty } => Self::Coroutine {
                 return_ty: normalize(return_ty),
             },
-            Self::Generator { return_ty } => Self::Generator {
+            Self::Generator {
+                return_ty,
+                overridable,
+            } => Self::Generator {
+                overridable,
                 return_ty: normalize(return_ty),
             },
-            Self::AsyncGenerator => self,
+            Self::AsyncGenerator { .. } => self,
         }
     }
 }
@@ -2050,18 +2071,22 @@ impl<'db> FunctionType<'db> {
         };
 
         let infer_from_body = |kind: FunctionKind| {
+            let overridable = matches!(kind, FunctionKind::OverridableMethod);
             if function.is_async && is_generator {
-                return InferredReturnType::AsyncGenerator;
+                return InferredReturnType::AsyncGenerator { overridable };
             }
 
             let mut ty = infer_complete_scope_types(db, scope).return_type();
-            if matches!(kind, FunctionKind::OverridableMethod) {
+            if overridable && !is_generator {
                 // Include `Unknown` to allow subclasses to widen the return type.
                 ty = UnionType::from_two_elements(db, &env, ty, Type::unknown());
             }
             let return_ty = generalize_local_types(ty);
             if is_generator {
-                InferredReturnType::Generator { return_ty }
+                InferredReturnType::Generator {
+                    return_ty,
+                    overridable,
+                }
             } else {
                 wrap_if_coroutine(return_ty)
             }

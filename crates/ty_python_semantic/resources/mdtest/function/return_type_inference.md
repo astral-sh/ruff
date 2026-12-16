@@ -438,7 +438,7 @@ def _():
 
 ### Generator methods
 
-For an overridable method, ty includes `Unknown` in the terminal return type.
+For an overridable method, ty unions the generator type with `Unknown`.
 
 ```py
 from typing import final
@@ -454,7 +454,7 @@ class Base:
         return 2
 
 def _(base: Base):
-    reveal_type(base.values())  # revealed: GeneratorType[Unknown, Any, Literal[2] | Unknown]
+    reveal_type(base.values())  # revealed: GeneratorType[Unknown, Any, Literal[2]] | Unknown
     reveal_type(base.fixed())  # revealed: GeneratorType[Unknown, Any, Literal[2]]
 
     for value in base.values():
@@ -464,6 +464,58 @@ def _(base: Base):
     for value in base.fixed():
         # TODO: should be `Literal[1]` once we support yield-type inference.
         reveal_type(value)  # revealed: Unknown
+```
+
+### Overriding a generator method
+
+An override can return a different kind of iterator or a generator with a different return type,
+so we union with `Unknown` in order to maintain Liskov compatibility.
+
+```py
+from collections.abc import Iterator
+
+class Base:
+    def values(self):
+        yield 1
+        return "base"
+
+class OverridesWithIterator(Base):
+    def values(self) -> Iterator[int]:
+        return iter([2])
+
+class OverridesWithOtherGenerator(Base):
+    def values(self):
+        yield 2
+        return "override"
+
+def _(base: Base):
+    reveal_type(base.values())  # revealed: GeneratorType[Unknown, Any, Literal["base"]] | Unknown
+
+    for value in base.values():
+        # TODO: should be `Literal[1] | Unknown` once we support yield-type inference.
+        reveal_type(value)  # revealed: Unknown
+
+    result = yield from base.values()
+    reveal_type(result)  # revealed: Literal["base"] | Unknown
+
+def _(iterator: OverridesWithIterator):
+    reveal_type(iterator.values())  # revealed: Iterator[int]
+
+    for value in iterator.values():
+        reveal_type(value)  # revealed: int
+
+    result = yield from iterator.values()
+    reveal_type(result)  # revealed: Unknown
+
+def _(generator: OverridesWithOtherGenerator):
+    reveal_type(generator.values())  # revealed: GeneratorType[Unknown, Any, Literal["override"]] | Unknown
+
+    for value in generator.values():
+        # TODO: should be `Literal[2] | Unknown` once we support yield-type inference.
+        reveal_type(value)  # revealed: Unknown
+
+    result = yield from generator.values()
+    reveal_type(result)  # revealed: Literal["override"] | Unknown
 ```
 
 ### Inherited generator annotations
@@ -504,6 +556,21 @@ reveal_type(values())  # revealed: AsyncGeneratorType[Unknown, Any]
 async def _():
     async for value in values():
         # TODO: should be `Literal[1]` once we support yield-type inference.
+        reveal_type(value)  # revealed: Unknown
+```
+
+### Overridable async generator methods
+
+```py
+class Base:
+    async def values(self):
+        yield 1
+
+async def _(base: Base):
+    reveal_type(base.values())  # revealed: AsyncGeneratorType[Unknown, Any] | Unknown
+
+    async for value in base.values():
+        # TODO: should be `Literal[1] | Unknown` once we support yield-type inference.
         reveal_type(value)  # revealed: Unknown
 ```
 
