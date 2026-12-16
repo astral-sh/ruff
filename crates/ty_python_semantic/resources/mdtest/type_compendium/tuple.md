@@ -43,7 +43,6 @@ class LiskovUncompliantIterable(Iterable[int]):
 def f(x: Iterable[int], y: list[str], z: Never, aa: list[Never], bb: LiskovUncompliantIterable):
     reveal_type(tuple(x))  # revealed: tuple[int, ...]
     reveal_type(tuple(y))  # revealed: tuple[str, ...]
-    reveal_type(tuple(z))  # revealed: tuple[Unknown, ...]
 
     # This is correct as the only inhabitants of `list[Never]` can be empty lists
     reveal_type(tuple(aa))  # revealed: tuple[()]
@@ -52,6 +51,11 @@ def f(x: Iterable[int], y: list[str], z: Never, aa: list[Never], bb: LiskovUncom
     # inherits from `Iterable[int]`. Ultimately all bets are off when the Liskov Principle is
     # violated, though -- this test is really just to make sure we don't crash in this situation.
     reveal_type(tuple(bb))  # revealed: tuple[Unknown, ...]
+
+    # Unlike `tuple(aa)`, `tuple(z)` never returns, so it fits any tuple length.
+    reveal_type(tuple(z))  # revealed: Bottom[tuple[Any, ...]]
+    pair: tuple[int, str] = tuple(z)  # ok
+    reveal_type(tuple(z)[0])  # revealed: Never
 
 reveal_type(tuple((1, 2)))  # revealed: tuple[Literal[1], Literal[2]]
 

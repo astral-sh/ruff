@@ -2569,6 +2569,11 @@ impl<T, V> Tuple<T, V> {
 }
 
 impl<'db> Tuple<Type<'db>, VariableSegment<'db>> {
+    /// Returns the spec for `Bottom[tuple[Any, ...]]`, a subtype of every tuple type.
+    pub(super) const fn bottom() -> Self {
+        Self::Variable(VariableLengthTuple::homogeneous(VariableSegment::Bottom))
+    }
+
     pub(crate) fn has_bottom_segment(&self) -> bool {
         matches!(self, Self::Variable(tuple) if tuple.variable() == VariableSegment::Bottom)
     }
