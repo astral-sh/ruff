@@ -5540,8 +5540,24 @@ class PositionalAt(Protocol):
 def first(a: At) -> object:
     return a.__getitem__(key=0)
 
-first(range(1))  # error: [invalid-argument-type]
+first(range(1))  # snapshot: invalid-argument-type
 items: PositionalAt = range(1)  # ok
+```
+
+```snapshot
+error[invalid-argument-type]: Argument to function `first` is incorrect
+  --> src/mdtest_snippet.py:12:7
+   |
+12 | first(range(1))  # snapshot: invalid-argument-type
+   |       ^^^^^^^^ Expected `At`, found `range`
+info: type `range` is not assignable to protocol `At`
+info: └── protocol member `__getitem__` is incompatible
+info:     └── no matching overload accepts keyword argument `key`
+info: Function defined here
+ --> src/mdtest_snippet.py:9:5
+  |
+9 | def first(a: At) -> object:
+  |     ^^^^^ ----- Parameter declared here
 ```
 
 ## Receiver parameter names

@@ -208,6 +208,12 @@ pub(crate) enum ErrorContext<'db> {
         source_name: Option<Name>,
         target_name: Name,
     },
+    OverloadKeywordMismatch {
+        name: Name,
+        /// Types accepted by keyword among overloads that overlap the target's input type.
+        /// `None` if none of those overloads accept this keyword.
+        accepted: Option<Type<'db>>,
+    },
     ParameterMustAcceptPositionalArguments {
         name: Name,
     },
@@ -629,6 +635,13 @@ impl<'db> ErrorContext<'db> {
                     format!("parameter `{target_name}` must accept keyword arguments")
                 }
             }
+            Self::OverloadKeywordMismatch { name, accepted } => match accepted {
+                Some(ty) => format!(
+                    "the matching overloads accept only `{}` for keyword argument `{name}`",
+                    ty.display(db, env)
+                ),
+                None => format!("no matching overload accepts keyword argument `{name}`"),
+            },
             Self::ParameterMustAcceptPositionalArguments { name } => format!(
                 "parameter `{name}` is keyword-only but must also accept positional arguments",
             ),

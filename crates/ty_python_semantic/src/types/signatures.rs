@@ -2633,7 +2633,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             return None;
         }
 
-        let target_keyword = other_parameter.keyword_name();
+        let mut missing_keyword = None;
         let mut parameter_type_union = UnionBuilder::new(db, env);
         let mut return_type_union = UnionBuilder::new(db, env);
 
@@ -2657,7 +2657,11 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
             // All candidates accept positional calls. If the target allows a keyword,
             // the overloads that accept it must cover the entire union on their own.
-            if target_keyword.is_none_or(|name| self_parameter.callable_by_name(name)) {
+            if let Some(name) = other_parameter.keyword_name()
+                && !self_parameter.callable_by_name(name)
+            {
+                missing_keyword = Some(name);
+            } else {
                 parameter_type_union = parameter_type_union.add(self_parameter_type);
             }
             // A positional call can still select an overload that doesn't accept the keyword.
@@ -2665,8 +2669,20 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         }
 
         // Function assignability here is parameter-contravariant and return-covariant.
-        let parameters_cover_target =
-            self.check_type_pair(db, other_parameter_type, parameter_type_union.try_build()?);
+        let accepted = parameter_type_union.try_build();
+        let parameters_cover_target = accepted.map_or_else(
+            || self.never(),
+            |ty| self.check_type_pair(db, other_parameter_type, ty),
+        );
+        if let Some(name) = missing_keyword
+            && let Some(context) = self.report_context()
+            && try_constraint!(self.try_is_never_satisfied(db, parameters_cover_target))
+        {
+            context.push(ErrorContext::OverloadKeywordMismatch {
+                name: name.clone(),
+                accepted,
+            });
+        }
         let returns_match_target =
             || self.check_type_pair(db, return_type_union.build(), target_signature.return_ty);
         let aggregate_relation =

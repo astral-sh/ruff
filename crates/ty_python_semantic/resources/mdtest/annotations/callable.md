@@ -385,7 +385,21 @@ def lookup(key: int | str) -> int | str:
     return key
 
 positional: Callable[[int | str], object] = lookup  # ok
-partial: ByKey = lookup  # error: [invalid-assignment]
+partial: ByKey = lookup  # snapshot: invalid-assignment
+```
+
+```snapshot
+error[invalid-assignment]: Object of type `Overload[(key: int) -> int, (key: str, /) -> str]` is not assignable to `ByKey`
+  --> src/mdtest_snippet.py:14:18
+   |
+14 | partial: ByKey = lookup  # snapshot: invalid-assignment
+   |          -----   ^^^^^^ Incompatible value of type `Overload[(key: int) -> int, (key: str, /) -> str]`
+   |          |
+   |          Declared type
+info: type `Overload[(key: int) -> int, (key: str, /) -> str]` is not assignable to protocol `ByKey`
+info: └── protocol member `__call__` is incompatible
+info:     └── the matching overloads accept only `int` for keyword argument `key`
+info:         └── element `str` of union `int | str` is not assignable to `int`
 ```
 
 The last two overloads of `get` cover the whole union for `key=`, but not for `name=`:
