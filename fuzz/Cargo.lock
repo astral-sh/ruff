@@ -1820,8 +1820,9 @@ checksum = "9774ba4a74de5f7b1c1451ed6cd5285a32eddb5cccb8cc655a4e50009e06477f"
 
 [[package]]
 name = "salsa"
-version = "0.28.7"
-source = "git+https://github.com/salsa-rs/salsa?rev=662168565aaccfc34b8fdd1cd57303003fc2bc02#662168565aaccfc34b8fdd1cd57303003fc2bc02"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "9843d333573a320f84e919104645308e096fb1baa25338880e37074f9eace430"
 dependencies = [
  "boxcar",
  "compact_str",
@@ -1845,16 +1846,18 @@ dependencies = [
 
 [[package]]
 name = "salsa-macro-rules"
-version = "0.28.7"
-source = "git+https://github.com/salsa-rs/salsa?rev=662168565aaccfc34b8fdd1cd57303003fc2bc02#662168565aaccfc34b8fdd1cd57303003fc2bc02"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "c74e0dacdaa3b612aca7e9ea86d281fd8ac70c780199f7dc90833ccf85acc353"
 dependencies = [
  "salsa-macros",
 ]
 
 [[package]]
 name = "salsa-macros"
-version = "0.28.7"
-source = "git+https://github.com/salsa-rs/salsa?rev=662168565aaccfc34b8fdd1cd57303003fc2bc02#662168565aaccfc34b8fdd1cd57303003fc2bc02"
+version = "0.29.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "e9e2f7463b4cc9ad89004b8eccdc195960ed65a68605858a9f40ba0438311c62"
 dependencies = [
  "proc-macro2",
  "quote",
