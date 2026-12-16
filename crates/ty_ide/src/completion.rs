@@ -7019,12 +7019,14 @@ import c<CURSOR>
 
     #[test]
     fn import_without_leading_character() {
-        let builder = completion_test_builder(
-            "\
-import <CURSOR>
-",
-        );
-        builder.build().contains("collections");
+        // Omit the `__pycache__` directory from top-level import completions.
+        CursorTest::builder()
+            .source("main.py", "import <CURSOR>")
+            .source("__pycache__/main.cpython-313.pyc", "")
+            .completion_test_builder()
+            .build()
+            .contains("collections")
+            .not_contains("__pycache__");
     }
 
     #[test]
@@ -7187,6 +7189,21 @@ from os.<CURSOR>
 ",
         );
         builder.build().contains("path").not_contains("abspath");
+    }
+
+    #[test]
+    fn import_statement_skips_pycache() {
+        // Import completions should omit `__pycache__` but keep similarly named namespace packages.
+        CursorTest::builder()
+            .with_site_packages()
+            .source("main.py", "import trio.__py<CURSOR>")
+            .site_packages("trio/__init__.py", "")
+            .site_packages("trio/__pycache__/__init__.cpython-313.pyc", "")
+            .site_packages("trio/__pycache__tools/reader.py", "")
+            .completion_test_builder()
+            .build()
+            .contains("__pycache__tools")
+            .not_contains("__pycache__");
     }
 
     #[test]

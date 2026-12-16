@@ -334,6 +334,21 @@ impl<'a, 'db> ModuleSearchCursor<'a, 'db> {
         let name = entry.file_name()?;
         let at_search_root = self.prefix().is_none();
 
+        // Python normally caches the bytecode for imported modules in a `__pycache__` directory
+        // next to their source files. For example, importing the `trio` package can create a
+        // `.pyc` file for `trio/__init__.py` in `trio/__pycache__`.
+        //
+        // `import trio.__pycache__` can then succeed at runtime because Python treats the directory
+        // as a namespace package even without an `__init__.py` file. The directory usually contains
+        // only generated `.pyc` files, which is why Python projects commonly add `__pycache__/` to
+        // `.gitignore`. It's vanishingly unlikely that a user *actually* wants to import the cache
+        // itself, so we skip the directory here to avoid suggesting that import.
+        //
+        // See https://docs.python.org/3/tutorial/modules.html#compiled-python-files
+        if name == "__pycache__" {
+            return None;
+        }
+
         // Below search roots, initializers define the parent package.
         if !at_search_root && matches!(name, "__init__.py" | "__init__.pyi") {
             return None;
