@@ -8916,15 +8916,21 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             .filter(|_| has_element_context && tcx.kind() != TypeContextKind::CollectionPeer);
         let mut element_bounds = [const { Vec::new() }; N];
 
+        // Each slot uses the same type variable throughout the collection, even across
+        // dictionary unpackings. Look up its identity only when we first use the slot.
+        let mut identities = [None; N];
+
         // Consecutive elements often contribute the same lower bound after literal promotion.
         // Track keys and values separately for dictionaries.
         let mut previous_evidence = [None; N];
         let mut previous_literal = [None; N];
+        let mut previous_input = [None; N];
         for (elts_index, elts) in elts.iter().enumerate() {
             // An unpacking expression for a dictionary.
             if let &[None, Some(value_expr)] = elts.as_slice() {
                 previous_evidence = [None; N];
                 previous_literal = [None; N];
+                previous_input = [None; N];
                 let unpack_ty = infer_elt_expression(self, (1, value_expr, tcx));
 
                 let Some((unpacked_key_ty, unpacked_value_ty)) =
@@ -8950,13 +8956,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     tuple_size_promotion_constraints.record_unpromotable_type(
                         db,
                         env,
-                        key_ty.identity(self.db()),
+                        *identities[0].get_or_insert_with(|| key_ty.identity(db)),
                         unpacked_key_ty.promote(db, env),
                     );
                     tuple_size_promotion_constraints.record_unpromotable_type(
                         db,
                         env,
-                        value_ty.identity(self.db()),
+                        *identities[1].get_or_insert_with(|| value_ty.identity(db)),
                         unpacked_value_ty.promote(db, env),
                     );
 
@@ -8982,7 +8988,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 // Note that unlike when preferring the declared type, we use covariant type
                 // assignments from the type context to potentially _narrow_ the inferred type,
                 // by avoiding promotion.
-                let elt_ty_identity = elt_ty.identity(self.db());
+                let elt_ty_identity = *identities[i].get_or_insert_with(|| elt_ty.identity(db));
 
                 // If the element is a starred expression, we want to apply the type context to each element
                 // in the unpacked expression (which we will store as a tuple when inferring it). We
@@ -9022,6 +9028,24 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 }
                 previous_literal[i] = literal_class;
 
+                // For other elements, the same inferred type gives us the same bound
+                // if we have neither an element context nor an unpacking.
+                let input =
+                    (literal_class.is_none() && elt_tcx.is_none() && !elt.is_starred_expr())
+                        .then_some(inferred_elt_ty);
+                if input.is_some()
+                    && previous_input[i] == input
+                    && let Some(bound) = previous_evidence[i]
+                {
+                    tuple_size_promotion_constraints.record_repeated_bound(
+                        elt_ty_identity,
+                        elt,
+                        bound,
+                    );
+                    continue;
+                }
+                previous_input[i] = input;
+
                 // Simplify the inference based on a non-covariant declared type.
                 let covered_by_context = elt_tcx.is_some_and(|elt_tcx| {
                     !elt_tcx_variance[&elt_ty_identity].is_covariant()
@@ -9055,23 +9079,23 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     element_bounds[i].push(inferred_type_for_typevar);
                 }
 
-                // Only exact tuples depend on the expression for tuple-size promotion.
-                // For example, a variable can block promotion even immediately after a
-                // tuple literal with the same promoted type.
+                // Different types can still agree after promotion.
                 let repeated = previous_evidence[i] == Some(inferred_type_for_typevar);
-                if repeated
-                    && !matches!(inferred_type_for_typevar, Type::NominalInstance(ty) if ty.is_exact_tuple())
-                {
-                    continue;
+                if repeated {
+                    tuple_size_promotion_constraints.record_repeated_bound(
+                        elt_ty_identity,
+                        elt,
+                        inferred_type_for_typevar,
+                    );
+                } else {
+                    tuple_size_promotion_constraints.record_inferred_expression_type(
+                        db,
+                        env,
+                        elt_ty_identity,
+                        elt,
+                        inferred_type_for_typevar,
+                    );
                 }
-
-                tuple_size_promotion_constraints.record_inferred_expression_type(
-                    db,
-                    env,
-                    elt_ty_identity,
-                    elt,
-                    inferred_type_for_typevar,
-                );
 
                 if !covered_by_context && !repeated {
                     if let Some(bounds) = &mut evidence {
