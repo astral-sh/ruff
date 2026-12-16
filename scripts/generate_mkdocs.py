@@ -141,9 +141,9 @@ def generate_rule_metadata(rule_doc: Path) -> None:
     # Get the description and rule code from the rule doc lines.
     rule_code = None
     description = None
-    title_found = False
-    what_it_does_found = False
-    for line in lines:
+    title_index = None
+    what_it_does_index = None
+    for idx, line in enumerate(lines):
         if line == "\n":
             continue
 
@@ -151,27 +151,44 @@ def generate_rule_metadata(rule_doc: Path) -> None:
         #
         # For example: given `# abstract-base-class-without-abstract-method (B024)`,
         # extract the rule code (`B024`).
-        if line.startswith("# "):
-            title_found = True
+        if title_index is None and line.startswith("# "):
+            title_index = idx
             _, separator, code = line.strip().rpartition(" (")
             if separator and code.endswith(")"):
                 rule_code = code[:-1]
 
         if line.startswith("## What it does"):
-            what_it_does_found = True
+            what_it_does_index = idx
             continue  # Skip the '## What it does' line
 
-        if what_it_does_found and description is None:
+        if what_it_does_index is not None and description is None:
             description = line.removesuffix("\n")
 
-        if title_found and description is not None:
+        if title_index is not None and description is not None:
             break
     else:
-        if not title_found:
+        if title_index is None:
             raise ValueError("Missing title line")
 
-        if not what_it_does_found:
+        if what_it_does_index is None:
             raise ValueError(f"Missing '## What it does' in {rule_doc}")
+
+    # Exclude preamble lines between the title and `## What it does` (such as
+    # "Derived from the ... linter." or "Fix is always available.") from the
+    # MkDocs search index so search previews surface "What it does" first.
+    preamble = lines[title_index + 1 : what_it_does_index]
+    if any(line.strip() for line in preamble):
+        lines = [
+            *lines[: title_index + 1],
+            "\n",
+            '<div data-search-exclude markdown="block">\n',
+            "\n",
+            *preamble,
+            "\n",
+            "</div>\n",
+            "\n",
+            *lines[what_it_does_index:],
+        ]
 
     with rule_doc.open("w", encoding="utf-8") as f:
         metadata = ["---", "description: |-", f"  {description}"]
