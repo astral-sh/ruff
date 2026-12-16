@@ -1355,8 +1355,8 @@ reveal_type(f(b""))  # revealed: Unknown
 ```
 
 We currently implement the same behavior when the inferred type of the decorated overload is a union
-of `Unknown` and some function type. In the future, we might want to infer a union of two overload
-sets instead.
+of `Unknown` and the original function type. In the future, we might want to infer a union of two
+overload sets instead.
 
 ```py
 from typing import TypeVar
