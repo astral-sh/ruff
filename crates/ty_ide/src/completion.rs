@@ -3144,6 +3144,11 @@ fn add_import_completions_impl<'db>(
 ) {
     let env = ProgramEnvironment::from_file(completions.program_file);
     for semantic in semantic_completions {
+        // Check the name before looking up module information and documentation.
+        if !completions.query.is_match(semantic.name.as_str()) {
+            continue;
+        }
+
         let module_dependency_kind = module_dependency_kind(&semantic);
         let is_from_type_check_only_module = matches!(
             semantic.ty,
@@ -3157,7 +3162,7 @@ fn add_import_completions_impl<'db>(
         if let Some(module_dependency_kind) = module_dependency_kind {
             builder = builder.module_dependency_kind(module_dependency_kind);
         }
-        completions.add(builder);
+        completions.add_skip_query(builder);
     }
 }
 
