@@ -1,4 +1,4 @@
-//! Diagnostics and display-only fixes for non-exhaustive `match` statements.
+//! Diagnostics and fixes for non-exhaustive `match` statements.
 
 use std::borrow::Cow;
 
@@ -12,9 +12,11 @@ use ruff_python_stdlib::identifiers::is_identifier;
 use ruff_python_trivia::indentation_at_offset;
 use ruff_source_file::{LineRanges, UniversalNewlineIterator, find_newline};
 use ruff_text_size::{Ranged, TextSize};
-use smallvec::SmallVec;
+use smallvec::{SmallVec, smallvec};
 use ty_module_resolver::file_to_module;
+use ty_python_core::expression::ExpressionContext;
 use ty_python_core::place::PlaceExprRef;
+use ty_python_core::predicate::PatternPredicate;
 
 use crate::diagnostic::format_enumeration;
 use crate::importer::ImportRequest;
@@ -24,25 +26,26 @@ use crate::types::display::DisplaySettings;
 use crate::types::enums::enum_member_literals;
 use crate::types::equality::is_same_enum_domain;
 use crate::types::literal::LiteralValueTypeKind;
-use crate::types::{EnumLiteralType, KnownClass, Type, diagnostic::NON_EXHAUSTIVE_MATCH};
-use crate::{Db, FxIndexMap, ProgramEnvironment};
+use crate::types::{
+    EnumLiteralType, KnownClass, Type, diagnostic::NON_EXHAUSTIVE_MATCH,
+    infer_predicate_truthiness, pattern_binding_fallthrough_type,
+};
+use crate::{Db, FxIndexMap, ProgramEnvironment, SemanticModel};
 
 use super::TypeInferenceBuilder;
 
 impl<'db> TypeInferenceBuilder<'db, '_> {
     /// Report values left uncovered by a `match` statement.
     ///
-    /// `subject_type` is the type at the start of the match; `remaining` is the type left after
-    /// all `case` branches have been considered. The diagnostic identifies individual missing
-    /// values when possible and may provide a display-only fix.
+    /// `subject_type` is the original type of the subject. `remaining` is the type left
+    /// after the final case, whose pattern is `last_pattern`.
     pub(super) fn report_non_exhaustive_match(
         &self,
         match_statement: &ast::StmtMatch,
         subject_type: Type<'db>,
+        last_pattern: PatternPredicate<'db>,
         remaining: Type<'db>,
     ) {
-        const MAX_CONCISE_MESSAGE_LENGTH: usize = 300;
-
         let db = self.db();
         let env = self.program_environment();
 
@@ -86,8 +89,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         );
         let display_value =
             |value: &Type<'db>| value.display_literal_value_with(db, env, display_settings.clone());
-        let verbose = db.verbose();
-        let limit = if verbose { usize::MAX } else { 3 };
+        let limit = if db.verbose() { usize::MAX } else { 3 };
 
         let message = if let Some(missing_values) = missing {
             let names = match missing_values {
@@ -127,21 +129,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             "Subject has type `{subject_type_display}`",
         ));
 
-        // Limiting the number of missing values doesn't bound the length of the concise
-        // message. A single literal can be long, and matching string literals can leave a
-        // type like `str & ~Literal["a"] & ~Literal["b"]` with one exclusion per literal.
-        let too_long = |text: &str| !verbose && text.chars().count() > MAX_CONCISE_MESSAGE_LENGTH;
-        if subject_type.is_dynamic()
-            || too_long(&message)
-            || subject_type.is_equivalent_to(db, env, remaining)
-        {
-            let summary =
-                format!("Match is not exhaustive: subject has type `{subject_type_display}`");
-            if too_long(&summary) {
-                diagnostic.set_concise_message("Match is not exhaustive");
-            } else {
-                diagnostic.set_concise_message(summary);
-            }
+        if subject_type.is_dynamic() || subject_type.is_equivalent_to(db, env, remaining) {
+            diagnostic.set_concise_message(format_args!(
+                "Match is not exhaustive: subject has type `{subject_type_display}`",
+            ));
         } else {
             diagnostic.set_concise_message(message);
         }
@@ -223,33 +214,51 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 .info("See https://docs.python.org/3/howto/enum.html#combining-members-of-flag");
         }
 
-        if let Some(fix) =
-            self.non_exhaustive_match_fix(match_statement, missing, &display_settings)
+        let mut guards = match_statement
+            .cases
+            .iter()
+            .filter_map(|case| case.guard.as_deref())
+            .peekable();
+        let has_guard = guards.peek().is_some();
+
+        // We want to highlight the first ambiguous guard in source order. The coverage check
+        // walks cases backwards and can stop before reaching it, so look for it separately.
+        if has_guard
+            && guarded_patterns_cover_remaining(db, env, last_pattern, remaining)
+            && let Some(guard) = guards.find(|guard| {
+                self.expression_truthiness(guard, ExpressionContext::Condition)
+                    .is_ambiguous()
+            })
         {
-            let maybe_s = if matches!(missing, Some([_])) {
-                ""
-            } else {
-                "s"
-            };
-            diagnostic.help(format_args!(
-                "Add a `case` branch for the remaining value{maybe_s}"
+            diagnostic.annotate(self.context.secondary(guard).message(
+                "note: ty does not count a `case` toward exhaustiveness if its guard may be false",
             ));
+            diagnostic.info("This `match` would be exhaustive without guards");
+        }
+
+        if let Some((fix, help)) =
+            self.non_exhaustive_match_fix(match_statement, missing, &display_settings, has_guard)
+        {
+            diagnostic.help(help);
             diagnostic.set_fix(fix);
         }
     }
 
-    /// Suggest a display-only `case` for the remaining values at the end of the match.
+    /// Return a suggested fix and its help text for the missing cases.
     ///
-    /// List the missing values as alternatives if there are at most five and all can be written
-    /// as patterns. Enum members require a dotted name, an unshadowed runtime reference to the
-    /// enum, and a match without guards. Otherwise, use a wildcard. The `case` body raises
-    /// `NotImplementedError` as a placeholder.
+    /// Each new branch raises `NotImplementedError` as a placeholder. If the builtin might
+    /// be shadowed, the suggestion is display-only. Otherwise, it is an unsafe fix.
+    ///
+    /// Use a wildcard unless there are at most five missing values and each can be written as a
+    /// pattern. Enum members require a dotted name, an unshadowed runtime reference to the enum,
+    /// and a match without guards.
     fn non_exhaustive_match_fix(
         &self,
         match_statement: &ast::StmtMatch,
         missing: Option<&[Type<'db>]>,
         display_settings: &DisplaySettings<'db>,
-    ) -> Option<Fix> {
+        has_guard: bool,
+    ) -> Option<(Fix, &'static str)> {
         let db = self.db();
         let env = self.program_environment();
         let source = source_text(db, self.file());
@@ -292,43 +301,74 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             line_ending
         };
 
-        // A guard can change an enum reference before the suggested `case` is reached.
-        let has_guard = match_statement
-            .cases
-            .iter()
-            .any(|case| case.guard.is_some());
+        let explicit_patterns = |values: &[Type<'db>]| {
+            let mut patterns = SmallVec::new();
+            for value in values {
+                // `case 1` matches both `1` and `True`, but `case True` matches only `True`.
+                // Likewise, `case 0` covers both `0` and `False`.
+                if let Some(boolean) = value.as_bool_literal()
+                    && values
+                        .iter()
+                        .any(|other| other.as_int_literal() == Some(i64::from(boolean)))
+                {
+                    continue;
+                }
 
-        let pattern = missing
+                let pattern = if let Some(member) = value.as_enum_literal() {
+                    let name = member.name(db);
+                    // A guard could rebind the enum qualifier between the start of the match
+                    // and the suggested cases.
+                    if has_guard || !is_identifier(name) {
+                        return None;
+                    }
+                    let qualifier = self.enum_qualifier(member, match_statement.start())?;
+                    Either::Left(format!("{qualifier}.{name}"))
+                } else {
+                    Either::Right(value.display_literal_value_with(
+                        db,
+                        env,
+                        display_settings.clone(),
+                    ))
+                };
+                patterns.push(pattern);
+            }
+            Some(patterns)
+        };
+
+        // If any value cannot be named, use one wildcard for all the missing values.
+        // Both the wildcard and a single missing value fit inline in the `SmallVec`.
+        let mut patterns: SmallVec<[_; 1]> = missing
             .filter(|values| values.len() <= 5)
-            .and_then(|values| {
-                values
-                    .iter()
-                    .map(|value| match value.as_enum_literal() {
-                        Some(member) => {
-                            let name = member.name(db);
-                            if has_guard || !is_identifier(name) {
-                                return None;
-                            }
-                            let qualifier = self.enum_qualifier(member, match_statement.start())?;
-                            Some(Either::Left(format!("{qualifier}.{name}")))
-                        }
-                        None => Some(Either::Right(value.display_literal_value_with(
-                            db,
-                            env,
-                            display_settings.clone(),
-                        ))),
-                    })
-                    .collect::<Option<Vec<_>>>()
-                    .map(|patterns| Cow::Owned(patterns.into_iter().join(" | ")))
-            })
-            .unwrap_or(Cow::Borrowed("_"));
+            .and_then(explicit_patterns)
+            .unwrap_or_else(|| smallvec![Either::Left("_".to_string())]);
 
-        let insertion = format!(
-            "{leading_newline}{case_indent}case {pattern}:{line_ending}\
-            {body_indent}raise NotImplementedError(\"TODO\"){line_ending}"
-        );
+        // Give each pattern its own body unless adding more than three cases would at least
+        // double the number of cases in the match.
+        if patterns.len() > 3 && patterns.len() >= match_statement.cases.len() {
+            patterns = smallvec![Either::Left(patterns.iter().join(" | "))];
+        }
 
-        Some(Fix::display_only_edit(Edit::insertion(insertion, end)))
+        let help = match (missing, patterns.len()) {
+            (Some([_]), _) => "Add a `case` branch for the remaining value",
+            (_, 1) => "Add a `case` branch for the remaining values",
+            _ => "Add `case` branches for the remaining values",
+        };
+        let cases = patterns.iter().format_with("", |pattern, f| {
+            f(&format_args!(
+                "{case_indent}case {pattern}:{line_ending}\
+                 {body_indent}raise NotImplementedError(\"TODO\"){line_ending}"
+            ))
+        });
+        let edit = Edit::insertion(format!("{leading_newline}{cases}"), end);
+        let fix = if SemanticModel::new(db, self.program_file()).definitely_has_builtin_binding(
+            "NotImplementedError",
+            match_statement.subject.as_ref().into(),
+        ) {
+            Fix::unsafe_edit(edit)
+        } else {
+            Fix::display_only_edit(edit)
+        };
+        Some((fix, help))
     }
 
     /// Find an in-scope reference to the enum class for a suggested `case`.
@@ -416,6 +456,34 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         Some(Either::Right(qualifier))
     }
+}
+
+/// Return whether ignoring guards of unknown truthiness would make the match exhaustive.
+///
+/// `remaining` is the subject type after all unguarded cases and cases with always-true
+/// guards have been accounted for.
+fn guarded_patterns_cover_remaining<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    last_pattern: PatternPredicate<'db>,
+    mut remaining: Type<'db>,
+) -> bool {
+    // For guards of unknown truthiness, subtract the values covered by the pattern alone.
+    // A guard known to be false cannot contribute to exhaustiveness.
+    for pattern in std::iter::successors(Some(last_pattern), |p| p.previous_predicate(db)) {
+        if let Some(guard) = pattern.guard(db)
+            && infer_predicate_truthiness(db, guard).is_ambiguous()
+        {
+            remaining = pattern_binding_fallthrough_type(db, env, pattern.kind(db), remaining);
+            if remaining.is_never() {
+                return true;
+            }
+        }
+    }
+
+    // Use the cheap `is_never()` check in the loop, then check equivalence once at the end
+    // to catch types such as an alias for `Never`.
+    remaining.is_equivalent_to(db, env, Type::Never)
 }
 
 /// Return whether `ty` includes a flag type that can have unnamed combinations.
