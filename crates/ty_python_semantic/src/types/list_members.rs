@@ -34,13 +34,13 @@ pub(crate) fn all_end_of_scope_members<'db>(
     db: &'db dyn Db,
     scope_id: ScopeId<'db>,
 ) -> impl Iterator<Item = MemberWithDefinition<'db>> + 'db {
-    end_of_scope_members_matching(db, scope_id, |_| true)
+    end_of_scope_members_matching(db, scope_id, NameFilter::All)
 }
 
 fn end_of_scope_members_matching<'a, 'db: 'a>(
     db: &'db dyn Db,
     scope_id: ScopeId<'db>,
-    matches: impl Fn(&str) -> bool + Copy + 'a,
+    filter: NameFilter<'a>,
 ) -> impl Iterator<Item = MemberWithDefinition<'db>> + 'a {
     let env = ProgramEnvironment::from_scope(scope_id);
 
@@ -52,7 +52,7 @@ fn end_of_scope_members_matching<'a, 'db: 'a>(
         .all_end_of_scope_symbol_declarations()
         .filter_map(move |(symbol_id, declarations)| {
             let symbol = table.symbol(symbol_id);
-            if !matches(symbol.name()) {
+            if !filter.matches(symbol.name()) {
                 return None;
             }
             let place_result = place_from_declarations(db, &env, declarations);
@@ -74,7 +74,7 @@ fn end_of_scope_members_matching<'a, 'db: 'a>(
         .chain(use_def_map.all_end_of_scope_symbol_bindings().filter_map(
             move |(symbol_id, bindings)| {
                 let symbol = table.symbol(symbol_id);
-                if !matches(symbol.name()) {
+                if !filter.matches(symbol.name()) {
                     return None;
                 }
                 let PlaceWithDefinition {
@@ -200,12 +200,19 @@ enum MemberAccess {
     Instance,
 }
 
+/// Which member names to include when collecting attributes.
 #[derive(Clone, Copy)]
-struct NameFilter<'a>(Option<&'a dyn Fn(&str) -> bool>);
+pub(crate) enum NameFilter<'a> {
+    All,
+    Matching(&'a dyn Fn(&str) -> bool),
+}
 
 impl NameFilter<'_> {
     fn matches(self, name: &str) -> bool {
-        self.0.is_none_or(|filter| filter(name))
+        match self {
+            Self::All => true,
+            Self::Matching(predicate) => predicate(name),
+        }
     }
 }
 
@@ -258,8 +265,8 @@ impl<'db> MemberCollector<'_, 'db> {
             .map(|ty| all_members(self.db, self.env, ty))
             .reduce(combine)
             .unwrap_or_default();
-        if let Some(filter) = self.filter.0 {
-            members.retain(|member| filter(&member.name));
+        if let NameFilter::Matching(predicate) = self.filter {
+            members.retain(|member| predicate(&member.name));
         }
         self.members.extend(members);
     }
@@ -559,10 +566,7 @@ impl<'db> MemberCollector<'_, 'db> {
             }
 
             let parent_scope = parent.body_scope(db);
-            let filter = self.filter;
-            for memberdef in
-                end_of_scope_members_matching(db, parent_scope, |name| filter.matches(name))
-            {
+            for memberdef in end_of_scope_members_matching(db, parent_scope, self.filter) {
                 self.insert_if_defined(memberdef.member.name, memberdef.member.is_type_check_only);
             }
 
@@ -916,14 +920,14 @@ pub fn all_members<'db>(
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> FxHashSet<Member<'db>> {
-    members_matching(db, env, ty, None)
+    members_matching(db, env, ty, NameFilter::All)
 }
 
 pub(crate) fn members_matching<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
-    filter: Option<&dyn Fn(&str) -> bool>,
+    filter: NameFilter<'_>,
 ) -> FxHashSet<Member<'db>> {
     let mut members = FxHashSet::default();
     MemberCollector {
@@ -931,7 +935,7 @@ pub(crate) fn members_matching<'db>(
         env,
         receiver: ty,
         members: &mut members,
-        filter: NameFilter(filter),
+        filter,
     }
     .collect();
     members
