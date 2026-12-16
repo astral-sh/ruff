@@ -605,7 +605,7 @@ reveal_type(x3)  # revealed: list[A]
 ```
 
 If no specialization fits, removing `None` can still leave a single list type to guide element
-inference. With two list types, neither supplies a preferred type for `default()`.
+inference. With two list types, we use the union of their element types as context for `default()`.
 
 ```py
 def default[T]() -> T:
@@ -615,7 +615,7 @@ def default[T]() -> T:
 single: list[int] | None = [1, "x", reveal_type(default())]  # revealed: int
 
 # error: [invalid-assignment]
-mixed: list[int] | list[str] | None = [1, "x", reveal_type(default())]  # revealed: Unknown
+mixed: list[int] | list[str] | None = [1, "x", reveal_type(default())]  # revealed: int | str
 ```
 
 Even if multiple dictionary specializations remain, an unpacked mapping receives the union with
@@ -3189,7 +3189,7 @@ the other operand can provide type context for the literal. The fresh collection
 additional element types without widening the type of an existing collection.
 
 ```py
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Literal, TypedDict, reveal_type
 
@@ -3256,6 +3256,13 @@ def widened_non_empty_fallback(values: list[int] | None) -> None:
     reveal_type(result)  # revealed: (list[int] & ~AlwaysFalsy) | list[int | None]
     result.append(1)  # ok
     result.append(None)  # error: [invalid-argument-type]
+
+def sequence_fallback(values: Sequence[int] | None) -> None:
+    reveal_type(values or ["x"])  # revealed: (Sequence[int] & ~AlwaysFalsy) | list[str]
+
+def mapping_fallback(values: Mapping[Key, int], flag: bool) -> None:
+    result = values if flag else {"foo": "x"}
+    reveal_type(result)  # revealed: Mapping[Key, int] | dict[Literal["foo", "bar"], str]
 
 def nested_dict_fallback(rows: list[dict[Key, int]] | None) -> None:
     for row in rows or [{"foo": "missing"}]:

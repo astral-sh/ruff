@@ -4979,12 +4979,12 @@ impl<'db> CandidateSolutions<'db> {
         hints
     }
 
-    /// Returns the upper bounds on a type variable across all viable paths.
-    pub(super) fn upper_bounds_for(
+    /// Returns the bounds on a type variable across all viable paths.
+    pub(super) fn bounds_for(
         &self,
         db: &'db dyn Db,
         typevar: BoundTypeVarInstance<'db>,
-    ) -> impl Iterator<Item = Type<'db>> + Clone {
+    ) -> impl Iterator<Item = &CandidateTypeVarSolution<'db>> + Clone {
         let paths = match self {
             Self::Constrained(paths) => paths.as_ref(),
             Self::Unconstrained | Self::Unsatisfiable => &[],
@@ -4994,7 +4994,6 @@ impl<'db> CandidateSolutions<'db> {
             .filter(|path| matches!(path.validity, SolutionValidity::Valid))
             .flat_map(|path| path.typevars.iter())
             .filter(move |bounds| bounds.bound_typevar.is_same_typevar_as(db, typevar))
-            .flat_map(CandidateTypeVarSolution::upper_bounds)
     }
 
     /// Widen the inferred arguments for the next pass only when one viable path permits

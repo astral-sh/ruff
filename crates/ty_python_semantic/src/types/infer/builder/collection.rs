@@ -725,14 +725,18 @@ impl<'db, 'expr, 'a, const N: usize> CollectionInferenceBuilder<'db, '_, 'expr, 
             return Some(ty);
         }
 
-        // A peer supplies element types the fresh collection can also hold, not a
-        // requirement that the collection be assignable to the peer.
-        if self.tcx.kind() == TypeContextKind::CollectionPeer {
-            for (typevar, hint) in self.generic_context.variables(db).zip(self.element_hints) {
-                if let Some(hint) = hint {
-                    self.specialization_builder()
-                        .infer(Type::TypeVar(typevar), hint)
-                        .ok()?;
+        // Preserve the element types a peer requires the fresh collection to accept.
+        // A covariant peer supplies only an upper bound, not another element type.
+        if self.tcx.kind() == TypeContextKind::CollectionPeer
+            && let Some(paths) = self.context_bounds
+        {
+            for typevar in self.generic_context.variables(db) {
+                for bounds in paths.bounds_for(db, typevar) {
+                    if let Some(lower) = bounds.inference_lower() {
+                        self.specialization_builder()
+                            .infer(Type::TypeVar(typevar), lower)
+                            .ok()?;
+                    }
                 }
             }
         }
@@ -932,7 +936,9 @@ fn element_constraints<'db, 'c>(
             // annotated literal doesn't mask a promotable occurrence of the same value.
             let ty = if let Some(paths) = context_bounds {
                 // Until we select a path, promotion must respect every path's upper bounds.
-                let uppers = paths.upper_bounds_for(db, typevar);
+                let uppers = paths
+                    .bounds_for(db, typevar)
+                    .flat_map(|bounds| bounds.upper_bounds());
                 let promoted = elements.iter().map(|elt| {
                     elt.promote_collection_element_type(db, env, Some(uppers.clone()), false, false)
                 });
