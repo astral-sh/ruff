@@ -459,27 +459,27 @@ def unreachable_yield():
 reveal_type(unreachable_yield())  # revealed: GeneratorType[Literal[1], Any, Literal["done"]]
 ```
 
-### Delegating to other generators
+### `yield from`
 
-`source()` yields a `Request` and returns an `int`. The `yield from` expression forwards the
-`Request` to the caller and evaluates to the `int` stored in `result`.
+A `yield from` expression delegates to another generator, yielding all of its values and returning its final result.
 
 ```py
-class Request: ...
-
-def source():
-    answer = yield Request()
-    return len(answer)
-
-def delegating():
-    result = yield from source()
-    reveal_type(result)  # revealed: int
-
-    yield from (1, 2, 3)
-
+def numbers():
+    yield from (1, 2, "three")
     return "done"
 
-reveal_type(delegating())  # revealed: GeneratorType[Request | Literal[1, 2, 3], Any, Literal["done"]]
+reveal_type(numbers())  # revealed: GeneratorType[Literal[1, 2, "three"], Any, Literal["done"]]
+```
+
+This also works if the called generator itself needs to be inferred.
+
+```py
+def numbers_delegated():
+    result = yield from numbers()
+    reveal_type(result)  # revealed: Literal["done"]
+    return "also done"
+
+reveal_type(numbers_delegated())  # revealed: GeneratorType[Literal[1, 2, "three"], Any, Literal["also done"]]
 ```
 
 ### Recursive generators

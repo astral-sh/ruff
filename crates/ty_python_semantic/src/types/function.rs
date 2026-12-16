@@ -1405,20 +1405,22 @@ impl<'db> InferredReturnType<'db> {
     ) -> Self {
         let (previous_yield, previous_return) = match previous {
             // The initial cycle value is `Plain(Divergent)` for every function kind.
-            Self::Plain(ty) | Self::Coroutine { return_ty: ty } => (ty, ty),
+            Self::Plain(ty) if ty.is_divergent() => (Some(ty), Some(ty)),
+            Self::Plain(ty) | Self::Coroutine { return_ty: ty } => (None, Some(ty)),
             Self::Generator {
                 yield_ty,
                 return_ty,
                 ..
-            } => (yield_ty, return_ty),
-            Self::AsyncGenerator { yield_ty, .. } => (yield_ty, yield_ty),
+            } => (Some(yield_ty), Some(return_ty)),
+            Self::AsyncGenerator { yield_ty, .. } => (Some(yield_ty), None),
         };
-        let normalize_return = |ty: Type<'db>| ty.cycle_normalized(db, env, previous_return, cycle);
-        let normalize_yield = |ty: Type<'db>| ty.cycle_normalized(db, env, previous_yield, cycle);
+        let normalize = |ty: Type<'db>, previous: Option<Type<'db>>| {
+            previous.map_or(ty, |prev| ty.cycle_normalized(db, env, prev, cycle))
+        };
         match self {
-            Self::Plain(ty) => Self::Plain(normalize_return(ty)),
+            Self::Plain(ty) => Self::Plain(normalize(ty, previous_return)),
             Self::Coroutine { return_ty } => Self::Coroutine {
-                return_ty: normalize_return(return_ty),
+                return_ty: normalize(return_ty, previous_return),
             },
             Self::Generator {
                 yield_ty,
@@ -1426,15 +1428,15 @@ impl<'db> InferredReturnType<'db> {
                 overridable,
             } => Self::Generator {
                 overridable,
-                yield_ty: normalize_yield(yield_ty),
-                return_ty: normalize_return(return_ty),
+                yield_ty: normalize(yield_ty, previous_yield),
+                return_ty: normalize(return_ty, previous_return),
             },
             Self::AsyncGenerator {
                 yield_ty,
                 overridable,
             } => Self::AsyncGenerator {
                 overridable,
-                yield_ty: normalize_yield(yield_ty),
+                yield_ty: normalize(yield_ty, previous_yield),
             },
         }
     }
@@ -2098,18 +2100,18 @@ impl<'db> FunctionType<'db> {
                 return wrap_if_coroutine(generalize_local_types(ty));
             }
 
-            // The type of a `yield` expression describes what is sent back into the
-            // generator. Look up its operand to find out what the generator yields.
             let yielded = yields.iter().filter_map(|node| {
                 let expr = node.node(&module);
                 if !is_range_reachable(db, index, scope_id, expr.range()) {
                     return None;
                 }
                 match expr {
-                    ast::Expr::Yield(yield_expr) => Some(yield_expr.value.as_deref().map_or_else(
-                        || Type::none(db, &env),
-                        |value| inference.expression_type(value),
-                    )),
+                    ast::Expr::Yield(ast::ExprYield { value: None, .. }) => {
+                        Some(Type::none(db, &env))
+                    }
+                    ast::Expr::Yield(ast::ExprYield {
+                        value: Some(value), ..
+                    }) => Some(inference.expression_type(value)),
                     ast::Expr::YieldFrom(delegate) => Some(
                         inference
                             .expression_type(delegate.value.as_ref())
