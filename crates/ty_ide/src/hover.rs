@@ -13,7 +13,9 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 use std::fmt::{self, Display};
 use ty_python_core::ProgramFile;
 use ty_python_semantic::ProgramEnvironment;
-use ty_python_semantic::types::ide_support::{resolved_call_signature, typed_dict_key_hover};
+use ty_python_semantic::types::ide_support::{
+    resolved_call_definition, resolved_call_signature, typed_dict_key_hover,
+};
 use ty_python_semantic::types::{KnownInstanceType, SpecialFormType, Type, TypeVarVariance};
 
 use ty_python_semantic::{SemanticModel, TypeQualifiers};
@@ -79,8 +81,8 @@ pub fn hover<'db>(
     let docs = if keyword_argument.is_some() || typed_dict_key.is_some() {
         None
     } else if let GotoTarget::Call { call, .. } = goto_target {
-        resolved_call_signature(&model, call)
-            .and_then(|details| docstring_for_call_definition(db, details.definition?))
+        resolved_call_definition(&model, call)
+            .and_then(|definition| docstring_for_call_definition(db, definition))
             .or_else(|| {
                 // Fall back to the goto-definition targets. This is what
                 // surfaces the class docstring for a constructor call like
