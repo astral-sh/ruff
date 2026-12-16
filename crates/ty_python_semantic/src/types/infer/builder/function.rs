@@ -985,6 +985,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         mut first_annotation_already_inferred: bool,
     ) {
         self.context.inference_flags |= InferenceFlags::IN_PARAMETER_ANNOTATION;
+        // Even a repeated variadic parameter without a binding can have an annotation.
         for item in &parameters.items {
             let Some(annotation) = item.as_ref().annotation() else {
                 continue;

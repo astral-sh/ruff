@@ -54,3 +54,20 @@ fn positional_parameter_after_kwargs() {
     assert_eq!(written.collect::<Vec<_>>(), ["kw", "x", "args", "y"]);
     assert_eq!(bound.collect::<Vec<_>>(), ["x", "args", "y", "kw"]);
 }
+
+#[test]
+fn repeated_variadic_parameters() {
+    let parameters = function_parameters("def f(*first, *second, **old, **last): ...");
+    let written = parameters.iter().map(|p| p.name().as_str());
+    let bound = parameters
+        .iter_in_binding_order()
+        .map(|p| p.name().as_str());
+    assert_eq!(
+        written.collect::<Vec<_>>(),
+        ["first", "second", "old", "last"]
+    );
+    assert_eq!(bound.collect::<Vec<_>>(), ["first", "last"]);
+    assert_eq!(parameters.len(), parameters.iter().count());
+    assert!(parameters.includes("second"));
+    assert!(parameters.includes("old"));
+}

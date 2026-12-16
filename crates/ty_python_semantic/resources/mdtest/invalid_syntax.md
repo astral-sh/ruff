@@ -258,6 +258,34 @@ match 0:
     case first | second first:
 ```
 
+## Repeated variadic parameters
+
+When a signature contains repeated variadic parameters, ty checks every annotation. Only the first
+`*args` and the last `**kwargs` bind names in the function body.
+
+```py
+# error: [invalid-syntax] "Only one '*' parameter allowed"
+# error: [invalid-syntax] "Parameter cannot follow var-keyword parameter"
+# error: [unresolved-reference] "Name `Missing` used when not defined"
+def f(*args: int, *other: Missing, **extra: bytes, **kwargs: bool):
+    reveal_type(args)  # revealed: tuple[int, ...]
+    reveal_type(kwargs)  # revealed: dict[str, bool]
+    other  # error: [unresolved-reference]
+    extra  # error: [unresolved-reference]
+```
+
+## Global declaration after a repeated variadic parameter
+
+A `global` declaration only conflicts with a parameter that binds its name.
+
+```py
+other = 1
+
+# error: [invalid-syntax] "Only one '*' parameter allowed"
+def g(*args, *other):
+    global other  # ok
+```
+
 ## Invalid annotation
 
 ### `typing.Callable`

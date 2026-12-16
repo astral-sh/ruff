@@ -3338,7 +3338,7 @@ impl<'src> Parser<'src> {
         let snapshot = self.parameter_scratch.snapshot();
         let mut slash_index = None;
         let mut seen_vararg = false;
-        let mut last_kwarg = None;
+        let mut seen_kwarg = false;
 
         let mut seen_default_param = false; // `a=10`
         let mut seen_keyword_only_separator = false; // `*`
@@ -3350,7 +3350,7 @@ impl<'src> Parser<'src> {
         self.parse_comma_separated_list(RecoveryContextKind::Parameters(function_kind), |parser| {
             let param_start = parser.node_start();
 
-            if last_kwarg.is_some() {
+            if seen_kwarg {
                 // test_err params_follows_var_keyword_param
                 // def foo(**kwargs, a, /, b=10, *, *args): ...
                 parser.add_error(
@@ -3395,13 +3395,10 @@ impl<'src> Parser<'src> {
                             );
                         }
 
-                        // Keep the first variadic positional parameter when recovering from duplicates.
-                        if !seen_vararg {
-                            parser
-                                .parameter_scratch
-                                .push(ast::ParameterItem::Vararg(param));
-                            seen_vararg = true;
-                        }
+                        seen_vararg = true;
+                        parser
+                            .parameter_scratch
+                            .push(ast::ParameterItem::Vararg(param));
 
                         last_keyword_only_separator_range = None;
                     } else {
@@ -3443,7 +3440,7 @@ impl<'src> Parser<'src> {
                         parser.parse_parameter(param_start, function_kind, AllowStarAnnotation::No);
                     let param_double_star_range = parser.node_range(double_star_range.start());
 
-                    if last_kwarg.is_some() {
+                    if seen_kwarg {
                         // test_err params_multiple_kwargs
                         // def foo(a, **kwargs1, **kwargs2): ...
                         parser.add_error(
@@ -3476,7 +3473,7 @@ impl<'src> Parser<'src> {
                         );
                     }
 
-                    last_kwarg = Some(parser.parameter_scratch.len_since(&snapshot));
+                    seen_kwarg = true;
                     parser
                         .parameter_scratch
                         .push(ast::ParameterItem::Kwarg(param));
@@ -3604,20 +3601,19 @@ impl<'src> Parser<'src> {
             self.expect(TokenKind::Rpar);
         }
 
-        let retained = self.parameter_scratch.drain_snapshot(snapshot);
-        let mut items = Vec::with_capacity(retained.len());
-        for (i, item) in retained.enumerate() {
-            match item {
+        let items = self
+            .parameter_scratch
+            .drain_snapshot(snapshot)
+            .enumerate()
+            .map(|(i, item)| match item {
                 ast::ParameterItem::PositionalOrKeyword(param)
                     if slash_index.is_some_and(|slash| i < slash) =>
                 {
-                    items.push(ast::ParameterItem::PositionalOnly(param));
+                    ast::ParameterItem::PositionalOnly(param)
                 }
-                // Keep the last variadic keyword parameter when recovering from duplicates.
-                ast::ParameterItem::Kwarg(_) if Some(i) != last_kwarg => {}
-                item => items.push(item),
-            }
-        }
+                item => item,
+            })
+            .collect();
         ast::Parameters {
             range: self.node_range(start),
             node_index: AtomicNodeIndex::NONE,

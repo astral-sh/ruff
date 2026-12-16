@@ -3436,6 +3436,7 @@ impl Parameters {
         })
     }
 
+    /// Returns the first `*args` parameter, even if error recovery preserved more than one.
     pub fn vararg(&self) -> Option<&Parameter> {
         self.items.iter().find_map(|item| match item {
             ParameterItem::Vararg(p) => Some(p),
@@ -3443,6 +3444,7 @@ impl Parameters {
         })
     }
 
+    /// Returns the last `**kwargs` parameter, even if error recovery preserved more than one.
     pub fn kwarg(&self) -> Option<&Parameter> {
         self.items.iter().rev().find_map(|item| match item {
             ParameterItem::Kwarg(p) => Some(p),
@@ -3492,7 +3494,7 @@ impl Parameters {
         })
     }
 
-    /// Visits parameters that can have defaults and returns `*args` and `**kwargs`.
+    /// Visits parameters that can have defaults and returns the first `*args` and last `**kwargs`.
     /// Callers that process variadic parameters last can do so in the same pass.
     pub fn split_variadic<'a>(
         &'a self,
@@ -3537,7 +3539,7 @@ impl Parameters {
             .position(|p| p.parameter.name.as_str() == name)
     }
 
-    /// Iterates parameters in source order.
+    /// Iterates all parameters in source order, including repeated `*args` and `**kwargs`.
     pub fn iter(
         &self,
     ) -> impl DoubleEndedIterator<Item = AnyParameterRef<'_>> + ExactSizeIterator + FusedIterator + Clone
@@ -3546,6 +3548,9 @@ impl Parameters {
     }
 
     /// Iterates parameters in argument-binding order, preserving their roles.
+    ///
+    /// In recovered signatures, only the first `*args` and the last `**kwargs` bind.
+    /// Use [`Self::iter`] to visit every written parameter.
     pub fn items_in_binding_order(&self) -> impl DoubleEndedIterator<Item = &ParameterItem> {
         // Only malformed signatures need regrouping. In `def f(**kw, x)`, `x`
         // still occupies the first positional slot, even though it follows `**kw`.
@@ -3585,6 +3590,7 @@ impl Parameters {
         self.items_in_binding_order().map(ParameterItem::as_ref)
     }
 
+    /// Returns the number of written parameters, including repeated variadic parameters.
     pub fn len(&self) -> usize {
         self.items.len()
     }

@@ -136,6 +136,18 @@ Module(
                                     annotation: None,
                                 },
                             ),
+                            Vararg(
+                                Parameter {
+                                    range: 82..88,
+                                    node_index: NodeIndex(None),
+                                    name: Identifier {
+                                        id: Name("args2"),
+                                        range: 83..88,
+                                        node_index: NodeIndex(None),
+                                    },
+                                    annotation: None,
+                                },
+                            ),
                             KeywordOnly(
                                 ParameterWithDefault {
                                     range: 90..91,
@@ -249,6 +261,18 @@ Module(
                                         annotation: None,
                                     },
                                     default: None,
+                                },
+                            ),
+                            Vararg(
+                                Parameter {
+                                    range: 123..129,
+                                    node_index: NodeIndex(None),
+                                    name: Identifier {
+                                        id: Name("args2"),
+                                        range: 124..129,
+                                        node_index: NodeIndex(None),
+                                    },
+                                    annotation: None,
                                 },
                             ),
                         ],
