@@ -414,46 +414,72 @@ def _():
         reveal_type(value)  # revealed: Literal[1]
 ```
 
-### Yield expressions
+### Yield-type inference
 
-A bare `yield` contributes `None`. Only reachable yields in the generator's own body contribute to
-its yield type.
+The inferred yield type of a generator is the union of the types of all (reachable) `yield` expressions in its body:
 
 ```py
-def values(flag: bool):
-    def inner():
-        yield "nested"
+def yield_both(x: int, y: str):
+    yield x
+    yield y
 
-    if flag:
+reveal_type(yield_both(1, "a"))  # revealed: GeneratorType[int | str, Any, None]
+```
+
+A bare `yield` adds `None` to the inferred yield type:
+
+```py
+def yield_value_and_none(x: int):
+    yield x
+    yield
+
+reveal_type(yield_value_and_none(1))  # revealed: GeneratorType[int | None, Any, None]
+```
+
+A potentially-reachable `yield` expression also contributes:
+
+```py
+def yield_maybe(x: int):
+    if x > 0:
+        yield x
+    else:
         yield
-    received = yield 1
-    return 2
-    yield "unreachable"
 
-reveal_type(values(True))  # revealed: GeneratorType[None | Literal[1], Any, Literal[2]]
+reveal_type(yield_maybe(1))  # revealed: GeneratorType[int | None, Any, None]
+```
+
+An unreachable `yield` expression does not contribute to the inferred yield type:
+
+```py
+def unreachable_yield():
+    yield 1
+    return "done"
+    yield 2
+
+reveal_type(unreachable_yield())  # revealed: GeneratorType[Literal[1], Any, Literal["done"]]
 ```
 
 ### Delegating to other generators
 
-`yield from` contributes the delegated iterable's element type. The expression itself evaluates to
-the delegated generator's return value.
+`source()` yields a `Request` and returns an `int`. The `yield from` expression forwards the
+`Request` to the caller and evaluates to the `int` stored in `result`.
 
 ```py
-from collections.abc import Generator
-
 class Request: ...
 
-def annotated() -> Generator[Request, str, int]:
+def source():
     answer = yield Request()
     return len(answer)
 
 def delegating():
-    result = yield from annotated()
+    result = yield from source()
     reveal_type(result)  # revealed: int
-    yield from ("extra",)
+
+    yield from (1, 2, 3)
+
     return "done"
 
-reveal_type(delegating())  # revealed: GeneratorType[Request | Literal["extra"], Any, Literal["done"]]
+reveal_type(delegating())  # revealed: GeneratorType[Request | Literal[1, 2, 3], Any, Literal["done"]]
 ```
 
 ### Recursive generators
