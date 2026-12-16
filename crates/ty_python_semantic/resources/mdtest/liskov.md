@@ -1050,6 +1050,41 @@ info: incompatible return types: `str` is not assignable to `int`
 info: This violates the Liskov Substitution Principle
 ```
 
+### Conditional declarations
+
+An inherited conflict should point to the first reachable declaration of the method.
+
+```pyi
+class Conditional:
+    if False:
+        def method(self) -> int: ...
+
+    else:
+        def method(self) -> str: ...
+
+class ReturnsInt:
+    def method(self) -> int: ...
+
+class Conflict(Conditional, ReturnsInt): ...  # snapshot: incompatible-method-override
+```
+
+```snapshot
+error[incompatible-method-override]: Base classes for class `Conflict` define method `method` incompatibly
+  --> src/mdtest_snippet.pyi:11:7
+   |
+ 6 |         def method(self) -> str: ...
+   |             ------ `Conditional.method` defined here
+ 7 |
+ 8 | class ReturnsInt:
+ 9 |     def method(self) -> int: ...
+   |         ------ `ReturnsInt.method` defined here
+10 |
+11 | class Conflict(Conditional, ReturnsInt): ...  # snapshot: incompatible-method-override
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `Conditional.method` is incompatible with `ReturnsInt.method`
+info: incompatible return types: `str` is not assignable to `int`
+info: This violates the Liskov Substitution Principle
+```
+
 ### Empty bases do not hide conflicts
 
 An empty base can appear before, between, or after the bases that define the conflicting methods.

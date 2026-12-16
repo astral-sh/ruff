@@ -219,7 +219,7 @@ use ty_python_core::{
     BindingWithConstraints, DeclarationWithConstraint, DeclarationsIterator, EvaluationMode,
     FileScopeId, NarrowingEvaluator, PredicateNarrowingTargets, ScopedDefinitionId, SemanticIndex,
     Truthiness, UseDefMap,
-    definition::{DefinitionKind, DefinitionState},
+    definition::{Definition, DefinitionKind, DefinitionState},
     expression::Expression,
     narrowing_constraints::{
         InteriorNode as NarrowingNode, NarrowingConstraints, ScopedNarrowingConstraint,
@@ -2387,7 +2387,10 @@ pub(crate) trait DeclarationsIteratorExtension<'db> {
         predicate: impl FnMut(DefinitionState<'db>) -> bool,
     ) -> bool;
 
-    /// Return the first reachable declaration that matches the passed in predicate function.
+    /// Return the first reachable definition, skipping undeclared and deleted entries.
+    fn first_reachable_definition(self, db: &'db dyn Db) -> Option<Definition<'db>>;
+
+    /// Return the order of the first reachable declaration that matches the predicate.
     fn first_reachable_declaration_order(
         self,
         db: &'db dyn Db,
@@ -2405,49 +2408,43 @@ impl<'db> DeclarationsIteratorExtension<'db> for DeclarationsIterator<'_, 'db> {
     }
 
     fn any_reachable(
-        mut self,
+        self,
         db: &'db dyn Db,
         mut predicate: impl FnMut(DefinitionState<'db>) -> bool,
     ) -> bool {
-        let predicates = self.predicates();
-        let reachability_constraints = self.reachability_constraints();
+        find_map_reachable(db, self, |decl| predicate(decl.declaration).then_some(())).is_some()
+    }
 
-        self.any(
-            |DeclarationWithConstraint {
-                 declaration,
-                 reachability_constraint,
-                 ..
-             }| {
-                predicate(declaration)
-                    && !reachability_constraints
-                        .evaluate(db, predicates, reachability_constraint)
-                        .is_always_false()
-            },
-        )
+    fn first_reachable_definition(self, db: &'db dyn Db) -> Option<Definition<'db>> {
+        find_map_reachable(db, self, |decl| decl.declaration.definition())
     }
 
     fn first_reachable_declaration_order(
-        mut self,
+        self,
         db: &'db dyn Db,
         mut predicate: impl FnMut(DefinitionState<'db>) -> bool,
     ) -> Option<ScopedDefinitionId> {
-        let reachability_predicates = self.predicates();
-        let reachability_constraints = self.reachability_constraints();
-
-        self.find_map(
-            |DeclarationWithConstraint {
-                 declaration,
-                 declaration_order,
-                 reachability_constraint,
-             }| {
-                (predicate(declaration)
-                    && !reachability_constraints
-                        .evaluate(db, reachability_predicates, reachability_constraint)
-                        .is_always_false())
-                .then_some(declaration_order)
-            },
-        )
+        find_map_reachable(db, self, |decl| {
+            predicate(decl.declaration).then_some(decl.declaration_order)
+        })
     }
+}
+
+/// Filter candidates before evaluating reachability, which can trigger type inference.
+fn find_map_reachable<'db, T>(
+    db: &'db dyn Db,
+    mut declarations: DeclarationsIterator<'_, 'db>,
+    mut f: impl FnMut(&DeclarationWithConstraint<'db>) -> Option<T>,
+) -> Option<T> {
+    let predicates = declarations.predicates();
+    let constraints = declarations.reachability_constraints();
+    declarations.find_map(|decl| {
+        let value = f(&decl)?;
+        (!constraints
+            .evaluate(db, predicates, decl.reachability_constraint)
+            .is_always_false())
+        .then_some(value)
+    })
 }
 
 #[cfg(test)]
