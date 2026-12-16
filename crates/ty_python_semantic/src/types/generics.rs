@@ -1428,6 +1428,32 @@ impl<'db> Specialization<'db> {
         self.fields(db).tuple_inner
     }
 
+    /// Check whether disjoint literal arguments rule out subtyping in both directions.
+    ///
+    /// Every argument must satisfy its variance check. Materialization preserves a
+    /// literal argument even when it changes other arguments, so one disjoint pair
+    /// suffices for covariance, contravariance, or invariance. Inferred bivariance
+    /// defaults to covariance. Tuples compare their elements instead.
+    pub(super) fn has_incomparable_literal_argument(self, db: &'db dyn Db, other: Self) -> bool {
+        let left = self.fields(db);
+        let right = other.fields(db);
+        if left.tuple_inner.is_some()
+            || right.tuple_inner.is_some()
+            || left.materialization_kind.is_some()
+            || right.materialization_kind.is_some()
+        {
+            return false;
+        }
+
+        left.types
+            .iter()
+            .zip(right.types.iter())
+            .any(|(a, b)| match (a, b) {
+                (Type::LiteralValue(a), Type::LiteralValue(b)) => a.is_disjoint_from(db, *b),
+                _ => false,
+            })
+    }
+
     /// Merge cycle iterations that differ only by gradual `Unknown` type arguments.
     ///
     /// Known argument mismatches are not merged because doing so would be unsound for invariant

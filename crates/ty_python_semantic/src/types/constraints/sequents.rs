@@ -24,8 +24,8 @@ use crate::types::typevar::TypeVarSet;
 use crate::types::variance::VarianceInferable;
 use crate::types::visitor::{TypeCollector, TypeVisitor, walk_type_with_recursion_guard};
 use crate::types::{
-    ApplySpecialization, ApplyTypeMappingVisitor, BoundTypeVarInstance, IntersectionType, Type,
-    TypeContext, TypeMapping, TypeVarVariance, UnionType,
+    ApplySpecialization, ApplyTypeMappingVisitor, BoundTypeVarInstance, ClassType,
+    IntersectionType, Type, TypeContext, TypeMapping, TypeVarVariance, UnionType,
 };
 use crate::{Db, Program, ProgramEnvironment};
 
@@ -488,6 +488,21 @@ impl<'db> SequentMap<'db> {
             let incomparable = match (left.bound, right.bound) {
                 (Type::LiteralValue(left), Type::LiteralValue(right)) => {
                     left.is_disjoint_from(db, right)
+                }
+                // The cheap disjointness check never rules out a pair of nominal instances.
+                // For the same generic class, subtyping and union simplification both compare
+                // the specializations directly. For example, frozenset[Literal["a"]] and
+                // frozenset[Literal["b"]] are incomparable even though both admit the empty set.
+                (Type::NominalInstance(left), Type::NominalInstance(right)) => {
+                    if let Some(ClassType::Generic(left)) = left.ordinary_class(db)
+                        && let Some(ClassType::Generic(right)) = right.ordinary_class(db)
+                        && left.origin(db) == right.origin(db)
+                    {
+                        left.specialization(db)
+                            .has_incomparable_literal_argument(db, right.specialization(db))
+                    } else {
+                        false
+                    }
                 }
                 // The cheap disjointness check never rules out a pair of callables.
                 // Their parameter lists can still rule out both subtype relations.
