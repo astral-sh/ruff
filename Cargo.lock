@@ -1948,7 +1948,6 @@ dependencies = [
  "indexmap",
  "insta",
  "memchr",
- "path-slash",
  "regex",
  "ruff_db",
  "ruff_diagnostics",
