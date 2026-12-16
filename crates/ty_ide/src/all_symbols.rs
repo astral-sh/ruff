@@ -1,6 +1,7 @@
 use compact_str::CompactString;
 use rayon::prelude::*;
 use ruff_db::files::File;
+use ruff_text_size::TextRange;
 use ty_module_resolver::{Module, all_modules};
 use ty_project::{Db, parallel::ParallelIteratorExt};
 use ty_python_core::ProgramFile;
@@ -58,9 +59,10 @@ pub fn all_symbols<'db>(
             );
             let _entered = symbols_for_file_span.entered();
 
+            let module_name = name.as_str();
             let mut symbols = vec![];
-            if query.is_match_symbol_name(module.name(db)) {
-                symbols.push(AllSymbolInfo::from_module(db, module, file));
+            if query.is_match_symbol_name(module_name) {
+                symbols.push(AllSymbolInfo::from_module(module_name, module, file));
             }
             for (_, symbol) in symbols_for_file_global_only(db, program_file).search(query) {
                 // Test functions (starting with `test_`) in third-party
@@ -69,8 +71,8 @@ pub fn all_symbols<'db>(
                     continue;
                 }
                 symbols.push(AllSymbolInfo::from_non_module_symbol(
-                    db,
-                    symbol.to_owned(),
+                    module_name,
+                    symbol,
                     module,
                     file,
                 ));
@@ -90,7 +92,7 @@ pub struct AllSymbolInfo<'db> {
     /// The symbol information.
     ///
     /// When absent, this implies the symbol is the module itself.
-    symbol: Option<SymbolInfo<'static>>,
+    symbol: Option<ModuleMember>,
     /// The fully qualified name of this symbol.
     qualified: CompactString,
     /// The module containing the symbol.
@@ -102,20 +104,40 @@ pub struct AllSymbolInfo<'db> {
     file: File,
 }
 
+/// Information about a module member. We store its name as part of the qualified name
+/// so we can sort by both names without copying the member name or looking up the module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ModuleMember {
+    /// Byte offset of the dot separating the module and member names in `qualified`.
+    /// The indexed name for a dotted import can itself contain dots.
+    separator: usize,
+    kind: SymbolKind,
+    deprecated: bool,
+    imported_from: Option<ImportedFrom>,
+    name_range: TextRange,
+    full_range: TextRange,
+}
+
 impl<'db> AllSymbolInfo<'db> {
     fn from_non_module_symbol(
-        db: &'_ dyn Db,
-        symbol: SymbolInfo<'static>,
+        module_name: &str,
+        symbol: SymbolInfo<'_>,
         module: Module<'db>,
         file: File,
     ) -> AllSymbolInfo<'db> {
-        let qualified = compact_str::format_compact!(
-            "{module_name}.{name}",
-            module_name = module.name(db),
-            name = symbol.name,
-        );
+        let mut qualified = CompactString::with_capacity(module_name.len() + 1 + symbol.name.len());
+        qualified.push_str(module_name);
+        qualified.push('.');
+        qualified.push_str(&symbol.name);
         AllSymbolInfo {
-            symbol: Some(symbol),
+            symbol: Some(ModuleMember {
+                separator: module_name.len(),
+                kind: symbol.kind,
+                deprecated: symbol.deprecated,
+                imported_from: symbol.imported_from,
+                name_range: symbol.name_range,
+                full_range: symbol.full_range,
+            }),
             qualified,
             module,
             file,
@@ -123,10 +145,10 @@ impl<'db> AllSymbolInfo<'db> {
     }
 
     /// Creates a new symbol referencing an entire module.
-    fn from_module(db: &'_ dyn Db, module: Module<'db>, file: File) -> AllSymbolInfo<'db> {
+    fn from_module(module_name: &str, module: Module<'db>, file: File) -> AllSymbolInfo<'db> {
         AllSymbolInfo {
             symbol: None,
-            qualified: module.name(db).as_str().into(),
+            qualified: module_name.into(),
             module,
             file,
         }
@@ -139,7 +161,9 @@ impl<'db> AllSymbolInfo<'db> {
     /// In this case, if the caller needs a symbol name, they
     /// should use `AllSymbolInfo::module().name()`.
     pub fn name_in_file(&self) -> Option<&str> {
-        self.symbol.as_ref().map(|symbol| &*symbol.name)
+        self.symbol
+            .as_ref()
+            .map(|member| &self.qualified[member.separator + 1..])
     }
 
     /// Returns the fully qualified name for this symbol.
@@ -150,6 +174,18 @@ impl<'db> AllSymbolInfo<'db> {
     /// just the full absolute module name itself.
     pub fn qualified(&self) -> &str {
         &self.qualified
+    }
+
+    /// The name matched against the query.
+    fn name(&self) -> &str {
+        self.name_in_file().unwrap_or_else(|| self.qualified())
+    }
+
+    fn module_name(&self) -> &str {
+        match &self.symbol {
+            Some(member) => &self.qualified[..member.separator],
+            None => self.qualified(),
+        }
     }
 
     /// Returns the "kind" of this symbol.
@@ -351,9 +387,7 @@ mod merge {
         /// in this group.
         fn add(&mut self, sym: AllSymbolInfo<'db>) {
             assert!(
-                self.name().is_none_or(
-                    |name| name == sym.name_in_file().unwrap_or_else(|| sym.qualified())
-                ),
+                self.name().is_none_or(|name| name == sym.name()),
                 "expected name of symbol provided to match the name of other symbols in this group",
             );
             if sym.imported_from().is_none() {
@@ -517,7 +551,7 @@ mod merge {
             self.origin
                 .first()
                 .or_else(|| self.reexport.first())
-                .map(|sym| sym.name_in_file().unwrap_or_else(|| sym.qualified()))
+                .map(AllSymbolInfo::name)
         }
     }
 
@@ -526,27 +560,10 @@ mod merge {
         sym1: &'a AllSymbolInfo<'_>,
         sym2: &'a AllSymbolInfo<'_>,
     ) -> std::cmp::Ordering {
-        let name1 = sym1
-            .name_in_file()
-            .unwrap_or_else(|| sym1.module().name(db).as_str());
-        let name2 = sym2
-            .name_in_file()
-            .unwrap_or_else(|| sym2.module().name(db).as_str());
-        let ord = name1.cmp(name2);
-        if !ord.is_eq() {
-            return ord;
-        }
-
-        let mod1 = sym1.module().name(db).as_str();
-        let mod2 = sym2.module().name(db).as_str();
-        let ord = mod1.cmp(mod2);
-        if !ord.is_eq() {
-            return ord;
-        }
-
-        let path1 = sym1.file.path(db).as_str();
-        let path2 = sym2.file.path(db).as_str();
-        path1.cmp(path2)
+        sym1.name()
+            .cmp(sym2.name())
+            .then_with(|| sym1.module_name().cmp(sym2.module_name()))
+            .then_with(|| sym1.file.path(db).as_str().cmp(sym2.file.path(db).as_str()))
     }
 }
 
@@ -1111,32 +1128,13 @@ def test_helper_xyzxyzxyz():
                 return "No symbols found".to_string();
             }
 
-            self.render_diagnostics(symbols.into_iter().map(|symbol_info| AllSymbolDiagnostic {
-                db: &self.db,
-                symbol_info,
-            }))
+            self.render_diagnostics(symbols)
         }
     }
 
-    struct AllSymbolDiagnostic<'db> {
-        db: &'db dyn Db,
-        symbol_info: AllSymbolInfo<'db>,
-    }
-
-    impl IntoDiagnostic for AllSymbolDiagnostic<'_> {
+    impl IntoDiagnostic for AllSymbolInfo<'_> {
         fn into_diagnostic(self) -> Diagnostic {
-            let symbol_kind_str = self.symbol_info.kind().to_string();
-
-            let info_text = format!(
-                "{} {}",
-                symbol_kind_str,
-                self.symbol_info.name_in_file().unwrap_or_else(|| self
-                    .symbol_info
-                    .module()
-                    .name(self.db)
-                    .as_str())
-            );
-
+            let info_text = format!("{} {}", self.kind().to_string(), self.name());
             let sub = SubDiagnostic::new(SubDiagnosticSeverity::Info, info_text);
 
             let mut main = Diagnostic::new(
@@ -1145,8 +1143,8 @@ def test_helper_xyzxyzxyz():
                 "AllSymbolInfo".to_string(),
             );
 
-            let mut span = Span::from(self.symbol_info.file());
-            if let Some(ref symbol) = self.symbol_info.symbol {
+            let mut span = Span::from(self.file());
+            if let Some(ref symbol) = self.symbol {
                 span = span.with_range(symbol.name_range);
             }
             main.annotate(Annotation::primary(span));
