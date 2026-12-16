@@ -2745,7 +2745,8 @@ note: This suggestion may be incorrect or produce invalid syntax. It requires ma
 ## Referring to enum members in suggested patterns
 
 A suggested pattern in an autofix needs a name that refers to the enum at runtime. A name that works
-in an annotation might be unavailable or refer to a different object inside the `match`.
+in an annotation might be unavailable, refer to a different object, or be illegal in a pattern at
+the point where we insert the new `case`. If we can't find a usable name, we suggest `case _:`.
 
 ### Enums defined in the same file
 
@@ -2991,6 +2992,84 @@ help: Add a `case` branch for the remaining value
 note: This is an unsafe fix and may change runtime behavior
 ```
 
+An enum can be named `_`, but Python treats `_` as a wildcard in a pattern, so `case _.RED:` is a
+syntax error.
+
+`underscore.py`:
+
+```py
+from enum import Enum
+
+class _(Enum):
+    RED = 1
+
+def describe(value: _ | None) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case None:
+            pass
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: enum variant `_.RED` is not covered
+ --> src/underscore.py:7:11
+  |
+4 |     RED = 1
+  |     --- enum variant `_.RED` is not covered
+5 |
+6 | def describe(value: _ | None) -> None:
+7 |     match value:  # snapshot: non-exhaustive-match
+  |           ^^^^^ Subject has type `_ | None`
+help: Add a `case` branch for the remaining value
+   |
+8  |         case None:
+   -             pass
+9  +             pass
+10 +         case _:
+11 +             raise NotImplementedError("TODO")
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+The annotation on `describe` refers to `Color` in `outer`. Adding `case Color.RED:` inside
+`describe` would use `Color` in the function body before `nonlocal Color`, which Python rejects even
+if the case never runs.
+
+`nonlocal_enum.py`:
+
+```py
+from enum import Enum
+
+def outer() -> None:
+    class Color(Enum):
+        RED = 1
+
+    def describe(value: Color | None) -> None:
+        match value:  # snapshot: non-exhaustive-match
+            case None:
+                pass
+        nonlocal Color
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: enum variant `Color.RED` is not covered
+ --> src/nonlocal_enum.py:8:15
+  |
+5 |         RED = 1
+  |         --- enum variant `Color.RED` is not covered
+6 |
+7 |     def describe(value: Color | None) -> None:
+8 |         match value:  # snapshot: non-exhaustive-match
+  |               ^^^^^ Subject has type `Color | None`
+help: Add a `case` branch for the remaining value
+   |
+10 |                 pass
+11 +             case _:
+12 +                 raise NotImplementedError("TODO")
+13 |         nonlocal Color
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
 ### Imported enums
 
 We can import the enum under an alias or give its module an alias. Both forms let us refer to the
@@ -3202,6 +3281,131 @@ help: Add `case` branches for the remaining values
 note: This is an unsafe fix and may change runtime behavior
 ```
 
+With `import colors as _`, `_.Color` works in the annotation, but `case _.Color.RED:` is a syntax
+error.
+
+`underscore_module.py`:
+
+```py
+import colors as _
+
+def describe(value: _.Color | None) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case None:
+            pass
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` and `Color.BLUE` are not covered
+ --> src/underscore_module.py:4:11
+  |
+4 |     match value:  # snapshot: non-exhaustive-match
+  |           ^^^^^ Subject has type `Color | None`
+  |
+ ::: src/colors.py:4:5
+  |
+4 |     RED = 1
+  |     --- enum variant `Color.RED` is not covered
+5 |     BLUE = 2
+  |     ---- enum variant `Color.BLUE` is not covered
+help: Add a `case` branch for the remaining values
+  |
+5 |         case None:
+  -             pass
+6 +             pass
+7 +         case _:
+8 +             raise NotImplementedError("TODO")
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+As with `nonlocal`, Python rejects a use of `Hue` in the function body before `global Hue`. Adding
+`case Hue.RED:` would introduce such a use.
+
+`global_alias.py`:
+
+```py
+from colors import Color as Hue
+
+def describe(value: Hue | None) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case None:
+            pass
+    global Hue
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` and `Color.BLUE` are not covered
+ --> src/global_alias.py:4:11
+  |
+4 |     match value:  # snapshot: non-exhaustive-match
+  |           ^^^^^ Subject has type `Color | None`
+  |
+ ::: src/colors.py:4:5
+  |
+4 |     RED = 1
+  |     --- enum variant `Color.RED` is not covered
+5 |     BLUE = 2
+  |     ---- enum variant `Color.BLUE` is not covered
+help: Add a `case` branch for the remaining values
+  |
+6 |             pass
+7 +         case _:
+8 +             raise NotImplementedError("TODO")
+9 |     global Hue
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+The defining module can delete the enum's original name while keeping an alias. A pattern using
+`renamed.Color.RED` would then raise `AttributeError`. We look up imports by the enum's original
+name, so we suggest `case _:` even though `case renamed.Hue.RED:` would work.
+
+`renamed.py`:
+
+```py
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+
+Hue = Color
+del Color
+```
+
+`deleted_name.py`:
+
+```py
+import renamed
+
+def describe(value: renamed.Hue | None) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case None:
+            pass
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: enum variant `Color.RED` is not covered
+ --> src/deleted_name.py:4:11
+  |
+4 |     match value:  # snapshot: non-exhaustive-match
+  |           ^^^^^ Subject has type `Color | None`
+  |
+ ::: src/renamed.py:4:5
+  |
+4 |     RED = 1
+  |     --- enum variant `Color.RED` is not covered
+help: Add a `case` branch for the remaining value
+  |
+5 |         case None:
+  -             pass
+6 +             pass
+7 +         case _:
+8 +             raise NotImplementedError("TODO")
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
 Here the annotation refers to the enum, but by the time the `match` runs, `palette.Color` has been
 redefined to `None`.
 
@@ -3239,6 +3443,57 @@ help: Add a `case` branch for the remaining values
 9  +         case _:
 10 +             raise NotImplementedError("TODO")
    |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+If we set `pkg.colors` to `None`, a pattern like `case pkg.colors.Color.RED:` would fail when Python
+tries to look up `Color` on `None`.
+
+`pkg/__init__.py`:
+
+```py
+```
+
+`pkg/colors.py`:
+
+```py
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+```
+
+`reassigned_module.py`:
+
+```py
+import pkg.colors
+
+def describe(value: pkg.colors.Color | None) -> None:
+    pkg.colors = None  # ty: ignore[invalid-assignment]
+    match value:  # snapshot: non-exhaustive-match
+        case None:
+            pass
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: enum variant `Color.RED` is not covered
+ --> src/reassigned_module.py:5:11
+  |
+5 |     match value:  # snapshot: non-exhaustive-match
+  |           ^^^^^ Subject has type `Color | None`
+  |
+ ::: src/pkg/colors.py:4:5
+  |
+4 |     RED = 1
+  |     --- enum variant `Color.RED` is not covered
+help: Add a `case` branch for the remaining value
+  |
+6 |         case None:
+  -             pass
+7 +             pass
+8 +         case _:
+9 +             raise NotImplementedError("TODO")
+  |
 note: This is an unsafe fix and may change runtime behavior
 ```
 

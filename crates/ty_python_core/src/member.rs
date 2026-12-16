@@ -170,6 +170,27 @@ pub(crate) struct MemberExpr {
 }
 
 impl MemberExpr {
+    /// Build an attribute path from a dotted name such as `pkg.colors.Color`.
+    /// Return `None` for a bare name, which denotes a symbol.
+    pub(super) fn from_dotted_name(name: &str) -> Option<Self> {
+        let (root, attributes) = name.split_once('.')?;
+        // Give `parts` room for the root name plus one entry per attribute so it stays
+        // inline whenever the segment metadata fits in `SmallSegments`.
+        let mut parts: SmallVec<[_; INLINE_MAX_SEGMENTS + 1]> = SmallVec::new();
+        let mut segments = SmallVec::new();
+        parts.push(root);
+        let mut offset = root.text_len();
+        for attribute in attributes.split('.') {
+            segments.push(SegmentInfo::new(SegmentKind::Attribute, offset));
+            parts.push(attribute);
+            offset += attribute.text_len();
+        }
+        Some(Self {
+            path: CharStr::concat(&parts),
+            segments: Segments::from_vec(segments),
+        })
+    }
+
     /// Build a member path from an attribute or a supported subscript.
     pub(super) fn try_from_expr(expression: ast::ExprRef<'_>) -> Option<Self> {
         // Direct attribute accesses have one segment. Avoid collecting and copying

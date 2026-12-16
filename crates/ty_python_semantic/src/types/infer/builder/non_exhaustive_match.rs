@@ -14,15 +14,17 @@ use ruff_python_stdlib::identifiers::is_identifier;
 use ruff_python_trivia::indentation_at_offset;
 use ruff_source_file::{LineRanges, UniversalNewlineIterator, find_newline};
 use ruff_text_size::{Ranged, TextSize};
+use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
 use ty_module_resolver::file_to_module;
-use ty_python_core::place::PlaceExprRef;
+use ty_python_core::place::PlaceExpr;
 use ty_python_core::predicate::PatternPredicate;
+use ty_python_core::symbol::Symbol;
+use ty_python_core::{place_table, use_def_map};
 
 use crate::diagnostic::format_enumeration;
 use crate::importer::ImportRequest;
 use crate::types::class::{ClassLiteral, DynamicEnumLiteral};
-use crate::types::cyclic::{ActiveRecursionDetector, TypeIdentity};
 use crate::types::display::DisplaySettings;
 use crate::types::enums::enum_member_literals;
 use crate::types::equality::{ComparisonSoundnessPolicy, equality_truthiness, is_same_enum_domain};
@@ -30,7 +32,7 @@ use crate::types::literal::LiteralValueTypeKind;
 use crate::types::match_pattern::value_pattern_fallthrough_type;
 use crate::types::visitor::any_over_type_expanding_aliases;
 use crate::types::{
-    EnumLiteralType, IntersectionType, KnownClass, Type, diagnostic::NON_EXHAUSTIVE_MATCH,
+    CycleDetector, IntersectionType, KnownClass, Type, diagnostic::NON_EXHAUSTIVE_MATCH,
     infer_predicate_truthiness, pattern_binding_fallthrough_type,
 };
 use crate::{Db, FxIndexMap, ProgramEnvironment, SemanticModel};
@@ -422,14 +424,23 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         let explicit_patterns = |values: &[Type<'db>]| {
             let mut patterns = SmallVec::new();
+            let mut qualifiers = FxHashMap::default();
             for value in self.distinct_pattern_values(remaining, values)? {
                 let pattern = if let Some(member) = value.as_enum_literal() {
+                    let name = member.name(db);
                     // A guard could rebind the enum qualifier between the start of the match
                     // and the suggested cases.
-                    if has_guard {
+                    if has_guard || !is_identifier(name) {
                         return None;
                     }
-                    Either::Left(self.enum_member_pattern(member, match_statement.start())?)
+                    let class = member.enum_class(db);
+                    let qualifier = qualifiers
+                        .entry(class)
+                        .or_insert_with(|| {
+                            self.enum_pattern_qualifier(class, match_statement.start())
+                        })
+                        .as_deref()?;
+                    Either::Left(format!("{qualifier}.{name}"))
                 } else {
                     Either::Right(value.display_literal_value_with(
                         db,
@@ -537,27 +548,33 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         Some(patterns)
     }
 
-    /// Return a pattern such as `Color.RED` if the enum member can be named at the match site.
+    /// Return a name for the enum in a suggested pattern, e.g. `palette.Color` in
+    /// `case palette.Color.RED:`.
     ///
-    /// Reuse a local definition or an existing runtime import, including an alias. Return `None`
-    /// if the member name is not a valid identifier, the enum name is shadowed or reassigned,
-    /// or the pattern would require a new import.
-    fn enum_member_pattern(&self, member: EnumLiteralType<'db>, at: TextSize) -> Option<String> {
+    /// Reuse the defining name in this file or an existing import, which may be aliased.
+    /// Return `None` if the name is shadowed, reassigned, or unsuitable for a value pattern.
+    fn enum_pattern_qualifier(&self, class: ClassLiteral<'db>, at: TextSize) -> Option<String> {
         let db = self.db();
-        let member_name = member.name(db);
-        if !is_identifier(member_name) {
-            return None;
-        }
-
-        let class = member.enum_class(db);
         let definition = class.definition(db)?;
         let definition_scope = definition.file_scope(db);
         let current_scope = self.scope().file_scope_id(db);
+        let symbol_id = definition.place(db).as_symbol()?;
+        let use_def = use_def_map(db, definition.scope(db));
 
-        if definition.file(db) == self.file() {
-            let symbol_id = definition.place(db).as_symbol()?;
-            let symbol = self.index.place_table(definition_scope).symbol(symbol_id);
-            let name = symbol.name();
+        // Both the local lookup and the importer use the enum's defining name. An alias
+        // can still refer to the enum after that name has been rebound or deleted.
+        let bound = use_def
+            .end_of_scope_symbol_bindings(symbol_id)
+            .as_single()?
+            .binding
+            .definition()?;
+        if bound != definition {
+            return None;
+        }
+
+        let table = place_table(db, definition.scope(db));
+        let name = table.symbol(symbol_id).name();
+        let qualifier = if definition.file(db) == self.file() {
             let visible_scope =
                 self.index
                     .visible_ancestor_scopes(current_scope)
@@ -581,9 +598,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             }
 
             // A forward reference in an annotation can set `is_reassigned` even if the
-            // class is the only binding. Ignore the initial unbound state when looking for
-            // other bindings, then require the enum to be bound at the end of the scope.
-            let use_def = self.index.use_def_map(db, definition_scope);
+            // class is the only binding. Check the reachable definitions directly, ignoring
+            // the initial unbound state.
             if !use_def
                 .reachable_symbol_bindings(symbol_id)
                 .all(|binding| binding.binding.is_undefined_or(|bound| bound == definition))
@@ -591,48 +607,56 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 return None;
             }
 
-            let bound_definition = use_def
-                .end_of_scope_symbol_bindings(symbol_id)
-                .as_single()?
-                .binding
-                .definition()?;
-            return (bound_definition == definition).then(|| format!("{name}.{member_name}"));
-        }
-
-        if !definition_scope.is_global() {
-            return None;
-        }
-
-        let module = file_to_module(db, class.program_file(db).resolver_file(db))?;
-        let name = definition.name(db)?;
-
-        let action = self.context.importer().import_for_diagnostic(
-            ImportRequest::import_from(module.name(db), &name),
-            current_scope,
-            at,
-        )?;
-
-        if action.import().is_some() {
-            return None;
-        }
-
-        let qualifier = action.symbol_text();
-        for member in self
-            .index
-            .visible_ancestor_scopes(current_scope)
-            .flat_map(|(scope, _)| self.index.place_table(scope).members())
-        {
-            if !PlaceExprRef::from(member).is_bound() {
-                continue;
-            }
-
-            let bound = member.to_string();
-            if qualifier == bound || qualifier.starts_with(&format!("{bound}.")) {
+            name.to_string()
+        } else {
+            if !definition_scope.is_global() {
                 return None;
             }
+
+            let module = file_to_module(db, class.program_file(db).resolver_file(db))?;
+            let action = self.context.importer().import_for_diagnostic(
+                ImportRequest::import_from(module.name(db), name),
+                current_scope,
+                at,
+            )?;
+            if action.import().is_some() {
+                return None;
+            }
+            action.symbol_text().to_owned()
+        };
+
+        // The first component of a value pattern cannot be the wildcard `_`. A `global`
+        // or `nonlocal` declaration could follow the match, making a reference to that
+        // name here a syntax error.
+        let root = qualifier.split('.').next()?;
+        if root == "_"
+            || self
+                .index
+                .place_table(current_scope)
+                .symbol_by_name(root)
+                .is_some_and(Symbol::has_scope_declaration)
+        {
+            return None;
         }
 
-        Some(format!("{qualifier}.{member_name}"))
+        // The importer checks the root name `pkg`. An assignment to `pkg.colors` or
+        // `pkg.colors.Color` can also change what `pkg.colors.Color` refers to.
+        if qualifier.contains('.') {
+            let place = PlaceExpr::from_dotted_name(&qualifier);
+            for (scope, _) in self.index.visible_ancestor_scopes(current_scope) {
+                let table = self.index.place_table(scope);
+                if table
+                    .place_id(&place)
+                    .into_iter()
+                    .chain(table.parents(&place))
+                    .any(|id| id.is_member() && table.place(id).is_bound())
+                {
+                    return None;
+                }
+            }
+        }
+
+        Some(qualifier)
     }
 }
 
@@ -724,121 +748,129 @@ fn finite_values<'db>(
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> Option<Vec<Type<'db>>> {
-    /// Enumerate `ty`, returning `None` if its type identity is already being expanded.
+    // Three inline slots balance detector size against heap allocations for active visits.
+    // In 115 calls to `finite_values` in `non_exhaustive_match.md`, the third slot reduced
+    // the number of calls where the active visit stack spilled to the heap from 12 to 4.
+    // A fourth slot reduced it to 1. Each extra slot added 64 bytes per detector on aarch64
+    // Linux. Ecosystem profiling also led to a capacity of three for single `Type` keys in
+    // https://github.com/astral-sh/ruff/pull/26181.
+    type FiniteValuesVisitor<'db> = CycleDetector<'db, (), Type<'db>, Option<Vec<Type<'db>>>, 3>;
+
+    /// Enumerate the possible literal values of `ty`, returning `None` on cycles.
+    /// Reuse completed expansions because a type variable's bound can reach the same
+    /// alias along exponentially many paths.
     fn visit<'db>(
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
-        active: &ActiveRecursionDetector<TypeIdentity<'db>>,
+        visitor: &FiniteValuesVisitor<'db>,
     ) -> Option<Vec<Type<'db>>> {
-        active.visit(
-            &ty.to_type_identity(db),
-            || None,
-            || match ty {
-                Type::Union(union) => {
-                    // Different union elements can yield the same value with different flags.
-                    // For example, `True` is promotable when expanding `bool` and unpromotable
-                    // in `Literal[True]`. Key by literal kind to ignore these flags and keep
-                    // each value's first occurrence. Only Python's `None` has no literal kind here.
-                    let mut values = FxIndexMap::default();
-                    for element in union.elements(db) {
-                        for value in visit(db, env, *element, active)? {
-                            values.entry(value.as_literal_value_kind()).or_insert(value);
-                        }
+        match ty {
+            Type::Union(union) => visitor.visit(db, ty, || {
+                // Different union elements can yield the same value with different flags.
+                // For example, `True` is promotable when expanding `bool` and unpromotable
+                // in `Literal[True]`. Key by literal kind to ignore these flags and keep
+                // each value's first occurrence. Only Python's `None` has no literal kind here.
+                let mut values = FxIndexMap::default();
+                for element in union.elements(db) {
+                    for value in visit(db, env, *element, visitor)? {
+                        values.entry(value.as_literal_value_kind()).or_insert(value);
                     }
-                    Some(values.into_values().collect())
                 }
+                Some(values.into_values().collect())
+            }),
 
-                Type::Intersection(intersection) => {
-                    let candidates = intersection
-                        .positive(db)
-                        .iter()
-                        .find_map(|element| visit(db, env, *element, active))?;
-                    Some(
-                        candidates
-                            .into_iter()
-                            .filter(|candidate| !candidate.is_disjoint_from(db, env, ty))
-                            .collect(),
-                    )
-                }
+            Type::Intersection(intersection) => visitor.visit(db, ty, || {
+                let candidates = intersection
+                    .positive(db)
+                    .iter()
+                    .find_map(|element| visit(db, env, *element, visitor))?;
+                Some(
+                    candidates
+                        .into_iter()
+                        .filter(|candidate| !candidate.is_disjoint_from(db, env, ty))
+                        .collect(),
+                )
+            }),
 
-                Type::NominalInstance(_) if ty.is_none(db) => Some(vec![ty]),
+            Type::NominalInstance(_) if ty.is_none(db) => Some(vec![ty]),
 
-                Type::NominalInstance(_) if ty.is_bool(db) => {
-                    Some(vec![Type::bool_literal(true), Type::bool_literal(false)])
-                }
+            Type::NominalInstance(_) if ty.is_bool(db) => {
+                Some(vec![Type::bool_literal(true), Type::bool_literal(false)])
+            }
 
-                Type::NominalInstance(instance) => {
-                    Some(enum_member_literals(db, instance.class_literal(db, env), None)?.collect())
-                }
+            Type::NominalInstance(instance) => {
+                Some(enum_member_literals(db, instance.class_literal(db, env), None)?.collect())
+            }
 
-                Type::LiteralValue(literal) => match literal.kind() {
-                    LiteralValueTypeKind::Int(_)
-                    | LiteralValueTypeKind::Bool(_)
-                    | LiteralValueTypeKind::String(_)
-                    | LiteralValueTypeKind::Bytes(_)
-                    | LiteralValueTypeKind::Enum(_) => Some(vec![ty]),
-                    LiteralValueTypeKind::LiteralString => None,
-                },
-
-                Type::EnumComplement(complement) => {
-                    let mut values = Vec::new();
-                    for value in complement.remaining_literal_types(db, env) {
-                        if !value.is_never() {
-                            values.extend(visit(db, env, value, active)?);
-                        }
-                    }
-                    Some(values)
-                }
-
-                Type::TypeAlias(alias) => visit(db, env, alias.value_type(db), active),
-
-                Type::Recursive(recursive) => {
-                    let unfolded = recursive
-                        .unfold(db, &recursive.environment(db))
-                        .into_unfolded()?;
-                    visit(db, env, unfolded, active)
-                }
-
-                Type::TypeVar(typevar) => {
-                    let bounds = typevar.typevar(db).bound_or_constraints(db, env)?;
-                    visit(db, env, bounds.as_type(db, env), active)
-                }
-
-                Type::NewTypeInstance(newtype) => {
-                    visit(db, env, newtype.concrete_base_type(db), active)
-                }
-
-                Type::Dynamic(_)
-                | Type::Divergent(_)
-                | Type::RecursiveVar(_)
-                | Type::Never
-                | Type::FunctionLiteral(_)
-                | Type::BoundMethod(_)
-                | Type::KnownBoundMethod(_)
-                | Type::WrapperDescriptor(_)
-                | Type::DataclassDecorator(_)
-                | Type::DataclassTransformer(_)
-                | Type::Callable(_)
-                | Type::ModuleLiteral(_)
-                | Type::ClassLiteral(_)
-                | Type::GenericAlias(_)
-                | Type::SubclassOf(_)
-                | Type::ProtocolInstance(_)
-                | Type::SpecialForm(_)
-                | Type::KnownInstance(_)
-                | Type::PropertyInstance(_)
-                | Type::SlotDescriptor(_)
-                | Type::AlwaysTruthy
-                | Type::AlwaysFalsy
-                | Type::BoundSuper(_)
-                | Type::TypeIs(_)
-                | Type::TypeGuard(_)
-                | Type::TypeForm(_)
-                | Type::TypedDict(_) => None,
+            Type::LiteralValue(literal) => match literal.kind() {
+                LiteralValueTypeKind::Int(_)
+                | LiteralValueTypeKind::Bool(_)
+                | LiteralValueTypeKind::String(_)
+                | LiteralValueTypeKind::Bytes(_)
+                | LiteralValueTypeKind::Enum(_) => Some(vec![ty]),
+                LiteralValueTypeKind::LiteralString => None,
             },
-        )
+
+            Type::EnumComplement(complement) => visitor.visit(db, ty, || {
+                let mut values = Vec::new();
+                for value in complement.remaining_literal_types(db, env) {
+                    if !value.is_never() {
+                        values.extend(visit(db, env, value, visitor)?);
+                    }
+                }
+                Some(values)
+            }),
+
+            Type::TypeAlias(alias) => {
+                visitor.visit(db, ty, || visit(db, env, alias.value_type(db), visitor))
+            }
+
+            Type::Recursive(recursive) => visitor.visit(db, ty, || {
+                let unfolded = recursive
+                    .unfold(db, &recursive.environment(db))
+                    .into_unfolded()?;
+                visit(db, env, unfolded, visitor)
+            }),
+
+            Type::TypeVar(typevar) => visitor.visit(db, ty, || {
+                let bounds = typevar.typevar(db).bound_or_constraints(db, env)?;
+                visit(db, env, bounds.as_type(db, env), visitor)
+            }),
+
+            Type::NewTypeInstance(newtype) => visitor.visit(db, ty, || {
+                visit(db, env, newtype.concrete_base_type(db), visitor)
+            }),
+
+            Type::Dynamic(_)
+            | Type::Divergent(_)
+            | Type::RecursiveVar(_)
+            | Type::Never
+            | Type::FunctionLiteral(_)
+            | Type::BoundMethod(_)
+            | Type::KnownBoundMethod(_)
+            | Type::WrapperDescriptor(_)
+            | Type::DataclassDecorator(_)
+            | Type::DataclassTransformer(_)
+            | Type::Callable(_)
+            | Type::ModuleLiteral(_)
+            | Type::ClassLiteral(_)
+            | Type::GenericAlias(_)
+            | Type::SubclassOf(_)
+            | Type::ProtocolInstance(_)
+            | Type::SpecialForm(_)
+            | Type::KnownInstance(_)
+            | Type::PropertyInstance(_)
+            | Type::SlotDescriptor(_)
+            | Type::AlwaysTruthy
+            | Type::AlwaysFalsy
+            | Type::BoundSuper(_)
+            | Type::TypeIs(_)
+            | Type::TypeGuard(_)
+            | Type::TypeForm(_)
+            | Type::TypedDict(_) => None,
+        }
     }
 
-    visit(db, env, ty, &ActiveRecursionDetector::default())
+    visit(db, env, ty, &FiniteValuesVisitor::new(None))
 }

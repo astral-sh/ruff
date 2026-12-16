@@ -2972,7 +2972,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             self.infer_body(body);
         }
 
+        // As a micro-optimization, skip the narrowing query when an unguarded
+        // irrefutable pattern already guarantees that the match is exhaustive.
         if self.context.is_lint_enabled(&NON_EXHAUSTIVE_MATCH)
+            && let Some(last_case) = cases.last()
+            && (last_case.guard.is_some() || !last_case.pattern.is_irrefutable())
             && let Some(last_pattern) = self.index.last_match_pattern(subject)
         {
             let remaining =

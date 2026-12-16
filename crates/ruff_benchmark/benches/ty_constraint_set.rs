@@ -11,7 +11,9 @@ use ty_project::metadata::python_version::SupportedPythonVersion;
 
 mod ty_shared;
 
-use ty_shared::{Case, setup_micro_case, setup_micro_case_inner, setup_rayon};
+use ty_shared::{
+    Case, MicroCaseOptions, setup_micro_case, setup_micro_case_with_options, setup_rayon,
+};
 
 fn setup_micro_case_venv(name: &str, dependencies: &[&str]) -> PathBuf {
     let cache_dir = get_project_cache_dir(name).expect("Failed to get cache directory");
@@ -718,6 +720,10 @@ def check[T: tuple[Any]]() -> None:
 fn benchmark_pandas_tdd(criterion: &mut Criterion) {
     setup_rayon();
     let venv_path = setup_micro_case_venv("pandas_tdd", &["pandas-stubs"]);
+    let options = MicroCaseOptions {
+        venv_path: Some(&venv_path),
+        ..MicroCaseOptions::default()
+    };
     let code = r#"
         import pandas as pd
 
@@ -733,7 +739,7 @@ fn benchmark_pandas_tdd(criterion: &mut Criterion) {
     // This example was reported in https://github.com/astral-sh/ty/issues/3039.
     criterion.bench_function("ty_micro[pandas_tdd]", |b| {
         b.iter_batched_ref(
-            || setup_micro_case_inner(code, Some(&venv_path)),
+            || setup_micro_case_with_options(code, &options),
             |case| {
                 let Case { db } = case;
                 let result = db.check();
