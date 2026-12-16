@@ -67,6 +67,12 @@ fn call_arguments() -> Result<(), ParseError> {
 }
 
 #[test]
+fn lambda_parameter_roles() -> Result<(), ParseError> {
+    assert_noncomparable("lambda x: x", "lambda x, /: x")?;
+    assert_noncomparable("lambda x: x", "lambda *, x: x")
+}
+
+#[test]
 fn name_keys_ignore_context_location_and_node_index() -> Result<(), ParseError> {
     let parsed = parse_expression("[item for item in items]")?;
     let comprehension = parsed.expr().as_list_comp_expr().unwrap();

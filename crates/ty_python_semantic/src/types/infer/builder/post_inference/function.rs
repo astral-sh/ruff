@@ -238,7 +238,7 @@ fn check_method_typevar_variance<'db>(
                 let parameters = signature.parameters().iter().filter_map(|parameter| {
                     let annotation = node
                         .parameters
-                        .iter()
+                        .iter_in_binding_order()
                         .nth(parameter.source_parameter_index()?)?
                         .annotation()?;
                     // `P.args` and `P.kwargs` both consume `P`, despite having distinct identities.
@@ -377,7 +377,9 @@ fn check_legacy_positional_only_convention<'db>(
     let parsed_parameters = signature.parameters();
     let mut previous_non_positional_only: Option<&ast::ParameterWithDefault> = None;
 
-    for (param_node, param) in std::iter::zip(ast_parameters.iter(), parsed_parameters) {
+    for (param_node, param) in
+        std::iter::zip(ast_parameters.iter_in_binding_order(), parsed_parameters)
+    {
         let ast::AnyParameterRef::NonVariadic(param_node) = param_node else {
             continue;
         };
@@ -537,7 +539,7 @@ fn find_typevar_annotation_range<'db>(
     let typevar_id = typevar.identity(db);
 
     node.parameters
-        .iter()
+        .iter_in_binding_order()
         .filter_map(ast::AnyParameterRef::annotation)
         .chain(node.returns.as_deref())
         .find(|ann| file_expression_type(ann).references_typevar(db, env, typevar_id))

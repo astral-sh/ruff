@@ -1762,13 +1762,13 @@ impl KnownClass {
                         // `None` if the scope is not function-like, or has no parameters.
                         let first_param = match scope.node(db) {
                             NodeWithScopeKind::Function(f) => {
-                                f.node(module).parameters.iter().next()
+                                f.node(module).parameters.iter_in_binding_order().next()
                             }
-                            NodeWithScopeKind::Lambda(l) => l
-                                .node(module)
-                                .parameters
-                                .as_ref()
-                                .and_then(|parameters| parameters.iter().next()),
+                            NodeWithScopeKind::Lambda(l) => {
+                                l.node(module).parameters.as_ref().and_then(|parameters| {
+                                    parameters.iter_in_binding_order().next()
+                                })
+                            }
                             _ => None,
                         };
 

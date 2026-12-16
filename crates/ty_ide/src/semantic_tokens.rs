@@ -828,7 +828,7 @@ impl<'db> SemanticTokenVisitor<'db> {
         parameters: &ast::Parameters,
         func: Option<&ast::StmtFunctionDef>,
     ) {
-        for (param_index, any_param) in parameters.iter_source_order().enumerate() {
+        for (param_index, any_param) in parameters.iter().enumerate() {
             let parameter = any_param.as_parameter();
 
             let token_type = match any_param {

@@ -1797,7 +1797,7 @@ def i(): 'doc'; pass; ...; ...
                 use_def,
                 &reference.finish(&mut crate::use_def::UseDefMapInterner::default())
             );
-            for parameter in function.parameters.iter() {
+            for parameter in function.parameters.iter_in_binding_order() {
                 let definition = index.expect_single_definition(&db, parameter);
                 let symbol = table.symbol_id(parameter.name()).unwrap();
                 assert_eq!(use_def.first_public_binding(symbol), Some(definition));

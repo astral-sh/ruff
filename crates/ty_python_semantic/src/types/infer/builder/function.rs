@@ -187,7 +187,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         } else {
             // Parameters have definitions in the body scope, but their annotations and defaults
             // belong to enclosing scopes. Visit them explicitly to collect their diagnostics.
-            for parameter in parameters.iter() {
+            for parameter in parameters.iter_in_binding_order() {
                 self.infer_definition(parameter);
             }
         }

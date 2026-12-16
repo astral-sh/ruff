@@ -4885,7 +4885,7 @@ resource = None
             let index = semantic_index(db, file);
             let parameter = function
                 .parameters
-                .iter()
+                .iter_in_binding_order()
                 .find(|candidate| candidate.name().as_str() == parameter_name)
                 .expect("test parameter exists");
             index.expect_single_definition(db, parameter)

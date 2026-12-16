@@ -848,7 +848,7 @@ impl<'db> OverloadLiteral<'db> {
             .and_then(|parameter_index| {
                 func_def
                     .parameters
-                    .iter()
+                    .iter_in_binding_order()
                     .nth(parameter_index)
                     .map(|param| param.range())
             })

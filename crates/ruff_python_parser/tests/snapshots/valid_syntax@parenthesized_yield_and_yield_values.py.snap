@@ -25,42 +25,42 @@ Module(
                     parameters: Parameters {
                         range: 12..25,
                         node_index: NodeIndex(None),
-                        posonlyargs: [],
-                        args: [
-                            ParameterWithDefault {
-                                range: 13..17,
-                                node_index: NodeIndex(None),
-                                parameter: Parameter {
+                        items: [
+                            PositionalOrKeyword(
+                                ParameterWithDefault {
                                     range: 13..17,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("flag"),
+                                    parameter: Parameter {
                                         range: 13..17,
                                         node_index: NodeIndex(None),
+                                        name: Identifier {
+                                            id: Name("flag"),
+                                            range: 13..17,
+                                            node_index: NodeIndex(None),
+                                        },
+                                        annotation: None,
                                     },
-                                    annotation: None,
+                                    default: None,
                                 },
-                                default: None,
-                            },
-                            ParameterWithDefault {
-                                range: 19..24,
-                                node_index: NodeIndex(None),
-                                parameter: Parameter {
+                            ),
+                            PositionalOrKeyword(
+                                ParameterWithDefault {
                                     range: 19..24,
                                     node_index: NodeIndex(None),
-                                    name: Identifier {
-                                        id: Name("items"),
+                                    parameter: Parameter {
                                         range: 19..24,
                                         node_index: NodeIndex(None),
+                                        name: Identifier {
+                                            id: Name("items"),
+                                            range: 19..24,
+                                            node_index: NodeIndex(None),
+                                        },
+                                        annotation: None,
                                     },
-                                    annotation: None,
+                                    default: None,
                                 },
-                                default: None,
-                            },
+                            ),
                         ],
-                        vararg: None,
-                        kwonlyargs: [],
-                        kwarg: None,
                     },
                     returns: None,
                     body: [
