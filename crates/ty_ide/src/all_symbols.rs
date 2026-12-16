@@ -1,7 +1,7 @@
 use compact_str::CompactString;
 use rayon::prelude::*;
 use ruff_db::files::File;
-use ty_module_resolver::{Module, all_modules};
+use ty_module_resolver::{Module, SearchPath, all_modules, list_library_modules};
 use ty_project::{Db, parallel::ParallelIteratorExt};
 use ty_python_core::ProgramFile;
 
@@ -30,12 +30,19 @@ pub fn all_symbols<'db>(
     let program = importing_from.program(db);
     let resolver_environment = importing_from.resolver_environment(db);
 
-    let results = all_modules(db, resolver_environment)
+    let limited_discovery = db.project().limits_module_discovery(db, importing_from);
+    let modules = if limited_discovery {
+        list_library_modules(db, resolver_environment).to_vec()
+    } else {
+        all_modules(db, resolver_environment)
+    };
+    let results = modules
         .into_par_iter()
         .map_with_db(db, |db, module| {
             let name = module.name(db);
 
-            let is_non_first_party = module.search_path(db).is_none_or(|sp| !sp.is_first_party());
+            let search_path = module.search_path(db);
+            let is_non_first_party = search_path.is_none_or(|path| !path.is_first_party());
 
             // Filter out non-first-party test and private modules, while retaining private
             // typeshed packages that are useful when writing type annotations.
@@ -49,8 +56,21 @@ pub fn all_symbols<'db>(
             let Some(file) = module.file(db) else {
                 return Vec::new();
             };
-            let program_file = ProgramFile::new(db, file, program);
+            let mut symbols = vec![];
+            if query.is_match_symbol_name(name) {
+                symbols.push(AllSymbolInfo::from_module(db, module, file));
+            }
 
+            // In an unconfigured folderless session, suggest installed module names without
+            // searching them for symbols.
+            if limited_discovery
+                && (!search_path.is_some_and(SearchPath::is_standard_library)
+                    || module.is_bundled_typing_stub(db))
+            {
+                return symbols;
+            }
+
+            let program_file = ProgramFile::new(db, file, program);
             let symbols_for_file_span = tracing::debug_span!(
                 parent: &all_symbols_span,
                 "symbols_for_file_global_only",
@@ -58,10 +78,6 @@ pub fn all_symbols<'db>(
             );
             let _entered = symbols_for_file_span.entered();
 
-            let mut symbols = vec![];
-            if query.is_match_symbol_name(module.name(db)) {
-                symbols.push(AllSymbolInfo::from_module(db, module, file));
-            }
             for (_, symbol) in symbols_for_file_global_only(db, program_file).search(query) {
                 // Test functions (starting with `test_`) in third-party
                 // packages are almost never useful to import.

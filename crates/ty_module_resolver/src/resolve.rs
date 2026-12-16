@@ -59,7 +59,9 @@ use crate::typeshed::{TypeshedVersions, vendored_typeshed_versions};
 use crate::{ResolverEnvironment, ResolverFile, SearchPathSettings, SearchPathSettingsError};
 
 use self::search::RootSearchPaths;
-pub(crate) use self::search::{list_all_modules, list_root_modules, list_submodules};
+pub(crate) use self::search::{
+    list_all_modules, list_library_modules, list_root_modules, list_submodules,
+};
 
 /// Resolves a module name to a module.
 pub fn resolve_module<'db>(

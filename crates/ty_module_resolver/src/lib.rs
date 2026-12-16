@@ -19,7 +19,7 @@ pub use settings::{SearchPathSettings, SearchPathSettingsError};
 pub use strategy::{FallibleStrategy, MisconfigurationStrategy, UseDefaultStrategy};
 pub use typeshed::{PyVersionRange, TypeshedVersions, TypeshedVersionsParseError};
 
-pub use list::{all_modules, list_modules};
+pub use list::{all_modules, list_library_modules, list_modules};
 pub use module_glob::{ModuleGlobError, ModuleGlobSet, ModuleGlobSetBuilder, ModuleNameMatch};
 pub use resolve::{ModuleResolveMode, SearchPathIterator, search_paths};
 
