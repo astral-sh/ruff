@@ -416,7 +416,8 @@ def _():
 
 ### Yield-type inference
 
-The inferred yield type of a generator is the union of the types of all (reachable) `yield` expressions in its body:
+The inferred yield type of a generator is the union of the types of all (reachable) `yield`
+expressions in its body:
 
 ```py
 def yield_both(x: int, y: str):
@@ -461,7 +462,8 @@ reveal_type(unreachable_yield())  # revealed: GeneratorType[Literal[1], Any, Lit
 
 ### `yield from`
 
-A `yield from` expression delegates to another generator, yielding all of its values and returning its final result.
+A `yield from` expression delegates to another generator, yielding all of its values and returning
+its final result.
 
 ```py
 def numbers():

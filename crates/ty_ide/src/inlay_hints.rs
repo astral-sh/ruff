@@ -7,7 +7,7 @@ use ruff_python_ast::token::{Tokens, parenthesized_range};
 use ruff_python_ast::visitor::source_order::{self, SourceOrderVisitor, TraversalSignal};
 use ruff_python_ast::{
     AnyNodeRef, ArgOrKeyword, Arguments, Expr, ExprAttribute, ExprName, ExprUnaryOp, Parameters,
-    Stmt, StmtAssign, UnaryOp,
+    PythonVersion, Stmt, StmtAssign, UnaryOp,
 };
 use ruff_python_stdlib::identifiers::is_identifier;
 use ruff_text_size::{Ranged, TextRange, TextSize};
@@ -131,6 +131,15 @@ impl InlayHint {
                         let definition_name = definition_name
                             .as_deref()
                             .unwrap_or(&details.label[start..end]);
+
+                        // `types.GeneratorType` is only subscriptable at runtime on Python 3.13+.
+                        if file.python_version(db) < PythonVersion::PY313
+                            && module.is_known(db, ty_module_resolver::KnownModule::Types)
+                            && definition_name == "GeneratorType"
+                        {
+                            allow_edits = false;
+                            return None;
+                        }
 
                         if should_skip_import(db, module, *ty) {
                             return None;
@@ -1278,6 +1287,13 @@ mod tests {
             return "done"
         "#,
         );
+        test.db.set_python_version(PythonVersion::PY312);
+        let hints = test.collect_hints(&InlayHintSettings::default());
+        assert_eq!(hints.len(), 1);
+        assert!(hints[0].display().to_string().contains("GeneratorType"));
+        assert!(hints[0].text_edits.is_empty());
+
+        test.db.set_python_version(PythonVersion::PY313);
         assert_snapshot!(test.inlay_hints(), @r#"
 
         def generator()[ -> GeneratorType[Literal[1], Any, Literal["done"]]]:
