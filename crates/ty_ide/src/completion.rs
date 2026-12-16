@@ -93,10 +93,13 @@ pub fn completion<'db>(
         ContextKind::NonImport(ref non_import) => match non_import.target {
             CompletionTargetAst::ObjectDot { expr } => {
                 let env = model.program_environment();
-                let matches = |name: &str| completions.query.is_match(name);
-                let filter: Option<&dyn Fn(&str) -> bool> =
-                    (!completions.query.pattern.will_match_everything()).then_some(&matches);
-                for completion in model.attribute_completions_matching(expr, filter) {
+                let candidates = if completions.query.pattern.will_match_everything() {
+                    model.attribute_completions(expr)
+                } else {
+                    let matches = |name: &str| completions.query.is_match(name);
+                    model.attribute_completions_matching(expr, Some(&matches))
+                };
+                for completion in candidates {
                     completions.add_skip_query(CompletionBuilder::from_semantic_completion(
                         db, &env, completion,
                     ));
