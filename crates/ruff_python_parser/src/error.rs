@@ -954,6 +954,17 @@ pub enum UnsupportedSyntaxErrorKind {
     /// [PEP 750]: https://peps.python.org/pep-0750/
     TemplateStrings,
 
+    /// In `Box(p, _=x)`, older grammars consume `_` as a positional wildcard
+    /// before reaching `=`. Both `Box(_=x)` and `Box(p, attr=y, _=x)` already worked
+    /// because `_` was parsed as part of the keyword list.
+    ///
+    /// We use 3.14 as the cutoff for the [CPython fix] based on the [3.14 backport],
+    /// even though earlier patch releases of 3.14 and 3.15 still reject this syntax.
+    ///
+    /// [CPython fix]: https://github.com/python/cpython/issues/163121
+    /// [3.14 backport]: https://github.com/python/cpython/pull/163165
+    UnderscoreKeywordAfterPositionalPattern,
+
     /// Represents the use of a unary plus in a `match` literal pattern before Python 3.15.
     ///
     /// Before 3.15, unary minus was allowed but not plus:
@@ -1061,6 +1072,9 @@ impl Display for UnsupportedSyntaxError {
                 "Multiple exception types must be parenthesized"
             }
             UnsupportedSyntaxErrorKind::TemplateStrings => "Cannot use t-strings",
+            UnsupportedSyntaxErrorKind::UnderscoreKeywordAfterPositionalPattern => {
+                "Keyword pattern `_` cannot immediately follow a positional pattern"
+            }
             UnsupportedSyntaxErrorKind::UnaryPlusMatchPattern => {
                 "Unary '+' is not allowed in a literal pattern"
             }
@@ -1139,6 +1153,9 @@ impl UnsupportedSyntaxErrorKind {
                 Change::Added(PythonVersion::PY314)
             }
             UnsupportedSyntaxErrorKind::TemplateStrings => Change::Added(PythonVersion::PY314),
+            UnsupportedSyntaxErrorKind::UnderscoreKeywordAfterPositionalPattern => {
+                Change::Added(PythonVersion::PY314)
+            }
             UnsupportedSyntaxErrorKind::UnaryPlusMatchPattern => {
                 Change::Added(PythonVersion::PY315)
             }
