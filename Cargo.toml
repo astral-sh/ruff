@@ -141,7 +141,7 @@ insta = { version = "1.35.1", default-features = false, features = ["colors"] }
 insta-cmd = { version = "0.7.0", default-features = false }
 is-macro = { version = "0.3.5", default-features = false }
 itertools = { version = "0.15.0", default-features = false, features = ["use_std"] }
-jiff = { version = "0.2.0", default-features = false, features = [
+jiff = { version = "1.0.0", default-features = false, features = [
     "perf-inline",
     "std",
     "tz-fat",
