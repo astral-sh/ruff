@@ -380,6 +380,28 @@ def _(author: Author):
     author.review_set  # error: [missing-attribute]
 ```
 
+### Inherited foreign key ID annotation
+
+An explicit annotation on a base class determines the type of the foreign key ID for both reads and
+writes.
+
+```py
+from django.db import models
+
+class Author(models.Model):
+    pass
+
+class BookAnnotations:
+    author_id: int
+
+class Book(BookAnnotations, models.Model):
+    author = models.ForeignKey("Author", on_delete=models.CASCADE)
+
+def _(book: Book):
+    reveal_type(book.author_id)  # revealed: int
+    book.author_id = "1"  # error: [invalid-assignment]
+```
+
 ### Custom primary key
 
 The type of `<field>_id` follows the related model's primary key, which need not be an integer:
