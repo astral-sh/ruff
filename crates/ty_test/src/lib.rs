@@ -4,7 +4,7 @@ use camino::Utf8Path;
 pub use mdtest::RunOptions;
 use mdtest::matcher::{self, Failure};
 use mdtest::parser::{self};
-use mdtest::{Failures, MarkdownEdits, OutputFormat, TestFile, TestOutcome, attempt_test};
+use mdtest::{FileFailures, MarkdownEdits, OutputFormat, TestFile, TestOutcome, attempt_test};
 use ruff_db::Db;
 use ruff_db::cancellation::CancellationTokenSource;
 use ruff_db::diagnostic::DiagnosticId;
@@ -90,7 +90,7 @@ fn run_test(
     assertion: &mut String,
     output_format: OutputFormat,
     options: RunOptions,
-) -> Result<(TestOutcome, MarkdownEdits), Failures> {
+) -> Result<(TestOutcome, MarkdownEdits), Vec<FileFailures>> {
     let FixturePaths {
         absolute: absolute_fixture_path,
         relative: relative_fixture_path,

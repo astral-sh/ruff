@@ -61,7 +61,7 @@ pub fn run<C>(
         &parser::MarkdownTest<'_, '_, C>,
         &mut String,
         OutputFormat,
-    ) -> Result<(TestOutcome, MarkdownEdits), Failures>,
+    ) -> Result<(TestOutcome, MarkdownEdits), Vec<FileFailures>>,
 ) -> anyhow::Result<()> {
     let output_format = output_format();
 
@@ -278,9 +278,6 @@ impl Write for IndentingWriter<'_, '_> {
         Ok(())
     }
 }
-
-/// Failures reported while checking a section's embedded files.
-pub type Failures = Vec<FileFailures>;
 
 /// The failures for a single file in a test by line number.
 pub struct FileFailures {

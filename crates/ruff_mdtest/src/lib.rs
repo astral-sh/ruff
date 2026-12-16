@@ -5,7 +5,7 @@ use anyhow::anyhow;
 use camino::Utf8Path;
 
 use mdtest::{
-    Failures, MarkdownEdits, RunOptions, TestFile, TestOutcome, attempt_test, matcher, parser,
+    FileFailures, MarkdownEdits, RunOptions, TestFile, TestOutcome, attempt_test, matcher, parser,
 };
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
 use ruff_db::files::{File, system_path_to_file};
@@ -51,7 +51,7 @@ pub fn run(
 fn run_test(
     db: &mut Db,
     test: &parser::MarkdownTest<Options>,
-) -> Result<(TestOutcome, MarkdownEdits), Failures> {
+) -> Result<(TestOutcome, MarkdownEdits), Vec<FileFailures>> {
     // Initialize the system and remove all files and directories to reset the system to a clean state.
     db.use_in_memory_system();
 

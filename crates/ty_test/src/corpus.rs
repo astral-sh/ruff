@@ -3,7 +3,7 @@ use std::fmt::Write;
 use anyhow::Context;
 use camino::Utf8Path;
 use mdtest::parser::MarkdownTest;
-use mdtest::{Failures, MarkdownEdits, TestFile, TestOutcome, attempt_test};
+use mdtest::{FileFailures, MarkdownEdits, TestFile, TestOutcome, attempt_test};
 use ruff_db::files::system_path_to_file;
 use ruff_db::system::{DbWithWritableSystem, SystemPath};
 use ty_python_semantic::Db as _;
@@ -49,7 +49,7 @@ fn run_test(
     db: &mut Db,
     root: &SystemPath,
     test: &MarkdownTest<'_, '_, toml::Table>,
-) -> anyhow::Result<Failures> {
+) -> anyhow::Result<Vec<FileFailures>> {
     let mut failures = vec![];
     for embedded in test
         .files()
