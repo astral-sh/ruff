@@ -1,6 +1,7 @@
 use std::{fmt, vec};
 use ty_python_semantic::ProgramEnvironment;
 
+use crate::importable::importable_definition;
 use crate::{Db, FxIndexMap, HasNavigationTargets, NavigationTarget};
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_python_ast::token::{Tokens, parenthesized_range};
@@ -11,7 +12,6 @@ use ruff_python_ast::{
 };
 use ruff_python_stdlib::identifiers::is_identifier;
 use ruff_text_size::{Ranged, TextRange, TextSize};
-use ty_module_resolver::file_to_module;
 use ty_python_core::ProgramFile;
 use ty_python_semantic::importer::{ImportAction, ImportRequest, Importer};
 use ty_python_semantic::types::ide_support::{
@@ -102,30 +102,11 @@ impl InlayHint {
                         let type_definition = ty.definition(db, &env)?;
                         let definition = type_definition.definition()?;
 
-                        // Only module-level names can be imported with `from <module> import <name>`.
-                        // If the definition lives in a class or function body we can't produce a safe edit.
-                        if !definition.file_scope(db).is_global() {
+                        let Ok(importable) = importable_definition(db, file, definition) else {
                             allow_edits = false;
                             return None;
-                        }
-
-                        let module =
-                            file_to_module(db, definition.program_file(db).resolver_file(db))?;
-
-                        // Types like `ty_extensions.Unknown` only exist in stubs and cannot be
-                        // imported at runtime, so we do not provide edits.
-                        if module.is_known_stub_only(db) {
-                            allow_edits = false;
-                            return None;
-                        }
-
-                        // Don't try to import symbols in scope
-                        let definition_file = definition.file(db);
-                        if definition_file == file.file(db) {
-                            return None;
-                        }
-
-                        let definition_name = definition.name(db);
+                        };
+                        let (module, definition_name) = importable?;
 
                         // Fallback to the label if we cannot find the name
                         let definition_name = definition_name

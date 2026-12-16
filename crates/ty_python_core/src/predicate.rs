@@ -303,6 +303,87 @@ pub enum PatternPredicateKind<'db> {
     Star(Option<Name>),
 }
 
+impl<'db> PatternPredicateKind<'db> {
+    pub fn from_ast<E>(
+        pattern: &ast::Pattern,
+        resolve_expr: &mut impl FnMut(&ast::Expr) -> Result<Expression<'db>, E>,
+    ) -> Result<Self, E> {
+        Ok(match pattern {
+            ast::Pattern::MatchValue(pattern) => Self::Value(resolve_expr(&pattern.value)?),
+            ast::Pattern::MatchSingleton(singleton) => Self::Singleton(singleton.value),
+            ast::Pattern::MatchClass(pattern) => Self::Class(ClassPatternPredicateKind {
+                class: resolve_expr(&pattern.cls)?,
+                positional: pattern
+                    .arguments
+                    .patterns
+                    .iter()
+                    .map(|pattern| Self::from_ast(pattern, &mut *resolve_expr))
+                    .collect::<Result<_, _>>()?,
+                keywords: pattern
+                    .arguments
+                    .keywords
+                    .iter()
+                    .map(|keyword| {
+                        Ok::<_, E>(ClassPatternKeywordPredicateKind {
+                            attr: keyword.attr.id.clone(),
+                            pattern: Self::from_ast(&keyword.pattern, &mut *resolve_expr)?,
+                        })
+                    })
+                    .collect::<Result<_, _>>()?,
+            }),
+            ast::Pattern::MatchMapping(pattern) => {
+                // A final `**name` is stored separately. Exclude it so converting to a
+                // boxed slice doesn't have to shrink the buffer for a valid pattern.
+                let capacity = pattern.items.len() - usize::from(pattern.rest().is_some());
+                let mut entries = Vec::with_capacity(capacity);
+                let mut rest = None;
+                for item in &pattern.items {
+                    match item {
+                        ast::MappingPatternItem::KeyPatternPair { key, pattern } => {
+                            entries.push(MappingPatternEntryPredicateKind {
+                                key: resolve_expr(key)?,
+                                pattern: Self::from_ast(pattern, &mut *resolve_expr)?,
+                            });
+                        }
+                        ast::MappingPatternItem::Rest(name) => rest = Some(name),
+                    }
+                }
+
+                // Retain keyed entries for subject-aware exhaustiveness analysis.
+                Self::Mapping(MappingPatternPredicateKind {
+                    entries: entries.into_boxed_slice(),
+                    rest: rest.map(|name| name.id.clone()),
+                })
+            }
+            ast::Pattern::MatchSequence(pattern) => Self::Sequence(SequencePatternPredicateKind {
+                patterns: pattern
+                    .patterns
+                    .iter()
+                    .map(|pattern| Self::from_ast(pattern, &mut *resolve_expr))
+                    .collect::<Result<_, _>>()?,
+            }),
+            ast::Pattern::MatchOr(pattern) => Self::Or(
+                pattern
+                    .patterns
+                    .iter()
+                    .map(|pattern| Self::from_ast(pattern, &mut *resolve_expr))
+                    .collect::<Result<_, _>>()?,
+            ),
+            ast::Pattern::MatchAs(pattern) => Self::As(
+                pattern
+                    .pattern
+                    .as_deref()
+                    .map(|pattern| Self::from_ast(pattern, &mut *resolve_expr).map(Box::new))
+                    .transpose()?,
+                pattern.name.as_ref().map(|name| name.id.clone()),
+            ),
+            ast::Pattern::MatchStar(pattern) => {
+                Self::Star(pattern.name.as_ref().map(|name| name.id.clone()))
+            }
+        })
+    }
+}
+
 // Print only the Salsa handle. Following all the links would print the same cases over and over.
 #[salsa::tracked(heap_size=ruff_memory_usage::heap_size)]
 #[derive(Debug)]

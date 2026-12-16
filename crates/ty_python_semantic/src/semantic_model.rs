@@ -20,16 +20,19 @@ use crate::place::definitions::{DefinitionResolution, definitions_for_module_glo
 use crate::place::implicit_globals::all_implicit_module_globals;
 use crate::place::{builtins_module_scope, implicit_builtins_symbol_scope};
 use crate::place_load::{PlaceLoadMode, PlaceLoadResolver};
+use crate::reachability::match_case_fallthrough_type;
 use crate::types::ide_support::{ImportAliasResolution, definition_for_name};
 use crate::types::list_members::{MemberNames, all_members, reachable_members};
 use crate::types::{
-    CycleDetector, ProgramEnvironment, SpecialFormType, Type, TypeQualifiers, binding_type,
-    infer_complete_scope_types, infer_definition_types, inferred_declaration,
-    is_discarded_dict_key_assignment,
+    ClassLiteral, CycleDetector, DisplaySettings, LiteralValueTypeKind, ProgramEnvironment,
+    SpecialFormType, Type, TypeQualifiers, UnionType, binding_type, infer_complete_scope_types,
+    infer_definition_types, inferred_declaration, is_discarded_dict_key_assignment,
+    match_subject_values, pattern_binding_fallthrough_type,
 };
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::place::PlaceExpr;
 use ty_python_core::place_table;
+use ty_python_core::predicate::PatternPredicateKind;
 use ty_python_core::scope::{FileScopeId, Scope};
 use ty_python_core::semantic_index;
 use ty_python_core::symbol::Symbol;
@@ -753,6 +756,84 @@ impl<'db> SemanticModel<'db> {
         candidates
     }
 
+    /// Returns the values the subject of `match_stmt` can take, as candidates for the pattern
+    /// being typed in `case`.
+    ///
+    /// `alternative_index` is the position of the `|` alternative being typed when `case` has an
+    /// OR pattern. Values that an earlier case, or an earlier alternative in `case`, already
+    /// matches are still returned, with [`MatchCaseCompletion::already_matched`] set. An earlier
+    /// case only counts if it has no guard or its guard is always true.
+    pub fn match_case_completions(
+        &self,
+        match_stmt: &ast::StmtMatch,
+        case: &ast::MatchCase,
+        alternative_index: Option<usize>,
+    ) -> Vec<MatchCaseCompletion<'db>> {
+        let db = self.db;
+        let env = self.program_environment();
+        let Some(subject_ty) = match_stmt.subject.inferred_type(self) else {
+            return Vec::new();
+        };
+
+        let index = semantic_index(db, self.program_file());
+        let resolve_expr = &mut |expr: &ast::Expr| index.try_expression(expr).ok_or(());
+        let values = match_subject_values(db, &env, subject_ty);
+        let mut remaining_ty = UnionType::from_elements(db, &env, values.iter().copied());
+
+        for earlier in match_stmt
+            .cases
+            .iter()
+            .take_while(|earlier| earlier.range() != case.range())
+        {
+            if let Ok(pattern) = PatternPredicateKind::from_ast(&earlier.pattern, resolve_expr)
+                && let Ok(guard) = earlier.guard.as_deref().map(&mut *resolve_expr).transpose()
+            {
+                remaining_ty = match_case_fallthrough_type(db, &env, &pattern, guard, remaining_ty);
+            }
+        }
+
+        if let Some(current) = alternative_index
+            && let ast::Pattern::MatchOr(match_or) = &case.pattern
+        {
+            for alternative in match_or.patterns.iter().take(current) {
+                if let Ok(pattern) = PatternPredicateKind::from_ast(alternative, resolve_expr) {
+                    remaining_ty =
+                        pattern_binding_fallthrough_type(db, &env, &pattern, remaining_ty);
+                }
+            }
+        }
+
+        values
+            .into_iter()
+            .map(|ty| MatchCaseCompletion {
+                label: ty
+                    .representation(db, &env, DisplaySettings::default())
+                    .to_string(),
+                ty,
+                already_matched: !ty.is_subtype_of(db, &env, remaining_ty),
+                kind: match ty {
+                    Type::LiteralValue(literal) => match literal.kind() {
+                        LiteralValueTypeKind::String(string) => {
+                            Some(MatchCaseValueKind::String(string.value(db)))
+                        }
+                        LiteralValueTypeKind::Bytes(bytes) => {
+                            Some(MatchCaseValueKind::Bytes(bytes.value(db)))
+                        }
+                        LiteralValueTypeKind::Enum(member) => match member.enum_class(db) {
+                            ClassLiteral::Static(class) => Some(MatchCaseValueKind::EnumMember {
+                                class: class.definition(db),
+                                member: member.name(db).clone(),
+                            }),
+                            _ => None,
+                        },
+                        _ => None,
+                    },
+                    _ => None,
+                },
+            })
+            .collect()
+    }
+
     /// Appends literal string keys from dictionary initializers that can reach `receiver`.
     ///
     /// Follows reaching definitions, aliases, `from` imports, and nested dictionary lookups,
@@ -969,6 +1050,41 @@ pub struct Completion<'db> {
 pub struct ExpectedStringLiteralCompletion<'db> {
     pub value: String,
     pub ty: Type<'db>,
+}
+
+/// A value offered as a `case` pattern in a `match` statement.
+#[derive(Clone, Debug)]
+pub struct MatchCaseCompletion<'db> {
+    /// The pattern text, such as `Color.GREEN`, `"ok"` or `None`.
+    pub label: String,
+    /// The type of the value, such as `Literal[Color.GREEN]`.
+    pub ty: Type<'db>,
+    /// Whether an earlier case, or an earlier alternative in the same case, already matches
+    /// this value.
+    pub already_matched: bool,
+    /// Details completions need to insert the value differently from its label, or `None` for
+    /// values such as `True` and `None` that are inserted as their label.
+    pub kind: Option<MatchCaseValueKind<'db>>,
+}
+
+/// Details of a value offered as a `case` pattern.
+#[derive(Clone, Debug)]
+pub enum MatchCaseValueKind<'db> {
+    /// The contents of a string value, such as `ok` for `"ok"`. Completions inside a string
+    /// literal (`case "<CURSOR>"`) insert these contents, escaped for the literal's quotes.
+    String(&'db str),
+    /// The contents of a bytes value. Completions inside a bytes literal (`case b"<CURSOR>"`)
+    /// insert these contents, escaped for the literal's quotes.
+    Bytes(&'db [u8]),
+    /// A member of an enum defined with a `class` statement. Completions use this to refer to the
+    /// member from a file where the class isn't in scope, such as `colors.Color.RED` or through an
+    /// added import.
+    EnumMember {
+        /// The definition of the enum class, such as `class Color(Enum): ...`.
+        class: Definition<'db>,
+        /// The member's name, such as `RED`.
+        member: Name,
+    },
 }
 
 pub trait HasType {
