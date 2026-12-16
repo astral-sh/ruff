@@ -191,3 +191,44 @@ value = value + value
 value = value + value
 reveal_type(value)  # revealed: tuple[Literal[1], ...]
 ```
+
+## Repetition of empty tuples
+
+The built-in repetition methods preserve `tuple[()]` even when the count is unknown.
+
+```py
+from typing import SupportsIndex
+
+xs = () * 2
+reveal_type(xs)  # revealed: tuple[()]
+xs[0]  # error: [index-out-of-bounds]
+reveal_type(2 * ())  # revealed: tuple[()]
+() * 1.5  # error: [unsupported-operator]
+
+def repeat(empty: tuple[()], count: SupportsIndex):
+    reveal_type(empty * count)  # revealed: tuple[()]
+    reveal_type(count * empty)  # revealed: tuple[()]
+    reveal_type(empty.__rmul__(count))  # revealed: tuple[()]
+```
+
+A `tuple[Never, ...]` has the same element type as `tuple[()]`, but its length isn't fixed. It can't
+be used as the receiver of `tuple[()].__mul__`.
+
+```py
+from typing_extensions import Never
+
+def repeat_variadic(xs: tuple[Never, ...]):
+    reveal_type(xs * 2)  # revealed: tuple[Never, ...]
+    tuple[()].__mul__(xs, 2)  # error: [invalid-argument-type]
+```
+
+## Repetition in tuple subclasses
+
+```py
+class Custom(tuple[()]):
+    def __mul__(self, other: object) -> "Custom":
+        return self
+
+reveal_type(Custom() * 2)  # revealed: Custom
+reveal_type(2 * Custom())  # revealed: tuple[()]
+```
