@@ -18,7 +18,7 @@ use ty_python_core::ProgramFile;
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_semantic::types::Type;
 use ty_python_semantic::types::ide_support::{
-    call_signature_details, call_type_simplified_by_overloads, constructor_signature,
+    call_type_simplified_by_overloads, constructor_signature, definitions_for_callable,
     definitions_for_keyword_argument, function_definitions_rev, typed_dict_key_definition,
 };
 use ty_python_semantic::{Db as SemanticDb, ResolvedDefinition};
@@ -1447,18 +1447,6 @@ fn definitions_for_expression<'db>(
         )),
         _ => None,
     }
-}
-
-fn definitions_for_callable<'db>(
-    model: &SemanticModel<'db>,
-    call: &ast::ExprCall,
-) -> Vec<ResolvedDefinition<'db>> {
-    // Attempt to refine to a specific call
-    let signature_info = call_signature_details(model, call);
-    signature_info
-        .into_iter()
-        .filter_map(|signature| signature.definition.map(ResolvedDefinition::Definition))
-        .collect()
 }
 
 /// A call or type hierarchy item usually points at a declaration name. Resolve it
