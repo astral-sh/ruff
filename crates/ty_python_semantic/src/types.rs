@@ -7481,8 +7481,8 @@ impl<'db> Type<'db> {
                     .try_call(db, env, &CallArguments::none())
                     .ok()?
                     .return_type(db, env);
-                // Iterating over `Never` yields `Unknown`, but if `keys()` never returns,
-                // this alternative contributes neither keys nor values.
+                // If `keys()` never returns, this alternative contributes neither keys nor values.
+                // TODO: Should iterating over `Never` always yield `Never` instead of `Unknown`?
                 if keys.resolve_type_alias(db).is_never() {
                     return Some((Type::Never, Type::Never));
                 }
