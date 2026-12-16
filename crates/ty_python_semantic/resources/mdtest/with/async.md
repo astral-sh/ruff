@@ -153,7 +153,7 @@ An exception raised while evaluating an awaited return expression can be suppres
 async def may_raise() -> str:
     raise ValueError
 
-async def interrupted_return() -> str:  # error: [invalid-return-type]
+async def interrupted_return() -> str:  # error: [invalid-implicit-return]
     async with Suppresses():
         return await may_raise()
 ```
@@ -337,8 +337,6 @@ async def main():
 
 ## Context expression with possibly-unbound union variants
 
-<!-- snapshot-diagnostics -->
-
 A union can contain a valid context manager and an object with no context-manager methods. The valid
 manager still determines the type of the value bound by `async with`.
 
@@ -352,9 +350,18 @@ class Manager1:
 class NotAContextManager: ...
 
 async def _(context_expr: Manager1 | NotAContextManager):
-    # error: [invalid-context-manager] "Object of type `Manager1 | NotAContextManager` cannot be used with `async with` because the methods `__aenter__` and `__aexit__` are possibly missing"
+    # snapshot: invalid-context-manager
     async with context_expr as f:
         reveal_type(f)  # revealed: str
+```
+
+```snapshot
+error[invalid-context-manager]: Object of type `Manager1 | NotAContextManager` cannot be used with `async with` because the methods `__aenter__` and `__aexit__` are possibly missing
+  --> src/mdtest_snippet.py:11:16
+   |
+11 |     async with context_expr as f:
+   |                ^^^^^^^^^^^^
+info: `NotAContextManager` does not implement `__aenter__` or `__aexit__`
 ```
 
 ## Missing and non-awaitable methods in a union
@@ -709,7 +716,7 @@ class Manager:
     def __aexit__(self, exc_type, exc, tb) -> Any: ...
 
 async def main():
-    async with Manager():  # no diagnostic
+    async with Manager():  # ok
         pass
 ```
 
@@ -817,7 +824,7 @@ from typing import Protocol
 class Stream[T](Protocol):
     def flatten(self: Stream[Stream[T]]) -> None: ...
 
-@asynccontextmanager  # no diagnostic
+@asynccontextmanager  # ok
 async def open_stream(value: Stream[int]) -> AsyncGenerator[Stream[int], None]:
     yield value
 
@@ -831,7 +838,7 @@ parameter. Checking the decorator still terminates when the receiver's type argu
 class Node[T: object](Protocol):
     def read(self: Node[tuple[T, T]]) -> int: ...
 
-@asynccontextmanager  # no diagnostic
+@asynccontextmanager  # ok
 async def open_node(value: list[Node[int]]) -> AsyncGenerator[list[Node[int]], None]:
     yield value
 

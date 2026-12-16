@@ -98,11 +98,12 @@ use crate::checkers::ast::Checker;
 ///         else:
 ///             raise ValueError(f"Invalid grade: {grade}")
 ///
-///         modifier = 0.0
 ///         if letter != "F" and grade[-1] == "+":
 ///             modifier = 0.3
 ///         elif letter != "F" and grade[-1] == "-":
 ///             modifier = -0.3
+///         else:
+///             modifier = 0.0
 ///
 ///         numbers.append(max(0.0, min(number + modifier, 4.0)))
 ///
@@ -146,7 +147,7 @@ use crate::checkers::ast::Checker;
 /// ## Options
 /// - `lint.pylint.max-branches`
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.242", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.242", category = Category::Restriction)]
 pub(crate) struct TooManyBranches {
     branches: usize,
     max_branches: usize,

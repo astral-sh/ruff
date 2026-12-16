@@ -13,7 +13,7 @@ use crate::{Db, FxOrderMap, FxOrderSet, ProgramEnvironment};
 
 use super::{
     ComparisonBranch, ComparisonEvaluator, ComparisonGoal, ComparisonOperator, ComparisonResult,
-    KnownComparisonSemantics, combine_definite_truthiness, enum_literal_value,
+    KnownComparisonSemantics, RichCompareOperator, combine_definite_truthiness, enum_literal_value,
     evaluate_against_results, evaluate_target_union,
 };
 
@@ -43,6 +43,99 @@ pub(super) fn evaluate_enum_comparison<'db>(
             },
         )
     })
+}
+
+/// Recognize a comparison such as `code == other.value`, where one operand is a
+/// whole enum and the other lists its distinct scalar values in declaration order.
+/// Each literal then matches exactly one member and differs from at least one.
+fn complete_enum_values<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    left: Type<'db>,
+    right: Type<'db>,
+    operator: ComparisonOperator,
+) -> Option<&'db [Type<'db>]> {
+    let (instance, values) = match (left, right) {
+        (Type::NominalInstance(instance), Type::Union(values))
+        | (Type::Union(values), Type::NominalInstance(instance)) => (instance, values.elements(db)),
+        _ => return None,
+    };
+    let [Type::LiteralValue(first), _, ..] = values else {
+        return None;
+    };
+    if !first.is_concrete_builtin() {
+        return None;
+    }
+    let class = instance.class_literal(db, env).into_enum_class(db)?;
+    if values.len() != class.member_count(db)
+        || Type::NominalInstance(instance)
+            != class.class_literal(db).to_non_generic_instance(db, env)
+    {
+        return None;
+    }
+    let keys = same_enum_comparison_profile(db, class, operator);
+    if !keys.members_are_exhaustive
+        || keys.comparison_keys != Some(SameEnumComparisonKeys::Distinct)
+    {
+        return None;
+    }
+    let profile = enum_class_key_profile(db, class, operator);
+    let semantics = profile.semantics?;
+    for ((_, key), &value) in profile.members.iter().zip(values) {
+        if (*key)? != enum_comparison_key(semantics, value)? {
+            return None;
+        }
+    }
+    Some(values)
+}
+
+/// Pairs whose truthiness is ambiguous because the enum contains a matching member
+/// and a different member. Inference can proceed directly to rich comparison dispatch.
+pub(in crate::types) fn enum_value_comparison_pairs<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    left: Type<'db>,
+    right: Type<'db>,
+    op: RichCompareOperator,
+) -> Option<impl Iterator<Item = (Type<'db>, Type<'db>)>> {
+    let operator = ComparisonOperator::from_rich(op)?;
+    let left = left.resolve_type_alias(db);
+    let right = right.resolve_type_alias(db);
+    let values = complete_enum_values(db, env, left, right, operator)?;
+    Some(values.iter().map(move |&value| {
+        if left.is_union() {
+            (value, right)
+        } else {
+            (left, value)
+        }
+    }))
+}
+
+pub(super) fn enum_value_constraint<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    target: Type<'db>,
+    other: Type<'db>,
+    operator: ComparisonOperator,
+    branch: ComparisonBranch,
+) -> Option<Type<'db>> {
+    let target = target.resolve_type_alias(db);
+    let values = complete_enum_values(db, env, target, other, operator)?;
+    if operator.condition_expects_equality(branch) || !target.is_union() {
+        // Every value survives. Record the current domain so a later control-flow
+        // join can combine this constraint with those from other branches.
+        return Some(target);
+    }
+
+    // Every literal excluded by the first member survives the second. Combining these
+    // two results preserves the ordinary evaluator's union order, which matters, for
+    // example, when the literal is used to index a tuple.
+    let results = values[..2].iter().map(|&matching| {
+        evaluate_target_union(db, env, values, branch, |literal| {
+            operator.result_from_equality(literal == matching)
+        })
+    });
+    evaluate_against_results(db, env, target, branch, results).constraint(branch)
 }
 
 /// Compare values that are all enum members.
@@ -261,6 +354,38 @@ impl<'db> PartitionedEnumComparison<'db> {
 
         result
     }
+}
+
+/// A guard against a member of the same enum has a boolean result if we can
+/// model the comparison. Avoid inferring it on a union of all remaining members.
+pub(in crate::types) fn complement_member_truthiness<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    left: Type<'db>,
+    right: Type<'db>,
+    op: RichCompareOperator,
+) -> Option<Truthiness> {
+    let operator = ComparisonOperator::from_rich(op)?;
+    let ((Type::EnumComplement(complement), member) | (member, Type::EnumComplement(complement))) =
+        (left, right)
+    else {
+        return None;
+    };
+    if member.as_enum_literal()?.enum_class_literal(db) != complement.enum_class_literal(db)
+        || !complement.rest(db).is_empty()
+    {
+        return None;
+    }
+    let mut seen = FxHashSet::default();
+    let left = EnumValueSet::from_type(db, env, left, &mut seen)?;
+    let right = EnumValueSet::from_type(db, env, right, &mut seen)?;
+    let comparison = SameEnumComparison::new(db, left, right, operator);
+    // With distinct keys every member pair has a definite boolean result. Otherwise
+    // an ambiguous pair can take its result type from the comparison method.
+    if comparison.profile.comparison_keys != Some(SameEnumComparisonKeys::Distinct) {
+        return None;
+    }
+    comparison.truthiness(db, operator)
 }
 
 /// Two non-empty value domains from the same enum and the semantics used to compare them.
@@ -669,7 +794,7 @@ impl<'db> EnumValueSet<'db> {
             return None;
         }
         let (name, promotable) = match &self.members {
-            EnumValueSetMembers::All => (self.enum_class.member_names(db).next()?, true),
+            EnumValueSetMembers::All => (self.enum_class.member_names(db).first()?, true),
             EnumValueSetMembers::One { name, promotable } => (*name, *promotable),
             EnumValueSetMembers::Included(members) => {
                 let (name, promotable) = members.first()?;
@@ -678,6 +803,7 @@ impl<'db> EnumValueSet<'db> {
             EnumValueSetMembers::AllExcept(complement) => (
                 self.enum_class
                     .member_names(db)
+                    .iter()
                     .find(|name| !complement.excluded_names(db).contains(*name))?,
                 true,
             ),
@@ -991,6 +1117,7 @@ enum EnumComparisonKeyDomain<'db> {
     Str,
     Bytes,
     Tuple,
+    List,
     Dict,
 }
 
@@ -1002,6 +1129,7 @@ impl<'db> EnumComparisonKeyDomain<'db> {
             KnownComparisonSemantics::Str => Self::Str,
             KnownComparisonSemantics::Bytes => Self::Bytes,
             KnownComparisonSemantics::Tuple => Self::Tuple,
+            KnownComparisonSemantics::List => Self::List,
             KnownComparisonSemantics::Dict => Self::Dict,
         }
     }
@@ -1133,9 +1261,9 @@ fn enum_class_key_profile<'db>(
         operator,
     );
     let members: Box<[(Name, Option<LiteralValueTypeKind<'db>>)]> = enum_class
-        .members(db)
+        .member_names(db)
         .iter()
-        .map(|(name, _)| {
+        .map(|name| {
             (
                 name.clone(),
                 semantics.and_then(|semantics| {
@@ -1167,6 +1295,16 @@ struct SameEnumComparisonProfile {
     members_are_exhaustive: bool,
     members_compare_by_identity: bool,
     comparison_keys: Option<SameEnumComparisonKeys>,
+}
+
+/// Whether equality between values of this enum is equivalent to canonical member identity.
+pub(in crate::types) fn enum_has_distinct_member_equality(
+    db: &dyn Db,
+    enum_class: EnumClassLiteral<'_>,
+) -> bool {
+    let profile = same_enum_comparison_profile(db, enum_class, ComparisonOperator::Equality);
+    profile.members_are_exhaustive
+        && profile.comparison_keys == Some(SameEnumComparisonKeys::Distinct)
 }
 
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]

@@ -106,6 +106,18 @@ out = (obj.attr := obj).attr
 out = (obj[0] := obj).attr
 ```
 
+Unpacking leaves `key` unchanged because it appears only inside the invalid walrus target.
+
+```py
+items = {}
+key = 0
+
+# error: [invalid-syntax] "Assignment expression target must be an identifier"
+items[[key] := 1], other = 2, 3
+reveal_type(key)  # revealed: Literal[0]
+reveal_type(other)  # revealed: Literal[3]
+```
+
 ## Multiple starred assignment targets
 
 Even when a recovered assignment has more than one starred target, unpacking records types for its
@@ -114,6 +126,31 @@ bindings without panicking.
 ```py
 first, *left, *right = [1, 2, 3]  # error: [invalid-syntax] "Two starred expressions in assignment"
 first, *left, *right = (1, 2, 3)  # error: [invalid-syntax] "Two starred expressions in assignment"
+```
+
+## Chained assignment with a missing value
+
+When a chained assignment has no right-hand side, an annotation that uses one of its targets
+resolves to `Unknown`.
+
+```py
+# error: [invalid-syntax] "Expected an expression"
+X = Y =
+
+def f(x: X):
+    reveal_type(x)  # revealed: Unknown
+```
+
+## Missing tuple element in an enum member
+
+```py
+from enum import Enum, auto
+
+class E(Enum):
+    A = auto()
+    B = (, A)  # error: [invalid-syntax] "Expected an expression"
+
+reveal_type(E.B.value)  # revealed: tuple[Unknown, Literal[1]]
 ```
 
 ## Match-pattern alternatives binding different names

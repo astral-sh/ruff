@@ -12,6 +12,82 @@ async def main():
     reveal_type(result)  # revealed: int
 ```
 
+## Async methods on a union of receivers
+
+```py
+from typing import Generator
+
+class A:
+    async def fetch(self) -> "A":
+        return self
+
+class B:
+    async def fetch(self) -> "B":
+        return self
+
+class Custom:
+    def __await__(self) -> Generator[int, None, str]:
+        yield 1
+        return "done"
+
+async def handle(item: A | B, flag: bool):
+    reveal_type(await item.fetch())  # revealed: A | B
+    mixed = item.fetch() if flag else Custom()
+    reveal_type(await mixed)  # revealed: A | B | str
+```
+
+## Literal coroutine results in a loop
+
+Each iteration can await either receiver's `fetch` result, so `state` includes all six literals.
+
+```py
+from typing import Literal
+
+class Local:
+    async def fetch(self) -> Literal["retry", "hit", "miss"]:
+        return "retry"
+
+class Remote:
+    async def fetch(self) -> Literal["ready", "busy", "offline"]:
+        return "ready"
+
+async def poll(item: Local | Remote):
+    pending = item.fetch()
+    for _ in range(2):
+        state = await pending
+        reveal_type(state)  # revealed: Literal["retry", "hit", "miss", "ready", "busy", "offline"]
+        if state != "retry":
+            return state
+        pending = item.fetch()
+    return await pending
+```
+
+## Coroutine results bounded by a literal union
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+The bound on `T` means both coroutines return a `Slot`. Adding one produces an invalid index for the
+single-element tuple in either case.
+
+```py
+from __future__ import annotations
+
+from types import CoroutineType
+from typing import Any, Literal
+
+type Slot = Literal[0, 1]
+
+async def lookup[T: Slot](task: CoroutineType[Any, Any, T] | CoroutineType[Any, Any, Slot]):
+    slot = await task
+    reveal_type(slot)  # revealed: Literal[0, 1]
+    # error: [index-out-of-bounds] "Index 1 is out of bounds"
+    # error: [index-out-of-bounds] "Index 2 is out of bounds"
+    return ("only",)[slot + 1]
+```
+
 ## Generic `async` functions
 
 ```py
@@ -364,7 +440,7 @@ class Derived(Base):
 ```
 
 ```snapshot
-error[invalid-method-override]: Invalid override of method `values`
+error[incompatible-method-override]: Invalid override of method `values`
   --> src/mdtest_snippet.py:10:15
    |
  6 |     async def values(self) -> AsyncIterator[int]: ...
@@ -591,7 +667,7 @@ class Derived(Base):
 ```
 
 ```snapshot
-error[invalid-method-override]: Invalid override of method `values`
+error[incompatible-method-override]: Invalid override of method `values`
  --> src/override.py:6:15
   |
 6 |     async def values(self) -> AsyncIterator[int]:

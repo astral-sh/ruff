@@ -1,0 +1,23 @@
+[package]
+name = "toml_wasm"
+version = "0.0.0"
+publish = false
+authors = { workspace = true }
+edition = { workspace = true }
+rust-version = { workspace = true }
+repository = { workspace = true }
+license = { workspace = true }
+description = "Recoverable TOML parsing for the playground's JSON schema service"
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[dependencies]
+serde = { workspace = true }
+serde-wasm-bindgen = { workspace = true }
+toml = { workspace = true }
+toml_parser = { workspace = true }
+wasm-bindgen = { workspace = true }
+
+[lints]
+workspace = true

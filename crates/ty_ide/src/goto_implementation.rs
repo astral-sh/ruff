@@ -99,10 +99,16 @@ pub fn goto_implementation(
                 return Vec::new();
             };
 
-            // Go-to-implementation searches can scan the whole project, so release closed files'
-            // ASTs as we go. Keep the guard through target conversion, which can also load this
-            // file's AST.
-            let _ast_guard = parsed_module(db, file.python_file(db)).load_then_clear_on_drop(db);
+            // We can scan the whole project, so release closed files' ASTs as we go.
+            let module = parsed_module(db, file.python_file(db));
+            if definitions.is_empty() {
+                // A cached class list can rule out a file without loading its AST.
+                module.clear_if_closed(db);
+                return Vec::new();
+            }
+
+            // Keep the AST available while resolving the targets' source ranges.
+            let _ast_guard = module.load_then_clear_on_drop(db);
             definitions_to_implementation_targets(db, definitions)
         })
         .collect::<Vec<_>>();
@@ -173,13 +179,12 @@ fn definitions_to_implementation_targets(
 ) -> Vec<NavigationTarget> {
     Definitions::new(definitions)
         .map_stubs_for_implementation(db)
-        .map(|definitions| {
+        .map_or_default(|definitions| {
             definitions
                 .into_navigation_targets(db)
                 .into_iter()
                 .collect()
         })
-        .unwrap_or_default()
 }
 
 #[cfg(test)]

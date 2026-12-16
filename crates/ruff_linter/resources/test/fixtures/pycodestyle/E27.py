@@ -82,7 +82,7 @@ match(foo):
 pass;
 
 def foo():
-    yield, x
+    (yield), x
 
 # `None`, `True`, and `False` are not keywords for these rules.
 # https://github.com/astral-sh/ruff/issues/29215

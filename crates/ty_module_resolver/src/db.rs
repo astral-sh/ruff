@@ -22,7 +22,7 @@ pub(crate) mod tests {
     #[derive(Clone)]
     pub(crate) struct TestDb {
         storage: salsa::Storage<Self>,
-        files: Files,
+        files: Arc<Files>,
         system: TestSystem,
         vendored: VendoredFileSystem,
         search_paths: Arc<SearchPaths>,
@@ -44,7 +44,7 @@ pub(crate) mod tests {
                 }))),
                 system: TestSystem::default(),
                 vendored: ty_vendored::file_system().clone(),
-                files: Files::default(),
+                files: Arc::default(),
                 search_paths: Arc::new(SearchPaths::empty(ty_vendored::file_system())),
                 python_version: PythonVersion::default(),
                 events,

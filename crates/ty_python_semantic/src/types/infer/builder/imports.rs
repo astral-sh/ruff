@@ -1,20 +1,22 @@
 use ruff_python_ast as ast;
 use ruff_text_size::{Ranged, TextRange};
 use ty_module_resolver::{
-    ImportingFile, Module, ModuleName, ModuleNameResolutionError, ModuleResolveMode,
-    resolve_module, search_paths,
+    Module, ModuleName, ModuleNameResolutionError, ModuleResolveMode, resolve_module, search_paths,
 };
 
 use crate::{
     TypeQualifiers, add_inferred_python_version_hint_to_diagnostic,
     dependency::{DependencyProjectKind, missing_direct_dependency},
-    place::{DefinedPlace, Definedness, Place, PlaceAndQualifiers, Provenance, TypeOrigin},
+    place::{
+        DefinedPlace, Definedness, GlobalDeclarations, Place, PlaceAndQualifiers, Provenance,
+        TypeOrigin, module_may_define_getattr,
+    },
     reachability::evaluate_reachability_with_cache,
     types::{
-        ModuleLiteralType, Type, TypeAndQualifiers,
+        DeclaredType, ModuleLiteralType, ModuleMemberLookup, Type,
         diagnostic::{
-            MISSING_DIRECT_DEPENDENCY, POSSIBLY_MISSING_IMPORT, UNRESOLVED_IMPORT,
-            hint_if_stdlib_attribute_exists_on_other_versions,
+            IMPORT_NOT_FOUND, MISSING_DIRECT_DEPENDENCY, MISSING_MODULE_MEMBER,
+            POSSIBLY_MISSING_IMPORT, hint_if_stdlib_attribute_exists_on_other_versions,
             hint_if_stdlib_submodule_exists_on_other_versions,
         },
         infer::TypeInferenceBuilder,
@@ -58,7 +60,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         if qualifiers.contains(TypeQualifiers::FINAL) {
             self.declarations.insert(
                 definition,
-                TypeAndQualifiers::new(ty, TypeOrigin::Declared, qualifiers)
+                DeclaredType::new(Some(ty), TypeOrigin::Declared, qualifiers)
                     .with_provenance(provenance),
             );
         }
@@ -127,7 +129,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         });
     }
 
-    fn report_unresolved_import(
+    fn report_import_not_found(
         &self,
         range: TextRange,
         level: u32,
@@ -151,7 +153,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return;
         }
 
-        let Some(builder) = self.context.report_lint(&UNRESOLVED_IMPORT, range) else {
+        let Some(builder) = self.context.report_lint(&IMPORT_NOT_FOUND, range) else {
             return;
         };
 
@@ -190,10 +192,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 }
             }
         } else {
-            let importing_file = ImportingFile::File(
-                self.file(),
-                self.program_environment().resolver_environment(db),
-            );
+            let importing_file = self.context.importing_file();
             if let Some(better_level) = (0..level).rev().find(|reduced_level| {
                 let Ok(module_name) =
                     ModuleName::from_identifier_parts(db, importing_file, module, *reduced_level)
@@ -286,7 +285,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         // Resolve the module being imported.
         let Some(full_module_ty) = self.module_type_from_name(&full_module_name) else {
-            self.report_unresolved_import(alias.range(), 0, Some(name), Some(&full_module_name));
+            self.report_import_not_found(alias.range(), 0, Some(name), Some(&full_module_name));
             self.add_binding(alias.into(), definition)
                 .insert(self, Type::unknown());
             return;
@@ -338,63 +337,82 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let import_range = import.module.as_ref().map_or(import.range(), Ranged::range);
 
         for alias in names {
-            let mut checked_dependency = false;
-            for definition in self.index.definitions(alias) {
-                if let Some(star_import) = definition.kind(db).as_star_import() {
-                    let use_def = self.index.use_def_map(self.scope().file_scope_id(db));
-                    if let Some(binding) = use_def
-                        .reachable_symbol_bindings(star_import.symbol_id())
-                        .find(|binding| {
-                            binding
-                                .binding
-                                .is_defined_and(|candidate| candidate == *definition)
-                        })
-                        && evaluate_reachability_with_cache(
-                            db,
-                            Some(self.reachability_cache()),
-                            use_def.reachability_constraints(),
-                            use_def.predicates(),
-                            binding.reachability_constraint,
-                        )
-                        .is_always_false()
-                    {
-                        continue;
-                    }
+            if &alias.name == "*" {
+                if let Some(module) = module {
+                    self.infer_star_import(alias, module);
+                    // The dependency matters even when the module exports no names.
+                    self.check_direct_dependency(module, import_range);
                 }
-
-                let inferred = infer_definition_types(self.db(), *definition);
-                // Check non-star imports for missing direct dependencies.
-                if definition.kind(db).as_star_import().is_none() {
-                    // Cycle recovery can omit bindings; the fallback below checks the parent module.
-                    for (_, ty) in inferred.bindings(*definition) {
-                        // `from namespace import child` can import a distribution other than the
-                        // namespace's other children. Use inference's attribute-versus-submodule
-                        // decision, and do not follow values re-exported from unrelated modules.
-                        if self.context.is_lint_enabled(&MISSING_DIRECT_DEPENDENCY)
-                            && let Some(parent) = module
-                        {
-                            let imported_module = if let Type::ModuleLiteral(literal) = ty
-                                && let child = literal.module(db)
-                                && let child_name = child.name(db)
-                                && child_name.parent().as_ref() == Some(parent.name(db))
-                                && child_name.components().next_back() == Some(alias.name.as_str())
-                            {
-                                child
-                            } else {
-                                parent
-                            };
-                            self.check_direct_dependency(imported_module, import_range);
-                            checked_dependency = true;
-                        }
-                    }
-                }
-                self.extend_definition(*definition, inferred);
+                continue;
             }
 
-            // Star imports can have no definitions, and cycle recovery can omit bindings.
-            if !checked_dependency && let Some(parent) = module {
-                self.check_direct_dependency(parent, import_range);
+            let definition = self.index.expect_single_definition(db, alias);
+            let inferred = infer_definition_types(db, definition);
+            if self.context.is_lint_enabled(&MISSING_DIRECT_DEPENDENCY)
+                && let Some(parent) = module
+            {
+                // `from namespace import child` can import a distribution other than the
+                // namespace's other children. Use inference's attribute-versus-submodule
+                // decision, and do not follow values re-exported from unrelated modules.
+                let imported_module = if let Type::ModuleLiteral(literal) =
+                    inferred.binding_type(definition)
+                    && let child = literal.module(db)
+                    && let child_name = child.name(db)
+                    && child_name.parent().as_ref() == Some(parent.name(db))
+                    && child_name.components().next_back() == Some(alias.name.as_str())
+                {
+                    child
+                } else {
+                    parent
+                };
+                self.check_direct_dependency(imported_module, import_range);
             }
+            self.extend_definition(definition, inferred);
+        }
+    }
+
+    /// Check the bindings introduced by `from module import *`. When checking the scope,
+    /// we only need to infer a binding if assigning to the name or calling the module's
+    /// `__getattr__` could produce a diagnostic. Name lookups infer the rest on demand.
+    fn infer_star_import(&mut self, alias: &ast::Alias, module: Module<'db>) {
+        let db = self.db();
+        let definitions = self.index.definitions(db, alias);
+        if definitions.is_empty() {
+            return;
+        }
+
+        let env = self.program_environment();
+        let infer_all =
+            self.region.collects_bindings() || module_may_define_getattr(db, env, module);
+        let declarations = GlobalDeclarations::new(db, env);
+        let scope = self.scope().file_scope_id(db);
+        debug_assert!(scope.is_global());
+        let places = self.index.place_table(scope);
+        let use_def = self.index.use_def_map(db, scope);
+
+        for &definition in definitions {
+            let symbol = definition.place(db).expect_symbol();
+            if !infer_all && !declarations.may_declare(places.symbol(symbol)) {
+                continue;
+            }
+
+            let binding = use_def
+                .reachable_symbol_bindings(symbol)
+                .find(|binding| binding.binding.definition() == Some(definition));
+            if let Some(binding) = binding
+                && evaluate_reachability_with_cache(
+                    db,
+                    Some(self.reachability_cache()),
+                    use_def.reachability_constraints(),
+                    use_def.predicates(),
+                    binding.reachability_constraint,
+                )
+                .is_always_false()
+            {
+                continue;
+            }
+
+            self.extend_definition(definition, infer_definition_types(db, definition));
         }
     }
 
@@ -403,7 +421,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// `package`, not `child`. Relative imports are resolved to an absolute module name.
     ///
     /// Return `None` if the module name is invalid or the module cannot be resolved.
-    /// Emit an unresolved-import diagnostic for resolution failures; syntax errors are
+    /// Emit an import-not-found diagnostic for resolution failures; syntax errors are
     /// reported elsewhere.
     fn check_import_from_module_is_resolvable(
         &mut self,
@@ -426,10 +444,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             format_import_from_module(*level, module),
             self.file().path(db),
         );
-        let importing_file = ImportingFile::File(
-            self.file(),
-            self.program_environment().resolver_environment(db),
-        );
+        let importing_file = self.context.importing_file();
         let module_name = ModuleName::from_import_statement(db, importing_file, import_from);
 
         let module_name = match module_name {
@@ -444,7 +459,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     "Relative module resolution `{}` failed: too many leading dots",
                     format_import_from_module(*level, module),
                 );
-                self.report_unresolved_import(module_ref.range(), *level, module, None);
+                self.report_import_not_found(module_ref.range(), *level, module, None);
                 return None;
             }
             Err(ModuleNameResolutionError::UnknownCurrentModule) => {
@@ -454,14 +469,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     format_import_from_module(*level, module),
                     self.file().path(db)
                 );
-                self.report_unresolved_import(module_ref.range(), *level, module, None);
+                self.report_import_not_found(module_ref.range(), *level, module, None);
                 return None;
             }
         };
 
         let resolved = resolve_module(db, importing_file, &module_name);
         if resolved.is_none() {
-            self.report_unresolved_import(module_ref.range(), *level, module, Some(&module_name));
+            self.report_import_not_found(module_ref.range(), *level, module, Some(&module_name));
         }
 
         resolved
@@ -475,10 +490,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     ) {
         let db = self.db();
 
-        let importing_file = ImportingFile::File(
-            self.file(),
-            self.program_environment().resolver_environment(db),
-        );
+        let importing_file = self.context.importing_file();
         let Ok(module_name) = ModuleName::from_import_statement(db, importing_file, import_from)
         else {
             self.add_binding(alias.into(), definition)
@@ -503,12 +515,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             return;
         };
 
-        let module_literal = ModuleLiteralType::new(
-            db,
-            module,
-            module.kind(db).is_package().then_some(self.program_file()),
-        );
-        let module_ty = Type::ModuleLiteral(module_literal);
+        let importing_file = module.kind(db).is_package().then_some(self.program_file());
+        let module_literal = || ModuleLiteralType::new(db, module, importing_file);
 
         let name = if let Some(star_import) = definition.kind(db).as_star_import() {
             self.index
@@ -525,9 +533,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         //
         // In nested scopes (e.g. function bodies), the module's global-scope definitions
         // are resolved independently, so there is no cycle risk and the lookup is safe.
-        let skip_self_referential_member_lookup = Some(self.file())
-            == module_literal.module(db).file(db)
-            && self.scope().file_scope_id(db).is_global();
+        let skip_self_referential_member_lookup =
+            Some(self.file()) == module.file(db) && self.scope().file_scope_id(db).is_global();
 
         // Although it isn't the runtime semantics, we go to some trouble to prioritize a submodule
         // over module `__getattr__`, because that's what other type checkers do.
@@ -535,7 +542,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         // First try loading the requested attribute from the module.
         if !skip_self_referential_member_lookup {
-            let result = module_literal.static_member(db, self.program_environment(), name);
+            // The index records every ancestor of an explicit import. If the package is
+            // absent, no explicitly imported child can shadow one of its attributes.
+            // A missing attribute still falls back to submodule resolution below.
+            let lookup = ModuleMemberLookup {
+                module,
+                importing_file: importing_file
+                    .filter(|_| self.index.imported_modules().contains(&module_name)),
+            };
+            let result = lookup.static_member(db, self.program_environment(), name);
             let error = result.err();
             if let PlaceAndQualifiers {
                 place:
@@ -610,7 +625,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             if let Some(error) = error {
                 error.report_module_getattr_import_diagnostic(
                     &self.context,
-                    module_literal,
+                    module_literal(),
                     alias,
                     name,
                 );
@@ -637,7 +652,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         let Some(builder) = self
             .context
-            .report_lint(&UNRESOLVED_IMPORT, ast::AnyNodeRef::Alias(alias))
+            .report_lint(&MISSING_MODULE_MEMBER, ast::AnyNodeRef::Alias(alias))
         else {
             return;
         };
@@ -664,7 +679,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 db,
                 self.program_file(),
                 diagnostic,
-                module_ty,
+                Type::ModuleLiteral(module_literal()),
                 name,
                 "resolving imports",
             );
@@ -690,10 +705,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         definition: Definition<'db>,
     ) {
         let db = self.db();
-        let importing_file = ImportingFile::File(
-            self.file(),
-            self.program_environment().resolver_environment(db),
-        );
+        let importing_file = self.context.importing_file();
 
         // Get this package's absolute module name by resolving `.`, and make sure it exists
         let Ok(thispackage_name) = ModuleName::package_for_file(db, importing_file) else {
@@ -763,7 +775,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         let Some(builder) = self.context.report_lint(
-            &UNRESOLVED_IMPORT,
+            &IMPORT_NOT_FOUND,
             ast::AnyNodeRef::StmtImportFrom(import_from),
         ) else {
             return;

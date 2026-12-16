@@ -1,0 +1,434 @@
+---
+source: crates/ruff_python_parser/tests/fixtures.rs
+input_file: crates/ruff_python_parser/resources/inline/err/yield_as_generator_element.py
+---
+## AST
+
+```
+Module(
+    ModModule {
+        node_index: NodeIndex(None),
+        range: 0..242,
+        body: [
+            FunctionDef(
+                StmtFunctionDef {
+                    node_index: NodeIndex(None),
+                    range: 0..129,
+                    is_async: false,
+                    decorator_list: [],
+                    name: Identifier {
+                        id: Name("generate"),
+                        range: 4..12,
+                        node_index: NodeIndex(None),
+                    },
+                    type_params: None,
+                    parameters: Parameters {
+                        range: 12..19,
+                        node_index: NodeIndex(None),
+                        posonlyargs: [],
+                        args: [
+                            ParameterWithDefault {
+                                range: 13..18,
+                                node_index: NodeIndex(None),
+                                parameter: Parameter {
+                                    range: 13..18,
+                                    node_index: NodeIndex(None),
+                                    name: Identifier {
+                                        id: Name("items"),
+                                        range: 13..18,
+                                        node_index: NodeIndex(None),
+                                    },
+                                    annotation: None,
+                                },
+                                default: None,
+                            },
+                        ],
+                        vararg: None,
+                        kwonlyargs: [],
+                        kwarg: None,
+                    },
+                    returns: None,
+                    body: [
+                        Expr(
+                            StmtExpr {
+                                node_index: NodeIndex(None),
+                                range: 25..55,
+                                value: Generator(
+                                    ExprGenerator {
+                                        node_index: NodeIndex(None),
+                                        range: 25..55,
+                                        elt: Yield(
+                                            ExprYield {
+                                                node_index: NodeIndex(None),
+                                                range: 26..36,
+                                                value: Some(
+                                                    Name(
+                                                        ExprName {
+                                                            node_index: NodeIndex(None),
+                                                            range: 32..36,
+                                                            id: Name("item"),
+                                                            ctx: Load,
+                                                        },
+                                                    ),
+                                                ),
+                                            },
+                                        ),
+                                        generators: [
+                                            Comprehension {
+                                                range: 37..54,
+                                                node_index: NodeIndex(None),
+                                                target: Name(
+                                                    ExprName {
+                                                        node_index: NodeIndex(None),
+                                                        range: 41..45,
+                                                        id: Name("item"),
+                                                        ctx: Store,
+                                                    },
+                                                ),
+                                                iter: Name(
+                                                    ExprName {
+                                                        node_index: NodeIndex(None),
+                                                        range: 49..54,
+                                                        id: Name("items"),
+                                                        ctx: Load,
+                                                    },
+                                                ),
+                                                ifs: [],
+                                                is_async: false,
+                                            },
+                                        ],
+                                        parenthesized: true,
+                                    },
+                                ),
+                            },
+                        ),
+                        Expr(
+                            StmtExpr {
+                                node_index: NodeIndex(None),
+                                range: 60..95,
+                                value: Generator(
+                                    ExprGenerator {
+                                        node_index: NodeIndex(None),
+                                        range: 60..95,
+                                        elt: YieldFrom(
+                                            ExprYieldFrom {
+                                                node_index: NodeIndex(None),
+                                                range: 61..76,
+                                                value: Name(
+                                                    ExprName {
+                                                        node_index: NodeIndex(None),
+                                                        range: 72..76,
+                                                        id: Name("item"),
+                                                        ctx: Load,
+                                                    },
+                                                ),
+                                            },
+                                        ),
+                                        generators: [
+                                            Comprehension {
+                                                range: 77..94,
+                                                node_index: NodeIndex(None),
+                                                target: Name(
+                                                    ExprName {
+                                                        node_index: NodeIndex(None),
+                                                        range: 81..85,
+                                                        id: Name("item"),
+                                                        ctx: Store,
+                                                    },
+                                                ),
+                                                iter: Name(
+                                                    ExprName {
+                                                        node_index: NodeIndex(None),
+                                                        range: 89..94,
+                                                        id: Name("items"),
+                                                        ctx: Load,
+                                                    },
+                                                ),
+                                                ifs: [],
+                                                is_async: false,
+                                            },
+                                        ],
+                                        parenthesized: true,
+                                    },
+                                ),
+                            },
+                        ),
+                        Expr(
+                            StmtExpr {
+                                node_index: NodeIndex(None),
+                                range: 100..129,
+                                value: Generator(
+                                    ExprGenerator {
+                                        node_index: NodeIndex(None),
+                                        range: 100..129,
+                                        elt: Yield(
+                                            ExprYield {
+                                                node_index: NodeIndex(None),
+                                                range: 101..108,
+                                                value: Some(
+                                                    Name(
+                                                        ExprName {
+                                                            node_index: NodeIndex(None),
+                                                            range: 107..108,
+                                                            id: Name("x"),
+                                                            ctx: Load,
+                                                        },
+                                                    ),
+                                                ),
+                                            },
+                                        ),
+                                        generators: [
+                                            Comprehension {
+                                                range: 109..128,
+                                                node_index: NodeIndex(None),
+                                                target: Name(
+                                                    ExprName {
+                                                        node_index: NodeIndex(None),
+                                                        range: 113..114,
+                                                        id: Name("x"),
+                                                        ctx: Store,
+                                                    },
+                                                ),
+                                                iter: Tuple(
+                                                    ExprTuple {
+                                                        node_index: NodeIndex(None),
+                                                        range: 118..128,
+                                                        elts: [
+                                                            Yield(
+                                                                ExprYield {
+                                                                    node_index: NodeIndex(None),
+                                                                    range: 119..124,
+                                                                    value: None,
+                                                                },
+                                                            ),
+                                                            NumberLiteral(
+                                                                ExprNumberLiteral {
+                                                                    node_index: NodeIndex(None),
+                                                                    range: 126..127,
+                                                                    value: Int(
+                                                                        1,
+                                                                    ),
+                                                                },
+                                                            ),
+                                                        ],
+                                                        ctx: Load,
+                                                        parenthesized: true,
+                                                    },
+                                                ),
+                                                ifs: [],
+                                                is_async: false,
+                                            },
+                                        ],
+                                        parenthesized: true,
+                                    },
+                                ),
+                            },
+                        ),
+                    ],
+                },
+            ),
+            FunctionDef(
+                StmtFunctionDef {
+                    node_index: NodeIndex(None),
+                    range: 131..241,
+                    is_async: true,
+                    decorator_list: [],
+                    name: Identifier {
+                        id: Name("generate_async"),
+                        range: 141..155,
+                        node_index: NodeIndex(None),
+                    },
+                    type_params: None,
+                    parameters: Parameters {
+                        range: 155..162,
+                        node_index: NodeIndex(None),
+                        posonlyargs: [],
+                        args: [
+                            ParameterWithDefault {
+                                range: 156..161,
+                                node_index: NodeIndex(None),
+                                parameter: Parameter {
+                                    range: 156..161,
+                                    node_index: NodeIndex(None),
+                                    name: Identifier {
+                                        id: Name("items"),
+                                        range: 156..161,
+                                        node_index: NodeIndex(None),
+                                    },
+                                    annotation: None,
+                                },
+                                default: None,
+                            },
+                        ],
+                        vararg: None,
+                        kwonlyargs: [],
+                        kwarg: None,
+                    },
+                    returns: None,
+                    body: [
+                        Expr(
+                            StmtExpr {
+                                node_index: NodeIndex(None),
+                                range: 168..204,
+                                value: Generator(
+                                    ExprGenerator {
+                                        node_index: NodeIndex(None),
+                                        range: 168..204,
+                                        elt: Yield(
+                                            ExprYield {
+                                                node_index: NodeIndex(None),
+                                                range: 169..179,
+                                                value: Some(
+                                                    Name(
+                                                        ExprName {
+                                                            node_index: NodeIndex(None),
+                                                            range: 175..179,
+                                                            id: Name("item"),
+                                                            ctx: Load,
+                                                        },
+                                                    ),
+                                                ),
+                                            },
+                                        ),
+                                        generators: [
+                                            Comprehension {
+                                                range: 180..203,
+                                                node_index: NodeIndex(None),
+                                                target: Name(
+                                                    ExprName {
+                                                        node_index: NodeIndex(None),
+                                                        range: 190..194,
+                                                        id: Name("item"),
+                                                        ctx: Store,
+                                                    },
+                                                ),
+                                                iter: Name(
+                                                    ExprName {
+                                                        node_index: NodeIndex(None),
+                                                        range: 198..203,
+                                                        id: Name("items"),
+                                                        ctx: Load,
+                                                    },
+                                                ),
+                                                ifs: [],
+                                                is_async: true,
+                                            },
+                                        ],
+                                        parenthesized: true,
+                                    },
+                                ),
+                            },
+                        ),
+                        Expr(
+                            StmtExpr {
+                                node_index: NodeIndex(None),
+                                range: 209..241,
+                                value: Generator(
+                                    ExprGenerator {
+                                        node_index: NodeIndex(None),
+                                        range: 209..241,
+                                        elt: Yield(
+                                            ExprYield {
+                                                node_index: NodeIndex(None),
+                                                range: 210..220,
+                                                value: Some(
+                                                    Name(
+                                                        ExprName {
+                                                            node_index: NodeIndex(None),
+                                                            range: 216..220,
+                                                            id: Name("item"),
+                                                            ctx: Load,
+                                                        },
+                                                    ),
+                                                ),
+                                            },
+                                        ),
+                                        generators: [
+                                            Comprehension {
+                                                range: 221..240,
+                                                node_index: NodeIndex(None),
+                                                target: Name(
+                                                    ExprName {
+                                                        node_index: NodeIndex(None),
+                                                        range: 227..231,
+                                                        id: Name("item"),
+                                                        ctx: Store,
+                                                    },
+                                                ),
+                                                iter: Name(
+                                                    ExprName {
+                                                        node_index: NodeIndex(None),
+                                                        range: 235..240,
+                                                        id: Name("items"),
+                                                        ctx: Load,
+                                                    },
+                                                ),
+                                                ifs: [],
+                                                is_async: true,
+                                            },
+                                        ],
+                                        parenthesized: true,
+                                    },
+                                ),
+                            },
+                        ),
+                    ],
+                },
+            ),
+        ],
+    },
+)
+```
+## Errors
+
+  |
+1 | def generate(items):
+2 |     (yield item for item in items)
+  |      ^^^^^ Syntax Error: Unexpected `yield` before the first `for` clause in a generator expression
+3 |     (yield from item for item in items)
+4 |     (yield x for x in (yield, 1))
+  |
+
+
+  |
+1 | def generate(items):
+2 |     (yield item for item in items)
+3 |     (yield from item for item in items)
+  |      ^^^^^ Syntax Error: Unexpected `yield` before the first `for` clause in a generator expression
+4 |     (yield x for x in (yield, 1))
+  |
+
+
+  |
+2 |     (yield item for item in items)
+3 |     (yield from item for item in items)
+4 |     (yield x for x in (yield, 1))
+  |      ^^^^^ Syntax Error: Unexpected `yield` before the first `for` clause in a generator expression
+5 |
+6 | async def generate_async(items):
+  |
+
+
+  |
+2 |     (yield item for item in items)
+3 |     (yield from item for item in items)
+4 |     (yield x for x in (yield, 1))
+  |                        ^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
+5 |
+6 | async def generate_async(items):
+  |
+
+
+  |
+6 | async def generate_async(items):
+7 |     (yield item async for item in items)
+  |      ^^^^^ Syntax Error: Unexpected `yield` before the first `for` clause in a generator expression
+8 |     (yield item async item in items)
+  |
+
+
+  |
+6 | async def generate_async(items):
+7 |     (yield item async for item in items)
+8 |     (yield item async item in items)
+  |                       ^^^^ Syntax Error: Expected `for`, found identifier

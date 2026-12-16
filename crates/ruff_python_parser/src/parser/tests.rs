@@ -1,7 +1,38 @@
+use ruff_python_ast::token::TokenKind;
 use ruff_python_ast::{Expr, InterpolatedStringElement, IpyEscapeKind, Number, Stmt};
-use ruff_text_size::{Ranged, TextRange, TextSize};
+use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
-use crate::{Mode, ParseOptions, parse, parse_cells_unchecked, parse_expression, parse_module};
+use crate::{
+    InterpolatedStringErrorType, LexicalErrorType, Mode, ParseError, ParseErrorType, ParseOptions,
+    parse, parse_cells_unchecked, parse_expression, parse_module, parse_unchecked,
+};
+
+#[test]
+fn yield_recovery_reports_errors_in_source_order() {
+    let source = "def f():\n    yield if flag\n";
+    let parsed = parse_unchecked(source, ParseOptions::from(Mode::Module));
+
+    assert!(
+        matches!(
+            parsed.errors(),
+            [
+                ParseError {
+                    error: ParseErrorType::UnparenthesizedYieldExpression,
+                    location: yield_range,
+                },
+                ParseError {
+                    error: ParseErrorType::ExpectedToken {
+                        expected: TokenKind::Else,
+                        ..
+                    },
+                    location: else_range,
+                },
+            ] if yield_range.start() < else_range.start()
+        ),
+        "{:?}",
+        parsed.errors()
+    );
+}
 
 #[test]
 fn test_modes() {
@@ -83,6 +114,19 @@ fn nfkc_normalizes_dotted_names() {
     };
 
     assert_eq!(alias.name.id.as_str(), "C.D");
+}
+
+#[test]
+fn postfix_operations_clear_parenthesized_flag() {
+    let is_parenthesized = |source| {
+        let mut parser = super::Parser::new(source, ParseOptions::from(Mode::Expression));
+        let parsed = parser.parse_conditional_expression_or_higher();
+        parsed.is_parenthesized
+    };
+
+    assert!(!is_parenthesized("(x).attr"));
+    assert!(!is_parenthesized("(x)[0]"));
+    assert!(!is_parenthesized("(x)()"));
 }
 
 #[test]
@@ -294,6 +338,66 @@ foo.bar[0].baz[2].egg??
     )
     .unwrap();
     insta::assert_debug_snapshot!(parsed.syntax());
+}
+
+#[test]
+fn re_lexing_preserves_implicit_parentheses() {
+    let source = "f\"{x\n";
+    let parsed = parse_unchecked(source, ParseOptions::from(Mode::ParenthesizedExpression));
+
+    // At EOF the lexer has already popped the f-string and restored the initial nesting
+    // level. Re-lexing the newline would discard the missing-quote error.
+    assert!(
+        parsed
+            .tokens()
+            .iter()
+            .any(|token| token.kind() == TokenKind::NonLogicalNewline)
+    );
+    assert_eq!(
+        parsed.errors(),
+        [ParseError {
+            error: ParseErrorType::Lexical(LexicalErrorType::FStringError(
+                InterpolatedStringErrorType::UnterminatedString,
+            )),
+            location: TextRange::empty(source.text_len()),
+        }]
+    );
+}
+
+#[test]
+fn re_lexing_discards_stale_string_errors() {
+    // Let the parser trigger re-lexing, then inspect the lexer errors before the merge.
+    let lex_errors = |source: &str| {
+        let mut parser = super::Parser::new(source, ParseOptions::from(Mode::Module));
+        parser.parse_module();
+        let (_, errors) = parser.tokens.finish();
+        errors
+    };
+
+    // After recovery, `'abc` is part of the triple-quoted f-string.
+    let source = r#"f"""{x
+'abc
+""""#;
+    insta::assert_debug_snapshot!(lex_errors(source), @"[]");
+
+    // Here the f-string ends at the newline. The lexer sees `'abc` twice
+    // but should only report the unclosed string once.
+    let source = r#"f"{x
+'abc"#;
+    insta::assert_debug_snapshot!(lex_errors(source), @"
+    [
+        LexicalError {
+            error: FStringError(
+                UnterminatedString,
+            ),
+            location: 4..4,
+        },
+        LexicalError {
+            error: UnclosedStringError,
+            location: 5..9,
+        },
+    ]
+    ");
 }
 
 #[test]

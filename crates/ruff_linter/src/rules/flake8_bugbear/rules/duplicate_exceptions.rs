@@ -76,7 +76,7 @@ impl Violation for DuplicateTryBlockException {
 /// ```python
 /// try:
 ///     ...
-/// except (Exception, ValueError):  # `Exception` includes `ValueError`.
+/// except (ValueError, ValueError):
 ///     ...
 /// ```
 ///
@@ -84,7 +84,7 @@ impl Violation for DuplicateTryBlockException {
 /// ```python
 /// try:
 ///     ...
-/// except Exception:
+/// except ValueError:
 ///     ...
 /// ```
 ///
@@ -142,6 +142,8 @@ fn duplicate_handler_exceptions<'a>(
                 seen.entry(name).or_insert(type_);
                 unique_elts.push(type_);
             }
+        } else {
+            unique_elts.push(type_);
         }
     }
 

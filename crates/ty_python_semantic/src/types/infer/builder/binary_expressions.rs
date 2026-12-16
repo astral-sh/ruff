@@ -1,5 +1,4 @@
-use crate::Db;
-use crate::ProgramEnvironment;
+use crate::{Db, Program, ProgramEnvironment};
 use compact_str::CompactString;
 use ruff_python_ast::{self as ast, AnyNodeRef};
 
@@ -49,6 +48,93 @@ fn is_union_type_operand(ty: Type<'_>) -> bool {
     )
 }
 
+/// Whether `class` might define or inherit the in-place method for `op`.
+///
+/// Literals of the same class share this lookup. If the method exists, we still bind
+/// it to each literal separately.
+#[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _, _| true, heap_size=ruff_memory_usage::heap_size)]
+pub(super) fn has_in_place_operator<'db>(
+    db: &'db dyn Db,
+    program: Program<'db>,
+    class: KnownClass,
+    op: ast::Operator,
+) -> bool {
+    let env = &ProgramEnvironment::from_program(program);
+    class
+        .to_class_literal(db, env)
+        .find_name_in_mro_with_policy(
+            db,
+            env,
+            op.in_place_dunder(),
+            MemberLookupPolicy::NO_INSTANCE_FALLBACK,
+        )
+        .is_none_or(|member| !member.is_undefined())
+}
+
+/// An upper bound on the result of each step when distributing an operator over a union.
+/// Only use this for operations that handle every pair directly, without calling user-defined
+/// methods or emitting diagnostics. In particular, integer division can report division by zero
+/// and exponentiation can produce a float.
+#[derive(Clone, Copy)]
+pub(super) struct LiteralResultBound {
+    pub(super) class: KnownClass,
+    inner_len: usize,
+}
+
+impl LiteralResultBound {
+    pub(super) fn new<'db>(
+        db: &'db dyn Db,
+        op: ast::Operator,
+        outer: UnionType<'db>,
+        other: Type<'db>,
+    ) -> Option<Self> {
+        if !matches!(other, Type::Union(_) | Type::TypeAlias(_)) {
+            return None;
+        }
+
+        let literal_class = |ty: &Type<'db>| {
+            let literal = ty.as_literal_value()?;
+            let class = literal.kind().known_class()?;
+            // Even if we already have a `LiteralString`, a later concatenation can
+            // still add the recursion flag to it.
+            if class == KnownClass::Str && literal.recursively_defined().is_yes() {
+                return None;
+            }
+            Some(class)
+        };
+        let mut elements = outer.elements(db).iter();
+        let class = literal_class(elements.next()?)?;
+        if !matches!(
+            (class, op),
+            (KnownClass::Str | KnownClass::Bytes, ast::Operator::Add)
+                | (
+                    KnownClass::Int,
+                    ast::Operator::Add
+                        | ast::Operator::Sub
+                        | ast::Operator::Mult
+                        | ast::Operator::BitAnd
+                        | ast::Operator::BitOr
+                        | ast::Operator::BitXor
+                        | ast::Operator::LShift
+                        | ast::Operator::RShift
+                )
+        ) {
+            return None;
+        }
+
+        let inner = other.resolve_type_alias(db).as_union()?.elements(db);
+        // Check in evaluation order so an unsupported inner operand can fail immediately.
+        inner
+            .iter()
+            .chain(elements)
+            .all(|ty| literal_class(ty) == Some(class))
+            .then_some(Self {
+                class,
+                inner_len: inner.len(),
+            })
+    }
+}
+
 /// Repeated conditional concatenation can double the number of tuple alternatives at each step.
 const MAX_TUPLE_ADDITION_ALTERNATIVES: usize = 32;
 /// Repeated doubling (`x = x + x`) can grow a single tuple without introducing any union.
@@ -83,14 +169,23 @@ impl<'db> BinaryInferenceState<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         union: UnionType<'db>,
+        bound: Option<LiteralResultBound>,
         mut transform: impl FnMut(Type<'db>, &mut Self) -> Result<Type<'db>, E>,
     ) -> Result<Type<'db>, E> {
         let mut result = UnionBuilder::new(db, env);
         let mut tuple_alternatives = 0;
         for element in union.elements(db) {
             let mapped = transform(*element, self)?;
-            tuple_alternatives += Self::tuple_alternative_count(db, mapped);
             result.add_in_place(mapped);
+            if let Some(bound) = bound {
+                // Many pairs can produce the same literal. Only stop once the builder
+                // covers every remaining result. None of these results can be tuples.
+                if result.covers_literal_group(bound.class, bound.inner_len) {
+                    break;
+                }
+                continue;
+            }
+            tuple_alternatives += Self::tuple_alternative_count(db, mapped);
             // This count can include redundant alternatives. Rebuild only when widening
             // might be needed, so unrelated custom-operator results accumulate normally.
             if self.used_tuple_addition && tuple_alternatives >= MAX_TUPLE_ADDITION_ALTERNATIVES {
@@ -141,18 +236,25 @@ impl<'db> BinaryInferenceState<'db> {
                 result.add_in_place(*alternative);
             }
         }
-        let elements = elements.build();
-        // A fixed tuple containing Never can be inhabited by a subclass. Widening must not
-        // turn a nonempty tuple into `tuple[()]`, as `tuple[Never, ...]` would do.
-        let elements = if elements.is_never() {
-            Type::object()
-        } else {
-            elements
-        };
         result
-            .add(Type::homogeneous_tuple(db, env, elements))
+            .add(Type::homogeneous_tuple(db, env, elements.build()))
             .build()
     }
+}
+
+/// Whether a binary expression passes its type context to this operand.
+pub(super) fn operand_uses_context(expr: &ast::Expr) -> bool {
+    matches!(
+        expr,
+        ast::Expr::List(_)
+            | ast::Expr::Tuple(_)
+            | ast::Expr::Set(_)
+            | ast::Expr::Dict(_)
+            | ast::Expr::ListComp(_)
+            | ast::Expr::SetComp(_)
+            | ast::Expr::DictComp(_)
+            | ast::Expr::BinOp(_)
+    )
 }
 
 impl<'db> TypeInferenceBuilder<'db, '_> {
@@ -179,12 +281,23 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 BinaryExpressionOperandTypes::Inferred(left_ty, right_ty) => (left_ty, right_ty),
             };
 
+        self.infer_binary_expression_from_types(binary, left_ty, right_ty)
+    }
+
+    /// Evaluate a binary operator whose operands have already been inferred in their type contexts.
+    pub(super) fn infer_binary_expression_from_types(
+        &mut self,
+        binary: &ast::ExprBinOp,
+        left_ty: Type<'db>,
+        right_ty: Type<'db>,
+    ) -> Type<'db> {
+        let op = binary.op;
         let mut state = BinaryInferenceState::default();
         let return_type =
-            self.infer_binary_expression_type(binary.into(), left_ty, right_ty, *op, &mut state);
+            self.infer_binary_expression_type(binary.into(), left_ty, right_ty, op, &mut state);
         self.report_deprecated_functions(binary, state.deprecated_functions);
         return_type.unwrap_or_else(|| {
-            report_unsupported_binary_operation(&self.context, binary, left_ty, right_ty, *op);
+            report_unsupported_binary_operation(&self.context, binary, left_ty, right_ty, op);
             Type::unknown()
         })
     }
@@ -195,7 +308,6 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         tcx: TypeContext<'db>,
     ) -> Type<'db> {
         let db = self.db();
-        let env = self.program_environment();
         let ast::ExprBinOp {
             left,
             op,
@@ -218,17 +330,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         // `TypeAlias`, which uses `X | Y` syntax, where the returned type is not actually a union.
         // And attempting to enforce this more tightly showed a lot of potential false positives in
         // the ecosystem.
-        if left_ty.is_equivalent_to(db, env, right_ty) {
-            left_ty
-        } else {
-            UnionTypeInstance::from_value_expression_types(
-                db,
-                [left_ty, right_ty],
-                self.scope(),
-                self.typevar_binding_context,
-                self.inference_flags(),
-            )
-        }
+        UnionTypeInstance::from_value_expression_types(
+            db,
+            [left_ty, right_ty],
+            self.scope(),
+            self.typevar_binding_context,
+            self.inference_flags(),
+        )
     }
 
     /// Returns a `TypedDict` result when a PEP 584 special case succeeds, otherwise the inferred
@@ -250,18 +358,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         // have any effect in this case, but it could in more complicated cases.
         // TODO: When we support passing `tcx` through generic method calls, we can remove this
         // special case and handle the relevant dunder method instead.
-        let operand_tcx = |expr: &ast::Expr| -> TypeContext<'db> {
-            match expr {
-                ast::Expr::List(_)
-                | ast::Expr::Tuple(_)
-                | ast::Expr::Set(_)
-                | ast::Expr::Dict(_)
-                | ast::Expr::ListComp(_)
-                | ast::Expr::SetComp(_)
-                | ast::Expr::DictComp(_) => tcx,
-                // Also pass `tcx` to nested binary expressions.
-                ast::Expr::BinOp(_) => tcx,
-                _ => TypeContext::default(),
+        let operand_tcx = |expr: &ast::Expr| {
+            if operand_uses_context(expr) {
+                tcx
+            } else {
+                TypeContext::default()
             }
         };
 
@@ -319,7 +420,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let db = self.db();
         let update_ty = self.speculate_without_diagnostics().infer_expression(
             update,
-            TypeContext::declared(Some(Type::TypedDict(update_context_typed_dict))),
+            TypeContext::preference(Some(Type::TypedDict(update_context_typed_dict))),
         );
         let env = self.program_environment();
 
@@ -337,9 +438,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
     /// Handle `TypedDict |= value` before the normal `__ior__` path runs.
     ///
-    /// The normal path's bidirectional inference would emit spurious typed-dict diagnostics
-    /// (e.g., `missing-typed-dict-key`, `invalid-key`) when the RHS doesn't exactly match
-    /// the `TypedDict` schema. We probe here to decide the outcome without those side effects.
+    /// The normal path's bidirectional inference would report missing or unknown constructor keys
+    /// when the RHS doesn't exactly match the `TypedDict` schema. We probe here to decide the
+    /// outcome without those side effects.
     ///
     /// Returns `Some` after handling either a compatible or incompatible operand.
     pub(super) fn try_infer_typed_dict_pep_584_augmented_assignment(
@@ -366,7 +467,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             .try_typed_dict_pep_584_dunder(value_expr, typed_dict, typed_dict, "__ior__")
             .is_some()
         {
-            infer_value_ty(self, TypeContext::declared(Some(typed_dict_ty)));
+            infer_value_ty(self, TypeContext::preference(Some(typed_dict_ty)));
             return Some(typed_dict_ty);
         }
 
@@ -378,7 +479,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         {
             infer_value_ty(
                 self,
-                TypeContext::declared(Some(Type::TypedDict(update_patch))),
+                TypeContext::preference(Some(Type::TypedDict(update_patch))),
             );
             return Some(typed_dict_ty);
         }
@@ -493,30 +594,42 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 unreachable!("semantic operation on an unbound recursive variable")
             }
             (Type::Union(lhs_union), rhs, _) => state
-                .try_map_union(db, env, lhs_union, |lhs_element, state| {
-                    self.infer_binary_expression_type_impl(
-                        node,
-                        lhs_element,
-                        rhs,
-                        op,
-                        visitor,
-                        state,
-                    )
-                    .ok_or(())
-                })
+                .try_map_union(
+                    db,
+                    env,
+                    lhs_union,
+                    LiteralResultBound::new(db, op, lhs_union, rhs),
+                    |lhs_element, state| {
+                        self.infer_binary_expression_type_impl(
+                            node,
+                            lhs_element,
+                            rhs,
+                            op,
+                            visitor,
+                            state,
+                        )
+                        .ok_or(())
+                    },
+                )
                 .ok(),
             (lhs, Type::Union(rhs_union), _) => state
-                .try_map_union(db, env, rhs_union, |rhs_element, state| {
-                    self.infer_binary_expression_type_impl(
-                        node,
-                        lhs,
-                        rhs_element,
-                        op,
-                        visitor,
-                        state,
-                    )
-                    .ok_or(())
-                })
+                .try_map_union(
+                    db,
+                    env,
+                    rhs_union,
+                    LiteralResultBound::new(db, op, rhs_union, lhs),
+                    |rhs_element, state| {
+                        self.infer_binary_expression_type_impl(
+                            node,
+                            lhs,
+                            rhs_element,
+                            op,
+                            visitor,
+                            state,
+                        )
+                        .ok_or(())
+                    },
+                )
                 .ok(),
 
             (Type::Recursive(recursive), rhs, _) => {
@@ -576,6 +689,14 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
             (any @ Type::Dynamic(DynamicType::Any), _, _)
             | (_, any @ Type::Dynamic(DynamicType::Any), _) => Some(any),
+
+            (Type::Dynamic(left), Type::Dynamic(right), _)
+                if let Some(widened) = left.merge_widened(right) =>
+            {
+                Some(Type::Dynamic(widened))
+            }
+            (unknown @ Type::Dynamic(DynamicType::Widened(_)), _, _)
+            | (_, unknown @ Type::Dynamic(DynamicType::Widened(_)), _) => Some(unknown),
 
             (unknown @ Type::Dynamic(DynamicType::Unknown), _, _)
             | (_, unknown @ Type::Dynamic(DynamicType::Unknown), _) => Some(unknown),
@@ -741,17 +862,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                             .iter_element_types(db)
                             .chain(right_tuple.iter_element_types(db)),
                     );
-                    let elements = if elements.is_never() {
-                        Type::object()
-                    } else {
-                        elements
-                    };
                     return Some(Type::homogeneous_tuple(db, env, elements));
                 }
                 let tuple = TupleSpecBuilder::from(left_tuple.as_ref())
                     .concat(db, env, right_tuple.as_ref())
                     .build();
-                Some(Type::tuple(TupleType::new(db, env, &tuple)))
+                Some(Type::tuple(TupleType::new(db, env.program(db), tuple)))
             }
 
             (Type::Never, _, _) | (_, Type::Never, _) => Some(Type::Never),
@@ -879,8 +995,15 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         LiteralValueTypeKind::Bytes(rhs),
                         ast::Operator::Add,
                     ) => {
-                        let bytes = [lhs.value(db), rhs.value(db)].concat();
-                        Some(Type::bytes_literal(db, &bytes))
+                        let lhs = lhs.value(db);
+                        let rhs = rhs.value(db);
+                        let new_length = lhs.len().saturating_add(rhs.len());
+                        let ty = if new_length <= Self::MAX_STRING_LITERAL_SIZE {
+                            Type::bytes_literal(db, &[lhs, rhs].concat())
+                        } else {
+                            KnownClass::Bytes.to_instance(db, env)
+                        };
+                        Some(ty)
                     }
 
                     (
@@ -1089,22 +1212,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
             // PEP 604-style union types using the `|` operator.
             (left, right, ast::Operator::BitOr)
-                if is_union_type_operand(left) && is_union_type_operand(right) =>
-            {
-                if left_ty.is_equivalent_to(db, env, right_ty) {
-                    Some(left_ty)
-                } else {
-                    Some(UnionTypeInstance::from_value_expression_types(
-                        db,
-                        [left_ty, right_ty],
-                        self.scope(),
-                        self.typevar_binding_context,
-                        self.inference_flags(),
-                    ))
-                }
-            }
-            (left, right, ast::Operator::BitOr)
-                if (is_union_type_operand(left) && right.is_none(db))
+                if (is_union_type_operand(left)
+                    && (is_union_type_operand(right) || right.is_none(db)))
                     || (left.is_none(db) && is_union_type_operand(right)) =>
             {
                 Some(UnionTypeInstance::from_value_expression_types(

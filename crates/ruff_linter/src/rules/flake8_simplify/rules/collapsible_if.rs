@@ -64,7 +64,7 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 /// - [Python documentation: The `if` statement](https://docs.python.org/3/reference/compound_stmts.html#the-if-statement)
 /// - [Python documentation: Boolean operations](https://docs.python.org/3/reference/expressions.html#boolean-operations)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.211", category = Category::Complexity)]
+#[violation_metadata(stable_since = "v0.0.211", category = Category::Style)]
 pub(crate) struct CollapsibleIf;
 
 impl Violation for CollapsibleIf {
@@ -207,7 +207,6 @@ impl<'a> From<&NestedIf<'a>> for AnyNodeRef<'a> {
 fn nested_if_body(stmt_if: &ast::StmtIf) -> Option<NestedIf<'_>> {
     let ast::StmtIf {
         test,
-        body,
         elif_else_clauses,
         ..
     } = stmt_if;
@@ -227,7 +226,7 @@ fn nested_if_body(stmt_if: &ast::StmtIf) -> Option<NestedIf<'_>> {
 
     // The nested if must be the only child, otherwise there is at least one more statement that
     // only depends on the outer condition
-    if body.len() > 1 {
+    if nested_if.body().len() > 1 {
         return None;
     }
 

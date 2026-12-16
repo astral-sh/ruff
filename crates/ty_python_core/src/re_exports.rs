@@ -35,7 +35,7 @@ use crate::{Db, ProgramFile};
 
 #[salsa::tracked(
     returns(deref),
-    cycle_initial=|_, _, _| Box::default(),
+    cycle_initial=|_, _, _, _| Box::default(),
     heap_size=ruff_memory_usage::heap_size)
 ]
 pub(super) fn exported_names(db: &dyn Db, file: ProgramFile<'_>) -> Box<[Name]> {
@@ -146,15 +146,15 @@ impl<'db> Visitor<'db> for ExportFinder<'db> {
                     }
                 }
             }
-            ast::Pattern::MatchMapping(ast::PatternMatchMapping {
-                patterns,
-                rest,
-                keys: _,
-                range: _,
-                node_index: _,
-            }) => {
-                for pattern in patterns {
-                    self.visit_pattern(pattern);
+            ast::Pattern::MatchMapping(mapping) => {
+                let mut rest = None;
+                for item in &mapping.items {
+                    match item {
+                        ast::MappingPatternItem::KeyPatternPair { pattern, .. } => {
+                            self.visit_pattern(pattern);
+                        }
+                        ast::MappingPatternItem::Rest(name) => rest = Some(name),
+                    }
                 }
                 if let Some(rest) = rest {
                     self.possibly_add_export(&rest.id, PossibleExportKind::Normal);
@@ -265,15 +265,12 @@ impl<'db> Visitor<'db> for ExportFinder<'db> {
                             )
                             .iter()
                             .flat_map(|module| {
-                                module
-                                    .file(db)
-                                    .map(|file| {
-                                        exported_names(
-                                            db,
-                                            ProgramFile::new(db, file, program_file.program(db)),
-                                        )
-                                    })
-                                    .unwrap_or_default()
+                                module.file(db).map_or_default(|file| {
+                                    exported_names(
+                                        db,
+                                        ProgramFile::new(db, file, program_file.program(db)),
+                                    )
+                                })
                             }) {
                                 self.possibly_add_export(export, PossibleExportKind::Normal);
                             }

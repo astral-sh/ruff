@@ -1,5 +1,5 @@
-use super::variance::{VarianceInferable, VarianceTerm};
-use super::{BoundTypeVarIdentity, CycleDetector, IntersectionType, Type, UnionType, visitor};
+use super::variance::{VarianceContext, VarianceInferable, VarianceTerm};
+use super::{CycleDetector, IntersectionType, Type, UnionType, visitor};
 use crate::Db;
 use crate::ProgramEnvironment;
 
@@ -99,12 +99,7 @@ impl<'db> Type<'db> {
 
 impl<'db> VarianceInferable<'db> for TypeFormType<'db> {
     // `TypeForm` is covariant in its type argument.
-    fn variance_of(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        typevar: BoundTypeVarIdentity<'db>,
-    ) -> VarianceTerm<'db> {
-        self.type_argument(db).variance_of(db, env, typevar)
+    fn build_variance_term(self, context: &VarianceContext<'_, 'db>) -> VarianceTerm<'db> {
+        self.type_argument(context.db).build_variance_term(context)
     }
 }

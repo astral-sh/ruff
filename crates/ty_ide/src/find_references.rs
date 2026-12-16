@@ -58,7 +58,7 @@ fn explicit_fixture_name_at_offset<'db>(
     offset: TextSize,
 ) -> Option<FixtureReferenceTarget<'db>> {
     let token = module
-        .tokens()
+        .tokens(model.db())
         .at_offset(offset)
         .find(|token| token.kind() == TokenKind::String)?;
     let covering = covering_node(module.syntax().into(), token.range());
@@ -100,7 +100,7 @@ fn explicit_fixture_name_at_offset<'db>(
         }
     };
     let definition = ty_python_core::semantic_index(model.db(), model.program_file())
-        .expect_single_definition(function);
+        .expect_single_definition(model.db(), function);
     let exposures = fixture_exposures_for_definition(model.db(), definition);
 
     let exposure = exposures.iter().find(|exposure| {
@@ -657,6 +657,40 @@ test("test")
     }
 
     #[test]
+    fn references_follow_overloads_past_a_decorated_declaration() {
+        let test = cursor_test(
+            "
+from typing import Callable, overload
+
+def wrap(f: Callable[[str], str]) -> Callable[[str], str]:
+    return f
+
+@overload
+def parse<CURSOR>(x: int) -> int: ...
+@overload
+@wrap
+def parse(x: str) -> str: ...
+def parse(x): return x
+",
+        );
+
+        // The decorated declaration resolves to a plain callable and doesn't match on
+        // its own. The implementation still reaches the first overload through it.
+        assert_snapshot!(test.references(), @"
+        info[references]: Found 2 references
+          --> main.py:8:5
+           |
+         8 | def parse(x: int) -> int: ...
+           |     -----
+         9 | @overload
+        10 | @wrap
+        11 | def parse(x: str) -> str: ...
+        12 | def parse(x): return x
+           |     -----
+        ");
+    }
+
+    #[test]
     fn class_definition_references() {
         let test = cursor_test(
             "
@@ -722,6 +756,26 @@ cls = MyClass
         3 |
         4 | class MyClass:
           |       -------
+        "#);
+    }
+
+    #[test]
+    fn normalized_name_in_nested_string_annotation() {
+        let test = cursor_test(
+            r#"
+            class <CURSOR>C: ...
+            value: "list['𝒞']"
+            "#,
+        );
+
+        assert_snapshot!(test.references(), @r#"
+        info[references]: Found 2 references
+         --> main.py:2:7
+          |
+        2 | class C: ...
+          |       -
+        3 | value: "list['𝒞']"
+          |               -
         "#);
     }
 
@@ -2692,6 +2746,39 @@ class C:
     }
 
     #[test]
+    fn references_find_pytest_fixture_above_import_root() {
+        let test = pytest_cursor_test_builder()
+            .import_roots(&["src"])
+            .source(
+                "conftest.py",
+                "
+                import pytest
+
+                @pytest.fixture
+                def resource(): ...
+                ",
+            )
+            .source(
+                "tests/test_example.py",
+                "def test_use(resource<CURSOR>): ...",
+            )
+            .build();
+
+        assert_snapshot!(test.references(), @"
+        info[references]: Found 2 references
+         --> src/conftest.py:5:5
+          |
+        5 | def resource(): ...
+          |     --------
+          |
+         ::: src/tests/test_example.py:1:14
+          |
+        1 | def test_use(resource): ...
+          |              --------
+        ");
+    }
+
+    #[test]
     fn references_pytest_fixture_respect_conftest_shadowing() {
         let mut builder = pytest_cursor_test_builder();
         let test = builder
@@ -3002,6 +3089,221 @@ class C:
           |              --------
         3 |     print(tmp_path)
           |           --------
+        ");
+    }
+
+    #[test]
+    fn references_pytest_fixture_from_registered_plugin() {
+        let mut builder = pytest_cursor_test_builder();
+        let test = builder
+            .source(
+                "conftest.py",
+                r#"
+                pytest_plugins = ["plugin"]
+                "#,
+            )
+            .site_packages(
+                "plugin.py",
+                r#"
+                import pytest
+
+                @pytest.fixture
+                def resource(): ...
+                "#,
+            )
+            .source(
+                "test_example.py",
+                r#"
+                def test_use(resource<CURSOR>):
+                    print(resource)
+                "#,
+            )
+            .build();
+
+        assert_snapshot!(test.references(), @"
+        info[references]: Found 3 references
+         --> site-packages/plugin.py:5:5
+          |
+        5 | def resource(): ...
+          |     --------
+          |
+         ::: src/test_example.py:2:14
+          |
+        2 | def test_use(resource):
+          |              --------
+        3 |     print(resource)
+          |           --------
+        ");
+    }
+
+    #[test]
+    fn references_pytest_fixture_declared_in_registered_plugin() {
+        let mut builder = pytest_cursor_test_builder();
+        let test = builder
+            .source(
+                "conftest.py",
+                r#"
+                pytest_plugins = ["plugin"]
+                "#,
+            )
+            .source(
+                "plugin.py",
+                r#"
+                import pytest
+
+                @pytest.fixture
+                def resource<CURSOR>(): ...
+                "#,
+            )
+            .source(
+                "test_example.py",
+                r#"
+                def test_use(resource):
+                    print(resource)
+                "#,
+            )
+            .source(
+                "nested/conftest.py",
+                r#"
+                import pytest
+
+                @pytest.fixture
+                def resource(): ...
+                "#,
+            )
+            .source(
+                "nested/test_nested.py",
+                r#"
+                def test_nested(resource): ...
+                "#,
+            )
+            .build();
+
+        assert_snapshot!(test.references(), @"
+        info[references]: Found 3 references
+         --> src/plugin.py:5:5
+          |
+        5 | def resource(): ...
+          |     --------
+          |
+         ::: src/test_example.py:2:14
+          |
+        2 | def test_use(resource):
+          |              --------
+        3 |     print(resource)
+          |           --------
+        ");
+    }
+
+    #[test]
+    fn references_pytest_fixture_reexported_by_registered_plugin() {
+        let mut builder = pytest_cursor_test_builder();
+        let test = builder
+            .source(
+                "conftest.py",
+                r#"
+                pytest_plugins = ["plugin"]
+                "#,
+            )
+            .source(
+                "plugin.py",
+                r#"
+                from fixtures import resource
+                "#,
+            )
+            .source(
+                "fixtures.py",
+                r#"
+                import pytest
+
+                @pytest.fixture
+                def resource(): ...
+                "#,
+            )
+            .source(
+                "test_example.py",
+                r#"
+                def test_use(resource<CURSOR>):
+                    print(resource)
+                "#,
+            )
+            .build();
+
+        assert_snapshot!(test.references(), @"
+        info[references]: Found 4 references
+         --> src/fixtures.py:5:5
+          |
+        5 | def resource(): ...
+          |     --------
+          |
+         ::: src/plugin.py:2:22
+          |
+        2 | from fixtures import resource
+          |                      --------
+          |
+         ::: src/test_example.py:2:14
+          |
+        2 | def test_use(resource):
+          |              --------
+        3 |     print(resource)
+          |           --------
+        ");
+    }
+
+    #[test]
+    fn references_pytest_fixture_requested_by_registered_plugin() {
+        let mut builder = pytest_cursor_test_builder();
+        let test = builder
+            .source(
+                "conftest.py",
+                r#"
+                pytest_plugins = ["consumer"]
+                "#,
+            )
+            .site_packages(
+                "consumer.py",
+                r#"
+                import pytest
+
+                pytest_plugins = ["provider"]
+
+                @pytest.fixture
+                def consumer(resource): ...
+                "#,
+            )
+            .site_packages(
+                "provider.py",
+                r#"
+                import pytest
+
+                @pytest.fixture
+                def resource(): ...
+                "#,
+            )
+            .source(
+                "test_example.py",
+                r#"
+                def test_use(resource<CURSOR>): ...
+                "#,
+            )
+            .build();
+
+        assert_snapshot!(test.references(), @"
+        info[references]: Found 3 references
+         --> site-packages/consumer.py:7:14
+          |
+        7 | def consumer(resource): ...
+          |              --------
+          |
+         ::: site-packages/provider.py:5:5
+          |
+        5 | def resource(): ...
+          |     --------
+          |
+         ::: src/test_example.py:2:14
+          |
+        2 | def test_use(resource): ...
+          |              --------
         ");
     }
 

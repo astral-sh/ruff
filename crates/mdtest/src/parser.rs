@@ -152,21 +152,19 @@ impl<'m, 's, C> MarkdownTest<'m, 's, C> {
         &self.section.config
     }
 
-    pub(crate) fn should_snapshot_diagnostics(&self) -> bool {
-        self.section
-            .directives
-            .has_directive_set(MdtestDirective::SnapshotDiagnostics)
-    }
-
     #[expect(clippy::result_unit_err)]
     pub fn should_expect_panic(&self) -> Result<Option<&str>, ()> {
-        self.section.directives.get(MdtestDirective::ExpectPanic)
+        self.section
+            .directives
+            .get(&MdtestDirective::ExpectPanic)
+            .map(Option::as_deref)
+            .ok_or(())
     }
 
     pub fn should_skip_pulling_types(&self) -> bool {
         self.section
             .directives
-            .has_directive_set(MdtestDirective::PullTypesSkip)
+            .contains_key(&MdtestDirective::PullTypesSkip)
     }
 }
 
@@ -217,7 +215,7 @@ pub struct Section<'s, C> {
     level: u8,
     parent_id: Option<SectionId>,
     config: C,
-    directives: MdtestDirectives,
+    directives: FxHashMap<MdtestDirective, Option<String>>,
 }
 
 #[newtype_index]
@@ -412,7 +410,7 @@ impl EmbeddedFile<'_> {
         });
     }
 
-    pub(crate) fn relative_path(&self) -> &str {
+    fn relative_path(&self) -> &str {
         self.path.as_str()
     }
 
@@ -531,7 +529,7 @@ where
             level: 0,
             parent_id: None,
             config: C::default(),
-            directives: MdtestDirectives::default(),
+            directives: FxHashMap::default(),
         });
         Self {
             sections,
@@ -589,7 +587,6 @@ where
     }
 
     fn parse_impl(&mut self) -> anyhow::Result<()> {
-        const SECTION_CONFIG_SNAPSHOT: &str = "snapshot-diagnostics";
         const SECTION_CONFIG_PULLTYPES: &str = "pull-types:skip";
         const SECTION_CONFIG_EXPECT_PANIC: &str = "expect-panic";
         const HTML_COMMENT_ALLOWLIST: &[&str] = &["fmt:on", "fmt:off"];
@@ -611,17 +608,6 @@ where
                         };
 
                         match directive {
-                            SECTION_CONFIG_SNAPSHOT => {
-                                anyhow::ensure!(
-                                    value.is_none(),
-                                    "The `{SECTION_CONFIG_SNAPSHOT}` directive \
-                                    does not take a value."
-                                );
-                                self.process_mdtest_directive(
-                                    MdtestDirective::SnapshotDiagnostics,
-                                    None,
-                                )?;
-                            }
                             SECTION_CONFIG_PULLTYPES => {
                                 anyhow::ensure!(
                                     value.is_none(),
@@ -637,7 +623,13 @@ where
                                 self.process_mdtest_directive(MdtestDirective::ExpectPanic, value)?;
                             }
                             _ => {
-                                if !HTML_COMMENT_ALLOWLIST.contains(&html_comment) {
+                                let is_markdownlint_directive = matches!(
+                                    html_comment.split_whitespace().next(),
+                                    Some("markdownlint-disable" | "markdownlint-enable")
+                                );
+                                if !HTML_COMMENT_ALLOWLIST.contains(&html_comment)
+                                    && !is_markdownlint_directive
+                                {
                                     bail!(
                                         "Unknown HTML comment `{html_comment}` -- \
                                         possibly a typo? (Add to `HTML_COMMENT_ALLOWLIST` \
@@ -705,10 +697,7 @@ where
 
                         let ignore = if metadata.is_empty() {
                             false
-                        } else if let Some(attributes) = metadata
-                            .strip_prefix('{')
-                            .and_then(|metadata| metadata.strip_suffix('}'))
-                        {
+                        } else if let Some(attributes) = metadata.strip_circumfix('{', '}') {
                             attributes
                                 .split_ascii_whitespace()
                                 .any(|attribute| attribute == r#"data-mdtest="ignore""#)
@@ -1040,14 +1029,13 @@ where
             );
         }
 
-        let current_section = &mut self.sections[self.stack.top()];
-        if current_section.directives.has_directive_set(directive) {
+        let directives = &mut self.sections[self.stack.top()].directives;
+        if directives.insert(directive, value).is_some() {
             bail!(
                 "Section config to enable {directive} should appear \
                  at most once.",
             );
         }
-        current_section.directives.add_directive(directive, value);
 
         Ok(())
     }
@@ -1072,8 +1060,6 @@ fn line_number(char_index: TextSize, source: &str) -> u32 {
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 enum MdtestDirective {
-    /// A directive to enable snapshotting diagnostics.
-    SnapshotDiagnostics,
     /// A directive to skip pull types.
     PullTypesSkip,
 
@@ -1083,33 +1069,9 @@ enum MdtestDirective {
 impl std::fmt::Display for MdtestDirective {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
-            MdtestDirective::SnapshotDiagnostics => f.write_str("snapshotting diagnostics"),
             MdtestDirective::PullTypesSkip => f.write_str("skipping the pull-types visitor"),
-            MdtestDirective::ExpectPanic => f.write_str("expect test to panic"),
+            MdtestDirective::ExpectPanic => f.write_str("expected panics"),
         }
-    }
-}
-
-/// The directives applied to a Markdown test section.
-#[derive(Default, Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MdtestDirectives {
-    directives: FxHashMap<MdtestDirective, Option<String>>,
-}
-
-impl MdtestDirectives {
-    fn has_directive_set(&self, directive: MdtestDirective) -> bool {
-        self.directives.contains_key(&directive)
-    }
-
-    fn get(&self, directive: MdtestDirective) -> Result<Option<&str>, ()> {
-        self.directives
-            .get(&directive)
-            .map(|s| s.as_deref())
-            .ok_or(())
-    }
-
-    fn add_directive(&mut self, directive: MdtestDirective, value: Option<String>) {
-        self.directives.insert(directive, value);
     }
 }
 
@@ -2272,8 +2234,8 @@ mod tests {
             "
             # Some header
 
-            <!-- snapshot-diagnostics -->
-            <!-- snapshot-diagnostics -->
+            <!-- expect-panic -->
+            <!--expect-panic-->
 
             ```py
             x = 1
@@ -2283,33 +2245,26 @@ mod tests {
         let err = parse("file.md", &source).expect_err("Should fail to parse");
         assert_eq!(
             err.to_string(),
-            "Section config to enable snapshotting diagnostics should appear at most once.",
+            "Section config to enable expected panics should appear at most once.",
         );
     }
 
     #[test]
-    fn snapshot_diagnostic_directive_detection_ignores_whitespace() {
-        // A bit weird, but the fact that the parser rejects this indicates that
-        // we have correctly recognised both of these HTML comments as a directive to have
-        // snapshotting enabled for the file, which is what we want (even though they both
-        // contain different amounts of whitespace to the "standard" snapshot directive).
+    fn section_directive_ignores_whitespace() {
         let source = dedent(
             "
             # Some header
 
-            <!--       snapshot-diagnostics   -->
-            <!--snapshot-diagnostics-->
+            <!--       expect-panic   :   some message   -->
 
             ```py
             x = 1
             ```
             ",
         );
-        let err = parse("file.md", &source).expect_err("Should fail to parse");
-        assert_eq!(
-            err.to_string(),
-            "Section config to enable snapshotting diagnostics should appear at most once.",
-        );
+        let suite = parse("file.md", &source).unwrap();
+        let test = suite.tests().next().unwrap();
+        assert_eq!(test.should_expect_panic(), Ok(Some("some message")));
     }
 
     #[test]
@@ -2323,7 +2278,7 @@ mod tests {
             typeshed = \"/typeshed\"
             ```
 
-            <!-- snapshot-diagnostics -->
+            <!-- expect-panic -->
 
             ```py
             x = 1
@@ -2333,7 +2288,7 @@ mod tests {
         let err = parse("file.md", &source).expect_err("Should fail to parse");
         assert_eq!(
             err.to_string(),
-            "Section config to enable snapshotting diagnostics must \
+            "Section config to enable expected panics must \
              come before everything else \
              (including TOML configuration blocks).",
         );
@@ -2349,13 +2304,13 @@ mod tests {
             x = 1
             ```
 
-            <!-- snapshot-diagnostics -->
+            <!-- expect-panic -->
             ",
         );
         let err = parse("file.md", &source).expect_err("Should fail to parse");
         assert_eq!(
             err.to_string(),
-            "Section config to enable snapshotting diagnostics must \
+            "Section config to enable expected panics must \
              come before everything else \
              (including embedded files).",
         );
@@ -2366,7 +2321,7 @@ mod tests {
         let source = dedent(
             "
             # Some header
-            <!-- snpshotttt-digggggnosstic -->
+            <!-- expect-painc -->
             ```py
             x = 1
             ```
@@ -2375,7 +2330,7 @@ mod tests {
         let err = parse("file.md", &source).expect_err("Should fail to parse");
         assert_eq!(
             err.to_string(),
-            "Unknown HTML comment `snpshotttt-digggggnosstic` -- possibly a typo? \
+            "Unknown HTML comment `expect-painc` -- possibly a typo? \
             (Add to `HTML_COMMENT_ALLOWLIST` if this is a false positive)",
         );
     }
@@ -2385,6 +2340,9 @@ mod tests {
         let source = dedent(
             "
             # Some header
+            <!-- markdownlint-disable -->
+            <!-- markdownlint-enable -->
+            <!-- markdownlint-disable MD010 -->
             <!-- fmt:off -->
 
             ```py
@@ -2392,9 +2350,13 @@ mod tests {
             ```
 
             <!-- fmt:on -->
+            <!-- markdownlint-enable MD010 -->
+            <!-- markdownlint-disable MD013 MD014 -->
+            <!-- markdownlint-enable MD013 MD014 -->
             ",
         );
         let parse_result = parse("file.md", &source);
         assert!(parse_result.is_ok(), "{parse_result:?}");
+        assert!(parse("file.md", "# Header\n<!-- markdownlint-disabled MD010 -->").is_err());
     }
 }

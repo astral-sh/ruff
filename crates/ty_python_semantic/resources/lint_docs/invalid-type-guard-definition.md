@@ -8,7 +8,7 @@ parameter.
 Type narrowing functions must accept at least one positional argument (non-static methods must
 accept another in addition to `self`/`cls`).
 
-Extra parameters/arguments are allowed but do not affect narrowing.
+Extra parameters are allowed. They can affect the narrowed type but are not narrowing targets.
 
 ## Examples
 
@@ -41,3 +41,8 @@ class C:
     def f(self) -> TypeIs[int]:  # error
         return True
 ```
+
+## Rule history
+
+- v0.0.106: The checks for incompatible `TypeIs` narrowings moved to `disjoint-type-is-narrowing`
+    and `suspicious-type-is-narrowing`.

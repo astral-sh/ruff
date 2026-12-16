@@ -154,7 +154,7 @@ impl AlwaysFixableViolation for NoSpaceAfterBlockComment {
 ///
 /// [PEP 8]: https://peps.python.org/pep-0008/#comments
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "v0.0.269", category = Category::Pedantic)]
+#[violation_metadata(preview_since = "v0.0.269", category = Category::Formatting)]
 pub(crate) struct MultipleLeadingHashesForBlockComment;
 
 impl AlwaysFixableViolation for MultipleLeadingHashesForBlockComment {
