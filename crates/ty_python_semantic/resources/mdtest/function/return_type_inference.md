@@ -484,6 +484,23 @@ def numbers_delegated():
 reveal_type(numbers_delegated())  # revealed: GeneratorType[Literal[1, 2, "three"], Any, Literal["also done"]]
 ```
 
+### `yield from` with a `Never` operand
+
+If evaluating the operand never returns, `yield from` contributes nothing to the yield type.
+
+```py
+from typing import Never
+
+def fail() -> Never:
+    raise RuntimeError
+
+def gen():
+    yield 1
+    yield from fail()
+
+reveal_type(gen())  # revealed: GeneratorType[Literal[1], Any, None]
+```
+
 ### Recursive generators
 
 ```py
