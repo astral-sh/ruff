@@ -608,9 +608,9 @@ def _(c: BC, d: BD):
 
 ## Unions of tuples
 
-The empty tuple is redundant in a union with `tuple[int, ...]`, which already includes it. We keep
-it in a union with `tuple[Any, ...]` because that type can materialize to a nonempty tuple such as
-`tuple[int]`.
+`tuple[()]` is a subtype of `tuple[int, ...]`, so it is redundant in their union. In contrast,
+`tuple[Any, ...]` can materialize to `tuple[int]`, but `tuple[()] | tuple[Any, ...]` cannot: every
+materialization of the union must still allow `()`.
 
 ```toml
 [environment]
@@ -642,7 +642,8 @@ def f(
     one: tuple[int] = e  # error: [invalid-assignment]
 ```
 
-The empty tuple therefore belongs to every materialization of the union.
+Since `tuple[Any, ...]` can itself materialize to `tuple[()]`, the bottom materialization of the
+union is exactly `tuple[()]`.
 
 ```py
 from ty_extensions import Bottom
