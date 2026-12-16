@@ -523,6 +523,72 @@ class DataProcessor:
         ");
     }
 
+    // https://github.com/astral-sh/ty/issues/4860
+    #[test]
+    fn rename_final_generic_method_updates_specialized_calls() {
+        let test = cursor_test(
+            r#"
+from typing import final
+
+
+@final
+class C[T]:
+    def val<CURSOR>ue(self) -> int:
+        return 1
+
+
+def f(c: C[int]) -> int:
+    return c.value()
+"#,
+        );
+
+        assert_snapshot!(test.rename("renamed"), @"
+        info[rename]: Rename symbol (found 2 locations)
+          --> main.py:7:9
+           |
+         7 |     def value(self) -> int:
+           |         ^^^^^
+           |
+          ::: main.py:12:14
+           |
+        12 |     return c.value()
+           |              -----
+        ");
+    }
+
+    // https://github.com/astral-sh/ty/issues/4860
+    #[test]
+    fn rename_final_generic_method_from_specialized_call() {
+        let test = cursor_test(
+            r#"
+from typing import final
+
+
+@final
+class C[T]:
+    def value(self) -> int:
+        return 1
+
+
+def f(c: C[int]) -> int:
+    return c.val<CURSOR>ue()
+"#,
+        );
+
+        assert_snapshot!(test.rename("renamed"), @"
+        info[rename]: Rename symbol (found 2 locations)
+          --> main.py:7:9
+           |
+         7 |     def value(self) -> int:
+           |         ^^^^^
+           |
+          ::: main.py:12:14
+           |
+        12 |     return c.value()
+           |              -----
+        ");
+    }
+
     #[test]
     fn multi_file_parameter_rename_updates_keyword_argument_labels() {
         let test = CursorTest::builder()

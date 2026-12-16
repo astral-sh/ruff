@@ -398,6 +398,9 @@ pub(crate) fn definitions_for_attribute<'db>(
 
         let class_literal = match lookup_type {
             Type::ClassLiteral(class_literal) => class_literal,
+            // A specialized generic class such as `C[int]`. This is also the meta-type of an
+            // instance of a specialized `@final` class, since `type[C[int]]` can only be `C[int]`.
+            Type::GenericAlias(alias) => alias.origin(db).into(),
             Type::SubclassOf(subclass) => {
                 let Some(class_literal) = subclass_origin(subclass.subclass_of()) else {
                     continue;
@@ -422,6 +425,7 @@ pub(crate) fn definitions_for_attribute<'db>(
         if resolved.is_empty() && meta_type != lookup_type {
             let class_literal = match meta_type {
                 Type::ClassLiteral(class_literal) => class_literal,
+                Type::GenericAlias(alias) => alias.origin(db).into(),
                 Type::SubclassOf(subclass) => {
                     let Some(class_literal) = subclass_origin(subclass.subclass_of()) else {
                         continue;

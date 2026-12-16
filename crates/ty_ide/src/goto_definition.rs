@@ -2845,6 +2845,33 @@ class Bar(Foo):
     }
 
     /// Go-to-definition should resolve to the parent class
+    // https://github.com/astral-sh/ty/issues/4860
+    #[test]
+    fn goto_definition_attribute_on_specialized_generic_class() {
+        let test = cursor_test(
+            r#"
+class C[T]:
+    def value(self) -> int:
+        return 1
+
+method = C[int].val<CURSOR>ue
+"#,
+        );
+
+        assert_snapshot!(test.goto_definition(), @"
+        info[goto-definition]: Go to definition
+         --> main.py:6:17
+          |
+        6 | method = C[int].value
+          |                 ^^^^^ Clicking here
+        info: Found 1 definition
+         --> main.py:3:9
+          |
+        3 |     def value(self) -> int:
+          |         -----
+        ");
+    }
+
     #[test]
     fn goto_definition_resolves_super_for_generic_class() {
         let test = CursorTest::builder()
