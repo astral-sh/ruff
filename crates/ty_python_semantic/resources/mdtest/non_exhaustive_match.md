@@ -74,7 +74,9 @@ def enum(value: Color) -> None:
             pass
 ```
 
-There can be infinitely many missing values. Here `case int()` leaves every string unhandled.
+We use a union here to show that ty narrows the type of `value` from `int | str` to `str` when the
+first `case` fails to match. The diagnostic uses this narrowed type to describe all the missing
+values, even though there are infinitely many.
 
 ```py
 def open_type(value: int | str) -> None:
@@ -99,10 +101,10 @@ def unknown(value) -> None:
 
 ## Pattern coverage
 
-### Literal patterns
+### OR patterns
 
-An `OR` match pattern can cover several values in a single `case`. Here it leaves only `"blue"` to
-handle.
+An OR pattern can cover several values in a single `case`. Here `case "red" | "green"` leaves only
+`"blue"` to handle.
 
 ```py
 from typing import Literal
@@ -120,8 +122,10 @@ def complete(value: Literal["red", "green", "blue"]) -> None:
             pass
 ```
 
-Numeric literal patterns compare by equality, so `0 | 1` covers both boolean values just as `False`
-and `True` do.
+### Literal patterns
+
+Numeric literal patterns compare by equality. Since `True == 1` and `False == 0`, `case 1` and
+`case 0` together cover both values of `bool`.
 
 ```py
 def booleans(value: bool) -> None:
@@ -133,13 +137,15 @@ def booleans(value: bool) -> None:
 
 def boolean_values_as_integers(value: bool) -> None:
     match value:  # ok
-        case 0 | 1:
+        case 1:
+            pass
+        case 0:
             pass
 ```
 
 ### Wildcard and capture patterns
 
-Wildcard and capture patterns handle every remaining value.
+Unguarded wildcard and capture patterns handle every remaining value.
 
 ```py
 def wildcard(value: str) -> None:
@@ -153,6 +159,17 @@ def capture(value: str) -> None:
     match value:  # ok
         case captured:
             print(captured)
+```
+
+A wildcard covers any value, even when the subject has type `Any`.
+
+```py
+from typing import Any
+
+def dynamic(value: Any) -> None:
+    match value:  # ok
+        case _:
+            pass
 ```
 
 ### Enum aliases
@@ -183,7 +200,9 @@ def complete(value: Color) -> None:
 
 def alias(value: Color) -> None:
     match value:  # ok
-        case Color.CRIMSON | Color.GREEN | Color.BLUE:
+        case Color.CRIMSON | Color.GREEN:
+            pass
+        case Color.BLUE:
             pass
 ```
 
@@ -250,6 +269,36 @@ def expression_subject(first: bool, second: bool) -> None:
 def expression_incomplete(first: bool, second: bool) -> None:
     match (first, second):  # TODO: should error
         case (True, _):
+            pass
+```
+
+With a `bool` and a two-member enum, there are four possible pairs to cover. The first `match` in
+`mixed` mentions both boolean values and both enum members, but it misses `(True, Color.WHITE)`.
+
+```py
+from enum import Enum
+
+class Color(Enum):
+    BLACK = 0
+    WHITE = 1
+
+def mixed(first: bool, second: Color) -> None:
+    match (first, second):  # TODO: should error
+        case (True, Color.BLACK):
+            pass
+        case (False, Color.BLACK):
+            pass
+        case (False, Color.WHITE):
+            pass
+
+    match (first, second):  # ok
+        case (True, Color.BLACK):
+            pass
+        case (False, Color.BLACK):
+            pass
+        case (False, Color.WHITE):
+            pass
+        case (True, Color.WHITE):
             pass
 ```
 
@@ -359,22 +408,16 @@ def changing_subject(value: int | str, again: bool) -> None:
                 value = 0
 ```
 
-### Unreachable matches and dynamic subjects
+### Unreachable matches
 
-There are no values to handle if the subject has type `Never` or the `match` is unreachable. A
-wildcard covers any value, even when the subject has type `Any`.
+There are no values to handle if the subject has type `Never` or the `match` is unreachable.
 
 ```py
-from typing import Any, Never
+from typing import Never
 
 def uninhabited(value: Never) -> None:
     match value:  # ok
         case 1:
-            pass
-
-def dynamic(value: Any) -> None:
-    match value:  # ok
-        case _:
             pass
 
 def unreachable(value: int) -> None:
@@ -600,8 +643,9 @@ def describe2(value: Color2) -> None:
 
 ### Multiple functional enums
 
-When the subject is a union of functional enums, several missing members can share one definition
-while others belong to a different enum.
+When a `match` leaves out members of two functional enums, we annotate each enum's list of names
+once. Here one annotation on `"RED GREEN BLUE"` lists both `Color.GREEN` and `Color.BLUE`. A second
+annotation on `"NORTH SOUTH"` identifies `Direction.SOUTH`.
 
 ```py
 from enum import Enum
@@ -619,8 +663,9 @@ def describe(value: Color | Direction) -> None:
 
 ### Type variables and enums
 
-Here the diagnostic lists `Color.BLUE` and `Color.GREEN` as having missing branches, since `Color`
-is the upper bound of the type variable `T`:
+Since `Color` is the upper bound of `T`, handling all three members of `Color` makes the `match`
+exhaustive. If we handle only `Color.RED`, the diagnostic lists `Color.BLUE` and `Color.GREEN` as
+missing.
 
 ```py
 from enum import Enum
@@ -637,11 +682,16 @@ def incomplete(value: T) -> None:
     match value:  # TODO: should error
         case Color.RED:
             pass
+
+def complete(value: T) -> None:
+    match value:  # ok
+        case Color.RED | Color.BLUE | Color.GREEN:
+            pass
 ```
 
-Our diagnostic messages are also able to identify exactly which members are missing `case` branches
-even when the narrowed type is an intersection with a `TypeVar` bound to an enum as one of the
-intersection's positive elements:
+In `narrowed`, the `is not` check rules out `Color.GREEN`, leaving `value` with the intersection
+type `T & ~Literal[Color.GREEN]`. The first `match` is missing only `Color.BLUE`. The second covers
+both remaining members.
 
 ```py
 def narrowed(value: T) -> None:
@@ -650,10 +700,9 @@ def narrowed(value: T) -> None:
             case Color.RED:
                 pass
 
-def complete(value: T) -> None:
-    match value:  # ok
-        case Color.RED | Color.BLUE | Color.GREEN:
-            pass
+        match value:  # ok
+            case Color.RED | Color.BLUE:
+                pass
 ```
 
 For a type variable constrained to `Color` or `Shape`, the `match` needs to cover both enums.
@@ -801,6 +850,29 @@ The same recursive alias can appear in a type variable's bound.
 def recursive_bound[T: Tree](value: T) -> None:
     match value:  # TODO: should error
         case Color.RED:
+            pass
+```
+
+A `BinaryTree` is either an integer or a pair of `BinaryTree` values. The first `match` misses pairs
+whose right child is itself a pair, such as `(0, (1, 2))`. Adding `(_, (_, _))` covers all of them,
+no matter how deeply nested the tree is.
+
+```py
+type BinaryTree = int | tuple[BinaryTree, BinaryTree]
+
+def binary_tree(value: BinaryTree) -> None:
+    match value:  # TODO: should error
+        case int():
+            pass
+        case (_, int()):
+            pass
+
+    match value:  # ok
+        case int():
+            pass
+        case (_, int()):
+            pass
+        case (_, (_, _)):
             pass
 ```
 
