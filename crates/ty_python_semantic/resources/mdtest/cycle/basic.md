@@ -262,6 +262,69 @@ while isinstance(x, B):
 class A: ...
 ```
 
+## A fixed set of literals in a loop
+
+Whether we assign to `current` depends on its previous value. Each time we analyze the loop, the
+assignment contributes the same literals, so we keep them all.
+
+```py
+from typing import Literal
+
+Letter = Literal["a", "b", "c", "d", "e", "f", "g", "h"]
+
+def first(items: list[Letter | None]) -> Letter | None:
+    current: Letter | None = None
+    for item in items:
+        empty = current is None
+        if empty and item is not None:
+            current = item
+    reveal_type(current)  # revealed: None | Literal["a", "b", "c", "d", "e", "f", "g", "h"]
+    return current
+```
+
+If we count missing items until we find a pair of letters, only the set of possible counts grows. We
+keep all 64 two-letter codes and widen just the count to `int`, even though the combined union
+exceeds the usual width limit. We compare the codes with the type of `a + b` outside the loop.
+
+```py
+from typing import assert_type
+from ty_extensions._internal import TypeOf
+
+def first_or_count(items: list[tuple[Letter, Letter] | None], a: Letter, b: Letter):
+    result = 0
+    for item in items:
+        if isinstance(result, int):
+            result = item[0] + item[1] if item is not None else result + 1
+    assert_type(result, int | TypeOf[a + b])
+```
+
+## Growing integer literals
+
+Taking the remainder keeps the counter within five possible values, so we can retain them all.
+
+```py
+from typing import Literal
+
+def wrap(steps: list[Literal[1, 2]]):
+    value = 0
+    for step in steps:
+        value = (value + step) % 5
+    reveal_type(value)  # revealed: Literal[0, 1, 2, 3, 4]
+```
+
+Each digit multiplies the number of possible values by ten. We widen to `int` before the union gets
+so large that we fall back to `Unknown`.
+
+```py
+Digit = Literal[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
+
+def parse(digits: list[Digit]):
+    value = 0
+    for digit in digits:
+        value = 10 * value + digit
+    reveal_type(value)  # revealed: int
+```
+
 ## Literal widening during cycle recovery
 
 Once a recursively growing group of integer literals widens to `int`, later iterations must not

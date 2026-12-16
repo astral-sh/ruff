@@ -78,7 +78,7 @@ pub(super) fn has_in_place_operator<'db>(
 #[derive(Clone, Copy)]
 pub(super) struct LiteralResultBound {
     pub(super) class: KnownClass,
-    inner_len: usize,
+    non_recursive_len: Option<usize>,
 }
 
 impl LiteralResultBound {
@@ -92,15 +92,11 @@ impl LiteralResultBound {
             return None;
         }
 
-        let literal_class = |ty: &Type<'db>| {
+        let mut recursive = false;
+        let mut literal_class = |ty: &Type<'db>| {
             let literal = ty.as_literal_value()?;
-            let class = literal.kind().known_class()?;
-            // Even if we already have a `LiteralString`, a later concatenation can
-            // still add the recursion flag to it.
-            if class == KnownClass::Str && literal.recursively_defined().is_yes() {
-                return None;
-            }
-            Some(class)
+            recursive |= literal.recursively_defined().is_yes();
+            literal.kind().known_class()
         };
         let mut elements = outer.elements(db).iter();
         let class = literal_class(elements.next()?)?;
@@ -130,7 +126,9 @@ impl LiteralResultBound {
             .all(|ty| literal_class(ty) == Some(class))
             .then_some(Self {
                 class,
-                inner_len: inner.len(),
+                // A later concatenation can add the recursion flag to `LiteralString`,
+                // but once we reach plain `str` no further pair can change the result.
+                non_recursive_len: (!recursive).then_some(inner.len()),
             })
     }
 }
@@ -180,7 +178,7 @@ impl<'db> BinaryInferenceState<'db> {
             if let Some(bound) = bound {
                 // Many pairs can produce the same literal. Only stop once the builder
                 // covers every remaining result. None of these results can be tuples.
-                if result.covers_literal_group(bound.class, bound.inner_len) {
+                if result.covers_literal_group(bound.class, bound.non_recursive_len) {
                     break;
                 }
                 continue;
