@@ -1478,8 +1478,9 @@ fn resolve_stub_package_in_search_path<'db>(
 
 /// Orders candidates for the same module name by precedence and removes shadowed namespace packages.
 ///
-/// Stub packages take precedence over ordinary search paths. Within each group, candidates
-/// retain their search-path order.
+/// Stub packages take precedence over ordinary search paths. For a legacy namespace, the
+/// first initializer supplies the package and its directory comes first on the package's
+/// search path. The remaining directories retain their relative order.
 fn normalize_candidates<'db>(
     context: &ResolverContext,
     mut candidates: ResolvedNames<'db>,
@@ -1536,6 +1537,8 @@ fn select_submodule_search_candidates(
 }
 
 /// Removes namespace packages shadowed by a regular package or file module in this group.
+/// If only namespace portions remain, the first initializer takes precedence.
+///
 /// Returns whether the group contains a regular package or file module.
 fn select_module_candidates(
     context: &ResolverContext,
@@ -1558,9 +1561,25 @@ fn select_module_candidates(
                 candidate.to_str(context.db),
             );
         }
+    } else {
+        prefer_first_initializer(&mut candidates[group]);
     }
 
     has_concrete
+}
+
+/// Moves the first legacy namespace initializer ahead of any implicit namespace directories.
+///
+/// Python starts `__path__` with the directory containing `__init__.py`. `pkgutil.extend_path`
+/// appends all other directories in their original search-path order.
+fn prefer_first_initializer(candidates: &mut [ModuleResolutionCandidate<'_>]) {
+    if let Some(index) = candidates
+        .iter()
+        .position(|candidate| matches!(candidate.module, ResolvedModule::Package(_)))
+        && index > 0
+    {
+        candidates[..=index].rotate_right(1);
+    }
 }
 
 /// Resolves one component relative to the candidate's current package.
@@ -1994,6 +2013,40 @@ mod tests {
             .build();
 
         db.assert_package_directories("regular", Runtime, Some(&["/site-packages/regular"]));
+    }
+
+    #[test]
+    fn legacy_namespace_directory_order() {
+        let init = r#"__path__ = __import__("pkgutil").extend_path(__path__, __name__)"#;
+        let TestCase { db, .. } = TestCaseBuilder::new()
+            .with_extra_path("/first", &[("pkg/first.py", "")])
+            .with_extra_path("/second", &[("pkg/second.py", "")])
+            .with_src_files(&[("pkg/__init__.py", init)])
+            .with_site_packages_files(&[("pkg/__init__.py", init)])
+            .build();
+
+        db.assert_package_directories(
+            "pkg",
+            Runtime,
+            Some(&[
+                "/src/pkg",
+                "/first/pkg",
+                "/second/pkg",
+                "/site-packages/pkg",
+            ]),
+        );
+    }
+
+    #[test]
+    fn namespace_stubs_do_not_hide_a_legacy_initializer() {
+        let init = r#"__path__ = __import__("pkgutil").extend_path(__path__, __name__)"#;
+        let TestCase { db, .. } = TestCaseBuilder::new()
+            .with_src_files(&[("pkg/__init__.py", init), ("pkg/shared.py", "")])
+            .with_site_packages_files(&[("pkg-stubs/shared.pyi", "")])
+            .build();
+
+        db.assert_module_file("pkg", Typing, "/src/pkg/__init__.py");
+        db.assert_module_file("pkg.shared", Typing, "/site-packages/pkg-stubs/shared.pyi");
     }
 
     fn package_with_child_in_site_packages(init: &str) -> TestDb {
