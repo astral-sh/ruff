@@ -1634,6 +1634,31 @@ def _(x1: int, x2: int, args: list[int]):
     reveal_type(f(*args))  # revealed: int
 ```
 
+### A variadic overload must accept the unpacked arguments
+
+If none of the variadic overloads accepts the element type, a fixed parameter can still match.
+
+`overloaded.pyi`:
+
+```pyi
+from typing import overload
+
+@overload
+def f(x: bytes | str) -> bytes: ...
+@overload
+def f(*args: int) -> int: ...
+@overload
+def f(*args: str) -> str: ...
+```
+
+```py
+from overloaded import f
+
+def _(strings: list[str], raw: list[bytes]):
+    reveal_type(f(*strings))  # revealed: str
+    reveal_type(f(*raw))  # revealed: bytes
+```
+
 ### Variable `*args`
 
 ```toml
@@ -1725,6 +1750,41 @@ class Foo(TypedDict):
 def _(foo: Foo, kwargs: dict[str, int]):
     reveal_type(f(**foo))  # revealed: tuple[int, int]
     reveal_type(f(**kwargs))  # revealed: tuple[int, ...]
+```
+
+### Recursive attribute inference
+
+Only the first overload can match because each node's path contains a string. Checking the variadic
+overload first enters the inference cycle through `path` instead of `name`. We lose the `str` from
+`"root"` and incorrectly select the variadic overload.
+
+```py
+from typing import Protocol, overload
+
+class Named(Protocol):
+    name: str
+    path: tuple[str]
+
+class HasIntPath(Protocol):
+    path: tuple[int]
+
+@overload
+def visit(item: Named, x: int, /) -> int: ...
+@overload
+def visit(item: HasIntPath, *xs: int) -> str: ...
+def visit(item, *xs):
+    return 0 if isinstance(item.path[0], str) else "visited"
+
+class Node:
+    def __init__(self, parent: "Node | None", xs: list[int]):
+        if parent is not None:
+            # TODO: We should infer int for this call.
+            # error: [invalid-assignment] "Object of type `str` is not assignable to `int`"
+            count: int = visit(parent, *xs)
+            # TODO: This assignment should fail because the path contains a string.
+            depth: int = parent.path[0]
+        self.name = parent.path[0] if parent else "root"
+        self.path = (self.name,)
 ```
 
 ## Filtering based on `Any` / `Unknown`
