@@ -186,6 +186,12 @@ pub(crate) fn non_pep695_generic_class(checker: &Checker, class_def: &StmtClassD
         return;
     };
 
+    let mut visitor = TypeVarReferenceVisitor::new(checker.semantic());
+    visitor.visit_expr(slice);
+    let Some(vars) = visitor.vars else {
+        return;
+    };
+
     let mut diagnostic = checker.report_diagnostic(
         NonPEP695GenericClass {
             name: name.to_string(),
@@ -202,22 +208,6 @@ pub(crate) fn non_pep695_generic_class(checker: &Checker, class_def: &StmtClassD
     // because `find_generic` also finds the *first* Generic argument, this has the additional
     // benefit of bailing out with a diagnostic if multiple Generic arguments are present
     if generic_idx != arguments.args.len() - 1 {
-        return;
-    }
-
-    let mut visitor = TypeVarReferenceVisitor {
-        vars: vec![],
-        semantic: checker.semantic(),
-        any_skipped: false,
-    };
-    visitor.visit_expr(slice);
-
-    if visitor
-        .vars
-        .iter()
-        .any(|type_var| type_var.has_unpacked_keywords)
-    {
-        diagnostic.defuse();
         return;
     }
 
@@ -242,7 +232,7 @@ pub(crate) fn non_pep695_generic_class(checker: &Checker, class_def: &StmtClassD
     //
     // just because we can't confirm that `SomethingElse` is a `TypeVar`
     if !visitor.any_skipped {
-        let Some(type_vars) = check_type_vars(visitor.vars, checker) else {
+        let Some(type_vars) = check_type_vars(vars, checker) else {
             diagnostic.defuse();
             return;
         };

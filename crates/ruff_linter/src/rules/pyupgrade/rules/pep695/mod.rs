@@ -51,7 +51,6 @@ pub(crate) struct TypeVar<'a> {
     pub(crate) restriction: Option<TypeVarRestriction<'a>>,
     pub(crate) kind: TypeParamKind,
     pub(crate) default: Option<&'a Expr>,
-    pub(crate) has_unpacked_keywords: bool,
 }
 
 /// Wrapper for formatting a sequence of [`TypeVar`]s for use as a generic type parameter (e.g. `[T,
@@ -154,7 +153,6 @@ impl<'a> From<&'a TypeVar<'a>> for TypeParam {
             restriction,
             kind,
             default,
-            ..
         }: &'a TypeVar<'a>,
     ) -> Self {
         let default = default.map(|expr| Box::new(expr.clone()));
@@ -240,22 +238,37 @@ impl<'a> From<&'a TypeParam> for TypeVar<'a> {
             kind,
             restriction,
             default: param.default(),
-            has_unpacked_keywords: false,
         }
     }
 }
 
 struct TypeVarReferenceVisitor<'a> {
-    vars: Vec<TypeVar<'a>>,
+    /// `None` if unpacked keywords prevent converting the entire declaration. An empty
+    /// list means we haven't found any type variables.
+    vars: Option<Vec<TypeVar<'a>>>,
     semantic: &'a SemanticModel<'a>,
     /// Tracks whether any non-TypeVars have been seen to avoid replacing generic parameters when an
     /// unknown `TypeVar` is encountered.
     any_skipped: bool,
 }
 
+impl<'a> TypeVarReferenceVisitor<'a> {
+    fn new(semantic: &'a SemanticModel<'a>) -> Self {
+        Self {
+            vars: Some(Vec::new()),
+            semantic,
+            any_skipped: false,
+        }
+    }
+}
+
 /// Recursively collects the names of type variable references present in an expression.
 impl<'a> Visitor<'a> for TypeVarReferenceVisitor<'a> {
     fn visit_expr(&mut self, expr: &'a Expr) {
+        let Some(vars) = &mut self.vars else {
+            return;
+        };
+
         // special case for typing.AnyStr, which is a commonly-imported type variable in the
         // standard library with the definition:
         //
@@ -273,22 +286,21 @@ impl<'a> Visitor<'a> for TypeVarReferenceVisitor<'a> {
             && self.semantic.has_builtin_binding("bytes")
             && self.semantic.has_builtin_binding("str")
         {
-            self.vars.push(TypeVar {
+            vars.push(TypeVar {
                 name: "AnyStr",
                 restriction: Some(TypeVarRestriction::AnyStr),
                 kind: TypeParamKind::TypeVar,
                 default: None,
-                has_unpacked_keywords: false,
             });
             return;
         }
 
         match expr {
             Expr::Name(name) if name.ctx.is_load() => {
-                if let Some(var) = expr_name_to_type_var(self.semantic, name) {
-                    self.vars.push(var);
-                } else {
-                    self.any_skipped = true;
+                match expr_name_to_type_var(self.semantic, name) {
+                    TypeVarLookup::Resolved(var) => vars.push(var),
+                    TypeVarLookup::Unresolved => self.any_skipped = true,
+                    TypeVarLookup::UnpackedKwargs => self.vars = None,
                 }
             }
             _ => visitor::walk_expr(self, expr),
@@ -296,28 +308,67 @@ impl<'a> Visitor<'a> for TypeVarReferenceVisitor<'a> {
     }
 }
 
+/// The result of looking up a name as a legacy type variable.
+pub(crate) enum TypeVarLookup<'a> {
+    /// The name exists and resolves to a type variable with statically known arguments in the
+    /// current module.
+    ///
+    /// For example:
+    ///
+    /// ```py
+    /// from typing import TypeVar
+    ///
+    /// T = TypeVar("T", bound=int)
+    /// ```
+    Resolved(TypeVar<'a>),
+
+    /// The name isn't a type variable or we couldn't resolve its definition.
+    ///
+    /// For example:
+    ///
+    /// ```py
+    /// from somewhere_else import T
+    ///
+    /// U = "just a string"
+    /// ```
+    Unresolved,
+
+    /// The constructor is known, but unpacked keywords may supply a bound or default.
+    ///
+    /// For example:
+    ///
+    /// ```py
+    /// from typing import TypeVar
+    ///
+    /// T = TypeVar("T", **{"default": int})
+    /// ```
+    UnpackedKwargs,
+}
+
 pub(crate) fn expr_name_to_type_var<'a>(
     semantic: &'a SemanticModel,
     name: &'a ExprName,
-) -> Option<TypeVar<'a>> {
-    let StmtAssign { value, .. } = semantic
+) -> TypeVarLookup<'a> {
+    let Some(StmtAssign { value, .. }) = semantic
         .lookup_symbol(name.id.as_str())
         .binding_id()
         .and_then(|binding_id| semantic.binding(binding_id).source)
-        .map(|node_id| semantic.statement(node_id))?
-        .as_assign_stmt()?;
+        .map(|node_id| semantic.statement(node_id))
+        .and_then(Stmt::as_assign_stmt)
+    else {
+        return TypeVarLookup::Unresolved;
+    };
 
     match value.as_ref() {
         Expr::Subscript(ExprSubscript {
             value: subscript_value,
             ..
         }) if semantic.match_typing_expr(subscript_value, "TypeVar") => {
-            return Some(TypeVar {
+            return TypeVarLookup::Resolved(TypeVar {
                 name: &name.id,
                 restriction: None,
                 kind: TypeParamKind::TypeVar,
                 default: None,
-                has_unpacked_keywords: false,
             });
         }
         Expr::Call(ExprCall {
@@ -330,11 +381,10 @@ pub(crate) fn expr_name_to_type_var<'a>(
             } else if semantic.match_typing_expr(func, "ParamSpec") {
                 TypeParamKind::ParamSpec
             } else {
-                return None;
+                return TypeVarLookup::Unresolved;
             };
 
-            // Unpacked keywords can supply any of the constructor's options, including the name, so
-            // the rest of the call cannot be resolved. Callers skip these type variables entirely:
+            // Check for keyword arguments that we can't analyze statically.
             //
             // ```python
             // T = TypeVar(**{"name": "T", "default": int})
@@ -344,13 +394,7 @@ pub(crate) fn expr_name_to_type_var<'a>(
                 .iter()
                 .any(|keyword| keyword.arg.is_none())
             {
-                return Some(TypeVar {
-                    name: &name.id,
-                    restriction: None,
-                    kind,
-                    default: None,
-                    has_unpacked_keywords: true,
-                });
+                return TypeVarLookup::UnpackedKwargs;
             }
 
             if arguments
@@ -384,18 +428,17 @@ pub(crate) fn expr_name_to_type_var<'a>(
                     None
                 };
 
-                return Some(TypeVar {
+                return TypeVarLookup::Resolved(TypeVar {
                     name: &name.id,
                     restriction,
                     kind,
                     default,
-                    has_unpacked_keywords: false,
                 });
             }
         }
         _ => {}
     }
-    None
+    TypeVarLookup::Unresolved
 }
 
 /// Check if the current statement is nested within another [`StmtClassDef`] or [`StmtFunctionDef`].
