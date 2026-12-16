@@ -905,6 +905,32 @@ fn definite_match_pattern_type_for_subject_impl<'pattern, 'db>(
 }
 
 /// Return the part of `subject_ty` that can reach a later alternative after `kind` fails.
+fn pattern_fallthrough_type<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    kind: &PatternPredicateKind<'db>,
+    subject_ty: Type<'db>,
+) -> Type<'db> {
+    if let PatternPredicateKind::Value(value) = kind
+        && let Some(remaining) = value_pattern_fallthrough_type(
+            db,
+            env,
+            subject_ty,
+            infer_same_file_expression_type(db, *value, TypeContext::default()),
+            ComparisonSoundnessPolicy::from_analysis_settings(db.analysis_settings(value.file(db))),
+        )
+    {
+        return remaining;
+    }
+
+    // Without an equality constraint, exclude only values the pattern definitely matches.
+    // `from_positive_and_negative` caches the difference so reachability and capture inference
+    // can reuse the remaining subject type after each alternative in an OR pattern fails.
+    let definitely_matched = definite_match_pattern_type_for_subject(db, env, kind, subject_ty);
+    IntersectionType::from_positive_and_negative(db, env, subject_ty, definitely_matched)
+}
+
+/// Narrow `subject_ty` after a value pattern fails, if equality gives us a constraint.
 ///
 /// Value patterns use Python equality. Reusing the equality constraint here both accounts for
 /// cross-type equal values and avoids checking every member of a large literal union separately:
@@ -919,51 +945,34 @@ fn definite_match_pattern_type_for_subject_impl<'pattern, 'db>(
 ///         case other:
 ///             reveal_type(other)  # Literal[2]
 /// ```
-fn pattern_fallthrough_type<'db>(
+pub(super) fn value_pattern_fallthrough_type<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    kind: &PatternPredicateKind<'db>,
     subject_ty: Type<'db>,
-) -> Type<'db> {
-    if let PatternPredicateKind::Value(value) = kind {
-        let value_ty = infer_same_file_expression_type(db, *value, TypeContext::default());
-        // A subject confined to the same enum cannot contain cross-type values that compare equal
-        // to the pattern, so direct subtraction avoids repeated equality evaluation in large enum
-        // matches. This includes narrowed intersections containing `Self` or another type variable
-        // whose upper bound is that enum.
-        if let Some(enum_literal) = value_ty.as_enum_literal()
-            && is_same_enum_pattern_domain(db, env, subject_ty, enum_literal)
-            && equality_truthiness(
-                db,
-                env,
-                value_ty,
-                value_ty,
-                ComparisonSoundnessPolicy::from_analysis_settings(
-                    db.analysis_settings(value.file(db)),
-                ),
-            ) == Truthiness::AlwaysTrue
-        {
-            return IntersectionBuilder::new(db, env)
+    value_ty: Type<'db>,
+    policy: ComparisonSoundnessPolicy,
+) -> Option<Type<'db>> {
+    // A subject confined to the same enum cannot contain cross-type values that compare equal
+    // to the pattern, so direct subtraction avoids repeated equality evaluation in large enum
+    // matches. This includes narrowed intersections containing `Self` or another type variable
+    // whose upper bound is that enum. We can only subtract a member that always equals itself.
+    if let Some(enum_literal) = value_ty.as_enum_literal()
+        && is_same_enum_pattern_domain(db, env, subject_ty, enum_literal)
+        && equality_truthiness(db, env, value_ty, value_ty, policy) == Truthiness::AlwaysTrue
+    {
+        return Some(
+            IntersectionBuilder::new(db, env)
                 .add_positive(subject_ty)
                 .add_negative(value_ty)
-                .build();
-        }
-        if let Some(constraint) = evaluate_type_equality(
-            db,
-            env,
-            subject_ty,
-            value_ty,
-            false,
-            ComparisonSoundnessPolicy::from_analysis_settings(db.analysis_settings(value.file(db))),
-        ) {
-            return IntersectionBuilder::intersect(db, env, subject_ty, constraint);
-        }
+                .build(),
+        );
     }
 
-    // Reachability and capture inference both walk OR patterns in order. Caching the difference
-    // lets them reuse the remaining subject type after each alternative fails.
-    let definitely_matched = definite_match_pattern_type_for_subject(db, env, kind, subject_ty);
-    IntersectionType::from_positive_and_negative(db, env, subject_ty, definitely_matched)
+    let equality_holds = false;
+    let constraint = evaluate_type_equality(db, env, subject_ty, value_ty, equality_holds, policy)?;
+    Some(IntersectionBuilder::intersect(
+        db, env, subject_ty, constraint,
+    ))
 }
 
 /// Return the exact set of values matched within the subject's enum by an OR of member patterns.

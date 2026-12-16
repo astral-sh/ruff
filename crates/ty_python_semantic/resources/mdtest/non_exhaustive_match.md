@@ -310,6 +310,49 @@ help: Add a `case` branch for the remaining values
 note: This is an unsafe fix and may change runtime behavior
 ```
 
+### Equal enum members and literals with a bounded type variable
+
+`case 1` matches both `1` and `Code.ONE` at runtime. When `Code.ONE` comes from the bound of `T`, ty
+would still report `Code.ONE` as missing after adding `case 1`, so it suggests a wildcard.
+
+```py
+from enum import IntEnum
+from typing import Literal, TypeVar
+
+class Code(IntEnum):
+    ONE = 1
+    TWO = 2
+
+T = TypeVar("T", bound=Code)
+
+def describe(value: Literal[1] | T) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case Code.TWO:
+            pass
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: values `1` and `Code.ONE` are not covered
+  --> src/mdtest_snippet.py:11:11
+   |
+11 |     match value:  # snapshot: non-exhaustive-match
+   |           ^^^^^ Subject has type `Literal[1] | T@describe`
+   |
+  ::: src/mdtest_snippet.py:5:5
+   |
+ 5 |     ONE = 1
+   |     --- enum variant `Code.ONE` is not covered
+help: Add a `case` branch for the remaining values
+   |
+12 |         case Code.TWO:
+   -             pass
+13 +             pass
+14 +         case _:
+15 +             raise NotImplementedError("TODO")
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
 ### Enums with custom equality
 
 A pattern like `case E.A` compares the subject to `E.A` using `==`. Here the return type of `__eq__`
@@ -2823,9 +2866,47 @@ help: Add `case` branches for the remaining values
 note: This is an unsafe fix and may change runtime behavior
 ```
 
-With postponed annotations, `describe` can refer to `Color` in its signature before the class is
-defined. If we call `describe` before then, looking up `Color.RED` in a pattern would raise
-`NameError`.
+An enum method can refer to the enum by name. Suggesting `case Color.BLUE` here lets ty flag missing
+cases if we add more colors later.
+
+`method.py`:
+
+```py
+from enum import Enum
+
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+
+    def describe(self) -> None:
+        match self:  # snapshot: non-exhaustive-match
+            case Color.RED:
+                print("red")
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: enum variant `Color.BLUE` is not covered
+ --> src/method.py:8:15
+  |
+5 |     BLUE = 2
+  |     ---- enum variant `Color.BLUE` is not covered
+6 |
+7 |     def describe(self) -> None:
+8 |         match self:  # snapshot: non-exhaustive-match
+  |               ^^^^ Subject has type `Self@describe`
+help: Add a `case` branch for the remaining value
+   |
+9  |             case Color.RED:
+   -                 print("red")
+10 +                 print("red")
+11 +             case Color.BLUE:
+12 +                 raise NotImplementedError("TODO")
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+Like any other reference in a function body, a pattern can use a module-level name defined later in
+the file. ty doesn't check whether someone calls `describe` before Python defines `Color`.
 
 `forward_reference.py`:
 
@@ -2857,7 +2938,50 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` 
    |     --- enum variant `Color.RED` is not covered
 12 |     BLUE = 2
    |     ---- enum variant `Color.BLUE` is not covered
-help: Add a `case` branch for the remaining values
+help: Add `case` branches for the remaining values
+   |
+8  |             pass
+9  +         case Color.RED:
+10 +             raise NotImplementedError("TODO")
+11 +         case Color.BLUE:
+12 +             raise NotImplementedError("TODO")
+13 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+When the match and the enum definition are in the same function body, their order matters. The
+string annotation in `cast` can refer to `Color` before it's defined, but a pattern would try to
+look up `Color` immediately.
+
+`local_forward_reference.py`:
+
+```py
+from enum import Enum
+from typing import cast
+
+def describe(value: object) -> None:
+    color = cast("Color | None", value)
+    match color:  # snapshot: non-exhaustive-match
+        case None:
+            pass
+
+    class Color(Enum):
+        RED = 1
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: enum variant `Color.RED` is not covered
+  --> src/local_forward_reference.py:6:11
+   |
+ 6 |     match color:  # snapshot: non-exhaustive-match
+   |           ^^^^^ Subject has type `Color | None`
+   |
+  ::: src/local_forward_reference.py:11:9
+   |
+11 |         RED = 1
+   |         --- enum variant `Color.RED` is not covered
+help: Add a `case` branch for the remaining value
    |
 8  |             pass
 9  +         case _:

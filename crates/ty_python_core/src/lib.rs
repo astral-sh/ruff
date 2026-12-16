@@ -719,6 +719,17 @@ impl<'db> SemanticIndex<'db> {
         AncestorsIter::new(&self.scopes, scope)
     }
 
+    /// Returns whether `scope` executes eagerly relative to `enclosing_scope`.
+    ///
+    /// `enclosing_scope` must be `scope` itself or one of its ancestors. A scope always runs
+    /// eagerly relative to itself. A class body inside a function runs eagerly relative to
+    /// the function, but lazily relative to the module.
+    pub fn is_eager_relative_to(&self, scope: FileScopeId, enclosing_scope: FileScopeId) -> bool {
+        self.ancestor_scopes(scope)
+            .take_while(|(id, _)| *id != enclosing_scope)
+            .all(|(_, scope)| scope.is_eager())
+    }
+
     /// Returns an iterator over ancestors of `scope` that are visible for name resolution,
     /// starting with `scope` itself. An enclosing class is visible through annotation scopes.
     ///
@@ -891,29 +902,23 @@ impl<'db> SemanticIndex<'db> {
         expr: PlaceExprRef,
         nested_scope: FileScopeId,
     ) -> EnclosingSnapshotResult<'_, 'db> {
-        for (ancestor_scope_id, ancestor_scope) in self.ancestor_scopes(nested_scope) {
-            if ancestor_scope_id == enclosing_scope {
-                break;
-            }
-            if !ancestor_scope.is_eager() {
-                if let PlaceExprRef::Symbol(symbol) = expr
-                    && let Some(place_id) =
-                        self.place_tables[enclosing_scope].symbol_id(symbol.name())
-                {
-                    let key = EnclosingSnapshotKey {
-                        enclosing_scope,
-                        enclosing_place: place_id.into(),
-                        nested_scope,
-                        nested_laziness: ScopeLaziness::Lazy,
-                    };
-                    if let Some(id) = self.enclosing_snapshots.get(&key) {
-                        return self
-                            .use_def_map(db, enclosing_scope)
-                            .enclosing_snapshot(*id, key.nested_laziness);
-                    }
+        if !self.is_eager_relative_to(nested_scope, enclosing_scope) {
+            if let PlaceExprRef::Symbol(symbol) = expr
+                && let Some(place_id) = self.place_tables[enclosing_scope].symbol_id(symbol.name())
+            {
+                let key = EnclosingSnapshotKey {
+                    enclosing_scope,
+                    enclosing_place: place_id.into(),
+                    nested_scope,
+                    nested_laziness: ScopeLaziness::Lazy,
+                };
+                if let Some(id) = self.enclosing_snapshots.get(&key) {
+                    return self
+                        .use_def_map(db, enclosing_scope)
+                        .enclosing_snapshot(*id, key.nested_laziness);
                 }
-                return EnclosingSnapshotResult::NoLongerInEagerContext;
             }
+            return EnclosingSnapshotResult::NoLongerInEagerContext;
         }
         let Some(place_id) = self.place_tables[enclosing_scope].place_id(expr) else {
             return EnclosingSnapshotResult::NotFound;
