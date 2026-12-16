@@ -1,7 +1,5 @@
 use std::fmt;
 
-use itertools::Itertools;
-
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::helpers::any_over_expr;
 use ruff_python_ast::visitor::Visitor;
@@ -237,11 +235,7 @@ fn lambda_has_expected_arity(lambda: &ExprLambda) -> bool {
         return false;
     };
 
-    if parameters.len() != 1 {
-        return false;
-    }
-
-    let Some((parameter,)) = parameters.iter_positional_or_keyword().collect_tuple() else {
+    let [ast::ParameterItem::PositionalOrKeyword(parameter)] = parameters.items.as_slice() else {
         return false;
     };
 

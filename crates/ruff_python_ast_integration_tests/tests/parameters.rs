@@ -1,5 +1,6 @@
 use ruff_python_ast::{Parameters, PySourceType};
 use ruff_python_parser::parse_unchecked_source;
+use ruff_text_size::{Ranged, TextRange};
 
 fn function_parameters(source: &str) -> Parameters {
     let mut module = parse_unchecked_source(source, PySourceType::Python).into_syntax();
@@ -25,6 +26,19 @@ fn positional_and_keyword_parameters() {
 fn no_keyword_parameters() {
     let parameters = function_parameters("def f(p, /, *args, **kw): ...");
     assert!(parameters.iter_keywords().next().is_none());
+}
+
+#[test]
+fn parameter_containing_annotation() {
+    let parameters = function_parameters("def f(x, *args: Unpack[Ts], **kw): ...");
+    let args = parameters.vararg().unwrap();
+    let annotation = args.annotation().unwrap();
+    let item = parameters.item_containing(annotation.range()).unwrap();
+    assert_eq!(item.as_ref().as_parameter(), args);
+
+    let x = parameters.first_positional().unwrap();
+    let gap = TextRange::new(x.end(), args.start());
+    assert!(parameters.item_containing(gap).is_none());
 }
 
 #[test]

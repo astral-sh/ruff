@@ -3416,16 +3416,6 @@ impl Parameters {
         self.items.iter().map(ParameterItem::role)
     }
 
-    /// Iterates parameters before the positional-only separator.
-    pub fn iter_positional_only(
-        &self,
-    ) -> impl DoubleEndedIterator<Item = &ParameterWithDefault> + Clone {
-        self.items.iter().filter_map(|item| match item {
-            ParameterItem::PositionalOnly(p) => Some(p),
-            _ => None,
-        })
-    }
-
     /// Iterates parameters that accept either positional or keyword arguments.
     pub fn iter_positional_or_keyword(
         &self,
@@ -3522,6 +3512,19 @@ impl Parameters {
             }
         }
         (vararg, kwarg)
+    }
+
+    /// Returns the parameter that contains the given source range, if any.
+    pub fn item_containing(&self, range: TextRange) -> Option<&ParameterItem> {
+        // Parameters are in source order and never overlap. A range between
+        // parameters can still end before the next parameter, so check its start too.
+        let (first, rest) = self.items.split_first()?;
+        let item = if first.as_ref().end() >= range.end() {
+            first
+        } else {
+            rest.get(rest.partition_point(|item| item.as_ref().end() < range.end()))?
+        };
+        item.as_ref().range().contains_range(range).then_some(item)
     }
 
     pub fn find(&self, name: &str) -> Option<&ParameterWithDefault> {

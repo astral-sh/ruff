@@ -3406,10 +3406,9 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     fn declare_parameters(&mut self, parameters: &'ast ast::Parameters, parameter_only: bool) {
         let nodes = parameter_nodes(parameters);
         if parameter_only {
-            let parameters = nodes
-                .map(|node| self.declare_stub_parameter(node))
-                .collect();
-            self.current_use_def_map_mut().stub_parameters = Some(parameters);
+            let mut stubs = Vec::with_capacity(parameters.len());
+            stubs.extend(nodes.map(|node| self.declare_stub_parameter(node)));
+            self.current_use_def_map_mut().stub_parameters = Some(stubs);
         } else {
             for node in nodes {
                 let symbol = self.add_symbol(node.parameter().name.id().clone());
@@ -3455,70 +3454,22 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         parameters: &'ast ast::Parameters,
         lambda: &'ast ast::ExprLambda,
     ) {
-        let mut index = 0;
-        for parameter in parameters.iter_positional_only() {
-            self.declare_lambda_parameter(index, parameter, lambda);
-            index += 1;
-        }
-        for parameter in parameters.iter_positional_or_keyword() {
-            self.declare_lambda_parameter(index, parameter, lambda);
-            index += 1;
-        }
-        if let Some(vararg) = parameters.vararg() {
-            let symbol = self.add_symbol(vararg.name.id().clone());
-            self.current_place_table_mut()
-                .symbol_mut(symbol)
-                .mark_parameter();
+        // The index identifies the parameter in the inferred lambda signature.
+        for (index, item) in parameters.items_in_binding_order().enumerate() {
+            let node = ParameterDefinitionNodeRef::from(item);
+            let symbol = self.add_symbol(node.parameter().name.id().clone());
             self.add_definition(
                 symbol.into(),
                 LambdaParameterDefinitionNodeRef {
                     index,
                     lambda,
-                    parameter: ParameterDefinitionNodeRef::VariadicPositionalParameter(vararg),
+                    parameter: node,
                 },
             );
-            index += 1;
-        }
-        for parameter in parameters.iter_keyword_only() {
-            self.declare_lambda_parameter(index, parameter, lambda);
-            index += 1;
-        }
-        if let Some(kwarg) = parameters.kwarg() {
-            let symbol = self.add_symbol(kwarg.name.id().clone());
             self.current_place_table_mut()
                 .symbol_mut(symbol)
                 .mark_parameter();
-            self.add_definition(
-                symbol.into(),
-                LambdaParameterDefinitionNodeRef {
-                    index,
-                    lambda,
-                    parameter: ParameterDefinitionNodeRef::VariadicKeywordParameter(kwarg),
-                },
-            );
         }
-    }
-
-    fn declare_lambda_parameter(
-        &mut self,
-        index: usize,
-        parameter: &'ast ast::ParameterWithDefault,
-        lambda: &'ast ast::ExprLambda,
-    ) {
-        let symbol = self.add_symbol(parameter.name().id().clone());
-
-        self.add_definition(
-            symbol.into(),
-            LambdaParameterDefinitionNodeRef {
-                index,
-                lambda,
-                parameter: ParameterDefinitionNodeRef::Parameter(parameter),
-            },
-        );
-
-        self.current_place_table_mut()
-            .symbol_mut(symbol)
-            .mark_parameter();
     }
 
     /// Add an unpackable assignment for the given [`Unpackable`].
@@ -5654,19 +5605,24 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 fn parameter_nodes(
     parameters: &ast::Parameters,
 ) -> impl Iterator<Item = ParameterDefinitionNodeRef<'_>> {
-    parameters
-        .iter_non_variadic_params()
-        .map(ParameterDefinitionNodeRef::Parameter)
-        .chain(
-            parameters
-                .vararg()
-                .map(ParameterDefinitionNodeRef::VariadicPositionalParameter),
-        )
-        .chain(
-            parameters
-                .kwarg()
-                .map(ParameterDefinitionNodeRef::VariadicKeywordParameter),
-        )
+    // Definitions use the same positions for eager and deferred stub parameters.
+    // Visit the stored list once, yielding *args and **kwargs after the named parameters.
+    let mut items = parameters.items.iter();
+    let mut vararg = None;
+    let mut kwarg = None;
+    std::iter::from_fn(move || {
+        for item in items.by_ref() {
+            match item {
+                ast::ParameterItem::Vararg(_) => {
+                    vararg.get_or_insert(item);
+                }
+                ast::ParameterItem::Kwarg(_) => kwarg = Some(item),
+                _ => return Some(item),
+            }
+        }
+        vararg.take().or_else(|| kwarg.take())
+    })
+    .map(ParameterDefinitionNodeRef::from)
 }
 
 /// Create a stub function's parameter definitions on first use. Signature inference and
@@ -5680,21 +5636,21 @@ pub(super) fn stub_parameters<'db>(
     let function = scope.node(db).expect_function().node(&module);
     let table =
         crate::semantic_index(db, scope.program_file(db)).place_table(scope.file_scope_id(db));
-    parameter_nodes(&function.parameters)
-        .map(|node| {
-            let parameter = node.parameter();
-            let symbol = table
-                .symbol_id(parameter.name.id())
-                .expect("stub parameter has an indexed symbol");
-            let kind = DefinitionNodeRef::from(node).into_owned(&module);
-            let is_reexported = kind.is_reexported();
-            StubParameter {
-                symbol,
-                definition: Definition::new(db, scope, symbol.into(), kind, is_reexported),
-                annotated: parameter.annotation.is_some(),
-            }
-        })
-        .collect()
+    let mut stubs = Vec::with_capacity(function.parameters.len());
+    stubs.extend(parameter_nodes(&function.parameters).map(|node| {
+        let parameter = node.parameter();
+        let symbol = table
+            .symbol_id(parameter.name.id())
+            .expect("stub parameter has an indexed symbol");
+        let kind = DefinitionNodeRef::from(node).into_owned(&module);
+        let is_reexported = kind.is_reexported();
+        StubParameter {
+            symbol,
+            definition: Definition::new(db, scope, symbol.into(), kind, is_reexported),
+            annotated: parameter.annotation.is_some(),
+        }
+    }));
+    stubs.into_boxed_slice()
 }
 
 impl<'ast> Visitor<'ast> for SemanticIndexBuilder<'_, 'ast> {

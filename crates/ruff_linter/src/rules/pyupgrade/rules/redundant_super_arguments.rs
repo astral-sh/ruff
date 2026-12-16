@@ -110,7 +110,7 @@ pub(crate) fn redundant_super_arguments(checker: &Checker, call: &ast::ExprCall)
                 return;
             };
 
-            let Some(parent_arg) = parent_parameters.iter_positional_or_keyword().next() else {
+            let Some(parent_arg) = first_positional_or_keyword(parent_parameters) else {
                 return;
             };
 
@@ -126,7 +126,7 @@ pub(crate) fn redundant_super_arguments(checker: &Checker, call: &ast::ExprCall)
             body,
             ..
         }) => {
-            let Some(parent_arg) = parent_parameters.iter_positional_or_keyword().next() else {
+            let Some(parent_arg) = first_positional_or_keyword(parent_parameters) else {
                 return;
             };
 
@@ -263,6 +263,22 @@ pub(crate) fn redundant_super_arguments(checker: &Checker, call: &ast::ExprCall)
             ),
             applicability,
         ));
+    }
+}
+
+/// Returns the first parameter that accepts both positional and keyword arguments.
+fn first_positional_or_keyword(parameters: &ast::Parameters) -> Option<&ast::ParameterWithDefault> {
+    // AST rules only run on valid syntax, so positional-only parameters form a prefix.
+    // Avoid scanning that prefix for every `super` call in the same method.
+    let items = &parameters.items;
+    let index = if matches!(items.first(), Some(ast::ParameterItem::PositionalOnly(_))) {
+        items.partition_point(|item| matches!(item, ast::ParameterItem::PositionalOnly(_)))
+    } else {
+        0
+    };
+    match items.get(index)? {
+        ast::ParameterItem::PositionalOrKeyword(parameter) => Some(parameter),
+        _ => None,
     }
 }
 

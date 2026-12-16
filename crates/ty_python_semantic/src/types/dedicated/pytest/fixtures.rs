@@ -44,6 +44,7 @@
 //!   fixture's public name, canonical declaration, and local and source bindings.
 
 use std::borrow::Cow;
+use std::cell::LazyCell;
 use std::cmp::Ordering;
 
 use itertools::Either;
@@ -1145,12 +1146,17 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
             return false;
         }
 
+        let has_explicit_positional_only = LazyCell::new(|| {
+            self.function
+                .parameters
+                .roles()
+                .any(|role| role == ast::ParameterRole::PositionalOnly)
+        });
         let is_source_keyword_parameter = |parameter: &SignatureParameter<'db>| {
             parameter.keyword_name().is_some()
                 // ty applies PEP 484's legacy positional-only convention to leading `__name`
                 // parameters, but Python and pytest still inspect them as positional-or-keyword.
-                || (self.function.parameters.iter_positional_only().next().is_none()
-                    && parameter.is_positional_only())
+                || (parameter.is_positional_only() && !*has_explicit_positional_only)
         };
         let skips_receiver = self.function_type.has_implicit_receiver(db)
             && parameters

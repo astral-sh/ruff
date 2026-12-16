@@ -170,32 +170,48 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let scope = self.scope().file_scope_id(db);
         // In a stub body, every symbol comes from a parameter. Repeated names can produce
         // assignment diagnostics when a later parameter rebinds an earlier one.
-        if is_stub_body(&function.body)
+        let (vararg, kwarg) = if is_stub_body(&function.body)
             && self.index.place_table(scope).symbols().len() == parameters.len()
         {
-            for parameter in parameters.iter_non_variadic_params() {
+            let (vararg, kwarg) = parameters.split_variadic(|parameter| {
                 self.infer_parameter_definition(parameter, None);
-            }
+            });
             for (parameter, component) in [
-                (parameters.vararg(), ParamSpecAttrKind::Args),
-                (parameters.kwarg(), ParamSpecAttrKind::Kwargs),
+                (vararg, ParamSpecAttrKind::Args),
+                (kwarg, ParamSpecAttrKind::Kwargs),
             ] {
                 if let Some(annotation) = parameter.and_then(ast::Parameter::annotation) {
                     self.variadic_parameter_annotation(annotation, component);
                 }
             }
+            (vararg, kwarg)
         } else {
             // Parameters have definitions in the body scope, but their annotations and defaults
             // belong to enclosing scopes. Visit them explicitly to collect their diagnostics.
-            for parameter in parameters.iter_in_binding_order() {
-                self.infer_definition(parameter);
+            let mut vararg = None;
+            let mut kwarg = None;
+            for item in parameters.items_in_binding_order() {
+                self.infer_definition(item.as_ref());
+                match item {
+                    ast::ParameterItem::Vararg(p) => vararg = Some(p),
+                    ast::ParameterItem::Kwarg(p) => kwarg = Some(p),
+                    _ => {}
+                }
             }
-        }
+            (vararg, kwarg)
+        };
 
-        validate_paramspec_components(&self.context, self.index, parameters, |expr| {
-            self.file_expression_type(expr)
-        });
-        self.validate_unpacked_typed_dict_kwargs(parameters);
+        validate_paramspec_components(
+            &self.context,
+            self.index,
+            parameters,
+            vararg,
+            kwarg,
+            |expr| self.file_expression_type(expr),
+        );
+        if let Some(kwarg) = kwarg {
+            self.validate_unpacked_typed_dict_kwargs(parameters, kwarg);
+        }
 
         self.infer_scope_body(&function.body);
 
@@ -966,40 +982,44 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     fn infer_parameters(
         &mut self,
         parameters: &ast::Parameters,
-        first_annotation_already_inferred: bool,
+        mut first_annotation_already_inferred: bool,
     ) {
         self.context.inference_flags |= InferenceFlags::IN_PARAMETER_ANNOTATION;
-        for param_with_default in parameters
-            .iter_non_variadic_params()
-            .skip(usize::from(first_annotation_already_inferred))
-        {
-            self.infer_parameter_with_default(param_with_default);
-        }
-        if let Some(vararg) = parameters.vararg() {
-            self.context.inference_flags |= InferenceFlags::IN_VARARG_ANNOTATION;
-            self.infer_parameter(vararg);
-            self.context
-                .inference_flags
-                .remove(InferenceFlags::IN_VARARG_ANNOTATION);
-        }
-        if let Some(kwarg) = parameters.kwarg() {
-            self.context.inference_flags |= InferenceFlags::IN_KWARG_ANNOTATION;
-            self.infer_parameter(kwarg);
-            self.context
-                .inference_flags
-                .remove(InferenceFlags::IN_KWARG_ANNOTATION);
+        for item in &parameters.items {
+            let Some(annotation) = item.as_ref().annotation() else {
+                continue;
+            };
+            let flag = match item {
+                ast::ParameterItem::Vararg(_) => InferenceFlags::IN_VARARG_ANNOTATION,
+                ast::ParameterItem::Kwarg(_) => InferenceFlags::IN_KWARG_ANNOTATION,
+                ast::ParameterItem::PositionalOnly(_)
+                | ast::ParameterItem::PositionalOrKeyword(_)
+                    if first_annotation_already_inferred =>
+                {
+                    first_annotation_already_inferred = false;
+                    continue;
+                }
+                _ => InferenceFlags::empty(),
+            };
+            self.context.inference_flags |= flag;
+            self.infer_type_expression_with_state(
+                annotation,
+                DeferredExpressionState::from(self.defer_annotations()),
+            );
+            self.context.inference_flags.remove(flag);
         }
         self.context
             .inference_flags
             .remove(InferenceFlags::IN_PARAMETER_ANNOTATION);
     }
 
-    fn validate_unpacked_typed_dict_kwargs(&mut self, parameters: &ast::Parameters) {
+    fn validate_unpacked_typed_dict_kwargs(
+        &mut self,
+        parameters: &ast::Parameters,
+        kwargs: &ast::Parameter,
+    ) {
         let db = self.db();
         let env = self.program_environment();
-        let Some(kwargs) = parameters.kwarg() else {
-            return;
-        };
         let Some(annotation) = kwargs.annotation.as_deref() else {
             return;
         };
@@ -1029,20 +1049,27 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         // accepted through `**kwargs`. The convention only applies to the leading
         // positional-or-keyword parameters that are actually converted to positional-only
         // parameters by `Parameters::from_parameters`.
-        let pep_484_positional_only_count = if parameters.iter_positional_only().next().is_none() {
-            parameters
-                .iter_positional_or_keyword()
-                .take_while(|parameter| parameter.uses_pep_484_positional_only_convention())
-                .count()
-        } else {
-            0
-        };
-
         let fields = typed_dict.items(db);
+        let mut legacy_positional_prefix = true;
         let overlapping = parameters
-            .iter_non_variadic_params()
-            .skip(parameters.iter_positional_only().count() + pep_484_positional_only_count)
-            .map(|parameter| &parameter.parameter)
+            .items
+            .iter()
+            .filter_map(|item| match item {
+                ast::ParameterItem::PositionalOnly(_) => {
+                    legacy_positional_prefix = false;
+                    None
+                }
+                ast::ParameterItem::PositionalOrKeyword(p)
+                    if legacy_positional_prefix && p.uses_pep_484_positional_only_convention() =>
+                {
+                    None
+                }
+                ast::ParameterItem::PositionalOrKeyword(p) | ast::ParameterItem::KeywordOnly(p) => {
+                    legacy_positional_prefix = false;
+                    Some(&p.parameter)
+                }
+                ast::ParameterItem::Vararg(_) | ast::ParameterItem::Kwarg(_) => None,
+            })
             .filter(|parameter| fields.contains_key(&parameter.name.id))
             .collect::<Vec<_>>();
 
@@ -1068,38 +1095,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                      `**kwargs` annotation",
                 ));
             }
-        }
-    }
-
-    fn infer_parameter_with_default(&mut self, parameter_with_default: &ast::ParameterWithDefault) {
-        let ast::ParameterWithDefault {
-            range: _,
-            node_index: _,
-            parameter,
-            default: _,
-        } = parameter_with_default;
-
-        if let Some(annotation) = parameter.annotation.as_deref() {
-            self.infer_type_expression_with_state(
-                annotation,
-                DeferredExpressionState::from(self.defer_annotations()),
-            );
-        }
-    }
-
-    fn infer_parameter(&mut self, parameter: &ast::Parameter) {
-        let ast::Parameter {
-            range: _,
-            node_index: _,
-            name: _,
-            annotation,
-        } = parameter;
-
-        if let Some(annotation) = annotation.as_deref() {
-            self.infer_type_expression_with_state(
-                annotation,
-                DeferredExpressionState::from(self.defer_annotations()),
-            );
         }
     }
 

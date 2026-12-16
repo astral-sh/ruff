@@ -2,7 +2,7 @@ use std::assert_matches;
 
 use ruff_formatter::{FormatRuleWithOptions, format_args, write};
 use ruff_python_ast::token::{Token, TokenKind};
-use ruff_python_ast::{AnyNodeRef, Parameters};
+use ruff_python_ast::{AnyNodeRef, ParameterItem, Parameters};
 use ruff_python_trivia::{CommentLinePosition, SimpleToken, SimpleTokenKind, SimpleTokenizer};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
@@ -103,103 +103,91 @@ impl FormatNodeRule<Parameters> for FormatParameters {
             let mut joiner = f.join_with(separator);
             let mut last_node: Option<AnyNodeRef> = None;
 
-            for parameter_with_default in item.iter_positional_only() {
-                joiner.entry(&parameter_with_default.format());
+            let mut items = item.items.iter().peekable();
+            let mut need_star = true;
+            let mut slash_comments_end = 0;
+            let mut ends_with_slash = false;
 
-                last_node = Some(parameter_with_default.into());
-            }
-
-            // Split comments on `/` from those on a bare `*`. Both can occur
-            // between the same two parameters.
-            // ```python
-            // def f(
-            //     x,
-            //     /,  # trailing slash comment
-            //     # leading star comment
-            //     *,
-            //     y,
-            // ): ...
-            // ```
-            let slash_comments_end = if let Some(last) = item.iter_positional_only().next_back() {
-                let end = if !parameters_dangling.is_empty()
-                    && item.vararg().is_none()
-                    && let Some(first_keyword) = item.iter_keyword_only().next()
-                {
-                    let next = item
-                        .iter_positional_or_keyword()
-                        .next()
-                        .unwrap_or(first_keyword);
-                    let range = TextRange::new(last.end(), next.start());
-                    let tokens = parsed_tokens.in_range(range);
-                    let (slash, _) = find_parameter_separators(tokens, range);
-                    parameters_dangling.partition_point(|comment| {
-                        slash.as_ref().is_some_and(|slash| {
-                            slash.matches_comment(comment.start(), comment.line_position())
-                        })
-                    })
-                } else {
-                    parameters_dangling.len()
+            while let Some(parameter) = items.next() {
+                ends_with_slash = false;
+                let node = match parameter {
+                    ParameterItem::PositionalOnly(p) => {
+                        joiner.entry(&p.format());
+                        if !matches!(items.peek(), Some(ParameterItem::PositionalOnly(_))) {
+                            ends_with_slash = true;
+                            if !parameters_dangling.is_empty() {
+                                let following_start =
+                                    items.peek().map_or(item.end(), |p| p.as_ref().start());
+                                // A bare star can share this gap, as in `def f(a, /, *, b)`.
+                                let range = TextRange::new(p.end(), following_start);
+                                let (slash, _) =
+                                    find_parameter_separators(parsed_tokens.in_range(range), range);
+                                slash_comments_end =
+                                    parameters_dangling.partition_point(|comment| {
+                                        slash.as_ref().is_some_and(|slash| {
+                                            slash.matches_comment(
+                                                comment.start(),
+                                                comment.line_position(),
+                                            )
+                                        })
+                                    });
+                            }
+                            joiner.entry(&CommentsAroundText {
+                                text: "/",
+                                comments: &parameters_dangling[..slash_comments_end],
+                            });
+                        }
+                        p.into()
+                    }
+                    ParameterItem::PositionalOrKeyword(p) => {
+                        joiner.entry(&p.format());
+                        p.into()
+                    }
+                    ParameterItem::Vararg(p) => {
+                        need_star = false;
+                        joiner.entry(&format_args![
+                            leading_node_comments(p),
+                            token("*"),
+                            p.format()
+                        ]);
+                        p.into()
+                    }
+                    ParameterItem::KeywordOnly(p) => {
+                        if need_star {
+                            need_star = false;
+                            // Even if a comment after the comma belongs to the slash, keep
+                            // the remaining comments together so their order stays stable.
+                            // ```python
+                            // def f42(
+                            //     a,
+                            //     / # 1
+                            //     # 2
+                            //     , # 3
+                            //     # 4
+                            //     * # 5
+                            //     , # 6
+                            //     c,
+                            // ):
+                            //     pass
+                            // ```
+                            joiner.entry(&CommentsAroundText {
+                                text: "*",
+                                comments: &parameters_dangling[slash_comments_end..],
+                            });
+                        }
+                        joiner.entry(&p.format());
+                        p.into()
+                    }
+                    ParameterItem::Kwarg(p) => {
+                        joiner.entry(&format_args![
+                            leading_node_comments(p),
+                            token("**"),
+                            p.format()
+                        ]);
+                        p.into()
+                    }
                 };
-                joiner.entry(&CommentsAroundText {
-                    text: "/",
-                    comments: &parameters_dangling[..end],
-                });
-                end
-            } else {
-                0
-            };
-
-            for parameter_with_default in item.iter_positional_or_keyword() {
-                joiner.entry(&parameter_with_default.format());
-
-                last_node = Some(parameter_with_default.into());
-            }
-
-            // kw only args need either a `*args` ahead of them capturing all var args or a `*`
-            // pseudo-argument capturing all fields. We can also have `*args` without any kwargs
-            // afterwards.
-            if let Some(vararg) = item.vararg() {
-                joiner.entry(&format_args![
-                    leading_node_comments(vararg),
-                    token("*"),
-                    vararg.format()
-                ]);
-                last_node = Some(vararg.into());
-            } else if item.iter_keyword_only().next().is_some() {
-                // Even if a comment after the comma belongs to the slash, keep
-                // the remaining comments together so their order stays stable.
-                // ```python
-                // def f42(
-                //     a,
-                //     / # 1
-                //     # 2
-                //     , # 3
-                //     # 4
-                //     * # 5
-                //     , # 6
-                //     c,
-                // ):
-                //     pass
-                // ```
-                joiner.entry(&CommentsAroundText {
-                    text: "*",
-                    comments: &parameters_dangling[slash_comments_end..],
-                });
-            }
-
-            for parameter_with_default in item.iter_keyword_only() {
-                joiner.entry(&parameter_with_default.format());
-
-                last_node = Some(parameter_with_default.into());
-            }
-
-            if let Some(kwarg) = item.kwarg() {
-                joiner.entry(&format_args![
-                    leading_node_comments(kwarg),
-                    token("**"),
-                    kwarg.format()
-                ]);
-                last_node = Some(kwarg.into());
+                last_node = Some(node);
             }
 
             joiner.finish()?;
@@ -219,14 +207,14 @@ impl FormatNodeRule<Parameters> for FormatParameters {
             if self.parentheses == ParametersParentheses::Never {
                 // For lambdas (no parentheses), preserve the trailing comma. It doesn't
                 // behave like a magic trailing comma, it's just preserved
-                if has_trailing_comma(item, last_node, source) {
+                if has_trailing_comma(last_node, ends_with_slash, source) {
                     write!(f, [token(",")])?;
                 }
             } else {
                 write!(f, [if_group_breaks(&token(","))])?;
 
                 if f.options().magic_trailing_comma().is_respect()
-                    && has_trailing_comma(item, last_node, source)
+                    && has_trailing_comma(last_node, ends_with_slash, source)
                 {
                     // Make the magic trailing comma expand the group
                     write!(f, [hard_line_break()])?;
@@ -236,18 +224,18 @@ impl FormatNodeRule<Parameters> for FormatParameters {
             Ok(())
         });
 
-        let num_parameters = item.len();
-
         if self.parentheses == ParametersParentheses::Never {
             write!(f, [group(&format_inner), dangling_comments(dangling)])
-        } else if num_parameters == 0 {
+        } else if item.items.is_empty() {
             let mut f = WithNodeLevel::new(NodeLevel::ParenthesizedExpression, f);
             // No parameters, format any dangling comments between `()`
             write!(f, [empty_parenthesized("(", dangling, ")")])
-        } else if num_parameters == 1
-            && item.iter_positional_only().next().is_none()
-            && item.iter_keyword_only().next().is_none()
-        {
+        } else if matches!(
+            item.items.as_slice(),
+            [ParameterItem::PositionalOrKeyword(_)
+                | ParameterItem::Vararg(_)
+                | ParameterItem::Kwarg(_)]
+        ) {
             // If we have a single argument, avoid the inner group, to ensure that we insert a
             // trailing comma if the outer group breaks.
             let mut f = WithNodeLevel::new(NodeLevel::ParenthesizedExpression, f);
@@ -423,26 +411,15 @@ pub(crate) fn find_parameter_separators(
     (slash_separator, star_separator)
 }
 
-fn has_trailing_comma(
-    parameters: &Parameters,
-    last_node: Option<AnyNodeRef>,
-    source: &str,
-) -> bool {
-    // No nodes, no trailing comma
+fn has_trailing_comma(last_node: Option<AnyNodeRef>, ends_with_slash: bool, source: &str) -> bool {
     let Some(last_node) = last_node else {
         return false;
     };
 
-    let ends_with_pos_only_argument_separator = parameters.iter_positional_only().next().is_some()
-        && parameters.iter_positional_or_keyword().next().is_none()
-        && parameters.vararg().is_none()
-        && parameters.iter_keyword_only().next().is_none()
-        && parameters.kwarg().is_none();
-
     let mut tokens = SimpleTokenizer::starts_at(last_node.end(), source).skip_trivia();
     // `def a(b, c, /): ... `
     // The slash lacks its own node
-    if ends_with_pos_only_argument_separator {
+    if ends_with_slash {
         let comma = tokens.next();
         assert_matches!(
             comma,

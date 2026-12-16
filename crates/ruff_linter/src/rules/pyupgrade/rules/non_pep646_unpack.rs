@@ -1,5 +1,5 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{Expr, ExprSubscript, PythonVersion};
+use ruff_python_ast::{Expr, ExprSubscript, ParameterItem, PythonVersion};
 use ruff_python_semantic::SemanticModel;
 
 use crate::checkers::ast::Checker;
@@ -137,16 +137,11 @@ fn in_subscript_index(expr: &ExprSubscript, semantic: &SemanticModel) -> bool {
 /// Determine whether the [`ExprSubscript`] is attached to a variadic argument in a function
 /// definition (e.g., `def f(*args: Unpack[int])`).
 fn in_vararg(expr: &ExprSubscript, semantic: &SemanticModel) -> bool {
-    let parent = semantic.current_statement().as_function_def_stmt();
-
-    let Some(parent) = parent else {
+    let Some(parent) = semantic.current_statement().as_function_def_stmt() else {
         return false;
     };
-
-    parent
-        .parameters
-        .vararg()
-        .and_then(|vararg| vararg.annotation())
-        .and_then(Expr::as_subscript_expr)
-        == Some(expr)
+    let Some(ParameterItem::Vararg(vararg)) = parent.parameters.item_containing(expr.range) else {
+        return false;
+    };
+    vararg.annotation().and_then(Expr::as_subscript_expr) == Some(expr)
 }

@@ -57,7 +57,7 @@ use ruff_db::PythonFile;
 use ruff_db::diagnostic::{Annotation, DiagnosticId, Severity, Span};
 use ruff_db::files::{File, FileRange};
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
-use ruff_python_ast::{self as ast, ParameterWithDefault};
+use ruff_python_ast as ast;
 use ruff_text_size::Ranged;
 use salsa::plumbing::AsId;
 use ty_module_resolver::{KnownModule, file_to_module};
@@ -260,6 +260,30 @@ pub(crate) fn is_implicit_staticmethod(function_name: &str) -> bool {
 /// Whether a function should implicitly be treated as a classmethod based on its name.
 pub(crate) fn is_implicit_classmethod(function_name: &str) -> bool {
     matches!(function_name, "__init_subclass__" | "__class_getitem__")
+}
+
+/// Looks up the AST parameter at a given index in the signature.
+pub(super) fn parameter_at_index<'a>(
+    module: &ParsedModuleRef,
+    parameters: &'a ast::Parameters,
+    index: usize,
+) -> Option<ast::AnyParameterRef<'a>> {
+    let item = parameters.items.get(index)?;
+    if module.has_valid_syntax() {
+        return Some(item.as_ref());
+    }
+
+    // Even during recovery, a leading positional parameter or *args binds first.
+    // A leading **kwargs or keyword-only parameter can move past a later parameter.
+    if index == 0
+        && !matches!(
+            item,
+            ast::ParameterItem::Kwarg(_) | ast::ParameterItem::KeywordOnly(_)
+        )
+    {
+        return Some(item.as_ref());
+    }
+    parameters.iter_in_binding_order().nth(index)
 }
 
 /// Look up the function that owns this body scope without querying the semantic index again.
@@ -671,11 +695,16 @@ impl<'db> OverloadLiteral<'db> {
         ) -> bool {
             let parameters = &node.parameters;
 
-            if parameters.iter_positional_only().next().is_some() {
-                return false;
-            }
-
-            let Some(first_param) = parameters.iter_positional_or_keyword().next() else {
+            let mut positional = parameters.items.iter().filter(|item| {
+                matches!(
+                    item,
+                    ast::ParameterItem::PositionalOnly(_)
+                        | ast::ParameterItem::PositionalOrKeyword(_)
+                )
+            });
+            // An explicit `/` makes the first positional parameter positional-only.
+            let Some(ast::ParameterItem::PositionalOrKeyword(first_param)) = positional.next()
+            else {
                 return false;
             };
 
@@ -693,10 +722,8 @@ impl<'db> OverloadLiteral<'db> {
 
             // `self` and `cls` are always positional-only if the next parameter uses the
             // PEP-484 convention.
-            if parameters
-                .iter_positional_or_keyword()
-                .nth(1)
-                .is_some_and(ParameterWithDefault::uses_pep_484_positional_only_convention)
+            if let Some(ast::ParameterItem::PositionalOrKeyword(next)) = positional.next()
+                && next.uses_pep_484_positional_only_convention()
             {
                 return true;
             }
@@ -846,10 +873,7 @@ impl<'db> OverloadLiteral<'db> {
         let func_def = self.node(db, file, &module);
         let range = parameter_index
             .and_then(|parameter_index| {
-                func_def
-                    .parameters
-                    .iter_in_binding_order()
-                    .nth(parameter_index)
+                parameter_at_index(&module, &func_def.parameters, parameter_index)
                     .map(|param| param.range())
             })
             .unwrap_or(func_def.parameters.range);

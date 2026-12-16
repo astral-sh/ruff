@@ -619,6 +619,18 @@ impl<'ast> ParameterDefinitionNodeRef<'ast> {
     }
 }
 
+impl<'ast> From<&'ast ast::ParameterItem> for ParameterDefinitionNodeRef<'ast> {
+    fn from(item: &'ast ast::ParameterItem) -> Self {
+        match item {
+            ast::ParameterItem::PositionalOnly(p)
+            | ast::ParameterItem::PositionalOrKeyword(p)
+            | ast::ParameterItem::KeywordOnly(p) => Self::Parameter(p),
+            ast::ParameterItem::Vararg(p) => Self::VariadicPositionalParameter(p),
+            ast::ParameterItem::Kwarg(p) => Self::VariadicKeywordParameter(p),
+        }
+    }
+}
+
 #[derive(Copy, Clone, Debug)]
 pub(crate) struct LambdaParameterDefinitionNodeRef<'ast> {
     pub(crate) index: usize,

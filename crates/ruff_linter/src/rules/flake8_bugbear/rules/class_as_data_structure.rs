@@ -74,14 +74,7 @@ pub(crate) fn class_as_data_structure(checker: &Checker, class_def: &ast::StmtCl
             ast::Stmt::FunctionDef(func_def) => {
                 if !has_dunder_init
                     && func_def.name.to_string() == "__init__"
-                    && func_def
-                        .parameters
-                        .iter()
-                        // skip `self`
-                        .skip(1)
-                        .all(|param| param.annotation().is_some() && !param.is_variadic())
-                    && (func_def.parameters.iter_keyword_only().next().is_none()
-                        || checker.target_version() >= PythonVersion::PY310)
+                    && has_dataclass_parameters(&func_def.parameters, checker.target_version())
                     && (
                         // `__init__` should not have complicated logic in it
                         // only assignments
@@ -109,6 +102,18 @@ pub(crate) fn class_as_data_structure(checker: &Checker, class_def: &ast::StmtCl
     if has_dunder_init && public_methods == 1 {
         checker.report_diagnostic(ClassAsDataStructure, class_def.range());
     }
+}
+
+fn has_dataclass_parameters(parameters: &ast::Parameters, target: PythonVersion) -> bool {
+    parameters.items.iter().enumerate().all(|(index, item)| {
+        // Dataclasses support keyword-only fields starting in Python 3.10.
+        if target < PythonVersion::PY310 && matches!(item, ast::ParameterItem::KeywordOnly(_)) {
+            return false;
+        }
+        // Every parameter after self must be an annotated field.
+        let parameter = item.as_ref();
+        index == 0 || (!parameter.is_variadic() && parameter.annotation().is_some())
+    })
 }
 
 // Checks whether a statement is a, possibly augmented,
