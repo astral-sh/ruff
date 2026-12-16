@@ -591,6 +591,8 @@ def nested(flag: bool) -> None:
     reveal_type(state)  # revealed: Literal["done"]
 ```
 
+## Loop control and `finally`
+
 A `break` only runs the cleanup suites it exits. The `break` below stays inside the `try`:
 
 ```py
@@ -603,8 +605,6 @@ def inner_loop() -> None:
     finally:
         reveal_type(state)  # revealed: Literal["after"]
 ```
-
-## Loop exits through `finally`
 
 A `continue` carries the value assigned in cleanup to the next iteration. A `break` carries that
 value out of the loop instead:

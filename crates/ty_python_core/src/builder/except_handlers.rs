@@ -75,25 +75,26 @@ impl ExceptionContextStackManager {
     }
 
     /// Takes the non-fallthrough paths that must run cleanup before resuming their jumps.
-    pub(super) fn pop_finally(&mut self) -> Vec<(Jump, ExceptionCheckpoints)> {
-        let mut context = self.pop_context();
+    pub(super) fn pop_finally(
+        &mut self,
+    ) -> impl Iterator<Item = (Jump, ExceptionCheckpoints)> + use<> {
+        let context = self.pop_context();
         debug_assert_matches!(context.kind, ExceptionContextKind::Finally);
-        if context.last_checkpoint_key.is_some() {
-            context.jumps.push((Jump::Raise, context.checkpoints));
-        }
-        context.jumps
+        context
+            .jumps
+            .into_iter()
+            .chain([(Jump::Raise, context.checkpoints)])
     }
 
     /// Returns the number of active exception contexts in this scope.
     pub(super) fn depth(&self) -> usize {
-        self.stacks.last().map_or(0, |stack| stack.0.len())
+        self.stacks.last().map_or(0, Vec::len)
     }
 
     /// Returns whether a return from this scope has to run cleanup first.
     pub(super) fn has_finally(&self) -> bool {
         self.stacks.last().is_some_and(|stack| {
             stack
-                .0
                 .iter()
                 .any(|context| matches!(context.kind, ExceptionContextKind::Finally))
         })
@@ -106,7 +107,7 @@ impl ExceptionContextStackManager {
         destination_depth: usize,
         use_def: &UseDefMapBuilder<'_>,
     ) -> bool {
-        let Some(context) = self.current_exception_context_stack().0[destination_depth..]
+        let Some(context) = self.current_exception_context_stack()[destination_depth..]
             .iter_mut()
             .rev()
             .find(|context| matches!(context.kind, ExceptionContextKind::Finally))
@@ -126,7 +127,6 @@ impl ExceptionContextStackManager {
     fn push_context(&mut self, kind: ExceptionContextKind) {
         self.active_handler_count += 1;
         self.current_exception_context_stack()
-            .0
             .push(ExceptionContext {
                 kind,
                 last_checkpoint_key: None,
@@ -138,7 +138,6 @@ impl ExceptionContextStackManager {
     fn pop_context(&mut self) -> ExceptionContext {
         self.active_handler_count -= 1;
         self.current_exception_context_stack()
-            .0
             .pop()
             .expect("Cannot pop an exception context off an empty stack")
     }
@@ -147,13 +146,11 @@ impl ExceptionContextStackManager {
     /// exception raised at the current point in control flow.
     ///
     /// Crosses eager scopes, but stops at lazy scopes, unreachable flow, bare handlers, and pending cleanup.
-    pub(super) fn record_exception_checkpoint(&mut self, builder: &mut SemanticIndexBuilder) {
+    pub(super) fn record_exception_checkpoint(&mut self, builder: &SemanticIndexBuilder) {
         debug_assert_eq!(self.stacks.len(), builder.scope_stack.len());
 
-        for (scope_stack_index, exception_context_stack) in self.stacks.iter_mut().enumerate().rev()
-        {
-            let scope_id = builder.scope_stack[scope_stack_index].file_scope_id;
-            let use_def_map = &builder.use_def_maps[scope_id];
+        for (stack, scope) in self.stacks.iter_mut().zip(&builder.scope_stack).rev() {
+            let use_def_map = &builder.use_def_maps[scope.file_scope_id];
 
             // Each scope has an independent flow state, so an enclosing scope can still be
             // reachable while we analyze an unreachable nested scope.
@@ -161,11 +158,25 @@ impl ExceptionContextStackManager {
                 break;
             }
 
-            if !exception_context_stack.record_exception_checkpoint(use_def_map) {
-                break;
+            let key = use_def_map.exception_checkpoint_key();
+            for context in stack.iter_mut().rev() {
+                if context.last_checkpoint_key != Some(key) {
+                    context.checkpoints.push(use_def_map);
+                    context.last_checkpoint_key = Some(key);
+                }
+
+                // A bare handler consumes the exception. A finally suite suspends it:
+                // outer contexts see only the state *after* cleanup, if it completes.
+                if matches!(
+                    context.kind,
+                    ExceptionContextKind::Except { catch_all: true }
+                        | ExceptionContextKind::Finally
+                ) {
+                    return;
+                }
             }
 
-            if !builder.exception_checkpoint_crosses_scope_boundary(scope_id) {
+            if !builder.exception_checkpoint_crosses_scope_boundary(scope.file_scope_id) {
                 break;
             }
         }
@@ -179,13 +190,12 @@ impl ExceptionContextStackManager {
 
         debug_assert_eq!(self.stacks.len(), builder.scope_stack.len());
 
-        for (scope_stack_index, exception_context_stack) in self.stacks.iter().enumerate().rev() {
-            if !exception_context_stack.0.is_empty() {
+        for (stack, scope) in self.stacks.iter().zip(&builder.scope_stack).rev() {
+            if !stack.is_empty() {
                 return true;
             }
 
-            let scope_id = builder.scope_stack[scope_stack_index].file_scope_id;
-            if !builder.exception_checkpoint_crosses_scope_boundary(scope_id) {
+            if !builder.exception_checkpoint_crosses_scope_boundary(scope.file_scope_id) {
                 return false;
             }
         }
@@ -196,7 +206,7 @@ impl ExceptionContextStackManager {
     /// Returns whether an enclosing context manager has already seen an exception checkpoint.
     pub(super) fn has_context_manager_exception_checkpoint(&self) -> bool {
         self.stacks.last().is_some_and(|stack| {
-            stack.0.iter().any(|context| {
+            stack.iter().any(|context| {
                 matches!(context.kind, ExceptionContextKind::With)
                     && context.last_checkpoint_key.is_some()
             })
@@ -212,31 +222,7 @@ impl ExceptionContextStackManager {
 }
 
 /// The contexts of nested `try` and `with` statements for a single scope.
-#[derive(Debug, Default)]
-struct ExceptionContextStack(Vec<ExceptionContext>);
-
-impl ExceptionContextStack {
-    /// Returns whether the exception should also propagate to the enclosing scope.
-    fn record_exception_checkpoint(&mut self, use_def_map: &UseDefMapBuilder<'_>) -> bool {
-        let key = use_def_map.exception_checkpoint_key();
-        for context in self.0.iter_mut().rev() {
-            if context.last_checkpoint_key != Some(key) {
-                context.checkpoints.push(use_def_map);
-                context.last_checkpoint_key = Some(key);
-            }
-
-            // A bare handler consumes the exception. A finally suite suspends it:
-            // outer contexts see only the state *after* cleanup, if it completes.
-            if matches!(
-                context.kind,
-                ExceptionContextKind::Except { catch_all: true } | ExceptionContextKind::Finally
-            ) {
-                return false;
-            }
-        }
-        true
-    }
-}
+type ExceptionContextStack = Vec<ExceptionContext>;
 
 #[derive(Debug)]
 enum ExceptionContextKind {

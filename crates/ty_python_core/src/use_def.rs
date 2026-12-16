@@ -3463,17 +3463,9 @@ impl<'db> UseDefMapBuilder<'db> {
     ) -> ScopedReachabilityConstraintId {
         let reachability = self.reachability_constraints.add_atom(predicate);
         let narrowing = self.narrowing_constraints.add_atom(predicate);
-        self.record_call_constraints(reachability, narrowing);
-        reachability
-    }
-
-    fn record_call_constraints(
-        &mut self,
-        reachability_constraint: ScopedReachabilityConstraintId,
-        narrowing_constraint: ScopedNarrowingConstraint,
-    ) {
         self.checkpoint_state.record_call_gate();
-        self.record_reachability_constraint_impl(reachability_constraint, narrowing_constraint);
+        self.record_reachability_constraint_impl(reachability, narrowing);
+        reachability
     }
 
     fn record_reachability_constraint_impl(

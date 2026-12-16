@@ -2476,11 +2476,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
     /// Routes a jump through intervening cleanup suites before it reaches its destination.
     fn record_jump(&mut self, jump: Jump) {
-        if self.current_use_def_map().reachability == ScopedReachabilityConstraintId::ALWAYS_FALSE {
+        let use_def = &self.use_def_maps[self.current_scope()];
+        if use_def.reachability == ScopedReachabilityConstraintId::ALWAYS_FALSE {
             return;
         }
-        let scope = self.current_scope();
-        let use_def = &self.use_def_maps[scope];
+
         match jump {
             Jump::Raise => self.record_exception_checkpoint(),
             Jump::Return => {
@@ -2512,8 +2512,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     }
 
     /// Visits cleanup once with all its possible inputs, then resumes each pending jump.
+    ///
+    /// We separate the bindings reaching each destination, but not the types inferred for
+    /// expressions inside cleanup. For example, in `finally: y = x`, the type of `y` still
+    /// includes every possible value of `x` on entry, even on the normal exit.
     fn visit_finally(&mut self, cleanup: impl FnOnce(&mut Self)) {
-        let mut exits = Vec::new();
+        let mut exits = SmallVec::<[_; 4]>::new();
         for (jump, entries) in self.exception_context_stack_manager.pop_finally() {
             let Some(previous) = self
                 .current_use_def_map_mut()
@@ -2551,28 +2555,30 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             {
                 break;
             }
-            if let Some(predicate) = predicate {
-                // No need to reconstruct an exit that leaves the scope entirely.
-                let observed = match jump {
-                    Jump::Raise => self
-                        .exception_context_stack_manager
-                        .has_active_exception_handler(self),
-                    Jump::Return => self.exception_context_stack_manager.has_finally(),
-                    Jump::Break | Jump::Continue => true,
-                };
-                if observed {
-                    let exit = self.flow_snapshot();
-                    self.current_use_def_map_mut()
-                        .restrict_to_alternative(predicate, true);
-                    self.record_jump(jump);
-                    self.flow_restore(exit);
-                }
-                self.current_use_def_map_mut()
-                    .restrict_to_alternative(predicate, false);
-            } else {
+            let Some(predicate) = predicate else {
+                // This jump is the only remaining path. Nothing falls through.
                 self.record_jump(jump);
                 self.mark_unreachable();
+                break;
+            };
+
+            // No need to reconstruct an exit that leaves the scope entirely.
+            let observed = match jump {
+                Jump::Raise => self
+                    .exception_context_stack_manager
+                    .has_active_exception_handler(self),
+                Jump::Return => self.exception_context_stack_manager.has_finally(),
+                Jump::Break | Jump::Continue => true,
+            };
+            if observed {
+                let exit = self.flow_snapshot();
+                self.current_use_def_map_mut()
+                    .restrict_to_alternative(predicate, true);
+                self.record_jump(jump);
+                self.flow_restore(exit);
             }
+            self.current_use_def_map_mut()
+                .restrict_to_alternative(predicate, false);
         }
     }
 
@@ -5298,7 +5304,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         // If `handled_exceptions` above was `None`, it's something like `except as e:`,
                         // which is invalid syntax. However, it's still pretty obvious here that the user
                         // *wanted* `e` to be bound, so we should still create a definition here nonetheless.
-                        if let Some(symbol_name) = symbol_name {
+                        let symbol = if let Some(symbol_name) = symbol_name {
                             let symbol = self.add_symbol(symbol_name.id.clone());
 
                             self.add_definition(
@@ -5308,24 +5314,28 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                                     is_star: *is_star,
                                 }),
                             );
+                            Some(symbol)
+                        } else {
+                            None
+                        };
 
-                            // Python clears the caught exception as if by an implicit
-                            // `finally: del e`. If no other path can observe the deletion,
-                            // we only need to apply it to the handler's normal exit.
-                            if self.current_scope_info().current_loop.is_some()
+                        // Python clears the caught exception as if by an implicit
+                        // `finally: del e`. If no other path can observe the deletion,
+                        // we only need to apply it to the handler's normal exit.
+                        if let Some(symbol) = symbol
+                            && (self.current_scope_info().current_loop.is_some()
                                 || self
                                     .exception_context_stack_manager
-                                    .has_active_exception_handler(self)
-                            {
-                                self.exception_context_stack_manager.push_finally();
-                                self.visit_body(handler_body);
-                                self.visit_finally(|builder| builder.delete_binding(symbol.into()));
-                            } else {
-                                self.visit_body(handler_body);
-                                self.delete_binding(symbol.into());
-                            }
+                                    .has_active_exception_handler(self))
+                        {
+                            self.exception_context_stack_manager.push_finally();
+                            self.visit_body(handler_body);
+                            self.visit_finally(|builder| builder.delete_binding(symbol.into()));
                         } else {
                             self.visit_body(handler_body);
+                            if let Some(symbol) = symbol {
+                                self.delete_binding(symbol.into());
+                            }
                         }
                     }
 
