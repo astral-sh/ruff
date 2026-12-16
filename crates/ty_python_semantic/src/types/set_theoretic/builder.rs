@@ -3988,7 +3988,7 @@ mod tests {
             .place
             .expect_type()
             .expect_class_literal();
-        let enum_literal = enum_member_literals(db, safe_uuid_class, None)
+        let enum_literal = enum_member_literals(db, safe_uuid_class)
             .expect("SafeUUID is an enum")
             .next()
             .expect("SafeUUID has members");
@@ -4628,7 +4628,7 @@ mod tests {
             .ignore_possibly_undefined()
             .unwrap();
 
-        let literals = enum_member_literals(db, safe_uuid_class.expect_class_literal(), None)
+        let literals = enum_member_literals(db, safe_uuid_class.expect_class_literal())
             .unwrap()
             .collect::<Vec<_>>();
         assert_eq!(literals.len(), 3);

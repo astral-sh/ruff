@@ -45,6 +45,15 @@ pub enum PlaceExpr {
 }
 
 impl PlaceExpr {
+    /// Create a place for a name or a chain of attributes, e.g. `Color` or `pkg.colors.Color`.
+    /// The caller must provide valid dot-separated identifiers.
+    pub fn from_dotted_name(name: &str) -> Self {
+        match MemberExpr::from_dotted_name(name) {
+            Some(expr) => Self::Member(Member::new(expr)),
+            None => Self::Symbol(Symbol::new(name.into())),
+        }
+    }
+
     /// Create a new `PlaceExpr` from a name.
     ///
     /// This always returns a `PlaceExpr::Symbol` with empty flags and `name`.

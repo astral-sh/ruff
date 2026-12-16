@@ -294,6 +294,7 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     use_def_maps: UseDefMaps<'db>,
     scopes_by_node: FxHashMap<NodeWithScopeKey, FileScopeId>,
     expressions_by_node: FxHashMap<ExpressionNodeKey, Expression<'db>>,
+    match_patterns_by_subject: FxHashMap<ExpressionNodeKey, PatternPredicate<'db>>,
     unpacks_by_target: FxHashMap<ExpressionNodeKey, Unpack<'db>>,
     condition_flow_snapshots_by_node: FxHashMap<ExpressionNodeKey, ConditionFlowSnapshots>,
     statements_by_node: FxHashMap<StatementNodeKey, Statement<'db>>,
@@ -360,6 +361,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
             scopes_by_node: FxHashMap::default(),
             expressions_by_node: FxHashMap::default(),
+            match_patterns_by_subject: FxHashMap::default(),
             unpacks_by_target: FxHashMap::default(),
             condition_flow_snapshots_by_node: FxHashMap::default(),
             statements_by_node: FxHashMap::default(),
@@ -3502,6 +3504,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             scopes: self.scopes.into(),
             prefetching_completed: AtomicBool::new(false),
             expressions_by_node: self.expressions_by_node,
+            match_patterns_by_subject: FrozenMap::from(self.match_patterns_by_subject),
             unpacks_by_target: FrozenMap::from(self.unpacks_by_target),
             statements_by_node: self.statements_by_node,
             scope_ids_by_scope: self.scope_ids_by_scope.into(),
@@ -3584,6 +3587,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     place_id
                 } else {
                     let mut place = PlaceExpr::try_from_expr(expr);
+                    if ctx.is_del()
+                        && let Some(PlaceExpr::Member(member)) = &mut place
+                    {
+                        member.mark_deleted();
+                    }
                     if let Some(PlaceExpr::Member(member)) = &mut place
                         && member.is_instance_attribute_candidate()
                         && let Some(attribute) = expr.as_attribute_expr()
@@ -5137,6 +5145,11 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     }
                 }
 
+                if let Some(last_pattern) = predicates.last() {
+                    self.match_patterns_by_subject
+                        .insert(ExpressionNodeKey::from(subject), last_pattern);
+                }
+
                 for post_clause_state in post_case_snapshots {
                     self.flow_merge(post_clause_state);
                 }
@@ -6128,6 +6141,10 @@ impl<'db> MatchPredicateBuilder<'db> {
         }
     }
 
+    fn last(&self) -> Option<PatternPredicate<'db>> {
+        self.trees.last().map(|(_, last)| *last)
+    }
+
     /// Adds a case. Binding inference must visit the case before each capture.
     ///
     /// ```python
@@ -6155,7 +6172,7 @@ impl<'db> MatchPredicateBuilder<'db> {
         builder: &mut SemanticIndexBuilder<'db, '_>,
         case: &ast::MatchCase,
     ) -> PatternPredicate<'db> {
-        let previous = self.trees.last().map(|(_, last)| *last);
+        let previous = self.last();
         if SemanticIndexBuilder::pattern_has_bindings(&case.pattern) {
             self.binding_span = 0;
         }

@@ -65,6 +65,8 @@ use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinition
 use ty_python_core::place::{PlaceTable, ScopedPlaceId};
 use ty_python_core::{ProgramFile, global_scope, place_table, use_def_map};
 
+pub(super) mod branch_insertion;
+
 const RUNTIME_CHECKABLE_DOCS_URL: &str =
     "https://docs.python.org/3/library/typing.html#typing.runtime_checkable";
 
@@ -89,6 +91,7 @@ pub(crate) fn register_lints(registry: &mut LintRegistryBuilder) {
     registry.register_lint(&DYNAMIC_FUNCTION_DECORATOR_RETURN);
     registry.register_lint(&DUPLICATE_BASE);
     registry.register_lint(&DUPLICATE_KW_ONLY);
+    registry.register_lint(&NON_EXHAUSTIVE_MATCH);
     registry.register_lint(&INVALID_DATACLASS_FIELD_ORDER);
     registry.register_alias(
         LintName::of("dataclass-field-order"),
@@ -1652,6 +1655,15 @@ declare_lint! {
         summary: "detects conditions that are always truthy or always falsey",
         status: LintStatus::stable("0.0.79"),
         default_level: Level::Warn,
+    }
+}
+
+declare_lint! {
+    #[doc = include_str!("../../resources/lint_docs/non-exhaustive-match.md")]
+    pub(crate) static NON_EXHAUSTIVE_MATCH = {
+        summary: "detects match statements that do not cover all possible values",
+        status: LintStatus::stable("1.5.0"),
+        default_level: Level::Ignore,
     }
 }
 

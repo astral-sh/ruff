@@ -47,6 +47,11 @@ impl Member {
         self.flags.contains(MemberFlags::IS_BOUND)
     }
 
+    /// Is the member assigned to or explicitly deleted anywhere in its containing scope?
+    pub const fn is_bound_or_deleted(&self) -> bool {
+        self.is_bound() || self.flags.contains(MemberFlags::IS_DELETED)
+    }
+
     /// Is the place declared in its containing scope?
     pub(crate) fn is_declared(&self) -> bool {
         self.flags.contains(MemberFlags::IS_DECLARED)
@@ -54,6 +59,10 @@ impl Member {
 
     pub(super) fn mark_bound(&mut self) {
         self.insert_flags(MemberFlags::IS_BOUND);
+    }
+
+    pub(super) fn mark_deleted(&mut self) {
+        self.insert_flags(MemberFlags::IS_DELETED);
     }
 
     pub(super) fn mark_declared(&mut self) {
@@ -143,6 +152,7 @@ bitflags! {
         const IS_BOUND              = 1 << 0;
         const IS_DECLARED           = 1 << 1;
         const IS_INSTANCE_ATTRIBUTE = 1 << 2;
+        const IS_DELETED            = 1 << 3;
     }
 }
 
@@ -170,6 +180,27 @@ pub(crate) struct MemberExpr {
 }
 
 impl MemberExpr {
+    /// Build an attribute path from a dotted name such as `pkg.colors.Color`.
+    /// Return `None` for a bare name, which denotes a symbol.
+    pub(super) fn from_dotted_name(name: &str) -> Option<Self> {
+        let (root, attributes) = name.split_once('.')?;
+        // Give `parts` room for the root name plus one entry per attribute so it stays
+        // inline whenever the segment metadata fits in `SmallSegments`.
+        let mut parts: SmallVec<[_; INLINE_MAX_SEGMENTS + 1]> = SmallVec::new();
+        let mut segments = SmallVec::new();
+        parts.push(root);
+        let mut offset = root.text_len();
+        for attribute in attributes.split('.') {
+            segments.push(SegmentInfo::new(SegmentKind::Attribute, offset));
+            parts.push(attribute);
+            offset += attribute.text_len();
+        }
+        Some(Self {
+            path: CharStr::concat(&parts),
+            segments: Segments::from_vec(segments),
+        })
+    }
+
     /// Build a member path from an attribute or a supported subscript.
     pub(super) fn try_from_expr(expression: ast::ExprRef<'_>) -> Option<Self> {
         // Direct attribute accesses have one segment. Avoid collecting and copying
