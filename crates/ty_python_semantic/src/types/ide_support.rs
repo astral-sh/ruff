@@ -156,6 +156,7 @@ pub fn definitions_for_name<'db>(
 pub fn definitions_for_attribute<'db>(
     model: &SemanticModel<'db>,
     attribute: &ast::ExprAttribute,
+    alias_resolution: ImportAliasResolution,
 ) -> Vec<ResolvedDefinition<'db>> {
     // Determine the type of the LHS
     let Some(lhs_ty) = attribute.value.inferred_type(model) else {
@@ -166,6 +167,7 @@ pub fn definitions_for_attribute<'db>(
         &model.program_environment(),
         lhs_ty,
         attribute.attr.as_str(),
+        alias_resolution,
     )
 }
 

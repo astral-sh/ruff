@@ -334,6 +334,7 @@ pub(crate) fn definitions_for_attribute<'db>(
     env: &ProgramEnvironment<'db>,
     lhs_ty: Type<'db>,
     name_str: &str,
+    alias_resolution: ImportAliasResolution,
 ) -> Vec<ResolvedDefinition<'db>> {
     let mut resolved = Vec::new();
 
@@ -370,13 +371,16 @@ pub(crate) fn definitions_for_attribute<'db>(
                 .map(|file| ProgramFile::new(db, file, env.program(db)))
             {
                 let module_scope = global_scope(db, module_file);
+                // A module member can be an import alias such as the explicit re-export
+                // `from .core import Command as Command`. Respect the caller's alias
+                // resolution, so that rename treats `pkg.Command` like a use of that alias.
                 for def in find_symbol_in_scope(db, module_scope, name_str) {
                     resolved.extend(resolve_definition(
                         db,
                         env,
                         def,
                         Some(name_str),
-                        ImportAliasResolution::ResolveAliases,
+                        alias_resolution,
                     ));
                 }
             }
@@ -723,19 +727,6 @@ pub(crate) fn resolve_from_import_definitions<'db>(
     visited: &mut FxHashSet<Definition<'db>>,
     alias_resolution: ImportAliasResolution,
 ) -> Vec<ResolvedDefinition<'db>> {
-    if alias_resolution == ImportAliasResolution::PreserveAliases {
-        for alias in &import_node.names {
-            if let Some(asname) = &alias.asname {
-                if asname.as_str() == symbol_name {
-                    return vec![ResolvedDefinition::FileWithRange(FileRange::new(
-                        importing_file.file(db),
-                        asname.range,
-                    ))];
-                }
-            }
-        }
-    }
-
     let Some(resolved_module) = resolve_module_for_import_from(db, importing_file, import_node)
     else {
         return Vec::new();
@@ -895,8 +886,13 @@ mod tests {
             .context("expected a class definition")?;
         let definition = semantic_index(&db, file).expect_single_definition(&db, class);
         let receiver = binding_type(&db, definition);
-        let definitions =
-            definitions_for_attribute(&db, &db.program_environment(), receiver, "flag");
+        let definitions = definitions_for_attribute(
+            &db,
+            &db.program_environment(),
+            receiver,
+            "flag",
+            ImportAliasResolution::ResolveAliases,
+        );
         let [ResolvedDefinition::Definition(definition)] = definitions.as_slice() else {
             anyhow::bail!("expected one definition for C.flag");
         };

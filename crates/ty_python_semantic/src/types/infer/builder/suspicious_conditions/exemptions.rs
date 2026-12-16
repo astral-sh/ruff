@@ -683,6 +683,7 @@ fn attribute_condition_definition_info<'db>(
             &ProgramEnvironment::from_program(program),
             receiver,
             &name,
+            ImportAliasResolution::ResolveAliases,
         ),
     )
 }

@@ -523,6 +523,90 @@ class DataProcessor:
         ");
     }
 
+    // https://github.com/astral-sh/ty/issues/5309
+    #[test]
+    fn rename_skips_module_attribute_through_explicit_reexport_alias() {
+        // The alias in `pkg/__init__.py` is preserved, so `pkg.Command` still refers to the
+        // alias and must not be renamed.
+        let test = CursorTest::builder()
+            .source(
+                "pkg/core.py",
+                "
+class Comm<CURSOR>and:
+    pass
+",
+            )
+            .source(
+                "pkg/__init__.py",
+                "
+from .core import Command as Command
+",
+            )
+            .source(
+                "tests/test_a.py",
+                "
+import pkg
+
+cli = pkg.Command()
+",
+            )
+            .build();
+
+        assert_snapshot!(test.rename("CommanX"), @"
+        info[rename]: Rename symbol (found 2 locations)
+         --> pkg/core.py:2:7
+          |
+        2 | class Command:
+          |       ^^^^^^^
+          |
+         ::: pkg/__init__.py:2:19
+          |
+        2 | from .core import Command as Command
+          |                   -------
+        ");
+    }
+
+    // https://github.com/astral-sh/ty/issues/5309
+    #[test]
+    fn rename_module_attribute_renames_explicit_reexport_alias() {
+        let test = CursorTest::builder()
+            .source(
+                "pkg/core.py",
+                "
+class Command:
+    pass
+",
+            )
+            .source(
+                "pkg/__init__.py",
+                "
+from .core import Command as Command
+",
+            )
+            .source(
+                "tests/test_a.py",
+                "
+import pkg
+
+cli = pkg.Comm<CURSOR>and()
+",
+            )
+            .build();
+
+        assert_snapshot!(test.rename("CommanX"), @"
+        info[rename]: Rename symbol (found 2 locations)
+         --> tests/test_a.py:4:11
+          |
+        4 | cli = pkg.Command()
+          |           ^^^^^^^
+          |
+         ::: pkg/__init__.py:2:30
+          |
+        2 | from .core import Command as Command
+          |                              -------
+        ");
+    }
+
     #[test]
     fn multi_file_parameter_rename_updates_keyword_argument_labels() {
         let test = CursorTest::builder()
