@@ -55,6 +55,71 @@ reveal_type(y)  # revealed: Any
 reveal_type(pkg)  # revealed: Any
 ```
 
+## Replaced imports in annotations
+
+In annotations, both the computed value `MyClass` and the type alias `Ints` become `Any`.
+
+```toml
+[analysis]
+replace-imports-with-any = ["pkg.*_pb2"]
+```
+
+`pkg/gen_pb2.py`:
+
+```py
+def make_class() -> object: ...
+
+MyClass = make_class()
+Ints = list[int]
+```
+
+`pkg/__init__.py`:
+
+```py
+from .gen_pb2 import *
+
+if input():
+    from .gen_pb2 import Ints as Items
+else:
+    Items = list[str]
+```
+
+Re-exports preserve the replacement. For `Items`, only one branch contributes `Any`.
+
+`main.py`:
+
+```py
+from pkg.gen_pb2 import MyClass
+from pkg import Ints, Items
+
+reveal_type(MyClass)  # revealed: Any
+
+def f(direct: MyClass, reexported: Ints, conditional: Items):
+    reveal_type(direct)  # revealed: Any
+    reveal_type(reexported)  # revealed: Any
+    reveal_type(conditional)  # revealed: Any | list[str]
+```
+
+## Ordinary imports of values typed as Any
+
+Without replacement, importing a computed value of type `Any` does not make it a type alias.
+
+`values.py`:
+
+```py
+MyClass = eval("int")
+```
+
+`main.py`:
+
+```py
+from values import MyClass
+
+reveal_type(MyClass)  # revealed: Any
+
+def f(x: MyClass): ...  # error: [invalid-type-form]
+```
+
 ## Glob Pattern
 
 ```toml
