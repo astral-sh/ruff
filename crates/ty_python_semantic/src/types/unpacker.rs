@@ -621,14 +621,14 @@ fn literal_sequence<'ast, T: Clone>(
     expression: &'ast ast::Expr,
     promote: bool,
     element: &impl Fn(&'ast ast::Expr, bool) -> T,
-    spread: &impl Fn(&'ast ast::Expr, bool, Option<usize>) -> Tuple<T, Vec<T>>,
+    mut spread: &impl Fn(&'ast ast::Expr, bool, Option<usize>) -> Tuple<T, Vec<T>>,
 ) -> Option<Tuple<T, Vec<T>>> {
     let (values, promote) = literal_sequence_elements(expression, promote)?;
     Some(sequence_from_literal_elements(
         values,
         promote,
         element,
-        spread,
+        &mut spread,
         &|builder, unpacked| {
             builder.concat_with(unpacked, |suffix, left, right, prefix| {
                 // For `[*a, *b, *c, ...]`, retain the accumulated elements instead of copying
@@ -681,7 +681,7 @@ pub(super) fn sequence_from_literal_elements<'ast, T, V>(
     values: &'ast [ast::Expr],
     promote: bool,
     element: &impl Fn(&'ast ast::Expr, bool) -> T,
-    spread: &impl Fn(&'ast ast::Expr, bool, Option<usize>) -> Tuple<T, V>,
+    spread: &mut impl FnMut(&'ast ast::Expr, bool, Option<usize>) -> Tuple<T, V>,
     concat: &impl Fn(TupleBuilder<T, V>, &Tuple<T, V>) -> TupleBuilder<T, V>,
 ) -> Tuple<T, V> {
     let mut builder = TupleBuilder::with_capacity(values.len());

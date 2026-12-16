@@ -8243,22 +8243,39 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
             ty.promote(db, env)
         };
+        let mut markers = Vec::new();
         let spec = sequence_from_literal_elements(
             elts,
             promote,
             &inferred_type,
-            &|expression, promote, known_length| {
+            &mut |expression, promote, known_length| {
+                // If `xs` starts as `()` and a loop assigns `xs = (1, *xs)`, the first
+                // inference pass sees `xs` as `tuple[()] | Divergent`. The marker stands
+                // for the value from the previous loop iteration. Unpacking the entire
+                // union would turn it into an element type in `tuple[Divergent, ...]`.
+                // Instead, unpack the known alternatives and keep the markers alongside
+                // the resulting tuple so cycle recovery can remove only its own marker.
+                let iterable = if let ast::Expr::Starred(starred) = expression
+                    && let Type::Union(union) = self.expression_type(&starred.value)
+                    && let Some(rest) = union.split_off_recursive_markers(db, &mut markers)
+                {
+                    if promote { rest.promote(db, env) } else { rest }
+                } else {
+                    inferred_type(expression, promote)
+                };
                 // Starred-expression inference has already reported iteration errors.
-                let spec = inferred_type(expression, promote)
-                    .iterate(db, env)
-                    .into_owned();
+                let spec = iterable.iterate(db, env).into_owned();
                 known_length
                     .and_then(|length| spec.resize(db, env, TupleLength::Fixed(length)).ok())
                     .unwrap_or(spec)
             },
             &|builder, unpacked| builder.concat(db, env, unpacked),
         );
-        Type::tuple(TupleType::new(db, env, &spec))
+        let tuple = Type::tuple(TupleType::new(db, env, &spec));
+        if markers.is_empty() {
+            return tuple;
+        }
+        UnionType::from_elements_leave_aliases(db, env, std::iter::once(tuple).chain(markers))
     }
 
     fn infer_list_expression(&mut self, list: &ast::ExprList, tcx: TypeContext<'db>) -> Type<'db> {

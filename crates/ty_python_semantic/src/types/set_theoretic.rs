@@ -635,6 +635,32 @@ impl<'db> UnionType<'db> {
         })
     }
 
+    /// Extract recursive markers only when a non-divergent alternative remains.
+    pub(super) fn split_off_recursive_markers(
+        self,
+        db: &'db dyn Db,
+        markers: &mut Vec<Type<'db>>,
+    ) -> Option<Type<'db>> {
+        let (recursive, rest) = self
+            .elements(db)
+            .iter()
+            .copied()
+            .partition::<SmallVec<[_; 4]>, _>(Type::is_recursive_divergent);
+        if recursive.is_empty() || rest.iter().all(Type::is_divergent) {
+            return None;
+        }
+
+        markers.extend(recursive);
+        Some(match rest.as_slice() {
+            [single] => *single,
+            _ => Type::Union(Self::new(
+                db,
+                rest.into_boxed_slice(),
+                self.recursively_defined(db),
+            )),
+        })
+    }
+
     pub(crate) fn filter(self, db: &'db dyn Db, f: impl FnMut(&Type<'db>) -> bool) -> Type<'db> {
         let current = self.elements(db);
         let new: Box<[Type<'db>]> = current.iter().copied().filter(f).collect();
