@@ -472,9 +472,7 @@ def child_sources(
         return []
     result = []
     for field in fields:
-        raw = words[field.name].replace(
-            "self.syntax_node().ast.extra_word", "self.extra_word"
-        )
+        raw = words[field.name]
         if (node.name, field.name) == ("InterpolatedElement", "format_spec"):
             # The source-order visitor exposes the elements of the auxiliary spec.
             result.append(
@@ -1132,9 +1130,10 @@ def generate_flat(ast: Ast) -> tuple[str, str]:
             out.append(
                 "row.set_expr_string_literal_text_offset(start); row.set_expr_string_literal_text_len(len);"
             )
+        # The builder and the typed accessors must agree on the exact record length.
+        words = []
         if spills:
             out.append(f"row.set_{arm}_extra_offset(offset(self.ast.extra.len()));")
-            words = []
             for field in fields:
                 if field.name in spills:
                     words.append(f"split_words({field.name})[0]")
@@ -1144,9 +1143,22 @@ def generate_flat(ast: Ast) -> tuple[str, str]:
         out.append("self.push(row, range) } }")
         if fields:
             generics, lifetime = (
-                ("<'a>", "'a") if any("'a" in f.result for f in fields) else ("", "'_")
+                ("<'a>", "'a")
+                if spills or any("'a" in f.result for f in fields)
+                else ("", "'_")
             )
             out.append(f"impl{generics} crate::{n.name}<{lifetime}> {{")
+            if spills:
+                out.append(f"""
+                    #[inline]
+                    fn extra_fields(self) -> &{lifetime} [u32; {len(words)}] {{
+                        let node = self.syntax_node();
+                        let offset = node.row.{arm}_extra_offset();
+                        // SAFETY: `{method}` appends these {len(words)} words before publishing the row.
+                        #[expect(unsafe_code)]
+                        unsafe {{ node.stored_extra(offset) }}
+                    }}
+                """)
             if n.name == "ExprCompare":
                 out.append(
                     """
@@ -1166,11 +1178,13 @@ def generate_flat(ast: Ast) -> tuple[str, str]:
                         raw = f"u64::from({raw})"
                     shared = f"record.inline_word::<{offsets[f.name]}, {f.width}>()"
                 else:
-                    base = f"self.syntax_node().row.{arm}_extra_offset() as usize"
                     shared_base = f"split_words(record.inline_word::<{extra_offset}, 4>())[0] as usize"
-                    index = "base" if not spills[f.name] else f"base + {spills[f.name]}"
-                    read = f"self.syntax_node().ast.extra_word::<{str(f.width == 8).lower()}>({index})"
-                    raw = f"{{ let base = {base}; {read} }}"
+                    start = spills[f.name]
+                    index = "base" if not start else f"base + {start}"
+                    read = f"self.extra_word::<{str(f.width == 8).lower()}>({index})"
+                    raw = f"u64::from(self.extra_fields()[{start}])"
+                    if f.width == 8:
+                        raw = f"{{ let words = self.extra_fields(); u64::from(words[{start}]) | (u64::from(words[{start + 1}]) << 32) }}"
                     shared = f"{{ let base = {shared_base}; {read} }}"
                 if f.name in name_fields:
                     out.append(

@@ -327,6 +327,22 @@ impl<'ast> SyntaxNode<'ast> {
         Self { row, ast }
     }
 
+    /// Borrows the fixed-size fields that do not fit in this node's row.
+    ///
+    /// # Safety
+    ///
+    /// `offset` and `N` must describe this row's generated record in `extra`.
+    #[inline]
+    #[expect(unsafe_code)]
+    unsafe fn stored_extra<const N: usize>(self, offset: u32) -> &'ast [u32; N] {
+        let start = offset as usize;
+        debug_assert!(start + N <= self.ast.extra.len());
+        // SAFETY: The builder appends all N words together before inserting this row.
+        // Rewinding removes the row before truncating its record. The array has the
+        // same alignment as u32, and this borrow keeps the arena fixed.
+        unsafe { &*self.ast.extra.as_ptr().add(start).cast::<[u32; N]>() }
+    }
+
     /// # Safety
     ///
     /// `slot` must come from a present child field of type `N` in this row's layout.
@@ -1439,7 +1455,7 @@ fn offset(len: usize) -> u32 {
 mod tests {
     use std::panic::{AssertUnwindSafe, catch_unwind};
 
-    use super::{BuildId, Builder, NodeKind, Row, TextRange, TextSize, build};
+    use super::{BuildId, Builder, ListId, NodeKind, Row, TextRange, TextSize, build};
     use crate::{ExprContext, ModModule, kind};
 
     #[test]
@@ -1485,6 +1501,26 @@ mod tests {
             })
             .into();
         builder.add(build::StmtExpr { range, value })
+    }
+
+    fn function(builder: &mut Builder) -> BuildId<kind::StmtFunctionDef> {
+        let range = TextRange::default();
+        let id = builder.intern_name("f");
+        let name = builder.add(build::Identifier { range, id });
+        let parameters = builder.add(build::Parameters::default());
+        let returns = Some(none(builder));
+        let item: BuildId<kind::Stmt> = statement(builder, "body").into();
+        let body = builder.list([item]);
+        builder.add(build::StmtFunctionDef {
+            range,
+            is_async: false,
+            decorator_list: ListId::default(),
+            name,
+            type_params: None,
+            parameters,
+            returns,
+            body,
+        })
     }
 
     fn module(builder: &mut Builder, spelling: &str) -> BuildId<kind::ModModule> {
@@ -1614,13 +1650,44 @@ mod tests {
     }
 
     #[test]
+    fn spilled_fields_survive_rewind_and_copy() {
+        let mut builder = Builder::default();
+        let root = function(&mut builder);
+        let first = builder.checkpoint();
+        module(&mut builder, "discarded");
+        let nested = builder.checkpoint();
+        function(&mut builder);
+        builder.rewind(nested);
+        builder.rewind(first);
+        let mut tree = builder.finish_tree(root);
+        tree.shrink_to_fit();
+        let cloned = tree.clone();
+        drop(tree);
+        let mut other = Builder::default();
+        module(&mut other, "prefix");
+        let copied = other.copy_node(cloned.root());
+        let node = other.get(copied);
+        assert!(node.decorator_list().is_empty());
+        assert!(node.parameters().is_empty());
+        assert!(
+            node.returns()
+                .is_some_and(crate::Expr::is_none_literal_expr)
+        );
+        let value = node.body().at(0).as_expr_stmt().unwrap().value();
+        assert_eq!(value.as_name_expr().unwrap().id(), "body");
+    }
+
+    #[test]
     fn reject_reused_slot_at_each_typed_entry_point() {
         let mut builder = Builder::default();
         let checkpoint = builder.checkpoint();
-        let stale = statement(&mut builder, "old");
+        let stale = function(&mut builder);
         builder.rewind(checkpoint);
-        none(&mut builder);
-        none(&mut builder);
+        // Reuse the function's slot for a row without an extra record. Reject the
+        // stale handle before a typed getter could read the discarded fields.
+        while builder.ast.nodes.len() <= stale.slot() {
+            none(&mut builder);
+        }
         let list = builder.list([stale]);
         assert!(catch_unwind(|| builder.get(stale)).is_err());
         assert!(catch_unwind(|| builder.get_list(list).at(0)).is_err());
