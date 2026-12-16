@@ -345,8 +345,7 @@ When one example illustrates how the modes differ, use `# error(preview)` or `# 
 for assertions that apply only in preview. Use `(stable)` for assertions that apply only in stable mode.
 
 If both modes need snapshots and the output differs, use separate sections with `preview = false`
-and `preview = true`. Section-level `<!-- snapshot-diagnostics -->` snapshots always require an
-explicit `preview` or `lint.preview` setting.
+and `preview = true`.
 
 ### Example: Adding an auto-fix
 

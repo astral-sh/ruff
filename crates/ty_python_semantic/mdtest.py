@@ -41,7 +41,6 @@ MDTEST_SUITES: Final = (
     ("mdtest", MDTEST_DIR),
     ("lint_doc", LINT_DOCS_DIR),
 )
-SNAPSHOTS_DIR: Final = MDTEST_DIR / "snapshots"
 MDTEST_README: Final = CRATE_ROOT / "resources" / "README.md"
 
 
@@ -144,8 +143,6 @@ class MDTestRunner:
             env=dict(
                 os.environ,
                 CLICOLOR_FORCE="1",
-                INSTA_FORCE_PASS="1",
-                INSTA_OUTPUT="none",
                 MDTEST_EXTERNAL="1" if self.enable_external else "0",
                 MDTEST_UPGRADE_LOCKFILES="1" if self.upgrade_lockfiles else "0",
                 MDTEST_UPDATE_SNAPSHOTS="1" if self.update_snapshots else "0",
@@ -154,32 +151,6 @@ class MDTestRunner:
             text=True,
             check=False,
         )
-
-    @staticmethod
-    def _md_file_for_snapshot(snapshot_path: Path) -> tuple[str, Path] | None:
-        """Given a deleted .snap.new path, find the source .md file it belongs to.
-
-        Snapshot filenames follow the pattern:
-            <md_filename>_-_<Section_title>_-_…_(<hash>).snap.new
-        where <md_filename> may be truncated to 20 characters with a trailing
-        Unicode ellipsis (U+2026).
-        """
-        snapshot_name = snapshot_path.name.removesuffix(".new").removesuffix(".snap")
-
-        md_filename = snapshot_name.split("_-_", 1)[0]
-
-        is_truncated = md_filename.endswith("\u2026")
-        if is_truncated:
-            md_filename = md_filename[:-1]
-
-        for test_function, mdtest_dir in MDTEST_SUITES:
-            for md_file in mdtest_dir.rglob("*.md"):
-                if is_truncated:
-                    if md_file.name.startswith(md_filename):
-                        return test_function, md_file.relative_to(mdtest_dir)
-                elif md_file.name == md_filename:
-                    return test_function, md_file.relative_to(mdtest_dir)
-        return None
 
     @staticmethod
     def _mdtest_for_path(path: Path) -> tuple[str, Path] | None:
@@ -248,7 +219,6 @@ class MDTestRunner:
         for changes in watch(*DIRS_TO_WATCH):
             new_mdtests: set[tuple[str, Path]] = set()
             changed_mdtests: set[tuple[str, Path]] = set()
-            rejected_snapshot_mdtests: set[tuple[str, Path]] = set()
             rust_code_has_changed = False
             vendored_typeshed_has_changed = False
 
@@ -258,22 +228,6 @@ class MDTestRunner:
                 # See above: `README.md` changes trigger a full re-run of all tests
                 if path == MDTEST_README:
                     self._run_mdtest(self.filters)
-                    continue
-
-                # When a pending snapshot (.snap.new) is rejected in a separate
-                # process (e.g. `cargo insta review`), the file is deleted.
-                # A common reason for rejecting a snapshot is that it was stale
-                # (produced by an earlier test run and now outdated). Re-run the
-                # relevant tests so the snapshot is regenerated from the current
-                # state of the code.
-                if (
-                    change == Change.deleted
-                    and path.name.endswith(".snap.new")
-                    and path.is_relative_to(SNAPSHOTS_DIR)
-                ):
-                    md_file = self._md_file_for_snapshot(path)
-                    if md_file is not None:
-                        rejected_snapshot_mdtests.add(md_file)
                     continue
 
                 match path.suffix:
@@ -316,9 +270,7 @@ class MDTestRunner:
             ):
                 self._run_mdtest(self.filters)
 
-            for test_function, path in (
-                new_mdtests | changed_mdtests | rejected_snapshot_mdtests
-            ):
+            for test_function, path in new_mdtests | changed_mdtests:
                 self._run_mdtests_for_file(test_function, path)
 
 

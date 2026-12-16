@@ -4,7 +4,7 @@ use camino::Utf8Path;
 pub use mdtest::RunOptions;
 use mdtest::matcher::{self, Failure};
 use mdtest::parser::{self};
-use mdtest::{Failures, MarkdownEdits, OutputFormat, TestFile, TestOutcome, attempt_test};
+use mdtest::{FileFailures, MarkdownEdits, OutputFormat, TestFile, TestOutcome, attempt_test};
 use ruff_db::Db;
 use ruff_db::cancellation::CancellationTokenSource;
 use ruff_db::diagnostic::DiagnosticId;
@@ -23,7 +23,6 @@ use ty_python_core::TestProgramDb as _;
 use ty_python_core::platform::PythonPlatform;
 use ty_python_core::program::{FallibleStrategy, ProgramSettings};
 use ty_python_semantic::pull_types::pull_types;
-use ty_python_semantic::types::UNDEFINED_REVEAL;
 use ty_python_semantic::{
     Db as _, FixAllResult, PythonEnvironment, PythonVersionSource, PythonVersionWithSource,
     SysPrefixPathOrigin, fix_all_diagnostics,
@@ -45,7 +44,6 @@ pub fn run(
     absolute_fixture_path: &Utf8Path,
     relative_fixture_path: &Utf8Path,
     source: &str,
-    snapshot_path: &Utf8Path,
     short_title: &str,
     test_name: &str,
     options: RunOptions,
@@ -54,7 +52,6 @@ pub fn run(
     let fixture_paths = FixturePaths {
         absolute: absolute_fixture_path,
         relative: relative_fixture_path,
-        snapshots: snapshot_path,
     };
 
     let suite =
@@ -84,7 +81,6 @@ pub fn run(
 struct FixturePaths<'a> {
     absolute: &'a Utf8Path,
     relative: &'a Utf8Path,
-    snapshots: &'a Utf8Path,
 }
 
 fn run_test(
@@ -94,11 +90,10 @@ fn run_test(
     assertion: &mut String,
     output_format: OutputFormat,
     options: RunOptions,
-) -> Result<(TestOutcome, MarkdownEdits), Failures> {
+) -> Result<(TestOutcome, MarkdownEdits), Vec<FileFailures>> {
     let FixturePaths {
         absolute: absolute_fixture_path,
         relative: relative_fixture_path,
-        snapshots: snapshot_path,
     } = fixture_paths;
 
     let _tracing = test.configuration().log.as_ref().and_then(|log| match log {
@@ -402,21 +397,6 @@ fn run_test(
         failures.push(test_files[0].failures(by_line, options.qualifier));
     }
 
-    // Filter out `revealed-type` and `undefined-reveal` diagnostics from snapshots,
-    // since they make snapshots very noisy!
-    mdtest::snapshot_diagnostics(
-        test,
-        db,
-        "ty",
-        relative_fixture_path,
-        snapshot_path,
-        &all_diagnostics,
-        |diagnostic| {
-            diagnostic.id() != DiagnosticId::RevealedType
-                && !diagnostic.id().is_lint_named(&UNDEFINED_REVEAL.name())
-        },
-    );
-
     // Test to fix all fixable diagnostics and verify that they don't introduce any syntax errors.
     // But don't try to run fixes for tests that are expected to panic.
     if test.should_expect_panic().is_err() {
@@ -471,7 +451,7 @@ fn run_test(
     if failures.is_empty() && inconsistencies.is_ok() {
         Ok((TestOutcome::Success, markdown_edits))
     } else {
-        Err(Failures::Files(failures))
+        Err(failures)
     }
 }
 

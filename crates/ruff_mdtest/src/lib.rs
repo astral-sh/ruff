@@ -5,7 +5,7 @@ use anyhow::anyhow;
 use camino::Utf8Path;
 
 use mdtest::{
-    Failures, MarkdownEdits, RunOptions, TestFile, TestOutcome, attempt_test, matcher, parser,
+    FileFailures, MarkdownEdits, RunOptions, TestFile, TestOutcome, attempt_test, matcher, parser,
 };
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
 use ruff_db::files::{File, system_path_to_file};
@@ -28,7 +28,6 @@ pub fn run(
     absolute_fixture_path: &Utf8Path,
     relative_fixture_path: &Utf8Path,
     source: &str,
-    snapshot_path: &Utf8Path,
     short_title: &str,
     test_name: &str,
     crate_name: &str,
@@ -45,18 +44,14 @@ pub fn run(
         test_name,
         crate_name,
         &suite,
-        |test, _assertion, _output_format| {
-            run_test(&mut db, relative_fixture_path, snapshot_path, test)
-        },
+        |test, _assertion, _output_format| run_test(&mut db, test),
     )
 }
 
 fn run_test(
     db: &mut Db,
-    relative_fixture_path: &Utf8Path,
-    snapshot_path: &Utf8Path,
     test: &parser::MarkdownTest<Options>,
-) -> Result<(TestOutcome, MarkdownEdits), Failures> {
+) -> Result<(TestOutcome, MarkdownEdits), Vec<FileFailures>> {
     // Initialize the system and remove all files and directories to reset the system to a clean state.
     db.use_in_memory_system();
 
@@ -97,15 +92,6 @@ fn run_test(
     )
     .expect("Failed to construct configuration from options");
     let run_both = configuration.preview.is_none() && configuration.lint.preview.is_none();
-    if run_both && let Some(offset) = test.snapshot_diagnostics_offset() {
-        return Err(Failures::Markdown {
-            offset,
-            failure: matcher::Failure::new(
-                "`<!-- snapshot-diagnostics -->` requires a single mode. \
-                 Set `preview = true` or `preview = false` in the section's TOML configuration.",
-            ),
-        });
-    }
     let preview = run_both.then(|| {
         let mut preview = configuration.clone();
         preview.lint.preview = Some(PreviewMode::Enabled);
@@ -128,7 +114,6 @@ fn run_test(
             ..RunOptions::default()
         };
 
-        let mut all_diagnostics = vec![];
         let mut panic_info = None;
         for test_file in &test_files {
             let mdtest_result = attempt_test(
@@ -203,25 +188,15 @@ fn run_test(
             {
                 failures.push(test_file.failures(by_line, options.qualifier));
             }
-            all_diagnostics.extend(diagnostics);
         }
 
         mdtest::check_panic(test, panic_info);
-        mdtest::snapshot_diagnostics(
-            test,
-            db,
-            "ruff",
-            relative_fixture_path,
-            snapshot_path,
-            &all_diagnostics,
-            |_| true,
-        );
     }
 
     if failures.is_empty() {
         Ok((TestOutcome::Success, markdown_edits))
     } else {
-        Err(Failures::Files(failures))
+        Err(failures)
     }
 }
 
