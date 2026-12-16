@@ -624,6 +624,11 @@ impl<'a> SourceOrderVisitor<'a> for LocalReferencesFinder<'a> {
                 let kind = OccurrenceKind::from(attr_expr.ctx);
                 self.check_identifier(&attr_expr.attr, kind);
             }
+            // A standalone string cannot be an annotation or a slot name. Skipping it avoids
+            // inferring the enclosing scope when a docstring mentions the target.
+            AnyNodeRef::StmtExpr(stmt) if stmt.value.is_string_literal_expr() => {
+                return TraversalSignal::Skip;
+            }
             AnyNodeRef::StmtFunctionDef(func) => {
                 self.check_declaration_identifier(&func.name);
             }
