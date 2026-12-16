@@ -76,7 +76,10 @@ The schema declares each node's fields. The generator assigns their physical loc
 generates constructors, typed accessors, and traversal from the same declarations. A binary
 expression fits both operand IDs and its operator inline. When the fields need more space, one
 aligned four-byte field points into extra data. The remaining inline fields can occupy up to
-eleven bytes. Each spilled field takes one or two four-byte words.
+eleven bytes. Each spilled field takes one or two four-byte words. The builder appends
+these words as a single record before inserting the row. Typed getters borrow the record
+as a fixed-size array, so reading a field needs no runtime bounds check. The generator
+derives the array length from the words the builder writes.
 [Schema](ast.toml) · [Generator](generate.py)
 
 Only the row constructor writes the kind. The union and its members are private. Construction

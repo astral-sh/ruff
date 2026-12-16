@@ -621,6 +621,17 @@ impl Builder {
 }
 impl<'a> crate::StmtFunctionDef<'a> {
     #[inline]
+    fn extra_fields(self) -> &'a [u32; 6] {
+        let node = self.syntax_node();
+        let offset = node.row.stmt_function_def_extra_offset();
+        // SAFETY: `push_stmt_function_def` appends these 6 words before publishing the row.
+        #[expect(unsafe_code)]
+        unsafe {
+            node.stored_extra(offset)
+        }
+    }
+
+    #[inline]
     pub fn is_async(self) -> bool {
         let word = u64::from(self.syntax_node().row.stmt_function_def_is_async());
         word != 0
@@ -629,8 +640,8 @@ impl<'a> crate::StmtFunctionDef<'a> {
     #[inline]
     pub fn decorator_list(self) -> NodeList<'a, crate::kind::Decorator> {
         let word = {
-            let base = self.syntax_node().row.stmt_function_def_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base)
+            let words = self.extra_fields();
+            u64::from(words[0]) | (u64::from(words[1]) << 32)
         };
         // SAFETY: `push_stmt_function_def` validates `decorator_list` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -655,20 +666,14 @@ impl<'a> crate::StmtFunctionDef<'a> {
     #[expect(unsafe_code)]
     #[inline]
     pub fn parameters(self) -> crate::Parameters<'a> {
-        let word = {
-            let base = self.syntax_node().row.stmt_function_def_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<false>(base + 2)
-        };
+        let word = u64::from(self.extra_fields()[2]);
         // SAFETY: `push_stmt_function_def` validates `parameters` before storing it.
         unsafe { self.syntax_node().stored_child(split_words(word)[0]) }
     }
     #[expect(unsafe_code)]
     #[inline]
     pub fn returns(self) -> Option<crate::Expr<'a>> {
-        let word = {
-            let base = self.syntax_node().row.stmt_function_def_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<false>(base + 3)
-        };
+        let word = u64::from(self.extra_fields()[3]);
         // SAFETY: `push_stmt_function_def` validates `returns` before storing it.
         unsafe {
             self.syntax_node()
@@ -679,8 +684,8 @@ impl<'a> crate::StmtFunctionDef<'a> {
     #[inline]
     pub fn body(self) -> NodeList<'a, crate::kind::Stmt> {
         let word = {
-            let base = self.syntax_node().row.stmt_function_def_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base + 4)
+            let words = self.extra_fields();
+            u64::from(words[4]) | (u64::from(words[5]) << 32)
         };
         // SAFETY: `push_stmt_function_def` validates `body` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -736,12 +741,23 @@ impl Builder {
     }
 }
 impl<'a> crate::StmtClassDef<'a> {
+    #[inline]
+    fn extra_fields(self) -> &'a [u32; 5] {
+        let node = self.syntax_node();
+        let offset = node.row.stmt_class_def_extra_offset();
+        // SAFETY: `push_stmt_class_def` appends these 5 words before publishing the row.
+        #[expect(unsafe_code)]
+        unsafe {
+            node.stored_extra(offset)
+        }
+    }
+
     #[expect(unsafe_code)]
     #[inline]
     pub fn decorator_list(self) -> NodeList<'a, crate::kind::Decorator> {
         let word = {
-            let base = self.syntax_node().row.stmt_class_def_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base)
+            let words = self.extra_fields();
+            u64::from(words[0]) | (u64::from(words[1]) << 32)
         };
         // SAFETY: `push_stmt_class_def` validates `decorator_list` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -766,10 +782,7 @@ impl<'a> crate::StmtClassDef<'a> {
     #[expect(unsafe_code)]
     #[inline]
     pub fn arguments(self) -> Option<crate::Arguments<'a>> {
-        let word = {
-            let base = self.syntax_node().row.stmt_class_def_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<false>(base + 2)
-        };
+        let word = u64::from(self.extra_fields()[2]);
         // SAFETY: `push_stmt_class_def` validates `arguments` before storing it.
         unsafe {
             self.syntax_node()
@@ -780,8 +793,8 @@ impl<'a> crate::StmtClassDef<'a> {
     #[inline]
     pub fn body(self) -> NodeList<'a, crate::kind::Stmt> {
         let word = {
-            let base = self.syntax_node().row.stmt_class_def_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base + 3)
+            let words = self.extra_fields();
+            u64::from(words[3]) | (u64::from(words[4]) << 32)
         };
         // SAFETY: `push_stmt_class_def` validates `body` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -1166,6 +1179,17 @@ impl Builder {
 }
 impl<'a> crate::StmtFor<'a> {
     #[inline]
+    fn extra_fields(self) -> &'a [u32; 4] {
+        let node = self.syntax_node();
+        let offset = node.row.stmt_for_extra_offset();
+        // SAFETY: `push_stmt_for` appends these 4 words before publishing the row.
+        #[expect(unsafe_code)]
+        unsafe {
+            node.stored_extra(offset)
+        }
+    }
+
+    #[inline]
     pub fn is_async(self) -> bool {
         let word = u64::from(self.syntax_node().row.stmt_for_is_async());
         word != 0
@@ -1192,8 +1216,8 @@ impl<'a> crate::StmtFor<'a> {
     #[inline]
     pub fn body(self) -> NodeList<'a, crate::kind::Stmt> {
         let word = {
-            let base = self.syntax_node().row.stmt_for_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base)
+            let words = self.extra_fields();
+            u64::from(words[0]) | (u64::from(words[1]) << 32)
         };
         // SAFETY: `push_stmt_for` validates `body` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -1202,8 +1226,8 @@ impl<'a> crate::StmtFor<'a> {
     #[inline]
     pub fn orelse(self) -> NodeList<'a, crate::kind::Stmt> {
         let word = {
-            let base = self.syntax_node().row.stmt_for_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base + 2)
+            let words = self.extra_fields();
+            u64::from(words[2]) | (u64::from(words[3]) << 32)
         };
         // SAFETY: `push_stmt_for` validates `orelse` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -1253,6 +1277,17 @@ impl Builder {
     }
 }
 impl<'a> crate::StmtWhile<'a> {
+    #[inline]
+    fn extra_fields(self) -> &'a [u32; 4] {
+        let node = self.syntax_node();
+        let offset = node.row.stmt_while_extra_offset();
+        // SAFETY: `push_stmt_while` appends these 4 words before publishing the row.
+        #[expect(unsafe_code)]
+        unsafe {
+            node.stored_extra(offset)
+        }
+    }
+
     #[expect(unsafe_code)]
     #[inline]
     pub fn test(self) -> crate::Expr<'a> {
@@ -1264,8 +1299,8 @@ impl<'a> crate::StmtWhile<'a> {
     #[inline]
     pub fn body(self) -> NodeList<'a, crate::kind::Stmt> {
         let word = {
-            let base = self.syntax_node().row.stmt_while_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base)
+            let words = self.extra_fields();
+            u64::from(words[0]) | (u64::from(words[1]) << 32)
         };
         // SAFETY: `push_stmt_while` validates `body` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -1274,8 +1309,8 @@ impl<'a> crate::StmtWhile<'a> {
     #[inline]
     pub fn orelse(self) -> NodeList<'a, crate::kind::Stmt> {
         let word = {
-            let base = self.syntax_node().row.stmt_while_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base + 2)
+            let words = self.extra_fields();
+            u64::from(words[2]) | (u64::from(words[3]) << 32)
         };
         // SAFETY: `push_stmt_while` validates `orelse` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -1325,6 +1360,17 @@ impl Builder {
     }
 }
 impl<'a> crate::StmtIf<'a> {
+    #[inline]
+    fn extra_fields(self) -> &'a [u32; 4] {
+        let node = self.syntax_node();
+        let offset = node.row.stmt_if_extra_offset();
+        // SAFETY: `push_stmt_if` appends these 4 words before publishing the row.
+        #[expect(unsafe_code)]
+        unsafe {
+            node.stored_extra(offset)
+        }
+    }
+
     #[expect(unsafe_code)]
     #[inline]
     pub fn test(self) -> crate::Expr<'a> {
@@ -1336,8 +1382,8 @@ impl<'a> crate::StmtIf<'a> {
     #[inline]
     pub fn body(self) -> NodeList<'a, crate::kind::Stmt> {
         let word = {
-            let base = self.syntax_node().row.stmt_if_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base)
+            let words = self.extra_fields();
+            u64::from(words[0]) | (u64::from(words[1]) << 32)
         };
         // SAFETY: `push_stmt_if` validates `body` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -1346,8 +1392,8 @@ impl<'a> crate::StmtIf<'a> {
     #[inline]
     pub fn elif_else_clauses(self) -> NodeList<'a, crate::kind::ElifElseClause> {
         let word = {
-            let base = self.syntax_node().row.stmt_if_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base + 2)
+            let words = self.extra_fields();
+            u64::from(words[2]) | (u64::from(words[3]) << 32)
         };
         // SAFETY: `push_stmt_if` validates `elif_else_clauses` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -1395,6 +1441,17 @@ impl Builder {
 }
 impl<'a> crate::StmtWith<'a> {
     #[inline]
+    fn extra_fields(self) -> &'a [u32; 2] {
+        let node = self.syntax_node();
+        let offset = node.row.stmt_with_extra_offset();
+        // SAFETY: `push_stmt_with` appends these 2 words before publishing the row.
+        #[expect(unsafe_code)]
+        unsafe {
+            node.stored_extra(offset)
+        }
+    }
+
+    #[inline]
     pub fn is_async(self) -> bool {
         let word = u64::from(self.syntax_node().row.stmt_with_is_async());
         word != 0
@@ -1410,8 +1467,8 @@ impl<'a> crate::StmtWith<'a> {
     #[inline]
     pub fn body(self) -> NodeList<'a, crate::kind::Stmt> {
         let word = {
-            let base = self.syntax_node().row.stmt_with_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base)
+            let words = self.extra_fields();
+            u64::from(words[0]) | (u64::from(words[1]) << 32)
         };
         // SAFETY: `push_stmt_with` validates `body` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -1573,6 +1630,17 @@ impl Builder {
     }
 }
 impl<'a> crate::StmtTry<'a> {
+    #[inline]
+    fn extra_fields(self) -> &'a [u32; 6] {
+        let node = self.syntax_node();
+        let offset = node.row.stmt_try_extra_offset();
+        // SAFETY: `push_stmt_try` appends these 6 words before publishing the row.
+        #[expect(unsafe_code)]
+        unsafe {
+            node.stored_extra(offset)
+        }
+    }
+
     #[expect(unsafe_code)]
     #[inline]
     pub fn body(self) -> NodeList<'a, crate::kind::Stmt> {
@@ -1584,8 +1652,8 @@ impl<'a> crate::StmtTry<'a> {
     #[inline]
     pub fn handlers(self) -> NodeList<'a, crate::kind::ExceptHandler> {
         let word = {
-            let base = self.syntax_node().row.stmt_try_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base)
+            let words = self.extra_fields();
+            u64::from(words[0]) | (u64::from(words[1]) << 32)
         };
         // SAFETY: `push_stmt_try` validates `handlers` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -1594,8 +1662,8 @@ impl<'a> crate::StmtTry<'a> {
     #[inline]
     pub fn orelse(self) -> NodeList<'a, crate::kind::Stmt> {
         let word = {
-            let base = self.syntax_node().row.stmt_try_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base + 2)
+            let words = self.extra_fields();
+            u64::from(words[2]) | (u64::from(words[3]) << 32)
         };
         // SAFETY: `push_stmt_try` validates `orelse` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -1604,8 +1672,8 @@ impl<'a> crate::StmtTry<'a> {
     #[inline]
     pub fn finalbody(self) -> NodeList<'a, crate::kind::Stmt> {
         let word = {
-            let base = self.syntax_node().row.stmt_try_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base + 4)
+            let words = self.extra_fields();
+            u64::from(words[4]) | (u64::from(words[5]) << 32)
         };
         // SAFETY: `push_stmt_try` validates `finalbody` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -1756,6 +1824,17 @@ impl Builder {
     }
 }
 impl<'a> crate::StmtImportFrom<'a> {
+    #[inline]
+    fn extra_fields(self) -> &'a [u32; 2] {
+        let node = self.syntax_node();
+        let offset = node.row.stmt_import_from_extra_offset();
+        // SAFETY: `push_stmt_import_from` appends these 2 words before publishing the row.
+        #[expect(unsafe_code)]
+        unsafe {
+            node.stored_extra(offset)
+        }
+    }
+
     #[expect(unsafe_code)]
     #[inline]
     pub fn module(self) -> Option<crate::Identifier<'a>> {
@@ -1770,8 +1849,8 @@ impl<'a> crate::StmtImportFrom<'a> {
     #[inline]
     pub fn names(self) -> NodeList<'a, crate::kind::Alias> {
         let word = {
-            let base = self.syntax_node().row.stmt_import_from_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base)
+            let words = self.extra_fields();
+            u64::from(words[0]) | (u64::from(words[1]) << 32)
         };
         // SAFETY: `push_stmt_import_from` validates `names` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -2588,6 +2667,17 @@ impl Builder {
     }
 }
 impl<'a> crate::ExprDictComp<'a> {
+    #[inline]
+    fn extra_fields(self) -> &'a [u32; 2] {
+        let node = self.syntax_node();
+        let offset = node.row.expr_dict_comp_extra_offset();
+        // SAFETY: `push_expr_dict_comp` appends these 2 words before publishing the row.
+        #[expect(unsafe_code)]
+        unsafe {
+            node.stored_extra(offset)
+        }
+    }
+
     #[expect(unsafe_code)]
     #[inline]
     pub fn key(self) -> Option<crate::Expr<'a>> {
@@ -2609,8 +2699,8 @@ impl<'a> crate::ExprDictComp<'a> {
     #[inline]
     pub fn generators(self) -> NodeList<'a, crate::kind::Comprehension> {
         let word = {
-            let base = self.syntax_node().row.expr_dict_comp_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base)
+            let words = self.extra_fields();
+            u64::from(words[0]) | (u64::from(words[1]) << 32)
         };
         // SAFETY: `push_expr_dict_comp` validates `generators` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -2838,6 +2928,17 @@ impl Builder {
     }
 }
 impl<'a> crate::ExprCompare<'a> {
+    #[inline]
+    fn extra_fields(self) -> &'a [u32; 2] {
+        let node = self.syntax_node();
+        let offset = node.row.expr_compare_extra_offset();
+        // SAFETY: `push_expr_compare` appends these 2 words before publishing the row.
+        #[expect(unsafe_code)]
+        unsafe {
+            node.stored_extra(offset)
+        }
+    }
+
     /// Returns the operands and operator of a single comparison.
     #[inline]
     pub fn as_single(self) -> Option<(crate::Expr<'a>, crate::CmpOp, crate::Expr<'a>)> {
@@ -2855,8 +2956,8 @@ impl<'a> crate::ExprCompare<'a> {
     #[inline]
     pub fn operands(self) -> NodeList<'a, crate::kind::Expr> {
         let word = {
-            let base = self.syntax_node().row.expr_compare_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base)
+            let words = self.extra_fields();
+            u64::from(words[0]) | (u64::from(words[1]) << 32)
         };
         // SAFETY: `push_expr_compare` validates `operands` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -4308,6 +4409,17 @@ impl Builder {
     }
 }
 impl<'a> crate::Comprehension<'a> {
+    #[inline]
+    fn extra_fields(self) -> &'a [u32; 2] {
+        let node = self.syntax_node();
+        let offset = node.row.comprehension_extra_offset();
+        // SAFETY: `push_comprehension` appends these 2 words before publishing the row.
+        #[expect(unsafe_code)]
+        unsafe {
+            node.stored_extra(offset)
+        }
+    }
+
     #[expect(unsafe_code)]
     #[inline]
     pub fn target(self) -> crate::Expr<'a> {
@@ -4330,8 +4442,8 @@ impl<'a> crate::Comprehension<'a> {
     #[inline]
     pub fn ifs(self) -> NodeList<'a, crate::kind::Expr> {
         let word = {
-            let base = self.syntax_node().row.comprehension_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base)
+            let words = self.extra_fields();
+            u64::from(words[0]) | (u64::from(words[1]) << 32)
         };
         // SAFETY: `push_comprehension` validates `ifs` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -4711,6 +4823,17 @@ impl Builder {
     }
 }
 impl<'a> crate::MatchCase<'a> {
+    #[inline]
+    fn extra_fields(self) -> &'a [u32; 2] {
+        let node = self.syntax_node();
+        let offset = node.row.match_case_extra_offset();
+        // SAFETY: `push_match_case` appends these 2 words before publishing the row.
+        #[expect(unsafe_code)]
+        unsafe {
+            node.stored_extra(offset)
+        }
+    }
+
     #[expect(unsafe_code)]
     #[inline]
     pub fn pattern(self) -> crate::Pattern<'a> {
@@ -4732,8 +4855,8 @@ impl<'a> crate::MatchCase<'a> {
     #[inline]
     pub fn body(self) -> NodeList<'a, crate::kind::Stmt> {
         let word = {
-            let base = self.syntax_node().row.match_case_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base)
+            let words = self.extra_fields();
+            u64::from(words[0]) | (u64::from(words[1]) << 32)
         };
         // SAFETY: `push_match_case` validates `body` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
@@ -4879,6 +5002,17 @@ impl Builder {
 }
 impl<'a> crate::ExceptHandler<'a> {
     #[inline]
+    fn extra_fields(self) -> &'a [u32; 2] {
+        let node = self.syntax_node();
+        let offset = node.row.except_handler_extra_offset();
+        // SAFETY: `push_except_handler` appends these 2 words before publishing the row.
+        #[expect(unsafe_code)]
+        unsafe {
+            node.stored_extra(offset)
+        }
+    }
+
+    #[inline]
     pub fn is_star(self) -> bool {
         let word = u64::from(self.syntax_node().row.except_handler_is_star());
         word != 0
@@ -4907,8 +5041,8 @@ impl<'a> crate::ExceptHandler<'a> {
     #[inline]
     pub fn body(self) -> NodeList<'a, crate::kind::Stmt> {
         let word = {
-            let base = self.syntax_node().row.except_handler_extra_offset() as usize;
-            self.syntax_node().ast.extra_word::<true>(base)
+            let words = self.extra_fields();
+            u64::from(words[0]) | (u64::from(words[1]) << 32)
         };
         // SAFETY: `push_except_handler` validates `body` before storing it.
         unsafe { List::from_validated(self.syntax_node().ast, word) }
