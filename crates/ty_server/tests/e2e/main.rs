@@ -45,9 +45,11 @@ mod notebook;
 mod publish_diagnostics;
 mod pull_diagnostics;
 mod rename;
+mod resolve_test_run_params;
 mod script_preparation;
 mod semantic_tokens;
 mod signature_help;
+mod test_discovery;
 mod type_hierarchy;
 mod will_rename_files;
 mod workspace_folders;
@@ -1754,6 +1756,11 @@ impl TestContext {
             "<temp_dir>/",
         );
         settings.add_filter(r#"\\\\"#, "/");
+        // Must run after the filter above, which turns escaped Windows backslashes into slashes.
+        settings.add_filter(
+            &tempdir_filter(project_dir.as_str().replace('\\', "/")),
+            "<temp_dir>/",
+        );
         settings.add_filter(
             r#"The system cannot find the file specified."#,
             "No such file or directory",
