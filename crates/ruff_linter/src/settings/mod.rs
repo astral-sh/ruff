@@ -1010,7 +1010,6 @@ mod tests {
         	pytest-patch-with-lambda (PT008),
         	pytest-raises-with-multiple-statements (PT012),
         	pytest-unnecessary-asyncio-mark-on-fixture (PT024),
-        	unnecessary-paren-on-raise-exception (RSE102),
         	reimplemented-builtin (SIM110),
         	dict-get-with-none-default (SIM910),
         	lazy-import-immediately-resolved (TID255),
