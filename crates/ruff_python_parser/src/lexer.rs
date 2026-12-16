@@ -986,23 +986,27 @@ impl<'src> Lexer<'src> {
     /// Numeric lexing. The feast can start!
     fn lex_number(&mut self, first: char) -> TokenKind {
         if first == '0' {
-            match self.cursor.rest().as_bytes().first() {
-                Some(b'x' | b'X') => return self.lex_number_radix(Radix::Hex),
-                Some(b'o' | b'O') => return self.lex_number_radix(Radix::Octal),
-                Some(b'b' | b'B') => return self.lex_number_radix(Radix::Binary),
-                _ => {}
-            }
+            let radix = match self.cursor.first() {
+                'x' | 'X' => Radix::Hex,
+                'o' | 'O' => Radix::Octal,
+                'b' | 'B' => Radix::Binary,
+                _ => return self.lex_decimal_number(first),
+            };
+            self.cursor.bump();
+            return self.lex_number_radix(radix);
         }
         self.lex_decimal_number(first)
     }
 
-    /// Lex a non-decimal integer, starting at its radix marker.
+    /// Lex a non-decimal integer after consuming its radix prefix.
     fn lex_number_radix(&mut self, radix: Radix) -> TokenKind {
-        let bytes = self.cursor.rest().as_bytes();
-        let rest = radix.skip_digits(&bytes[1..]);
-        let len = bytes.len() - rest.len();
-        self.cursor.skip_bytes(len);
-        if len == 1 {
+        #[cfg(debug_assertions)]
+        {
+            use std::debug_assert_matches;
+            debug_assert_matches!(self.cursor.previous().to_ascii_lowercase(), 'x' | 'o' | 'b');
+        }
+
+        if self.eat_digits(radix).is_empty() {
             let err = u64::from_str_radix("", radix.as_u32()).unwrap_err();
             return self.push_error(LexicalError::new(
                 LexicalErrorType::OtherError(format!("{err:?}").into_boxed_str()),
@@ -1014,62 +1018,77 @@ impl<'src> Lexer<'src> {
 
     /// Lex a decimal literal after consuming its first digit or dot.
     fn lex_decimal_number(&mut self, first_digit_or_dot: char) -> TokenKind {
-        let bytes = self.cursor.rest().as_bytes();
-        let mut rest = Radix::Decimal.skip_digits(bytes);
+        #[cfg(debug_assertions)]
+        debug_assert!(self.cursor.previous().is_ascii_digit() || self.cursor.previous() == '.');
+        let digits = self.eat_digits(Radix::Decimal);
 
-        let mut kind = if first_digit_or_dot == '.' {
-            // The caller checked that a leading dot is followed by a digit.
-            TokenKind::Float
-        } else if let [b'.', fraction @ ..] = rest {
-            if fraction.first() == Some(&b'_') {
-                self.cursor.skip_bytes(bytes.len() - fraction.len() + 1);
+        let is_float = if first_digit_or_dot == '.' {
+            true
+        } else if self.cursor.eat_char('.') {
+            if self.cursor.eat_char('_') {
                 return self.push_error(LexicalError::new(
                     LexicalErrorType::OtherError("Invalid Syntax".to_string().into_boxed_str()),
                     TextRange::new(self.offset() - TextSize::new(1), self.offset()),
                 ));
             }
-            rest = Radix::Decimal.skip_digits(fraction);
-            TokenKind::Float
+
+            self.eat_digits(Radix::Decimal);
+            true
         } else {
-            TokenKind::Int
+            false
         };
 
-        // An exponent must include at least one digit after the optional sign.
-        if let [b'e' | b'E', exponent @ ..] = rest {
-            let digits = match exponent {
-                [b'+' | b'-', digits @ ..] => digits,
-                digits => digits,
-            };
-            if digits.first().is_some_and(u8::is_ascii_digit) {
-                rest = Radix::Decimal.skip_digits(digits);
-                kind = TokenKind::Float;
+        let is_float = match self.cursor.rest().as_bytes() {
+            [b'e' | b'E', b'0'..=b'9', ..] | [b'e' | b'E', b'-' | b'+', b'0'..=b'9', ..] => {
+                // 'e' | 'E'
+                self.cursor.bump();
+
+                self.cursor.eat_if(|c| matches!(c, '+' | '-'));
+
+                self.eat_digits(Radix::Decimal);
+
+                true
             }
-        }
+            _ => is_float,
+        };
 
-        if let [b'j' | b'J', tail @ ..] = rest {
-            rest = tail;
-            kind = TokenKind::Complex;
-        }
-
-        let len = bytes.len() - rest.len();
-        if len != 0 {
-            self.cursor.skip_bytes(len);
-        }
-        if kind == TokenKind::Int
-            && first_digit_or_dot == '0'
-            && bytes[..len].iter().any(|byte| matches!(byte, b'1'..=b'9'))
+        if self.cursor.eat_if(|c| matches!(c, 'j' | 'J')).is_some() {
+            TokenKind::Complex
+        } else if is_float {
+            TokenKind::Float
+        } else if first_digit_or_dot == '0' && digits.iter().any(|byte| matches!(byte, b'1'..=b'9'))
         {
             // Leading zeros in decimal integer literals are not permitted.
-            return self.push_error(LexicalError::new(
+            self.push_error(LexicalError::new(
                 LexicalErrorType::OtherError(
                     "Invalid decimal integer literal"
                         .to_string()
                         .into_boxed_str(),
                 ),
                 self.token_range(),
-            ));
+            ))
+        } else {
+            TokenKind::Int
         }
-        kind
+    }
+
+    /// Consume and return digits in the given radix, including underscores followed by a digit.
+    #[inline]
+    fn eat_digits(&mut self, radix: Radix) -> &'src [u8] {
+        let bytes = self.cursor.rest().as_bytes();
+        let mut rest = bytes;
+        loop {
+            rest = match rest {
+                [digit, tail @ ..] if radix.is_digit(*digit) => tail,
+                [b'_', digit, tail @ ..] if radix.is_digit(*digit) => tail,
+                _ => break,
+            };
+        }
+        let len = bytes.len() - rest.len();
+        if len != 0 {
+            self.cursor.skip_bytes(len);
+        }
+        &bytes[..len]
     }
 
     /// Lex a single comment.
@@ -1485,19 +1504,6 @@ impl Radix {
             Radix::Decimal => 10,
             Radix::Hex => 16,
         }
-    }
-
-    /// Skip digits, including underscores followed by a digit. Only ASCII bytes are consumed.
-    #[inline]
-    fn skip_digits(self, mut rest: &[u8]) -> &[u8] {
-        loop {
-            rest = match rest {
-                [digit, tail @ ..] if self.is_digit(*digit) => tail,
-                [b'_', digit, tail @ ..] if self.is_digit(*digit) => tail,
-                _ => break,
-            };
-        }
-        rest
     }
 
     const fn is_digit(self, byte: u8) -> bool {
