@@ -135,7 +135,7 @@ impl InlayHint {
                         // `types.GeneratorType` is only subscriptable at runtime on Python 3.13+.
                         if file.python_version(db) < PythonVersion::PY313
                             && module.is_known(db, ty_module_resolver::KnownModule::Types)
-                            && definition_name == "GeneratorType"
+                            && matches!(definition_name, "GeneratorType" | "CoroutineType")
                         {
                             allow_edits = false;
                             return None;
