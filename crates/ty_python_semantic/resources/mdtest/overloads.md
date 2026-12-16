@@ -1322,7 +1322,8 @@ reveal_type(decorated("one"))  # revealed: str
 
 ### Untyped decorators on individual overloads
 
-We keep all signatures when an untyped decorator appears in the middle of a chain of overloads.
+An untyped decorator in the middle of a chain of overloads obscures only the decorated signature.
+The resulting catch-all matches any call that didn't match an earlier overload.
 
 ```py
 from typing import overload
@@ -1340,7 +1341,9 @@ def f(x: bytes) -> bytes: ...
 def f(x: object) -> object:
     return x
 
-reveal_type(f)  # revealed: Overload[(x: int) -> int, (x: str) -> str, (x: bytes) -> bytes]
+reveal_type(f)  # revealed: Overload[(x: int) -> int, (...) -> Unknown, (x: bytes) -> bytes]
+reveal_type(f(1))  # revealed: int
+reveal_type(f(b""))  # revealed: Unknown
 ```
 
 The same is true for a "possibly typed" decorator.
@@ -1371,7 +1374,7 @@ def g(x: bytes) -> bytes: ...
 def g(x: object) -> object:
     return x
 
-reveal_type(g)  # revealed: Overload[(x: int) -> int, (x: str) -> str, (x: bytes) -> bytes]
+reveal_type(g)  # revealed: Overload[(x: int) -> int, (...) -> Unknown, (x: bytes) -> bytes]
 ```
 
 ### Decorated overloads with `Concatenate`
