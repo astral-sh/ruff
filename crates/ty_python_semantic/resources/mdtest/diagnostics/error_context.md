@@ -219,18 +219,18 @@ from typing import Any
 type Source = tuple[tuple[int], *tuple[Any, ...]]
 type Target = tuple[*tuple[tuple[str], ...], tuple[int]]
 
-def check(source: tuple[Source, bytes]) -> tuple[Target, None]:
-    return source  # snapshot: invalid-explicit-return
+def _(source: tuple[Source, bytes]):
+    target: tuple[Target, None] = source  # snapshot
 ```
 
 ```snapshot
-error[invalid-explicit-return]: Return type does not match returned value
-  --> src/mdtest_snippet.py:11:12
+error[invalid-assignment]: Object of type `tuple[Source, bytes]` is not assignable to `tuple[Target, None]`
+  --> src/mdtest_snippet.py:11:35
    |
-10 | def check(source: tuple[Source, bytes]) -> tuple[Target, None]:
-   |                                            ------------------- Expected `tuple[Target, None]` because of return type
-11 |     return source  # snapshot: invalid-explicit-return
-   |            ^^^^^^ expected `tuple[Target, None]`, found `tuple[Source, bytes]`
+11 |     target: tuple[Target, None] = source  # snapshot
+   |             -------------------   ^^^^^^ Incompatible value of type `tuple[Source, bytes]`
+   |             |
+   |             Declared type
 info: the second tuple element is not compatible: `bytes` is not assignable to `None`
 ```
 
@@ -239,18 +239,18 @@ When no length works, we report the mismatch once, even if it occurs at multiple
 ```py
 type OnlyStr = tuple[*tuple[tuple[str], ...], tuple[str]]
 
-def mismatch(source: Source) -> OnlyStr:
-    return source  # snapshot: invalid-explicit-return
+def _(source: Source):
+    target: OnlyStr = source  # snapshot
 ```
 
 ```snapshot
-error[invalid-explicit-return]: Return type does not match returned value
-  --> src/mdtest_snippet.py:15:12
+error[invalid-assignment]: Object of type `Source` is not assignable to `OnlyStr`
+  --> src/mdtest_snippet.py:15:23
    |
-14 | def mismatch(source: Source) -> OnlyStr:
-   |                                 ------- Expected `OnlyStr` because of return type
-15 |     return source  # snapshot: invalid-explicit-return
-   |            ^^^^^^ expected `OnlyStr`, found `Source`
+15 |     target: OnlyStr = source  # snapshot
+   |             -------   ^^^^^^ Incompatible value of type `Source`
+   |             |
+   |             Declared type
 info: the first tuple element is not compatible: `int` is not assignable to `str`
 ```
 
