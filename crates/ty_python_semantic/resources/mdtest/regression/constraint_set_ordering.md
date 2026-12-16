@@ -88,7 +88,7 @@ before `str`.
 ```py
 from ty_extensions._internal import ConstraintSet
 
-def choices[V: (int, bytes), T: (bytes, int, str), U: (int, str)]() -> None:
+def choices[V: (int, bytes), T: (bytes, int, str), U: (int, str, None)]() -> None:
     both = ConstraintSet.upper_bound(T, int | str)
     narrow = ConstraintSet.upper_bound(T, str)
 
@@ -102,6 +102,16 @@ def choices[V: (int, bytes), T: (bytes, int, str), U: (int, str)]() -> None:
     rejected = ConstraintSet.upper_bound(V, str)
     # revealed: tuple[Solution[T=int], Solution[T=int], Solution[T=str], Solution[T=str]]
     reveal_type((pairs | rejected).solutions_for(T, inferable=tuple[T, U, V]))
+
+    # Including None in U's choices prevents a family solution, but U ≤ int | str rules it out.
+    # With T ≤ U, only the two matching pairs remain in either order of the alternatives.
+    linked = pairs & ConstraintSet.upper_bound(T, U)
+    # revealed: tuple[Solution[V=int, T=int, U=int], Solution[V=int, T=str, U=str]]
+    reveal_type(linked.solutions(inferable=tuple[T, U, V]))
+    # revealed: tuple[Solution[V=int, T=int, U=int], Solution[V=int, T=str, U=str]]
+    reveal_type((linked | rejected).solutions(inferable=tuple[T, U, V]))
+    # revealed: tuple[Solution[V=int, T=int, U=int], Solution[V=int, T=str, U=str]]
+    reveal_type((rejected | linked).solutions(inferable=tuple[T, U, V]))
 ```
 
 ## Nested transitive constraints and an unrelated alternative

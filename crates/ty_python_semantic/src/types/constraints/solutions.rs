@@ -79,6 +79,21 @@ impl Break {
 }
 
 pub(super) struct SolutionWalker<'db, 'budget> {
+    /// The source order of any constraints we encounter during this walk. This
+    /// determines the order of the bounds within each candidate solution, the
+    /// order of elements of any union or intersection types we construct within
+    /// those bounds, and the order of the candidate solutions themselves.
+    ///
+    /// We determine the source order of the original BDD constraints before
+    /// walking any paths. A derived constraint inherits its source order from
+    /// the constraint that triggered its derivation, so that related constraints,
+    /// and the resulting types, appear near each other.
+    ///
+    /// TODO: Can we also determine the source order of validity constraints
+    /// before walking any paths? Currently their source order depends on when
+    /// we first visit them, which means that pruning a validation on one path
+    /// can affect the order of solutions on another. Decoupling source order
+    /// from traversal order would let us remove `record_skipped_choice`.
     source_orders: FxIndexSet<AtomicConstraintId>,
     /// The root of the relation. Used to recover the original upper bounds for diagnostics,
     /// since derived bounds can obscure the original evidence.
@@ -2074,12 +2089,10 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 continue;
             };
 
+            // One match rules out this typevar as the cause of the failure, but walking the
+            // remaining compatible choices can discover implications for later paths.
             let satisfied = Cell::new(false);
             for declared_constraint in &constrained_typevar.declared_constraints {
-                if satisfied.get() {
-                    self.record_skipped_choice(declared_constraint);
-                    continue;
-                }
                 let assignments =
                     self.compatible_assignments(db, env, storage, &evidence, declared_constraint)?;
                 if let Some(constraints) = assignments {
