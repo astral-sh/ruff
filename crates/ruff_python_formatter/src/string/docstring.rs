@@ -136,11 +136,19 @@ pub(crate) fn format(normalized: &NormalizedString, f: &mut PyFormatter) -> Form
     // The first line directly after the opening quotes has different rules than the rest, mainly
     // that we remove all leading whitespace as there's no indentation
     let first = lines.next().unwrap_or_default();
+    let is_single_line = docstring[first.len()..].trim().is_empty();
     // Black trims whitespace using [`str.strip()`](https://docs.python.org/3/library/stdtypes.html#str.strip)
     // https://github.com/psf/black/blob/b4dca26c7d93f930bbd5a7b552807370b60d4298/src/black/strings.py#L77-L85
     // So we use the unicode whitespace definition through `trim_{start,end}` instead of the python
     // tokenizer whitespace definition in `trim_whitespace_{start,end}`.
-    let trim_end = first.trim_end();
+    // Preserve trailing whitespace on a multiline docstring whose opening line starts a doctest
+    // prompt (e.g., `""">>> print('''a \n... b''')`), since that line is not reformatted as code.
+    let first_is_doctest_ps1 = !is_single_line && is_doctest_ps1_trimmed(first.trim_start());
+    let trim_end = if first_is_doctest_ps1 {
+        first
+    } else {
+        first.trim_end()
+    };
     let trim_both = trim_end.trim_start();
 
     // Edge case: The first line is `""" "content`, so we need to insert chaperone space that keep
@@ -164,7 +172,7 @@ pub(crate) fn format(normalized: &NormalizedString, f: &mut PyFormatter) -> Form
     offset += first.text_len();
 
     // Check if we have a single line (or empty) docstring
-    if docstring[first.len()..].trim().is_empty() {
+    if is_single_line {
         // For `"""\n"""` or other whitespace between the quotes, black keeps a single whitespace,
         // but `""""""` doesn't get one inserted.
         if needs_chaperone_space(normalized.flags(), trim_end)
@@ -199,7 +207,7 @@ pub(crate) fn format(normalized: &NormalizedString, f: &mut PyFormatter) -> Form
         stripped_indentation,
         already_normalized,
         quote_char: quotes.quote_char,
-        code_example: CodeExample::default(),
+        code_example: CodeExample::from_first_line(trim_both),
         doctest_state: DoctestState::from_first_line(trim_both),
         last_line_has_preserved_trailing_whitespace: false,
     };
@@ -267,8 +275,9 @@ struct DocstringLinePrinter<'ast, 'buf, 'state, 'fmt, 'src> {
     /// The current code example detected in the docstring.
     code_example: CodeExample<'src>,
 
-    /// Tracks whether the current line is inside a doctest prompt or expected output.
-    doctest_state: DoctestState<'src>,
+    /// Tracks whether the current line is inside a doctest when
+    /// `docstring-code-format` is disabled (or inside a nested docstring).
+    doctest_state: DoctestState,
 
     /// Set when the final line preserved actual trailing whitespace, so closing quotes
     /// do not need an additional chaperone space.
@@ -286,12 +295,10 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
         mut lines: std::iter::Peekable<std::str::Split<'src, char>>,
     ) -> FormatResult<()> {
         while let Some(line) = lines.next() {
-            let preserve_trailing_whitespace = self.doctest_state.advance(line);
             let line = InputDocstringLine {
                 line,
                 offset: self.offset,
                 next: lines.peek().copied(),
-                preserve_trailing_whitespace,
             };
             // We know that the normalized string has \n line endings.
             self.offset += line.line.text_len() + "\n".text_len();
@@ -316,7 +323,8 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
         // not clear that it's worth the effort to support.
         if !self.f.options().docstring_code().is_enabled() || self.f.context().docstring().is_some()
         {
-            return self.print_one(&line.as_output());
+            let preserve_trailing_whitespace = self.doctest_state.advance(line.line);
+            return self.print_one(&line.as_output(preserve_trailing_whitespace));
         }
         self.code_example.add(line, &mut self.action_queue);
         self.run_action_queue()
@@ -326,13 +334,25 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
     fn run_action_queue(&mut self) -> FormatResult<()> {
         while let Some(action) = self.action_queue.pop_front() {
             match action {
-                CodeExampleAddAction::Print { original } => {
-                    self.print_one(&original.as_output())?;
+                CodeExampleAddAction::Print {
+                    original,
+                    preserve_trailing_whitespace,
+                } => {
+                    self.print_one(&original.as_output(preserve_trailing_whitespace))?;
                 }
                 CodeExampleAddAction::Kept => {}
-                CodeExampleAddAction::Reset { code } => {
+                CodeExampleAddAction::Reset {
+                    code,
+                    initial_doctest_state,
+                } => {
+                    // Scope doctest tracking strictly to the unformatted block so
+                    // doctests inside skipped Markdown/RST blocks still preserve
+                    // trailing whitespace without leaking past the block boundary.
+                    let mut doctest_state = initial_doctest_state;
                     for codeline in code {
-                        self.print_one(&codeline.original.as_output())?;
+                        let preserve_trailing_whitespace =
+                            doctest_state.advance(codeline.original.line);
+                        self.print_one(&codeline.original.as_output(preserve_trailing_whitespace))?;
                     }
                 }
                 CodeExampleAddAction::Format { mut kind } => {
@@ -343,6 +363,7 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
                         // action.
                         self.action_queue.push_front(CodeExampleAddAction::Reset {
                             code: kind.into_code(),
+                            initial_doctest_state: DoctestState::None,
                         });
                         continue;
                     };
@@ -352,13 +373,21 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
                         CodeExampleKind::Doctest(CodeExampleDoctest { ps1_indent, .. }) => {
                             let mut lines = formatted_lines.into_iter();
                             let Some(first) = lines.next() else { continue };
-                            self.print_one(
-                                &first.map(|line| std::format!("{ps1_indent}>>> {line}")),
-                            )?;
+                            self.print_one(&first.map(|line| {
+                                if line.is_empty() {
+                                    std::format!("{ps1_indent}>>>")
+                                } else {
+                                    std::format!("{ps1_indent}>>> {line}")
+                                }
+                            }))?;
                             for docline in lines {
-                                self.print_one(
-                                    &docline.map(|line| std::format!("{ps1_indent}... {line}")),
-                                )?;
+                                self.print_one(&docline.map(|line| {
+                                    if line.is_empty() {
+                                        std::format!("{ps1_indent}...")
+                                    } else {
+                                        std::format!("{ps1_indent}... {line}")
+                                    }
+                                }))?;
                             }
                         }
                         CodeExampleKind::Rst(litblock) => {
@@ -431,7 +460,11 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
                 } else {
                     // It's guaranteed that the `indent` is all spaces because `tab_or_non_ascii_space` is
                     // `false` (indent contains neither tabs nor non-space whitespace).
-                    let stripped_indentation_len = self.stripped_indentation.text_len();
+                    // Use `columns()` rather than `text_len()` because `stripped_indentation` may
+                    // have been derived from a tab-indented line whose visual column width exceeds
+                    // its byte length.
+                    let stripped_indentation_len =
+                        TextSize::try_from(self.stripped_indentation.columns()).unwrap();
 
                     // Skip the shared leading indentation.
                     Some(stripped_indentation_len)
@@ -603,11 +636,20 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
                 line: Cow::Owned(line.to_string()),
                 offset: unformatted_first.original.offset,
                 is_last: false,
-                preserve_trailing_whitespace: false,
+                // The Python formatter already strips insignificant trailing
+                // whitespace, so any remaining trailing whitespace is
+                // semantically significant (e.g. inside a multiline string).
+                preserve_trailing_whitespace: true,
             })
             .collect::<Vec<_>>();
         if let Some(reformatted_last) = lines.last_mut() {
             reformatted_last.is_last = unformatted_last.original.is_last();
+        }
+        if matches!(kind, CodeExampleKind::Doctest(_))
+            && lines.iter().all(|line| line.line.is_empty())
+        {
+            // Avoid deleting or collapsing a whitespace-only doctest prompt such as `>>>   `.
+            return Ok(None);
         }
         Ok(Some(lines))
     }
@@ -635,20 +677,16 @@ struct InputDocstringLine<'src> {
     ///
     /// This is `None` if and only if this is the last line in the docstring.
     next: Option<&'src str>,
-
-    /// Whether trailing whitespace on this line is semantically significant
-    /// (for example, expected output inside a doctest) and must be preserved.
-    preserve_trailing_whitespace: bool,
 }
 
 impl<'src> InputDocstringLine<'src> {
     /// Borrow this input docstring line as an output docstring line.
-    fn as_output(&self) -> OutputDocstringLine<'src> {
+    fn as_output(&self, preserve_trailing_whitespace: bool) -> OutputDocstringLine<'src> {
         OutputDocstringLine {
             line: Cow::Borrowed(self.line),
             offset: self.offset,
             is_last: self.is_last(),
-            preserve_trailing_whitespace: self.preserve_trailing_whitespace,
+            preserve_trailing_whitespace,
         }
     }
 
@@ -703,21 +741,44 @@ impl OutputDocstringLine<'_> {
 ///
 /// This represents an intermediate state from when the code example was first
 /// found all the way up until the point at which the code example has finished
-/// and is reformatted.
+/// and is reformatted. It also tracks top-level doctest expected output and
+/// unformatted doctest prompts within the same state machine so fenced blocks
+/// and doctest tracking can never desynchronize.
 ///
 /// Its default state is "empty." That is, that no code example is currently
 /// being collected.
 #[derive(Debug, Default)]
 struct CodeExample<'src> {
-    /// The kind of code example being collected, or `None` if no code example
-    /// has been observed.
-    ///
-    /// The kind is split out into a separate type so that we can pass it
-    /// around and have a guarantee that a code example actually exists.
-    kind: Option<CodeExampleKind<'src>>,
+    state: CodeExampleState<'src>,
+}
+
+#[derive(Debug, Default)]
+enum CodeExampleState<'src> {
+    /// No code example or doctest output is currently active.
+    #[default]
+    None,
+    /// Currently collecting a code example (`Doctest`, `Rst`, or `Markdown`).
+    Example(CodeExampleKind<'src>),
+    /// Inside an unformatted doctest prompt (started on the opening docstring
+    /// line or with a bare `>>>`), waiting for `...` continuations or expected
+    /// output.
+    UnformattedDoctestPrompt { ps1_indent: Option<Indentation> },
+    /// Inside the expected output of a top-level doctest until a blank line,
+    /// dedent below `ps1_indent`, a new `>>>` prompt, or a Markdown/RST code
+    /// block opener.
+    DoctestOutput { ps1_indent: Option<Indentation> },
 }
 
 impl<'src> CodeExample<'src> {
+    fn from_first_line(trimmed_first: &str) -> Self {
+        let state = if is_doctest_ps1_trimmed(trimmed_first) {
+            CodeExampleState::UnformattedDoctestPrompt { ps1_indent: None }
+        } else {
+            CodeExampleState::None
+        };
+        Self { state }
+    }
+
     /// Attempt to add an original line from a docstring to this code example.
     ///
     /// Based on the line and the internal state of whether a code example is
@@ -730,28 +791,29 @@ impl<'src> CodeExample<'src> {
         original: InputDocstringLine<'src>,
         queue: &mut VecDeque<CodeExampleAddAction<'src>>,
     ) {
-        match self.kind.take() {
+        match std::mem::take(&mut self.state) {
             // There's no existing code example being built, so we look for
             // the start of one or otherwise tell the caller we couldn't find
             // anything.
-            None => {
+            CodeExampleState::None => {
                 self.add_start(original, queue);
             }
-            Some(CodeExampleKind::Doctest(doctest)) => {
+            CodeExampleState::Example(CodeExampleKind::Doctest(doctest)) => {
+                let ps1_indent = Some(Indentation::from_str(doctest.ps1_indent));
                 let Some(doctest) = doctest.add_code_line(original, queue) else {
-                    self.add_start(original, queue);
+                    self.add_doctest_output(original, ps1_indent, queue);
                     return;
                 };
-                self.kind = Some(CodeExampleKind::Doctest(doctest));
+                self.state = CodeExampleState::Example(CodeExampleKind::Doctest(doctest));
             }
-            Some(CodeExampleKind::Rst(litblock)) => {
+            CodeExampleState::Example(CodeExampleKind::Rst(litblock)) => {
                 let Some(litblock) = litblock.add_code_line(original, queue) else {
                     self.add_start(original, queue);
                     return;
                 };
-                self.kind = Some(CodeExampleKind::Rst(litblock));
+                self.state = CodeExampleState::Example(CodeExampleKind::Rst(litblock));
             }
-            Some(CodeExampleKind::Markdown(fenced)) => {
+            CodeExampleState::Example(CodeExampleKind::Markdown(fenced)) => {
                 let Some(fenced) = fenced.add_code_line(original, queue) else {
                     // For Markdown, the last line in a block should be printed
                     // as-is. Especially since the last line in many Markdown
@@ -761,8 +823,71 @@ impl<'src> CodeExample<'src> {
                     // inappropriately.
                     return;
                 };
-                self.kind = Some(CodeExampleKind::Markdown(fenced));
+                self.state = CodeExampleState::Example(CodeExampleKind::Markdown(fenced));
             }
+            CodeExampleState::UnformattedDoctestPrompt { ps1_indent } => {
+                let trim_start = original.line.trim_start();
+                if is_doctest_ps2(original.line, trim_start, ps1_indent) {
+                    self.state = CodeExampleState::UnformattedDoctestPrompt { ps1_indent };
+                    queue.push_back(CodeExampleAddAction::Print {
+                        original,
+                        preserve_trailing_whitespace: true,
+                    });
+                } else {
+                    self.add_doctest_output(original, ps1_indent, queue);
+                }
+            }
+            CodeExampleState::DoctestOutput { ps1_indent } => {
+                self.add_doctest_output(original, ps1_indent, queue);
+            }
+        }
+    }
+
+    /// Handle a line that could be doctest expected output (immediately after a
+    /// doctest prompt or continuing an expected-output section).
+    fn add_doctest_output(
+        &mut self,
+        original: InputDocstringLine<'src>,
+        ps1_indent: Option<Indentation>,
+        queue: &mut VecDeque<CodeExampleAddAction<'src>>,
+    ) {
+        let trim_start = original.line.trim_start();
+        if trim_start.is_empty() {
+            queue.push_back(CodeExampleAddAction::Print {
+                original,
+                preserve_trailing_whitespace: false,
+            });
+        } else if ps1_indent.is_some_and(|indent| Indentation::from_str(original.line) < indent)
+            || is_doctest_ps1_trimmed(trim_start)
+        {
+            self.add_start(original, queue);
+        } else if let Some(litblock) = CodeExampleRst::new(original).filter(|litblock| {
+            litblock.is_directive
+                || (!original.line.ends_with(char::is_whitespace)
+                    && original
+                        .next
+                        .is_some_and(|next| next.trim_whitespace_start().is_empty()))
+        }) {
+            self.state = CodeExampleState::Example(CodeExampleKind::Rst(litblock));
+            queue.push_back(CodeExampleAddAction::Print {
+                original,
+                preserve_trailing_whitespace: false,
+            });
+        } else if let Some(mut fenced) = CodeExampleMarkdown::new(original) {
+            if !fenced.is_labeled {
+                fenced.unclosed_fallback = Some(DoctestState::Output { ps1_indent });
+            }
+            self.state = CodeExampleState::Example(CodeExampleKind::Markdown(fenced));
+            queue.push_back(CodeExampleAddAction::Print {
+                original,
+                preserve_trailing_whitespace: false,
+            });
+        } else {
+            self.state = CodeExampleState::DoctestOutput { ps1_indent };
+            queue.push_back(CodeExampleAddAction::Print {
+                original,
+                preserve_trailing_whitespace: true,
+            });
         }
     }
 
@@ -771,8 +896,17 @@ impl<'src> CodeExample<'src> {
     /// This typically adds an action when the end of a code example coincides
     /// with the end of the docstring.
     fn finish(&mut self, queue: &mut VecDeque<CodeExampleAddAction<'src>>) {
-        let Some(kind) = self.kind.take() else { return };
-        queue.push_back(CodeExampleAddAction::Format { kind });
+        match std::mem::take(&mut self.state) {
+            CodeExampleState::Example(CodeExampleKind::Markdown(fenced))
+                if fenced.unclosed_fallback.is_some() =>
+            {
+                queue.push_back(fenced.into_reset_action());
+            }
+            CodeExampleState::Example(kind) => {
+                queue.push_back(CodeExampleAddAction::Format { kind });
+            }
+            _ => {}
+        }
     }
 
     /// Looks for the start of a code example. If one was found, then the given
@@ -781,28 +915,46 @@ impl<'src> CodeExample<'src> {
     ///
     /// # Panics
     ///
-    /// This panics when the existing code-example is any non-None value. That
-    /// is, this routine assumes that there is no ongoing code example being
-    /// collected and looks for the beginning of another code example.
+    /// This panics when the existing state is not `None`. That is, this routine
+    /// assumes that there is no ongoing code example being collected and looks
+    /// for the beginning of another code example.
     fn add_start(
         &mut self,
         original: InputDocstringLine<'src>,
         queue: &mut VecDeque<CodeExampleAddAction<'src>>,
     ) {
-        assert!(self.kind.is_none(), "expected no existing code example");
-        if original.preserve_trailing_whitespace {
-            queue.push_back(CodeExampleAddAction::Print { original });
-        } else if let Some(doctest) = CodeExampleDoctest::new(original) {
-            self.kind = Some(CodeExampleKind::Doctest(doctest));
+        assert!(
+            matches!(self.state, CodeExampleState::None),
+            "expected no existing code example"
+        );
+        if let Some(doctest) = CodeExampleDoctest::new(original) {
+            self.state = CodeExampleState::Example(CodeExampleKind::Doctest(doctest));
             queue.push_back(CodeExampleAddAction::Kept);
+        } else if is_doctest_ps1_trimmed(original.line.trim_start()) {
+            self.state = CodeExampleState::UnformattedDoctestPrompt {
+                ps1_indent: Some(Indentation::from_str(original.line)),
+            };
+            queue.push_back(CodeExampleAddAction::Print {
+                original,
+                preserve_trailing_whitespace: true,
+            });
         } else if let Some(litblock) = CodeExampleRst::new(original) {
-            self.kind = Some(CodeExampleKind::Rst(litblock));
-            queue.push_back(CodeExampleAddAction::Print { original });
+            self.state = CodeExampleState::Example(CodeExampleKind::Rst(litblock));
+            queue.push_back(CodeExampleAddAction::Print {
+                original,
+                preserve_trailing_whitespace: false,
+            });
         } else if let Some(fenced) = CodeExampleMarkdown::new(original) {
-            self.kind = Some(CodeExampleKind::Markdown(fenced));
-            queue.push_back(CodeExampleAddAction::Print { original });
+            self.state = CodeExampleState::Example(CodeExampleKind::Markdown(fenced));
+            queue.push_back(CodeExampleAddAction::Print {
+                original,
+                preserve_trailing_whitespace: false,
+            });
         } else {
-            queue.push_back(CodeExampleAddAction::Print { original });
+            queue.push_back(CodeExampleAddAction::Print {
+                original,
+                preserve_trailing_whitespace: false,
+            });
         }
     }
 }
@@ -893,18 +1045,26 @@ impl<'src> CodeExampleKind<'src> {
 }
 
 /// Tracks whether the current docstring line is inside a doctest's prompt or
-/// expected-output section (independent of `docstring-code-format`).
+/// expected-output section.
+///
+/// Used when `docstring-code-format` is disabled (or inside nested docstrings),
+/// and scoped locally to `CodeExampleAddAction::Reset` blocks when code example
+/// formatting fails.
 #[derive(Clone, Copy, Debug, Default)]
-enum DoctestState<'src> {
+enum DoctestState {
     #[default]
     None,
     Prompt {
-        ps1_indent: Option<&'src str>,
+        /// Expanded indentation of the opening `>>>` line, or `None` when the
+        /// doctest started on the opening docstring line.
+        ps1_indent: Option<Indentation>,
     },
-    Output,
+    Output {
+        ps1_indent: Option<Indentation>,
+    },
 }
 
-impl<'src> DoctestState<'src> {
+impl DoctestState {
     fn from_first_line(trimmed_first: &str) -> Self {
         if is_doctest_ps1_trimmed(trimmed_first) {
             Self::Prompt { ps1_indent: None }
@@ -913,47 +1073,60 @@ impl<'src> DoctestState<'src> {
         }
     }
 
-    /// Advance the state with `line` and return `true` if `line` is part of a
-    /// doctest's expected output (whose trailing whitespace is significant).
-    fn advance(&mut self, line: &'src str) -> bool {
+    /// Advance the state with `line` and return `true` if trailing whitespace
+    /// on `line` is potentially significant (unformatted doctest prompt or
+    /// expected output) and must be preserved.
+    fn advance(&mut self, line: &str) -> bool {
         let trim_start = line.trim_start();
         if trim_start.is_empty() {
             *self = Self::None;
             return false;
         }
         if is_doctest_ps1_trimmed(trim_start) {
-            let indent_len = line.len() - trim_start.len();
             *self = Self::Prompt {
-                ps1_indent: Some(&line[..indent_len]),
+                ps1_indent: Some(Indentation::from_str(line)),
             };
-            return false;
+            return true;
         }
         match *self {
             Self::None => false,
             Self::Prompt { ps1_indent } => {
-                let is_ps2 = match ps1_indent {
-                    Some(indent) => line
-                        .strip_prefix(indent)
-                        .and_then(|rest| rest.strip_prefix("..."))
-                        .is_some_and(|after| after.is_empty() || after.starts_with(' ')),
-                    None => trim_start
-                        .strip_prefix("...")
-                        .is_some_and(|after| after.is_empty() || after.starts_with(' ')),
-                };
-                if is_ps2 {
+                if is_doctest_ps2(line, trim_start, ps1_indent) {
+                    true
+                } else if ps1_indent.is_some_and(|indent| Indentation::from_str(line) < indent) {
+                    *self = Self::None;
                     false
                 } else {
-                    *self = Self::Output;
+                    *self = Self::Output { ps1_indent };
                     true
                 }
             }
-            Self::Output => true,
+            Self::Output { ps1_indent } => {
+                if ps1_indent.is_some_and(|indent| Indentation::from_str(line) < indent) {
+                    *self = Self::None;
+                    false
+                } else {
+                    true
+                }
+            }
         }
     }
 }
 
 fn is_doctest_ps1_trimmed(trim_start: &str) -> bool {
-    trim_start == ">>>" || trim_start.starts_with(">>> ")
+    trim_start
+        .strip_prefix(">>>")
+        .is_some_and(|after| after.is_empty() || after.starts_with([' ', '\t']))
+}
+
+fn is_doctest_ps2(line: &str, trim_start: &str, ps1_indent: Option<Indentation>) -> bool {
+    let Some(after) = trim_start.strip_prefix("...") else {
+        return false;
+    };
+    if !after.is_empty() && !after.starts_with([' ', '\t']) {
+        return false;
+    }
+    ps1_indent.is_none_or(|ps1_indent| Indentation::from_str(line) == ps1_indent)
 }
 
 /// State corresponding to a single doctest code example found in a docstring.
@@ -1006,17 +1179,18 @@ impl<'src> CodeExampleDoctest<'src> {
         original: InputDocstringLine<'src>,
         queue: &mut VecDeque<CodeExampleAddAction<'src>>,
     ) -> Option<CodeExampleDoctest<'src>> {
-        let Some((ps2_indent, ps2_after)) = original.line.split_once("...") else {
+        let trim_start = original.line.trim_start();
+        let Some(ps2_after) = trim_start.strip_prefix("...") else {
             queue.push_back(self.into_format_action());
             return None;
         };
-        // PS2 prompts must have the same indentation as their
+        // PS2 prompts must have the same expanded indentation as their
         // corresponding PS1 prompt.[1] While the 'doctest' Python
         // module will error in this case, we just treat this line as a
         // non-doctest line.
         //
         // [1]: https://github.com/python/cpython/blob/0ff6368519ed7542ad8b443de01108690102420a/Lib/doctest.py#L733
-        if self.ps1_indent != ps2_indent {
+        if Indentation::from_str(self.ps1_indent) != Indentation::from_str(original.line) {
             queue.push_back(self.into_format_action());
             return None;
         }
@@ -1303,13 +1477,19 @@ impl<'src> CodeExampleRst<'src> {
         // non-empty line are ignored.
         let (indent, rest) = indent_with_suffix(original.line);
         if rest.is_empty() {
-            queue.push_back(CodeExampleAddAction::Print { original });
+            queue.push_back(CodeExampleAddAction::Print {
+                original,
+                preserve_trailing_whitespace: false,
+            });
             return Some(self);
         }
         // Ignore parameters in field lists. These can only occur in
         // directives, not literal blocks.
         if self.is_directive && is_rst_option(rest) {
-            queue.push_back(CodeExampleAddAction::Print { original });
+            queue.push_back(CodeExampleAddAction::Print {
+                original,
+                preserve_trailing_whitespace: false,
+            });
             return Some(self);
         }
         let min_indent = Indentation::from_str(indent);
@@ -1364,6 +1544,7 @@ impl<'src> CodeExampleRst<'src> {
                 .into_iter()
                 .map(|line| CodeExampleAddAction::Print {
                     original: line.original,
+                    preserve_trailing_whitespace: false,
                 }),
         );
     }
@@ -1374,7 +1555,10 @@ impl<'src> CodeExampleRst<'src> {
     /// that looked like a block, but later determined that it wasn't a valid
     /// block.
     fn into_reset_action(self) -> CodeExampleAddAction<'src> {
-        CodeExampleAddAction::Reset { code: self.lines }
+        CodeExampleAddAction::Reset {
+            code: self.lines,
+            initial_doctest_state: DoctestState::None,
+        }
     }
 }
 
@@ -1402,6 +1586,16 @@ struct CodeExampleMarkdown<'src> {
     /// words, this is the number of backticks or tildes that opened the fenced
     /// code block.
     fence_len: usize,
+
+    /// Whether the opening fence had an explicit Python language tag (e.g.
+    /// ```` ```python ```` rather than bare ```` ``` ````).
+    is_labeled: bool,
+
+    /// When an unlabeled fence opens directly inside doctest expected output
+    /// without a preceding blank line, reaching EOF (or dedent) without a
+    /// closing fence falls back to resetting the collected lines with this
+    /// doctest state rather than formatting prose as Python.
+    unclosed_fallback: Option<DoctestState>,
 }
 
 impl<'src> CodeExampleMarkdown<'src> {
@@ -1449,19 +1643,29 @@ impl<'src> CodeExampleMarkdown<'src> {
         }
 
         let caps = FENCE_START.captures(rest)?;
-        let (fence_kind, fence_len) = if let Some(ticks) = caps.name("ticks") {
-            (MarkdownFenceKind::Backtick, ticks.as_str().chars().count())
+        let (fence_kind, fence_len, is_labeled) = if let Some(ticks) = caps.name("ticks") {
+            (
+                MarkdownFenceKind::Backtick,
+                ticks.as_str().chars().count(),
+                caps.name("ticklang").is_some(),
+            )
         } else {
             let tildes = caps
                 .name("tilds")
                 .expect("no ticks means it must be tildes");
-            (MarkdownFenceKind::Tilde, tildes.as_str().chars().count())
+            (
+                MarkdownFenceKind::Tilde,
+                tildes.as_str().chars().count(),
+                caps.name("tildlang").is_some(),
+            )
         };
         Some(CodeExampleMarkdown {
             lines: vec![],
             opening_fence_indent: Indentation::from_str(opening_fence_indent),
             fence_kind,
             fence_len,
+            is_labeled,
+            unclosed_fallback: None,
         })
     }
 
@@ -1478,7 +1682,10 @@ impl<'src> CodeExampleMarkdown<'src> {
     ) -> Option<CodeExampleMarkdown<'src>> {
         if self.is_end(original) {
             queue.push_back(self.into_format_action());
-            queue.push_back(CodeExampleAddAction::Print { original });
+            queue.push_back(CodeExampleAddAction::Print {
+                original,
+                preserve_trailing_whitespace: false,
+            });
             return None;
         }
         // When a line in a Markdown fenced closed block is indented *less*
@@ -1495,7 +1702,10 @@ impl<'src> CodeExampleMarkdown<'src> {
             && Indentation::from_str(original.line) < self.opening_fence_indent
         {
             queue.push_back(self.into_reset_action());
-            queue.push_back(CodeExampleAddAction::Print { original });
+            queue.push_back(CodeExampleAddAction::Print {
+                original,
+                preserve_trailing_whitespace: false,
+            });
             return None;
         }
         self.push(original);
@@ -1571,7 +1781,10 @@ impl<'src> CodeExampleMarkdown<'src> {
     /// that looked like a code fence, but later determined that it wasn't a
     /// valid.
     fn into_reset_action(self) -> CodeExampleAddAction<'src> {
-        CodeExampleAddAction::Reset { code: self.lines }
+        CodeExampleAddAction::Reset {
+            code: self.lines,
+            initial_doctest_state: self.unclosed_fallback.unwrap_or_default(),
+        }
     }
 }
 
@@ -1632,7 +1845,10 @@ enum CodeExampleAddAction<'src> {
     ///
     /// This is the common case. That is, most lines in most docstrings are not
     /// part of a code example.
-    Print { original: InputDocstringLine<'src> },
+    Print {
+        original: InputDocstringLine<'src>,
+        preserve_trailing_whitespace: bool,
+    },
     /// The line added was kept by `CodeExample` as part of a new or existing
     /// code example.
     ///
@@ -1654,6 +1870,9 @@ enum CodeExampleAddAction<'src> {
         /// The lines of code that we collected but should be printed back to
         /// the docstring as-is and not formatted.
         code: Vec<CodeExampleLine<'src>>,
+        /// Initial doctest state used when preserving trailing whitespace across
+        /// the reset lines.
+        initial_doctest_state: DoctestState,
     },
 }
 
@@ -1982,7 +2201,7 @@ fn is_rst_option(line: &str) -> bool {
 
 #[cfg(test)]
 mod tests {
-    use ruff_formatter::IndentStyle;
+    use ruff_formatter::{IndentStyle, IndentWidth};
 
     use crate::string::docstring::Indentation;
     use crate::{DocstringCode, PyFormatOptions, format_module_source};
@@ -2033,7 +2252,32 @@ mod tests {
             "    return \" \" * spaces + text + \" \" * spaces\n",
         );
 
-        let expected = concat!(
+        let expected_disabled = concat!(
+            "\"\"\"Silly example using whitespace in doctests.\n",
+            "\n",
+            ">>> print(pad(\"X\", 3))   \n",
+            "   X   \n",
+            "\n",
+            "Prose line with trailing spaces.\n",
+            "\"\"\"\n",
+            "\n",
+            "\n",
+            "def pad(text, spaces=1):\n",
+            "    \"\"\"Add spaces before and after.\n",
+            "\n",
+            "    Example:\n",
+            "\n",
+            "    >>> print(pad(\"Barry\"))\n",
+            "     Barry \n",
+            "    >>> pad(\"John\", 2)\n",
+            "    '  John  '\n",
+            "\n",
+            "    That's it.\n",
+            "    \"\"\"\n",
+            "    return \" \" * spaces + text + \" \" * spaces\n",
+        );
+
+        let expected_enabled = concat!(
             "\"\"\"Silly example using whitespace in doctests.\n",
             "\n",
             ">>> print(pad(\"X\", 3))\n",
@@ -2058,10 +2302,20 @@ mod tests {
             "    return \" \" * spaces + text + \" \" * spaces\n",
         );
 
-        for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
-            let options = PyFormatOptions::default().with_docstring_code(docstring_code);
-            assert_eq!(format_with(source, options), expected);
-        }
+        assert_eq!(
+            format_with(
+                source,
+                PyFormatOptions::default().with_docstring_code(DocstringCode::Disabled),
+            ),
+            expected_disabled
+        );
+        assert_eq!(
+            format_with(
+                source,
+                PyFormatOptions::default().with_docstring_code(DocstringCode::Enabled),
+            ),
+            expected_enabled
+        );
     }
 
     #[test]
@@ -2080,7 +2334,21 @@ mod tests {
             "    \"\"\"\n",
         );
 
-        let expected = concat!(
+        let expected_disabled = concat!(
+            "def f():\n",
+            "    \"\"\"Example.\n",
+            "\n",
+            "    >>> for line in [\"a \", \"\", \"  b  \"]:   \n",
+            "    ...     print(line)   \n",
+            "    a \n",
+            "    <BLANKLINE>\n",
+            "      b  \n",
+            "\n",
+            "    Trailing prose.\n",
+            "    \"\"\"\n",
+        );
+
+        let expected_enabled = concat!(
             "def f():\n",
             "    \"\"\"Example.\n",
             "\n",
@@ -2094,21 +2362,394 @@ mod tests {
             "    \"\"\"\n",
         );
 
-        for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
-            let options = PyFormatOptions::default().with_docstring_code(docstring_code);
-            assert_eq!(format_with(source, options), expected);
-        }
+        assert_eq!(
+            format_with(
+                source,
+                PyFormatOptions::default().with_docstring_code(DocstringCode::Disabled),
+            ),
+            expected_disabled
+        );
+        assert_eq!(
+            format_with(
+                source,
+                PyFormatOptions::default().with_docstring_code(DocstringCode::Enabled),
+            ),
+            expected_enabled
+        );
     }
 
     #[test]
     fn doctest_starting_on_opening_line() {
         let source = concat!("\"\"\">>> print(\"a \")  \n", "a \n", "\"\"\"\n");
-        let expected = concat!("\"\"\">>> print(\"a \")\n", "a \n", "\"\"\"\n");
 
         for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
             let options = PyFormatOptions::default().with_docstring_code(docstring_code);
-            assert_eq!(format_with(source, options), expected);
+            assert_eq!(format_with(source, options), source);
         }
+
+        let multiline = concat!(
+            "\"\"\">>> print('''a \n",
+            "... b''')\n",
+            "a \n",
+            "b\n",
+            "\"\"\"\n",
+        );
+
+        for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
+            let options = PyFormatOptions::default().with_docstring_code(docstring_code);
+            assert_eq!(format_with(multiline, options), multiline);
+        }
+    }
+
+    #[test]
+    fn doctest_prompt_multiline_string_trailing_whitespace() {
+        let source = concat!(
+            "\"\"\"\n",
+            ">>> print('''a \n",
+            "... b''')\n",
+            "a \n",
+            "b\n",
+            "\"\"\"\n",
+        );
+
+        for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
+            let options = PyFormatOptions::default().with_docstring_code(docstring_code);
+            assert_eq!(format_with(source, options), source);
+        }
+
+        let with_outside_trailing_space = concat!(
+            "\"\"\"\n",
+            ">>> print('''a \n",
+            "... b''')   \n",
+            "a \n",
+            "b\n",
+            "\"\"\"\n",
+        );
+        let expected_enabled = concat!(
+            "\"\"\"\n",
+            ">>> print('''a \n",
+            "... b''')\n",
+            "a \n",
+            "b\n",
+            "\"\"\"\n",
+        );
+        assert_eq!(
+            format_with(
+                with_outside_trailing_space,
+                PyFormatOptions::default().with_docstring_code(DocstringCode::Disabled),
+            ),
+            with_outside_trailing_space
+        );
+        assert_eq!(
+            format_with(
+                with_outside_trailing_space,
+                PyFormatOptions::default().with_docstring_code(DocstringCode::Enabled),
+            ),
+            expected_enabled
+        );
+
+        let with_whitespace_and_empty_ps2 = concat!(
+            "\"\"\"\n",
+            ">>> print('''a\n",
+            "...  \n",
+            "...\n",
+            "... b''')\n",
+            "\"\"\"\n",
+        );
+        for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
+            let options = PyFormatOptions::default().with_docstring_code(docstring_code);
+            assert_eq!(
+                format_with(with_whitespace_and_empty_ps2, options),
+                with_whitespace_and_empty_ps2
+            );
+        }
+
+        // Trailing spaces on comments inside formatted Doctest / Markdown blocks are still trimmed.
+        let comments_in_code = concat!(
+            "\"\"\"\n",
+            ">>> x = 1  # comment   \n",
+            "\n",
+            "```python\n",
+            "y = 2  # comment   \n",
+            "```\n",
+            "\"\"\"\n",
+        );
+        let expected_comments = concat!(
+            "\"\"\"\n",
+            ">>> x = 1  # comment\n",
+            "\n",
+            "```python\n",
+            "y = 2  # comment\n",
+            "```\n",
+            "\"\"\"\n",
+        );
+        assert_eq!(
+            format_with(
+                comments_in_code,
+                PyFormatOptions::default().with_docstring_code(DocstringCode::Enabled),
+            ),
+            expected_comments
+        );
+    }
+
+    #[test]
+    fn doctest_adjacent_fenced_blocks() {
+        let source = concat!(
+            "\"\"\"Example.\n",
+            "\n",
+            "```python\n",
+            ">>> 1 + 1\n",
+            "2\n",
+            "```\n",
+            "```python\n",
+            "x=1\n",
+            "\n",
+            "y=2\n",
+            "```\n",
+            "UTF-8\n",
+            "\"\"\"\n",
+        );
+        let expected = concat!(
+            "\"\"\"Example.\n",
+            "\n",
+            "```python\n",
+            ">>> 1 + 1\n",
+            "2\n",
+            "```\n",
+            "```python\n",
+            "x = 1\n",
+            "\n",
+            "y = 2\n",
+            "```\n",
+            "UTF-8\n",
+            "\"\"\"\n",
+        );
+        let options = PyFormatOptions::default().with_docstring_code(DocstringCode::Enabled);
+        assert_eq!(format_with(source, options), expected);
+
+        let fenced_doctest_with_trailing_space = concat!(
+            "\"\"\"Example.\n",
+            "\n",
+            "```python\n",
+            ">>> print(\"a \")\n",
+            "a \n",
+            "```\n",
+            "```python\n",
+            "x=1\n",
+            "```\n",
+            "Prose.   \n",
+            "\"\"\"\n",
+        );
+        let expected_fenced = concat!(
+            "\"\"\"Example.\n",
+            "\n",
+            "```python\n",
+            ">>> print(\"a \")\n",
+            "a \n",
+            "```\n",
+            "```python\n",
+            "x = 1\n",
+            "```\n",
+            "Prose.\n",
+            "\"\"\"\n",
+        );
+        assert_eq!(
+            format_with(
+                fenced_doctest_with_trailing_space,
+                PyFormatOptions::default().with_docstring_code(DocstringCode::Enabled),
+            ),
+            expected_fenced
+        );
+
+        let rst_doctest_with_trailing_space = concat!(
+            "\"\"\"Example::\n",
+            "\n",
+            "    >>> print('''a \n",
+            "    ... b''')\n",
+            "    a \n",
+            "    b\n",
+            "\n",
+            "Done.   \n",
+            "\"\"\"\n",
+        );
+        let expected_rst = concat!(
+            "\"\"\"Example::\n",
+            "\n",
+            "    >>> print('''a \n",
+            "    ... b''')\n",
+            "    a \n",
+            "    b\n",
+            "\n",
+            "Done.\n",
+            "\"\"\"\n",
+        );
+        assert_eq!(
+            format_with(
+                rst_doctest_with_trailing_space,
+                PyFormatOptions::default().with_docstring_code(DocstringCode::Enabled),
+            ),
+            expected_rst
+        );
+    }
+
+    #[test]
+    fn doctest_mixed_space_tab_indentation() {
+        let spaces_then_tab = concat!(
+            "\"\"\"\n",
+            "        >>> if True:\n",
+            "\t...     print(1) \n",
+            "        1\n",
+            "\"\"\"\n",
+        );
+        let tab_then_spaces = concat!(
+            "\"\"\"\n",
+            "\t>>> if True:\n",
+            "        ...     print(1) \n",
+            "\t1\n",
+            "\"\"\"\n",
+        );
+        let spaces_tab_then_spaces = concat!(
+            "\"\"\"\n",
+            "  \t>>> if True:\n",
+            "        ...     print(1) \n",
+            "        1\n",
+            "\"\"\"\n",
+        );
+
+        let expected_disabled = concat!(
+            "\"\"\"\n",
+            ">>> if True:\n",
+            "...     print(1) \n",
+            "1\n",
+            "\"\"\"\n",
+        );
+
+        for width in [4u8, 8u8] {
+            let indent_width = IndentWidth::try_from(width).unwrap();
+            let body_indent = " ".repeat(usize::from(width));
+            let expected_enabled =
+                std::format!("\"\"\"\n>>> if True:\n... {body_indent}print(1)\n1\n\"\"\"\n");
+            for source in [spaces_then_tab, tab_then_spaces, spaces_tab_then_spaces] {
+                for indent_style in [IndentStyle::Space, IndentStyle::Tab] {
+                    assert_eq!(
+                        format_with(
+                            source,
+                            PyFormatOptions::default()
+                                .with_docstring_code(DocstringCode::Disabled)
+                                .with_indent_style(indent_style)
+                                .with_indent_width(indent_width),
+                        ),
+                        expected_disabled
+                    );
+                    assert_eq!(
+                        format_with(
+                            source,
+                            PyFormatOptions::default()
+                                .with_docstring_code(DocstringCode::Enabled)
+                                .with_indent_style(indent_style)
+                                .with_indent_width(indent_width),
+                        ),
+                        expected_enabled
+                    );
+                }
+            }
+        }
+
+        // Literal tab immediately after `>>>` or `...` is accepted by Python's `doctest`
+        // (`expandtabs`), so expected output trailing whitespace must be preserved.
+        let tab_after_ps1 = "\"\"\"\n>>>\tprint(\"a \")\na \n\"\"\"\n";
+        let tab_after_ps2 = "\"\"\"\n>>> if True:\n...\tprint(1) \n1 \n\"\"\"\n";
+        for source in [tab_after_ps1, tab_after_ps2] {
+            for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
+                for indent_style in [IndentStyle::Space, IndentStyle::Tab] {
+                    let options = PyFormatOptions::default()
+                        .with_docstring_code(docstring_code)
+                        .with_indent_style(indent_style);
+                    assert_eq!(format_with(source, options), source);
+                }
+            }
+        }
+
+        // Nested inside a tab-indented function with an outer less-indented line so
+        // in-docstring indentation is preserved on the doctest lines.
+        let nested = concat!(
+            "def f():\n",
+            "\t\"\"\"\n",
+            "\tExample.\n",
+            "\n",
+            "\t        >>> if True:\n",
+            "\t\t...     print(1) \n",
+            "\t        1\n",
+            "\t\"\"\"\n",
+        );
+        let expected_nested_tab_disabled = nested;
+        let expected_nested_tab_enabled = concat!(
+            "def f():\n",
+            "\t\"\"\"\n",
+            "\tExample.\n",
+            "\n",
+            "\t        >>> if True:\n",
+            "\t        ...     print(1)\n",
+            "\t        1\n",
+            "\t\"\"\"\n",
+        );
+        let expected_nested_space_disabled = concat!(
+            "def f():\n",
+            "    \"\"\"\n",
+            "    Example.\n",
+            "\n",
+            "            >>> if True:\n",
+            "            ...     print(1) \n",
+            "            1\n",
+            "    \"\"\"\n",
+        );
+        let expected_nested_space_enabled = concat!(
+            "def f():\n",
+            "    \"\"\"\n",
+            "    Example.\n",
+            "\n",
+            "            >>> if True:\n",
+            "            ...     print(1)\n",
+            "            1\n",
+            "    \"\"\"\n",
+        );
+
+        assert_eq!(
+            format_with(
+                nested,
+                PyFormatOptions::default()
+                    .with_docstring_code(DocstringCode::Disabled)
+                    .with_indent_style(IndentStyle::Tab),
+            ),
+            expected_nested_tab_disabled
+        );
+        assert_eq!(
+            format_with(
+                nested,
+                PyFormatOptions::default()
+                    .with_docstring_code(DocstringCode::Enabled)
+                    .with_indent_style(IndentStyle::Tab),
+            ),
+            expected_nested_tab_enabled
+        );
+        assert_eq!(
+            format_with(
+                nested,
+                PyFormatOptions::default()
+                    .with_docstring_code(DocstringCode::Disabled)
+                    .with_indent_style(IndentStyle::Space),
+            ),
+            expected_nested_space_disabled
+        );
+        assert_eq!(
+            format_with(
+                nested,
+                PyFormatOptions::default()
+                    .with_docstring_code(DocstringCode::Enabled)
+                    .with_indent_style(IndentStyle::Space),
+            ),
+            expected_nested_space_enabled
+        );
     }
 
     #[test]
@@ -2251,5 +2892,494 @@ mod tests {
         );
         let options = PyFormatOptions::default().with_docstring_code(DocstringCode::Enabled);
         assert_eq!(format_with(source, options), expected);
+    }
+
+    #[test]
+    fn doctest_in_unparsable_fenced_block_reset() {
+        let source = concat!(
+            "\"\"\"Example.\n",
+            "\n",
+            "```python\n",
+            "x = \n",
+            "\n",
+            ">>> print(\"a \")\n",
+            "a \n",
+            "```\n",
+            "Done.  \n",
+            "\"\"\"\n",
+        );
+        let expected = concat!(
+            "\"\"\"Example.\n",
+            "\n",
+            "```python\n",
+            "x =\n",
+            "\n",
+            ">>> print(\"a \")\n",
+            "a \n",
+            "```\n",
+            "Done.\n",
+            "\"\"\"\n",
+        );
+        let options = PyFormatOptions::default().with_docstring_code(DocstringCode::Enabled);
+        assert_eq!(format_with(source, options), expected);
+    }
+
+    #[test]
+    fn doctest_output_followed_by_dedent_or_fence_without_blank_line() {
+        let dedented_prose = concat!(
+            "\"\"\"\n",
+            "    >>> 1 + 1\n",
+            "    2\n",
+            "Dedented prose with trailing spaces.   \n",
+            "\"\"\"\n",
+        );
+        let expected_dedented = concat!(
+            "\"\"\"\n",
+            "    >>> 1 + 1\n",
+            "    2\n",
+            "Dedented prose with trailing spaces.\n",
+            "\"\"\"\n",
+        );
+        for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
+            for indent_style in [IndentStyle::Space, IndentStyle::Tab] {
+                let options = PyFormatOptions::default()
+                    .with_docstring_code(docstring_code)
+                    .with_indent_style(indent_style);
+                assert_eq!(format_with(dedented_prose, options), expected_dedented);
+            }
+        }
+
+        let followed_by_fence = concat!(
+            "\"\"\"\n",
+            ">>> 1 + 1\n",
+            "2\n",
+            "```python\n",
+            "x=1\n",
+            "\n",
+            "y=2\n",
+            "```\n",
+            "UTF-8\n",
+            "\"\"\"\n",
+        );
+        let expected_fence_enabled = concat!(
+            "\"\"\"\n",
+            ">>> 1 + 1\n",
+            "2\n",
+            "```python\n",
+            "x = 1\n",
+            "\n",
+            "y = 2\n",
+            "```\n",
+            "UTF-8\n",
+            "\"\"\"\n",
+        );
+        for indent_style in [IndentStyle::Space, IndentStyle::Tab] {
+            assert_eq!(
+                format_with(
+                    followed_by_fence,
+                    PyFormatOptions::default()
+                        .with_docstring_code(DocstringCode::Enabled)
+                        .with_indent_style(indent_style),
+                ),
+                expected_fence_enabled
+            );
+            assert_eq!(
+                format_with(
+                    followed_by_fence,
+                    PyFormatOptions::default()
+                        .with_docstring_code(DocstringCode::Disabled)
+                        .with_indent_style(indent_style),
+                ),
+                followed_by_fence
+            );
+        }
+    }
+
+    #[test]
+    fn doctest_blankline_and_empty_output_at_eof() {
+        let cases = [
+            concat!(
+                "def f():\n",
+                "    \"\"\"\n",
+                "    >>> print()\n",
+                "    \"\"\"\n",
+            ),
+            concat!(
+                "def f():\n",
+                "    \"\"\"\n",
+                "    >>> print(\"\\n\")\n",
+                "    <BLANKLINE>\n",
+                "    \"\"\"\n",
+            ),
+            concat!(
+                "def f():\n",
+                "    \"\"\"\n",
+                "    >>> print(\"\\n\")\n",
+                "    <BLANKLINE>   \"\"\"\n",
+            ),
+            concat!(
+                "def f():\n",
+                "    \"\"\"\n",
+                "    >>> print(\"\\n\")\n",
+                "    <BLANKLINE>\"\"\"\n",
+            ),
+        ];
+
+        for source in cases {
+            for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
+                let options = PyFormatOptions::default().with_docstring_code(docstring_code);
+                assert_eq!(format_with(source, options), source);
+            }
+        }
+    }
+
+    #[test]
+    fn doctest_bare_prompt_with_trailing_spaces() {
+        let bare_ps1 = concat!("\"\"\"\n", ">>>   \n", "a \n", "\"\"\"\n");
+        let bare_ps1_and_ps2 = concat!("\"\"\"\n", ">>>   \n", "...   \n", "a \n", "\"\"\"\n");
+
+        for source in [bare_ps1, bare_ps1_and_ps2] {
+            for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
+                for indent_style in [IndentStyle::Space, IndentStyle::Tab] {
+                    let options = PyFormatOptions::default()
+                        .with_docstring_code(docstring_code)
+                        .with_indent_style(indent_style);
+                    assert_eq!(format_with(source, options), source);
+                }
+            }
+        }
+
+        let trailing_ps2_spaces = concat!(
+            "\"\"\"\n",
+            ">>> if True:\n",
+            "...     print(1)\n",
+            "...   \n",
+            "1\n",
+            "\"\"\"\n",
+        );
+        let expected_enabled = concat!(
+            "\"\"\"\n",
+            ">>> if True:\n",
+            "...     print(1)\n",
+            "1\n",
+            "\"\"\"\n",
+        );
+        for indent_style in [IndentStyle::Space, IndentStyle::Tab] {
+            assert_eq!(
+                format_with(
+                    trailing_ps2_spaces,
+                    PyFormatOptions::default()
+                        .with_docstring_code(DocstringCode::Disabled)
+                        .with_indent_style(indent_style),
+                ),
+                trailing_ps2_spaces
+            );
+            assert_eq!(
+                format_with(
+                    trailing_ps2_spaces,
+                    PyFormatOptions::default()
+                        .with_docstring_code(DocstringCode::Enabled)
+                        .with_indent_style(indent_style),
+                ),
+                expected_enabled
+            );
+        }
+    }
+
+    #[test]
+    fn doctest_output_with_leading_and_internal_tabs() {
+        let source = concat!(
+            "\"\"\"\n",
+            "        >>> print(\"a\\tb \")\n",
+            "\ta\tb \n",
+            "\"\"\"\n",
+        );
+        let expected = concat!("\"\"\"\n", ">>> print(\"a\\tb \")\n", "a\tb \n", "\"\"\"\n",);
+
+        for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
+            for indent_style in [IndentStyle::Space, IndentStyle::Tab] {
+                let options = PyFormatOptions::default()
+                    .with_docstring_code(docstring_code)
+                    .with_indent_style(indent_style);
+                assert_eq!(format_with(source, options), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn doctest_single_line_docstring_trims_trailing_spaces() {
+        let source = "\"\"\">>> print(1)   \"\"\"\n";
+        let expected = "\"\"\">>> print(1)\"\"\"\n";
+
+        for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
+            for indent_style in [IndentStyle::Space, IndentStyle::Tab] {
+                let options = PyFormatOptions::default()
+                    .with_docstring_code(docstring_code)
+                    .with_indent_style(indent_style);
+                assert_eq!(format_with(source, options), expected);
+            }
+        }
+    }
+
+    #[test]
+    fn doctest_format_reset_fallback_preserves_trailing_whitespace() {
+        let source = concat!(
+            "\"\"\"\n",
+            ">>> print('''a \n",
+            "... b''' + )\n",
+            "SyntaxError \n",
+            "\"\"\"\n",
+        );
+
+        for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
+            for indent_style in [IndentStyle::Space, IndentStyle::Tab] {
+                let options = PyFormatOptions::default()
+                    .with_docstring_code(docstring_code)
+                    .with_indent_style(indent_style);
+                assert_eq!(format_with(source, options), source);
+            }
+        }
+    }
+
+    #[test]
+    fn doctest_output_followed_by_rst_literal_or_lone_fence() {
+        let rst_literal = concat!(
+            "\"\"\"\n",
+            ">>> 1 + 1\n",
+            "2\n",
+            "Example::\n",
+            "\n",
+            "    x=1\n",
+            "\"\"\"\n",
+        );
+        let expected_rst_enabled = concat!(
+            "\"\"\"\n",
+            ">>> 1 + 1\n",
+            "2\n",
+            "Example::\n",
+            "\n",
+            "    x = 1\n",
+            "\"\"\"\n",
+        );
+        assert_eq!(
+            format_with(
+                rst_literal,
+                PyFormatOptions::default().with_docstring_code(DocstringCode::Enabled),
+            ),
+            expected_rst_enabled
+        );
+
+        let rst_false_positive_in_output = concat!(
+            "\"\"\"\n",
+            ">>> print(\"note:: \\n    x=1\")\n",
+            "note:: \n",
+            "    x=1\n",
+            "\"\"\"\n",
+        );
+        let note_trailing_space_before_blank = concat!(
+            "\"\"\"\n",
+            ">>> print(\"note:: \")\n",
+            "note:: \n",
+            "\n",
+            "Done.  \n",
+            "\"\"\"\n",
+        );
+        let expected_note_before_blank = concat!(
+            "\"\"\"\n",
+            ">>> print(\"note:: \")\n",
+            "note:: \n",
+            "\n",
+            "Done.\n",
+            "\"\"\"\n",
+        );
+        for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
+            assert_eq!(
+                format_with(
+                    rst_false_positive_in_output,
+                    PyFormatOptions::default().with_docstring_code(docstring_code),
+                ),
+                rst_false_positive_in_output
+            );
+            assert_eq!(
+                format_with(
+                    note_trailing_space_before_blank,
+                    PyFormatOptions::default().with_docstring_code(docstring_code),
+                ),
+                expected_note_before_blank
+            );
+        }
+
+        let paired_unlabeled_fence = concat!(
+            "\"\"\"\n",
+            ">>> 1 + 1\n",
+            "2\n",
+            "```\n",
+            "x=1\n",
+            "\n",
+            "y=2\n",
+            "```\n",
+            "UTF-8\n",
+            "\"\"\"\n",
+        );
+        let expected_paired = concat!(
+            "\"\"\"\n",
+            ">>> 1 + 1\n",
+            "2\n",
+            "```\n",
+            "x = 1\n",
+            "\n",
+            "y = 2\n",
+            "```\n",
+            "UTF-8\n",
+            "\"\"\"\n",
+        );
+        assert_eq!(
+            format_with(
+                paired_unlabeled_fence,
+                PyFormatOptions::default().with_docstring_code(DocstringCode::Enabled),
+            ),
+            expected_paired
+        );
+
+        let lone_fence_in_output = concat!(
+            "\"\"\"\n",
+            ">>> print(\"```\")\n",
+            "```\n",
+            "UTF-8\n",
+            "\"\"\"\n",
+        );
+        for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
+            assert_eq!(
+                format_with(
+                    lone_fence_in_output,
+                    PyFormatOptions::default().with_docstring_code(docstring_code),
+                ),
+                lone_fence_in_output
+            );
+        }
+
+        let lone_fence_with_trailing_output_and_prose = concat!(
+            "\"\"\"\n",
+            ">>> print(\"```\\nfoo \")\n",
+            "```\n",
+            "foo \n",
+            "\n",
+            "Prose.  \n",
+            "\"\"\"\n",
+        );
+        let expected_lone_fence = concat!(
+            "\"\"\"\n",
+            ">>> print(\"```\\nfoo \")\n",
+            "```\n",
+            "foo \n",
+            "\n",
+            "Prose.\n",
+            "\"\"\"\n",
+        );
+        for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
+            assert_eq!(
+                format_with(
+                    lone_fence_with_trailing_output_and_prose,
+                    PyFormatOptions::default().with_docstring_code(docstring_code),
+                ),
+                expected_lone_fence
+            );
+        }
+    }
+
+    #[test]
+    fn doctest_same_line_closing_quotes_and_opening_line() {
+        let prompt_trailing = "\"\"\"\n>>> print(\"a \")   \"\"\"\n";
+        let prompt_trailing_enabled = "\"\"\"\n>>> print(\"a \")\"\"\"\n";
+        assert_eq!(
+            format_with(
+                prompt_trailing,
+                PyFormatOptions::default().with_docstring_code(DocstringCode::Disabled),
+            ),
+            prompt_trailing
+        );
+        assert_eq!(
+            format_with(
+                prompt_trailing,
+                PyFormatOptions::default().with_docstring_code(DocstringCode::Enabled),
+            ),
+            prompt_trailing_enabled
+        );
+
+        let raw_prompt_trailing = "r\"\"\"\n>>> print(\"a\\\\ \") \"\"\"\n";
+        let raw_prompt_enabled = "r\"\"\"\n>>> print(\"a\\\\ \")\"\"\"\n";
+        assert_eq!(
+            format_with(
+                raw_prompt_trailing,
+                PyFormatOptions::default().with_docstring_code(DocstringCode::Disabled),
+            ),
+            raw_prompt_trailing
+        );
+        assert_eq!(
+            format_with(
+                raw_prompt_trailing,
+                PyFormatOptions::default().with_docstring_code(DocstringCode::Enabled),
+            ),
+            raw_prompt_enabled
+        );
+
+        let opening_line_same_line_close = "\"\"\">>> print('''a \n... b''')\na \nb \"\"\"\n";
+        for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
+            assert_eq!(
+                format_with(
+                    opening_line_same_line_close,
+                    PyFormatOptions::default().with_docstring_code(docstring_code),
+                ),
+                opening_line_same_line_close
+            );
+        }
+    }
+
+    #[test]
+    fn doctest_nested_raw_and_unicode_whitespace() {
+        let nested_in_markdown = concat!(
+            "\"\"\"Example.\n",
+            "\n",
+            "```python\n",
+            "def f():\n",
+            "    '''\n",
+            "    >>> print(\"a \")\n",
+            "    a \n",
+            "    '''\n",
+            "```\n",
+            "\"\"\"\n",
+        );
+        for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
+            for indent_style in [IndentStyle::Space, IndentStyle::Tab] {
+                let options = PyFormatOptions::default()
+                    .with_docstring_code(docstring_code)
+                    .with_indent_style(indent_style);
+                assert_eq!(format_with(nested_in_markdown, options), nested_in_markdown);
+            }
+        }
+
+        let raw_docstring = "r\"\"\"\n>>> print(r\"a\\n \")\na\\n \n\"\"\"\n";
+        for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
+            assert_eq!(
+                format_with(
+                    raw_docstring,
+                    PyFormatOptions::default().with_docstring_code(docstring_code),
+                ),
+                raw_docstring
+            );
+        }
+
+        let trailing_nbsp = "\"\"\"\n>>> print(\"a\\u00a0\")\na\u{00a0}\n\"\"\"\n";
+        let leading_nbsp = "\"\"\"\n\u{00a0}>>> print(\"a \")\n\u{00a0}a \n\"\"\"\n";
+        let expected_leading_nbsp = "\"\"\"\n>>> print(\"a \")\na \n\"\"\"\n";
+        for docstring_code in [DocstringCode::Disabled, DocstringCode::Enabled] {
+            for indent_style in [IndentStyle::Space, IndentStyle::Tab] {
+                let options = PyFormatOptions::default()
+                    .with_docstring_code(docstring_code)
+                    .with_indent_style(indent_style);
+                assert_eq!(format_with(trailing_nbsp, options.clone()), trailing_nbsp);
+                assert_eq!(format_with(leading_nbsp, options), expected_leading_nbsp);
+            }
+        }
     }
 }
