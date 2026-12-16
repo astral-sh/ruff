@@ -1,30 +1,31 @@
 use crate::goto::find_goto_target;
 use crate::references::{FixtureReferenceTarget, ReferencesMode, references};
 use crate::{Db, ReferenceTarget};
+use ruff_db::files::File;
 use ruff_db::parsed::ParsedModuleRef;
 use ruff_python_ast::AnyNodeRef;
 use ruff_python_ast::find_node::covering_node;
 use ruff_python_ast::token::TokenKind;
 use ruff_text_size::{Ranged, TextSize};
+use rustc_hash::FxHashSet;
 use ty_python_core::ProgramFile;
 use ty_python_semantic::{FixtureNameSource, SemanticModel, fixture_exposures_for_definition};
 
-/// Find all references to a symbol at the given position.
-/// Search for references across all files in the project.
+/// Finds references to a symbol at the given position.
 pub fn find_references(
     db: &dyn Db,
     file: ProgramFile<'_>,
     offset: TextSize,
     include_declaration: bool,
+    scope: ReferenceSearchScope<'_>,
 ) -> Option<Vec<ReferenceTarget>> {
     let parsed = ruff_db::parsed::parsed_module(db, file.python_file(db));
     let module = parsed.load(db);
     let model = SemanticModel::new(db, file);
 
-    let mode = if include_declaration {
-        ReferencesMode::References
-    } else {
-        ReferencesMode::ReferencesSkipDeclaration
+    let mode = ReferencesMode::References {
+        include_declaration,
+        scope,
     };
 
     // A decorator's `name="..."` literal names a fixture without defining a Python symbol.
@@ -36,6 +37,15 @@ pub fn find_references(
     // Get the definitions for the symbol at the cursor position
     let goto_target = find_goto_target(&model, &module, offset)?;
     references(db, file, &goto_target, mode)
+}
+
+/// The files available for cross-file reference searches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReferenceSearchScope<'a> {
+    /// Search the project's indexed files.
+    Project,
+    /// Search the given open files.
+    OpenFiles(&'a FxHashSet<File>),
 }
 
 /// Returns a target for the explicit fixture name at `offset`.
@@ -139,6 +149,7 @@ mod tests {
                 self.program_file(self.cursor.file),
                 self.cursor.offset,
                 include_declaration,
+                ReferenceSearchScope::Project,
             ) else {
                 return "No references found".to_string();
             };

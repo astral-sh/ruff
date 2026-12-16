@@ -327,7 +327,7 @@ where
 
         let uri = R::document_uri(&params);
 
-        let Ok(snapshot) = session.snapshot_document(&uri) else {
+        let Ok(snapshot) = R::snapshot_document(session, &uri) else {
             let reason = format!("Document {uri} is neither open nor a supported closed file");
             tracing::warn!(
                 "Ignoring request id={id} method={} because {reason}",
