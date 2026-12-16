@@ -1059,8 +1059,10 @@ my_modules[0].flibbertigibbet  # error: [missing-attribute]
 
 ## Collections with the same promoted bounds
 
-Sharing the specialization should preserve the individual element types, the collection class, and
-the separate effect of a later write.
+We infer each element of `first` and `second` separately. After promotion, both lists have the same
+lower bound (`int`) for the type parameter `T` of `list[T]`. We can reuse the result, `list[int]`,
+instead of solving for `T` twice. The set has a different class, and the call to `append` widens
+only `third`.
 
 ```py
 first = [1, 2]
@@ -1083,7 +1085,9 @@ def shapes(pair: tuple[int, int]):
     reveal_type([(1,), pair])  # revealed: list[tuple[int] | tuple[int, int]]
 ```
 
-Distinct bounds arriving after the buffer fills must still affect the result.
+We can reuse the solution for up to eight bounds. Consecutive equal bounds count only once, so we
+alternate between `int` and `str` to reach the limit. At the ninth element, we fall back to solving
+without the cache. The result includes `int`, `str`, and the `bytes` from the last element.
 
 ```py
 reveal_type([1, "a", 2, "b", 3, "c", 4, "d", 5, b"e"])  # revealed: list[int | str | bytes]

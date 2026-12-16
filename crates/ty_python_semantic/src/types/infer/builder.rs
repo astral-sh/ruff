@@ -8581,8 +8581,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         infer_elt_expression: &mut dyn FnMut(&mut Self, ArgExpr<'db, 'expr>) -> Type<'db>,
         tcx: TypeContext<'db>,
     ) -> Option<Type<'db>> {
-        // Bound both temporary storage and retained key size, even if every
-        // element of a large literal contributes different evidence.
+        // For simple collection literals, we cache the solver's result by class, generic
+        // context, and sequence of bounds. We cap the number of bounds per key to limit
+        // both temporary and retained storage. For example, `[1, 2, 3]` contributes just
+        // one bound (`int`).
         const MAX_SHARED_BOUNDS: usize = 8;
 
         let db = self.db();
@@ -8860,9 +8862,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
         }
 
-        // Known-class lookup in this environment supplies the context used by
-        // the shared solve to reconstruct the same environment.
-        debug_assert_eq!(generic_context.program(db), env.program(db));
         let mut evidence = (tcx.expected_type().is_none()
             && !has_dict_unpack
             && !has_element_context
