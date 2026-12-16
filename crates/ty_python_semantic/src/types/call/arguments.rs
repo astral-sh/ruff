@@ -7,7 +7,8 @@ use std::hash::BuildHasherDefault;
 use itertools::{Either, Itertools};
 use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
+use smallvec::SmallVec;
 
 use crate::ProgramEnvironment;
 use crate::subscript::PyIndex;
@@ -89,7 +90,10 @@ impl<'a, 'db> CallArgument<'a, 'db> {
             Argument::Positional => Self::Positional(types),
             Argument::Keyword(name) => Self::Keyword { name, types },
             Argument::Variadic => Self::Variadic(VariadicArgument::Type(types)),
-            Argument::Keywords => Self::Keywords(KeywordArgument::Type(types)),
+            Argument::Keywords => Self::Keywords(KeywordArgument::Type {
+                types,
+                excluded: Vec::new(),
+            }),
         }
     }
 
@@ -118,9 +122,9 @@ impl<'a, 'db> CallArgument<'a, 'db> {
             Self::Variadic(
                 VariadicArgument::Type(types) | VariadicArgument::Sequence { types, .. },
             )
-            | Self::Keywords(KeywordArgument::Type(types) | KeywordArgument::Known { types, .. }) => {
-                types
-            }
+            | Self::Keywords(
+                KeywordArgument::Type { types, .. } | KeywordArgument::Known { types, .. },
+            ) => types,
         }
     }
 
@@ -382,7 +386,11 @@ impl<'db> VariadicArgument<'db> {
 /// A double-starred argument, with operations shared by all consumers of its keyword values.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum KeywordArgument<'db> {
-    Type(CallArgumentTypes<'db>),
+    Type {
+        types: CallArgumentTypes<'db>,
+        /// Names consumed by wrappers before forwarding this mapping to a `ParamSpec`.
+        excluded: Vec<Name>,
+    },
     Known {
         types: CallArgumentTypes<'db>,
         keywords: UnpackedKeywords<'db>,
@@ -396,10 +404,30 @@ pub(crate) struct UnpackedKeywords<'db> {
     pub(crate) openness: TypedDictOpenness<'db>,
 }
 
+/// One possible mapping in a `**` argument, with the keys that can still reach `**kwargs`.
+pub(super) struct UnpackedMapping<'db> {
+    source: Type<'db>,
+    /// `None` means the key type isn't a finite set of string literals.
+    remaining: Option<FxHashSet<&'db str>>,
+}
+
+impl<'db> UnpackedMapping<'db> {
+    /// Returns the mapping type if it can supply this parameter. Removes named parameters
+    /// from the remaining keys so that only unused names can reach `**kwargs`.
+    pub(super) fn take_keyword(&mut self, name: Option<&Name>) -> Option<Type<'db>> {
+        let possible = match (&mut self.remaining, name) {
+            (Some(keys), Some(name)) => keys.remove(name.as_str()),
+            (Some(keys), None) => !keys.is_empty(),
+            (None, _) => true,
+        };
+        possible.then_some(self.source)
+    }
+}
+
 impl<'db> KeywordArgument<'db> {
     fn source_types(&self) -> &CallArgumentTypes<'db> {
         match self {
-            Self::Type(types) | Self::Known { types, .. } => types,
+            Self::Type { types, .. } | Self::Known { types, .. } => types,
         }
     }
 
@@ -416,18 +444,86 @@ impl<'db> KeywordArgument<'db> {
 
     pub(crate) fn explicit_keyword_names(&self) -> impl Iterator<Item = &Name> {
         let keys = match self {
-            Self::Type(_) => [].as_slice(),
+            Self::Type { .. } => [].as_slice(),
             Self::Known { keywords, .. } => keywords.keys.as_ref(),
         };
         keys.iter()
             .filter_map(|(name, key)| key.is_required.then_some(name))
     }
 
+    /// Removes the names that bind to the wrapper before forwarding the remaining keywords.
+    pub(super) fn remove_prefix(&mut self, prefix: &[Parameter<'db>]) {
+        match self {
+            Self::Type { excluded, .. } => {
+                excluded.extend(prefix.iter().filter_map(Parameter::keyword_name).cloned());
+            }
+            Self::Known { keywords, .. } => {
+                let mut keys = std::mem::take(&mut keywords.keys).into_vec();
+                keys.retain(|(name, _)| !prefix.iter().any(|p| p.keyword_name() == Some(name)));
+                keywords.keys = keys.into_boxed_slice();
+            }
+        }
+    }
+
+    pub(super) fn excluded_names(&self) -> &[Name] {
+        match self {
+            Self::Type { excluded, .. } => excluded,
+            Self::Known { .. } => &[],
+        }
+    }
+
+    /// Keeps each mapping in a union paired with the names its `keys()` can yield.
+    /// Looking up a name on the whole union can introduce `Unknown` from members that
+    /// cannot supply it, even when every possible value of that name is known.
+    pub(super) fn unpack_mappings(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> SmallVec<[UnpackedMapping<'db>; 1]> {
+        let source = self
+            .source_type()
+            .unwrap_or(Type::unknown())
+            .expand_top_level_aliases(db, env);
+        let members = source
+            .as_union()
+            .map_or(std::slice::from_ref(&source), |union| union.elements(db));
+        members
+            .iter()
+            .map(|&source| UnpackedMapping {
+                source,
+                remaining: self.literal_mapping_keys(db, env, source),
+            })
+            .collect()
+    }
+
+    fn literal_mapping_keys(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        source: Type<'db>,
+    ) -> Option<FxHashSet<&'db str>> {
+        if source.is_unknown() || source.as_paramspec_typevar(db).is_some() {
+            return None;
+        }
+        let mut names: FxHashSet<_> = source
+            .unpacked_key_type(db, env)?
+            .expand_top_level_aliases(db, env)
+            .string_literal_values(db)?
+            .collect();
+        for excluded in self.excluded_names() {
+            names.remove(excluded.as_str());
+        }
+        Some(names)
+    }
+
     fn expand(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Option<Vec<Self>> {
         Some(match self {
-            Self::Type(_) => expand_type(db, env, self.source_type()?)?
+            Self::Type { excluded, .. } => expand_type(db, env, self.source_type()?)?
                 .into_iter()
-                .map(|ty| Self::Type(CallArgumentTypes::new(Some(ty))))
+                .map(|ty| Self::Type {
+                    types: CallArgumentTypes::new(Some(ty)),
+                    excluded: excluded.clone(),
+                })
                 .collect(),
             Self::Known { types, keywords } => {
                 expand_elements(db, env, keywords.keys.iter().map(|(_, key)| key.value_ty))?
@@ -459,26 +555,24 @@ impl<'db> KeywordArgument<'db> {
         if let Self::Known { keywords, .. } = self {
             return Some(keywords.clone());
         }
-        let unpacked = extract_unpacked_typed_dict_from_value_type(db, env, self.source_type()?)?;
+        let mut unpacked =
+            extract_unpacked_typed_dict_from_value_type(db, env, self.source_type()?)?;
+        for name in self.excluded_names() {
+            unpacked.keys.remove(name);
+        }
         Some(UnpackedKeywords {
             keys: unpacked.keys.into_iter().collect(),
             openness: unpacked.openness,
         })
     }
 
-    pub(crate) fn value_type(
+    /// Returns the value supplied when every member of the mapping can provide this key.
+    pub(super) fn value_type(
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         name: Option<&str>,
     ) -> Type<'db> {
-        if let Self::Known { keywords, .. } = self {
-            return keywords
-                .keys
-                .iter()
-                .find_map(|(key, value)| (Some(key.as_str()) == name).then_some(value.value_ty))
-                .unwrap_or(Type::unknown());
-        }
         let Some(ty) = self.source_type() else {
             return Type::unknown();
         };
