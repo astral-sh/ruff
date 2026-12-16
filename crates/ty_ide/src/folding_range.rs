@@ -6,8 +6,7 @@ use ruff_python_ast::visitor::source_order::{
     SourceOrderVisitor, TraversalSignal, walk_body, walk_expr, walk_node,
 };
 use ruff_python_ast::{
-    AnyNodeRef, Expr, ExprAttribute, ExprCall, ExprGenerator, ExprRef, ExprSubscript, Identifier,
-    Stmt,
+    AnyNodeRef, Expr, ExprCall, ExprGenerator, ExprRef, ExprSubscript, Identifier, Stmt,
 };
 use ruff_python_trivia::{CommentLinePosition, PythonWhitespace, is_python_whitespace};
 use ruff_source_file::{LineRanges, UniversalNewlines};
@@ -200,26 +199,10 @@ impl<'a> FoldingRangeVisitor<'a> {
     }
 
     fn add_call_expression_ranges(&mut self, call: &'a ExprCall, node: AnyNodeRef<'a>) {
-        if !self.is_multiline(node.range()) {
-            return;
-        }
-
         let arguments_range = call.arguments.range();
 
         self.add_parenthesized_expression_range(call.func.as_ref().into(), node);
         self.add_delimited_expression_range(arguments_range, PARENTHESES);
-    }
-
-    fn add_attribute_expression_range(
-        &mut self,
-        attribute: &'a ExprAttribute,
-        node: AnyNodeRef<'a>,
-    ) {
-        if !self.is_multiline(node.range()) {
-            return;
-        }
-
-        self.add_parenthesized_expression_range(attribute.value.as_ref().into(), node);
     }
 
     fn add_subscript_expression_ranges(
@@ -227,10 +210,6 @@ impl<'a> FoldingRangeVisitor<'a> {
         subscript: &'a ExprSubscript,
         node: AnyNodeRef<'a>,
     ) {
-        if !self.is_multiline(node.range()) {
-            return;
-        }
-
         let search_range = TextRange::new(subscript.value.end(), node.end());
         let Some(opening) = self.find_token_start(TokenKind::Lsqb, search_range) else {
             return;
@@ -727,7 +706,7 @@ impl<'a> SourceOrderVisitor<'a> for FoldingRangeVisitor<'a> {
                 self.add_generator_expression_range(generator, node);
             }
             AnyNodeRef::ExprAttribute(attribute) => {
-                self.add_attribute_expression_range(attribute, node);
+                self.add_parenthesized_expression_range(attribute.value.as_ref().into(), node);
             }
             AnyNodeRef::ExprSubscript(subscript) => {
                 self.add_subscript_expression_ranges(subscript, node);
@@ -778,6 +757,10 @@ impl<'a> SourceOrderVisitor<'a> for FoldingRangeVisitor<'a> {
             | Expr::NoneLiteral(_)
             | Expr::EllipsisLiteral(_)
             | Expr::IpyEscapeCommand(_) => {}
+            // Check the whole expression. A call with single-line arguments can
+            // still have a multiline callable.
+            Expr::Call(_) | Expr::Attribute(_) | Expr::Subscript(_)
+                if !self.is_multiline(expr.range()) => {}
             _ => walk_expr(self, expr),
         }
     }
