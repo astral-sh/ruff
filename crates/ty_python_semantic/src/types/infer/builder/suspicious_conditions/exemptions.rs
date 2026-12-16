@@ -900,8 +900,7 @@ fn predicate_contains_special_cased_condition<'db>(
         // definition environment-dependent merely because it is reached after that call returns.
         PredicateNode::IsNonTerminalCall(_)
         | PredicateNode::ContextManagerSuppresses { .. }
-        | PredicateNode::FinallyNormalPathImpossible { .. }
-        | PredicateNode::OrPatternAlternative(_)
+        | PredicateNode::FlowAlternative(_)
         | PredicateNode::StarImportPlaceholder(_) => return false,
     };
     let file = expression.program_file(db);

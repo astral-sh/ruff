@@ -681,6 +681,29 @@ impl PlaceState {
         }
     }
 
+    /// Specializes the live definitions to a single control-flow alternative.
+    pub(super) fn restrict(
+        &mut self,
+        mut reachability: impl FnMut(ScopedReachabilityConstraintId) -> ScopedReachabilityConstraintId,
+        mut narrowing: impl FnMut(ScopedNarrowingConstraint) -> ScopedNarrowingConstraint,
+    ) {
+        for declaration in self.declarations.live_declarations.as_mut_slice() {
+            declaration.reachability_constraint = reachability(declaration.reachability_constraint);
+        }
+        self.declarations.live_declarations.retain(|declaration| {
+            declaration.reachability_constraint != ScopedReachabilityConstraintId::ALWAYS_FALSE
+        });
+        for binding in self.bindings.live_bindings.as_mut_slice() {
+            binding.reachability_constraint = reachability(binding.reachability_constraint);
+            binding.narrowing_constraint = narrowing(binding.narrowing_constraint);
+        }
+        self.bindings.live_bindings.retain(|binding| {
+            binding.reachability_constraint != ScopedReachabilityConstraintId::ALWAYS_FALSE
+        });
+        self.bindings.unbound_narrowing_constraint =
+            self.bindings.unbound_narrowing_constraint.map(narrowing);
+    }
+
     /// Add the given constraint to live bindings selected by definition ID.
     pub(super) fn record_narrowing_constraint_for_bindings(
         &mut self,

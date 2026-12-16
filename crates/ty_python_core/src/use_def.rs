@@ -264,18 +264,17 @@ use thin_vec::ThinVec;
 use crate::ast_ids::ScopedUseId;
 use crate::definition::{Definition, DefinitionCategory, DefinitionState};
 use crate::frozen::{FrozenMap, PackedIds};
+use crate::interned_nodes::ConstraintRestriction;
 use crate::member::ScopedMemberId;
 use crate::narrowing_constraints::{
     ConstraintKey, NarrowingConstraints, NarrowingConstraintsBuilder, ScopedNarrowingConstraint,
 };
 use crate::place::{PlaceExprRef, ScopedPlaceId};
-use crate::predicate::{
-    Predicate, PredicateNode, PredicateOrLiteral, Predicates, PredicatesBuilder, ScopedPredicateId,
-};
+use crate::predicate::{PredicateOrLiteral, Predicates, PredicatesBuilder, ScopedPredicateId};
 use crate::reachability_constraints::{
     ReachabilityConstraints, ReachabilityConstraintsBuilder, ScopedReachabilityConstraintId,
 };
-use crate::scope::{FileScopeId, ScopeId, ScopeKind, ScopeLaziness};
+use crate::scope::{FileScopeId, ScopeKind, ScopeLaziness};
 use crate::symbol::ScopedSymbolId;
 use crate::use_def::place_state::{
     Bindings, Declarations, EnclosingSnapshot, LiveBindingsIterator, LiveDeclaration,
@@ -2897,9 +2896,6 @@ pub(super) struct UseDefMapBuilder<'db> {
     /// Loop headers reserved before walking a loop and populated afterward.
     loop_headers: IndexVec<LoopHeaderId, LoopHeader>,
 
-    /// Whether this scope has a predicate distinguishing normal and terminal paths through `finally`.
-    has_finally_terminal_predicate: bool,
-
     /// Is this a class scope?
     is_class_scope: bool,
 
@@ -2933,7 +2929,6 @@ impl<'db> UseDefMapBuilder<'db> {
             reachable_symbol_definitions: IndexVec::new(),
             enclosing_snapshots: EnclosingSnapshots::default(),
             loop_headers: IndexVec::new(),
-            has_finally_terminal_predicate: false,
             is_class_scope: scope_kind.is_class(),
             reachability_narrowing_enabled: matches!(
                 scope_kind,
@@ -3106,36 +3101,51 @@ impl<'db> UseDefMapBuilder<'db> {
         }
     }
 
-    /// Adds a predicate that holds when no normal path reaches the `finally` suite.
-    pub(super) fn add_finally_terminal_predicate(
-        &mut self,
-        scope: ScopeId<'db>,
-    ) -> ScopedPredicateId {
-        // A deferred terminal path can reach `finally` even when the normal path cannot.
-        // Once we introduce this predicate, keep both paths' narrowing constraints
-        // when merging exception checkpoints in this scope.
-        self.has_finally_terminal_predicate = true;
-        let continuation = self.reachability;
-        self.reachability_constraints.mark_used(continuation);
-        self.predicates.add_predicate(Predicate {
-            node: PredicateNode::FinallyNormalPathImpossible {
-                scope,
-                continuation,
-            },
-            is_positive: true,
-        })
-    }
+    /// Selects the exit from a `finally` suite corresponding to one of its entry paths.
+    ///
+    /// Substitute the known outcome rather than adding another condition: the predicate is
+    /// ambiguous during inference, but on this exit we know exactly which entry was taken.
+    /// This also recovers the original narrowing when the same binding reached `finally`
+    /// with different types along the two paths.
+    pub(super) fn restrict_to_alternative(&mut self, predicate: ScopedPredicateId, value: bool) {
+        let mut restrict_reachability = ConstraintRestriction::new(predicate, value);
+        let mut restrict_narrowing = ConstraintRestriction::new(predicate, value);
+        let reachability =
+            restrict_reachability.apply(&mut self.reachability_constraints, self.reachability);
+        if reachability == ScopedReachabilityConstraintId::ALWAYS_FALSE {
+            self.mark_unreachable();
+            return;
+        }
+        self.reachability = reachability;
+        self.checkpoint_flow =
+            restrict_reachability.apply(&mut self.reachability_constraints, self.checkpoint_flow);
+        self.checkpoint_state.record_binding_change();
 
-    /// Splits the exit from `finally`, returning the terminal path and resuming the normal path.
-    pub(super) fn split_finally_paths(&mut self, predicate: ScopedPredicateId) -> FlowSnapshot {
-        let exit = self.snapshot();
-        let terminal = self.record_call_gate(predicate);
-        let terminal_exit = self.restore(exit);
-
-        let reachability = self.reachability_constraints.add_not_constraint(terminal);
-        let narrowing = self.narrowing_constraints.add_negated_atom(predicate);
-        self.record_call_constraints(reachability, narrowing);
-        terminal_exit
+        // Start a new pending path with the specialized scope reachability. Other
+        // exits can still refer to the unspecialized state at the end of cleanup.
+        let pending = self.pending_reachability.current;
+        self.pending_reachability.push(
+            ScopedReachabilityConstraintId::ALWAYS_TRUE,
+            ScopedNarrowingConstraint::ALWAYS_TRUE,
+            reachability,
+        );
+        for state in self
+            .symbol_states
+            .iter_mut()
+            .chain(self.member_states.iter_mut())
+        {
+            let place = self.pending_reachability.materialize(
+                state,
+                pending,
+                &mut self.narrowing_constraints,
+                &mut self.reachability_constraints,
+            );
+            place.restrict(
+                |root| restrict_reachability.apply(&mut self.reachability_constraints, root),
+                |root| restrict_narrowing.apply(&mut self.narrowing_constraints, root),
+            );
+            state.resume_at(self.pending_reachability.current);
+        }
     }
 
     /// Records a narrowing constraint for only the specified places.
@@ -3440,7 +3450,7 @@ impl<'db> UseDefMapBuilder<'db> {
     }
 
     /// Restricts this path to the given call outcome and returns its reachability constraint.
-    /// This also handles exception suppression and the resulting paths through `finally`.
+    /// This also handles exception suppression.
     ///
     /// Track calls separately from `checkpoint_flow` so successive calls with unchanged
     /// bindings can share an exception checkpoint.

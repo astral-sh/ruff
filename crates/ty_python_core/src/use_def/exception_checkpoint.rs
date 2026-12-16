@@ -327,9 +327,7 @@ impl UseDefMapBuilder<'_> {
     }
 
     fn can_cover_checkpoints(&self) -> bool {
-        !self.has_finally_terminal_predicate
-            && !self.reachability_constraints.is_saturated()
-            && !self.narrowing_constraints.is_saturated()
+        !self.reachability_constraints.is_saturated() && !self.narrowing_constraints.is_saturated()
     }
 }
 

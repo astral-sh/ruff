@@ -37,7 +37,7 @@ use std::cmp::Ordering;
 use ruff_index::Idx;
 
 use crate::ast_ids::ScopedUseId;
-use crate::interned_nodes::{BinaryConstraintCache, ConstraintId, InternedNodes};
+use crate::interned_nodes::{BinaryConstraintCache, ConstraintId, DecisionDiagram, InternedNodes};
 use crate::predicate::ScopedPredicateId;
 use crate::rank::RankBitBox;
 use crate::scope::FileScopeId;
@@ -427,6 +427,40 @@ impl NarrowingConstraintsBuilder {
     }
 }
 
+impl DecisionDiagram for NarrowingConstraintsBuilder {
+    type Id = ScopedNarrowingConstraint;
+
+    fn decision(&self, id: Self::Id) -> Option<(ScopedPredicateId, [Self::Id; 3])> {
+        (!id.is_terminal()).then(|| {
+            let node = self.interiors[id];
+            (node.atom, [node.if_true, node.if_uncertain, node.if_false])
+        })
+    }
+
+    fn select(&mut self, id: Self::Id, value: bool) -> Self::Id {
+        let node = self.interiors[id];
+        // The unconditional alternative applies for either value of the predicate.
+        let selected = if value { node.if_true } else { node.if_false };
+        self.add_or_constraint(selected, node.if_uncertain)
+    }
+
+    fn rebuild(
+        &mut self,
+        atom: ScopedPredicateId,
+        [if_true, if_uncertain, if_false]: [Self::Id; 3],
+    ) -> Self::Id {
+        if self.is_saturated() {
+            return ALWAYS_TRUE;
+        }
+        self.add_interior(InteriorNode {
+            atom,
+            if_true,
+            if_uncertain,
+            if_false,
+        })
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ConstraintKey {
     NarrowingConstraint(ScopedNarrowingConstraint),
@@ -438,6 +472,7 @@ pub enum ConstraintKey {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interned_nodes::ConstraintRestriction;
 
     fn predicate(index: usize) -> ScopedPredicateId {
         ScopedPredicateId::new(index)
@@ -491,6 +526,20 @@ mod tests {
                 evaluate(&constraints, formula, &values),
                 (values[0] || values[1]) && !values[2],
             );
+        }
+    }
+
+    #[test]
+    fn restriction_keeps_the_unconditional_alternative() {
+        let mut constraints = NarrowingConstraintsBuilder::default();
+        let [a, b, c] = [0, 1, 2].map(|i| constraints.add_atom(predicate(i)));
+        let a_or_b = constraints.add_or_constraint(a, b);
+        let formula = constraints.add_and_constraint(a_or_b, c);
+        let a_and_c = constraints.add_and_constraint(a, c);
+
+        for (value, expected) in [(true, c), (false, a_and_c)] {
+            let mut restriction = ConstraintRestriction::new(predicate(1), value);
+            assert_eq!(restriction.apply(&mut constraints, formula), expected);
         }
     }
 
