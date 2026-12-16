@@ -736,13 +736,9 @@ def ab(a: str):
         let result = test.signature_help().expect("Should have signature help");
         let signature = &result.signatures[0];
         assert_eq!(signature.active_parameter, Some(1));
-        let name_type = format!(
-            "{}",
-            signature.parameters[1]
-                .ty
-                .display(&test.db, &test.db.program_environment())
-        );
-        assert_eq!(name_type, "str");
+        let name_type = signature.parameters[1].ty;
+        let env = &test.db.program_environment();
+        assert_eq!(name_type.display(&test.db, env).to_string(), "str");
     }
 
     #[test]

@@ -9669,12 +9669,9 @@ fn select_paramspec_arguments<'a, 'db>(
             CallArgument::Keywords(KeywordArgument::Known { keywords, .. }) => {
                 // We can remove the wrapper's keywords even if the dictionary also
                 // contains optional or undeclared keys.
-                keywords.keys = keywords
-                    .keys
-                    .iter()
-                    .filter(|(name, _)| !prefix.iter().any(|p| p.keyword_name() == Some(name)))
-                    .cloned()
-                    .collect();
+                let mut keys = std::mem::take(&mut keywords.keys).into_vec();
+                keys.retain(|(name, _)| !prefix.iter().any(|p| p.keyword_name() == Some(name)));
+                keywords.keys = keys.into_boxed_slice();
                 has_forwarded_argument = true;
             }
             _ => {}

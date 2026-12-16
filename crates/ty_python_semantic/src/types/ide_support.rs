@@ -1192,10 +1192,7 @@ pub fn call_signature_details<'db>(
     if let Some(callable_type) = call_signature_type(model, call_expr) {
         // Use from_arguments_typed so that check_types can infer TypeVar
         // specializations from the actual argument types at this call site.
-        let call_arguments =
-            CallArguments::from_arguments_typed(db, env, &call_expr.arguments, |expression| {
-                expression.inferred_type(model)
-            });
+        let call_arguments = CallArguments::from_arguments_typed(model, &call_expr.arguments);
         let mut bindings =
             callable_type
                 .bindings(db, env)
@@ -1238,9 +1235,7 @@ fn resolve_single_overload<'db>(
     let env = &model.program_environment();
     let bindings = callable_type.bindings(db, env);
 
-    let args = CallArguments::from_arguments_typed(db, env, &call_expr.arguments, |expression| {
-        expression.inferred_type(model)
-    });
+    let args = CallArguments::from_arguments_typed(model, &call_expr.arguments);
 
     let constraints = ConstraintSetBuilder::new();
     let mut resolved: Vec<_> = bindings
@@ -1280,10 +1275,7 @@ fn full_type_bindings_for_call<'db>(
 ) -> Bindings<'db> {
     let db = model.db();
     let env = &model.program_environment();
-    let call_arguments =
-        CallArguments::from_arguments_typed(db, env, &call_expr.arguments, |expression| {
-            expression.inferred_type(model)
-        });
+    let call_arguments = CallArguments::from_arguments_typed(model, &call_expr.arguments);
     let constraints = ConstraintSetBuilder::new();
 
     func_type

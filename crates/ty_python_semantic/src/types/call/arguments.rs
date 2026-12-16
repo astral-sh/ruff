@@ -18,7 +18,7 @@ use crate::types::typed_dict::{
     union_unpacked_typed_dict_openness,
 };
 use crate::types::{IntersectionType, Type, TypeContext, UnionType, expand_type};
-use crate::{FxIndexMap, FxIndexSet};
+use crate::{FxIndexMap, FxIndexSet, HasType, SemanticModel};
 
 /// Maximum total number of expanded argument type combinations across all arguments
 /// in [`CallArgumentExpansions::iter`].
@@ -438,11 +438,9 @@ impl<'db> UnpackedKeywords<'db> {
 
             // Conversely, in `{**other, **options}`, an optional key in `options` may
             // leave an extra item from `other` in place.
+            let earlier_extra = openness.unpacked_extra_item();
             for (name, key) in unpacked.keys {
-                let previous = keys
-                    .get(&name)
-                    .copied()
-                    .or_else(|| openness.unpacked_extra_item());
+                let previous = keys.get(&name).copied().or(earlier_extra);
                 keys.insert(
                     name,
                     previous.map_or(key, |old| old.overwritten_by(db, env, key)),
@@ -472,7 +470,7 @@ impl<'db> KeywordArgument<'db> {
     /// undeclared keys.
     pub(crate) fn is_complete(&self) -> bool {
         matches!(self, Self::Known { keywords, .. }
-            if matches!(keywords.openness, TypedDictOpenness::Closed)
+            if keywords.openness.is_closed()
                 && keywords.keys.iter().all(|(_, key)| key.is_required))
     }
 
@@ -684,16 +682,15 @@ impl<'a, 'db> CallArguments<'a, 'db> {
         call_arguments
     }
 
-    /// Like [`Self::from_arguments`] but fills as much typing info in as possible.
+    /// Builds arguments for IDE queries using the inferred types of all arguments.
     ///
-    /// This currently only exists for the LSP usecase, and shouldn't be used in normal
-    /// typechecking.
+    /// During inference, use [`Self::from_arguments`] instead: the semantic model needs
+    /// inference of the enclosing scope to have completed.
     pub(crate) fn from_arguments_typed(
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
+        model: &SemanticModel<'db>,
         arguments: &'a ast::Arguments,
-        mut infer_argument_type: impl FnMut(&ast::Expr) -> Option<Type<'db>>,
     ) -> Self {
+        let infer_argument_type = |expression: &ast::Expr| expression.inferred_type(model);
         let call_arguments: Self = arguments
             .iter_source_order()
             .map(|arg_or_keyword| match arg_or_keyword {
@@ -717,7 +714,8 @@ impl<'a, 'db> CallArguments<'a, 'db> {
                 }
             })
             .collect();
-        call_arguments.with_known_unpacking(db, env, arguments, infer_argument_type)
+        let env = &model.program_environment();
+        call_arguments.with_known_unpacking(model.db(), env, arguments, infer_argument_type)
     }
 
     /// Retain the elements of collections constructed directly at an unpacking site.

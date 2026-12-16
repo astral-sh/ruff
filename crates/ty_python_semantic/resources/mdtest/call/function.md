@@ -745,22 +745,22 @@ pair(**{"x": 1}, **{"x": 2, "y": "two"})  # error: [parameter-already-assigned]
 pair(**{"z": 3, "x": 1, "y": "two"})  # error: [unknown-argument]
 ```
 
-### Copying a `TypedDict` into an immediate dictionary argument
+### Merging `TypedDict`s in an immediate dictionary argument
 
-We know the type of each keyword at the call site, even though the copy itself has type
-`dict[str, object]`.
+The merged dictionary has type `dict[str, object]`, but at the call site we know that `interval` is
+a `float` and that `label` is a `str` whether it comes from the defaults or the overrides.
 
 ```py
-from typing import TypedDict
+from typing_extensions import NotRequired, TypedDict
 
 class Options(TypedDict):
     interval: float
+    label: NotRequired[str]
 
-def start(interval: float) -> None: ...
-
-start(**Options(interval=1.0))
-start(**{**Options(interval=1.0)})
-reveal_type({**Options(interval=1.0)})  # revealed: dict[str, object]
+def start(interval: float, label: str = "") -> None: ...
+def _(defaults: Options, overrides: Options):
+    start(**{**defaults, **overrides})
+    reveal_type({**defaults, **overrides})  # revealed: dict[str, object]
 ```
 
 Within one dictionary, the last value wins. Two separate `**` arguments can't supply the same
@@ -770,14 +770,16 @@ keyword.
 def _(options: Options):
     start(**{"interval": "slow", **options})  # ok
     start(**{**options, "interval": "slow"})  # error: [invalid-argument-type]
-    start(**{**options}, **{**options})  # error: [parameter-already-assigned]
+    start(**{**options}, **{"interval": 1.0})  # error: [parameter-already-assigned]
 ```
 
 If one of the sources is an ordinary dictionary, we fall back to the type of the whole dictionary.
 
 ```py
 def _(options: Options, extra: dict[str, str]):
-    start(**{**options, **extra})  # error: [invalid-argument-type]
+    # error: [invalid-argument-type] "Expected `float`, found `object`"
+    # error: [invalid-argument-type] "Expected `str`, found `object`"
+    start(**{**options, **extra})
 ```
 
 ### Merging optional keywords
