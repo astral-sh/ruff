@@ -37,11 +37,21 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Final, Self
 
-KNOWN_PROJECTS: Final = ("flake8", "sphinx", "prefect", "trio")
+# Start NumPy first since it takes longer to check than the other projects combined.
+KNOWN_PROJECTS: Final = (
+    "numpy",
+    "flake8",
+    "sphinx",
+    "prefect",
+    "trio",
+    "pydantic",
+    "jinja",
+)
 
 
 @dataclass(slots=True, kw_only=True)
@@ -332,26 +342,28 @@ def run_memory_tests(
     old_reports_dir.mkdir(parents=True, exist_ok=True)
     new_reports_dir.mkdir(parents=True, exist_ok=True)
 
-    for project_name in KNOWN_PROJECTS:
-        project_path, ty_command = setup_project(name=project_name, dest=projects_dir)
+    # Two workers can check NumPy on both revisions while the third checks
+    # the smaller projects. Each ty process still uses a single thread.
+    with ThreadPoolExecutor(max_workers=3) as executor:
+        checks = []
+        for name in KNOWN_PROJECTS:
+            project_path, ty_command = setup_project(name=name, dest=projects_dir)
+            for ty_path, reports_dir in (
+                (old_ty, old_reports_dir),
+                (new_ty, new_reports_dir),
+            ):
+                checks.append(
+                    executor.submit(
+                        run_ty_memory_check,
+                        ty_path=ty_path,
+                        ty_command=ty_command,
+                        project_path=project_path,
+                        output_path=reports_dir / f"{name}.json",
+                    )
+                )
 
-        # Run old ty
-        old_report_path = old_reports_dir / f"{project_name}.json"
-        run_ty_memory_check(
-            ty_path=old_ty,
-            ty_command=ty_command,
-            project_path=project_path,
-            output_path=old_report_path,
-        )
-
-        # Run new ty
-        new_report_path = new_reports_dir / f"{project_name}.json"
-        run_ty_memory_check(
-            ty_path=new_ty,
-            ty_command=ty_command,
-            project_path=project_path,
-            output_path=new_report_path,
-        )
+        for check in checks:
+            check.result()
 
 
 def cmd_compare(args: argparse.Namespace) -> None:

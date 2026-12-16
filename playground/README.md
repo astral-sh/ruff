@@ -1,6 +1,6 @@
-# playground
+# Playgrounds
 
-In-browser playground for Ruff. Available [https://play.ruff.rs/](https://play.ruff.rs/).
+In-browser playgrounds for [Ruff](https://play.ruff.rs/) and [ty](https://play.ty.dev/).
 
 ## Getting started
 
@@ -8,8 +8,7 @@ Use npm 11.10.0 or newer so that the dependency cooldown in `.npmrc` is enforced
 
 Install the NPM dependencies with `npm ci --ignore-scripts`, and run the development server with
 `npm start --workspace ruff-playground` or `npm start --workspace ty-playground`.
-You may need to restart the server after making changes to Ruff or ty to re-build the WASM
-module.
+Restart the server after changing Rust code to rebuild the WASM packages.
 
 To run the datastore, which is based
 on [Workers KV](https://developers.cloudflare.com/workers/runtime-apis/kv/),

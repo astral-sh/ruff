@@ -93,7 +93,11 @@ from typing import Literal
 
 Digit = Literal[0, 1, 2, 3, 4, 5, 6, 7, 8, 9]
 
-def _(tens: Digit, ones: Digit, other_ones: Digit, missing: bool):
+class AlwaysEqual:
+    def __eq__(self, other: object) -> Literal[True]:
+        return True
+
+def _(tens: Digit, ones: Digit, other_ones: Digit, missing: bool, extra: int, match_all: AlwaysEqual):
     low = 10 * tens + ones  # 0 through 99
     high = 100 + low  # 100 through 199
     reveal_type(low != high)  # revealed: Literal[True]
@@ -101,6 +105,25 @@ def _(tens: Digit, ones: Digit, other_ones: Digit, missing: bool):
 
     if low == 42:
         reveal_type(low)  # revealed: Literal[42]
+```
+
+Membership in a fixed container can rule out disjoint values. A shared value, including an integer
+equal to a boolean, makes membership possible.
+
+```py
+    code = 100 * other_ones + low  # 0 through 999
+    outside = (1000, 1001, 1002, 1003, 1004)
+    reveal_type(code not in outside)  # revealed: Literal[True]
+    reveal_type(code in [*outside, False])  # revealed: bool
+```
+
+Other elements can change the result. An arbitrary integer might match, and a custom equality method
+can guarantee a match even after an ambiguous comparison.
+
+```py
+    reveal_type(code in {1000, 1001, 1002, 1003, 1004})  # revealed: Literal[False]
+    reveal_type(code in {1000, 1001, 1002, 1003, 1004, extra})  # revealed: bool
+    reveal_type(code in (*outside, False, match_all))  # revealed: Literal[True]
 ```
 
 If the overlap is itself wide, narrowing by builtin type can retain values outside it.
@@ -186,11 +209,12 @@ needle is longer than every haystack.
 
 ```py
 from typing import Literal
+from typing_extensions import LiteralString
 
 Letter = Literal["a", "b", "c", "d", "e", "f", "g", "h", "i"]
 ByteLetter = Literal[b"a", b"b", b"c", b"d", b"e", b"f", b"g", b"h", b"i"]
 
-def _(first: Letter, second: Letter, first_byte: ByteLetter, second_byte: ByteLetter, flag: bool):
+def _(first: Letter, second: Letter, first_byte: ByteLetter, second_byte: ByteLetter, flag: bool, literal: LiteralString):
     text = first + second
     data = first_byte + second_byte
     prefixed_text = "_" + text
@@ -208,6 +232,12 @@ When there is one shared two-letter value, equality narrows to it.
         reveal_type(text)  # revealed: Literal["ab"]
     if data == (b"ab" if flag else prefixed_data):
         reveal_type(data)  # revealed: Literal[b"ab"]
+```
+
+A `LiteralString` can match any of the concrete strings in `text`.
+
+```py
+    reveal_type(text == (literal if flag else data))  # revealed: bool
 ```
 
 A text needle is unsupported when the haystack can be `bytes`.

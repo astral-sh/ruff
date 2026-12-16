@@ -3,7 +3,7 @@ for documentation.
 """
 
 import sys
-from _typeshed import ReadableBuffer, StrOrBytesPath
+from _typeshed import FloatInt, ReadableBuffer, StrOrBytesPath
 from collections.abc import Callable
 from ssl import (
     SSLCertVerificationError as SSLCertVerificationError,
@@ -51,7 +51,7 @@ class _CertInfo(TypedDict):
     caIssuers: NotRequired[tuple[str, ...] | None]
     crlDistributionPoints: NotRequired[tuple[str, ...] | None]
 
-def RAND_add(string: str | ReadableBuffer, entropy: float, /) -> None:
+def RAND_add(string: str | ReadableBuffer, entropy: FloatInt, /) -> None:
     """Mix string into the OpenSSL PRNG state.
 
     entropy (a float) is a lower bound on the entropy contained in

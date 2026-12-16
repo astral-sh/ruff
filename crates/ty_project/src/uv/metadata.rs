@@ -23,6 +23,8 @@ pub(crate) struct UvMetadata {
     workspace_root: SystemPathBuf,
     members: Box<[WorkspaceMember]>,
     environment: Option<SystemPathBuf>,
+    /// Keyed by the uv package ID used in [`ModuleOwner::package_id`].
+    installed_packages: BTreeMap<CharStr, InstalledPackage>,
     schema: Schema,
     workspace: Option<NodeReference>,
     script: Option<PathNodeReference>,
@@ -57,13 +59,17 @@ impl UvMetadata {
 
         let workspace_root = existing_directory(metadata.workspace_root, "workspace root", system)?;
 
-        let environment = match metadata.environment {
-            Some(environment) => Some(existing_directory(
-                environment.root,
-                "environment root",
-                system,
-            )?),
-            None => None,
+        let (environment, installed_packages) = match metadata.environment {
+            Some(environment) => (
+                Some(existing_directory(
+                    environment.root,
+                    "environment root",
+                    system,
+                )?),
+                environment.packages,
+            ),
+            // With no environment there are no installed packages to attribute.
+            None => (None, BTreeMap::new()),
         };
 
         let mut module_owners = metadata.module_owners;
@@ -80,6 +86,7 @@ impl UvMetadata {
             workspace_root,
             members: metadata.members,
             environment,
+            installed_packages,
             schema: metadata.schema,
             workspace: metadata.workspace,
             script: metadata.script,
@@ -235,7 +242,7 @@ fn existing_directory(
 /// See uv's [schema documentation] and [serialization types] for the upstream format.
 ///
 /// [schema documentation]: https://docs.astral.sh/uv/reference/internals/metadata/#schema
-/// [serialization types]: https://github.com/astral-sh/uv/blob/main/crates/uv-resolver/src/lock/export/metadata.rs
+/// [serialization types]: https://github.com/astral-sh/uv/blob/main/crates/uv-lock/src/lock/export/metadata.rs
 #[derive(Deserialize)]
 struct WorkspaceMetadata {
     workspace_root: PathBuf,
@@ -261,6 +268,19 @@ struct ModuleMetadata {
 #[derive(Deserialize)]
 struct WorkspaceEnvironment {
     root: PathBuf,
+    #[serde(deserialize_with = "string_interner::deserialize_map")]
+    packages: BTreeMap<CharStr, InstalledPackage>,
+}
+
+/// The installed package's name and editability, used for import ownership.
+///
+/// For editable installs, source roots come from the resolution: the installed package's `path`
+/// points to distribution metadata instead of source code.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize, get_size2::GetSize)]
+struct InstalledPackage {
+    #[serde(deserialize_with = "string_interner::deserialize")]
+    name: CharStr,
+    editable: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize, get_size2::GetSize)]
@@ -383,6 +403,10 @@ mod tests {
         let input = serde_json::to_vec(&json!({
             "schema": {"version": "preview"},
             "workspace_root": root,
+            "environment": {
+                "root": root,
+                "packages": {(dependency_id): {"name": name, "editable": false}}
+            },
             "members": [{"id": member_id, "name": "app", "path": root}],
             "resolution": {
                 (member_id): {
@@ -405,12 +429,18 @@ mod tests {
             .module_owners
             .get_key_value(name)
             .context("expected module ownership")?;
+        let (installed_id, package) = metadata
+            .installed_packages
+            .get_key_value(dependency_id)
+            .context("expected an installed dependency")?;
 
         assert_shared(
             dependency_key,
             &metadata.resolution[member_id].dependencies[0].id,
         );
         assert_shared(dependency_key, &owners[0].package_id);
+        assert_shared(dependency_key, installed_id);
+        assert_shared(module_name, &package.name);
 
         let dependencies = metadata.dependency_metadata()?;
         assert_shared(
@@ -440,6 +470,7 @@ mod tests {
                 "workspace_root": "/app",
                 "environment": {
                     "root": "/env",
+                    "packages": {},
                     "python": { "version": "3.13.5" }
                 },
                 "schema": { "version": schema },

@@ -2,7 +2,7 @@ import builtins
 import queue
 import sys
 import threading
-from _typeshed import SupportsKeysAndGetItem, SupportsRichComparison, SupportsRichComparisonT
+from _typeshed import FloatInt, SupportsKeysAndGetItem, SupportsRichComparison, SupportsRichComparisonT
 from collections.abc import (
     Callable,
     Iterable,
@@ -71,7 +71,9 @@ class BaseProxy:
         manager_owned: bool = False,
     ) -> None: ...
     def __deepcopy__(self, memo: Any | None) -> Any: ...
-    def _callmethod(self, methodname: str, args: tuple[Any, ...] = (), kwds: dict[Any, Any] = {}) -> None:
+    def _callmethod(
+        self, methodname: str, args: tuple[Any, ...] = (), kwds: dict[str, Any] = {}
+    ) -> Any:  # returns proxied call's return value or a proxy to a new object
         """
         Try to call a method of the referent and return a copy of the result
         """
@@ -206,11 +208,11 @@ if sys.version_info >= (3, 14):
         def __contains__(self, o: object, /) -> bool: ...
         def __iter__(self) -> Iterator[_T]: ...
         def __and__(self, value: AbstractSet[object], /) -> set[_T]: ...
-        def __iand__(self, value: AbstractSet[object], /) -> Self: ...
+        def __iand__(self, value: AbstractSet[object], /) -> Self: ...  # type: ignore[override]
         def __or__(self, value: AbstractSet[_S], /) -> set[_T | _S]: ...
         def __ior__(self, value: AbstractSet[_T], /) -> Self: ...  # type: ignore[override,misc]
         def __sub__(self, value: AbstractSet[_T | None], /) -> set[_T]: ...
-        def __isub__(self, value: AbstractSet[object], /) -> Self: ...
+        def __isub__(self, value: AbstractSet[object], /) -> Self: ...  # type: ignore[override]
         def __xor__(self, value: AbstractSet[_S], /) -> set[_T | _S]: ...
         def __ixor__(self, value: AbstractSet[_T], /) -> Self: ...  # type: ignore[override,misc]
         def __le__(self, value: AbstractSet[object], /) -> bool: ...
@@ -218,9 +220,9 @@ if sys.version_info >= (3, 14):
         def __ge__(self, value: AbstractSet[object], /) -> bool: ...
         def __gt__(self, value: AbstractSet[object], /) -> bool: ...
         def __eq__(self, value: object, /) -> bool: ...
-        def __rand__(self, value: AbstractSet[object], /) -> set[_T]: ...
+        def __rand__(self, value: AbstractSet[object], /) -> set[_T]: ...  # type: ignore[override]
         def __ror__(self, value: AbstractSet[_S], /) -> set[_T | _S]: ...  # type: ignore[misc]
-        def __rsub__(self, value: AbstractSet[_T], /) -> set[_T]: ...
+        def __rsub__(self, value: AbstractSet[_T], /) -> set[_T]: ...  # type: ignore[override]
         def __rxor__(self, value: AbstractSet[_S], /) -> set[_T | _S]: ...  # type: ignore[override,misc]
         def __class_getitem__(cls, item: Any, /) -> GenericAlias: ...
 
@@ -364,7 +366,7 @@ class BaseManager:
             serializer: str = "pickle",
             ctx: BaseContext | None = None,
             *,
-            shutdown_timeout: float = 1.0,
+            shutdown_timeout: FloatInt = 1.0,
         ) -> None: ...
     else:
         def __init__(
@@ -391,7 +393,7 @@ class BaseManager:
         """
 
     shutdown: _Finalize  # only available after start() was called
-    def join(self, timeout: float | None = None) -> None:  # undocumented
+    def join(self, timeout: FloatInt | None = None) -> None:  # undocumented
         """
         Join the manager process (if it has been spawned)
         """
@@ -429,7 +431,7 @@ class SyncManager(BaseManager):
     """
 
     def Barrier(
-        self, parties: int, action: Callable[[], None] | None = None, timeout: float | None = None
+        self, parties: int, action: Callable[[], None] | None = None, timeout: FloatInt | None = None
     ) -> threading.Barrier: ...
     def BoundedSemaphore(self, value: int = 1) -> threading.BoundedSemaphore: ...
     def Condition(self, lock: threading.Lock | threading._RLock | None = None) -> threading.Condition: ...

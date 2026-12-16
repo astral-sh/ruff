@@ -58,7 +58,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             let Some(class) = base.into_class() else {
                 continue;
             };
-            let Some((class_literal, _)) = class.static_class_literal(db) else {
+            let Some(class_literal) = class.static_class_literal(db) else {
                 continue;
             };
 
@@ -117,7 +117,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 .nominal_class(db, env)
                 .or_else(|| object_ty.to_class_type(db))
                 .and_then(|cls| cls.static_class_literal(db))
-                .is_some_and(|(class_literal, _)| class_literal.is_dataclass_like(db));
+                .is_some_and(|class_literal| class_literal.is_dataclass_like(db));
             let Some(builder) = self
                 .context
                 .report_lint(&INVALID_ASSIGNMENT, target.range())
@@ -165,7 +165,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             return true;
         }
 
-        if let Some((class_literal, _)) = class_ty.static_class_literal(db) {
+        if let Some(class_literal) = class_ty.static_class_literal(db) {
             if owner_and_declaration.is_some_and(|(owner, _)| owner != class_literal) {
                 // Name mangling gives each class its own attribute for this spelling.
                 if is_mangled_private(attribute) {

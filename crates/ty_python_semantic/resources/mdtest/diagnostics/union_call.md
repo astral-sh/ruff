@@ -1,7 +1,5 @@
 # Calling a union of function types
 
-<!-- snapshot-diagnostics -->
-
 ```toml
 [environment]
 python-version = "3.12"
@@ -21,9 +19,33 @@ def _(flag: bool):
         f = f1
     else:
         f = f2
-    # error: [too-many-positional-arguments]
-    # error: [invalid-argument-type]
+    # snapshot: too-many-positional-arguments
+    # snapshot: invalid-argument-type
     x = f(3)
+```
+
+```snapshot
+error[invalid-argument-type]: Argument to function `f2` is incorrect
+  --> src/mdtest_snippet.py:14:11
+   |
+14 |     x = f(3)
+   |           ^ Expected `str`, found `Literal[3]`
+info: Function defined here
+ --> src/mdtest_snippet.py:4:5
+  |
+4 | def f2(name: str) -> int:
+  |     ^^ --------- Parameter declared here
+info: Union variant `def f2(name: str) -> int` is incompatible with this call site
+info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int)`
+
+
+error[too-many-positional-arguments]: Too many positional arguments to function `f1`: expected 0, got 1
+  --> src/mdtest_snippet.py:14:11
+   |
+14 |     x = f(3)
+   |           ^
+info: Union variant `def f1() -> int` is incompatible with this call site
+info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int)`
 ```
 
 ## Multiple variants but only one is invalid
@@ -45,8 +67,23 @@ def _(flag: bool):
         f = f1
     else:
         f = f2
-    # error: [invalid-argument-type]
+    # snapshot: invalid-argument-type
     x = f(3)
+```
+
+```snapshot
+error[invalid-argument-type]: Argument to function `f2` is incorrect
+  --> src/mdtest_snippet.py:13:11
+   |
+13 |     x = f(3)
+   |           ^ Expected `str`, found `Literal[3]`
+info: Function defined here
+ --> src/mdtest_snippet.py:4:5
+  |
+4 | def f2(name: str) -> int:
+  |     ^^ --------- Parameter declared here
+info: Union variant `def f2(name: str) -> int` is incompatible with this call site
+info: Attempted to call union type `(def f1(a: int) -> int) | (def f2(name: str) -> int)`
 ```
 
 ## Try to cover all possible reasons
@@ -109,15 +146,119 @@ def _(n: int):
         f = f6
     else:
         f = PossiblyNotCallable()
-    # error: [too-many-positional-arguments]
-    # error: [invalid-argument-type] "Argument to function `f2` is incorrect: Expected `str`, found `Literal[3]`"
-    # error: [missing-argument]
-    # error: [invalid-argument-type] "Argument to function `f4` is incorrect: Argument type `Literal[3]` does not satisfy upper bound `str` of type variable `T`"
-    # error: [invalid-argument-type] "Argument to function `f5` is incorrect: Expected `str`, found `Literal[3]`"
-    # error: [no-matching-overload] "No overload of function `f6` matches arguments"
-    # error: [not-callable] "Object of type `Literal[5]` is not callable"
-    # error: [not-callable] "Object of type `PossiblyNotCallable` is not callable (possibly missing `__call__` method)"
+    # snapshot: too-many-positional-arguments
+    # snapshot: invalid-argument-type
+    # snapshot: missing-argument
+    # snapshot: invalid-argument-type
+    # snapshot: invalid-argument-type
+    # snapshot: no-matching-overload
+    # snapshot: not-callable
+    # snapshot: not-callable
     x = f(3)
+```
+
+```snapshot
+error[missing-argument]: No argument provided for required parameter `b` of function `f3`
+  --> src/mdtest_snippet.py:60:9
+   |
+60 |     x = f(3)
+   |         ^^^^
+info: Union variant `def f3(a: int, b: int) -> int` is incompatible with this call site
+info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int) | (def f3(a: int, b: int) -> int) | ... omitted 5 union elements`
+
+
+error[no-matching-overload]: No overload of function `f6` matches arguments
+  --> src/mdtest_snippet.py:60:9
+   |
+60 |     x = f(3)
+   |         ^^^^
+info: First overload defined here
+  --> src/mdtest_snippet.py:23:1
+   |
+23 | / @overload
+24 | | def f6() -> None: ...
+   | |_____________________^ First overload defined here
+info: Possible overloads for function `f6`:
+info:   () -> None
+info:   (x: str, y: str) -> str
+info: Overload implementation defined here
+  --> src/mdtest_snippet.py:27:5
+   |
+27 | def f6(x: str | None = None, y: str | None = None) -> str | None:
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+info: Union variant `Overload[() -> None, (x: str, y: str) -> str]` is incompatible with this call site
+info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int) | (def f3(a: int, b: int) -> int) | ... omitted 5 union elements`
+
+
+error[not-callable]: Object of type `Literal[5]` is not callable
+  --> src/mdtest_snippet.py:60:9
+   |
+60 |     x = f(3)
+   |         ^^^^
+info: Union variant `Literal[5]` is incompatible with this call site
+info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int) | (def f3(a: int, b: int) -> int) | ... omitted 5 union elements`
+
+
+error[not-callable]: Object of type `PossiblyNotCallable` is not callable (possibly missing `__call__` method)
+  --> src/mdtest_snippet.py:60:9
+   |
+60 |     x = f(3)
+   |         ^^^^
+info: Union variant `PossiblyNotCallable` is incompatible with this call site
+info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int) | (def f3(a: int, b: int) -> int) | ... omitted 5 union elements`
+
+
+error[invalid-argument-type]: Argument to function `f2` is incorrect
+  --> src/mdtest_snippet.py:60:11
+   |
+60 |     x = f(3)
+   |           ^ Expected `str`, found `Literal[3]`
+info: Function defined here
+ --> src/mdtest_snippet.py:7:5
+  |
+7 | def f2(name: str) -> int:
+  |     ^^ --------- Parameter declared here
+info: Union variant `def f2(name: str) -> int` is incompatible with this call site
+info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int) | (def f3(a: int, b: int) -> int) | ... omitted 5 union elements`
+
+
+error[invalid-argument-type]: Argument to function `f4` is incorrect
+  --> src/mdtest_snippet.py:60:11
+   |
+60 |     x = f(3)
+   |           ^ Argument type `Literal[3]` does not satisfy upper bound `str` of type variable `T`
+info: Type variable defined here
+  --> src/mdtest_snippet.py:13:8
+   |
+13 | def f4[T: str](x: T) -> int:
+   |        ^^^^^^
+info: Union variant `def f4[T](x: T) -> int` is incompatible with this call site
+info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int) | (def f3(a: int, b: int) -> int) | ... omitted 5 union elements`
+
+
+error[invalid-argument-type]: Argument to function `f5` is incorrect
+  --> src/mdtest_snippet.py:60:11
+   |
+60 |     x = f(3)
+   |           ^ Expected `str`, found `Literal[3]`
+info: Matching overload defined here
+  --> src/mdtest_snippet.py:19:5
+   |
+19 | def f5(x: str) -> str: ...
+   |     ^^ ------ Parameter declared here
+info: Non-matching overloads for function `f5`:
+info:   () -> None
+info: Union variant `Overload[() -> None, (x: str) -> str]` is incompatible with this call site
+info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int) | (def f3(a: int, b: int) -> int) | ... omitted 5 union elements`
+
+
+error[too-many-positional-arguments]: Too many positional arguments to function `f1`: expected 0, got 1
+  --> src/mdtest_snippet.py:60:11
+   |
+60 |     x = f(3)
+   |           ^
+info: Union variant `def f1() -> int` is incompatible with this call site
+info: Attempted to call union type `(def f1() -> int) | (def f2(name: str) -> int) | (def f3(a: int, b: int) -> int) | ... omitted 5 union elements`
 ```
 
 ### Cover keyword argument related reasons
@@ -134,9 +275,28 @@ def _(n: int):
         f = f1
     else:
         f = any
-    # error: [parameter-already-assigned]
-    # error: [unknown-argument]
+    # snapshot: parameter-already-assigned
+    # snapshot: unknown-argument
     y = f("foo", name="bar", unknown="quux")
+```
+
+```snapshot
+error[parameter-already-assigned]: Multiple values provided for parameter `name` of function `f1`
+  --> src/mdtest_snippet.py:14:18
+   |
+14 |     y = f("foo", name="bar", unknown="quux")
+   |                  ^^^^^^^^^^
+info: Union variant `def f1(name: str) -> int` is incompatible with this call site
+info: Attempted to call union type `(def f1(name: str) -> int) | (def any(...) -> int)`
+
+
+error[unknown-argument]: Argument `unknown` does not match any known parameter of function `f1`
+  --> src/mdtest_snippet.py:14:30
+   |
+14 |     y = f("foo", name="bar", unknown="quux")
+   |                              ^^^^^^^^^^^^^^
+info: Union variant `def f1(name: str) -> int` is incompatible with this call site
+info: Attempted to call union type `(def f1(name: str) -> int) | (def any(...) -> int)`
 ```
 
 ### Truncation for long unions and literals
@@ -159,8 +319,21 @@ def f1(x: Union[Literal[1, 2, 3, 4, 5, 6, 7, 8], A, B, C, D, E, F]) -> int:
 
 def _(n: int):
     x = n
-    # error: [invalid-argument-type]
+    # snapshot: invalid-argument-type
     f1(x)
+```
+
+```snapshot
+error[invalid-argument-type]: Argument to function `f1` is incorrect
+  --> src/mdtest_snippet.py:16:8
+   |
+16 |     f1(x)
+   |        ^ Expected `Literal[1, 2, 3, 4, 5, ... omitted 3 literals] | A | B | ... omitted 4 union elements`, found `int`
+info: Function defined here
+  --> src/mdtest_snippet.py:10:5
+   |
+10 | def f1(x: Union[Literal[1, 2, 3, 4, 5, 6, 7, 8], A, B, C, D, E, F]) -> int:
+   |     ^^ ----------------------------------------------------------- Parameter declared here
 ```
 
 ### Attribute access on a typevar with multiple bounds
@@ -179,8 +352,23 @@ class B:
 T = TypeVar("T", A, B)
 
 def _(x: T, y: int) -> T:
-    # error: [invalid-argument-type]
+    # snapshot: invalid-argument-type
     return x.foo(y)
+```
+
+```snapshot
+error[invalid-argument-type]: Argument to bound method `B.foo` is incorrect
+  --> src/mdtest_snippet.py:15:18
+   |
+15 |     return x.foo(y)
+   |                  ^ Expected `str`, found `int`
+info: Method defined here
+ --> src/mdtest_snippet.py:8:9
+  |
+8 |     def foo(self, x: str) -> Self:
+  |         ^^^       ------ Parameter declared here
+info: Union variant `bound method T@_ when B.foo(x: str) -> T@_` is incompatible with this call site
+info: Attempted to call union type `(bound method T@_ when A.foo(x: int) -> T@_) | (bound method T@_ when B.foo(x: str) -> T@_)`
 ```
 
 ## Union with overloaded method and incompatible variant
@@ -197,7 +385,33 @@ We should only report the specific error for the incompatible variant (`invalid-
 
 ```py
 def _(x: bytes | str | int):
-    # error: [invalid-argument-type]
-    # error: [missing-union-attribute]
+    # snapshot: invalid-argument-type
+    # snapshot: missing-union-attribute
     x.split(" ")
+```
+
+```snapshot
+error[missing-union-attribute]: Attribute `split` is not defined on `int` in union `bytes | str | int`
+ --> src/mdtest_snippet.py:4:5
+  |
+4 |     x.split(" ")
+  |     ^^^^^^^
+
+
+error[invalid-argument-type]: Argument to bound method `bytes.split` is incorrect
+ --> src/mdtest_snippet.py:4:13
+  |
+4 |     x.split(" ")
+  |             ^^^ Expected `Buffer | None`, found `Literal[" "]`
+info: type `Literal[" "]` is not assignable to any element of the union `Buffer | None`
+info: ├── type `Literal[" "]` is not assignable to protocol `Buffer`
+info: │   └── protocol member `__buffer__` is not defined on type `Literal[" "]`
+info: └── ... omitted 1 union element without additional context
+info: Method defined here
+    --> stdlib/builtins.pyi:1875:9
+     |
+1875 |     def split(self, sep: ReadableBuffer | None = None, maxsplit: SupportsIndex = -1) -> list[bytes]:
+     |         ^^^^^       --------------------------------- Parameter declared here
+info: Union variant `bound method bytes.split(sep: Buffer | None = None, maxsplit: SupportsIndex = -1) -> list[bytes]` is incompatible with this call site
+info: Attempted to call union type `(bound method bytes.split(sep: Buffer | None = None, maxsplit: SupportsIndex = -1) -> list[bytes]) | (bound method str.split(sep: str | None = None, maxsplit: SupportsIndex = -1) -> list[str])`
 ```

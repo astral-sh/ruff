@@ -1,14 +1,6 @@
-## What it does
+## What it did
 
-Checks for type guard function calls without a valid target.
-
-## Why is this bad?
-
-The first non-keyword non-variadic argument to a type guard function
-is its target and must map to a symbol.
-
-Starred (`is_str(*a)`), literal (`is_str(42)`) and other non-symbol-like
-expressions are invalid as narrowing targets.
+Checked for type guard function calls without a valid target.
 
 ## Examples
 

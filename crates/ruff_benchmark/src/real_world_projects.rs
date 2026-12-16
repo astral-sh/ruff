@@ -19,8 +19,8 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use ruff_db::diagnostic::DiagnosticId;
 use ruff_db::system::{MemoryFileSystem, SystemPath, SystemPathBuf};
-use ty_project::ProjectDatabase;
 use ty_project::metadata::python_version::SupportedPythonVersion;
+use ty_project::{Db, ProjectDatabase};
 
 use crate::checkout::checkout_project;
 
@@ -29,6 +29,9 @@ pub const TY_ECOSYSTEM_PIN: &str = "2026-06-17T06:46:32Z";
 /// Check a benchmark project, allowing type errors but rejecting internal and I/O errors.
 #[track_caller]
 pub fn check_project(db: &ProjectDatabase, project_name: &str) {
+    // Include indexing in the measurement and finish it before checking, as the CLI does.
+    db.project().files(db);
+
     for diagnostic in db.check() {
         assert!(
             !diagnostic.severity().is_fatal() && !matches!(diagnostic.id(), DiagnosticId::Io),

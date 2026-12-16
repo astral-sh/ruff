@@ -31,7 +31,7 @@ use crate::{AlwaysFixableViolation, Edit, Fix};
 /// This rule's fix is marked as unsafe if it would delete any comments
 /// within the parentheses range.
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.273", category = Category::Style)]
+#[violation_metadata(stable_since = "v0.0.273", category = Category::Formatting)]
 pub(crate) struct UnnecessaryClassParentheses;
 
 impl AlwaysFixableViolation for UnnecessaryClassParentheses {

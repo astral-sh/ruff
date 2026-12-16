@@ -155,11 +155,6 @@ class StringizedReferencesCanBeFixed:
         x = cast("list[tuple[S, S]]", self)
         return x
 
-class ButStrangeStringizedReferencesCannotBeFixed:
-    def m[_T](self: _T) -> _T:
-        x = cast('list[_\x54]', self)
-        return x
-
 class DeletionsAreNotTouched:
     def m[S](self: S) -> S:
         # `S` is not a local variable here, and `del` can only be used with local variables,

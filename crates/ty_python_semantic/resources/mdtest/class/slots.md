@@ -362,6 +362,22 @@ reveal_type(IndirectDictionarySlots().value)  # revealed: Unknown
 IndirectDictionarySlots().missing  # error: [missing-attribute]
 ```
 
+## Recursive slot declarations
+
+In this stub, `name` refers to itself through an instance. We can still infer the fallback slot name
+and expose its descriptor on the class.
+
+```pyi
+instance: Slotted
+
+class Slotted:
+    name = instance.name
+    __slots__ = name or "value"
+
+reveal_type(Slotted.__slots__)  # revealed: Literal["value"]
+reveal_type(Slotted.value)  # revealed: MemberDescriptorType
+```
+
 ## Mutated slot declarations
 
 Slot names are taken from the original literal. Later changes to that literal are not evaluated, so
@@ -1103,6 +1119,21 @@ class Child(Base):
         self.Inner: type[Base.Inner] = Base.Inner  # error: [missing-slot]
 ```
 
+## A lambda in a class-body loop can use a slot name locally
+
+The assignment expression binds `reset` inside the lambda, so it doesn't conflict with the slot.
+
+```py
+class Queue:
+    __slots__ = ("reset",)
+
+    for _ in (1,):
+        push = lambda: (reset := 1)
+
+reveal_type(Queue.reset)  # revealed: MemberDescriptorType
+Queue().reset = 1
+```
+
 ## Class attributes cannot have the same name as a slot
 
 Assigning to a slot name in the class body prevents Python from creating the class.
@@ -1143,4 +1174,25 @@ class TypeCheckingOnly:
 
     if TYPE_CHECKING:
         value: ClassVar[int] = 1
+```
+
+## A global write in a method does not hide a slot
+
+A slot remains accessible on the class and its instances when a method writes to a global of the
+same name.
+
+```py
+reset = False
+
+class Queue:
+    __slots__ = ("reset",)
+
+    def push(self):
+        global reset
+        reset = True
+
+reveal_type(Queue.reset)  # revealed: MemberDescriptorType
+queue = Queue()
+queue.reset = False
+reveal_type(queue.reset)  # revealed: Literal[False]
 ```

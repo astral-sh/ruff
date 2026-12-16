@@ -28,7 +28,7 @@ use ty_python_semantic::{
 #[derive(Clone)]
 pub(crate) struct Db {
     storage: salsa::Storage<Self>,
-    files: Files,
+    files: Arc<Files>,
     system: MdtestSystem,
     vendored: VendoredFileSystem,
     settings: Option<Settings>,
@@ -46,7 +46,7 @@ impl Db {
                 }
             }))),
             vendored,
-            files: Files::default(),
+            files: Arc::default(),
             settings: None,
         };
 
@@ -153,6 +153,10 @@ impl SemanticDb for Db {
 
     fn program_file(&self, file: File) -> ProgramFile<'_> {
         self.program().program_file(self, file)
+    }
+
+    fn project_root(&self, _file: File) -> &SystemPath {
+        SystemPath::new("/src")
     }
 
     fn python_version_with_source(&self, _file: File) -> &PythonVersionWithSource {

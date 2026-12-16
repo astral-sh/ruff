@@ -10,7 +10,9 @@ use crate::{
         FunctionType, InternedType, KnownBoundMethodType, KnownClass, KnownInstanceType,
         LiteralValueTypeKind, MemberLookupPolicy, Parameter, Parameters, Signature,
         SubclassOfInner, Type, TypeContext, TypeMapping, TypeVarBoundOrConstraints, UnionType,
-        constraints::{ConstraintSet, IteratorConstraintsExtension},
+        constraints::{
+            CollectConstraints, ConstraintGoal, ConstraintSet, IteratorConstraintsExtension,
+        },
         cyclic::ActiveRecursionDetector,
         function::OverloadLiteral,
         known_instance::{FunctoolsPartialInstance, MethodWrapperKind},
@@ -42,10 +44,6 @@ impl<'db> Type<'db> {
             Type::TypeAlias(alias) => alias.value_type(db).is_function_like(db),
             _ => self.function_like_kind(db).is_some(),
         }
-    }
-
-    pub(super) fn is_classmethod(self, db: &'db dyn Db) -> bool {
-        self.function_like_kind(db) == Some(CallableTypeKind::ClassMethodLike)
     }
 
     /// Returns the function exposed by descriptor access or a bound method's `__func__`.
@@ -89,24 +87,25 @@ impl<'db> Type<'db> {
             _ => {}
         }
         let kind = self.function_like_kind(db)?;
-        let receiver = match kind {
+        let (function, receiver) = match kind {
             CallableTypeKind::StaticMethodLike => return Some(self.underlying_function(db)),
-            CallableTypeKind::ClassMethodLike => owner
-                .filter(|owner| !owner.is_none(db))
-                .or_else(|| instance.map(|instance| instance.to_meta_type(db, env))),
-            _ => instance,
+            CallableTypeKind::ClassMethodLike => (
+                self.underlying_function(db),
+                owner
+                    .filter(|owner| !owner.is_none(db))
+                    .or_else(|| instance.map(|instance| instance.to_meta_type(db, env))),
+            ),
+            _ => (self, instance),
         };
-        Some(receiver.map_or_else(
-            || self.underlying_function(db),
-            |receiver| {
-                Type::BoundMethod(super::BoundMethodType::from_callable(
-                    db,
-                    self,
-                    env.program(db),
-                    receiver,
-                ))
-            },
-        ))
+        Some(receiver.map_or(function, |receiver| {
+            Type::BoundMethod(super::BoundMethodType::from_callable(
+                db,
+                function,
+                env.program(db),
+                receiver,
+                kind,
+            ))
+        }))
     }
 
     /// Return a type that represents the "contract" that a callable must satisfy when attempting
@@ -329,7 +328,13 @@ impl<'db> Type<'db> {
 
             Type::NewTypeInstance(newtype) => newtype
                 .concrete_base_type(db)
-                .try_upcast_to_callable_with_policy_and_context(db, env, policy, context, receiver),
+                .try_upcast_to_callable_with_policy_and_context(
+                    db,
+                    env,
+                    policy,
+                    context,
+                    Some(receiver.unwrap_or(self)),
+                ),
 
             Type::SubclassOf(subclass_of_ty) if policy == UpcastPolicy::Sound => {
                 Some(CallableTypes::one(CallableType::function_like(
@@ -1195,12 +1200,29 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         source: CallableType<'db>,
         target: CallableType<'db>,
     ) -> ConstraintSet<'db, 'c> {
+        let Ok(result) = self.check_callable_pair_with_goal(db, source, target, CollectConstraints);
+        result
+    }
+
+    pub(super) fn check_callable_pair_with_goal<G: ConstraintGoal<'db, 'c>>(
+        &self,
+        db: &'db dyn Db,
+        source: CallableType<'db>,
+        target: CallableType<'db>,
+        goal: G,
+    ) -> Result<ConstraintSet<'db, 'c>, G::Break> {
         if target.runtime_class(db).is_some()
             && target.runtime_class(db) != source.runtime_class(db)
         {
-            return self.never();
+            return Ok(self.never());
         }
-        self.check_callable_signature_pair(db, source.signatures(db), target.signatures(db))
+        self.query_callable_signatures(
+            db,
+            &source.signatures(db).overloads,
+            &target.signatures(db).overloads,
+            None,
+            goal,
+        )
     }
 
     pub(super) fn check_callables_vs_callable(

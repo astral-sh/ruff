@@ -277,12 +277,18 @@ pub enum KnownModule {
     #[strum(serialize = "struct", serialize = "_struct")]
     Struct,
     // Third-party modules
+    Attr,
+    Attrs,
     #[strum(serialize = "django.db.models.base")]
     DjangoDbModelsBase,
     #[strum(serialize = "django.db.models.fields")]
     DjangoDbModelsFields,
     #[strum(serialize = "django.db.models.fields.related")]
     DjangoDbModelsFieldsRelated,
+    #[strum(serialize = "django.forms.models")]
+    DjangoFormsModels,
+    #[strum(serialize = "factory.base")]
+    FactoryBase,
     #[strum(serialize = "pydantic.config")]
     PydanticConfig,
     #[strum(serialize = "pydantic.fields")]
@@ -298,12 +304,19 @@ pub enum KnownModule {
     #[strum(serialize = "pydantic.types")]
     PydanticTypes,
     Pytest,
+    /// Defines the `pytest_asyncio.fixture` decorator.
+    #[strum(serialize = "pytest_asyncio.plugin")]
+    PytestAsyncioPlugin,
     #[strum(serialize = "_pytest.config")]
     PytestConfig,
     #[strum(serialize = "_pytest.fixtures")]
     PytestFixtures,
     #[strum(serialize = "_pytest.mark.structures")]
     PytestMarkStructures,
+    #[strum(serialize = "_pytest.outcomes")]
+    PytestOutcomes,
+    #[strum(serialize = "sqlmodel.main")]
+    SqlModelMain,
 }
 
 impl KnownModule {
@@ -342,9 +355,13 @@ impl KnownModule {
             Self::Templatelib => "string.templatelib",
             Self::Numbers => "numbers",
             Self::Struct => "struct",
+            Self::Attr => "attr",
+            Self::Attrs => "attrs",
             Self::DjangoDbModelsBase => "django.db.models.base",
             Self::DjangoDbModelsFields => "django.db.models.fields",
             Self::DjangoDbModelsFieldsRelated => "django.db.models.fields.related",
+            Self::DjangoFormsModels => "django.forms.models",
+            Self::FactoryBase => "factory.base",
             Self::PydanticConfig => "pydantic.config",
             Self::PydanticFields => "pydantic.fields",
             Self::PydanticFunctionalValidators => "pydantic.functional_validators",
@@ -353,9 +370,12 @@ impl KnownModule {
             Self::PydanticSettingsMain => "pydantic_settings.main",
             Self::PydanticTypes => "pydantic.types",
             Self::Pytest => "pytest",
+            Self::PytestAsyncioPlugin => "pytest_asyncio.plugin",
             Self::PytestConfig => "_pytest.config",
             Self::PytestFixtures => "_pytest.fixtures",
             Self::PytestMarkStructures => "_pytest.mark.structures",
+            Self::PytestOutcomes => "_pytest.outcomes",
+            Self::SqlModelMain => "sqlmodel.main",
         }
     }
 
@@ -379,9 +399,13 @@ impl KnownModule {
     /// Return `true` if this module is provided by a supported third-party package.
     pub const fn is_third_party(self) -> bool {
         match self {
-            Self::DjangoDbModelsBase
+            Self::Attr
+            | Self::Attrs
+            | Self::DjangoDbModelsBase
             | Self::DjangoDbModelsFields
             | Self::DjangoDbModelsFieldsRelated
+            | Self::DjangoFormsModels
+            | Self::FactoryBase
             | Self::PydanticConfig
             | Self::PydanticFields
             | Self::PydanticFunctionalValidators
@@ -390,9 +414,12 @@ impl KnownModule {
             | Self::PydanticSettingsMain
             | Self::PydanticTypes
             | Self::Pytest
+            | Self::PytestAsyncioPlugin
             | Self::PytestConfig
             | Self::PytestFixtures
-            | Self::PytestMarkStructures => true,
+            | Self::PytestMarkStructures
+            | Self::PytestOutcomes
+            | Self::SqlModelMain => true,
             Self::Builtins
             | Self::Enum
             | Self::Types

@@ -6,7 +6,7 @@ python-version = "3.13"
 python-platform = "linux"
 
 [project]
-dependencies = ["pydantic==2.13.4", "pydantic-settings==2.14.2"]
+dependencies = ["pydantic==2.14.4", "pydantic-settings==2.16.4"]
 ```
 
 ## Basic model
@@ -20,7 +20,7 @@ class User(BaseModel):
     id: int
     name: str
 
-reveal_type(User.__init__)  # revealed: (self: User, *, id: LaxInt, name: LaxStr, **extra: Any) -> None
+reveal_type(User.__init__)  # revealed: (self: User, /, *, id: LaxInt, name: LaxStr, **extra: Any) -> None
 
 user = User(id=1, name="John Doe")
 reveal_type(user.id)  # revealed: int
@@ -28,6 +28,21 @@ reveal_type(user.name)  # revealed: str
 
 # error: [missing-argument] "No argument provided for required parameter `name`"
 invalid_user = User(id=2)
+```
+
+## Field named `self`
+
+The constructor's receiver is positional-only, so `self` can be used as a field name:
+
+```py
+from pydantic import BaseModel
+
+class Links(BaseModel):
+    self: str
+
+links = Links(self="/items")
+reveal_type(links.self)  # revealed: str
+Links(self=1)  # error: [invalid-argument-type]
 ```
 
 ## Usage of `Field`
@@ -43,7 +58,7 @@ class Product(BaseModel):
     tags: list[str] = Field(default_factory=list)
     internal_price_cent: int = Field(gt=0, alias="price_cent")
 
-# revealed: (self: Product, *, name: LaxStr, tags: Iterable[LaxStr] = ..., price_cent: LaxInt, **extra: Any) -> None
+# revealed: (self: Product, /, *, name: LaxStr, tags: Iterable[LaxStr] = ..., price_cent: LaxInt, **extra: Any) -> None
 reveal_type(Product.__init__)
 
 product = Product(name="Laptop", price_cent=999_00)
@@ -399,7 +414,7 @@ from pydantic import BaseModel
 class Model(BaseModel):
     value: AliasedDatetime
 
-reveal_type(Model.__init__)  # revealed: (self: Model, *, value: LaxDatetime, **extra: Any) -> None
+reveal_type(Model.__init__)  # revealed: (self: Model, /, *, value: LaxDatetime, **extra: Any) -> None
 ```
 
 For collections, we widen something like `list[int]` to `Iterable[LaxInt]`. Pydantic can coerce a
@@ -412,8 +427,9 @@ For mappings, we do the same, but only widen the value type, since `Mapping` is 
 type. This can (in principle) lead to false positives, as documented in a comment below.
 
 ```py
-from collections import deque
-from collections.abc import Mapping
+from collections import OrderedDict, defaultdict, deque
+from collections.abc import Generator, Mapping, MutableMapping, MutableSequence, MutableSet, Set
+from typing import AbstractSet
 
 class LaxListInt(BaseModel):
     value: list[int]
@@ -439,6 +455,26 @@ LaxListInt(value="abc")
 def _(list_int: list[int]):
     LaxListInt(value=list_int)
 
+class LaxAbstractSet(BaseModel):
+    value: Set[int]
+    alias: AbstractSet[int]
+
+LaxAbstractSet(value=["1"], alias={2})
+LaxAbstractSet(value=42, alias={2})  # error: [invalid-argument-type]
+LaxAbstractSet(value={1}, alias=[None])  # error: [invalid-argument-type]
+
+class LaxIterables(BaseModel):
+    items: MutableSet[int]
+    sequence: MutableSequence[int]
+    generator: Generator[int, None, None]
+
+LaxIterables(items=["1"], sequence=("2",), generator=["3"])
+LaxIterables(
+    items=[None],  # error: [invalid-argument-type]
+    sequence=[None],  # error: [invalid-argument-type]
+    generator=[None],  # error: [invalid-argument-type]
+)
+
 class LaxDictStrInt(BaseModel):
     value: dict[str, int]
 
@@ -461,6 +497,23 @@ def _(map_str_int: Mapping[str, int]):
 
 def _(map_str_str: Mapping[str, str]):
     LaxDictStrInt(value=map_str_str)
+
+class LaxMappings(BaseModel):
+    mutable: MutableMapping[str, int]
+    ordered: OrderedDict[str, int]
+    default: defaultdict[str, int]
+
+LaxMappings(mutable={"a": "1"}, ordered={"b": "2"}, default={"c": "3"})
+LaxMappings(
+    mutable={"a": None},  # error: [invalid-argument-type]
+    ordered={"b": None},  # error: [invalid-argument-type]
+    default={"c": None},  # error: [invalid-argument-type]
+)
+LaxMappings(
+    mutable={1: 1},  # error: [invalid-argument-type]
+    ordered={2: 2},  # error: [invalid-argument-type]
+    default={3: 3},  # error: [invalid-argument-type]
+)
 ```
 
 This also works for nested collections:
@@ -487,7 +540,7 @@ class Parent(BaseModel):
     child: Child
     children: list[Child]
 
-# revealed: (self: Parent, *, child: Child | Mapping[str, Any], children: Iterable[Child | Mapping[str, Any]], **extra: Any) -> None
+# revealed: (self: Parent, /, *, child: Child | Mapping[str, Any], children: Iterable[Child | Mapping[str, Any]], **extra: Any) -> None
 reveal_type(Parent.__init__)
 
 child_input = {"value": "1"}
@@ -518,7 +571,7 @@ class BeforeValidatedParent(BaseModel):
             return {"value": value}
         return value
 
-# revealed: (self: BeforeValidatedParent, *, child: Any, untouched_child: Child | Mapping[str, Any], **extra: Any) -> None
+# revealed: (self: BeforeValidatedParent, /, *, child: Any, untouched_child: Child | Mapping[str, Any], **extra: Any) -> None
 reveal_type(BeforeValidatedParent.__init__)
 
 BeforeValidatedParent(child=1, untouched_child={"value": "2"})
@@ -539,8 +592,25 @@ class BeforeValidatorBase(BaseModel):
 class InheritedBeforeValidatedParent(BeforeValidatorBase):
     child: Child
 
-# revealed: (self: InheritedBeforeValidatedParent, *, child: Any, **extra: Any) -> None
+# revealed: (self: InheritedBeforeValidatedParent, /, *, child: Any, **extra: Any) -> None
 reveal_type(InheritedBeforeValidatedParent.__init__)
+```
+
+A subclass can override a validator to target different fields. Only the new targets accept
+arbitrary input:
+
+```py
+class RetargetedValidator(InheritedBeforeValidatedParent):
+    left: Child
+    right: Child
+
+    @field_validator("left", "right", mode="before")
+    @classmethod
+    def coerce_child(cls, value: object) -> object:
+        return value
+
+# revealed: (self: RetargetedValidator, /, *, child: Child | Mapping[str, Any], left: Any, right: Any, **extra: Any) -> None
+reveal_type(RetargetedValidator.__init__)
 ```
 
 A wildcard "before" validator applies to every field:
@@ -556,7 +626,7 @@ class WildcardBeforeValidatedParent(BaseModel):
             return {"value": value}
         return value
 
-# revealed: (self: WildcardBeforeValidatedParent, *, child: Any, **extra: Any) -> None
+# revealed: (self: WildcardBeforeValidatedParent, /, *, child: Any, **extra: Any) -> None
 reveal_type(WildcardBeforeValidatedParent.__init__)
 
 WildcardBeforeValidatedParent(child=1)
@@ -574,7 +644,7 @@ class PlainValidatedParent(BaseModel):
     def accept_child(cls, value: object) -> object:
         return value
 
-# revealed: (self: PlainValidatedParent, *, child: Any, untouched_child: Child | Mapping[str, Any], **extra: Any) -> None
+# revealed: (self: PlainValidatedParent, /, *, child: Any, untouched_child: Child | Mapping[str, Any], **extra: Any) -> None
 reveal_type(PlainValidatedParent.__init__)
 
 PlainValidatedParent(child=1, untouched_child={"value": "2"})
@@ -592,7 +662,7 @@ class AfterValidatedParent(BaseModel):
     def validate_child(cls, value: Child) -> Child:
         return value
 
-# revealed: (self: AfterValidatedParent, *, child: Child | Mapping[str, Any], **extra: Any) -> None
+# revealed: (self: AfterValidatedParent, /, *, child: Child | Mapping[str, Any], **extra: Any) -> None
 reveal_type(AfterValidatedParent.__init__)
 
 AfterValidatedParent(child=1)  # error: [invalid-argument-type]
@@ -608,7 +678,7 @@ class Box[T](BaseModel):
 class HasBox(BaseModel):
     box: Box[int]
 
-# revealed: (self: HasBox, *, box: Box[Unknown] | Mapping[str, Any], **extra: Any) -> None
+# revealed: (self: HasBox, /, *, box: Box[Unknown] | Mapping[str, Any], **extra: Any) -> None
 reveal_type(HasBox.__init__)
 
 HasBox(box=Box(value=1))
@@ -635,7 +705,7 @@ class AttributeSource:
     def __init__(self, value: int) -> None:
         self.value = value
 
-# revealed: (self: AttributeParent, *, child: Any, **extra: Any) -> None
+# revealed: (self: AttributeParent, /, *, child: Any, **extra: Any) -> None
 reveal_type(AttributeParent.__init__)
 
 AttributeParent(child=AttributeSource(1))
@@ -655,7 +725,7 @@ class Color(Enum):
 class LaxColor(BaseModel):
     value: Color
 
-reveal_type(LaxColor.__init__)  # revealed: (self: LaxColor, *, value: Any, **extra: Any) -> None
+reveal_type(LaxColor.__init__)  # revealed: (self: LaxColor, /, *, value: Any, **extra: Any) -> None
 
 LaxColor(value=Color.RED)
 LaxColor(value="red")
@@ -685,7 +755,7 @@ Unions are converted element-wise:
 class LaxUnion(BaseModel):
     value: int | list[str] | None
 
-reveal_type(LaxUnion.__init__)  # revealed: (self: LaxUnion, *, value: LaxInt | Iterable[LaxStr] | None, **extra: Any) -> None
+reveal_type(LaxUnion.__init__)  # revealed: (self: LaxUnion, /, *, value: LaxInt | Iterable[LaxStr] | None, **extra: Any) -> None
 
 LaxUnion(value=1)
 LaxUnion(value="1")
@@ -943,6 +1013,16 @@ AliasedStrictFields(direct=1, indirect=1)  # ok
 AliasedStrictFields(direct="1", indirect=1)  # error: [invalid-argument-type]
 AliasedStrictFields(direct=1, indirect="1")  # error: [invalid-argument-type]
 
+type StrictField[T] = Annotated[T, Strict()]
+
+class SpecializedStrictFields(BaseModel):
+    integer: StrictField[int]
+    text: StrictField[str]
+
+SpecializedStrictFields(integer=1, text="foo")  # ok
+SpecializedStrictFields(integer="1", text="foo")  # error: [invalid-argument-type]
+SpecializedStrictFields(integer=1, text=b"foo")  # error: [invalid-argument-type]
+
 class StrictMetadataOrder(BaseModel):
     field_then_lax: Annotated[int, Field(strict=True), Strict(False)]
     lax_then_field: Annotated[int, Strict(False), Field(strict=True)]
@@ -1100,7 +1180,7 @@ class PersonWithoutExtras(BaseModel):
 
     name: str
 
-# revealed: (self: PersonWithoutExtras, *, name: LaxStr) -> None
+# revealed: (self: PersonWithoutExtras, /, *, name: LaxStr) -> None
 reveal_type(PersonWithoutExtras.__init__)
 PersonWithoutExtras(name="Alice", something_else=7)  # error: [unknown-argument]
 ```
@@ -1122,7 +1202,7 @@ class FrameworkBase(BaseModel):
 class User(FrameworkBase):
     name: str
 
-reveal_type(User.__init__)  # revealed: (self: User, *, name: LaxStr, **extra: Any) -> None
+reveal_type(User.__init__)  # revealed: (self: User, /, *, name: LaxStr, **extra: Any) -> None
 User(name="Alice", city="Berlin")
 ```
 
@@ -1156,7 +1236,7 @@ class PersonWithExtraField(BaseModel):
 
     extra: int
 
-# revealed: (self: PersonWithExtraField, *, extra: LaxInt, **extra_: Any) -> None
+# revealed: (self: PersonWithExtraField, /, *, extra: LaxInt, **extra_: Any) -> None
 reveal_type(PersonWithExtraField.__init__)
 PersonWithExtraField(extra=1, something_else=2)
 ```
@@ -1175,7 +1255,7 @@ class Person(BaseModel):
     _private_with_default: int = 1
     _explicit_private: int = PrivateAttr(default=0)
 
-# revealed: (self: Person, *, name: LaxStr, **extra: Any) -> None
+# revealed: (self: Person, /, *, name: LaxStr, **extra: Any) -> None
 reveal_type(Person.__init__)
 
 person = Person(name="Alice")
@@ -1510,9 +1590,9 @@ class FrozenFieldWithCustomSetattr(BaseModel):
 FrozenFieldWithCustomSetattr(value=1).value = 2  # ok
 ```
 
-## Hashability of frozen models
+## Model hashability
 
-Pydantic generates a hash for frozen models even when they define their own equality method.
+Pydantic models are unhashable by default.
 
 ```py
 from collections.abc import Hashable
@@ -1521,6 +1601,17 @@ from pydantic import BaseModel
 
 def accepts_hashable(value: Hashable) -> None: ...
 
+class Mutable(BaseModel):
+    value: int = 0
+
+reveal_type(BaseModel.__hash__)  # revealed: None
+reveal_type(Mutable.__hash__)  # revealed: None
+accepts_hashable(Mutable())  # error: [invalid-argument-type]
+```
+
+Pydantic generates a hash for frozen models even when they define their own equality method.
+
+```py
 class Frozen(BaseModel, frozen=True):
     value: int = 0
     __eq__ = object.__eq__
@@ -1546,6 +1637,7 @@ class Inherited(Custom, frozen=True): ...
 class Disabled(Custom, frozen=True):
     __eq__ = object.__eq__
 
+accepts_hashable(Custom())
 reveal_type(Inherited().__hash__())  # revealed: Literal[7]
 accepts_hashable(Disabled())  # error: [invalid-argument-type]
 ```
@@ -1792,7 +1884,7 @@ from pydantic import RootModel, BaseModel
 
 class IntList(RootModel[list[int]]): ...
 
-reveal_type(IntList.__init__)  # revealed: (self: IntList, root: Iterable[LaxInt]) -> None
+reveal_type(IntList.__init__)  # revealed: (self: IntList, /, root: Iterable[LaxInt]) -> None
 
 IntList([1, 2, 3])
 IntList(root=[1, 2, 3])
@@ -1994,7 +2086,7 @@ class Mixin:
 class MyModel(BaseModel, Mixin):
     model_field: bool
 
-# revealed: (self: MyModel, *, mixin_field: LaxBool, model_field: LaxBool, **extra: Any) -> None
+# revealed: (self: MyModel, /, *, mixin_field: LaxBool, model_field: LaxBool, **extra: Any) -> None
 reveal_type(MyModel.__init__)
 MyModel(model_field=True, mixin_field=False)
 ```
@@ -2015,7 +2107,7 @@ class Parent(BaseModel):
 class Child(Parent):
     params: ClassVar[int] = 1  # error: [incompatible-attribute-override]
 
-reveal_type(Child.__init__)  # revealed: (self: Child, *, name: LaxStr, **extra: Any) -> None
+reveal_type(Child.__init__)  # revealed: (self: Child, /, *, name: LaxStr, **extra: Any) -> None
 Child(name="child")  # ok
 Child()  # error: [missing-argument] "No argument provided for required parameter `name`"
 ```
@@ -2026,7 +2118,7 @@ The field stays excluded in subclasses, including their synthesized `__replace__
 class Grandchild(Child):
     pass
 
-reveal_type(Grandchild.__init__)  # revealed: (self: Grandchild, *, name: LaxStr, **extra: Any) -> None
+reveal_type(Grandchild.__init__)  # revealed: (self: Grandchild, /, *, name: LaxStr, **extra: Any) -> None
 reveal_type(Grandchild.__replace__)  # revealed: (self: Grandchild, *, name: str = ...) -> Grandchild
 Grandchild(name="grandchild")  # ok
 ```
@@ -2037,7 +2129,7 @@ A `ClassVar` declaration without a value also excludes the inherited field.
 class AnnotationOnly(Parent):
     params: ClassVar[int]  # error: [incompatible-attribute-override]
 
-reveal_type(AnnotationOnly.__init__)  # revealed: (self: AnnotationOnly, *, name: LaxStr, **extra: Any) -> None
+reveal_type(AnnotationOnly.__init__)  # revealed: (self: AnnotationOnly, /, *, name: LaxStr, **extra: Any) -> None
 AnnotationOnly(name="child")  # ok
 ```
 
@@ -2055,7 +2147,7 @@ class Parent:
 class Child(BaseModel, Parent):
     params: ClassVar[int] = 1  # error: [incompatible-attribute-override]
 
-reveal_type(Child.__init__)  # revealed: (self: Child, **extra: Any) -> None
+reveal_type(Child.__init__)  # revealed: (self: Child, /, **extra: Any) -> None
 child = Child()  # ok
 reveal_type(child.params)  # revealed: int
 ```
@@ -2069,7 +2161,7 @@ class Mixin(Parent):
 class Model(BaseModel, Mixin):
     pass
 
-reveal_type(Model.__init__)  # revealed: (self: Model, **extra: Any) -> None
+reveal_type(Model.__init__)  # revealed: (self: Model, /, **extra: Any) -> None
 Model()  # ok
 ```
 
@@ -2088,7 +2180,7 @@ class RequiredAfterDefault(BaseModel):
     defaulted: int = 0
     required: int
 
-# revealed: (self: RequiredAfterDefault, *, defaulted: LaxInt = 0, required: LaxInt, **extra: Any) -> None
+# revealed: (self: RequiredAfterDefault, /, *, defaulted: LaxInt = 0, required: LaxInt, **extra: Any) -> None
 reveal_type(RequiredAfterDefault.__init__)
 RequiredAfterDefault(required=1)
 ```
@@ -2317,11 +2409,21 @@ class Person:
     age: int = Field(default=0)
 
 # `id` is absent in the constructor signature:
-reveal_type(Person.__init__)  # revealed: (self: Person, name: str, age: int = 0) -> None
+reveal_type(Person.__init__)  # revealed: (self: Person, /, name: str, age: int = 0) -> None
 
 Person(name="Alice")
 Person(name="Alice", age=20)
 Person(name="Alice", something_else=7)  # error: [unknown-argument]
+```
+
+Fields excluded from initialization are also excluded from replacement.
+
+```py
+from copy import replace
+
+person = Person(name="Alice")
+reveal_type(replace(person, age=21))  # revealed: Person
+replace(person, id=1)  # error: [unknown-argument]
 ```
 
 ## Inherited `ModelMetaclass`
@@ -2339,7 +2441,7 @@ class User(BaseModel, metaclass=RegistryMeta):
     name: str
     age: int = 0
 
-reveal_type(User.__init__)  # revealed: (self: User, *, name: LaxStr, age: LaxInt = 0, **extra: Any) -> None
+reveal_type(User.__init__)  # revealed: (self: User, /, *, name: LaxStr, age: LaxInt = 0, **extra: Any) -> None
 
 User(name="alice")
 User(name="alice", age=1)
@@ -2420,7 +2522,7 @@ from pydantic import BaseModel
 class Person(BaseModel):
     name: str
 
-reveal_type(Person.__init__)  # revealed: (self: Person, *, name: str) -> None
+reveal_type(Person.__init__)  # revealed: (self: Person, /, *, name: str) -> None
 Person(name="Alice")
 Person(name="Alice", something_else=7)  # error: [unknown-argument]
 ```

@@ -1,7 +1,7 @@
 use ruff_db::PythonFile;
 use ruff_db::files::File;
 use ruff_python_ast::PythonVersion;
-use ty_module_resolver::{ResolverEnvironment, ResolverFile};
+use ty_module_resolver::{ImportingFile, ResolverEnvironment, ResolverFile};
 
 use crate::{Db, program::Program};
 
@@ -79,6 +79,10 @@ impl<'db> ProgramFile<'db> {
     /// Returns the module-resolution environment for this program file.
     pub fn resolver_environment(self, db: &'db dyn Db) -> ResolverEnvironment<'db> {
         self.program(db).resolver_environment(db)
+    }
+
+    pub fn as_importing_file(self, db: &'db dyn Db) -> ImportingFile<'db> {
+        ImportingFile::File(self.file(db), self.resolver_environment(db))
     }
 
     /// Returns the resolver key for this file.

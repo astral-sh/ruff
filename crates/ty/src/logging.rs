@@ -228,7 +228,7 @@ where
         let ansi = writer.has_ansi_escapes();
 
         if self.display_timestamp {
-            let timestamp = jiff::Zoned::now()
+            let timestamp = jiff::ZonedDateTime::now()
                 .strftime("%Y-%m-%d %H:%M:%S.%f")
                 .to_string();
             if ansi {
@@ -237,7 +237,7 @@ where
                 write!(
                     writer,
                     "{} ",
-                    jiff::Zoned::now().strftime("%Y-%m-%d %H:%M:%S.%f")
+                    jiff::ZonedDateTime::now().strftime("%Y-%m-%d %H:%M:%S.%f")
                 )?;
             }
         }

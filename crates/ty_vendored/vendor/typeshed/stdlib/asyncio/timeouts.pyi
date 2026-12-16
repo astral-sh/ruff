@@ -1,3 +1,4 @@
+from _typeshed import FloatInt
 from types import TracebackType
 from typing import final
 from typing_extensions import Self
@@ -13,7 +14,7 @@ class Timeout:
     directly.
     """
 
-    def __init__(self, when: float | None) -> None:
+    def __init__(self, when: FloatInt | None) -> None:
         """Schedule a timeout that will trigger at a given loop time.
 
         - If `when` is `None`, the timeout will never trigger.
@@ -24,7 +25,7 @@ class Timeout:
     def when(self) -> float | None:
         """Return the current deadline."""
 
-    def reschedule(self, when: float | None) -> None:
+    def reschedule(self, when: FloatInt | None) -> None:
         """Reschedule the timeout."""
 
     def expired(self) -> bool:
@@ -35,7 +36,7 @@ class Timeout:
         self, exc_type: type[BaseException] | None, exc_val: BaseException | None, exc_tb: TracebackType | None
     ) -> None: ...
 
-def timeout(delay: float | None) -> Timeout:
+def timeout(delay: FloatInt | None) -> Timeout:
     """Timeout async context manager.
 
     Useful in cases when you want to apply timeout logic around block
@@ -52,7 +53,7 @@ def timeout(delay: float | None) -> Timeout:
     into TimeoutError.
     """
 
-def timeout_at(when: float | None) -> Timeout:
+def timeout_at(when: FloatInt | None) -> Timeout:
     """Schedule the timeout at absolute time.
 
     Like timeout() but argument gives absolute time in the same clock system

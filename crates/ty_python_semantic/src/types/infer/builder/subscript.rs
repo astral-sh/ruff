@@ -9,6 +9,7 @@ use ty_module_resolver::file_to_module;
 use super::TypeInferenceBuilder;
 use super::post_inference::type_param_validation::check_no_default_after_typevar_tuple;
 use crate::place::{DefinedPlace, Definedness, Place};
+use crate::place_load::ConstraintKeys;
 use crate::types::call::CallErrorKind;
 use crate::types::call::bind::CallableDescription;
 use crate::types::constraints::ConstraintSetBuilder;
@@ -23,7 +24,9 @@ use crate::types::generics::{GenericContext, bind_typevar};
 use crate::types::infer::builder::{ArgExpr, ArgumentsIter, MultiInferenceGuard};
 use crate::types::infer::{InferenceFlags, TypeExpressionFlags};
 use crate::types::special_form::AliasSpec;
-use crate::types::subscript::{LegacyGenericOrigin, SubscriptError, SubscriptErrorKind};
+use crate::types::subscript::{
+    LegacyGenericOrigin, SubscriptError, SubscriptErrorKind, SubscriptedType,
+};
 use crate::types::tuple::{Tuple, TupleSpecBuilder, TupleType, VariableSegment};
 use crate::types::typed_dict::{
     TypedDictAssignmentKind, TypedDictExtraItems, TypedDictField, TypedDictKeyAssignment,
@@ -214,7 +217,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         self.store_typed_dict_key_expected_type(slice, value_ty);
 
-        let mut constraint_keys = vec![];
+        let mut constraint_keys = ConstraintKeys::default();
 
         // If `value` is a valid reference, we attempt type narrowing by assignment.
         let source_place = (!value_ty.is_unknown())
@@ -223,7 +226,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         {
             if let Some(expr) = &source_place {
                 let (place, keys) = self.infer_place_load(expr, ast::ExprRef::Subscript(subscript));
-                constraint_keys.extend(keys);
+                constraint_keys = keys;
                 if let Place::Defined(DefinedPlace {
                     ty,
                     definedness: Definedness::AlwaysDefined,
@@ -676,6 +679,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let env = self.program_environment();
         let db = self.db();
         let constraints = ConstraintSetBuilder::new();
+        let build = constraints.unlimited();
         let slice_node = subscript.slice.as_ref();
 
         let exactly_one_paramspec =
@@ -973,7 +977,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     node: expanded_type_arguments
                         .get(typevartuple_index)
                         .map_or(slice_node, |argument| argument.node),
-                    ty: Some(Type::tuple(TupleType::new(db, env, &tuple_builder.build()))),
+                    ty: Some(Type::tuple(TupleType::new(
+                        db,
+                        env.program(db),
+                        tuple_builder.build(),
+                    ))),
                     is_unpack: false,
                     source_index: expanded_type_arguments
                         .get(typevartuple_index)
@@ -1098,7 +1106,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     match bound_or_constraints {
                         Some(TypeVarBoundOrConstraints::UpperBound(bound)) => {
                             if type_to_check
-                                .when_assignable_to(db, env, bound, &constraints, TypeVarSet::None)
+                                .when_assignable_to(db, env, bound, build, TypeVarSet::None)
                                 .is_never_satisfied(db, env, TypeVarSet::None)
                             {
                                 if let Some(builder) = self
@@ -1133,7 +1141,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                     db,
                                     env,
                                     typevar_constraints.as_type(db, env),
-                                    &constraints,
+                                    build,
                                     TypeVarSet::None,
                                 )
                                 .is_never_satisfied(db, env, TypeVarSet::None)
@@ -1833,7 +1841,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     fn validate_subscript_assignment_impl(
         &mut self,
         target: &ast::ExprSubscript,
-        full_object_ty: Option<Type<'db>>,
+        full_object_ty: Option<&SubscriptedType<'db>>,
         object_ty: Type<'db>,
         infer_slice_ty: &mut dyn FnMut(&mut Self, TypeContext<'db>) -> Type<'db>,
         rhs_value_node: &ast::Expr,
@@ -1843,12 +1851,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let env = self.program_environment();
         let db = self.db();
 
+        let receiver = SubscriptedType::new(object_ty);
         let attach_original_type_info = |diagnostic: &mut LintDiagnosticGuard| {
             if let Some(full_object_ty) = full_object_ty {
-                diagnostic.info(format_args!(
-                    "The full type of the subscripted object is `{}`",
-                    full_object_ty.display(db, env)
-                ));
+                full_object_ty.add_note(db, env, diagnostic);
             }
         };
 
@@ -1869,7 +1875,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 for element_ty in union.elements(db) {
                     valid &= self.validate_subscript_assignment_impl(
                         target,
-                        full_object_ty.or(Some(object_ty)),
+                        full_object_ty.or(Some(&receiver)),
                         *element_ty,
                         &mut |builder, tcx| infer_slice_ty.infer_silent(builder, tcx),
                         rhs_value_node,
@@ -1887,11 +1893,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
                 let mut check_positive_elements = |emit_diagnostic_and_short_circuit| {
                     let mut valid = false;
-                    for element_ty in intersection.positive(db) {
+                    for element_ty in intersection.positive_elements_or_object(db) {
                         valid |= self.validate_subscript_assignment_impl(
                             target,
-                            full_object_ty.or(Some(object_ty)),
-                            *element_ty,
+                            full_object_ty.or(Some(&receiver)),
+                            element_ty,
                             &mut |builder, tcx| infer_slice_ty.infer_silent(builder, tcx),
                             rhs_value_node,
                             &mut |builder, tcx| infer_rhs_value.infer_silent(builder, tcx),
@@ -2246,7 +2252,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                                 .and_then(|instance| {
                                     instance.class(db, env).static_class_literal(db)
                                 })
-                                .and_then(|(class_literal, _)| {
+                                .and_then(|class_literal| {
                                     let file = class_literal.program_file(db);
                                     file_to_module(db, file.resolver_file(db))
                                 })
@@ -2284,19 +2290,17 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     fn validate_subscript_deletion_impl(
         &self,
         target: &'ast ast::ExprSubscript,
-        full_object_ty: Option<Type<'db>>,
+        full_object_ty: Option<&SubscriptedType<'db>>,
         object_ty: Type<'db>,
         slice_ty: Type<'db>,
     ) {
         let env = self.program_environment();
         let db = self.db();
 
+        let receiver = SubscriptedType::new(object_ty);
         let attach_original_type_info = |diagnostic: &mut LintDiagnosticGuard| {
             if let Some(full_object_ty) = full_object_ty {
-                diagnostic.info(format_args!(
-                    "The full type of the subscripted object is `{}`",
-                    full_object_ty.display(db, env)
-                ));
+                full_object_ty.add_note(db, env, diagnostic);
             }
         };
 
@@ -2305,7 +2309,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 for element_ty in union.elements(db) {
                     self.validate_subscript_deletion_impl(
                         target,
-                        full_object_ty.or(Some(object_ty)),
+                        full_object_ty.or(Some(&receiver)),
                         *element_ty,
                         slice_ty,
                     );
@@ -2327,7 +2331,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 if !any_valid && let Some(element_ty) = positive.first() {
                     self.validate_subscript_deletion_impl(
                         target,
-                        full_object_ty.or(Some(object_ty)),
+                        full_object_ty.or(Some(&receiver)),
                         *element_ty,
                         slice_ty,
                     );

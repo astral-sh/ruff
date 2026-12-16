@@ -36,6 +36,23 @@ with suppress(ValueError):
 reveal_type(result)  # revealed: None | str
 ```
 
+If either conversion raises `ValueError`, `state.step` keeps its last assigned value. If both
+succeed, it reaches `2`.
+
+```py
+class State:
+    step: int
+
+def parse(state: State, first: str, second: str) -> None:
+    state.step = 0
+    with suppress(ValueError):
+        int(first)
+        state.step = 1
+        int(second)
+        state.step = 2
+    reveal_type(state.step)  # revealed: Literal[0, 1, 2]
+```
+
 A new name may remain undefined when an exception interrupts its assignment:
 
 ```py
@@ -249,6 +266,25 @@ def cleanup_before_suppression() -> None:
         finally:
             result = "cleaned"
     reveal_type(result)  # revealed: Literal["cleaned"]
+```
+
+The manager can suppress a failed lookup before, inside, or after the `try`. If the inner lookup
+fails, cleanup replaces `"busy"` before the exception reaches the manager.
+
+```py
+def cleanup_between_lookups(row: dict[str, int]) -> None:
+    state = "before"
+    with suppress(KeyError):
+        row["first"]
+        try:
+            state = "busy"
+            row[state]
+        finally:
+            state = "cleaned"
+        state = "after"
+        row["third"]
+        state = "done"
+    reveal_type(state)  # revealed: Literal["before", "cleaned", "after", "done"]
 ```
 
 ## Eager expressions inside a suppressing context manager
@@ -735,8 +771,6 @@ with Manager():
 
 ## Context expression with possibly-unbound union variants
 
-<!-- snapshot-diagnostics -->
-
 ```py
 class Manager1:
     def __enter__(self) -> str:
@@ -747,14 +781,21 @@ class Manager1:
 class NotAContextManager: ...
 
 def _(context_expr: Manager1 | NotAContextManager):
-    # error: [invalid-context-manager] "Object of type `Manager1 | NotAContextManager` cannot be used with `with` because the methods `__enter__` and `__exit__` are possibly missing"
+    # snapshot: invalid-context-manager
     with context_expr as f:
         reveal_type(f)  # revealed: str
 ```
 
-## Context expression with overlapping possibly-unbound union variants
+```snapshot
+error[invalid-context-manager]: Object of type `Manager1 | NotAContextManager` cannot be used with `with` because the methods `__enter__` and `__exit__` are possibly missing
+  --> src/mdtest_snippet.py:11:10
+   |
+11 |     with context_expr as f:
+   |          ^^^^^^^^^^^^
+info: `NotAContextManager` does not implement `__enter__` or `__exit__`
+```
 
-<!-- snapshot-diagnostics -->
+## Context expression with overlapping possibly-unbound union variants
 
 ```py
 class GoodManager:
@@ -770,14 +811,22 @@ class MissingExitManager:
 class NotAContextManager: ...
 
 def _(context_expr: GoodManager | MissingExitManager | NotAContextManager):
-    # error: [invalid-context-manager] "Object of type `GoodManager | MissingExitManager | NotAContextManager` cannot be used with `with` because the methods `__enter__` and `__exit__` are possibly missing"
+    # snapshot: invalid-context-manager
     with context_expr as f:
         reveal_type(f)  # revealed: str
 ```
 
-## Context expression where one union variant has a non-callable dunder
+```snapshot
+error[invalid-context-manager]: Object of type `GoodManager | MissingExitManager | NotAContextManager` cannot be used with `with` because the methods `__enter__` and `__exit__` are possibly missing
+  --> src/mdtest_snippet.py:15:10
+   |
+15 |     with context_expr as f:
+   |          ^^^^^^^^^^^^
+info: `NotAContextManager` does not implement `__enter__` or `__exit__`
+info: `MissingExitManager` does not implement `__exit__`
+```
 
-<!-- snapshot-diagnostics -->
+## Context expression where one union variant has a non-callable dunder
 
 If every union element implements the context manager protocol but at least one implements it
 incorrectly (e.g. with a non-callable `__exit__` attribute), the diagnostic should reflect that —
@@ -798,9 +847,17 @@ class BadManager:
     __exit__: int = 32
 
 def _(context_expr: GoodManager | BadManager):
-    # error: [invalid-context-manager] "Object of type `GoodManager | BadManager` cannot be used with `with` because it does not correctly implement `__exit__`"
+    # snapshot: invalid-context-manager
     with context_expr as f:
         reveal_type(f)  # revealed: str
+```
+
+```snapshot
+error[invalid-context-manager]: Object of type `GoodManager | BadManager` cannot be used with `with` because it does not correctly implement `__exit__`
+  --> src/mdtest_snippet.py:16:10
+   |
+16 |     with context_expr as f:
+   |          ^^^^^^^^^^^^
 ```
 
 ## Context expression with "sometimes" callable `__enter__` method

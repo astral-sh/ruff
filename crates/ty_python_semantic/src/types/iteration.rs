@@ -15,9 +15,10 @@ use crate::types::{
 use compact_str::ToCompactString;
 use ruff_db::diagnostic::{Annotation, Span};
 use ruff_db::parsed::parsed_module;
+use ruff_db::source::source_text;
 use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
-use ruff_python_ast::token::TokenKind;
+use ruff_python_trivia::first_non_trivia_token;
 use ruff_text_size::{Ranged, TextRange};
 use std::borrow::Cow;
 use ty_module_resolver::{SearchPath, file_to_module};
@@ -70,13 +71,13 @@ fn async_generator_stub_declaration<'db>(
     if !node.is_async || !function_has_stub_body(node) {
         return None;
     }
-    // Start at `async`, excluding any decorators from the declaration's range.
-    let start = module
-        .tokens()
-        .in_range(TextRange::new(node.start(), node.name.start()))
-        .iter()
-        .rfind(|token| token.kind() == TokenKind::Async)?
-        .start();
+    // The function starts at `async` unless it has decorators. Skip the trivia after
+    // the last decorator without requesting the entire token stream of an imported stub.
+    let start = if let Some(decorator) = node.decorator_list.last() {
+        first_non_trivia_token(decorator.end(), &source_text(db, definition.file(db)))?.start()
+    } else {
+        node.start()
+    };
     let end = node
         .returns
         .as_ref()
@@ -299,11 +300,10 @@ impl<'db> Type<'db> {
                     _ => None,
                 },
                 Type::Never => {
-                    // The dunder logic below would have us return `tuple[Never, ...]`, which eagerly
-                    // simplifies to `tuple[()]`. That will will cause us to emit false positives if we
-                    // index into the tuple. Using `tuple[Unknown, ...]` avoids these false positives.
-                    // TODO: Consider removing this special case, and instead hide the indexing
-                    // diagnostic in unreachable code.
+                    // Treat an unreachable iterable permissively. Inferring that it yields
+                    // no elements would cause spurious indexing errors on `tuple(iterable)`.
+                    // TODO: Consider removing this special case and suppressing the indexing
+                    // diagnostic in unreachable code instead.
                     Some(Cow::Owned(TupleSpec::homogeneous(Type::unknown())))
                 }
                 Type::TypeAlias(alias) => non_async_special_case(db, env, alias.value_type(db)),
@@ -504,6 +504,44 @@ impl<'db> Type<'db> {
             return Ok(special_case);
         }
 
+        // Keep the element type for repeated iteration over the same type. Failures
+        // need the full method bindings for diagnostics, which we don't want to retain.
+        #[salsa::tracked(
+            returns(copy),
+            cycle_result=|_, _, _, _| None,
+            heap_size=ruff_memory_usage::heap_size
+        )]
+        fn iteration_element_type<'db>(
+            db: &'db dyn Db,
+            program: ty_python_core::Program<'db>,
+            iterable: Type<'db>,
+        ) -> Option<Type<'db>> {
+            iterable
+                .try_iteration_element_type(db, &ProgramEnvironment::from_program(program))
+                .ok()
+        }
+
+        let element = match iteration_element_type(db, env.program(db), self) {
+            Some(element) => element,
+            None => self.try_iteration_element_type(db, env)?,
+        };
+        // An iterator whose `__next__` returns `Never` cannot yield any elements. For example,
+        // `tuple(xs)` is empty when `xs` is a `list[Never]`. Tuple inputs already supplied
+        // their own shape above, including any variable-length segment of `Never`.
+        Ok(Cow::Owned(if matches!(element, Type::Never) {
+            TupleSpec::heterogeneous([])
+        } else {
+            TupleSpec::homogeneous(element)
+        }))
+    }
+
+    /// Resolve synchronous iteration, including the fallback to `__getitem__`.
+    fn try_iteration_element_type(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+    ) -> Result<Type<'db>, IterationError<'db>> {
+        let mode = EvaluationMode::Sync;
         let try_call_dunder_getitem = || {
             self.try_call_dunder(
                 db,
@@ -541,15 +579,13 @@ impl<'db> Type<'db> {
             Ok(iterator) => {
                 // `__iter__` is definitely bound and calling it succeeds.
                 // See what calling `__next__` on the object returned by `__iter__` gives us...
-                try_call_dunder_next_on_iterator(iterator)
-                    .map(|ty| Cow::Owned(TupleSpec::homogeneous(ty)))
-                    .map_err(
-                        |dunder_next_error| IterationError::IterReturnsInvalidIterator {
-                            iterator,
-                            dunder_error: dunder_next_error,
-                            mode,
-                        },
-                    )
+                try_call_dunder_next_on_iterator(iterator).map_err(|dunder_next_error| {
+                    IterationError::IterReturnsInvalidIterator {
+                        iterator,
+                        dunder_error: dunder_next_error,
+                        mode,
+                    }
+                })
             }
 
             // `__iter__` is possibly unbound...
@@ -570,12 +606,12 @@ impl<'db> Type<'db> {
                                 // and the type returned by the `__getitem__` method.
                                 //
                                 // No diagnostic is emitted; iteration will always succeed!
-                                Cow::Owned(TupleSpec::homogeneous(UnionType::from_two_elements(
+                                UnionType::from_two_elements(
                                     db,
                                     env,
                                     dunder_next_return,
                                     dunder_getitem_return_type,
-                                )))
+                                )
                             })
                             .map_err(|dunder_getitem_error| {
                                 IterationError::PossiblyUnboundIterAndGetitemError {
@@ -604,13 +640,13 @@ impl<'db> Type<'db> {
             }
 
             // There's no `__iter__` method. Try `__getitem__` instead...
-            Err(CallDunderError::MethodNotAvailable) => try_call_dunder_getitem()
-                .map(|ty| Cow::Owned(TupleSpec::homogeneous(ty)))
-                .map_err(
-                    |dunder_getitem_error| IterationError::UnboundIterAndGetitemError {
+            Err(CallDunderError::MethodNotAvailable) => {
+                try_call_dunder_getitem().map_err(|dunder_getitem_error| {
+                    IterationError::UnboundIterAndGetitemError {
                         dunder_getitem_error,
-                    },
-                ),
+                    }
+                })
+            }
         }
     }
 }

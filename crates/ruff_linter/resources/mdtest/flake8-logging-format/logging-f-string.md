@@ -170,6 +170,8 @@ The fix replaces any parentheses around the message along with the message itsel
 the f-string would leave the parentheses wrapped around the new argument list, silently turning the
 message into a tuple.
 
+<!-- fmt:off -->
+
 ```py
 import logging
 
@@ -178,6 +180,8 @@ value = "a"
 logging.warning((f"{value}"))  # snapshot: logging-f-string
 logging.warning(((f"{value}")))  # snapshot: logging-f-string
 ```
+
+<!-- fmt:on -->
 
 ```snapshot
 error[G004]: Logging statement uses f-string
@@ -346,4 +350,40 @@ help: Convert to lazy `%` formatting
 7 | )
   |
 note: This is an unsafe fix and may change runtime behavior
+```
+
+## Existing formatting arguments
+
+```toml
+target-version = "py315"
+lint.select = ["G001", "G002", "G003", "G004", "G010", "G101", "G201", "G202"]
+lint.logger-objects = ["logging_setup.logger"]
+```
+
+Ruff reports the f-string but does not offer a fix when the logging call already has formatting
+arguments: converting the f-string could change their evaluation order. This applies in stable
+and preview mode.
+
+```py
+"""Test f-string argument order."""
+
+import logging
+
+logger = logging.getLogger(__name__)
+
+X = 1
+Y = 2
+# snapshot: logging-f-string
+logger.error(f"{X} -> %s", Y)
+# error: [logging-f-string] "Logging statement uses f-string"
+logger.error(f"{Y} -> %s", X)
+```
+
+```snapshot
+error[G004]: Logging statement uses f-string
+  --> src/mdtest_snippet.py:10:14
+   |
+10 | logger.error(f"{X} -> %s", Y)
+   |              ^^^^^^^^^^^^
+help: Convert to lazy `%` formatting
 ```

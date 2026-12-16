@@ -23,49 +23,24 @@ mod tests {
 
     use super::settings::Settings;
 
-    #[test_case(Rule::AmbiguousClassName, Path::new("E742.py"))]
-    #[test_case(Rule::AmbiguousFunctionName, Path::new("E743.py"))]
-    #[test_case(Rule::AmbiguousVariableName, Path::new("E741.py"))]
     // E741 is disapplied for `.pyi` files (see #13119 for rationale);
     // this fixture tests that we emit no errors there
     #[test_case(Rule::AmbiguousVariableName, Path::new("E741.pyi"))]
-    #[test_case(Rule::LambdaAssignment, Path::new("E731.py"))]
-    #[test_case(Rule::BareExcept, Path::new("E722.py"))]
     #[test_case(Rule::BlankLineWithWhitespace, Path::new("W29.py"))]
     #[test_case(Rule::BlankLineWithWhitespace, Path::new("W293.py"))]
-    #[test_case(Rule::InvalidEscapeSequence, Path::new("W605_0.py"))]
     #[test_case(Rule::InvalidEscapeSequence, Path::new("W605_1.py"))]
     #[test_case(Rule::LineTooLong, Path::new("E501.py"))]
-    #[test_case(Rule::LineTooLong, Path::new("E501_3.py"))]
     #[test_case(Rule::LineTooLong, Path::new("E501_4.py"))]
-    #[test_case(Rule::LineTooLong, Path::new("E501_5.py"))]
-    #[test_case(Rule::MixedSpacesAndTabs, Path::new("E101.py"))]
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E40.py"))]
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_0.py"))]
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_1.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_2.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_3.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_4.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_5.py"))]
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402.ipynb"))]
     #[test_case(Rule::MultipleImportsOnOneLine, Path::new("E40.py"))]
     #[test_case(Rule::MultipleStatementsOnOneLineColon, Path::new("E70.py"))]
     #[test_case(Rule::MultipleStatementsOnOneLineSemicolon, Path::new("E70.py"))]
-    #[test_case(Rule::MissingNewlineAtEndOfFile, Path::new("W292_0.py"))]
-    #[test_case(Rule::MissingNewlineAtEndOfFile, Path::new("W292_1.py"))]
-    #[test_case(Rule::MissingNewlineAtEndOfFile, Path::new("W292_2.py"))]
-    #[test_case(Rule::MissingNewlineAtEndOfFile, Path::new("W292_3.py"))]
-    #[test_case(Rule::NoneComparison, Path::new("E711.py"))]
-    #[test_case(Rule::NotInTest, Path::new("E713.py"))]
-    #[test_case(Rule::NotIsTest, Path::new("E714.py"))]
     #[test_case(Rule::TabIndentation, Path::new("W19.py"))]
     #[test_case(Rule::TrailingWhitespace, Path::new("W29.py"))]
-    #[test_case(Rule::TrailingWhitespace, Path::new("W291.py"))]
-    #[test_case(Rule::TrueFalseComparison, Path::new("E712.py"))]
-    #[test_case(Rule::TypeComparison, Path::new("E721.py"))]
     #[test_case(Rule::UselessSemicolon, Path::new("E70.py"))]
-    #[test_case(Rule::UselessSemicolon, Path::new("E703.ipynb"))]
-    #[test_case(Rule::WhitespaceAfterDecorator, Path::new("E204.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
@@ -79,25 +54,11 @@ mod tests {
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E40.py"))]
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_0.py"))]
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_1.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_2.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_3.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_4.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_5.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_docstring.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_comments.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_future.py"))]
-    #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402_shebang.py"))]
-    #[test_case(
-        Rule::ModuleImportNotAtTopOfFile,
-        Path::new("E402_shebang_docstring_and_future.py")
-    )]
     #[test_case(Rule::ModuleImportNotAtTopOfFile, Path::new("E402.ipynb"))]
     #[test_case(Rule::RedundantBackslash, Path::new("E502.py"))]
     #[test_case(Rule::TooManyNewlinesAtEndOfFile, Path::new("W391_0.py"))]
-    #[test_case(Rule::TooManyNewlinesAtEndOfFile, Path::new("W391_1.py"))]
     #[test_case(Rule::TooManyNewlinesAtEndOfFile, Path::new("W391_2.py"))]
     #[test_case(Rule::TooManyNewlinesAtEndOfFile, Path::new("W391_3.py"))]
-    #[test_case(Rule::TooManyNewlinesAtEndOfFile, Path::new("W391_4.py"))]
     #[test_case(Rule::TooManyNewlinesAtEndOfFile, Path::new("W391.ipynb"))]
     fn preview_rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("preview__{}_{}", rule_code.name(), path.to_string_lossy());
@@ -187,16 +148,14 @@ mod tests {
         Path::new("E22.py")
     )]
     #[test_case(Rule::MissingWhitespaceAroundModuloOperator, Path::new("E22.py"))]
-    #[test_case(Rule::MissingWhitespace, Path::new("E23.py"))]
     #[test_case(Rule::TooFewSpacesBeforeInlineComment, Path::new("E26.py"))]
     #[test_case(Rule::UnexpectedIndentation, Path::new("E11.py"))]
     #[test_case(Rule::UnexpectedIndentationComment, Path::new("E11.py"))]
     #[test_case(Rule::WhitespaceAfterOpenBracket, Path::new("E20.py"))]
     #[test_case(Rule::WhitespaceBeforeCloseBracket, Path::new("E20.py"))]
     #[test_case(Rule::WhitespaceBeforePunctuation, Path::new("E20.py"))]
-    #[test_case(Rule::WhitespaceBeforeParameters, Path::new("E21.py"))]
     #[test_case(
-        Rule::UnexpectedSpacesAroundKeywordParameterEquals,
+        Rule::UnexpectedSpacesAroundArgumentOrParameterEquals,
         Path::new("E25.py")
     )]
     #[test_case(Rule::MissingWhitespaceAroundParameterEquals, Path::new("E25.py"))]
@@ -210,53 +169,24 @@ mod tests {
         Ok(())
     }
 
-    /// Tests the compatibility of E2 rules (E202, E225 and E275) on syntactically incorrect code.
-    #[test]
-    fn white_space_syntax_error_compatibility() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pycodestyle").join("E2_syntax_error.py"),
-            &settings::LinterSettings {
-                ..settings::LinterSettings::for_rules([
-                    Rule::MissingWhitespaceAroundOperator,
-                    Rule::MissingWhitespaceAfterKeyword,
-                    Rule::WhitespaceBeforeCloseBracket,
-                ])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Rule::BlankLinesTopLevel, Path::new("E302_first_line_docstring.py"))]
-    #[test_case(Rule::BlankLinesTopLevel, Path::new("E302_first_line_expression.py"))]
-    #[test_case(Rule::BlankLinesTopLevel, Path::new("E302_first_line_function.py"))]
-    #[test_case(Rule::BlankLinesTopLevel, Path::new("E302_first_line_statement.py"))]
-    #[test_case(Rule::TooManyBlankLines, Path::new("E303_first_line_comment.py"))]
-    #[test_case(Rule::TooManyBlankLines, Path::new("E303_first_line_docstring.py"))]
-    #[test_case(Rule::TooManyBlankLines, Path::new("E303_first_line_expression.py"))]
-    #[test_case(Rule::TooManyBlankLines, Path::new("E303_first_line_statement.py"))]
-    fn blank_lines_first_line(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
-        let diagnostics = test_path(
-            Path::new("pycodestyle").join(path).as_path(),
-            &settings::LinterSettings::for_rule(rule_code),
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Rule::BlankLineBetweenMethods, Path::new("E30.py"))]
-    #[test_case(Rule::BlankLinesTopLevel, Path::new("E30.py"))]
+    #[test_case(Rule::MissingBlankLineBeforeMethod, Path::new("E30.py"))]
+    #[test_case(Rule::MissingBlankLinesBeforeTopLevelDefinition, Path::new("E30.py"))]
     #[test_case(Rule::TooManyBlankLines, Path::new("E30.py"))]
     #[test_case(Rule::BlankLineAfterDecorator, Path::new("E30.py"))]
-    #[test_case(Rule::BlankLinesAfterFunctionOrClass, Path::new("E30.py"))]
-    #[test_case(Rule::BlankLinesBeforeNestedDefinition, Path::new("E30.py"))]
-    #[test_case(Rule::BlankLineBetweenMethods, Path::new("E30_syntax_error.py"))]
-    #[test_case(Rule::BlankLinesTopLevel, Path::new("E30_syntax_error.py"))]
-    #[test_case(Rule::TooManyBlankLines, Path::new("E30_syntax_error.py"))]
-    #[test_case(Rule::BlankLinesAfterFunctionOrClass, Path::new("E30_syntax_error.py"))]
+    #[test_case(Rule::MissingBlankLinesAfterTopLevelDefinition, Path::new("E30.py"))]
+    #[test_case(Rule::MissingBlankLineBeforeNestedDefinition, Path::new("E30.py"))]
+    #[test_case(Rule::MissingBlankLineBeforeMethod, Path::new("E30_syntax_error.py"))]
     #[test_case(
-        Rule::BlankLinesBeforeNestedDefinition,
+        Rule::MissingBlankLinesBeforeTopLevelDefinition,
+        Path::new("E30_syntax_error.py")
+    )]
+    #[test_case(Rule::TooManyBlankLines, Path::new("E30_syntax_error.py"))]
+    #[test_case(
+        Rule::MissingBlankLinesAfterTopLevelDefinition,
+        Path::new("E30_syntax_error.py")
+    )]
+    #[test_case(
+        Rule::MissingBlankLineBeforeNestedDefinition,
         Path::new("E30_syntax_error.py")
     )]
     fn blank_lines(rule_code: Rule, path: &Path) -> Result<()> {
@@ -274,12 +204,12 @@ mod tests {
     #[test_case(1, 1)]
     #[test_case(0, 0)]
     #[test_case(4, 4)]
-    fn blank_lines_top_level_isort_compatibility(
+    fn missing_blank_lines_before_top_level_definition_isort_compatibility(
         lines_after_imports: isize,
         lines_between_types: usize,
     ) -> Result<()> {
         let snapshot = format!(
-            "blank_lines_top_level_isort_compatibility-lines-after({lines_after_imports})-between({lines_between_types})"
+            "missing_blank_lines_before_top_level_definition_isort_compatibility-lines-after({lines_after_imports})-between({lines_between_types})"
         );
         let diagnostics = test_path(
             Path::new("pycodestyle").join("E30_isort.py"),
@@ -290,7 +220,7 @@ mod tests {
                     ..isort::settings::Settings::default()
                 },
                 ..settings::LinterSettings::for_rules([
-                    Rule::BlankLinesTopLevel,
+                    Rule::MissingBlankLinesBeforeTopLevelDefinition,
                     Rule::UnsortedImports,
                 ])
             },
@@ -329,12 +259,12 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::BlankLineBetweenMethods)]
-    #[test_case(Rule::BlankLinesTopLevel)]
+    #[test_case(Rule::MissingBlankLineBeforeMethod)]
+    #[test_case(Rule::MissingBlankLinesBeforeTopLevelDefinition)]
     #[test_case(Rule::TooManyBlankLines)]
     #[test_case(Rule::BlankLineAfterDecorator)]
-    #[test_case(Rule::BlankLinesAfterFunctionOrClass)]
-    #[test_case(Rule::BlankLinesBeforeNestedDefinition)]
+    #[test_case(Rule::MissingBlankLinesAfterTopLevelDefinition)]
+    #[test_case(Rule::MissingBlankLineBeforeNestedDefinition)]
     fn blank_lines_typing_stub(rule_code: Rule) -> Result<()> {
         let snapshot = format!("blank_lines_{}_typing_stub", rule_code.name());
         let diagnostics = test_path(
@@ -345,12 +275,12 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::BlankLineBetweenMethods)]
-    #[test_case(Rule::BlankLinesTopLevel)]
+    #[test_case(Rule::MissingBlankLineBeforeMethod)]
+    #[test_case(Rule::MissingBlankLinesBeforeTopLevelDefinition)]
     #[test_case(Rule::TooManyBlankLines)]
     #[test_case(Rule::BlankLineAfterDecorator)]
-    #[test_case(Rule::BlankLinesAfterFunctionOrClass)]
-    #[test_case(Rule::BlankLinesBeforeNestedDefinition)]
+    #[test_case(Rule::MissingBlankLinesAfterTopLevelDefinition)]
+    #[test_case(Rule::MissingBlankLineBeforeNestedDefinition)]
     fn blank_lines_notebook(rule_code: Rule) -> Result<()> {
         let snapshot = format!("blank_lines_{}_notebook", rule_code.name());
         let diagnostics = test_path(
@@ -368,39 +298,10 @@ mod tests {
             &settings::LinterSettings {
                 ..settings::LinterSettings::for_rules([
                     Rule::TooManyBlankLines,
-                    Rule::BlankLinesTopLevel,
+                    Rule::MissingBlankLinesBeforeTopLevelDefinition,
                     Rule::UnsortedImports,
                 ])
             },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn constant_literals() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pycodestyle/constant_literals.py"),
-            &settings::LinterSettings::for_rules(vec![
-                Rule::NoneComparison,
-                Rule::TrueFalseComparison,
-                Rule::IsLiteral,
-            ]),
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn shebang() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pycodestyle/shebang.py"),
-            &settings::LinterSettings::for_rules(vec![
-                Rule::TooFewSpacesBeforeInlineComment,
-                Rule::NoSpaceAfterInlineComment,
-                Rule::NoSpaceAfterBlockComment,
-                Rule::MultipleLeadingHashesForBlockComment,
-            ]),
         )?;
         assert_diagnostics!(diagnostics);
         Ok(())
@@ -424,38 +325,6 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn max_doc_length() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pycodestyle/W505.py"),
-            &settings::LinterSettings {
-                pycodestyle: Settings {
-                    max_doc_length: Some(LineLength::try_from(50).unwrap()),
-                    ..Settings::default()
-                },
-                ..settings::LinterSettings::for_rule(Rule::DocLineTooLong)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test]
-    fn max_doc_length_with_utf_8() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("pycodestyle/W505_utf_8.py"),
-            &settings::LinterSettings {
-                pycodestyle: Settings {
-                    max_doc_length: Some(LineLength::try_from(50).unwrap()),
-                    ..Settings::default()
-                },
-                ..settings::LinterSettings::for_rule(Rule::DocLineTooLong)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
     #[test_case(1)]
     #[test_case(2)]
     #[test_case(4)]
@@ -471,6 +340,25 @@ mod tests {
                     ..pycodestyle::settings::Settings::default()
                 },
                 ..settings::LinterSettings::for_rule(Rule::LineTooLong)
+            },
+        )?;
+        assert_diagnostics!(snapshot, diagnostics);
+        Ok(())
+    }
+
+    #[test_case(2)]
+    #[test_case(4)]
+    #[test_case(8)]
+    fn indent_width(indent_width: u8) -> Result<()> {
+        let snapshot = format!("indent_width_{indent_width}");
+        let diagnostics = test_path(
+            Path::new("pycodestyle/E11_indent_width.py"),
+            &settings::LinterSettings {
+                tab_size: NonZeroU8::new(indent_width).unwrap().into(),
+                ..settings::LinterSettings::for_rules([
+                    Rule::IndentationWithInvalidMultiple,
+                    Rule::IndentationWithInvalidMultipleComment,
+                ])
             },
         )?;
         assert_diagnostics!(snapshot, diagnostics);

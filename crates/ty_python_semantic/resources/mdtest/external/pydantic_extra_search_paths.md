@@ -10,7 +10,7 @@ python-platform = "linux"
 extra-paths = ["/.venv/<path-to-site-packages>"]
 
 [project]
-dependencies = ["pydantic==2.13.4"]
+dependencies = ["pydantic==2.14.4"]
 ```
 
 ```py

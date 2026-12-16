@@ -86,7 +86,7 @@ macro_rules! notify_user {
     ($($arg:tt)*) => {
         println!(
             "[{}] {}",
-            jiff::Zoned::now()
+            jiff::ZonedDateTime::now()
                 .strftime("%H:%M:%S %p")
                 .to_string()
                 .dimmed(),
@@ -143,7 +143,7 @@ pub fn set_up_logging(level: LogLevel) -> Result<()> {
             Level::Info | Level::Debug | Level::Trace => {
                 out.finish(format_args!(
                     "{}[{}][{}] {}",
-                    jiff::Zoned::now().strftime("[%Y-%m-%d][%H:%M:%S]"),
+                    jiff::ZonedDateTime::now().strftime("[%Y-%m-%d][%H:%M:%S]"),
                     record.target(),
                     record.level(),
                     message

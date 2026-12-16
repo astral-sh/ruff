@@ -2,8 +2,50 @@ use std::borrow::Cow;
 
 use crate::place::TypeOrigin;
 use crate::types::generics::Specialization;
-use crate::types::{DynamicType, KnownClass, Type};
+use crate::types::{DynamicType, KnownClass, Type, UnionType};
 use crate::{Db, ProgramEnvironment};
+
+/// How an expression can use its expected type.
+#[derive(Clone, Copy)]
+pub(crate) enum ExpectedTypeUse {
+    /// Inference of the expression or its children may depend on the expected type.
+    InferExpression,
+    /// Context can affect how we interpret the value but cannot influence its children.
+    InterpretValue,
+}
+
+impl ExpectedTypeUse {
+    /// Can specializing the parameter type affect inference of this argument?
+    pub(crate) fn needs_parameter_type<'db>(self, db: &'db dyn Db, ty: Type<'db>) -> bool {
+        match self {
+            Self::InferExpression => true,
+            Self::InterpretValue => can_contextualize_value(db, ty),
+        }
+    }
+}
+
+/// Returns whether a parameter type could affect the interpretation of a value.
+///
+/// Specializing `Sequence[T]` only changes its type arguments. A top-level `T`
+/// can become a `TypeForm`, a literal that prevents promotion, or a target
+/// like `type[list[str]]` that specializes a class object.
+fn can_contextualize_value<'db>(db: &'db dyn Db, ty: Type<'db>) -> bool {
+    #[salsa::tracked(returns(copy), cycle_result = |_, _, _| true, heap_size = ruff_memory_usage::heap_size)]
+    fn union_can_contextualize_value<'db>(db: &'db dyn Db, union: UnionType<'db>) -> bool {
+        union
+            .elements(db)
+            .iter()
+            .any(|&ty| can_contextualize_value(db, ty))
+    }
+
+    match ty.resolve_type_alias(db) {
+        Type::NominalInstance(_) | Type::ProtocolInstance(_) | Type::Dynamic(_) | Type::Never => {
+            false
+        }
+        Type::Union(union) => union_can_contextualize_value(db, union),
+        _ => true,
+    }
+}
 
 /// The kind of type context constraint being provided.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, get_size2::GetSize, salsa::SalsaValue)]
@@ -13,7 +55,14 @@ pub(crate) enum TypeContextKind {
         /// Whether the type context should provide a solver preference in the case that the
         /// declared and inferred solutions are mutually assignable.
         prefer: bool,
+
+        /// Whether this context originated from an annotated assignment.
+        from_annotated_assignment: bool,
     },
+
+    /// The type of another operand in a boolean or conditional expression. A fresh
+    /// collection can use the peer's element types without being assignable to the peer.
+    CollectionPeer,
 
     /// A constraint originating from inference evidence.
     ///
@@ -31,7 +80,17 @@ pub(crate) enum TypeContextKind {
 
 impl TypeContextKind {
     pub(crate) fn preference() -> Self {
-        Self::Expected { prefer: true }
+        Self::Expected {
+            prefer: true,
+            from_annotated_assignment: false,
+        }
+    }
+
+    pub(crate) fn annotated_assignment() -> Self {
+        Self::Expected {
+            prefer: true,
+            from_annotated_assignment: true,
+        }
     }
 }
 
@@ -74,8 +133,18 @@ impl<'db> TypeContext<'db> {
         Self::new(expected_type, TypeContextKind::preference())
     }
 
+    pub(super) fn annotated_assignment(expected_type: Option<Type<'db>>) -> Self {
+        Self::new(expected_type, TypeContextKind::annotated_assignment())
+    }
+
     fn expected(expected_type: Option<Type<'db>>) -> Self {
-        Self::new(expected_type, TypeContextKind::Expected { prefer: false })
+        Self::new(
+            expected_type,
+            TypeContextKind::Expected {
+                prefer: false,
+                from_annotated_assignment: false,
+            },
+        )
     }
 
     pub(super) fn from_origin(ty: Type<'db>, origin: TypeOrigin) -> Self {
@@ -100,11 +169,22 @@ impl<'db> TypeContext<'db> {
         matches!(self.kind, TypeContextKind::Inferred)
     }
 
+    pub(super) fn is_from_annotated_assignment(self) -> bool {
+        matches!(
+            self.kind,
+            TypeContextKind::Expected {
+                from_annotated_assignment: true,
+                ..
+            }
+        )
+    }
+
     pub(crate) fn should_prefer_expected_type(self) -> bool {
         match self.kind {
-            TypeContextKind::Expected { prefer } => prefer,
-            // Preserve a solution inferred from other arguments in the previous fixpoint round.
-            TypeContextKind::Inferred => true,
+            TypeContextKind::Expected { prefer, .. } => prefer,
+            // Preserve the type inferred from a peer or from other arguments in the
+            // previous fixpoint round.
+            TypeContextKind::CollectionPeer | TypeContextKind::Inferred => true,
             TypeContextKind::Validity => false,
         }
     }

@@ -255,6 +255,11 @@ def constrained_type_variable(value: object, other: TaggedChoice) -> None:
 
 ## Narrowing tagged unions of nominal classes by attribute identity
 
+```toml
+[environment]
+python-version = "3.12"
+```
+
 ```py
 from dataclasses import dataclass
 from enum import Enum
@@ -294,6 +299,14 @@ def boolean_tags(value: Foo | Bar):
         reveal_type(value)  # revealed: Bar
 
 def ambiguous_tag(value: Foo | Bar | UnknownTag):
+    if value.tag is True:
+        reveal_type(value)  # revealed: Bar | UnknownTag
+    else:
+        reveal_type(value)  # revealed: Foo | UnknownTag
+
+type KnownTags = Foo | Bar
+
+def nested_alias(value: KnownTags | UnknownTag):
     if value.tag is True:
         reveal_type(value)  # revealed: Bar | UnknownTag
     else:

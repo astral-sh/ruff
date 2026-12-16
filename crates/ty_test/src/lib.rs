@@ -4,9 +4,7 @@ use camino::Utf8Path;
 pub use mdtest::RunOptions;
 use mdtest::matcher::{self, Failure};
 use mdtest::parser::{self};
-use mdtest::{
-    Failures, FileFailures, MarkdownEdit, OutputFormat, TestFile, TestOutcome, attempt_test,
-};
+use mdtest::{FileFailures, MarkdownEdits, OutputFormat, TestFile, TestOutcome, attempt_test};
 use ruff_db::Db;
 use ruff_db::cancellation::CancellationTokenSource;
 use ruff_db::diagnostic::DiagnosticId;
@@ -25,13 +23,14 @@ use ty_python_core::TestProgramDb as _;
 use ty_python_core::platform::PythonPlatform;
 use ty_python_core::program::{FallibleStrategy, ProgramSettings};
 use ty_python_semantic::pull_types::pull_types;
-use ty_python_semantic::types::UNDEFINED_REVEAL;
 use ty_python_semantic::{
-    Db as _, PythonEnvironment, PythonVersionSource, PythonVersionWithSource, SysPrefixPathOrigin,
-    fix_all_diagnostics,
+    Db as _, FixAllResult, PythonEnvironment, PythonVersionSource, PythonVersionWithSource,
+    SysPrefixPathOrigin, fix_all_diagnostics,
 };
 
 mod config;
+mod corpus;
+pub use corpus::run_ruff_pull_types;
 mod db;
 mod external_dependencies;
 
@@ -45,7 +44,6 @@ pub fn run(
     absolute_fixture_path: &Utf8Path,
     relative_fixture_path: &Utf8Path,
     source: &str,
-    snapshot_path: &Utf8Path,
     short_title: &str,
     test_name: &str,
     options: RunOptions,
@@ -54,7 +52,6 @@ pub fn run(
     let fixture_paths = FixturePaths {
         absolute: absolute_fixture_path,
         relative: relative_fixture_path,
-        snapshots: snapshot_path,
     };
 
     let suite =
@@ -84,7 +81,6 @@ pub fn run(
 struct FixturePaths<'a> {
     absolute: &'a Utf8Path,
     relative: &'a Utf8Path,
-    snapshots: &'a Utf8Path,
 }
 
 fn run_test(
@@ -94,11 +90,10 @@ fn run_test(
     assertion: &mut String,
     output_format: OutputFormat,
     options: RunOptions,
-) -> Result<(TestOutcome, Vec<MarkdownEdit>), Failures> {
+) -> Result<(TestOutcome, MarkdownEdits), Vec<FileFailures>> {
     let FixturePaths {
         absolute: absolute_fixture_path,
         relative: relative_fixture_path,
-        snapshots: snapshot_path,
     } = fixture_paths;
 
     let _tracing = test.configuration().log.as_ref().and_then(|log| match log {
@@ -140,7 +135,7 @@ fn run_test(
     let venv_for_external_dependencies = SystemPathBuf::from("/.venv");
     if let Some(dependencies) = test.configuration().dependencies() {
         if !std::env::var(MDTEST_EXTERNAL).is_ok_and(|v| v == "1") {
-            return Ok((TestOutcome::Skipped, vec![]));
+            return Ok((TestOutcome::Skipped, MarkdownEdits::default()));
         }
 
         let python_platform = test.configuration().python_platform().expect(
@@ -312,12 +307,12 @@ fn run_test(
     let mut all_diagnostics = vec![];
 
     // Edits for updating changed inline snapshots.
-    let mut markdown_edits = vec![];
+    let mut markdown_edits = MarkdownEdits::default();
 
     let mut any_pull_types_failures = false;
     let mut panic_info = None;
 
-    let mut failures: Failures = test_files
+    let mut failures: Vec<_> = test_files
         .iter()
         .filter_map(|test_file| {
             let mdtest_result = attempt_test(
@@ -332,7 +327,12 @@ fn run_test(
                         return None;
                     }
 
-                    return Some(failures.into_file_failures(db, "run mdtest", None));
+                    return Some(failures.into_file_failures(
+                        db,
+                        "run mdtest",
+                        None,
+                        options.qualifier,
+                    ));
                 }
             };
 
@@ -354,10 +354,7 @@ fn run_test(
                 )
             }) {
                 Ok(()) => None,
-                Err(line_failures) => Some(FileFailures {
-                    backtick_offsets: test_file.to_code_block_backtick_offsets(),
-                    by_line: line_failures,
-                }),
+                Err(by_line) => Some(test_file.failures(by_line, options.qualifier)),
             };
 
             all_diagnostics.extend(diagnostics);
@@ -376,6 +373,7 @@ fn run_test(
                                 "Note: either fix the panic or add the `<!-- pull-types:skip -->` \
                     directive to this test",
                             ),
+                            options.qualifier,
                         ));
                     }
                 }
@@ -396,27 +394,8 @@ fn run_test(
                  succeeded for all files in the test.",
             )],
         );
-        let failure = FileFailures {
-            backtick_offsets: test_files[0].to_code_block_backtick_offsets(),
-            by_line,
-        };
-        failures.push(failure);
+        failures.push(test_files[0].failures(by_line, options.qualifier));
     }
-
-    // Filter out `revealed-type` and `undefined-reveal` diagnostics from snapshots,
-    // since they make snapshots very noisy!
-    mdtest::snapshot_diagnostics(
-        test,
-        db,
-        "ty",
-        relative_fixture_path,
-        snapshot_path,
-        &all_diagnostics,
-        |diagnostic| {
-            diagnostic.id() != DiagnosticId::RevealedType
-                && !diagnostic.id().is_lint_named(&UNDEFINED_REVEAL.name())
-        },
-    );
 
     // Test to fix all fixable diagnostics and verify that they don't introduce any syntax errors.
     // But don't try to run fixes for tests that are expected to panic.
@@ -427,12 +406,18 @@ fn run_test(
             all_diagnostics,
             Applicability::Unsafe,
             &token_source.token(),
+            None,
         )
         .expect("to succeed because fixing is never cancelled");
 
-        tracing::debug!("Fixed {} diagnostics", result.count);
+        let mut fatals = match result {
+            FixAllResult::Unchanged(diagnostics) => diagnostics,
+            FixAllResult::Fixed { count, errors } => {
+                tracing::debug!("Fixed {count} diagnostics");
+                errors
+            }
+        };
 
-        let mut fatals = result.diagnostics;
         fatals.retain(|diagnostic| diagnostic.id() == DiagnosticId::InternalError);
 
         for diagnostic in fatals {
@@ -451,11 +436,7 @@ fn run_test(
                     mdtest::render_diagnostic(db, "ty", &diagnostic)
                 ))],
             );
-            let failure = FileFailures {
-                backtick_offsets: test_file.to_code_block_backtick_offsets(),
-                by_line,
-            };
-            failures.push(failure);
+            failures.push(test_file.failures(by_line, options.qualifier));
         }
     }
 

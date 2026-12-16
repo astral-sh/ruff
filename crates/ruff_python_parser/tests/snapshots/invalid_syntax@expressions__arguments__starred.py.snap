@@ -190,7 +190,7 @@ Module(
   |
 1 | call(*data for data in iter)
 2 | call(*yield x)
-  |       ^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |       ^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 3 | call(*yield from x)
   |
 
@@ -199,7 +199,7 @@ Module(
 1 | call(*data for data in iter)
 2 | call(*yield x)
 3 | call(*yield from x)
-  |       ^^^^^^^^^^^^ Syntax Error: Yield expression cannot be used here
+  |       ^^^^^^^^^^^^ Syntax Error: Unparenthesized yield expression cannot be used here
 
 
 ## Unsupported Syntax Errors

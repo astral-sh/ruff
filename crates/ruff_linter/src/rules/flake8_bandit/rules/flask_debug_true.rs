@@ -40,7 +40,7 @@ use crate::codes::Category;
 /// ## References
 /// - [Flask documentation: Debug Mode](https://flask.palletsprojects.com/en/latest/quickstart/#debug-mode)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.2.0", category = Category::Security)]
+#[violation_metadata(stable_since = "v0.2.0", category = Category::Pedantic)]
 pub(crate) struct FlaskDebugTrue;
 
 impl Violation for FlaskDebugTrue {

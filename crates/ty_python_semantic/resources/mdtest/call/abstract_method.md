@@ -122,6 +122,35 @@ class Foo(ABC):
 Foo.method()
 ```
 
+## Raising an expression of type `Never`
+
+Raising an expression of type `Never/NoReturn` counts as an implementation despite that type being a
+subtype of `NotImplementedError` (which we otherwise take to designate a method as abstract).
+
+```py
+from abc import ABC, abstractmethod
+from typing import Never, Protocol
+
+def fail() -> Never:
+    raise RuntimeError
+
+class P(Protocol):
+    def method(self) -> int:
+        raise fail()
+
+class Concrete(P): ...
+
+Concrete()
+
+class Foo(ABC):
+    @classmethod
+    @abstractmethod
+    def method(cls) -> int:
+        raise fail()
+
+Foo.method()
+```
+
 ## Concrete subclass calling inherited abstract classmethod
 
 ```py

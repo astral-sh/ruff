@@ -9,8 +9,8 @@ use crate::types::mro::MroIterator;
 use crate::types::tuple::TupleType;
 use crate::types::{
     ApplyTypeMappingVisitor, ClassLiteral, ClassType, DivergentType, DynamicType, KnownClass,
-    KnownInstanceType, MaterializationKind, SpecialFormType, StaticMroError, Type, TypeContext,
-    TypeMapping, TypingModule, todo_type,
+    KnownInstanceType, MaterializationKind, SpecialFormType, Type, TypeContext, TypeMapping,
+    TypingModule, todo_type,
 };
 use crate::{Db, DisplaySettings};
 
@@ -74,7 +74,8 @@ impl<'db> ClassBase<'db> {
                 | DynamicType::UnknownGeneric(_)
                 | DynamicType::UnknownLambdaParameter
                 | DynamicType::InvalidConcatenateUnknown
-                | DynamicType::AmbiguousOverload,
+                | DynamicType::AmbiguousOverload
+                | DynamicType::Widened(_),
             ) => "Unknown",
             ClassBase::Dynamic(DynamicType::UnspecializedTypeVar) => "UnspecializedTypeVar",
             ClassBase::Dynamic(DynamicType::Todo(_)) => "@Todo",
@@ -472,26 +473,8 @@ impl<'db> ClassBase<'db> {
     }
 
     pub(super) fn has_cyclic_mro(self, db: &'db dyn Db) -> bool {
-        match self {
-            ClassBase::Class(class) => {
-                let Some((class_literal, specialization)) = class.static_class_literal(db) else {
-                    // Dynamic classes can't have cyclic MRO since their bases must
-                    // already exist at creation time. Unlike statement classes, we do not
-                    // permit dynamic classes to have forward references in their
-                    // bases list.
-                    return false;
-                };
-                class_literal
-                    .try_mro_ancestors(db, specialization)
-                    .is_err_and(StaticMroError::is_cycle)
-            }
-            ClassBase::Any
-            | ClassBase::Dynamic(_)
-            | ClassBase::Divergent(_)
-            | ClassBase::Generic
-            | ClassBase::Protocol
-            | ClassBase::TypedDict(_) => false,
-        }
+        self.into_class()
+            .is_some_and(|class| class.has_cyclic_mro(db))
     }
 
     /// Iterate over the MRO of this base

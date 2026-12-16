@@ -75,8 +75,8 @@ use crate::preview::{
 use crate::registry::{LintSource, Rule};
 use crate::rules::flake8_bugbear::rules::ReturnInGenerator;
 use crate::rules::pyflakes::rules::{
-    LateFutureImport, MultipleStarredExpressions, ReturnOutsideFunction,
-    UndefinedLocalWithNestedImportStarUsage, YieldOutsideFunction,
+    LateFutureImport, MultipleStarredExpressions, NonModuleLevelStarImport, ReturnOutsideFunction,
+    YieldOutsideFunction,
 };
 use crate::rules::pylint::rules::{
     AwaitOutsideAsync, LoadBeforeGlobalDeclaration, NonlocalWithoutBinding,
@@ -818,11 +818,8 @@ impl SemanticSyntaxContext for Checker<'_> {
                 }
             }
             SemanticSyntaxErrorKind::NonModuleImportStar(name) => {
-                if self.is_rule_enabled(Rule::UndefinedLocalWithNestedImportStarUsage) {
-                    self.report_diagnostic(
-                        UndefinedLocalWithNestedImportStarUsage { name },
-                        error.range,
-                    );
+                if self.is_rule_enabled(Rule::NonModuleLevelStarImport) {
+                    self.report_diagnostic(NonModuleLevelStarImport { name }, error.range);
                 }
             }
             SemanticSyntaxErrorKind::ReturnOutsideFunction => {
@@ -2497,18 +2494,8 @@ impl<'a> Visitor<'a> for Checker<'a> {
 
     fn visit_pattern(&mut self, pattern: &'a Pattern) {
         // Step 1: Binding
-        if let Pattern::MatchAs(ast::PatternMatchAs {
-            name: Some(name), ..
-        })
-        | Pattern::MatchStar(ast::PatternMatchStar {
-            name: Some(name),
-            range: _,
-            node_index: _,
-        })
-        | Pattern::MatchMapping(ast::PatternMatchMapping {
-            rest: Some(name), ..
-        }) = pattern
-        {
+        let name = pattern.capture_name();
+        if let Some(name) = name {
             self.add_binding(
                 name,
                 name.range(),
@@ -2521,7 +2508,9 @@ impl<'a> Visitor<'a> for Checker<'a> {
         walk_pattern(self, pattern);
 
         // Step 4: Analysis
-        analyze::pattern(pattern, self);
+        if let Some(name) = name {
+            analyze::pattern_name(name, self);
+        }
     }
 
     fn visit_body(&mut self, body: &'a [Stmt]) {
@@ -2796,8 +2785,8 @@ impl<'a> Checker<'a> {
     fn visit_cast_type_argument(&mut self, arg: &'a Expr) {
         self.visit_type_definition(arg);
 
-        if !self.source_type.is_stub() && self.is_rule_enabled(Rule::RuntimeCastValue) {
-            flake8_type_checking::rules::runtime_cast_value(self, arg);
+        if !self.source_type.is_stub() && self.is_rule_enabled(Rule::CastWithUnquotedType) {
+            flake8_type_checking::rules::cast_with_unquoted_type(self, arg);
         }
     }
 
@@ -2815,6 +2804,10 @@ impl<'a> Checker<'a> {
     fn visit_elif_else_clause(&mut self, clause: &'a ElifElseClause) {
         if let Some(test) = &clause.test {
             self.visit_boolean_test(test);
+            if typing::is_type_checking_expr(test, &self.semantic) {
+                self.visit_type_checking_block(&clause.body);
+                return;
+            }
         }
         self.visit_body(&clause.body);
     }
@@ -3431,9 +3424,9 @@ impl<'a> Checker<'a> {
                 } else {
                     if self.semantic.global_scope().uses_star_imports() {
                         // F405
-                        if self.is_rule_enabled(Rule::UndefinedLocalWithImportStarUsage) {
+                        if self.is_rule_enabled(Rule::PossiblyUndefinedNameWithStarImport) {
                             self.report_diagnostic(
-                                pyflakes::rules::UndefinedLocalWithImportStarUsage {
+                                pyflakes::rules::PossiblyUndefinedNameWithStarImport {
                                     name: name.to_string(),
                                 },
                                 range,

@@ -9,10 +9,11 @@ use std::fmt::{self, Display, Formatter, Write};
 use std::rc::Rc;
 
 use ruff_db::files::FilePath;
-use ruff_db::parsed::parsed_module;
+use ruff_db::parsed::{ParsedModuleRef, parsed_module};
 use ruff_db::source::{line_index, source_text};
 use ruff_python_ast::str::{Quote, TripleQuotes};
 use ruff_python_literal::escape::{AsciiEscape, UnicodeEscape};
+use ruff_python_stdlib::identifiers::is_identifier;
 use ruff_source_file::LineColumn;
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 use rustc_hash::{FxHashMap, FxHashSet};
@@ -39,10 +40,9 @@ use crate::types::{
     TypeAliasType, TypeGuardLike, TypedDictType, TypingModule, UnionType, WrapperDescriptorKind,
     visitor,
 };
-use ty_python_core::ProgramFile;
 use ty_python_core::definition::Definition;
-use ty_python_core::scope::{FileScopeId, ScopeKind};
-use ty_python_core::semantic_index;
+use ty_python_core::scope::{FileScopeId, NodeWithScopeKind, ScopeId};
+use ty_python_core::{SemanticIndex, semantic_index};
 
 /// Bound display expansion even when recursive specialization keeps changing the signature.
 const MAX_SIGNATURE_DISPLAY_DEPTH: usize = 4;
@@ -415,6 +415,13 @@ impl<'a, 'b, 'db> TypeWriter<'a, 'b, 'db> {
     /// Convenience for `with_detail(TypeDetail::Type(ty))`
     fn with_type<'c>(&'c mut self, ty: Type<'db>) -> TypeDetailGuard<'a, 'b, 'c, 'db> {
         self.with_detail(TypeDetail::Type(ty))
+    }
+
+    fn write_string_literal(&mut self, value: &str) -> fmt::Result {
+        UnicodeEscape::with_preferred_quote(value, Quote::Double)
+            .escape_for_display()
+            .str_repr(TripleQuotes::No)
+            .write(self)
     }
 
     fn set_invalid_type_annotation(&mut self) {
@@ -863,45 +870,26 @@ fn fmt_file_location<'db>(
     write!(f, " @ {path}:{line}:{column}")
 }
 
-/// Returns the qualified name components for a scope, excluding the item itself.
+/// Returns the path from the module to the scope enclosing an item, excluding the item itself.
 ///
 /// This is the shared logic used by both [`QualifiedClassName`](super::class::QualifiedClassName)
 /// and [`QualifiedTypeAliasName`] to compute the path
 /// components (module, enclosing classes, functions) leading to an item.
 ///
-/// # Returns
-/// A vector of path components in order (e.g., `["module", "OuterClass", "InnerClass"]`)
+/// For an item `D` defined in class `C` in module `a.b`, pass the scope of `C` to get
+/// `["a.b", "C"]`. The path includes the module name when it can be resolved.
 pub(super) fn qualified_name_components_from_scope(
     db: &dyn Db,
-    file: ProgramFile<'_>,
-    file_scope_id: FileScopeId,
-    skip_count: usize,
+    enclosing_scope: ScopeId<'_>,
 ) -> Vec<String> {
+    let file = enclosing_scope.program_file(db);
     let module_ast = parsed_module(db, file.python_file(db)).load(db);
     let index = semantic_index(db, file);
 
-    let mut name_parts = vec![];
-
-    for (_, ancestor_scope) in index.ancestor_scopes(file_scope_id).skip(skip_count) {
-        let node = ancestor_scope.node();
-
-        match ancestor_scope.kind() {
-            ScopeKind::Class => {
-                if let Some(class_def) = node.as_class() {
-                    name_parts.push(class_def.node(&module_ast).name.as_str().to_string());
-                }
-            }
-            ScopeKind::Function => {
-                if let Some(function_def) = node.as_function() {
-                    name_parts.push(format!(
-                        "<locals of function '{}'>",
-                        function_def.node(&module_ast).name.as_str()
-                    ));
-                }
-            }
-            _ => {}
-        }
-    }
+    let mut name_parts: Vec<_> =
+        scope_name_components(&module_ast, index, enclosing_scope.file_scope_id(db))
+            .map(Cow::into_owned)
+            .collect();
 
     if let Some(module) = file_to_module(db, file.resolver_file(db)) {
         let module_name = module.name(db);
@@ -910,6 +898,27 @@ pub(super) fn qualified_name_components_from_scope(
 
     name_parts.reverse();
     name_parts
+}
+
+/// Yields class names and function labels such as `<locals of function 'f'>`,
+/// starting at `enclosing_scope` and walking outwards towards the module.
+pub(super) fn scope_name_components<'ast>(
+    module: &'ast ParsedModuleRef,
+    index: &SemanticIndex<'_>,
+    enclosing_scope: FileScopeId,
+) -> impl Iterator<Item = Cow<'ast, str>> {
+    index
+        .ancestor_scopes(enclosing_scope)
+        .filter_map(move |(_, scope)| match scope.node() {
+            NodeWithScopeKind::Class(class) => {
+                Some(Cow::Borrowed(class.node(module).name.as_str()))
+            }
+            NodeWithScopeKind::Function(function) => Some(Cow::Owned(format!(
+                "<locals of function '{}'>",
+                function.node(module).name.as_str()
+            ))),
+            _ => None,
+        })
 }
 
 impl<'db> ClassLiteral<'db> {
@@ -1404,13 +1413,6 @@ impl<'db> FmtDetailed<'db> for DisplayRepresentation<'_, 'db> {
 
                 match bound_signatures.overloads.as_slice() {
                     [signature] => {
-                        let hide_unused_self =
-                            signature.should_hide_self_from_display(db, self.env);
-                        let type_parameters = DisplayOptionalGenericContext {
-                            generic_context: signature.generic_context.as_ref(),
-                            db,
-                            hide_unused_self,
-                        };
                         f.set_invalid_type_annotation();
                         f.write_str("bound method ")?;
                         DisplayMaybeParenthesizedType {
@@ -1432,10 +1434,7 @@ impl<'db> FmtDetailed<'db> for DisplayRepresentation<'_, 'db> {
                         }
                         f.write_char('.')?;
                         f.with_type(self.ty).write_str(function.name(db))?;
-                        type_parameters.fmt_detailed(f)?;
-                        signature
-                            .display_with(db, self.env, self.settings.disallow_signature_name())
-                            .fmt_detailed(f)
+                        signature.fmt_after_name(db, self.env, &self.settings, f)
                     }
                     signatures => {
                         // TODO: How to display overloads?
@@ -1691,14 +1690,7 @@ impl<'db> FmtDetailed<'db> for DisplayRepresentation<'_, 'db> {
                         .write_str(if boolean { "True" } else { "False" })
                 }
                 LiteralValueTypeKind::String(string) => {
-                    let escape =
-                        UnicodeEscape::with_preferred_quote(string.value(db), Quote::Double)
-                            .escape_for_display();
-                    write!(
-                        f.with_type(self.ty),
-                        "{}",
-                        escape.str_repr(TripleQuotes::No)
-                    )
+                    f.with_type(self.ty).write_string_literal(string.value(db))
                 }
                 // We used to return `str` as the type here because that feels generally more useful.
                 // However, the inconsistency between the type shown in the inlay hint and its hover, and the
@@ -1721,12 +1713,19 @@ impl<'db> FmtDetailed<'db> for DisplayRepresentation<'_, 'db> {
                         .enum_class(db)
                         .display_with(db, self.settings.clone())
                         .fmt_detailed(f)?;
-                    f.write_char('.')?;
-                    write!(
-                        f.with_type(Type::enum_literal(enum_literal)),
-                        "{}",
-                        enum_literal.name(db)
-                    )
+                    let ty = Type::enum_literal(enum_literal);
+                    let name = enum_literal.name(db);
+                    if is_identifier(name) {
+                        f.write_char('.')?;
+                        f.with_type(ty).write_str(name)
+                    } else {
+                        // `Color["not-green"]` looks up the member at runtime, but it isn't a
+                        // valid argument to `Literal` in a type annotation.
+                        f.set_invalid_type_annotation();
+                        f.write_char('[')?;
+                        f.with_type(ty).write_string_literal(name)?;
+                        f.write_char(']')
+                    }
                 }
             },
             Type::TypeVar(bound_typevar) => {
@@ -1848,7 +1847,7 @@ impl<'db> BoundTypeVarIdentity<'db> {
     fn display_with(self, db: &'db dyn Db, settings: DisplaySettings<'db>) -> impl Display {
         std::fmt::from_fn(move |f| {
             f.write_str(self.identity.name(db))?;
-            let binding_context = self.binding_context;
+            let binding_context = self.binding_context(db);
             if let Some(binding_context_name) = binding_context.name(db)
                 && let Some(definition) = binding_context.definition()
                 && !settings.active_scopes.contains(&definition)
@@ -1889,6 +1888,18 @@ struct DisplayTuple<'a, 'db> {
 impl<'db> FmtDetailed<'db> for DisplayTuple<'_, 'db> {
     fn fmt_detailed(&self, f: &mut TypeWriter<'_, '_, 'db>) -> fmt::Result {
         let db = self.db;
+        let display_bottom = |f: &mut TypeWriter<'_, '_, 'db>| {
+            f.with_type(Type::SpecialForm(SpecialFormType::Bottom))
+                .write_str("Bottom")?;
+            f.write_char('[')?;
+            TupleSpec::homogeneous(Type::any())
+                .display_with(db, self.env, self.settings.clone())
+                .fmt_detailed(f)?;
+            f.write_char(']')
+        };
+        if self.tuple.has_bottom_segment() && self.tuple.fixed_elements().len() == 0 {
+            return display_bottom(f);
+        }
         f.with_type(KnownClass::Tuple.to_class_literal(db, self.env))
             .write_str("tuple")?;
         f.write_char('[')?;
@@ -1931,6 +1942,10 @@ impl<'db> FmtDetailed<'db> for DisplayTuple<'_, 'db> {
                     f.write_str(", ")?;
                 }
                 match tuple.variable() {
+                    VariableSegment::Bottom => {
+                        f.write_char('*')?;
+                        display_bottom(f)?;
+                    }
                     VariableSegment::TypeVarTuple(typevar) => {
                         f.write_char('*')?;
                         Type::TypeVar(typevar)
@@ -2014,20 +2029,11 @@ impl<'db> FmtDetailed<'db> for DisplayOverloadLiteral<'_, 'db> {
     fn fmt_detailed(&self, f: &mut TypeWriter<'_, '_, 'db>) -> fmt::Result {
         let db = self.db;
         let signature = self.literal.signature(db);
-        let hide_unused_self = signature.should_hide_self_from_display(db, self.env);
-        let type_parameters = DisplayOptionalGenericContext {
-            generic_context: signature.generic_context.as_ref(),
-            db,
-            hide_unused_self,
-        };
 
         f.set_invalid_type_annotation();
         f.write_str("def ")?;
         write!(f, "{}", self.literal.name(db))?;
-        type_parameters.fmt_detailed(f)?;
-        signature
-            .display_with(db, self.env, self.settings.disallow_signature_name())
-            .fmt_detailed(f)
+        signature.fmt_after_name(db, self.env, &self.settings, f)
     }
 }
 
@@ -2084,20 +2090,10 @@ impl<'db> FmtDetailed<'db> for DisplayFunctionType<'_, 'db> {
 
         match signature.overloads.as_slice() {
             [signature] => {
-                let hide_unused_self = signature.should_hide_self_from_display(db, self.env);
-
-                let type_parameters = DisplayOptionalGenericContext {
-                    generic_context: signature.generic_context.as_ref(),
-                    db,
-                    hide_unused_self,
-                };
                 f.set_invalid_type_annotation();
                 f.write_str("def ")?;
                 write!(f, "{}", self.ty.name(db))?;
-                type_parameters.fmt_detailed(f)?;
-                signature
-                    .display_with(db, self.env, settings.disallow_signature_name())
-                    .fmt_detailed(f)
+                signature.fmt_after_name(db, self.env, &settings, f)
             }
             signatures => {
                 // TODO: How to display overloads?
@@ -2587,6 +2583,28 @@ impl Display for DisplayCallableType<'_, '_> {
 }
 
 impl<'db> Signature<'db> {
+    /// Writes the type parameters and signature after the caller has written the function name.
+    fn fmt_after_name(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        settings: &DisplaySettings<'db>,
+        f: &mut TypeWriter<'_, '_, 'db>,
+    ) -> fmt::Result {
+        DisplayOptionalGenericContext {
+            generic_context: self.generic_context.as_ref(),
+            db,
+            hide_unused_self: self.should_hide_self_from_display(db, env),
+        }
+        .fmt_detailed(f)?;
+        if self.parameters().is_top() {
+            // The signature starts with `Top[` instead of an opening parenthesis.
+            f.write_str(": ")?;
+        }
+        self.display_with(db, env, settings.disallow_signature_name())
+            .fmt_detailed(f)
+    }
+
     /// Displays this signature with qualification inferred across all parameter and return types.
     ///
     /// For example, considering the annotations together keeps the two `float` classes distinct:
@@ -3274,6 +3292,7 @@ impl<'db> FmtDetailed<'db> for DisplayUnionType<'_, 'db> {
             })
         };
         let mut condensed_types = vec![];
+        let mut seen_literals = FxHashSet::default();
         let mut condensed_element_count = 0usize;
         let mut subclass_of_types = vec![];
         let mut numeric_tower_element_count = 0usize;
@@ -3284,7 +3303,7 @@ impl<'db> FmtDetailed<'db> for DisplayUnionType<'_, 'db> {
             } else if let Some(literals) = self.condensable_literals(element) {
                 condensed_element_count += 1;
                 for literal in literals {
-                    if !condensed_types.contains(&literal) {
+                    if seen_literals.insert(literal) {
                         condensed_types.push(literal);
                     }
                 }
@@ -3967,12 +3986,14 @@ impl<'db> FmtDetailed<'db> for DisplayKnownInstanceRepr<'_, 'db> {
             KnownInstanceType::ConstraintSet(interned_set) => {
                 f.with_type(ty).write_str("ConstraintSet")?;
                 let constraints = ConstraintSetBuilder::new();
-                let set = constraints.load(db, self.env, interned_set.constraints(db));
+                let set = constraints
+                    .unlimited()
+                    .load(db, self.env, interned_set.constraints(db));
                 if interned_set.detailed_display(db) {
                     write!(f, "[{}]", set.display(db, self.env))
-                } else if set.is_always_satisfied(db, self.env, TypeVarSet::None) {
+                } else if set.is_always_satisfied(db, self.env, TypeVarSet::All) {
                     f.write_str("[Literal[True]]")
-                } else if set.is_never_satisfied(db, self.env, TypeVarSet::None) {
+                } else if set.is_never_satisfied(db, self.env, TypeVarSet::All) {
                     f.write_str("[Literal[False]]")
                 } else {
                     f.write_str("[bool]")

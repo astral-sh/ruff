@@ -53,7 +53,7 @@ use crate::{Applicability, Edit, Fix, FixAvailability, Violation};
 /// ## References
 /// - [Python documentation: `break` and `continue` Statements, and `else` Clauses on Loops](https://docs.python.org/3/tutorial/controlflow.html#break-and-continue-statements-and-else-clauses-on-loops)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.156", category = Category::Suspicious)]
+#[violation_metadata(stable_since = "v0.0.156", category = Category::Complexity)]
 pub(crate) struct UselessElseOnLoop;
 
 impl Violation for UselessElseOnLoop {

@@ -206,11 +206,42 @@ reveal_type(f(1, "", x=2))  # revealed: int
 reveal_type(f(a=1, b="", x=2))  # revealed: int
 ```
 
+### Registering a wrapper that forwards to its callback
+
+The first argument of `invoke` is a callback. Its remaining parameters and its return type match
+that callback. A decorator requiring this relationship accepts `invoke`.
+
+```py
+from typing import Callable, Concatenate
+
+def register[**P, R](wrapper: Callable[Concatenate[Callable[P, R], P], R]) -> Callable[P, R]:
+    raise NotImplementedError
+
+def invoke[**P, R](fn: Callable[P, R], /, *args: P.args, **kwargs: P.kwargs) -> R:
+    return fn(*args, **kwargs)
+
+register(invoke)  # ok
+```
+
+Passing `parse` to `wrap` fixes `P` to the parameter `s: str` and `R` to `int`. With that
+specialization, `invoke` accepts a callback of type `(s: str) -> int` followed by the argument `s`
+to forward.
+
+```py
+def wrap[**P, R](fn: Callable[P, R], wrapper: Callable[Concatenate[Callable[P, R], P], R]) -> Callable[P, R]:
+    raise NotImplementedError
+
+def parse(s: str) -> int:
+    return int(s)
+
+# TODO: No error. Specialize `invoke`'s `P` and `R` when checking its first parameter.
+# We currently compare the signature of `parse` against the still-generic `Callable[P, R]`.
+wrap(parse, invoke)  # error: [invalid-argument-type]
+```
+
 ## Invalid uses of `Concatenate`
 
 ### Standalone annotation (not inside `Callable`)
-
-<!-- snapshot-diagnostics -->
 
 `Concatenate` is only valid as the first argument to `Callable` or in the context of a `ParamSpec`
 type argument.
@@ -220,35 +251,123 @@ from typing import Callable, Concatenate, ParamSpec
 
 class Foo[T]: ...
 
-# error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a parameter annotation"
+# snapshot: invalid-type-form
 def invalid0(x: Concatenate): ...
 
-# error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a parameter annotation"
+# snapshot: invalid-type-form
 def invalid1(x: Concatenate[int]): ...
+```
 
-# error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a parameter annotation"
+```snapshot
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a parameter annotation
+ --> src/mdtest_snippet.py:6:17
+  |
+6 | def invalid0(x: Concatenate): ...
+  |                 ^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+
+
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a parameter annotation
+ --> src/mdtest_snippet.py:9:17
+  |
+9 | def invalid1(x: Concatenate[int]): ...
+  |                 ^^^^^^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+```
+
+```py
+# snapshot: invalid-type-form
 def invalid2(x: Concatenate[int, ...]) -> None: ...
 
-# error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a return type annotation"
+# snapshot: invalid-type-form
 def invalid3() -> Concatenate[int, ...]: ...
 
-# error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a return type annotation"
+# snapshot: invalid-type-form
 def invalid4() -> Concatenate[()]: ...
+```
 
-# error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a type expression"
+```snapshot
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a parameter annotation
+  --> src/mdtest_snippet.py:11:17
+   |
+11 | def invalid2(x: Concatenate[int, ...]) -> None: ...
+   |                 ^^^^^^^^^^^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+
+
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a return type annotation
+  --> src/mdtest_snippet.py:14:19
+   |
+14 | def invalid3() -> Concatenate[int, ...]: ...
+   |                   ^^^^^^^^^^^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+
+
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a return type annotation
+  --> src/mdtest_snippet.py:17:19
+   |
+17 | def invalid4() -> Concatenate[()]: ...
+   |                   ^^^^^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+```
+
+```py
+# snapshot: invalid-type-form
 a: Concatenate
 
 class Foo[**P]:
-    # error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a type expression"
+    # snapshot: invalid-type-form
     b: Concatenate[int, P]
 
-# error: [invalid-type-form] "Bare ParamSpec `P` is not valid in this context"
+# snapshot: invalid-type-form
 def invalid5[**P](x: Foo[Concatenate[P, ...]]) -> None: ...
 ```
 
-### Too few arguments
+```snapshot
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a type expression
+  --> src/mdtest_snippet.py:19:4
+   |
+19 | a: Concatenate
+   |    ^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
 
-<!-- snapshot-diagnostics -->
+
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a type expression
+  --> src/mdtest_snippet.py:23:8
+   |
+23 |     b: Concatenate[int, P]
+   |        ^^^^^^^^^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+
+
+error[invalid-type-form]: Bare ParamSpec `P` is not valid in this context in a parameter annotation
+  --> src/mdtest_snippet.py:26:38
+   |
+26 | def invalid5[**P](x: Foo[Concatenate[P, ...]]) -> None: ...
+   |                                      ^
+info: A bare ParamSpec is only valid:
+info:  - as the first argument to `Callable`
+info:  - as the last argument to `Concatenate`
+info:  - as the default type for another ParamSpec
+info:  - as part of a type parameter list when defining a generic class
+info:  - or as part of an argument list when specializing a generic class
+```
+
+### Too few arguments
 
 ```py
 from typing import Callable, Concatenate
@@ -257,56 +376,208 @@ class Foo[**P]:
     attr: Callable[P, None]
 
 def _(
-    # error: [invalid-type-form] "`typing.Concatenate` requires at least 2 arguments when used in a type expression (got 0)"
+    # snapshot: invalid-type-form
     a: Callable[Concatenate[()], int],
-    # error: [invalid-type-form] "`typing.Concatenate` requires at least 2 arguments when used in a type expression (got 1)"
+    # snapshot: invalid-type-form
     b: Callable[Concatenate[int], int],
-    # error: [invalid-type-form] "`typing.Concatenate` requires at least 2 arguments when used in a type expression (got 1)"
+    # snapshot: invalid-type-form
     c: Callable[Concatenate[(int,)], int],
-    # error: [invalid-type-form] "`typing.Concatenate` requires at least two arguments when used in a parameter annotation"
+    # snapshot: invalid-type-form
     d: Callable[Concatenate, int],
 ):
     reveal_type(a)  # revealed: (...) -> int
     reveal_type(b)  # revealed: (...) -> int
     reveal_type(c)  # revealed: (...) -> int
+```
 
-# error: [invalid-type-form] "`typing.Concatenate` requires at least 2 arguments when used in a type expression (got 0)"
+```snapshot
+error[invalid-type-form]: `typing.Concatenate` requires at least 2 arguments when used in a type expression (got 0)
+ --> src/mdtest_snippet.py:8:17
+  |
+8 |     a: Callable[Concatenate[()], int],
+  |                 ^^^^^^^^^^^^^^^
+
+
+error[invalid-type-form]: `typing.Concatenate` requires at least 2 arguments when used in a type expression (got 1)
+  --> src/mdtest_snippet.py:10:17
+   |
+10 |     b: Callable[Concatenate[int], int],
+   |                 ^^^^^^^^^^^^^^^^
+
+
+error[invalid-type-form]: `typing.Concatenate` requires at least 2 arguments when used in a type expression (got 1)
+  --> src/mdtest_snippet.py:12:17
+   |
+12 |     c: Callable[Concatenate[(int,)], int],
+   |                 ^^^^^^^^^^^^^^^^^^^
+
+
+error[invalid-type-form]: `typing.Concatenate` requires at least two arguments when used in a parameter annotation
+  --> src/mdtest_snippet.py:14:17
+   |
+14 |     d: Callable[Concatenate, int],
+   |                 ^^^^^^^^^^^
+```
+
+```py
+# snapshot: invalid-type-form
 reveal_type(Foo[Concatenate[()]]().attr)  # revealed: (...) -> None
-# error: [invalid-type-form] "`typing.Concatenate` requires at least 2 arguments when used in a type expression (got 1)"
+# snapshot: invalid-type-form
 reveal_type(Foo[Concatenate[int]]().attr)  # revealed: (...) -> None
-# error: [invalid-type-form] "`typing.Concatenate` requires at least 2 arguments when used in a type expression (got 1)"
+# snapshot: invalid-type-form
 reveal_type(Foo[Concatenate[(int,)]]().attr)  # revealed: (...) -> None
-# error: [invalid-type-form] "`typing.Concatenate` requires at least two arguments when used in a type expression"
+# snapshot: invalid-type-form
 reveal_type(Foo[Concatenate]().attr)  # revealed: (...) -> None
-# error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a type expression"
+```
+
+```snapshot
+error[invalid-type-form]: `typing.Concatenate` requires at least 2 arguments when used in a type expression (got 0)
+  --> src/mdtest_snippet.py:20:17
+   |
+20 | reveal_type(Foo[Concatenate[()]]().attr)  # revealed: (...) -> None
+   |                 ^^^^^^^^^^^^^^^
+
+
+error[invalid-type-form]: `typing.Concatenate` requires at least 2 arguments when used in a type expression (got 1)
+  --> src/mdtest_snippet.py:22:17
+   |
+22 | reveal_type(Foo[Concatenate[int]]().attr)  # revealed: (...) -> None
+   |                 ^^^^^^^^^^^^^^^^
+
+
+error[invalid-type-form]: `typing.Concatenate` requires at least 2 arguments when used in a type expression (got 1)
+  --> src/mdtest_snippet.py:24:17
+   |
+24 | reveal_type(Foo[Concatenate[(int,)]]().attr)  # revealed: (...) -> None
+   |                 ^^^^^^^^^^^^^^^^^^^
+
+
+error[invalid-type-form]: `typing.Concatenate` requires at least two arguments when used in a type expression
+  --> src/mdtest_snippet.py:26:17
+   |
+26 | reveal_type(Foo[Concatenate]().attr)  # revealed: (...) -> None
+   |                 ^^^^^^^^^^^
+```
+
+```py
+# snapshot: invalid-type-form
 reveal_type(Foo[[Concatenate]]().attr)  # revealed: (Unknown, /) -> None
-# error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a type expression"
+# snapshot: invalid-type-form
 reveal_type(Foo[[Concatenate, int]]().attr)  # revealed: (Unknown, int, /) -> None
+```
 
-# error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a type expression"
+```snapshot
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a type expression
+  --> src/mdtest_snippet.py:28:18
+   |
+28 | reveal_type(Foo[[Concatenate]]().attr)  # revealed: (Unknown, /) -> None
+   |                  ^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+
+
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a type expression
+  --> src/mdtest_snippet.py:30:18
+   |
+30 | reveal_type(Foo[[Concatenate, int]]().attr)  # revealed: (Unknown, int, /) -> None
+   |                  ^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+```
+
+```py
+# snapshot: invalid-type-form
 reveal_type(Foo[[Concatenate[int], str]]().attr)  # revealed: (Unknown, str, /) -> None
-# error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a type expression"
+# snapshot: invalid-type-form
 reveal_type(Foo[[Concatenate[int, str], str]]().attr)  # revealed: (Unknown, str, /) -> None
-# error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a type expression"
+# snapshot: invalid-type-form
 reveal_type(Foo[[Concatenate[()], str]]().attr)  # revealed: (Unknown, str, /) -> None
+```
 
+```snapshot
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a type expression
+  --> src/mdtest_snippet.py:32:18
+   |
+32 | reveal_type(Foo[[Concatenate[int], str]]().attr)  # revealed: (Unknown, str, /) -> None
+   |                  ^^^^^^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+
+
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a type expression
+  --> src/mdtest_snippet.py:34:18
+   |
+34 | reveal_type(Foo[[Concatenate[int, str], str]]().attr)  # revealed: (Unknown, str, /) -> None
+   |                  ^^^^^^^^^^^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+
+
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a type expression
+  --> src/mdtest_snippet.py:36:18
+   |
+36 | reveal_type(Foo[[Concatenate[()], str]]().attr)  # revealed: (Unknown, str, /) -> None
+   |                  ^^^^^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+```
+
+```py
 # Subscripting a class that does not have "exactly one paramspec" takes a different code path;
 # these tests exercise that code path
 class Bar[**P1, **P2]:
     a: Callable[P1, int]
     b: Callable[P2, int]
 
-# error: [invalid-type-form] "`typing.Concatenate` requires at least two arguments when used in a type expression"
-# error: [invalid-type-form] "`typing.Concatenate` requires at least two arguments when used in a type expression"
+# snapshot: invalid-type-form
+# snapshot: invalid-type-form
 reveal_type(Bar[Concatenate, Concatenate]().a)  # revealed: (...) -> int
-# error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a type expression"
-# error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a type expression"
+# snapshot: invalid-type-form
+# snapshot: invalid-type-form
 reveal_type(Bar[[Concatenate], [Concatenate]]().a)  # revealed: (Unknown, /) -> int
 ```
 
-### Last argument must be `ParamSpec` or `...`
+```snapshot
+error[invalid-type-form]: `typing.Concatenate` requires at least two arguments when used in a type expression
+  --> src/mdtest_snippet.py:45:17
+   |
+45 | reveal_type(Bar[Concatenate, Concatenate]().a)  # revealed: (...) -> int
+   |                 ^^^^^^^^^^^
 
-<!-- snapshot-diagnostics -->
+
+error[invalid-type-form]: `typing.Concatenate` requires at least two arguments when used in a type expression
+  --> src/mdtest_snippet.py:45:30
+   |
+45 | reveal_type(Bar[Concatenate, Concatenate]().a)  # revealed: (...) -> int
+   |                              ^^^^^^^^^^^
+
+
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a type expression
+  --> src/mdtest_snippet.py:48:18
+   |
+48 | reveal_type(Bar[[Concatenate], [Concatenate]]().a)  # revealed: (Unknown, /) -> int
+   |                  ^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+
+
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a type expression
+  --> src/mdtest_snippet.py:48:33
+   |
+48 | reveal_type(Bar[[Concatenate], [Concatenate]]().a)  # revealed: (Unknown, /) -> int
+   |                                 ^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+```
+
+### Last argument must be `ParamSpec` or `...`
 
 The final argument to `Concatenate` must be a `ParamSpec` or `...`.
 
@@ -316,23 +587,84 @@ from typing import Callable, Concatenate
 class Foo[**P]:
     attr: Callable[P, None]
 
-# error: [invalid-type-arguments] "The last argument to `typing.Concatenate` must be either `...` or a `ParamSpec` type variable: Got `str`"
+# snapshot: invalid-type-arguments
 def _(c: Callable[Concatenate[int, str], bool]): ...
+```
 
-# error: [invalid-type-arguments] "The last argument to `typing.Concatenate` must be either `...` or a `ParamSpec` type variable: Got `str`"
+```snapshot
+error[invalid-type-arguments]: The last argument to `typing.Concatenate` must be either `...` or a `ParamSpec` type variable
+ --> src/mdtest_snippet.py:7:36
+  |
+7 | def _(c: Callable[Concatenate[int, str], bool]): ...
+  |                                    ^^^ Got `str`
+```
+
+```py
+# snapshot: invalid-type-arguments
 reveal_type(Foo[Concatenate[int, str]]().attr)  # revealed: (...) -> None
 
-# error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a type expression"
+# snapshot: invalid-type-form
 reveal_type(Foo[Concatenate[int, Concatenate]]().attr)  # revealed: (...) -> None
+```
 
-# error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a type expression"
+```snapshot
+error[invalid-type-arguments]: The last argument to `typing.Concatenate` must be either `...` or a `ParamSpec` type variable
+ --> src/mdtest_snippet.py:9:34
+  |
+9 | reveal_type(Foo[Concatenate[int, str]]().attr)  # revealed: (...) -> None
+  |                                  ^^^ Got `str`
+
+
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a type expression
+  --> src/mdtest_snippet.py:12:34
+   |
+12 | reveal_type(Foo[Concatenate[int, Concatenate]]().attr)  # revealed: (...) -> None
+   |                                  ^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+```
+
+```py
+# snapshot: invalid-type-form
 reveal_type(Foo[Concatenate[int, Concatenate[()]]]().attr)  # revealed: (...) -> None
 
-# error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a type expression"
+# snapshot: invalid-type-form
 reveal_type(Foo[Concatenate[int, Concatenate[int]]]().attr)  # revealed: (...) -> None
 
-# error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a type expression"
+# snapshot: invalid-type-form
 reveal_type(Foo[Concatenate[int, Concatenate[int, str]]]().attr)  # revealed: (...) -> None
+```
+
+```snapshot
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a type expression
+  --> src/mdtest_snippet.py:14:34
+   |
+14 | reveal_type(Foo[Concatenate[int, Concatenate[()]]]().attr)  # revealed: (...) -> None
+   |                                  ^^^^^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+
+
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a type expression
+  --> src/mdtest_snippet.py:17:34
+   |
+17 | reveal_type(Foo[Concatenate[int, Concatenate[int]]]().attr)  # revealed: (...) -> None
+   |                                  ^^^^^^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+
+
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a type expression
+  --> src/mdtest_snippet.py:20:34
+   |
+20 | reveal_type(Foo[Concatenate[int, Concatenate[int, str]]]().attr)  # revealed: (...) -> None
+   |                                  ^^^^^^^^^^^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
 ```
 
 ### `ParamSpec` must be last
@@ -382,20 +714,49 @@ def invalid3[**P2, **P3](
 
 ### Nested `Concatenate`
 
-<!-- snapshot-diagnostics -->
-
 ```py
 from typing import Callable, Concatenate
 
 def invalid[**P](
-    # error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context"
+    # snapshot: invalid-type-form
     c: Callable[Concatenate[Concatenate[int, ...], P], None],
-    # error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a parameter annotation"
+    # snapshot: invalid-type-form
     d: Callable[Concatenate[Concatenate, P], int],
-    # error: [invalid-type-form] "`typing.Concatenate` is not allowed in this context in a parameter annotation"
+    # snapshot: invalid-type-form
     e: Callable[Concatenate[int, Concatenate[int, ...]], None],
 ):
     pass
+```
+
+```snapshot
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a parameter annotation
+ --> src/mdtest_snippet.py:5:29
+  |
+5 |     c: Callable[Concatenate[Concatenate[int, ...], P], None],
+  |                             ^^^^^^^^^^^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+
+
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a parameter annotation
+ --> src/mdtest_snippet.py:7:29
+  |
+7 |     d: Callable[Concatenate[Concatenate, P], int],
+  |                             ^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
+
+
+error[invalid-type-form]: `typing.Concatenate` is not allowed in this context in a parameter annotation
+ --> src/mdtest_snippet.py:9:34
+  |
+9 |     e: Callable[Concatenate[int, Concatenate[int, ...]], None],
+  |                                  ^^^^^^^^^^^^^^^^^^^^^
+info: `typing.Concatenate` is only valid:
+info:  - as the first argument to `Callable`
+info:  - as a type argument for a `ParamSpec` parameter
 ```
 
 ## Specialization with concrete types
@@ -711,6 +1072,78 @@ def f3(y: str | int) -> str | int:
 reveal_type(f3)  # revealed: Overload[(x: int, /, y: str) -> str, (x: int, /, y: int) -> int]
 ```
 
+## Choosing an overload from a callback's leading parameters
+
+The two overloads of `command` accept callbacks with one or two parameters before `P`. When the
+callback is a union of those two signatures, ty resolves the call separately for each signature.
+
+```py
+from typing import Callable, Concatenate, overload
+
+@overload
+def command[O, C, **P, R](f: Callable[Concatenate[O, C, P], R]) -> tuple[O, R]: ...
+@overload
+def command[C, **P, R](f: Callable[Concatenate[C, P], R]) -> tuple[None, R]: ...
+def command(f):
+    raise NotImplementedError
+
+def check[O, C, **P, R](
+    callback: Callable[Concatenate[O, C, P], R] | Callable[Concatenate[C, P], R],
+    standalone: Callable[Concatenate[C, P], R],
+):
+    reveal_type(command(callback))  # revealed: tuple[O@check, R@check] | tuple[None, R@check]
+    reveal_type(command(standalone))  # revealed: tuple[None, R@check]
+    owned: tuple[O, R] = command(standalone)  # error: [invalid-assignment]
+```
+
+## Forwarding a positional argument to a generic callable
+
+`pipe` passes its first argument to the callback. That argument can determine the callback's return
+type even when there are no remaining arguments in `P`.
+
+```py
+from typing import Callable, Concatenate
+
+def pipe[A, **P, R](value: A, f: Callable[Concatenate[A, P], R], *args: P.args, **kwargs: P.kwargs) -> R:
+    return f(value, *args, **kwargs)
+
+def identity[T](value: T, /) -> T:
+    return value
+
+reveal_type(pipe(1, identity))  # revealed: Literal[1]
+```
+
+The leading argument contributes `Literal[1]` to the inferred type of `T` even when `P` captures
+another parameter of type `T`.
+
+```py
+def first[T](x: T, y: T, /) -> T:
+    return x
+
+reveal_type(pipe(1, first, 1))  # revealed: Literal[1]
+```
+
+Matching the `int` prefix determines the result even when the signature only mentions `P` in the
+callback.
+
+```py
+def result_of[**P, R](f: Callable[Concatenate[int, P], R]) -> R:
+    raise NotImplementedError
+
+reveal_type(result_of(first))  # revealed: int
+```
+
+An invariant return type can require a wider specialization of `T` that accommodates both arguments.
+
+```py
+def both[T](x: T, y: T, /) -> list[T]:
+    return [x, y]
+
+# TODO: Infer `list[int | str]` from both arguments, as in the direct call `both(1, "a")`.
+reveal_type(pipe(1, both, "a"))  # revealed: Unknown
+values: list[int | str] = pipe(1, both, "a")  # ok
+```
+
 ## `Concatenate` with protocol classes
 
 A protocol with `ParamSpec` in its `__call__` can be used where `Callable[Concatenate[...], ...]` is
@@ -871,4 +1304,31 @@ def pick(f):
 
 def check[**P](callback: Callable[Concatenate[str, P], None]) -> None:
     reveal_type(pick(callback))  # revealed: None
+```
+
+### Matching generic callbacks with `Concatenate`
+
+A generic wrapper accepts the leading `int` and can specialize its remaining arguments to match the
+parameter list required by the decorator.
+
+```py
+from typing import Callable, Concatenate
+
+def register[**P](wrapper: Callable[Concatenate[int, P], int]) -> Callable[P, int]:
+    raise NotImplementedError
+
+@register  # ok
+def invoke[**Q](value: int, /, *args: Q.args, **kwargs: Q.kwargs) -> int:
+    return value
+```
+
+A callback whose leading parameter is bounded by `int` cannot accept the required `str`. The
+remaining parameter list does not affect the mismatch.
+
+```py
+def accepts_str[**P](callback: Callable[Concatenate[str, P], int]) -> None: ...
+def identity[T: int](value: T, /) -> T:
+    return value
+
+accepts_str(identity)  # error: [invalid-argument-type]
 ```

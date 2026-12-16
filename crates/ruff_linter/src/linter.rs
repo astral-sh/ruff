@@ -150,6 +150,12 @@ pub fn check_path(
         doc_lines.extend(doc_lines_from_tokens(tokens));
     }
 
+    if source_type.is_py_file()
+        && context.any_rule_enabled(&[Rule::RuleCodesInSelectors, Rule::RenamedRule])
+    {
+        crate::toml::lint_script_metadata(&context, locator.contents());
+    }
+
     // Run the token-based rules.
     if context.has_rules_for(LintSource::Tokens) {
         check_tokens(
@@ -1197,7 +1203,7 @@ mod tests {
 		&LinterSettings {
 			unresolved_target_version: PythonVersion { major: 3, minor: 9 }.into(),
 			typing_extensions: false,
-			..LinterSettings::for_rule(Rule::TypeAliasWithoutAnnotation)
+			..LinterSettings::for_rule(Rule::UnannotatedTypeAliasInStub)
 		}
 	)]
     fn test_disabled_typing_extensions_pyi(name: &str, contents: &str, settings: &LinterSettings) {

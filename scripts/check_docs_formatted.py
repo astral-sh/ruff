@@ -59,10 +59,6 @@ KNOWN_FORMATTING_VIOLATIONS = [
     "blank-line-after-decorator",
     "blank-line-before-class-docstring",
     "blank-line-before-function-docstring",
-    "blank-line-between-methods",
-    "blank-lines-after-function-or-class",
-    "blank-lines-before-nested-definition",
-    "blank-lines-top-level",
     "docstring-tab-indentation",
     "explicit-string-concatenation",
     "f-string-missing-placeholders",
@@ -71,6 +67,10 @@ KNOWN_FORMATTING_VIOLATIONS = [
     "indentation-with-invalid-multiple",
     "indentation-with-invalid-multiple-comment",
     "line-too-long",
+    "missing-blank-line-before-method",
+    "missing-blank-line-before-nested-definition",
+    "missing-blank-lines-after-top-level-definition",
+    "missing-blank-lines-before-top-level-definition",
     "missing-trailing-comma",
     "missing-whitespace",
     "missing-whitespace-after-keyword",
@@ -90,14 +90,13 @@ KNOWN_FORMATTING_VIOLATIONS = [
     "multiple-statements-on-one-line-colon",
     "multiple-statements-on-one-line-semicolon",
     "no-indented-block-comment",
-    "no-return-argument-annotation-in-stub",
     "no-space-after-block-comment",
     "no-space-after-inline-comment",
     "non-empty-stub-body",
     "over-indented",
     "over-indented-docstring-line",
+    "parameter-annotated-with-no-return",
     "pass-statement-stub-body",
-    "prohibited-trailing-comma",
     "redundant-backslash",
     "shebang-leading-whitespace",
     "single-line-implicit-string-concatenation",
@@ -108,16 +107,17 @@ KNOWN_FORMATTING_VIOLATIONS = [
     "unconventional-docstring-quotes",
     "under-indented-docstring-line",
     "unexpected-indentation-comment",
-    "unexpected-spaces-around-keyword-parameter-equals",
+    "unexpected-spaces-around-argument-or-parameter-equals",
     "unicode-kind-prefix",
     "unnecessary-class-parentheses",
     "unnecessary-escaped-quote",
+    "unnecessary-trailing-comma",
     "useless-semicolon",
     "whitespace-after-decorator",
     "whitespace-after-open-bracket",
     "whitespace-around-docstring-text",
     "whitespace-before-close-bracket",
-    "whitespace-before-parameters",
+    "whitespace-before-open-bracket",
     "whitespace-before-punctuation",
 ]
 
@@ -224,9 +224,14 @@ def format_file(file: Path, error_known: bool, args: argparse.Namespace) -> int:
             print(f"Docs for `{file.name}` are missing the `What it does` section.")
             return 1
 
-        # Check contents contains "Why is this bad?" section
-        if "## Why is this bad?" not in contents:
-            print(f"Docs for `{file.name}` are missing the `Why is this bad?` section.")
+        # Check contents contains "Why is this bad?" or "Why restrict this?" sections
+        if (
+            "## Why is this bad?" not in contents
+            and "## Why restrict this?" not in contents
+        ):
+            print(
+                f"Docs for `{file.name}` are missing the `Why is this bad?` or `Why restrict this?` section."
+            )
             return 1
 
     # Remove everything before the first example

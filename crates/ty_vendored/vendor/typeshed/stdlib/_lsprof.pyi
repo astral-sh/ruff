@@ -1,6 +1,6 @@
 """Fast profiler"""
 
-from _typeshed import structseq
+from _typeshed import FloatInt, structseq
 from collections.abc import Callable
 from types import CodeType
 from typing import Any, Final, final
@@ -17,7 +17,7 @@ class Profiler:
     """
 
     def __init__(
-        self, timer: Callable[[], float] | None = None, timeunit: float = 0.0, subcalls: bool = True, builtins: bool = True
+        self, timer: Callable[[], float] | None = None, timeunit: FloatInt = 0.0, subcalls: bool = True, builtins: bool = True
     ) -> None: ...
     def getstats(self) -> list[profiler_entry]:
         """list of profiler_entry objects.
@@ -74,10 +74,10 @@ class profiler_entry(structseq[Any], tuple[CodeType | str, int, int, float, floa
     reccallcount: int
     """how many times called recursively"""
 
-    totaltime: float
+    totaltime: FloatInt
     """total time in this entry"""
 
-    inlinetime: float
+    inlinetime: FloatInt
     """inline time in this entry (not in subcalls)"""
 
     calls: list[profiler_subentry]
@@ -95,8 +95,8 @@ class profiler_subentry(structseq[Any], tuple[CodeType | str, int, int, float, f
     reccallcount: int
     """how many times this is called recursively"""
 
-    totaltime: float
+    totaltime: FloatInt
     """total time spent in this call"""
 
-    inlinetime: float
+    inlinetime: FloatInt
     """inline time (not in further subcalls)"""

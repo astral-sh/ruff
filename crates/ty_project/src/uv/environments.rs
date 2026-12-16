@@ -155,6 +155,14 @@ impl UvEnvironments {
         );
     }
 
+    /// Cancels queued workspace metadata and discards any result already in flight.
+    pub(crate) fn cancel_project_sync(&self) {
+        if let Some(sync) = self.inner.project.lock().as_mut() {
+            sync.next_request = None;
+            sync.cancellation.cancel();
+        }
+    }
+
     /// Returns a receiver for background synchronization wakeups.
     ///
     /// A wakeup indicates that synchronization results may be ready to process with
@@ -325,6 +333,17 @@ impl UvEnvironments {
             match task {
                 UvSyncTask::Workspace(path) => {
                     let mut project_sync = self.inner.project.lock();
+                    // Cancellation without a replacement means project integration was disabled.
+                    if project_sync.as_ref().is_some_and(|sync| {
+                        sync.next_request.is_none() && sync.cancellation.token().is_cancelled()
+                    }) {
+                        *project_sync = None;
+                        drop(project_sync);
+                        if let Some(progress) = progress {
+                            progress.completed();
+                        }
+                        continue;
+                    }
                     let next = project_sync
                         .as_mut()
                         .and_then(|sync| sync.next_request.take());
@@ -844,12 +863,12 @@ mod tests {
     fn outdated_uv_reports_project_metadata_failure() -> anyhow::Result<()> {
         let error = UvMetadataError::UnsupportedVersion {
             executable: "uv".to_owned(),
-            version: Version::new([0, 12, 2]),
+            version: Version::new([0, 13, 1]),
         };
         let diagnostic = UvWorkspace::from_metadata_result(Err(error))
             .error
             .context("expected a project metadata warning")?;
-        insta::assert_snapshot!(diagnostic.headline_message(), @"Failed to load project metadata from uv: Found uv 0.12.2, but uv 0.12.3 or newer is required");
+        insta::assert_snapshot!(diagnostic.headline_message(), @"Failed to load project metadata from uv: Found uv 0.13.1, but uv 0.13.2 or newer is required");
         Ok(())
     }
 
@@ -1001,32 +1020,103 @@ mod tests {
 
     #[test]
     fn dependency_metadata_changes_recheck_unchanged_imports() -> anyhow::Result<()> {
-        let root = SystemPath::new(if cfg!(windows) {
+        let root = dependency_project_root();
+        let path = root.join("script.py");
+        let mut db = dependency_test_db(root)?;
+        let indirect = dependency_script("['parent']");
+        db.write_dedented(path.as_str(), &indirect)?;
+        let file = system_path_to_file(&db, &path)?;
+        let indirect_metadata = dependency_metadata(root, &path, &["parent"]);
+        apply_dependency_metadata(&mut db, file, &indirect_metadata)?;
+        assert_missing_leaf(&db, file);
+
+        // Before synchronization, dependency checks keep using the previous declarations.
+        db.write_dedented(
+            path.as_str(),
+            &dependency_script("['parent', 'leaf-distribution']"),
+        )?;
+        assert_missing_leaf(&db, file);
+        let declared_metadata = dependency_metadata(root, &path, &["parent", "leaf"]);
+        apply_dependency_metadata(&mut db, file, &declared_metadata)?;
+        assert!(db.check_file(file).is_empty());
+
+        db.write_dedented(path.as_str(), &indirect)?;
+        assert!(db.check_file(file).is_empty());
+        let program = db.program_file(file).program(&db).as_id();
+
+        // Only the synchronization result changes after the preceding check. Its dependency
+        // declarations must invalidate the cached diagnostic even though `Program` is unchanged.
+        apply_dependency_metadata(&mut db, file, &indirect_metadata)?;
+        assert_eq!(db.program_file(file).program(&db).as_id(), program);
+        assert_missing_leaf(&db, file);
+        Ok(())
+    }
+
+    #[test]
+    fn reports_import_of_removed_but_still_installed_dependency() -> anyhow::Result<()> {
+        let root = dependency_project_root();
+        let path = root.join("script.py");
+        let mut db = dependency_test_db(root)?;
+        db.write_dedented(
+            path.as_str(),
+            &dependency_script("['parent', 'leaf-distribution']"),
+        )?;
+        let file = system_path_to_file(&db, &path)?;
+        let declared_metadata = dependency_metadata(root, &path, &["parent", "leaf"]);
+        apply_dependency_metadata(&mut db, file, &declared_metadata)?;
+        assert!(db.check_file(file).is_empty());
+
+        db.write_dedented(path.as_str(), &dependency_script("[]"))?;
+        assert!(db.check_file(file).is_empty());
+        let program = db.program_file(file).program(&db).as_id();
+
+        // Nothing depends on `leaf-distribution` anymore, but `import leaf` still resolves.
+        // uv gives the installed package a new ID because it is now unmanaged.
+        let mut unmanaged_metadata = dependency_metadata(root, &path, &[]);
+        unmanaged_metadata["resolution"] = json!({
+            "script+test": {"kind": "script", "dependencies": []}
+        });
+        unmanaged_metadata["environment"]["packages"] = json!({
+            "unmanaged-id": {"name": "leaf-distribution", "editable": false}
+        });
+        unmanaged_metadata["modules"]["leaf"]["owners"] = json!([{"package_id": "unmanaged-id"}]);
+        apply_dependency_metadata(&mut db, file, &unmanaged_metadata)?;
+        assert_eq!(db.program_file(file).program(&db).as_id(), program);
+        assert_missing_leaf(&db, file);
+        Ok(())
+    }
+
+    #[track_caller]
+    fn assert_missing_leaf(db: &TestDb, file: File) {
+        let diagnostics = db.check_file(file);
+        assert_eq!(diagnostics.len(), 1);
+        assert!(
+            diagnostics[0]
+                .id()
+                .is_lint_named("missing-direct-dependency")
+        );
+        assert!(
+            diagnostics[0]
+                .headline_message()
+                .contains("direct dependency on `leaf-distribution`")
+        );
+    }
+
+    fn dependency_project_root() -> &'static SystemPath {
+        SystemPath::new(if cfg!(windows) {
             "C:/project"
         } else {
             "/project"
-        });
-        let path = root.join("script.py");
+        })
+    }
+
+    fn dependency_test_db(root: &SystemPath) -> anyhow::Result<TestDb> {
         let environment = root.join(".venv");
         let site_packages = environment.join(if cfg!(windows) {
             "Lib/site-packages"
         } else {
             "lib/python3.13/site-packages"
         });
-        let indirect = r#"
-            # /// script
-            # dependencies = ['parent']
-            #
-            # [tool.ty]
-            # project-manager.script = 'uv'
-            #
-            # [tool.ty.rules]
-            # missing-direct-dependency = 'error'
-            # ///
-
-            import leaf
-            "#;
-        let declared = indirect.replace("['parent']", "['parent', 'leaf']");
         let metadata = ProjectMetadata::new("test", root.to_path_buf());
         let mut db = TestDb::new(metadata);
         db.write_dedented(
@@ -1040,51 +1130,39 @@ mod tests {
             ),
         )?;
         db.write_file(site_packages.join("leaf.py"), "")?;
-        db.write_dedented(path.as_str(), indirect)?;
-        let file = system_path_to_file(&db, &path)?;
+        Ok(db)
+    }
 
-        let indirect_metadata = dependency_metadata(root, &path, &["parent"]);
-        apply_dependency_metadata(&mut db, file, &indirect_metadata)?;
-        let diagnostics = db.check_file(file);
-        assert_eq!(diagnostics.len(), 1);
-        assert!(
-            diagnostics[0]
-                .id()
-                .is_lint_named("missing-direct-dependency")
-        );
+    fn dependency_script(dependencies: &str) -> String {
+        format!(
+            r#"
+            # /// script
+            # dependencies = {dependencies}
+            #
+            # [tool.ty]
+            # project-manager.script = 'uv'
+            #
+            # [tool.ty.rules]
+            # missing-direct-dependency = 'error'
+            # ///
 
-        // Before synchronization, dependency checks keep using the previous declarations.
-        db.write_dedented(path.as_str(), &declared)?;
-        assert_eq!(db.check_file(file).len(), 1);
-
-        let declared_metadata = dependency_metadata(root, &path, &["parent", "leaf"]);
-        apply_dependency_metadata(&mut db, file, &declared_metadata)?;
-        assert!(db.check_file(file).is_empty());
-
-        db.write_dedented(path.as_str(), indirect)?;
-        assert!(db.check_file(file).is_empty());
-        let program = db.program_file(file).program(&db).as_id();
-
-        // Only the synchronization result changes after the preceding check. Its dependency
-        // declarations must invalidate the cached diagnostic even though `Program` is unchanged.
-        apply_dependency_metadata(&mut db, file, &indirect_metadata)?;
-        assert_eq!(db.program_file(file).program(&db).as_id(), program);
-        let diagnostics = db.check_file(file);
-        assert_eq!(diagnostics.len(), 1);
-        assert!(
-            diagnostics[0]
-                .id()
-                .is_lint_named("missing-direct-dependency")
-        );
-
-        Ok(())
+            import leaf
+            "#
+        )
     }
 
     fn dependency_metadata(root: &SystemPath, path: &SystemPath, dependencies: &[&str]) -> Value {
         json!({
             "schema": {"version": "preview"},
             "workspace_root": root.as_str(),
-            "environment": {"root": root.join(".venv"), "python": {"version": "3.13.5"}},
+            "environment": {
+                "root": root.join(".venv"),
+                "python": {"version": "3.13.5"},
+                "packages": {
+                    "parent": {"name": "parent", "editable": false},
+                    "leaf": {"name": "leaf-distribution", "editable": false}
+                }
+            },
             "script": {"path": path.as_str(), "id": "script+test"},
             "resolution": {
                 "script+test": {
@@ -1094,7 +1172,7 @@ mod tests {
                 "parent": {
                     "kind": "package", "name": "parent", "dependencies": [{"id": "leaf"}]
                 },
-                "leaf": {"kind": "package", "name": "leaf", "dependencies": []}
+                "leaf": {"kind": "package", "name": "leaf-distribution", "dependencies": []}
             },
             "modules": {
                 "leaf": {"owners": [{"package_id": "leaf"}]}
@@ -1125,12 +1203,14 @@ mod tests {
             DbWithTestSystem, DbWithWritableSystem, OsSystem, System as _, SystemPath,
             SystemPathBuf,
         };
+        use ruff_ranged_value::ValueSource;
         use salsa::Database as _;
         use ty_python_semantic::Db as _;
         use ty_static::EnvVars;
 
         use super::super::{ScriptEnvironmentAvailability, UvSyncChanges, script_environment};
         use crate::db::testing::TestDb;
+        use crate::metadata::Options;
         use crate::{Db as _, ProjectMetadata, uv_test_env_vars};
 
         #[test]
@@ -1196,6 +1276,37 @@ mod tests {
                     .find(|member| member.name.as_ref() == "member")
                     .map(|member| member.path.as_path()),
                 Some(member_root.as_path())
+            );
+            Ok(())
+        }
+
+        #[test]
+        fn disabled_project_manager_discards_completed_refresh() -> anyhow::Result<()> {
+            let mut case = UvTestCase::project(
+                r#"
+                [project]
+                name = 'example'
+                version = '0.1.0'
+                requires-python = '>=3.8'
+                "#,
+            )?;
+            let root = case.db.project().root(&case.db).to_path_buf();
+            let environments = case.db.uv_environments().clone();
+            environments.request_project_sync(&case.db, &root, &|_, _| None);
+            environments
+                .sync_wakeups()
+                .recv_timeout(Duration::from_secs(30))?;
+
+            environments.cancel_project_sync();
+            let changes = environments.poll_sync(&mut case.db);
+            assert!(changes.project.is_none());
+            assert!(!environments.has_pending_synchronizations());
+            assert!(
+                case.db
+                    .project()
+                    .metadata(&case.db)
+                    .uv_workspace_metadata()
+                    .is_none()
             );
             Ok(())
         }
@@ -1524,18 +1635,19 @@ mod tests {
                 Ok(())
             }
 
-            fn new(
-                file_name: &str,
-                source: &str,
-                uv_workspace_discovery: bool,
-            ) -> anyhow::Result<Self> {
+            fn new(file_name: &str, source: &str, project_uses_uv: bool) -> anyhow::Result<Self> {
                 let temp_dir = tempfile::tempdir()?;
                 let root = SystemPath::from_std_path(temp_dir.path())
                     .context("temporary directory is not a valid UTF-8 path")?;
                 // uv resolves symlinks, including macOS's symlinked temporary directory.
                 let root = OsSystem::default().canonicalize_path(root)?;
-                let metadata = ProjectMetadata::new("test", root.clone())
-                    .with_uv_workspace_discovery(uv_workspace_discovery);
+                let mut metadata = ProjectMetadata::new("test", root.clone());
+                if project_uses_uv {
+                    metadata.set_override_options(Options::from_toml_str(
+                        "project-manager.project = 'uv'",
+                        ValueSource::Cli,
+                    )?);
+                }
                 let mut db = TestDb::new(metadata);
                 db.use_system(OsSystem::new(&root));
                 db.test_system().clear_env_vars();

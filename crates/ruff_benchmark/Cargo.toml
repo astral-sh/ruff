@@ -67,7 +67,13 @@ ruff_instrumented = [
 # Enables the whole-project Ruff benchmarks
 ruff_walltime = ["clap", "divan", "ruff", "mimalloc", "tikv-jemallocator"]
 # Enables the ty instrumented benchmarks
-ty_instrumented = ["criterion", "ty_project", "ty_python_semantic", "ruff_python_trivia"]
+ty_instrumented = [
+    "criterion",
+    "dep:ty_ide",
+    "ty_project",
+    "ty_python_semantic",
+    "ruff_python_trivia",
+]
 # Enables the module-resolution benchmark
 module_resolution = ["divan", "ty_module_resolver", "ty_project"]
 # Enables auto-import benchmarks.

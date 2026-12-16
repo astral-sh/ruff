@@ -280,6 +280,7 @@ if sys.platform == "win32":
               The handle to the event log to be deregistered.
             """
 
+    if sys.version_info >= (3, 14):
         def GetOEMCP() -> int:
             """Get the current Windows ANSI code page identifier."""
 

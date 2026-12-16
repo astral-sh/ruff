@@ -87,15 +87,6 @@ impl ModuleNameImport {
             },
         }
     }
-
-    pub fn alias(name: String, as_name: String) -> Self {
-        Self {
-            name: Alias {
-                name,
-                as_name: Some(as_name),
-            },
-        }
-    }
 }
 
 impl MemberNameImport {

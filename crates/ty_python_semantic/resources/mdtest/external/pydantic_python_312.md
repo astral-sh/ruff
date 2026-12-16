@@ -6,7 +6,7 @@ python-version = "3.12"
 python-platform = "linux"
 
 [project]
-dependencies = ["pydantic==2.13.4"]
+dependencies = ["pydantic==2.14.4"]
 ```
 
 ## Frozen models and variance

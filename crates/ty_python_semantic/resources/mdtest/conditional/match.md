@@ -743,6 +743,51 @@ def ambiguous_guard(value: int | str, flag: bool) -> None:
     reveal_type(result)  # revealed: Literal[1, 2, 3]
 ```
 
+## Calling an object after several guarded patterns
+
+A value can match several class patterns and fail the guard each time. For example, a `Callback`
+matches both `A` and `Handler`. After the match, the callable alternatives must still include
+`Handler` so we can check its required argument.
+
+```py
+class Ready: ...
+class A: ...
+class B: ...
+class C: ...
+class D: ...
+class E: ...
+class F: ...
+
+class Handler:
+    def __call__(self, data: bytes) -> None: ...
+
+class Callback(A, Handler): ...
+
+def dispatch(x: object):
+    if x is None:
+        return
+    match x:
+        case A() if isinstance(x, Ready):
+            return
+        case B() if isinstance(x, Ready):
+            return
+        case C() if isinstance(x, Ready):
+            return
+        case D() if isinstance(x, Ready):
+            return
+        case E() if isinstance(x, Ready):
+            return
+        case Handler() if isinstance(x, Ready):
+            return
+        case F() if isinstance(x, Ready):
+            return
+
+    if isinstance(x, A) and not isinstance(x, (B, C, D, E, F)) and callable(x):
+        x()  # error: [missing-argument]
+
+dispatch(Callback())
+```
+
 ## Reachability after guarded enum patterns
 
 An enum member matched by an always-true guarded case cannot reach the same pattern in a later case.

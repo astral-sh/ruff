@@ -446,6 +446,11 @@ fn suspected_as_section(unindented: &str, style: SectionStyle) -> Option<Section
     style.sections().contains(&kind).then_some(kind)
 }
 
+/// Return whether a line consists entirely of section underline characters.
+pub(crate) fn is_section_underline(line: &str) -> bool {
+    !line.is_empty() && line.bytes().all(|byte| matches!(byte, b'-' | b'='))
+}
+
 /// Check if the suspected context is really a section header.
 #[expect(clippy::too_many_arguments)]
 fn is_docstring_section(
@@ -458,16 +463,7 @@ fn is_docstring_section(
     next_line: Option<&Line>,
     definition: &Definition<'_>,
 ) -> bool {
-    // Determine whether the next line is an underline, e.g., "-----".
-    let next_line_is_underline = next_line.is_some_and(|next_line| {
-        let next_line = next_line.trim();
-        if next_line.is_empty() {
-            false
-        } else {
-            next_line.chars().all(|char| matches!(char, '-' | '='))
-        }
-    });
-    if next_line_is_underline {
+    if next_line.is_some_and(|line| is_section_underline(line.trim())) {
         return true;
     }
 
@@ -563,7 +559,7 @@ fn is_docstring_section(
         //         The arguments to the function.
         //     """
         // ```
-        if !next_line_is_underline && verbatim.chars().next().is_some_and(char::is_lowercase) {
+        if verbatim.chars().next().is_some_and(char::is_lowercase) {
             if section_kind.as_str() != verbatim {
                 return false;
             }

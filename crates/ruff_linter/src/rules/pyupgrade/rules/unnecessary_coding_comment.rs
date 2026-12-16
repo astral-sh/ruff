@@ -45,7 +45,7 @@ impl AlwaysFixableViolation for UTF8EncodingDeclaration {
 }
 
 /// Extract the encoding name from a physical line using the PEP 263 grammar.
-fn declared_encoding(line: &str) -> Option<&str> {
+pub(crate) fn declared_encoding(line: &str) -> Option<&str> {
     let comment = line
         .trim_start_matches([' ', '\t', '\x0c'])
         .strip_prefix('#')?;

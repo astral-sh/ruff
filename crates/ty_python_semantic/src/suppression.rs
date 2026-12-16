@@ -9,7 +9,8 @@ use std::hash::{Hash, Hasher};
 use ruff_db::diagnostic::{
     Annotation, Diagnostic, DiagnosticId, IntoDiagnosticMessage, LintName, Severity, Span,
 };
-use ruff_db::{PythonFile, files::File, parsed::parsed_module, source::source_text};
+use ruff_db::source::{script_tag, source_text};
+use ruff_db::{PythonFile, files::File, parsed::parsed_module};
 use ruff_diagnostics::{Edit, Fix};
 use ruff_python_ast::token::{TokenKind, Tokens};
 use ruff_python_trivia::indentation_at_offset;
@@ -40,14 +41,14 @@ declare_lint! {
     #[doc = include_str!("../resources/lint_docs/unused-type-ignore-comment.md")]
     pub(crate) static UNUSED_TYPE_IGNORE_COMMENT = {
         summary: "detects unused `type: ignore` comments",
-        status: LintStatus::stable("0.0.14"),
+        status: LintStatus::stable("0.0.15"),
         default_level: Level::Warn,
     }
 }
 
 declare_lint! {
-    #[doc = include_str!("../resources/lint_docs/ignore-comment-unknown-rule.md")]
-    pub(crate) static IGNORE_COMMENT_UNKNOWN_RULE = {
+    #[doc = include_str!("../resources/lint_docs/unknown-rule-in-ignore-comment.md")]
+    pub(crate) static UNKNOWN_RULE_IN_IGNORE_COMMENT = {
         summary: "detects `ty: ignore` comments that reference unknown rules",
         status: LintStatus::stable("0.0.1-alpha.1"),
         default_level: Level::Warn,
@@ -58,7 +59,7 @@ declare_lint! {
     #[doc = include_str!("../resources/lint_docs/renamed-rule-in-ignore-comment.md")]
     pub(crate) static RENAMED_RULE_IN_IGNORE_COMMENT = {
         summary: "detects ignore comments that use a rule's old name",
-        status: LintStatus::stable("0.0.97"),
+        status: LintStatus::stable("0.0.98"),
         default_level: Level::Warn,
     }
 }
@@ -76,7 +77,7 @@ declare_lint! {
     #[doc = include_str!("../resources/lint_docs/blanket-ignore-comment.md")]
     pub(crate) static BLANKET_IGNORE_COMMENT = {
         summary: "detects blanket `ty: ignore` comments",
-        status: LintStatus::stable("0.0.57"),
+        status: LintStatus::stable("0.0.58"),
         default_level: Level::Ignore,
     }
 }
@@ -98,7 +99,8 @@ pub(crate) fn suppressions(db: &dyn Db, file: PythonFile<'_>) -> Suppressions {
     let mut builder = SuppressionsBuilder::new(&source, db.lint_registry());
     let mut line_start = TextSize::default();
 
-    for token in parsed.tokens() {
+    let tokens = parsed.tokens(db);
+    for token in tokens {
         if !token.kind().is_trivia() {
             builder.set_seen_non_trivia_token();
         }
@@ -113,10 +115,16 @@ pub(crate) fn suppressions(db: &dyn Db, file: PythonFile<'_>) -> Suppressions {
                             if comment.kind().is_type_ignore() && !respect_type_ignore {
                                 continue;
                             }
+                            // In PEP 723 metadata, the leading `#` introduces TOML. A second
+                            // `#` can start an inline suppression on that TOML line.
+                            let in_script_metadata = comment.range().start() > token.start()
+                                && script_tag(db, source_file)
+                                    .is_some_and(|tag| tag.range().contains_range(token.range()));
                             builder.add_comment(
                                 comment,
                                 TextRange::new(line_start, token.end()),
-                                parsed.tokens(),
+                                tokens,
+                                in_script_metadata,
                             );
                         }
                         Err(error) => match error.kind {
@@ -195,12 +203,12 @@ fn check_blanket_suppressions(context: &mut CheckSuppressionsContext) {
 
 /// Checks for `ty: ignore` and `type: ignore[ty:<code>]` comments that reference unknown rules.
 fn check_unknown_rule(context: &mut CheckSuppressionsContext) {
-    if context.is_lint_disabled(&IGNORE_COMMENT_UNKNOWN_RULE) {
+    if context.is_lint_disabled(&UNKNOWN_RULE_IN_IGNORE_COMMENT) {
         return;
     }
 
     for unknown in &context.suppressions.unknown {
-        if let Some(diag) = context.report_lint(&IGNORE_COMMENT_UNKNOWN_RULE, unknown.range) {
+        if let Some(diag) = context.report_lint(&UNKNOWN_RULE_IN_IGNORE_COMMENT, unknown.range) {
             let mut diag = diag.into_diagnostic(&unknown.reason);
             if let Some(info) = unknown.reason.info() {
                 diag.info(info);
@@ -667,19 +675,26 @@ impl<'a> SuppressionsBuilder<'a> {
     }
 
     #[expect(clippy::needless_pass_by_value)]
-    fn add_comment(&mut self, comment: SuppressionComment, line_range: TextRange, tokens: &Tokens) {
+    fn add_comment(
+        &mut self,
+        comment: SuppressionComment,
+        line_range: TextRange,
+        tokens: &Tokens,
+        in_script_metadata: bool,
+    ) {
         // ignore comments at the start of the file apply to the entire range.
         // > A # type: ignore comment on a line by itself at the top of a file, before any docstrings,
         // > imports, or other executable code, silences all errors in the file.
         // > Blank lines and other comments, such as shebang lines and coding cookies,
         // > may precede the # type: ignore comment.
         // > https://typing.python.org/en/latest/spec/directives.html#type-ignore-comments
-        let is_file_suppression = !self.seen_non_trivia_token;
+        let is_file_suppression = !self.seen_non_trivia_token && !in_script_metadata;
         let comment_token_start = tokens.token_range(comment.range().start()).start();
 
         let suppressed_range = if is_file_suppression {
             TextRange::new(0.into(), self.source.text_len())
-        } else if !comment.kind().is_type_ignore()
+        } else if !in_script_metadata
+            && !comment.kind().is_type_ignore()
             && indentation_at_offset(comment_token_start, self.source).is_some()
         {
             own_line_suppression_range(comment.range(), tokens)

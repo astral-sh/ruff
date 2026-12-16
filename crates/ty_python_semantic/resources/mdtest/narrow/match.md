@@ -2646,6 +2646,25 @@ def constrained_typed_dict_pattern_is_exhaustive(value: U) -> int:
             return 1
 ```
 
+Even with `Any` in the union, a failed `Mapping()` pattern rules out all mappings, including
+`Movie`. After `dict()` fails, we exclude `Movie` separately because it isn't a subtype of `dict`.
+
+```py
+from typing import Any
+
+def after_mapping(value: Movie | Any) -> None:
+    match value:
+        case Mapping():
+            return
+    reveal_type(value)  # revealed: Any & ~Top[Mapping[Unknown, object]]
+
+def after_dict(value: Movie | Any) -> None:
+    match value:
+        case dict():
+            return
+    reveal_type(value)  # revealed: Any & ~Movie & ~Top[dict[Unknown, Unknown]]
+```
+
 ## Required `TypedDict` keys
 
 A mapping pattern is exhaustive for a `TypedDict` when every key in the pattern names a required
@@ -3157,6 +3176,13 @@ def nested_sequence_pattern_is_exhaustive(
             pass
         case _:
             assert_never(value)
+
+def tuple_with_gradual_element(value: int | tuple[str, list[Any]]) -> None:
+    match value:
+        case tuple((str(), _)):
+            pass
+        case _:
+            reveal_type(value)  # revealed: int
 ```
 
 ## Sequence exhaustiveness
@@ -3649,7 +3675,7 @@ subject, so their patterns do not narrow that assignment.
 def reassign_capture(value: int | str, flag: bool) -> None:
     match value:
         case value if (value := "changed") and flag:
-            pass
+            return
         case int():
             reveal_type(value)  # revealed: Literal["changed"]
 ```
@@ -3791,6 +3817,30 @@ def guard_with_changing_flag(value: int | str, again: bool) -> None:
                 reveal_type(remaining)  # revealed: int | str
                 value = remaining
                 flag = True
+```
+
+The guard reads `prev`, which a later case also binds. Every assignment to `prev` is a string, so
+the guard always succeeds and the final capture excludes integers.
+
+```py
+def guard_with_later_capture(x: int | str) -> None:
+    prev = ""
+    while x and not prev:
+        match x:
+            case int() if prev is not None:  # error: [redundant-condition-strict] "always true"
+                return
+            case "a":
+                return
+            case "b":
+                return
+            case "c":
+                return
+            case "d" as prev:
+                continue
+            case "e":
+                return
+            case x:
+                prev = x.upper()
 ```
 
 ## Value patterns
@@ -4021,6 +4071,22 @@ def test_match_value_sequence(value: object) -> None:
     match value:
         case [1]:
             reveal_type(value[0])  # revealed: object
+```
+
+## Ruling out a boolean with an integer pattern
+
+The pattern `0` matches both `0` and `False`. If both alternatives fail, the only remaining value is
+`True`.
+
+```py
+from typing import Literal
+
+def match_zero(value: bool | Literal[0, "stop"]) -> None:
+    match value:
+        case 0 | "stop":
+            pass
+        case other:
+            reveal_type(other)  # revealed: Literal[True]
 ```
 
 ## String-literal origin in value patterns

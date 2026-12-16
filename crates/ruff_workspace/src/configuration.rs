@@ -212,6 +212,20 @@ pub struct Configuration {
 
 impl Configuration {
     pub fn into_settings(self, project_root: &Path) -> Result<Settings> {
+        self.into_settings_impl(project_root, false)
+    }
+
+    /// Construct settings while allowing mdtests to select exact preview rules.
+    #[cfg(feature = "testing")]
+    pub fn into_settings_for_mdtest(self, project_root: &Path) -> Result<Settings> {
+        self.into_settings_impl(project_root, true)
+    }
+
+    fn into_settings_impl(
+        self,
+        project_root: &Path,
+        allow_preview_rules: bool,
+    ) -> Result<Settings> {
         if let Some(required_version) = &self.required_version {
             validate_required_version(required_version)?;
         }
@@ -297,7 +311,7 @@ impl Configuration {
 
         let line_length = self.line_length.unwrap_or_default();
 
-        let rules = lint.as_rule_table(lint_preview)?;
+        let rules = lint.as_rule_table(lint_preview, allow_preview_rules)?;
 
         // LinterSettings validation
         let isort = lint
@@ -390,6 +404,7 @@ impl Configuration {
                     &PreviewOptions {
                         mode: lint_preview,
                         require_explicit: false,
+                        allow_preview_rules,
                     },
                 )?,
                 src: self
@@ -860,10 +875,24 @@ impl LintConfiguration {
         })
     }
 
-    fn as_rule_table(&self, preview: PreviewMode) -> Result<RuleTable> {
+    fn as_rule_table(&self, preview: PreviewMode, allow_preview_rules: bool) -> Result<RuleTable> {
+        use std::fmt::Write;
+
         let preview = PreviewOptions {
             mode: preview,
             require_explicit: self.explicit_preview_rules.unwrap_or_default(),
+            ..PreviewOptions::default()
+        };
+        let implicit_preview = allow_preview_rules && preview.mode.is_disabled();
+        let select_preview = PreviewOptions {
+            require_explicit: preview.require_explicit || implicit_preview,
+            allow_preview_rules,
+            ..preview
+        };
+        let ignore_preview = PreviewOptions {
+            require_explicit: preview.require_explicit && !implicit_preview,
+            allow_preview_rules,
+            ..preview
         };
 
         let preview_selectors;
@@ -933,7 +962,7 @@ impl LintConfiguration {
                     .chain(&selection.extend_select)
                     .filter(|s| s.specificity() == spec)
                 {
-                    for rule in selector.rules(&preview) {
+                    for rule in selector.rules(&select_preview) {
                         select_map_updates.insert(rule, true);
 
                         if spec == Specificity::Rule {
@@ -947,7 +976,7 @@ impl LintConfiguration {
                     .chain(carriedover_ignores.into_iter().flatten())
                     .filter(|s| s.specificity() == spec)
                 {
-                    for rule in selector.rules(&preview) {
+                    for rule in selector.rules(&ignore_preview) {
                         select_map_updates.insert(rule, false);
                     }
                 }
@@ -1042,11 +1071,12 @@ impl LintConfiguration {
                 // Unstable rules
                 if preview.mode.is_disabled() && kind.is_enable() {
                     // Check if the selector is empty because preview mode is disabled
-                    if selector.rules(&preview).next().is_none()
+                    if selector.rules(&select_preview).next().is_none()
                         && selector
                             .rules(&PreviewOptions {
                                 mode: PreviewMode::Enabled,
                                 require_explicit: preview.require_explicit,
+                                ..PreviewOptions::default()
                             })
                             .next()
                             .is_some()
@@ -1079,19 +1109,16 @@ impl LintConfiguration {
         match removed_selectors.as_slice() {
             [] => (),
             [selection] => {
-                let (prefix, code) = selection.prefix_and_code();
                 return Err(anyhow!(
-                    "Rule `{prefix}{code}` was removed and cannot be selected."
+                    "Rule {:#} was removed and cannot be selected.",
+                    selection.name_and_code()
                 ));
             }
             [..] => {
                 let mut message =
                     "The following rules have been removed and cannot be selected:".to_string();
                 for selection in removed_selectors {
-                    let (prefix, code) = selection.prefix_and_code();
-                    message.push_str("\n    - ");
-                    message.push_str(prefix);
-                    message.push_str(code);
+                    write!(message, "\n    - {:#}", selection.name_and_code()).unwrap();
                 }
                 message.push('\n');
                 return Err(anyhow!(message));
@@ -1101,10 +1128,7 @@ impl LintConfiguration {
         if !removed_ignored_rules.is_empty() {
             let mut rules = String::new();
             for selection in removed_ignored_rules.iter().sorted() {
-                let (prefix, code) = selection.prefix_and_code();
-                rules.push_str("\n    - ");
-                rules.push_str(prefix);
-                rules.push_str(code);
+                write!(rules, "\n    - {:#}", selection.name_and_code()).unwrap();
             }
             rules.push('\n');
             warn_user_once_by_message!(
@@ -1114,9 +1138,9 @@ impl LintConfiguration {
 
         if preview.mode.is_disabled() {
             for selection in deprecated_selectors.iter().sorted() {
-                let (prefix, code) = selection.prefix_and_code();
                 warn_user_once_by_message!(
-                    "Rule `{prefix}{code}` is deprecated and will be removed in a future release."
+                    "Rule {:#} is deprecated and will be removed in a future release.",
+                    selection.name_and_code()
                 );
             }
         } else {
@@ -1124,10 +1148,10 @@ impl LintConfiguration {
             match deprecated_selectors.as_slice() {
                 [] => (),
                 [selection] => {
-                    let (prefix, code) = selection.prefix_and_code();
                     return Err(anyhow!(
-                        "Selection of deprecated rule `{prefix}{code}` is not allowed when \
-                         preview is enabled."
+                        "Selection of deprecated rule {:#} is not allowed when \
+                         preview is enabled.",
+                        selection.name_and_code()
                     ));
                 }
                 [..] => {
@@ -1136,10 +1160,7 @@ impl LintConfiguration {
                             when preview is enabled. Remove selection of:"
                         .to_string();
                     for selection in deprecated_selectors {
-                        let (prefix, code) = selection.prefix_and_code();
-                        message.push_str("\n\t- ");
-                        message.push_str(prefix);
-                        message.push_str(code);
+                        write!(message, "\n    - {:#}", selection.name_and_code()).unwrap();
                     }
                     message.push('\n');
                     return Err(anyhow!(message));
@@ -1148,9 +1169,9 @@ impl LintConfiguration {
         }
 
         for selection in ignored_preview_selectors.iter().sorted() {
-            let (prefix, code) = selection.prefix_and_code();
             warn_user_once_by_message!(
-                "Selection `{prefix}{code}` has no effect because preview is not enabled.",
+                "Selection {:#} has no effect because preview is not enabled.",
+                selection.name_and_code()
             );
         }
 
@@ -1715,12 +1736,14 @@ fn conflicting_import_settings(
 
     if !err_body.is_empty() {
         return Err(anyhow!(
-            "Required import specified in `lint.isort.required-imports` (I002) \
+            "Required import specified in `lint.isort.required-imports` for {missing_import:#} \
             conflicts with the required import alias specified in either \
             `lint.flake8-import-conventions.aliases` or \
-            `lint.flake8-import-conventions.extend-aliases` (ICN001):\
+            `lint.flake8-import-conventions.extend-aliases` for {import_alias:#}:\
                 \n{err_body}\n\
-            Help: Remove the required import or alias from your configuration."
+            Help: Remove the required import or alias from your configuration.",
+            missing_import = Rule::MissingRequiredImport.name_and_code(),
+            import_alias = Rule::UnconventionalImportAlias.name_and_code()
         ));
     }
 
@@ -1748,12 +1771,14 @@ fn conflicting_required_import_pyi025(
         {
             return Err(anyhow!(
                 "Required import `from collections.abc import Set` specified in \
-                `lint.isort.required-imports` (I002) conflicts with \
-                `unaliased-collections-abc-set-import` (PYI025), which requires \
+                `lint.isort.required-imports` for {missing_import:#} conflicts with \
+                {set_import:#}, which requires \
                 this import to be aliased as `AbstractSet`.\n\n\
                 Help: Either alias the required import \
                 (`from collections.abc import Set as AbstractSet`), \
-                or disable PYI025."
+                or disable {set_import:#}.",
+                missing_import = Rule::MissingRequiredImport.name_and_code(),
+                set_import = Rule::UnaliasedCollectionsAbcSetImport.name_and_code()
             ));
         }
     }
@@ -1781,14 +1806,14 @@ mod tests {
         Rule::ClassAsDataStructure,
         Rule::TooManyPublicMethods,
         Rule::UnnecessaryEnumerate,
-        Rule::MathConstant,
+        Rule::HardcodedMathConstant,
         Rule::PreviewTestRule,
-        Rule::BlankLineBetweenMethods,
-        Rule::BlankLinesTopLevel,
+        Rule::MissingBlankLineBeforeMethod,
+        Rule::MissingBlankLinesBeforeTopLevelDefinition,
         Rule::TooManyBlankLines,
         Rule::BlankLineAfterDecorator,
-        Rule::BlankLinesAfterFunctionOrClass,
-        Rule::BlankLinesBeforeNestedDefinition,
+        Rule::MissingBlankLinesAfterTopLevelDefinition,
+        Rule::MissingBlankLineBeforeNestedDefinition,
     ];
 
     fn resolve_rules(
@@ -1800,7 +1825,7 @@ mod tests {
             explicit_preview_rules: preview.as_ref().map(|preview| preview.require_explicit),
             ..LintConfiguration::default()
         }
-        .as_rule_table(preview.map_or_default(|preview| preview.mode))?
+        .as_rule_table(preview.map_or_default(|preview| preview.mode), false)?
         .iter_enabled()
         .collect())
     }
@@ -2189,6 +2214,7 @@ mod tests {
             Some(PreviewOptions {
                 mode: PreviewMode::Enabled,
                 require_explicit: true,
+                ..PreviewOptions::default()
             }),
         )?;
         let expected = RuleSet::from_rule(Rule::SliceCopy);
@@ -2226,7 +2252,7 @@ mod tests {
             }
             assert_eq!(
                 config
-                    .as_rule_table(PreviewMode::Disabled)?
+                    .as_rule_table(PreviewMode::Disabled, false)?
                     .iter_enabled()
                     .collect::<RuleSet>(),
                 expected,
