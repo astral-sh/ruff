@@ -1604,7 +1604,7 @@ fn finite_alternatives<'db>(
         Type::NominalInstance(instance)
             if KnownComparisonSemantics::of_type(db, env, ty, operator).is_some() =>
         {
-            enum_member_literals(db, instance.class_literal(db, env), None).map(Iterator::collect)
+            enum_member_literals(db, instance.class_literal(db, env)).map(Iterator::collect)
         }
         _ => None,
     }

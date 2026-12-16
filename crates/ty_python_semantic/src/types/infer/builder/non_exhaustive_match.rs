@@ -781,7 +781,7 @@ fn finite_values<'db>(
             }
 
             Type::NominalInstance(instance) => {
-                Some(enum_member_literals(db, instance.class_literal(db, env), None)?.collect())
+                enum_member_literals(db, instance.class_literal(db, env)).map(Iterator::collect)
             }
 
             Type::LiteralValue(literal) => match literal.kind() {

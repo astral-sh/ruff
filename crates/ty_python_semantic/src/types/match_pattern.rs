@@ -1307,7 +1307,12 @@ fn is_same_enum_pattern_domain<'db>(
         Type::TypeVar(typevar) => typevar
             .typevar(db)
             .upper_bound(db, env)
-            .is_some_and(|bound| is_same_enum_domain(db, env, bound, right)),
+            .is_some_and(|bound| {
+                // The enum check can follow exponentially many paths to the same alias
+                // through unions in the bound. `expand_top_level_aliases` follows aliases
+                // through union elements and skips those it has already visited.
+                is_same_enum_domain(db, env, bound.expand_top_level_aliases(db, env), right)
+            }),
         Type::Union(union) => union
             .elements(db)
             .iter()
