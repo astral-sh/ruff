@@ -7328,7 +7328,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let cache_entry = expression_cache.borrow().get(expression_key, tcx).cloned();
 
         match cache_entry {
-            Some(ExpressionCacheEntry::Small(ty)) => {
+            Some(ExpressionCacheEntry::TypeOnly(ty)) => {
                 self.store_expression_type(expression, ty);
                 ty
             }
@@ -7339,8 +7339,23 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 ty
             }
 
-            _ => self.infer_and_cache_expression(expression, tcx),
+            None => self.infer_and_cache_expression(expression, tcx, expression_key),
         }
+    }
+
+    /// Whether we know before inference that we can use an [`ExpressionCacheEntry::TypeOnly`].
+    ///
+    /// For example, when checking `f([1, 2, 3])` against overloads, we can often cache
+    /// each integer without speculating. In other contexts, we might interpret a string
+    /// as an annotation or record its expected type for completions. During cycle recovery,
+    /// we also need to replay the state that a speculative builder inherits.
+    fn can_cache_type_directly(&self, expression: &ast::Expr, tcx: TypeContext<'db>) -> bool {
+        expression.is_literal_expr()
+            && matches!(
+                tcx.expected_type(),
+                None | Some(Type::NominalInstance(_) | Type::Dynamic(_))
+            )
+            && self.cycle_recovery.is_none()
     }
 
     // Keep the speculative builder off the stack when the expression cache is disabled.
@@ -7349,8 +7364,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         &mut self,
         expression: &ast::Expr,
         tcx: TypeContext<'db>,
+        expression_key: ExpressionNodeKey,
     ) -> Type<'db> {
-        let expression_key = expression.into();
+        if self.can_cache_type_directly(expression, tcx) {
+            let ty = self.infer_expression_uncached(expression, tcx);
+            self.cache_expression(expression_key, tcx, ExpressionCacheEntry::TypeOnly(ty));
+            return ty;
+        }
 
         // Infer the expression independently so we can cache its inference results.
         let mut speculative_builder = self.speculate();
@@ -7359,19 +7379,27 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         let cached = if inference.is_single_expression(expression_key, ty) {
             self.store_expression_type(expression, ty);
-            ExpressionCacheEntry::Small(ty)
+            ExpressionCacheEntry::TypeOnly(ty)
         } else {
             self.extend_expression_cache_entry(&inference);
             ExpressionCacheEntry::Full(Rc::new(inference))
         };
 
+        self.cache_expression(expression_key, tcx, cached);
+        ty
+    }
+
+    fn cache_expression(
+        &self,
+        expression_key: ExpressionNodeKey,
+        tcx: TypeContext<'db>,
+        entry: ExpressionCacheEntry<'db>,
+    ) {
         if let Some(expression_cache) = &self.expression_cache {
             expression_cache
                 .borrow_mut()
-                .insert(expression_key, tcx, cached);
+                .insert(expression_key, tcx, entry);
         }
-
-        ty
     }
 
     fn infer_expression_uncached(
@@ -13587,7 +13615,7 @@ impl<'db> ExpressionCacheEntries<'db> {
 /// The inferred types for an expression region under a given type context.
 #[derive(Clone)]
 enum ExpressionCacheEntry<'db> {
-    Small(Type<'db>),
+    TypeOnly(Type<'db>),
     Full(Rc<FullExpressionCacheEntry<'db>>),
 }
 
