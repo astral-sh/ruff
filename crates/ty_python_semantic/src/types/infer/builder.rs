@@ -7352,17 +7352,34 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     ) -> Type<'db> {
         let expression_key = expression.into();
 
-        // Infer the expression independently so we can cache its inference results.
-        let mut speculative_builder = self.speculate();
-        let ty = speculative_builder.infer_expression_uncached(expression, tcx);
-        let inference = speculative_builder.into_expression_cache_entry();
-
-        let cached = if inference.is_single_expression(expression_key, ty) {
-            self.store_expression_type(expression, ty);
-            ExpressionCacheEntry::Small(ty)
+        // In these contexts, a literal only records its own type. For example, when
+        // checking `f([1, 2, 3])` against overloads, we don't need a speculative builder
+        // for each integer. Other contexts can interpret strings as annotations or
+        // record completions. During cycle recovery, even a literal can need a full
+        // cache entry to replay the inherited recovery state.
+        let (ty, cached) = if expression.is_literal_expr()
+            && matches!(
+                tcx.expected_type(),
+                None | Some(Type::NominalInstance(_) | Type::Dynamic(_))
+            )
+            && self.cycle_recovery.is_none()
+        {
+            let ty = self.infer_expression_uncached(expression, tcx);
+            (ty, ExpressionCacheEntry::Small(ty))
         } else {
-            self.extend_expression_cache_entry(&inference);
-            ExpressionCacheEntry::Full(Rc::new(inference))
+            // Infer the expression independently so we can cache its inference results.
+            let mut speculative_builder = self.speculate();
+            let ty = speculative_builder.infer_expression_uncached(expression, tcx);
+            let inference = speculative_builder.into_expression_cache_entry();
+
+            let cached = if inference.is_single_expression(expression_key, ty) {
+                self.store_expression_type(expression, ty);
+                ExpressionCacheEntry::Small(ty)
+            } else {
+                self.extend_expression_cache_entry(&inference);
+                ExpressionCacheEntry::Full(Rc::new(inference))
+            };
+            (ty, cached)
         };
 
         if let Some(expression_cache) = &self.expression_cache {
