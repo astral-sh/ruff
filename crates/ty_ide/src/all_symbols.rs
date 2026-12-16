@@ -1,7 +1,7 @@
 use compact_str::CompactString;
 use rayon::prelude::*;
 use ruff_db::files::File;
-use ty_module_resolver::{Module, all_modules};
+use ty_module_resolver::{Module, ResolverFile, all_modules, file_to_module};
 use ty_project::{Db, parallel::ParallelIteratorExt};
 use ty_python_core::ProgramFile;
 
@@ -49,6 +49,17 @@ pub fn all_symbols<'db>(
             let Some(file) = module.file(db) else {
                 return Vec::new();
             };
+
+            // A file can be reachable under more than one module name, e.g. with a `src`
+            // layout `src/pkg/mod.py` is both `pkg.mod` (via `src`) and `src.pkg.mod` (via the
+            // project root). Only offer the name that the file resolves to, which follows
+            // search path priority and is the one an import will find at runtime.
+            if file_to_module(db, ResolverFile::new(db, file, resolver_environment))
+                .is_some_and(|canonical| canonical.name(db) != name)
+            {
+                return Vec::new();
+            }
+
             let program_file = ProgramFile::new(db, file, program);
 
             let symbols_for_file_span = tracing::debug_span!(
@@ -1096,6 +1107,47 @@ def test_helper_xyzxyzxyz():
         1 | ZQZQZQ = 1
           | ^^^^^^
         info: Constant ZQZQZQ
+        ");
+    }
+
+    // https://github.com/astral-sh/ty/issues/4874
+    #[test]
+    fn all_symbols_src_layout_only_uses_importable_module_name() {
+        // With a `src` layout, both `src` and the project root are search paths, so
+        // `src/pkg/other.py` can be reached as `pkg.other` and as `src.pkg.other`. Only
+        // the first resolves at runtime, so the file should be listed once, under it.
+        let test = CursorTest::builder()
+            .with_site_packages()
+            .import_roots(&["src", "."])
+            .site_packages("thirdparty/__init__.py", "")
+            .source("src/pkg/__init__.py", "")
+            .source(
+                "src/pkg/other.py",
+                "
+def zqzqzq_other():
+    pass
+",
+            )
+            .source("src/pkg/main.py", "<CURSOR>")
+            .build();
+
+        let module_names: Vec<String> = all_symbols(
+            &test.db,
+            test.program_file(test.cursor.file),
+            &QueryPattern::fuzzy("zqzqzq"),
+        )
+        .iter()
+        .map(|symbol| symbol.module().name(&test.db).to_string())
+        .collect();
+        assert_eq!(module_names, ["pkg.other"]);
+
+        assert_snapshot!(test.all_symbols("zqzqzq"), @"
+        info[all-symbols]: AllSymbolInfo
+         --> src/src/pkg/other.py:2:5
+          |
+        2 | def zqzqzq_other():
+          |     ^^^^^^^^^^^^
+        info: Function zqzqzq_other
         ");
     }
 
