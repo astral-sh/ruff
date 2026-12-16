@@ -7,7 +7,7 @@ use ruff_python_ast::token::{Tokens, parenthesized_range};
 use ruff_python_ast::visitor::source_order::{self, SourceOrderVisitor, TraversalSignal};
 use ruff_python_ast::{
     AnyNodeRef, ArgOrKeyword, Arguments, Expr, ExprAttribute, ExprName, ExprUnaryOp, Parameters,
-    Stmt, StmtAssign, UnaryOp,
+    PythonVersion, Stmt, StmtAssign, UnaryOp,
 };
 use ruff_python_stdlib::identifiers::is_identifier;
 use ruff_text_size::{Ranged, TextRange, TextSize};
@@ -131,6 +131,15 @@ impl InlayHint {
                         let definition_name = definition_name
                             .as_deref()
                             .unwrap_or(&details.label[start..end]);
+
+                        // `types.GeneratorType` is only subscriptable at runtime on Python 3.13+.
+                        if file.python_version(db) < PythonVersion::PY313
+                            && module.is_known(db, ty_module_resolver::KnownModule::Types)
+                            && matches!(definition_name, "GeneratorType" | "CoroutineType")
+                        {
+                            allow_edits = false;
+                            return None;
+                        }
 
                         if should_skip_import(db, module, *ty) {
                             return None;
@@ -1271,7 +1280,6 @@ mod tests {
           |
         "#);
 
-        // TODO: Once we infer yield types, the hint should show `Literal[1]` and offer an annotation edit.
         let mut test = return_type_hint_test(
             r#"
         def generator():
@@ -1279,9 +1287,10 @@ mod tests {
             return "done"
         "#,
         );
+        test.db.set_python_version(PythonVersion::PY313);
         assert_snapshot!(test.inlay_hints(), @r#"
 
-        def generator()[ -> GeneratorType[Unknown, Any, Literal["done"]]]:
+        def generator()[ -> GeneratorType[Literal[1], Any, Literal["done"]]]:
             yield 1
             return "done"
 
@@ -1294,30 +1303,8 @@ mod tests {
         info: Source
           --> main2.py:LL:21
            |
-        LL | def generator()[ -> GeneratorType[Unknown, Any, Literal["done"]]]:
+        LL | def generator()[ -> GeneratorType[Literal[1], Any, Literal["done"]]]:
            |                     ^^^^^^^^^^^^^
-
-        info[inlay-hint-location]: Inlay Hint Target
-          --> stdlib/ty_extensions/_internal.pyi:LL:1
-           |
-        LL | Unknown: _SpecialForm
-           | ^^^^^^^
-        info: Source
-          --> main2.py:LL:35
-           |
-        LL | def generator()[ -> GeneratorType[Unknown, Any, Literal["done"]]]:
-           |                                   ^^^^^^^
-
-        info[inlay-hint-location]: Inlay Hint Target
-          --> stdlib/typing.pyi:LL:7
-           |
-        LL | class Any:
-           |       ^^^
-        info: Source
-          --> main2.py:LL:44
-           |
-        LL | def generator()[ -> GeneratorType[Unknown, Any, Literal["done"]]]:
-           |                                            ^^^
 
         info[inlay-hint-location]: Inlay Hint Target
           --> stdlib/typing.pyi:LL:1
@@ -1325,10 +1312,43 @@ mod tests {
         LL | Literal: _SpecialForm
            | ^^^^^^^
         info: Source
-          --> main2.py:LL:49
+          --> main2.py:LL:35
            |
-        LL | def generator()[ -> GeneratorType[Unknown, Any, Literal["done"]]]:
-           |                                                 ^^^^^^^
+        LL | def generator()[ -> GeneratorType[Literal[1], Any, Literal["done"]]]:
+           |                                   ^^^^^^^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/builtins.pyi:LL:7
+           |
+        LL | class int:
+           |       ^^^
+        info: Source
+          --> main2.py:LL:43
+           |
+        LL | def generator()[ -> GeneratorType[Literal[1], Any, Literal["done"]]]:
+           |                                           ^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/typing.pyi:LL:7
+           |
+        LL | class Any:
+           |       ^^^
+        info: Source
+          --> main2.py:LL:47
+           |
+        LL | def generator()[ -> GeneratorType[Literal[1], Any, Literal["done"]]]:
+           |                                               ^^^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/typing.pyi:LL:1
+           |
+        LL | Literal: _SpecialForm
+           | ^^^^^^^
+        info: Source
+          --> main2.py:LL:52
+           |
+        LL | def generator()[ -> GeneratorType[Literal[1], Any, Literal["done"]]]:
+           |                                                    ^^^^^^^
 
         info[inlay-hint-location]: Inlay Hint Target
           --> stdlib/builtins.pyi:LL:7
@@ -1336,13 +1356,25 @@ mod tests {
         LL | class str(Sequence[str]):
            |       ^^^
         info: Source
-          --> main2.py:LL:57
+          --> main2.py:LL:60
            |
-        LL | def generator()[ -> GeneratorType[Unknown, Any, Literal["done"]]]:
-           |                                                         ^^^^^^
+        LL | def generator()[ -> GeneratorType[Literal[1], Any, Literal["done"]]]:
+           |                                                            ^^^^^^
+
+        ---------------------------------------------
+        info[inlay-hint-edit]: Inlay hint edits
+        --> main.py:1:1
+          |
+        1 + from types import GeneratorType
+        2 + from typing import Literal
+        3 + from typing import Any
+        4 |
+          - def generator():
+        5 + def generator() -> GeneratorType[Literal[1], Any, Literal["done"]]:
+        6 |     yield 1
+          |
         "#);
 
-        // TODO: Once we infer yield types, the hint should show `Literal[1]` and offer an annotation edit.
         let mut test = return_type_hint_test(
             r#"
         async def async_generator():
@@ -1351,7 +1383,7 @@ mod tests {
         );
         assert_snapshot!(test.inlay_hints(), @"
 
-        async def async_generator()[ -> AsyncGeneratorType[Unknown, Any]]:
+        async def async_generator()[ -> AsyncGeneratorType[Literal[1], Any]]:
             yield 1
 
         ---------------------------------------------
@@ -1363,19 +1395,30 @@ mod tests {
         info: Source
           --> main2.py:LL:33
            |
-        LL | async def async_generator()[ -> AsyncGeneratorType[Unknown, Any]]:
+        LL | async def async_generator()[ -> AsyncGeneratorType[Literal[1], Any]]:
            |                                 ^^^^^^^^^^^^^^^^^^
 
         info[inlay-hint-location]: Inlay Hint Target
-          --> stdlib/ty_extensions/_internal.pyi:LL:1
+          --> stdlib/typing.pyi:LL:1
            |
-        LL | Unknown: _SpecialForm
+        LL | Literal: _SpecialForm
            | ^^^^^^^
         info: Source
           --> main2.py:LL:52
            |
-        LL | async def async_generator()[ -> AsyncGeneratorType[Unknown, Any]]:
+        LL | async def async_generator()[ -> AsyncGeneratorType[Literal[1], Any]]:
            |                                                    ^^^^^^^
+
+        info[inlay-hint-location]: Inlay Hint Target
+          --> stdlib/builtins.pyi:LL:7
+           |
+        LL | class int:
+           |       ^^^
+        info: Source
+          --> main2.py:LL:60
+           |
+        LL | async def async_generator()[ -> AsyncGeneratorType[Literal[1], Any]]:
+           |                                                            ^
 
         info[inlay-hint-location]: Inlay Hint Target
           --> stdlib/typing.pyi:LL:7
@@ -1383,10 +1426,23 @@ mod tests {
         LL | class Any:
            |       ^^^
         info: Source
-          --> main2.py:LL:61
+          --> main2.py:LL:64
            |
-        LL | async def async_generator()[ -> AsyncGeneratorType[Unknown, Any]]:
-           |                                                             ^^^
+        LL | async def async_generator()[ -> AsyncGeneratorType[Literal[1], Any]]:
+           |                                                                ^^^
+
+        ---------------------------------------------
+        info[inlay-hint-edit]: Inlay hint edits
+        --> main.py:1:1
+          |
+        1 + from types import AsyncGeneratorType
+        2 + from typing import Literal
+        3 + from typing import Any
+        4 |
+          - async def async_generator():
+        5 + async def async_generator() -> AsyncGeneratorType[Literal[1], Any]:
+        6 |     yield 1
+          |
         ");
     }
 

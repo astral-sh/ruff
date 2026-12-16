@@ -383,14 +383,11 @@ def yields_and_returns():
 # TODO: should ideally be `def yields_and_returns() -> GeneratorType[Literal["yield"], Any, Literal["return"]]`
 reveal_type(yields_and_returns)  # revealed: def yields_and_returns() -> Unknown
 
-# TODO: should ideally be `GeneratorType[Literal["yield"], Any, Literal["return"]]`
-# once we also support yield-type inference.
-reveal_type(yields_and_returns())  # revealed: GeneratorType[Unknown, Any, Literal["return"]]
+reveal_type(yields_and_returns())  # revealed: GeneratorType[Literal["yield"], Any, Literal["return"]]
 
 def _():
     for value in yields_and_returns():
-        # TODO: should be `Literal["yield"]` once we support yield-type inference.
-        reveal_type(value)  # revealed: Unknown
+        reveal_type(value)  # revealed: Literal["yield"]
 ```
 
 ### Implicit returns
@@ -406,17 +403,102 @@ def maybe_return(flag: bool):
     if flag:
         return 2
 
-reveal_type(values())  # revealed: GeneratorType[Unknown, Any, None]
-reveal_type(maybe_return(True))  # revealed: GeneratorType[Unknown, Any, Literal[2] | None]
+reveal_type(values())  # revealed: GeneratorType[Literal[1], Any, None]
+reveal_type(maybe_return(True))  # revealed: GeneratorType[Literal[1], Any, Literal[2] | None]
 
 def _():
     for value in values():
-        # TODO: should be `Literal[1]` once we support yield-type inference.
-        reveal_type(value)  # revealed: Unknown
+        reveal_type(value)  # revealed: Literal[1]
 
     for value in maybe_return(True):
-        # TODO: should be `Literal[1]` once we support yield-type inference.
-        reveal_type(value)  # revealed: Unknown
+        reveal_type(value)  # revealed: Literal[1]
+```
+
+### Yield-type inference
+
+The inferred yield type of a generator is the union of the types of all (reachable) `yield`
+expressions in its body:
+
+```py
+def yield_both(x: int, y: str):
+    yield x
+    yield y
+
+reveal_type(yield_both(1, "a"))  # revealed: GeneratorType[int | str, Any, None]
+```
+
+A bare `yield` adds `None` to the inferred yield type:
+
+```py
+def yield_value_and_none(x: int):
+    yield x
+    yield
+
+reveal_type(yield_value_and_none(1))  # revealed: GeneratorType[int | None, Any, None]
+```
+
+A potentially-reachable `yield` expression also contributes:
+
+```py
+def yield_maybe(x: int):
+    if x > 0:
+        yield x
+    else:
+        yield
+
+reveal_type(yield_maybe(1))  # revealed: GeneratorType[int | None, Any, None]
+```
+
+An unreachable `yield` expression does not contribute to the inferred yield type:
+
+```py
+def unreachable_yield():
+    yield 1
+    return "done"
+    yield 2
+
+reveal_type(unreachable_yield())  # revealed: GeneratorType[Literal[1], Any, Literal["done"]]
+```
+
+### `yield from`
+
+A `yield from` expression delegates to another generator, yielding all of its values and returning
+its final result.
+
+```py
+def numbers():
+    yield from (1, 2, "three")
+    return "done"
+
+reveal_type(numbers())  # revealed: GeneratorType[Literal[1, 2, "three"], Any, Literal["done"]]
+```
+
+This also works if the called generator itself needs to be inferred.
+
+```py
+def numbers_delegated():
+    result = yield from numbers()
+    reveal_type(result)  # revealed: Literal["done"]
+    return "also done"
+
+reveal_type(numbers_delegated())  # revealed: GeneratorType[Literal[1, 2, "three"], Any, Literal["also done"]]
+```
+
+### `yield from` with a `Never` operand
+
+If evaluating the operand never returns, `yield from` contributes nothing to the yield type.
+
+```py
+from typing import Never
+
+def fail() -> Never:
+    raise RuntimeError
+
+def gen():
+    yield 1
+    yield from fail()
+
+reveal_type(gen())  # revealed: GeneratorType[Literal[1], Any, None]
 ```
 
 ### Recursive generators
@@ -428,12 +510,11 @@ def countdown(n: int):
         return 0
     return (yield from countdown(n - 1))
 
-reveal_type(countdown(3))  # revealed: GeneratorType[Unknown, Any, Literal[0]]
+reveal_type(countdown(3))  # revealed: GeneratorType[int, Any, Literal[0]]
 
 def _():
     for value in countdown(3):
-        # TODO: should be `int` once we support yield-type inference.
-        reveal_type(value)  # revealed: Unknown
+        reveal_type(value)  # revealed: int
 ```
 
 ### Generator methods
@@ -454,16 +535,14 @@ class Base:
         return 2
 
 def _(base: Base):
-    reveal_type(base.values())  # revealed: GeneratorType[Unknown, Any, Literal[2]] | Unknown
-    reveal_type(base.fixed())  # revealed: GeneratorType[Unknown, Any, Literal[2]]
+    reveal_type(base.values())  # revealed: GeneratorType[Literal[1], Any, Literal[2]] | Unknown
+    reveal_type(base.fixed())  # revealed: GeneratorType[Literal[1], Any, Literal[2]]
 
     for value in base.values():
-        # TODO: should be `Literal[1] | Unknown` once we support yield-type inference.
-        reveal_type(value)  # revealed: Unknown
+        reveal_type(value)  # revealed: Literal[1] | Unknown
 
     for value in base.fixed():
-        # TODO: should be `Literal[1]` once we support yield-type inference.
-        reveal_type(value)  # revealed: Unknown
+        reveal_type(value)  # revealed: Literal[1]
 ```
 
 ### Overriding a generator method
@@ -489,11 +568,10 @@ class OverridesWithOtherGenerator(Base):
         return "override"
 
 def _(base: Base):
-    reveal_type(base.values())  # revealed: GeneratorType[Unknown, Any, Literal["base"]] | Unknown
+    reveal_type(base.values())  # revealed: GeneratorType[Literal[1], Any, Literal["base"]] | Unknown
 
     for value in base.values():
-        # TODO: should be `Literal[1] | Unknown` once we support yield-type inference.
-        reveal_type(value)  # revealed: Unknown
+        reveal_type(value)  # revealed: Literal[1] | Unknown
 
     result = yield from base.values()
     reveal_type(result)  # revealed: Literal["base"] | Unknown
@@ -508,11 +586,10 @@ def _(iterator: OverridesWithIterator):
     reveal_type(result)  # revealed: Unknown
 
 def _(generator: OverridesWithOtherGenerator):
-    reveal_type(generator.values())  # revealed: GeneratorType[Unknown, Any, Literal["override"]] | Unknown
+    reveal_type(generator.values())  # revealed: GeneratorType[Literal[2], Any, Literal["override"]] | Unknown
 
     for value in generator.values():
-        # TODO: should be `Literal[2] | Unknown` once we support yield-type inference.
-        reveal_type(value)  # revealed: Unknown
+        reveal_type(value)  # revealed: Literal[2] | Unknown
 
     result = yield from generator.values()
     reveal_type(result)  # revealed: Literal["override"] | Unknown
@@ -551,12 +628,11 @@ async def values():
     yield 1
     return
 
-reveal_type(values())  # revealed: AsyncGeneratorType[Unknown, Any]
+reveal_type(values())  # revealed: AsyncGeneratorType[Literal[1], Any]
 
 async def _():
     async for value in values():
-        # TODO: should be `Literal[1]` once we support yield-type inference.
-        reveal_type(value)  # revealed: Unknown
+        reveal_type(value)  # revealed: Literal[1]
 ```
 
 ### Overridable async generator methods
@@ -567,11 +643,10 @@ class Base:
         yield 1
 
 async def _(base: Base):
-    reveal_type(base.values())  # revealed: AsyncGeneratorType[Unknown, Any] | Unknown
+    reveal_type(base.values())  # revealed: AsyncGeneratorType[Literal[1], Any] | Unknown
 
     async for value in base.values():
-        # TODO: should be `Literal[1] | Unknown` once we support yield-type inference.
-        reveal_type(value)  # revealed: Unknown
+        reveal_type(value)  # revealed: Literal[1] | Unknown
 ```
 
 ### Inherited async generator annotations

@@ -21,6 +21,7 @@ use salsa::plumbing::AsId;
 use smallvec::SmallVec;
 use ty_module_resolver::ModuleName;
 
+use crate::ast_node_ref::AstNodeRef;
 use crate::frozen::{FrozenMap, FrozenSet};
 use crate::place::ScopedPlaceId;
 pub use crate::statement::{Statement, StatementNodeKey};
@@ -354,8 +355,8 @@ pub struct SemanticIndex<'db> {
     /// List of all semantic syntax errors in this file.
     semantic_syntax_errors: Vec<SemanticSyntaxError>,
 
-    /// Set of all generator functions in this file.
-    generator_functions: FrozenSet<FileScopeId>,
+    /// The `yield` and `yield from` expressions in each generator function.
+    yield_expressions: FrozenMap<FileScopeId, Box<[AstNodeRef<ast::Expr>]>>,
 
     /// Set of all asynchronous comprehensions in this file.
     async_comprehensions: FrozenSet<FileScopeId>,
@@ -498,6 +499,11 @@ impl<'db> SemanticIndex<'db> {
     #[track_caller]
     pub fn expression_scope(&self, expression: &impl HasTrackedScope) -> &Scope {
         &self.scopes[self.expression_scope_id(expression)]
+    }
+
+    /// Returns the `yield` and `yield from` expressions belonging to this function scope.
+    pub fn yield_expressions(&self, scope: FileScopeId) -> &[AstNodeRef<ast::Expr>] {
+        self.yield_expressions.get(&scope).map_or(&[], Box::as_ref)
     }
 
     /// Returns the [`Scope`] with the given id.
@@ -848,7 +854,7 @@ impl<'db> SemanticIndex<'db> {
     /// Returns the id of the scope that the node identified by `key` creates.
     ///
     /// This is useful when you have a [`NodeWithScopeKey`] constructed from an
-    /// [`AstNodeRef`](crate::ast_node_ref::AstNodeRef) and want to avoid loading
+    /// [`AstNodeRef`] and want to avoid loading
     /// the parsed module just to look up the scope.
     pub fn node_scope_by_key(&self, key: NodeWithScopeKey) -> FileScopeId {
         self.scopes_by_node[&key]
