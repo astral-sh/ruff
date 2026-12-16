@@ -1056,3 +1056,39 @@ my_modules = [module1]
 reveal_type(my_modules)  # revealed: list[<module 'module1'>]
 my_modules[0].flibbertigibbet  # error: [missing-attribute]
 ```
+
+## Collections with the same promoted bounds
+
+We infer each element of `first` and `second` separately. After promotion, both lists have the same
+lower bound (`int`) for the type parameter `T` of `list[T]`. We can reuse the result, `list[int]`,
+instead of solving for `T` twice. The set has a different class, and the call to `append` widens
+only `third`.
+
+```py
+first = [1, 2]
+second = [3, 4]
+reveal_type(first)  # revealed: list[int]
+reveal_type(second)  # revealed: list[int]
+reveal_type({5, 6})  # revealed: set[int]
+
+third = [7, 8]
+third.append("extra")
+reveal_type(third)  # revealed: list[str | int]
+reveal_type(first)  # revealed: list[int]
+```
+
+Even when the promoted element types agree, a nonliteral tuple blocks size promotion.
+
+```py
+def shapes(pair: tuple[int, int]):
+    reveal_type([(1,), (2, 3)])  # revealed: list[tuple[int, ...]]
+    reveal_type([(1,), pair])  # revealed: list[tuple[int] | tuple[int, int]]
+```
+
+We can reuse the solution for up to eight bounds. Consecutive equal bounds count only once, so we
+alternate between `int` and `str` to reach the limit. At the ninth element, we fall back to solving
+without the cache. The result includes `int`, `str`, and the `bytes` from the last element.
+
+```py
+reveal_type([1, "a", 2, "b", 3, "c", 4, "d", 5, b"e"])  # revealed: list[int | str | bytes]
+```
