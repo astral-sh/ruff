@@ -10,8 +10,8 @@ use ty_python_core::scope::ScopeId;
 use super::{ArgExpr, TypeInferenceBuilder, typed_dict};
 use crate::Db;
 use crate::types::constraints::{
-    CandidateSolutions, ConstraintSet, ConstraintSetBuilder, ConstructionBudget,
-    IteratorConstraintsExtension, ReportDiagnostics,
+    CandidateSolutions, CandidateTypeVarSolution, ConstraintSet, ConstraintSetBuilder,
+    ConstructionBudget, IteratorConstraintsExtension, ReportDiagnostics,
 };
 use crate::types::diagnostic::INVALID_ARGUMENT_TYPE;
 use crate::types::generics::{GenericContext, SpecializationBuilder, SpecializationError};
@@ -938,7 +938,7 @@ fn element_constraints<'db, 'c>(
                 // Until we select a path, promotion must respect every path's upper bounds.
                 let uppers = paths
                     .bounds_for(db, typevar)
-                    .flat_map(|bounds| bounds.upper_bounds());
+                    .flat_map(CandidateTypeVarSolution::upper_bounds);
                 let promoted = elements.iter().map(|elt| {
                     elt.promote_collection_element_type(db, env, Some(uppers.clone()), false, false)
                 });
