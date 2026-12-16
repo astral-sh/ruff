@@ -92,7 +92,15 @@ pub fn completion<'db>(
         }
         ContextKind::NonImport(ref non_import) => match non_import.target {
             CompletionTargetAst::ObjectDot { expr } => {
-                completions.extend(model.attribute_completions(expr));
+                let env = model.program_environment();
+                let matches = |name: &str| completions.query.is_match(name);
+                let filter: Option<&dyn Fn(&str) -> bool> =
+                    (!completions.query.pattern.will_match_everything()).then_some(&matches);
+                for completion in model.attribute_completions_matching(expr, filter) {
+                    completions.add_skip_query(CompletionBuilder::from_semantic_completion(
+                        db, &env, completion,
+                    ));
+                }
             }
             CompletionTargetAst::Scoped(scoped) => {
                 let env = model.program_environment();
@@ -246,24 +254,6 @@ impl<'db> Completions<'db> {
         self.add_skip_query(builder)
     }
 
-    /// Attempts to add the given semantic completion to this collection.
-    ///
-    /// When added, `true` is returned.
-    fn add_semantic(
-        &mut self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        completion: SemanticCompletion<'db>,
-    ) -> bool {
-        // Constructing the builder looks up the definition and its docstring.
-        if !self.query.is_match(completion.name.as_str()) {
-            return false;
-        }
-        self.add_skip_query(CompletionBuilder::from_semantic_completion(
-            db, env, completion,
-        ))
-    }
-
     /// Attempts to add the given completion to this collection.
     ///
     /// Unlike `Completion::add`, this will skip matching the query
@@ -290,19 +280,6 @@ impl<'db> Completions<'db> {
         }
         self.items.push(completion);
         true
-    }
-}
-
-impl<'db> Extend<SemanticCompletion<'db>> for Completions<'db> {
-    fn extend<T>(&mut self, it: T)
-    where
-        T: IntoIterator<Item = SemanticCompletion<'db>>,
-    {
-        let db = self.db;
-        let env = ProgramEnvironment::from_file(self.program_file);
-        for c in it {
-            self.add_semantic(db, &env, c);
-        }
     }
 }
 
@@ -11613,6 +11590,35 @@ def f(x: Intersection[int, Any] | str):
         removesuffix
         ",
         );
+    }
+
+    #[test]
+    fn filtering_preserves_union_member_type() {
+        // A has fewer members overall, but B has fewer that match "code".
+        // Narrowing the suggestions shouldn't change the type we show for "code".
+        let complete = |attribute: &str| {
+            completion_test_builder(&format!(
+                r#"
+class A:
+    code: int
+    code_name: str
+
+class B:
+    code: str
+    name: str
+    description: str
+
+def f(x: A | B):
+    x.{attribute}
+"#
+            ))
+            .filter(|completion| completion.name == "code")
+            .type_signatures()
+            .build()
+            .contains("code")
+            .snapshot()
+        };
+        assert_eq!(complete("<CURSOR>code"), complete("code<CURSOR>"));
     }
 
     #[test]

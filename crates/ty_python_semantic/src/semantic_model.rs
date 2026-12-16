@@ -21,7 +21,7 @@ use crate::place::implicit_globals::all_implicit_module_globals;
 use crate::place::{builtins_module_scope, implicit_builtins_symbol_scope};
 use crate::place_load::{PlaceLoadMode, PlaceLoadResolver};
 use crate::types::ide_support::{ImportAliasResolution, definition_for_name};
-use crate::types::list_members::{MemberNames, all_members, reachable_members};
+use crate::types::list_members::{MemberNames, all_members, members_matching, reachable_members};
 use crate::types::{
     CycleDetector, ProgramEnvironment, SpecialFormType, Type, TypeQualifiers, binding_type,
     infer_complete_scope_types, infer_definition_types, inferred_declaration,
@@ -278,12 +278,22 @@ impl<'db> SemanticModel<'db> {
 
     /// Returns completions for symbols available in a `object.<CURSOR>` context.
     pub fn attribute_completions(&self, node: &ast::ExprAttribute) -> Vec<Completion<'db>> {
+        self.attribute_completions_matching(node, None)
+    }
+
+    /// Returns attribute completions, optionally filtering by name before resolving members.
+    /// The predicate should give the same answer for every occurrence of a name.
+    pub fn attribute_completions_matching(
+        &self,
+        node: &ast::ExprAttribute,
+        filter: Option<&dyn Fn(&str) -> bool>,
+    ) -> Vec<Completion<'db>> {
         let db = self.db;
         let Some(ty) = node.value.inferred_type(self) else {
             return Vec::new();
         };
 
-        all_members(db, &self.program_environment(), ty)
+        members_matching(db, &self.program_environment(), ty, filter)
             .into_iter()
             .map(|member| Completion {
                 name: CompactString::new(member.name),
