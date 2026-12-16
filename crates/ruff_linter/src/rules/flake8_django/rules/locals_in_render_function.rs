@@ -35,7 +35,7 @@ use crate::codes::Category;
 ///     return render(request, "app/index.html", context)
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.253", category = Category::Security)]
+#[violation_metadata(stable_since = "v0.0.253", category = Category::Pedantic)]
 pub(crate) struct DjangoLocalsInRenderFunction;
 
 impl Violation for DjangoLocalsInRenderFunction {

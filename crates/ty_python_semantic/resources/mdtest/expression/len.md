@@ -76,16 +76,17 @@ reveal_type(len(Length1TupleSubclass((1,))))  # revealed: Literal[1]
 reveal_type(len(Length2TupleSubclass((1, "foo"))))  # revealed: Literal[2]
 reveal_type(len(UnknownLengthTupleSubclass((1, 2, 3))))  # revealed: int
 
-reveal_type(tuple[int, int].__len__)  # revealed: (self: tuple[int, int], /) -> Literal[2]
-reveal_type(tuple[int, ...].__len__)  # revealed: (self: tuple[int, ...], /) -> int
+reveal_type(tuple[int, int].__len__)  # revealed: (self, /) -> Literal[2]
+reveal_type(tuple[int, ...].__len__)  # revealed: (self, /) -> int
+tuple[int, int].__len__((1,))  # error: [invalid-argument-type]
 
 def f(x: tuple[int, int], y: tuple[int, ...]):
     reveal_type(x.__len__)  # revealed: () -> Literal[2]
     reveal_type(y.__len__)  # revealed: () -> int
 
-reveal_type(EmptyTupleSubclass.__len__)  # revealed: (self: tuple[()], /) -> Literal[0]
+reveal_type(EmptyTupleSubclass.__len__)  # revealed: (self, /) -> Literal[0]
 reveal_type(EmptyTupleSubclass().__len__)  # revealed: () -> Literal[0]
-reveal_type(UnknownLengthTupleSubclass.__len__)  # revealed: (self: tuple[int, ...], /) -> int
+reveal_type(UnknownLengthTupleSubclass.__len__)  # revealed: (self, /) -> int
 reveal_type(UnknownLengthTupleSubclass().__len__)  # revealed: () -> int
 ```
 

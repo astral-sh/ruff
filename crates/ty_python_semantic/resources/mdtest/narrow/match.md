@@ -3176,6 +3176,13 @@ def nested_sequence_pattern_is_exhaustive(
             pass
         case _:
             assert_never(value)
+
+def tuple_with_gradual_element(value: int | tuple[str, list[Any]]) -> None:
+    match value:
+        case tuple((str(), _)):
+            pass
+        case _:
+            reveal_type(value)  # revealed: int
 ```
 
 ## Sequence exhaustiveness

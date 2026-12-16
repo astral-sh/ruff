@@ -19,8 +19,6 @@ class ABC(A, B, C): ...  # fine
 
 ## `__slots__`: incompatible tuples
 
-<!-- snapshot-diagnostics -->
-
 ```py
 class A:
     __slots__ = ("a", "b")
@@ -28,10 +26,29 @@ class A:
 class B:
     __slots__ = ("c", "d")
 
-class C(  # error: [instance-layout-conflict]
+class C(  # snapshot: instance-layout-conflict
     A,
     B,
 ): ...
+```
+
+```snapshot
+error[instance-layout-conflict]: Class will raise `TypeError` at runtime due to incompatible bases
+  --> src/mdtest_snippet.py:7:7
+   |
+ 7 |   class C(  # snapshot: instance-layout-conflict
+   |  _______^
+ 8 | |     A,
+ 9 | |     B,
+10 | | ): ...
+   | |_^ Bases `A` and `B` cannot be combined in multiple inheritance
+info: Two classes cannot coexist in a class's MRO if their instances have incompatible memory layouts
+ --> src/mdtest_snippet.py:8:5
+  |
+8 |     A,
+  |     - `A` instances have a distinct memory layout because `A` defines non-empty `__slots__`
+9 |     B,
+  |     - `B` instances have a distinct memory layout because `B` defines non-empty `__slots__`
 ```
 
 ## `__slots__` are the same value
@@ -206,8 +223,6 @@ class Baz(Foo, Bar): ...  # fine
 
 ## Builtins with implicit layouts
 
-<!-- snapshot-diagnostics -->
-
 Certain classes implemented in C extensions also have an extended instance memory layout, in the
 same way as classes that define non-empty `__slots__`. CPython internally calls all such classes
 with a unique instance memory layout "solid bases", but [PEP 800](https://peps.python.org/pep-0800/)
@@ -220,7 +235,7 @@ from typing_extensions import Protocol, TypedDict, disjoint_base
 
 # fmt: off
 
-class A(  # error: [instance-layout-conflict]
+class A(  # snapshot: instance-layout-conflict
     int,
     str
 ): ...
@@ -228,35 +243,140 @@ class A(  # error: [instance-layout-conflict]
 class B:
     __slots__ = ("b",)
 
-class C(  # error: [instance-layout-conflict]
+class C(  # snapshot: instance-layout-conflict
     int,
     B,
 ): ...
 class D(int): ...
 
-class E(  # error: [instance-layout-conflict]
+class E(  # snapshot: instance-layout-conflict
     D,
     str
 ): ...
 
-class F(int, bytes, bytearray): ...  # error: [instance-layout-conflict]
+class F(int, bytes, bytearray): ...  # snapshot: instance-layout-conflict
 
 @disjoint_base
 class G: ...
 
 @disjoint_base
 class H: ...
-@disjoint_base  # error: [invalid-typed-dict-header] "`@disjoint_base` cannot be used with `TypedDict` class `Movie`"
+@disjoint_base  # snapshot: invalid-typed-dict-header
 class Movie(TypedDict):
     name: str
-@disjoint_base  # error: [invalid-protocol] "`@disjoint_base` cannot be used with protocol class `SupportsClose`"
+@disjoint_base  # snapshot: invalid-protocol
 class SupportsClose(Protocol):
     def close(self) -> None: ...
-class I(  # error: [instance-layout-conflict]
+class I(  # snapshot: instance-layout-conflict
     G,
     H
 ): ...
 # fmt: on
+```
+
+```snapshot
+error[instance-layout-conflict]: Class will raise `TypeError` at runtime due to incompatible bases
+ --> src/mdtest_snippet.py:5:7
+  |
+5 |   class A(  # snapshot: instance-layout-conflict
+  |  _______^
+6 | |     int,
+7 | |     str
+8 | | ): ...
+  | |_^ Bases `int` and `str` cannot be combined in multiple inheritance
+info: Two classes cannot coexist in a class's MRO if their instances have incompatible memory layouts
+ --> src/mdtest_snippet.py:6:5
+  |
+6 |     int,
+  |     --- `int` instances have a distinct memory layout because of the way `int` is implemented in a C extension
+7 |     str
+  |     --- `str` instances have a distinct memory layout because of the way `str` is implemented in a C extension
+
+
+error[instance-layout-conflict]: Class will raise `TypeError` at runtime due to incompatible bases
+  --> src/mdtest_snippet.py:13:7
+   |
+13 |   class C(  # snapshot: instance-layout-conflict
+   |  _______^
+14 | |     int,
+15 | |     B,
+16 | | ): ...
+   | |_^ Bases `int` and `B` cannot be combined in multiple inheritance
+info: Two classes cannot coexist in a class's MRO if their instances have incompatible memory layouts
+  --> src/mdtest_snippet.py:14:5
+   |
+14 |     int,
+   |     --- `int` instances have a distinct memory layout because of the way `int` is implemented in a C extension
+15 |     B,
+   |     - `B` instances have a distinct memory layout because `B` defines non-empty `__slots__`
+
+
+error[instance-layout-conflict]: Class will raise `TypeError` at runtime due to incompatible bases
+  --> src/mdtest_snippet.py:19:7
+   |
+19 |   class E(  # snapshot: instance-layout-conflict
+   |  _______^
+20 | |     D,
+21 | |     str
+22 | | ): ...
+   | |_^ Bases `D` and `str` cannot be combined in multiple inheritance
+info: Two classes cannot coexist in a class's MRO if their instances have incompatible memory layouts
+  --> src/mdtest_snippet.py:20:5
+   |
+20 |     D,
+   |     -
+   |     |
+   |     `D` instances have a distinct memory layout because `D` inherits from `int`
+   |     `int` instances have a distinct memory layout because of the way `int` is implemented in a C extension
+21 |     str
+   |     --- `str` instances have a distinct memory layout because of the way `str` is implemented in a C extension
+
+
+error[instance-layout-conflict]: Class will raise `TypeError` at runtime due to incompatible bases
+  --> src/mdtest_snippet.py:24:7
+   |
+24 | class F(int, bytes, bytearray): ...  # snapshot: instance-layout-conflict
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^ Bases `int`, `bytes` and `bytearray` cannot be combined in multiple inheritance
+info: Two classes cannot coexist in a class's MRO if their instances have incompatible memory layouts
+  --> src/mdtest_snippet.py:24:9
+   |
+24 | class F(int, bytes, bytearray): ...  # snapshot: instance-layout-conflict
+   |         ---  -----  --------- `bytearray` instances have a distinct memory layout because of the way `bytearray` is implemented in a C extension
+   |         |    |
+   |         |    `bytes` instances have a distinct memory layout because of the way `bytes` is implemented in a C extension
+   |         `int` instances have a distinct memory layout because of the way `int` is implemented in a C extension
+
+
+error[invalid-typed-dict-header]: `@disjoint_base` cannot be used with `TypedDict` class `Movie`
+  --> src/mdtest_snippet.py:31:1
+   |
+31 | @disjoint_base  # snapshot: invalid-typed-dict-header
+   | ^^^^^^^^^^^^^^
+
+
+error[invalid-protocol]: `@disjoint_base` cannot be used with protocol class `SupportsClose`
+  --> src/mdtest_snippet.py:34:1
+   |
+34 | @disjoint_base  # snapshot: invalid-protocol
+   | ^^^^^^^^^^^^^^
+
+
+error[instance-layout-conflict]: Class will raise `TypeError` at runtime due to incompatible bases
+  --> src/mdtest_snippet.py:37:7
+   |
+37 |   class I(  # snapshot: instance-layout-conflict
+   |  _______^
+38 | |     G,
+39 | |     H
+40 | | ): ...
+   | |_^ Bases `G` and `H` cannot be combined in multiple inheritance
+info: Two classes cannot coexist in a class's MRO if their instances have incompatible memory layouts
+  --> src/mdtest_snippet.py:38:5
+   |
+38 |     G,
+   |     - `G` instances have a distinct memory layout because of the way `G` is implemented in a C extension
+39 |     H
+   |     - `H` instances have a distinct memory layout because of the way `H` is implemented in a C extension
 ```
 
 We avoid emitting an `instance-layout-conflict` diagnostic for this class definition, because
@@ -265,8 +385,26 @@ We avoid emitting an `instance-layout-conflict` diagnostic for this class defini
 class's MRO.)
 
 ```py
-# error: [invalid-generic-class]
-class Foo(range, str): ...  # error: [subclass-of-final-class]
+# snapshot: invalid-generic-class
+class Foo(range, str): ...  # snapshot: subclass-of-final-class
+```
+
+```snapshot
+error[invalid-generic-class]: Inconsistent type arguments for `Sequence` among class bases
+  --> src/mdtest_snippet.py:43:7
+   |
+43 | class Foo(range, str): ...  # snapshot: subclass-of-final-class
+   |       ^^^^-----^^---^
+   |           |      |
+   |           |      Later class base inherits from `Sequence[str]`
+   |           Earlier class base inherits from `Sequence[int]`
+
+
+error[subclass-of-final-class]: Class `Foo` cannot inherit from final class `range`
+  --> src/mdtest_snippet.py:43:11
+   |
+43 | class Foo(range, str): ...  # snapshot: subclass-of-final-class
+   |           ^^^^^
 ```
 
 ## Multiple "disjoint bases" where one is a subclass of the other

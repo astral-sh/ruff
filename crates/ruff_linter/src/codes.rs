@@ -150,9 +150,6 @@ pub enum Category {
     /// Rules that suggest rewriting code in a more idiomatic way
     Style,
 
-    /// Rules that flag potential security vulnerabilities but may be prone to false positives
-    Security,
-
     /// Rules that flag formatting issues that do not affect semantics
     Formatting,
 
@@ -1431,7 +1428,6 @@ mod tests {
         complexity: Rules that suggest rewriting code in a shorter and more readable way
         performance: Rules that suggest rewriting code in a more efficient way
         style: Rules that suggest rewriting code in a more idiomatic way
-        security: Rules that flag potential security vulnerabilities but may be prone to false positives
         formatting: Rules that flag formatting issues that do not affect semantics
         pedantic: Rules that are highly opinionated or prone to false positives
         restriction: Rules that restrict the use of certain features

@@ -362,13 +362,13 @@ class timedelta:
     resolution: ClassVar[timedelta]
     def __new__(
         cls,
-        days: FloatInt = 0,
-        seconds: FloatInt = 0,
-        microseconds: FloatInt = 0,
-        milliseconds: FloatInt = 0,
-        minutes: FloatInt = 0,
-        hours: FloatInt = 0,
-        weeks: FloatInt = 0,
+        days: float | int = 0,
+        seconds: float | int = 0,
+        microseconds: float | int = 0,
+        milliseconds: float | int = 0,
+        minutes: float | int = 0,
+        hours: float | int = 0,
+        weeks: float | int = 0,
     ) -> Self: ...
     @property
     def days(self) -> int:

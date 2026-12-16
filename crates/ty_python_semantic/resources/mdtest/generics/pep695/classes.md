@@ -466,8 +466,6 @@ def as_shape_class[T: Other](cls: type[T]) -> TypeOf[Shape[int]]:
 We show the user where the type variable was defined if a specialization is given that doesn't
 satisfy the type variable's upper bound or constraints:
 
-<!-- snapshot-diagnostics -->
-
 `library.py`:
 
 ```py
@@ -483,8 +481,33 @@ class Constrained[U: (int, bytes)]:
 ```py
 from library import Bounded, Constrained
 
-x: Bounded[int]  # error: [invalid-type-arguments]
-y: Constrained[str]  # error: [invalid-type-arguments]
+x: Bounded[int]  # snapshot: invalid-type-arguments
+y: Constrained[str]  # snapshot: invalid-type-arguments
+```
+
+```snapshot
+error[invalid-type-arguments]: Type `int` is not assignable to upper bound `str` of type variable `T@Bounded`
+ --> src/main.py:3:12
+  |
+3 | x: Bounded[int]  # snapshot: invalid-type-arguments
+  |            ^^^
+  |
+ ::: src/library.py:1:15
+  |
+1 | class Bounded[T: str]:
+  |               - Type variable defined here
+
+
+error[invalid-type-arguments]: Type `str` does not satisfy constraints `int`, `bytes` of type variable `U@Constrained`
+ --> src/main.py:4:16
+  |
+4 | y: Constrained[str]  # snapshot: invalid-type-arguments
+  |                ^^^
+  |
+ ::: src/library.py:4:19
+  |
+4 | class Constrained[U: (int, bytes)]:
+  |                   - Type variable defined here
 ```
 
 ## Inferring generic class parameters
@@ -2775,21 +2798,19 @@ def protocol_case(x: GenericProtocol[[int], str]) -> None:
 
 ### No back-references
 
-<!-- snapshot-diagnostics -->
-
 Typevar bounds/constraints/defaults are lazy, but cannot refer to later typevars. Furthermore,
 bounds/constraints cannot refer to other type variables, i.e. they must be non-generic.
 
 ```py
-# error: [invalid-type-variable-bound]
+# snapshot: invalid-type-variable-bound
 class C[S: T, T]:
     pass
 
-# error: [invalid-type-variable-bound]
+# snapshot: invalid-type-variable-bound
 class D[S, T: S]:
     pass
 
-# error: [invalid-type-variable-constraints]
+# snapshot: invalid-type-variable-constraints
 class E[S: (int, T), T]:
     pass
 
@@ -2799,17 +2820,58 @@ class F[S: X]:
 X = int
 ```
 
+```snapshot
+error[invalid-type-variable-bound]: TypeVar upper bound cannot be generic
+ --> src/mdtest_snippet.py:2:12
+  |
+2 | class C[S: T, T]:
+  |            ^
+
+
+error[invalid-type-variable-bound]: TypeVar upper bound cannot be generic
+ --> src/mdtest_snippet.py:6:15
+  |
+6 | class D[S, T: S]:
+  |               ^
+
+
+error[invalid-type-variable-constraints]: TypeVar constraint cannot be generic
+  --> src/mdtest_snippet.py:10:18
+   |
+10 | class E[S: (int, T), T]:
+   |                  ^
+```
+
 Type variable defaults can reference earlier type variables, but not later ones:
 
 ```py
 # This is fine: U's default references T, which comes before U
 class Good[T, U = T]: ...
 
-# error: [invalid-generic-class] "Default of `S` cannot reference later type parameter `T`"
+# snapshot: invalid-generic-class
 class Bad[S = T, T = int]: ...
 
-# error: [invalid-generic-class]
+# snapshot: invalid-generic-class
 class AlsoBad[S = list[T], T = int]: ...
+```
+
+```snapshot
+error[invalid-generic-class]: Default of `S` cannot reference later type parameter `T`
+  --> src/mdtest_snippet.py:21:7
+   |
+21 | class Bad[S = T, T = int]: ...
+   |       ^^^ -----  ------- `T` defined here
+   |           |
+   |           `S` defined here
+
+
+error[invalid-generic-class]: Default of `S` cannot reference later type parameter `T`
+  --> src/mdtest_snippet.py:24:7
+   |
+24 | class AlsoBad[S = list[T], T = int]: ...
+   |       ^^^^^^^ -----------  ------- `T` defined here
+   |               |
+   |               `S` defined here
 ```
 
 ## Cyclic class definitions
@@ -3129,40 +3191,120 @@ reveal_type((1, 2, 3))  # revealed: tuple[Literal[1], Literal[2], Literal[3]]
 
 ## Default type parameter after `TypeVarTuple`
 
-<!-- snapshot-diagnostics -->
-
 A `TypeVar` with a default cannot follow a `TypeVarTuple`, even if a required `TypeVar` comes
 between them. A specialization could use the default and bind one more argument to the pack.
 
 ```py
-# error: [invalid-type-variable-default] "Type parameter `T` with a default follows TypeVarTuple `Ts`"
+# snapshot: invalid-type-variable-default
 class Foo[*Ts, T = int]: ...
 
-# error: [invalid-type-variable-default]
+# snapshot: invalid-type-variable-default
 class Bar[T1, *Ts, T2 = int]: ...
 
-# error: [invalid-type-variable-default]
+# snapshot: invalid-type-variable-default
 class Baz[*Ts, T1 = int, T2 = str]: ...
+```
 
-# error: [invalid-type-variable-default]
+```snapshot
+error[invalid-type-variable-default]: TypeVars with defaults cannot follow a TypeVarTuple
+ --> src/mdtest_snippet.py:2:16
+  |
+2 | class Foo[*Ts, T = int]: ...
+  |           ---  ^^^^^^^ `T` has a default
+  |           |
+  |           `Ts` is a TypeVarTuple
+info: Using the default would let the TypeVarTuple consume an extra positional type argument
+
+
+error[invalid-type-variable-default]: TypeVars with defaults cannot follow a TypeVarTuple
+ --> src/mdtest_snippet.py:5:20
+  |
+5 | class Bar[T1, *Ts, T2 = int]: ...
+  |               ---  ^^^^^^^^ `T2` has a default
+  |               |
+  |               `Ts` is a TypeVarTuple
+info: Using the default would let the TypeVarTuple consume an extra positional type argument
+
+
+error[invalid-type-variable-default]: TypeVars with defaults cannot follow a TypeVarTuple
+ --> src/mdtest_snippet.py:8:16
+  |
+8 | class Baz[*Ts, T1 = int, T2 = str]: ...
+  |           ---  ^^^^^^^^  -------- `T2` also has a default
+  |           |    |
+  |           |    `T1` has a default
+  |           `Ts` is a TypeVarTuple
+info: Using the default would let the TypeVarTuple consume an extra positional type argument
+```
+
+```py
+# snapshot: invalid-type-variable-default
 class Separated[*Ts, U, T = int]: ...
+```
 
+```snapshot
+error[invalid-type-variable-default]: TypeVars with defaults cannot follow a TypeVarTuple
+  --> src/mdtest_snippet.py:10:25
+   |
+10 | class Separated[*Ts, U, T = int]: ...
+   |                 ---     ^^^^^^^ `T` has a default
+   |                 |
+   |                 `Ts` is a TypeVarTuple
+info: Using the default would let the TypeVarTuple consume an extra positional type argument
+```
+
+```py
 # A parameter list for a ParamSpec is distinguishable from the types that fill the pack.
 # CPython raises TypeError here (https://github.com/python/typing/issues/2211).
 class Qux[*Ts, **P = [int, str]]: ...
 
-# error: [invalid-type-variable-default]
+# snapshot: invalid-type-variable-default
 class Quux[*Ts, T1 = int, **P = [int, str]]: ...
 
-# error: [invalid-type-variable-default]
+# snapshot: invalid-type-variable-default
 class Corge[*Ts, T1 = int, T2 = str, **P = [int, str]]: ...
+```
 
-# error: [invalid-type-form] "Generic class `Grault` cannot have multiple `TypeVarTuple` type parameters"
+```snapshot
+error[invalid-type-variable-default]: TypeVars with defaults cannot follow a TypeVarTuple
+  --> src/mdtest_snippet.py:16:17
+   |
+16 | class Quux[*Ts, T1 = int, **P = [int, str]]: ...
+   |            ---  ^^^^^^^^ `T1` has a default
+   |            |
+   |            `Ts` is a TypeVarTuple
+info: Using the default would let the TypeVarTuple consume an extra positional type argument
+
+
+error[invalid-type-variable-default]: TypeVars with defaults cannot follow a TypeVarTuple
+  --> src/mdtest_snippet.py:19:18
+   |
+19 | class Corge[*Ts, T1 = int, T2 = str, **P = [int, str]]: ...
+   |             ---  ^^^^^^^^  -------- `T2` also has a default
+   |             |    |
+   |             |    `T1` has a default
+   |             `Ts` is a TypeVarTuple
+info: Using the default would let the TypeVarTuple consume an extra positional type argument
+```
+
+```py
+# snapshot: invalid-type-form
 class Grault[*Us, *Ts = *tuple[int, str]]: ...
 
 # These are fine:
 class Ok1[T, *Ts]: ...
 class Ok3[*Ts]: ...
+```
+
+```snapshot
+error[invalid-type-form]: Generic class `Grault` cannot have multiple `TypeVarTuple` type parameters
+  --> src/mdtest_snippet.py:21:19
+   |
+21 | class Grault[*Us, *Ts = *tuple[int, str]]: ...
+   |              ---  ^^^^^^^^^^^^^^^^^^^^^^ `Ts` is an additional TypeVarTuple
+   |              |
+   |              `Us` is the first TypeVarTuple
+info: See https://typing.python.org/en/latest/spec/generics.html#multiple-type-variable-tuples-not-allowed
 ```
 
 ## Decorated methods on generic classes

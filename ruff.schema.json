@@ -5305,7 +5305,6 @@
         "run-process-in-async-function",
         "runtime-import-in-type-checking-block",
         "runtime-string-union",
-        "security",
         "self-assigning-variable",
         "self-or-cls-assignment",
         "setattr-with-constant",

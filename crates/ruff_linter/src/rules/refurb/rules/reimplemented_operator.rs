@@ -106,9 +106,9 @@ pub(crate) fn reimplemented_operator(checker: &Checker, target: &FunctionLike) {
         return;
     }
 
-    // Skip decorated functions
+    // Skip async and decorated functions.
     if let FunctionLike::Function(func) = target {
-        if !func.decorator_list.is_empty() {
+        if func.is_async || !func.decorator_list.is_empty() {
             return;
         }
     }

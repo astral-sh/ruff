@@ -26,7 +26,7 @@ use crate::codes::Category;
 /// ## References
 /// - [Python documentation: `logging.config.listen()`](https://docs.python.org/3/library/logging.config.html#logging.config.listen)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.231", category = Category::Security)]
+#[violation_metadata(stable_since = "v0.0.231", category = Category::Pedantic)]
 pub(crate) struct LoggingConfigInsecureListen;
 
 impl Violation for LoggingConfigInsecureListen {

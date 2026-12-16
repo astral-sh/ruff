@@ -319,107 +319,240 @@ async def async_generator() -> None:  # error: [invalid-generator-return-type]
 
 ## Invalid return type
 
-<!-- snapshot-diagnostics -->
-
 ```toml
 [environment]
 python-version = "3.12"
 ```
 
 ```py
-# error: [invalid-implicit-return]
+# snapshot: invalid-implicit-return
 def f() -> int:
     1
+```
 
+```snapshot
+error[invalid-implicit-return]: Function always implicitly returns `None`, which is not assignable to return type `int`
+ --> src/mdtest_snippet.py:2:12
+  |
+2 | def f() -> int:
+  |            ^^^
+info: Consider changing the return annotation to `-> None` or adding a `return` statement
+```
+
+```py
 def f() -> str:
-    # error: [invalid-explicit-return]
+    # snapshot: invalid-explicit-return
     return 1
+```
 
+```snapshot
+error[invalid-explicit-return]: Return type does not match returned value
+ --> src/mdtest_snippet.py:6:12
+  |
+4 | def f() -> str:
+  |            --- Expected `str` because of return type
+5 |     # snapshot: invalid-explicit-return
+6 |     return 1
+  |            ^ expected `str`, found `Literal[1]`
+```
+
+```py
 def f() -> int:
-    # error: [invalid-explicit-return]
+    # snapshot: invalid-explicit-return
     return
+```
 
+```snapshot
+error[invalid-explicit-return]: Return type does not match returned value
+ --> src/mdtest_snippet.py:9:5
+  |
+7 | def f() -> int:
+  |            --- Expected `int` because of return type
+8 |     # snapshot: invalid-explicit-return
+9 |     return
+  |     ^^^^^^ expected `int`, found `None`
+```
+
+```py
 from typing import TypeVar
 
 T = TypeVar("T")
 
-# error: [invalid-implicit-return-in-function-with-stub-body]
+# snapshot: invalid-implicit-return-in-function-with-stub-body
 def m(x: T) -> T: ...
+```
 
+```snapshot
+error[invalid-implicit-return-in-function-with-stub-body]: Function always implicitly returns `None`, which is not assignable to return type `T@m`
+  --> src/mdtest_snippet.py:15:16
+   |
+15 | def m(x: T) -> T: ...
+   |                ^
+info: Consider changing the return annotation to `-> None` or adding a `return` statement
+info: Functions with empty bodies and non-`None` return types are only permitted:
+info:  - in stub files
+info:  - in `if TYPE_CHECKING` blocks
+info:  - as methods on protocol classes
+info:  - or as `@abstractmethod`-decorated methods on abstract classes
+```
+
+```py
 class A[T]: ...
 
 def f() -> A[int]:
     class A[T]: ...
-    return A[int]()  # error: [invalid-explicit-return]
+    return A[int]()  # snapshot: invalid-explicit-return
+```
 
+```snapshot
+error[invalid-explicit-return]: Return type does not match returned value
+  --> src/mdtest_snippet.py:20:12
+   |
+18 | def f() -> A[int]:
+   |            ------ Expected `mdtest_snippet.A[int]` because of return type
+19 |     class A[T]: ...
+20 |     return A[int]()  # snapshot: invalid-explicit-return
+   |            ^^^^^^^^ expected `mdtest_snippet.A[int]`, found `mdtest_snippet.<locals of function 'f'>.A[int]`
+```
+
+```py
 class B: ...
 
 def g() -> B:
     class B: ...
-    return B()  # error: [invalid-explicit-return]
+    return B()  # snapshot: invalid-explicit-return
+```
+
+```snapshot
+error[invalid-explicit-return]: Return type does not match returned value
+  --> src/mdtest_snippet.py:25:12
+   |
+23 | def g() -> B:
+   |            - Expected `mdtest_snippet.B` because of return type
+24 |     class B: ...
+25 |     return B()  # snapshot: invalid-explicit-return
+   |            ^^^ expected `mdtest_snippet.B`, found `mdtest_snippet.<locals of function 'g'>.B`
 ```
 
 ## Invalid return type in stub file
 
-<!-- snapshot-diagnostics -->
-
 ```pyi
 def f() -> int:
-    # error: [invalid-explicit-return]
+    # snapshot: invalid-explicit-return
     return ...
 
-# error: [invalid-implicit-return]
+# snapshot: invalid-implicit-return
 def foo() -> int:
     print("...")
     ...
 
-# error: [invalid-implicit-return]
+# snapshot: invalid-implicit-return
 def foo() -> int:
     f"""{foo} is a function that ..."""
     ...
 ```
 
-## Invalid conditional return type
+```snapshot
+error[invalid-explicit-return]: Return type does not match returned value
+ --> src/mdtest_snippet.pyi:3:12
+  |
+1 | def f() -> int:
+  |            --- Expected `int` because of return type
+2 |     # snapshot: invalid-explicit-return
+3 |     return ...
+  |            ^^^ expected `int`, found `EllipsisType`
 
-<!-- snapshot-diagnostics -->
+
+error[invalid-implicit-return]: Function always implicitly returns `None`, which is not assignable to return type `int`
+ --> src/mdtest_snippet.pyi:6:14
+  |
+6 | def foo() -> int:
+  |              ^^^
+info: Consider changing the return annotation to `-> None` or adding a `return` statement
+
+
+error[invalid-implicit-return]: Function always implicitly returns `None`, which is not assignable to return type `int`
+  --> src/mdtest_snippet.pyi:11:14
+   |
+11 | def foo() -> int:
+   |              ^^^
+info: Consider changing the return annotation to `-> None` or adding a `return` statement
+```
+
+## Invalid conditional return type
 
 ```py
 def f(cond: bool) -> str:
     if cond:
         return "a"
     else:
-        # error: [invalid-explicit-return]
+        # snapshot: invalid-explicit-return
         return 1
 
 def f(cond: bool) -> str:
     if cond:
-        # error: [invalid-explicit-return]
+        # snapshot: invalid-explicit-return
         return 1
     else:
-        # error: [invalid-explicit-return]
+        # snapshot: invalid-explicit-return
         return 2
 ```
 
-## Invalid implicit return type
+```snapshot
+error[invalid-explicit-return]: Return type does not match returned value
+ --> src/mdtest_snippet.py:6:16
+  |
+1 | def f(cond: bool) -> str:
+  |                      --- Expected `str` because of return type
+2 |     if cond:
+3 |         return "a"
+4 |     else:
+5 |         # snapshot: invalid-explicit-return
+6 |         return 1
+  |                ^ expected `str`, found `Literal[1]`
 
-<!-- snapshot-diagnostics -->
+
+error[invalid-explicit-return]: Return type does not match returned value
+  --> src/mdtest_snippet.py:11:16
+   |
+ 8 | def f(cond: bool) -> str:
+   |                      --- Expected `str` because of return type
+ 9 |     if cond:
+10 |         # snapshot: invalid-explicit-return
+11 |         return 1
+   |                ^ expected `str`, found `Literal[1]`
+
+
+error[invalid-explicit-return]: Return type does not match returned value
+  --> src/mdtest_snippet.py:14:16
+   |
+14 |         return 2
+   |                ^ expected `str`, found `Literal[2]`
+   |
+  ::: src/mdtest_snippet.py:8:22
+   |
+ 8 | def f(cond: bool) -> str:
+   |                      --- Expected `str` because of return type
+```
+
+## Invalid implicit return type
 
 ```py
 def f() -> None:
     if False:
         return 1
 
-# error: [invalid-implicit-return]
+# snapshot: invalid-implicit-return
 def f(cond: bool) -> int:
     if cond:
         return 1
 
-# error: [invalid-implicit-return]
+# snapshot: invalid-implicit-return
 def f(cond: bool) -> int:
     if cond:
         raise ValueError()
 
-# error: [invalid-implicit-return]
+# snapshot: invalid-implicit-return
 def f(cond: bool) -> int:
     if cond:
         cond = False
@@ -429,17 +562,47 @@ def f(cond: bool) -> int:
         return 2
 ```
 
-## Invalid implicit return type always None
+```snapshot
+error[invalid-implicit-return]: Function can implicitly return `None`, which is not assignable to return type `int`
+ --> src/mdtest_snippet.py:6:22
+  |
+6 | def f(cond: bool) -> int:
+  |                      ^^^
 
-<!-- snapshot-diagnostics -->
+
+error[invalid-implicit-return]: Function always implicitly returns `None`, which is not assignable to return type `int`
+  --> src/mdtest_snippet.py:11:22
+   |
+11 | def f(cond: bool) -> int:
+   |                      ^^^
+info: Consider changing the return annotation to `-> None` or adding a `return` statement
+
+
+error[invalid-implicit-return]: Function can implicitly return `None`, which is not assignable to return type `int`
+  --> src/mdtest_snippet.py:16:22
+   |
+16 | def f(cond: bool) -> int:
+   |                      ^^^
+```
+
+## Invalid implicit return type always None
 
 If the function has no `return` statement and can fall through, then we show a diagnostic hint that
 the return annotation should be `-> None` or a `return` statement should be added.
 
 ```py
-# error: [invalid-implicit-return]
+# snapshot: invalid-implicit-return
 def f() -> int:
     print("hello")
+```
+
+```snapshot
+error[invalid-implicit-return]: Function always implicitly returns `None`, which is not assignable to return type `int`
+ --> src/mdtest_snippet.py:2:12
+  |
+2 | def f() -> int:
+  |            ^^^
+info: Consider changing the return annotation to `-> None` or adding a `return` statement
 ```
 
 ## NotImplemented
@@ -519,8 +682,6 @@ def f(cond: bool) -> str:
 
 ## Generator functions
 
-<!-- snapshot-diagnostics -->
-
 ### Synchronous
 
 A function with a `yield` or `yield from` expression anywhere in its body is a
@@ -547,12 +708,32 @@ def i() -> typing.Iterable[int]:
 def i2() -> typing.Generator[int]:
     yield from i()
 
-def j() -> str:  # error: [invalid-generator-return-type]
+def j() -> str:  # snapshot: invalid-generator-return-type
     yield 42
 
 def invalid_return_type() -> typing.Generator[None, None, None]:
     yield
-    return ""  # error: [invalid-explicit-return]
+    return ""  # snapshot: invalid-explicit-return
+```
+
+```snapshot
+error[invalid-generator-return-type]: Return type does not match returned value
+  --> src/mdtest_snippet.py:19:12
+   |
+19 | def j() -> str:  # snapshot: invalid-generator-return-type
+   |            ^^^ expected `str`, found `types.GeneratorType`
+info: Function is inferred as returning `types.GeneratorType` because it is a generator function
+info: See https://docs.python.org/3/glossary.html#term-generator for more details
+
+
+error[invalid-explicit-return]: Return type does not match returned value
+  --> src/mdtest_snippet.py:24:12
+   |
+22 | def invalid_return_type() -> typing.Generator[None, None, None]:
+   |                              ---------------------------------- Expected `None` because of return type
+23 |     yield
+24 |     return ""  # snapshot: invalid-explicit-return
+   |            ^^ expected `None`, found `Literal[""]`
 ```
 
 The return value of the function must be assignable to the return type of the `Generator`. This is
@@ -561,7 +742,18 @@ specified in the third type parameter.
 ```py
 def wrong_return() -> typing.Generator[int, int, int]:
     yield 1
-    return ""  # error: [invalid-explicit-return]
+    return ""  # snapshot: invalid-explicit-return
+```
+
+```snapshot
+error[invalid-explicit-return]: Return type does not match returned value
+  --> src/mdtest_snippet.py:27:12
+   |
+25 | def wrong_return() -> typing.Generator[int, int, int]:
+   |                       ------------------------------- Expected `int` because of return type
+26 |     yield 1
+27 |     return ""  # snapshot: invalid-explicit-return
+   |            ^^ expected `int`, found `Literal[""]`
 ```
 
 If the function has no return and it's implicitly returning it is still type checked.
@@ -570,8 +762,17 @@ If the function has no return and it's implicitly returning it is still type che
 def bare_return_ok() -> typing.Generator[int, int, None]:
     yield 1
 
-def missing_return() -> typing.Generator[int, int, int]:  # error: [invalid-implicit-return]
+def missing_return() -> typing.Generator[int, int, int]:  # snapshot: invalid-implicit-return
     yield 1
+```
+
+```snapshot
+error[invalid-implicit-return]: Function always implicitly returns `None`, which is not assignable to return type `int`
+  --> src/mdtest_snippet.py:31:25
+   |
+31 | def missing_return() -> typing.Generator[int, int, int]:  # snapshot: invalid-implicit-return
+   |                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+info: Consider changing the return annotation to `-> None` or adding a `return` statement
 ```
 
 Iterators must not return anything.
@@ -579,8 +780,20 @@ Iterators must not return anything.
 ```py
 def iterator_must_not_return() -> typing.Iterator[int]:
     yield 2
-    # error: [invalid-explicit-return]
+    # snapshot: invalid-explicit-return
     return "foo"
+```
+
+```snapshot
+error[invalid-explicit-return]: Return type does not match returned value
+  --> src/mdtest_snippet.py:36:12
+   |
+33 | def iterator_must_not_return() -> typing.Iterator[int]:
+   |                                   -------------------- Expected `None` because of return type
+34 |     yield 2
+35 |     # snapshot: invalid-explicit-return
+36 |     return "foo"
+   |            ^^^^^ expected `None`, found `Literal["foo"]`
 ```
 
 ### Asynchronous
@@ -606,17 +819,32 @@ async def h() -> typing.AsyncIterator[int]:
 async def i() -> typing.AsyncIterable[int]:
     yield 42
 
-async def j() -> str:  # error: [invalid-generator-return-type]
+async def j() -> str:  # snapshot: invalid-generator-return-type
     yield 42
 
 async def k() -> typing.AsyncGenerator[int]:
     yield 42
-    return 2  # error: [invalid-syntax] "`return` with value in async generator"
+    return 2  # snapshot: invalid-syntax
+```
+
+```snapshot
+error[invalid-generator-return-type]: Return type does not match returned value
+  --> src/mdtest_snippet.py:16:18
+   |
+16 | async def j() -> str:  # snapshot: invalid-generator-return-type
+   |                  ^^^ expected `str`, found `types.AsyncGeneratorType`
+info: Function is inferred as returning `types.AsyncGeneratorType` because it is an async generator function
+info: See https://docs.python.org/3/glossary.html#term-asynchronous-generator for more details
+
+
+error[invalid-syntax]: `return` with value in async generator
+  --> src/mdtest_snippet.py:21:5
+   |
+21 |     return 2  # snapshot: invalid-syntax
+   |     ^^^^^^^^
 ```
 
 ## Diagnostics for `invalid-implicit-return-in-function-with-stub-body` on non-protocol subclasses of protocol classes
-
-<!-- snapshot-diagnostics -->
 
 We emit a nice subdiagnostic in this situation explaining the probable error here:
 
@@ -627,7 +855,28 @@ class Abstract(Protocol):
     def method(self) -> str: ...
 
 class Concrete(Abstract):
-    def method(self) -> str: ...  # error: [invalid-implicit-return-in-function-with-stub-body]
+    def method(self) -> str: ...  # snapshot: invalid-implicit-return-in-function-with-stub-body
+```
+
+```snapshot
+error[invalid-implicit-return-in-function-with-stub-body]: Function always implicitly returns `None`, which is not assignable to return type `str`
+ --> src/mdtest_snippet.py:7:25
+  |
+7 |     def method(self) -> str: ...  # snapshot: invalid-implicit-return-in-function-with-stub-body
+  |                         ^^^
+info: Consider changing the return annotation to `-> None` or adding a `return` statement
+info: Functions with empty bodies and non-`None` return types are only permitted:
+info:  - in stub files
+info:  - in `if TYPE_CHECKING` blocks
+info:  - as methods on protocol classes
+info:  - or as `@abstractmethod`-decorated methods on abstract classes
+info: Class `Concrete` has `typing.Protocol` in its MRO, but it is not a protocol class
+info: Only classes that directly inherit from `typing.Protocol` or `typing_extensions.Protocol` are considered protocol classes
+ --> src/mdtest_snippet.py:6:7
+  |
+6 | class Concrete(Abstract):
+  |       ^^^^^^^^^^^^^^^^^^ `Protocol` not present in `Concrete`'s immediate bases
+info: See https://typing.python.org/en/latest/spec/protocol.html#
 ```
 
 ## Diagnostics for `invalid-implicit-return` on dynamic type

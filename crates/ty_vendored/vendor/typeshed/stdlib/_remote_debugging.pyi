@@ -91,6 +91,9 @@ class TaskInfo(structseq[object], tuple[int, str, list[CoroInfo], list[CoroInfo]
     def awaited_by(self) -> list[CoroInfo]:
         """Tasks awaiting this task"""
 
+    @property
+    def is_future(self) -> bool: ...
+
 @final
 class ThreadInfo(structseq[object], tuple[int, int, list[_Frame]]):
     """Information about a thread"""

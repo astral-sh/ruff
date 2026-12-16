@@ -128,7 +128,7 @@ pub(crate) fn import_shadowed_by_loop_var(checker: &Checker, scope_id: ScopeId, 
 ///
 /// [PEP 8]: https://peps.python.org/pep-0008/#imports
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.18", category = Category::Restriction)]
+#[violation_metadata(stable_since = "v0.0.18", category = Category::Pedantic)]
 pub(crate) struct StarImport {
     pub(crate) name: String,
 }
@@ -212,7 +212,7 @@ impl Violation for LateFutureImport {
 ///     return pi * radius**2
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.44", category = Category::Restriction)]
+#[violation_metadata(stable_since = "v0.0.44", category = Category::Pedantic)]
 pub(crate) struct PossiblyUndefinedNameWithStarImport {
     pub(crate) name: String,
 }

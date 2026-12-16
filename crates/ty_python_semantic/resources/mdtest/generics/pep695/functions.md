@@ -7362,6 +7362,57 @@ class BoundedSetter(Base):
     def value[I: int](self, value: I) -> None: ...  # error: [incompatible-property-override]
 ```
 
+## Type variables in instance attributes
+
+Even though `Record` matches `Base`, matching its inferred `value` attribute against `HasValue` also
+constrains `T`.
+
+```py
+from typing import Protocol
+
+class HasValue(Protocol):
+    @property
+    def value(self) -> int: ...
+
+class Base: ...
+
+type Source = Base | HasValue | list[Source]
+
+class Record(Base):
+    def update[T](self, source: Source, value: T | None = None) -> T | None:
+        if value is not None:
+            self.value = value
+        return value
+
+reveal_type(Record().update(Record()))  # revealed: int | None
+```
+
+## Enum literals as protocol arguments
+
+`Color.RED` satisfies `Red`, but its fallback type `Color` has a less precise name. Inference
+therefore uses error recovery and preserves the literal type of `item`.
+
+```py
+from enum import Enum
+from typing import Literal, Protocol
+
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+
+class Red(Protocol):
+    @property
+    def name(self) -> Literal["RED"]: ...
+
+def collect[T](item: T, color: Red) -> list[T]:
+    return [item]
+
+def check(red: Red):
+    reveal_type(collect(42, red))  # revealed: list[int]
+    reveal_type(collect(42, Color.RED))  # revealed: list[Literal[42]]
+    collect(42, Color.BLUE)  # error: [invalid-argument-type]
+```
+
 ## Recursive calls preserve captured type variables
 
 A recursive call can infer a new specialization of the function's type parameter. A nested function

@@ -150,12 +150,12 @@ impl<'a> FoldingRangeVisitor<'a> {
     }
 
     /// Adds a folding range for an expression.
-    fn add_expression_range(&mut self, range: TextRange) -> bool {
+    fn add_expression_range(&mut self, range: TextRange) {
         // Skip single-line expressions before calling `line_start`, which scans backward to the
         // start of the line. With many short string literals on one line, those repeated scans
         // can take quadratic time.
         if !self.is_foldable(range) {
-            return false;
+            return;
         }
 
         // Block folds preserve statement headers, so they take precedence over expression folds
@@ -166,42 +166,36 @@ impl<'a> FoldingRangeVisitor<'a> {
             .iter()
             .any(|block_fold| block_fold.line_start == line_start)
         {
-            return false;
+            return;
         }
 
         self.ranges.push(FoldingRange::from(range));
-        true
     }
 
-    /// Add a folding range for an expression that excludes enclosing delimiters like parentheses
-    /// or square braces.
+    /// Adds a folding range for the content between the delimiters.
+    ///
+    /// Only propagate `Skip` when the range covers the entire node. For example, a call
+    /// with single-line arguments can still have a multiline callable.
     fn add_delimited_expression_range(
         &mut self,
         range: TextRange,
         delimiters: (TokenKind, TokenKind),
-    ) -> bool {
+    ) -> TraversalSignal {
         if !self.is_multiline(range) {
-            return false;
+            return TraversalSignal::Skip;
         }
 
-        let Some(range) = self.delimited_range(range, delimiters) else {
-            return false;
-        };
-
-        self.add_expression_range(range)
+        if let Some(range) = self.delimited_range(range, delimiters) {
+            self.add_expression_range(range);
+        }
+        TraversalSignal::Traverse
     }
 
     /// Adds a folding range for an expression if it is enclosed in parentheses.
-    fn add_parenthesized_expression_range(
-        &mut self,
-        expr: ExprRef<'a>,
-        parent: AnyNodeRef<'a>,
-    ) -> bool {
-        let Some(range) = parenthesized_range(expr, parent, self.tokens) else {
-            return false;
-        };
-
-        self.add_delimited_expression_range(range, PARENTHESES)
+    fn add_parenthesized_expression_range(&mut self, expr: ExprRef<'a>, parent: AnyNodeRef<'a>) {
+        if let Some(range) = parenthesized_range(expr, parent, self.tokens) {
+            self.add_delimited_expression_range(range, PARENTHESES);
+        }
     }
 
     fn add_call_expression_ranges(&mut self, call: &'a ExprCall, node: AnyNodeRef<'a>) {
@@ -716,17 +710,17 @@ impl<'a> SourceOrderVisitor<'a> for FoldingRangeVisitor<'a> {
 
             // Multiline expressions
             AnyNodeRef::ExprList(_) | AnyNodeRef::ExprListComp(_) | AnyNodeRef::TypeParams(_) => {
-                self.add_delimited_expression_range(node.range(), BRACKETS);
+                return self.add_delimited_expression_range(node.range(), BRACKETS);
             }
             // Only fold parenthesized tuples.
             AnyNodeRef::ExprTuple(tuple) if tuple.parenthesized => {
-                self.add_delimited_expression_range(node.range(), PARENTHESES);
+                return self.add_delimited_expression_range(node.range(), PARENTHESES);
             }
             AnyNodeRef::ExprDict(_)
             | AnyNodeRef::ExprSet(_)
             | AnyNodeRef::ExprSetComp(_)
             | AnyNodeRef::ExprDictComp(_) => {
-                self.add_delimited_expression_range(node.range(), BRACES);
+                return self.add_delimited_expression_range(node.range(), BRACES);
             }
             AnyNodeRef::ExprGenerator(generator) => {
                 self.add_generator_expression_range(generator, node);

@@ -1681,7 +1681,9 @@ impl<'src> Parser<'src> {
             kind,
         );
 
-        if !self.expect(kind.end_token()) {
+        // For `f"hello` followed by a newline, the lexer reports the missing quote on `hello`.
+        // Using `expect` here would report the same problem again at the newline.
+        if !self.eat(kind.end_token()) {
             flags = flags.with_unclosed(true);
         }
 

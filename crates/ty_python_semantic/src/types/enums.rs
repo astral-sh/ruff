@@ -16,9 +16,9 @@ use crate::{
     reachability::{DeclarationsIteratorExtension, is_range_reachable, is_reachable},
     types::{
         ApplyTypeMappingVisitor, ClassBase, ClassLiteral, DynamicType, EnumLiteralType,
-        IntersectionType, KnownClass, LiteralValueTypeKind, MemberLookupPolicy,
-        NegativeIntersectionElements, StaticClassLiteral, Type, TypeContext, TypeMapping,
-        UnionType, binding_type, definition_expression_type,
+        IntersectionElements, IntersectionType, KnownClass, LiteralValueTypeKind,
+        MemberLookupPolicy, StaticClassLiteral, Type, TypeContext, TypeMapping, UnionType,
+        binding_type, definition_expression_type,
         function::FunctionType,
         infer::infer_expression_types,
         set_theoretic::{
@@ -730,8 +730,8 @@ impl<'db> EnumComplementType<'db> {
     pub(crate) fn from_intersection_parts(
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-        positive: &FxOrderSet<Type<'db>>,
-        negative: &NegativeIntersectionElements<'db>,
+        positive: &IntersectionElements<'db>,
+        negative: &IntersectionElements<'db>,
     ) -> Option<Self> {
         if negative.is_empty() {
             return None;
@@ -992,10 +992,11 @@ impl<'db> EnumComplementType<'db> {
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
         let enum_class = self.enum_class(db);
-        let mut positive = FxOrderSet::from_iter([enum_class.to_non_generic_instance(db, env)]);
-        positive.extend(self.rest(db).iter().copied());
+        let positive = std::iter::once(enum_class.to_non_generic_instance(db, env))
+            .chain(self.rest(db).iter().copied())
+            .collect::<IntersectionElements>();
 
-        let mut negative = NegativeIntersectionElements::default();
+        let mut negative = IntersectionElements::default();
         for name in self.excluded_names(db) {
             negative.insert(Type::enum_literal(EnumLiteralType::new(
                 db,

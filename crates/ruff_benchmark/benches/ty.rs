@@ -3715,31 +3715,50 @@ fn benchmark_repeated_narrowed_assignments(criterion: &mut Criterion) {
     }
 }
 
-/// Benchmark folding a function with a long dictionary default, as in
+/// Benchmarks folding a function with a large dictionary default, as in
 /// <https://github.com/psf/black/issues/3627>.
-/// The signature spans multiple lines so the folding visitor doesn't skip the entire
-/// statement. The visitor considers each string literal for folding. Since all the
-/// keys share a line, scanning back to its start for each key would take quadratic time.
+///
+/// The signature spans multiple lines so the visitor reaches the default value in both cases.
 fn benchmark_folding_ranges_long_dict_default(criterion: &mut Criterion) {
     setup_rayon();
-    criterion.bench_function("ty_micro[folding_ranges_long_dict_default]", |b| {
-        let mut source = String::from("def match_words(\n    ranks={'words': {");
-        for i in 0..4_000 {
-            write!(source, "'word{i}': {i}, ").unwrap();
-        }
-        source.push_str("}},\n): ...\n");
 
-        let metadata = ProjectMetadata::new("folding-benchmark", SystemPathBuf::from("/"));
-        let mut db = ProjectDatabase::fallible(metadata, TestSystem::default()).unwrap();
-        db.write_file("/main.py", source).unwrap();
-        let file = system_path_to_file(&db, "/main.py").unwrap();
-        let file = db.program_file(file).python_file(&db);
+    let cases = [
+        // Both dictionaries fit on one line. Only the function folds, and the visitor
+        // should skip the entire dictionary without visiting any keys or values.
+        (
+            "ty_micro[folding_ranges_long_dict_default]",
+            "def match_words(\n    ranks={'words': {ENTRIES}},\n): ...\n",
+            1,
+        ),
+        // Both dictionaries span multiple lines, so the visitor must descend into them.
+        // Keep all keys on one line to catch quadratic scans back to the start of that line.
+        (
+            "ty_micro[folding_ranges_long_dict_default_multiline]",
+            "def match_words(\n    ranks={'words': {\n        ENTRIES\n    }},\n): ...\n",
+            3,
+        ),
+    ];
 
-        let folds = || ty_ide::folding_ranges(&db, file, None);
-        // Warm the parse cache. Only the function definition should fold.
-        assert_eq!(folds().len(), 1);
-        b.iter(folds);
-    });
+    for (name, template, expected_folds) in cases {
+        criterion.bench_function(name, |b| {
+            let mut entries = String::new();
+            for i in 0..4_000 {
+                write!(entries, "'word{i}': {i}, ").unwrap();
+            }
+            let source = template.replace("ENTRIES", &entries);
+
+            let metadata = ProjectMetadata::new("folding-benchmark", SystemPathBuf::from("/"));
+            let mut db = ProjectDatabase::fallible(metadata, TestSystem::default()).unwrap();
+            db.write_file("/main.py", source).unwrap();
+            let file = system_path_to_file(&db, "/main.py").unwrap();
+            let file = db.program_file(file).python_file(&db);
+
+            let folds = || ty_ide::folding_ranges(&db, file, None);
+            // Warm the parse cache before timing the folding request.
+            assert_eq!(folds().len(), expected_folds);
+            b.iter(folds);
+        });
+    }
 }
 
 struct PreparedProject<'a> {

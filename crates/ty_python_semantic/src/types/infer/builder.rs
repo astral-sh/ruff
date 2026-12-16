@@ -30,10 +30,10 @@ use ty_python_core::statement::StatementInner;
 
 use super::{
     CollectionUseConstraints, DeferredAndUndecorated, DefinitionInference,
-    DefinitionInferenceExtra, DefinitionTypes, ExpressionInference, ExpressionInferenceExtra,
-    FrozenMap, FrozenSet, FrozenValueMap, FunctionDecoratorInference, InferenceRegion,
-    OtherDefinitionInferenceExtra, ScopeInference, ScopeInferenceExtra, infer_deferred_types,
-    infer_definition_types, infer_expression_types, infer_unpack_types,
+    DefinitionInferenceExtra, DefinitionTypes, ExpectedTypeUse, ExpressionInference,
+    ExpressionInferenceExtra, FrozenMap, FrozenSet, FrozenValueMap, FunctionDecoratorInference,
+    InferenceRegion, OtherDefinitionInferenceExtra, ScopeInference, ScopeInferenceExtra,
+    infer_deferred_types, infer_definition_types, infer_expression_types, infer_unpack_types,
 };
 use crate::diagnostic::format_enumeration;
 use crate::place::{
@@ -53,7 +53,8 @@ use crate::types::abstract_methods::{AbstractMethods, decorator_preserves_concre
 use crate::types::add_inferred_python_version_hint_to_diagnostic;
 use crate::types::annotation_target::{is_valid_annotation_target, receiver_method_scope};
 use crate::types::attribute_write::{
-    AssignmentAttributeMembers, assignment_attribute_members, nested_class_instance_override,
+    AssignmentAttributeMembers, assignment_attribute_members, assignment_descriptor_type,
+    nested_class_instance_override,
 };
 use crate::types::call::bind::{
     ArgumentContextCache, ArgumentTypeContext, CallableDescription, CheckTypesMode,
@@ -3106,18 +3107,18 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 }
             }
             ast::Pattern::MatchMapping(match_mapping) => {
-                let ast::PatternMatchMapping {
-                    range: _,
-                    node_index: _,
-                    keys,
-                    patterns,
-                    rest,
-                } = match_mapping;
-                for key in keys {
+                // Infer all keys before any nested pattern can bind a name.
+                for (key, _) in match_mapping.key_pattern_pairs() {
                     self.infer_maybe_standalone_expression(key, TypeContext::default());
                 }
-                for pattern in patterns {
-                    self.infer_nested_match_pattern(pattern);
+                let mut rest = None;
+                for item in &match_mapping.items {
+                    match item {
+                        ast::MappingPatternItem::KeyPatternPair { pattern, .. } => {
+                            self.infer_nested_match_pattern(pattern);
+                        }
+                        ast::MappingPatternItem::Rest(name) => rest = Some(name),
+                    }
                 }
                 if let Some(rest) = rest {
                     self.infer_definition(rest);
@@ -6598,6 +6599,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let env = self.program_environment();
         let requires_overload_evaluation = requires_overload_evaluation(candidates);
         let mut arguments_tcx = self.collect_call_arguments_type_context(
+            ast_arguments.clone(),
             argument_types,
             bindings,
             requires_overload_evaluation.then_some(candidates),
@@ -6722,6 +6724,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let requires_overload_evaluation = requires_overload_evaluation(candidates);
 
         let mut arguments_tcx = self.collect_call_arguments_type_context(
+            ast_arguments.clone(),
             argument_types,
             bindings,
             Some(candidates),
@@ -6785,6 +6788,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
             // Collect the argument constraints based on the newly inferred types.
             let next_arguments_tcx = self.collect_call_arguments_type_context(
+                ast_arguments.clone(),
                 &next_argument_types,
                 &next_bindings,
                 Some(candidates),
@@ -6849,6 +6853,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         checked_argument_types: &CallArguments<'_, 'db>,
     ) {
         let mut arguments_tcx = self.collect_call_arguments_type_context(
+            ast_arguments.clone(),
             checked_argument_types,
             bindings,
             None,
@@ -6868,6 +6873,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     /// Collects the type contexts used to infer the arguments of a call expression.
     fn collect_call_arguments_type_context<'bindings>(
         &self,
+        ast_arguments: ArgumentsIter<'_>,
         argument_types: &CallArguments<'_, 'db>,
         bindings: &'bindings Bindings<'db>,
         candidates: Option<&'bindings OverloadSet>,
@@ -6903,11 +6909,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         }
 
         // Collect the type context of each argument from each matching overload.
-        (0..argument_types.len())
-            .map(|argument_index| {
-                if argument_types.is_variadic(argument_index) {
+        ast_arguments
+            .enumerate()
+            .map(|(argument_index, argument)| {
+                if argument.is_variadic() {
                     return None;
                 }
+
+                let expected_type_use = self.expected_type_use(argument.value());
 
                 let contexts = overloads_with_binding
                     .iter()
@@ -6919,13 +6928,28 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             binding,
                             argument_types,
                             argument_index,
+                            expected_type_use,
                             call_expression_tcx,
                             cache,
                         )
                     });
                 Some(match contexts.exactly_one() {
                     Ok(context) => MatchingArgumentTypeContext::Unique(context),
-                    Err(contexts) => MatchingArgumentTypeContext::Many(contexts.collect()),
+                    Err(contexts) => {
+                        let contexts: Vec<_> = contexts.collect();
+                        // With no expected type, a single inference supplies the fallback
+                        // type for every overload. In a mixed set, keep each lookup key.
+                        if !contexts.is_empty()
+                            && contexts
+                                .iter()
+                                .flatten()
+                                .all(|context| context.type_context() == TypeContext::default())
+                        {
+                            MatchingArgumentTypeContext::Unique(None)
+                        } else {
+                            MatchingArgumentTypeContext::Many(contexts)
+                        }
+                    }
                 })
             })
             .collect()
@@ -6996,6 +7020,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         self.context.clear_failed_call();
                     }
                     insert_argument_ty(argument_index, inferred_ty, argument_tcx, argument_types);
+
+                    // A shared context leaves nothing to infer when retrying deferred overloads.
+                    if direct.is_some() {
+                        arguments_tcx[argument_index] = None;
+                    }
                 }
 
                 MatchingArgumentTypeContext::Many(argument_tcx) => {
@@ -7449,6 +7478,45 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let ty = self.apply_type_context(expression, ty, tcx);
         self.store_expression_type(expression, ty);
         ty
+    }
+
+    fn expected_type_use(&self, expression: &ast::Expr) -> ExpectedTypeUse {
+        // In `return f(xs)`, the parameter can constrain an earlier `xs = []`
+        // even though inference of the name itself only reads its binding.
+        if self
+            .index
+            .unannotated_collection_initializer(expression)
+            .is_some()
+        {
+            return ExpectedTypeUse::InferExpression;
+        }
+
+        // These expressions don't pass their expected type to their children in
+        // `infer_value_expression_impl`. Context can still affect the value itself.
+        match expression {
+            ast::Expr::Name(_)
+            | ast::Expr::Attribute(_)
+            | ast::Expr::NumberLiteral(_)
+            | ast::Expr::BooleanLiteral(_)
+            | ast::Expr::BytesLiteral(_)
+            | ast::Expr::NoneLiteral(_)
+            | ast::Expr::EllipsisLiteral(_)
+            | ast::Expr::FString(_)
+            | ast::Expr::UnaryOp(_)
+            | ast::Expr::Compare(_)
+            | ast::Expr::Subscript(_) => ExpectedTypeUse::InterpretValue,
+            // String completions also use the original annotation.
+            ast::Expr::StringLiteral(_) if !collects_expected_types(self.db(), self.file()) => {
+                ExpectedTypeUse::InterpretValue
+            }
+            ast::Expr::BinOp(binary)
+                if !binary_expressions::operand_uses_context(&binary.left)
+                    && !binary_expressions::operand_uses_context(&binary.right) =>
+            {
+                ExpectedTypeUse::InterpretValue
+            }
+            _ => ExpectedTypeUse::InferExpression,
+        }
     }
 
     /// Applies the provided type context to an already inferred type.
@@ -14235,12 +14303,9 @@ impl<'db, 'ast> AddBinding<'db, 'ast> {
             // Arbitrary data descriptors can transform the assigned value, but slot descriptors
             // write it directly into instance storage.
             if uses_getattr
-                || assignment_attribute_members(db, env, value_ty, &attr.id)
-                    .and_then(AssignmentAttributeMembers::type_member)
-                    .and_then(|member| member.place.ignore_possibly_undefined())
-                    .is_some_and(|ty| {
-                        ty.may_be_data_descriptor(db, env) && !matches!(ty, Type::SlotDescriptor(_))
-                    })
+                || assignment_descriptor_type(db, env, value_ty, &attr.id).is_some_and(|ty| {
+                    ty.may_be_data_descriptor(db, env) && !matches!(ty, Type::SlotDescriptor(_))
+                })
             {
                 builder.discard_dict_key_assignments_for(self.binding);
                 bound_ty = declared_ty.unwrap_or_else(Type::unknown);

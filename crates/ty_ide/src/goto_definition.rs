@@ -44,6 +44,18 @@ pub(super) mod test {
     use ruff_text_size::Ranged;
 
     #[test]
+    fn mapping_capture_recovered_as_expression_has_no_definition() {
+        let test = cursor_test(
+            "
+            last = 1
+            match subject:
+                case 1 + {**first, **la<CURSOR>st}: pass
+            ",
+        );
+        assert_eq!(test.goto_definition(), "No goto target found");
+    }
+
+    #[test]
     fn goto_definition_does_not_mix_global_and_nonlocal_comprehension_walruses() {
         let test = cursor_test(
             "

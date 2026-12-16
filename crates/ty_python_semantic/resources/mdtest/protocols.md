@@ -350,8 +350,6 @@ reveal_type(Mapping.register(Concrete))  # revealed: type[Concrete]
 
 ## Diagnostics and autofixes for `Protocol` classes defined in invalid ways
 
-<!-- snapshot-diagnostics -->
-
 ```toml
 [environment]
 python-version = "3.12"
@@ -362,17 +360,17 @@ from typing import Protocol, Generic, TypeVar
 
 T = TypeVar("T")
 
-class Foo(Protocol[T], Generic[T]): ...  # error: [invalid-generic-class]
+class Foo(Protocol[T], Generic[T]): ...  # snapshot: invalid-generic-class
 
 # fmt: off
 
-# error: [invalid-generic-class]
+# snapshot: invalid-generic-class
 class Bar(Protocol[
   T,
 ], Generic[T]): ...
 
 class Spam(  # docs
-  # error: [invalid-generic-class]
+  # snapshot: invalid-generic-class
   Protocol[  # some comment
     # another comment
     T,  # just love my comments
@@ -389,7 +387,80 @@ class Spam(  # docs
 
 # fmt: on
 
-class Foo[T](Protocol[T]): ...  # error: [invalid-generic-class]
+class Foo[T](Protocol[T]): ...  # snapshot: invalid-generic-class
+```
+
+```snapshot
+error[invalid-generic-class]: Cannot both inherit from subscripted `Protocol` and subscripted `Generic`
+ --> src/mdtest_snippet.py:5:11
+  |
+5 | class Foo(Protocol[T], Generic[T]): ...  # snapshot: invalid-generic-class
+  |           ^^^^^^^^^^^
+help: Remove the type parameters from the `Protocol` base
+  |
+4 |
+  - class Foo(Protocol[T], Generic[T]): ...  # snapshot: invalid-generic-class
+5 + class Foo(Protocol, Generic[T]): ...  # snapshot: invalid-generic-class
+6 |
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[invalid-generic-class]: Cannot both inherit from subscripted `Protocol` and subscripted `Generic`
+  --> src/mdtest_snippet.py:10:11
+   |
+10 |   class Bar(Protocol[
+   |  ___________^
+11 | |   T,
+12 | | ], Generic[T]): ...
+   | |_^
+help: Remove the type parameters from the `Protocol` base
+   |
+9  | # snapshot: invalid-generic-class
+   - class Bar(Protocol[
+   -   T,
+   - ], Generic[T]): ...
+10 + class Bar(Protocol, Generic[T]): ...
+11 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[invalid-generic-class]: Cannot both inherit from subscripted `Protocol` and subscripted `Generic`
+  --> src/mdtest_snippet.py:16:3
+   |
+16 | /   Protocol[  # some comment
+17 | |     # another comment
+18 | |     T,  # just love my comments
+19 | |     # very well documented code
+20 | | ],  # important comma!
+   | |_^
+help: Remove the type parameters from the `Protocol` base
+   |
+15 |   # snapshot: invalid-generic-class
+   -   Protocol[  # some comment
+   -     # another comment
+   -     T,  # just love my comments
+   -     # very well documented code
+   - ],  # important comma!
+16 +   Protocol,  # important comma!
+17 |   # and a newline...
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[invalid-generic-class]: Cannot both inherit from subscripted `Protocol` and use PEP 695 type variables
+  --> src/mdtest_snippet.py:32:14
+   |
+32 | class Foo[T](Protocol[T]): ...  # snapshot: invalid-generic-class
+   |              ^^^^^^^^^^^
+help: Remove the type parameters from the `Protocol` base
+   |
+31 |
+   - class Foo[T](Protocol[T]): ...  # snapshot: invalid-generic-class
+32 + class Foo[T](Protocol): ...  # snapshot: invalid-generic-class
+   |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 ## `typing.Protocol` versus `typing_extensions.Protocol`
@@ -576,8 +647,6 @@ class ReplacedWithInstance(Protocol): ...
 
 ## Calls to protocol classes
 
-<!-- snapshot-diagnostics -->
-
 Neither `Protocol`, nor any protocol class, can be directly instantiated:
 
 ```toml
@@ -588,20 +657,52 @@ python-version = "3.12"
 ```py
 from typing_extensions import Protocol
 
-# error: [not-callable]
+# snapshot: not-callable
 reveal_type(Protocol())  # revealed: Unknown
 
 class MyProtocol(Protocol):
     x: int
 
-# error: [abstract-class-instantiation] "Cannot instantiate class `MyProtocol`"
+# snapshot: abstract-class-instantiation
 reveal_type(MyProtocol())  # revealed: MyProtocol
 
 class GenericProtocol[T](Protocol):
     x: T
 
-# error: [abstract-class-instantiation] "Cannot instantiate class `GenericProtocol`"
+# snapshot: abstract-class-instantiation
 reveal_type(GenericProtocol[int]())  # revealed: GenericProtocol[int]
+```
+
+```snapshot
+error[not-callable]: Object of type `<special-form 'typing.Protocol'>` is not callable
+ --> src/mdtest_snippet.py:4:13
+  |
+4 | reveal_type(Protocol())  # revealed: Unknown
+  |             ^^^^^^^^^^
+
+
+error[abstract-class-instantiation]: Cannot instantiate class `MyProtocol`
+  --> src/mdtest_snippet.py:10:13
+   |
+10 | reveal_type(MyProtocol())  # revealed: MyProtocol
+   |             ^^^^^^^^^^^^ This call will raise `TypeError` at runtime
+info: Protocol classes cannot be instantiated
+ --> src/mdtest_snippet.py:6:7
+  |
+6 | class MyProtocol(Protocol):
+  |       ^^^^^^^^^^^^^^^^^^^^ `MyProtocol` declared as a protocol here
+
+
+error[abstract-class-instantiation]: Cannot instantiate class `GenericProtocol`
+  --> src/mdtest_snippet.py:16:13
+   |
+16 | reveal_type(GenericProtocol[int]())  # revealed: GenericProtocol[int]
+   |             ^^^^^^^^^^^^^^^^^^^^^^ This call will raise `TypeError` at runtime
+info: Protocol classes cannot be instantiated
+  --> src/mdtest_snippet.py:12:7
+   |
+12 | class GenericProtocol[T](Protocol):
+   |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ `GenericProtocol` declared as a protocol here
 ```
 
 But a non-protocol class can be instantiated, even if it has `Protocol` in its MRO:
@@ -761,8 +862,6 @@ reveal_type(get_protocol_members(Baz2))
 
 ## Protocol members in statically known branches
 
-<!-- snapshot-diagnostics -->
-
 The list of protocol members does not include any members declared in branches that are statically
 known to be unreachable:
 
@@ -783,15 +882,27 @@ class Foo(Protocol):
 
     else:
         d: int
-        e = 56  # error: [ambiguous-protocol-member]
+        e = 56  # snapshot: ambiguous-protocol-member
         def f(self) -> None: ...
 
 reveal_type(get_protocol_members(Foo))  # revealed: frozenset[Literal["d", "e", "f"]]
 ```
 
-## Invalid calls to `get_protocol_members()`
+```snapshot
+warning[ambiguous-protocol-member]: Cannot assign to undeclared variable in the body of a protocol class
+  --> src/mdtest_snippet.py:12:9
+   |
+12 |         e = 56  # snapshot: ambiguous-protocol-member
+   |         ^^^^^^ Consider adding an annotation, e.g. `e: int = ...`
+info: Assigning to an undeclared variable in a protocol class leads to an ambiguous interface
+ --> src/mdtest_snippet.py:4:7
+  |
+4 | class Foo(Protocol):
+  |       ^^^^^^^^^^^^^ `Foo` declared as a protocol here
+info: No declarations found for `e` in the body of `Foo` or any of its superclasses
+```
 
-<!-- snapshot-diagnostics -->
+## Invalid calls to `get_protocol_members()`
 
 Calling `get_protocol_members` on a non-protocol class raises an error at runtime:
 
@@ -805,11 +916,42 @@ from typing_extensions import Protocol, get_protocol_members
 
 class NotAProtocol: ...
 
-get_protocol_members(NotAProtocol)  # error: [invalid-argument-type]
+get_protocol_members(NotAProtocol)  # snapshot: invalid-argument-type
 
 class AlsoNotAProtocol(NotAProtocol, object): ...
 
-get_protocol_members(AlsoNotAProtocol)  # error: [invalid-argument-type]
+get_protocol_members(AlsoNotAProtocol)  # snapshot: invalid-argument-type
+```
+
+```snapshot
+error[invalid-argument-type]: Invalid argument to `get_protocol_members`
+ --> src/mdtest_snippet.py:5:1
+  |
+5 | get_protocol_members(NotAProtocol)  # snapshot: invalid-argument-type
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ This call will raise `TypeError` at runtime
+info: Only protocol classes can be passed to `get_protocol_members`
+info: `NotAProtocol` is declared here, but it is not a protocol class:
+ --> src/mdtest_snippet.py:3:7
+  |
+3 | class NotAProtocol: ...
+  |       ^^^^^^^^^^^^
+info: A class is only a protocol class if it directly inherits from `typing.Protocol` or `typing_extensions.Protocol`
+info: See https://typing.python.org/en/latest/spec/protocol.html#
+
+
+error[invalid-argument-type]: Invalid argument to `get_protocol_members`
+ --> src/mdtest_snippet.py:9:1
+  |
+9 | get_protocol_members(AlsoNotAProtocol)  # snapshot: invalid-argument-type
+  | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ This call will raise `TypeError` at runtime
+info: Only protocol classes can be passed to `get_protocol_members`
+info: `AlsoNotAProtocol` is declared here, but it is not a protocol class:
+ --> src/mdtest_snippet.py:7:7
+  |
+7 | class AlsoNotAProtocol(NotAProtocol, object): ...
+  |       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+info: A class is only a protocol class if it directly inherits from `typing.Protocol` or `typing_extensions.Protocol`
+info: See https://typing.python.org/en/latest/spec/protocol.html#
 ```
 
 The original class object must be passed to the function; a specialized version of a generic version
@@ -1628,12 +1770,6 @@ def check(protocol: WithDefaults, implementation: Implementation) -> None:
 
 ## Diagnostics for protocols with invalid attribute members
 
-This is a short appendix to the previous section with the `snapshot-diagnostics` directive enabled
-(enabling snapshots for the previous section in its entirety would lead to a huge snapshot, since
-it's a large section).
-
-<!-- snapshot-diagnostics -->
-
 `a.py`:
 
 ```py
@@ -1647,19 +1783,72 @@ class A(Protocol):
     # to indicate that the type should be `int | None` and `str` respectively,
     # but we don't support those
 
-    # error: [ambiguous-protocol-member]
+    # snapshot: ambiguous-protocol-member
     a = None  # type: int
-    # error: [ambiguous-protocol-member]
+    # snapshot: ambiguous-protocol-member
     b = ...  # type: str
 
     if coinflip():
-        c = 1  # error: [ambiguous-protocol-member]
+        c = 1  # snapshot: ambiguous-protocol-member
     else:
         c = 2
 
-    # error: [ambiguous-protocol-member]
+    # snapshot: ambiguous-protocol-member
     for d in range(42):
         pass
+```
+
+```snapshot
+warning[ambiguous-protocol-member]: Cannot assign to undeclared variable in the body of a protocol class
+  --> src/a.py:12:5
+   |
+12 |     a = None  # type: int
+   |     ^^^^^^^^ Consider adding an annotation for `a`
+info: Assigning to an undeclared variable in a protocol class leads to an ambiguous interface
+ --> src/a.py:6:7
+  |
+6 | class A(Protocol):
+  |       ^^^^^^^^^^^ `A` declared as a protocol here
+info: No declarations found for `a` in the body of `A` or any of its superclasses
+
+
+warning[ambiguous-protocol-member]: Cannot assign to undeclared variable in the body of a protocol class
+  --> src/a.py:14:5
+   |
+14 |     b = ...  # type: str
+   |     ^^^^^^^ Consider adding an annotation for `b`
+info: Assigning to an undeclared variable in a protocol class leads to an ambiguous interface
+ --> src/a.py:6:7
+  |
+6 | class A(Protocol):
+  |       ^^^^^^^^^^^ `A` declared as a protocol here
+info: No declarations found for `b` in the body of `A` or any of its superclasses
+
+
+warning[ambiguous-protocol-member]: Cannot assign to undeclared variable in the body of a protocol class
+  --> src/a.py:17:9
+   |
+17 |         c = 1  # snapshot: ambiguous-protocol-member
+   |         ^^^^^ Consider adding an annotation, e.g. `c: int = ...`
+info: Assigning to an undeclared variable in a protocol class leads to an ambiguous interface
+ --> src/a.py:6:7
+  |
+6 | class A(Protocol):
+  |       ^^^^^^^^^^^ `A` declared as a protocol here
+info: No declarations found for `c` in the body of `A` or any of its superclasses
+
+
+warning[ambiguous-protocol-member]: Cannot assign to undeclared variable in the body of a protocol class
+  --> src/a.py:22:9
+   |
+22 |     for d in range(42):
+   |         ^ `d` is not declared as a protocol member
+info: Assigning to an undeclared variable in a protocol class leads to an ambiguous interface
+ --> src/a.py:6:7
+  |
+6 | class A(Protocol):
+  |       ^^^^^^^^^^^ `A` declared as a protocol here
+info: No declarations found for `d` in the body of `A` or any of its superclasses
 ```
 
 Validation of protocols that had cross-module inheritance used to break, so we test that explicitly
@@ -6942,8 +7131,6 @@ static_assert(not is_assignable_to(ClassVarAttributeBad, Method))
 
 ## Narrowing of protocols
 
-<!-- snapshot-diagnostics -->
-
 By default, a protocol class cannot be used as the second argument to `isinstance()` or
 `issubclass()`, and a type checker must emit an error on such calls. However, we still narrow the
 type inside these branches (this matches the behavior of other type checkers):
@@ -6955,15 +7142,44 @@ class HasX(Protocol):
     x: int
 
 def f(arg: object, arg2: type):
-    if isinstance(arg, HasX):  # error: [isinstance-against-protocol]
+    if isinstance(arg, HasX):  # snapshot: isinstance-against-protocol
         reveal_type(arg)  # revealed: HasX
     else:
         reveal_type(arg)  # revealed: ~HasX
 
-    if issubclass(arg2, HasX):  # error: [isinstance-against-protocol]
+    if issubclass(arg2, HasX):  # snapshot: isinstance-against-protocol
         reveal_type(arg2)  # revealed: type[HasX]
     else:
         reveal_type(arg2)  # revealed: type & ~type[HasX]
+```
+
+```snapshot
+error[isinstance-against-protocol]: Class `HasX` cannot be used as the second argument to `isinstance`
+ --> src/mdtest_snippet.py:7:8
+  |
+7 |     if isinstance(arg, HasX):  # snapshot: isinstance-against-protocol
+  |        ^^^^^^^^^^^^^^^^^^^^^ This call will raise `TypeError` at runtime
+info: `HasX` is declared as a protocol class, but it is not declared as runtime-checkable
+ --> src/mdtest_snippet.py:3:7
+  |
+3 | class HasX(Protocol):
+  |       ^^^^^^^^^^^^^^ `HasX` declared here
+info: A protocol class can only be used in `isinstance` checks if it is decorated with `@typing.runtime_checkable` or `@typing_extensions.runtime_checkable`
+info: See https://docs.python.org/3/library/typing.html#typing.runtime_checkable
+
+
+error[isinstance-against-protocol]: Class `HasX` cannot be used as the second argument to `issubclass`
+  --> src/mdtest_snippet.py:12:8
+   |
+12 |     if issubclass(arg2, HasX):  # snapshot: isinstance-against-protocol
+   |        ^^^^^^^^^^^^^^^^^^^^^^ This call will raise `TypeError` at runtime
+info: `HasX` is declared as a protocol class, but it is not declared as runtime-checkable
+ --> src/mdtest_snippet.py:3:7
+  |
+3 | class HasX(Protocol):
+  |       ^^^^^^^^^^^^^^ `HasX` declared here
+info: A protocol class can only be used in `issubclass` checks if it is decorated with `@typing.runtime_checkable` or `@typing_extensions.runtime_checkable`
+info: See https://docs.python.org/3/library/typing.html#typing.runtime_checkable
 ```
 
 A protocol class decorated with `@typing(_extensions).runtime_checkable` *can* be used as the second
@@ -7005,13 +7221,13 @@ class MultipleNonMethodMembers(Protocol):
     a: int
 
 def f(arg1: type):
-    # error: [isinstance-against-protocol] "`RuntimeCheckableHasX` cannot be used as the second argument to `issubclass` as it is a protocol with non-method members"
+    # snapshot: isinstance-against-protocol
     if issubclass(arg1, RuntimeCheckableHasX):
         reveal_type(arg1)  # revealed: type[RuntimeCheckableHasX]
     else:
         reveal_type(arg1)  # revealed: type & ~type[RuntimeCheckableHasX]
 
-    if issubclass(arg1, MultipleNonMethodMembers):  # error: [isinstance-against-protocol]
+    if issubclass(arg1, MultipleNonMethodMembers):  # snapshot: isinstance-against-protocol
         reveal_type(arg1)  # revealed: type[MultipleNonMethodMembers]
     else:
         reveal_type(arg1)  # revealed: type & ~type[MultipleNonMethodMembers]
@@ -7027,30 +7243,166 @@ def f(arg1: type):
         reveal_type(arg1)  # revealed: type & ~type[OnlyClassmethodMembers]
 ```
 
+```snapshot
+error[isinstance-against-protocol]: Class `RuntimeCheckableHasX` cannot be used as the second argument to `issubclass`
+  --> src/mdtest_snippet.py:43:8
+   |
+43 |     if issubclass(arg1, RuntimeCheckableHasX):
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ This call will raise `TypeError` at runtime
+info: A protocol class cannot be used in `issubclass` checks if it has non-method members
+  --> src/mdtest_snippet.py:20:5
+   |
+20 |     x: int
+   |     ^ Non-method member `x` declared here
+
+
+error[isinstance-against-protocol]: Class `MultipleNonMethodMembers` cannot be used as the second argument to `issubclass`
+  --> src/mdtest_snippet.py:48:8
+   |
+48 |     if issubclass(arg1, MultipleNonMethodMembers):  # snapshot: isinstance-against-protocol
+   |        ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ This call will raise `TypeError` at runtime
+info: A protocol class cannot be used in `issubclass` checks if it has non-method members
+info: `MultipleNonMethodMembers` has non-method members `a` and `b`
+  --> src/mdtest_snippet.py:39:5
+   |
+39 |     a: int
+   |     ^ Non-method member `a` declared here
+```
+
 The same diagnostics are also emitted when protocol classes appear inside a tuple passed as the
 second argument to `isinstance()` or `issubclass()`:
 
 ```py
 def g(arg: object, arg2: type):
-    isinstance(arg, (HasX, RuntimeCheckableHasX))  # error: [isinstance-against-protocol]
-    isinstance(arg, (HasX, int))  # error: [isinstance-against-protocol]
+    isinstance(arg, (HasX, RuntimeCheckableHasX))  # snapshot: isinstance-against-protocol
+    isinstance(arg, (HasX, int))  # snapshot: isinstance-against-protocol
 
-    # error: [isinstance-against-protocol]
-    # error: [isinstance-against-protocol]
+    # snapshot: isinstance-against-protocol
+    # snapshot: isinstance-against-protocol
     issubclass(arg2, (HasX, RuntimeCheckableHasX))
 
-    issubclass(arg2, (HasX, OnlyMethodMembers))  # error: [isinstance-against-protocol]
+    issubclass(arg2, (HasX, OnlyMethodMembers))  # snapshot: isinstance-against-protocol
+```
+
+```snapshot
+error[isinstance-against-protocol]: Class `HasX` cannot be used as the second argument to `isinstance`
+  --> src/mdtest_snippet.py:63:5
+   |
+63 |     isinstance(arg, (HasX, RuntimeCheckableHasX))  # snapshot: isinstance-against-protocol
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ This call will raise `TypeError` at runtime
+info: `HasX` is declared as a protocol class, but it is not declared as runtime-checkable
+ --> src/mdtest_snippet.py:3:7
+  |
+3 | class HasX(Protocol):
+  |       ^^^^^^^^^^^^^^ `HasX` declared here
+info: A protocol class can only be used in `isinstance` checks if it is decorated with `@typing.runtime_checkable` or `@typing_extensions.runtime_checkable`
+info: See https://docs.python.org/3/library/typing.html#typing.runtime_checkable
+
+
+error[isinstance-against-protocol]: Class `HasX` cannot be used as the second argument to `isinstance`
+  --> src/mdtest_snippet.py:64:5
+   |
+64 |     isinstance(arg, (HasX, int))  # snapshot: isinstance-against-protocol
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^ This call will raise `TypeError` at runtime
+info: `HasX` is declared as a protocol class, but it is not declared as runtime-checkable
+ --> src/mdtest_snippet.py:3:7
+  |
+3 | class HasX(Protocol):
+  |       ^^^^^^^^^^^^^^ `HasX` declared here
+info: A protocol class can only be used in `isinstance` checks if it is decorated with `@typing.runtime_checkable` or `@typing_extensions.runtime_checkable`
+info: See https://docs.python.org/3/library/typing.html#typing.runtime_checkable
+
+
+error[isinstance-against-protocol]: Class `HasX` cannot be used as the second argument to `issubclass`
+  --> src/mdtest_snippet.py:68:5
+   |
+68 |     issubclass(arg2, (HasX, RuntimeCheckableHasX))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ This call will raise `TypeError` at runtime
+info: `HasX` is declared as a protocol class, but it is not declared as runtime-checkable
+ --> src/mdtest_snippet.py:3:7
+  |
+3 | class HasX(Protocol):
+  |       ^^^^^^^^^^^^^^ `HasX` declared here
+info: A protocol class can only be used in `issubclass` checks if it is decorated with `@typing.runtime_checkable` or `@typing_extensions.runtime_checkable`
+info: See https://docs.python.org/3/library/typing.html#typing.runtime_checkable
+
+
+error[isinstance-against-protocol]: Class `RuntimeCheckableHasX` cannot be used as the second argument to `issubclass`
+  --> src/mdtest_snippet.py:68:5
+   |
+68 |     issubclass(arg2, (HasX, RuntimeCheckableHasX))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ This call will raise `TypeError` at runtime
+info: A protocol class cannot be used in `issubclass` checks if it has non-method members
+  --> src/mdtest_snippet.py:20:5
+   |
+20 |     x: int
+   |     ^ Non-method member `x` declared here
+
+
+error[isinstance-against-protocol]: Class `HasX` cannot be used as the second argument to `issubclass`
+  --> src/mdtest_snippet.py:70:5
+   |
+70 |     issubclass(arg2, (HasX, OnlyMethodMembers))  # snapshot: isinstance-against-protocol
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ This call will raise `TypeError` at runtime
+info: `HasX` is declared as a protocol class, but it is not declared as runtime-checkable
+ --> src/mdtest_snippet.py:3:7
+  |
+3 | class HasX(Protocol):
+  |       ^^^^^^^^^^^^^^ `HasX` declared here
+info: A protocol class can only be used in `issubclass` checks if it is decorated with `@typing.runtime_checkable` or `@typing_extensions.runtime_checkable`
+info: See https://docs.python.org/3/library/typing.html#typing.runtime_checkable
 ```
 
 This includes nested tuples:
 
 ```py
 def g2(arg: object, arg2: type):
-    isinstance(arg, (int, (HasX, str)))  # error: [isinstance-against-protocol]
+    isinstance(arg, (int, (HasX, str)))  # snapshot: isinstance-against-protocol
 
-    # error: [isinstance-against-protocol]
-    # error: [isinstance-against-protocol]
+    # snapshot: isinstance-against-protocol
+    # snapshot: isinstance-against-protocol
     issubclass(arg2, (int, (HasX, RuntimeCheckableHasX)))
+```
+
+```snapshot
+error[isinstance-against-protocol]: Class `HasX` cannot be used as the second argument to `isinstance`
+  --> src/mdtest_snippet.py:72:5
+   |
+72 |     isinstance(arg, (int, (HasX, str)))  # snapshot: isinstance-against-protocol
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ This call will raise `TypeError` at runtime
+info: `HasX` is declared as a protocol class, but it is not declared as runtime-checkable
+ --> src/mdtest_snippet.py:3:7
+  |
+3 | class HasX(Protocol):
+  |       ^^^^^^^^^^^^^^ `HasX` declared here
+info: A protocol class can only be used in `isinstance` checks if it is decorated with `@typing.runtime_checkable` or `@typing_extensions.runtime_checkable`
+info: See https://docs.python.org/3/library/typing.html#typing.runtime_checkable
+
+
+error[isinstance-against-protocol]: Class `HasX` cannot be used as the second argument to `issubclass`
+  --> src/mdtest_snippet.py:76:5
+   |
+76 |     issubclass(arg2, (int, (HasX, RuntimeCheckableHasX)))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ This call will raise `TypeError` at runtime
+info: `HasX` is declared as a protocol class, but it is not declared as runtime-checkable
+ --> src/mdtest_snippet.py:3:7
+  |
+3 | class HasX(Protocol):
+  |       ^^^^^^^^^^^^^^ `HasX` declared here
+info: A protocol class can only be used in `issubclass` checks if it is decorated with `@typing.runtime_checkable` or `@typing_extensions.runtime_checkable`
+info: See https://docs.python.org/3/library/typing.html#typing.runtime_checkable
+
+
+error[isinstance-against-protocol]: Class `RuntimeCheckableHasX` cannot be used as the second argument to `issubclass`
+  --> src/mdtest_snippet.py:76:5
+   |
+76 |     issubclass(arg2, (int, (HasX, RuntimeCheckableHasX)))
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ This call will raise `TypeError` at runtime
+info: A protocol class cannot be used in `issubclass` checks if it has non-method members
+  --> src/mdtest_snippet.py:20:5
+   |
+20 |     x: int
+   |     ^ Non-method member `x` declared here
 ```
 
 This also works when the tuple is not a literal in the source:
@@ -7059,12 +7411,25 @@ This also works when the tuple is not a literal in the source:
 classes = (HasX, int)
 
 def h(arg: object):
-    isinstance(arg, classes)  # error: [isinstance-against-protocol]
+    isinstance(arg, classes)  # snapshot: isinstance-against-protocol
+```
+
+```snapshot
+error[isinstance-against-protocol]: Class `HasX` cannot be used as the second argument to `isinstance`
+  --> src/mdtest_snippet.py:80:5
+   |
+80 |     isinstance(arg, classes)  # snapshot: isinstance-against-protocol
+   |     ^^^^^^^^^^^^^^^^^^^^^^^^ This call will raise `TypeError` at runtime
+info: `HasX` is declared as a protocol class, but it is not declared as runtime-checkable
+ --> src/mdtest_snippet.py:3:7
+  |
+3 | class HasX(Protocol):
+  |       ^^^^^^^^^^^^^^ `HasX` declared here
+info: A protocol class can only be used in `isinstance` checks if it is decorated with `@typing.runtime_checkable` or `@typing_extensions.runtime_checkable`
+info: See https://docs.python.org/3/library/typing.html#typing.runtime_checkable
 ```
 
 ## Match class patterns and protocols
-
-<!-- snapshot-diagnostics -->
 
 Similar to `isinstance()`, using a non-runtime-checkable protocol class in a match class pattern
 will raise `TypeError` at runtime. We emit an error for these cases:
@@ -7081,7 +7446,7 @@ class RuntimeCheckableHasX(Protocol):
 
 def match_non_runtime_checkable(arg: object):
     match arg:
-        case HasX():  # error: [isinstance-against-protocol]
+        case HasX():  # snapshot: isinstance-against-protocol
             reveal_type(arg)  # revealed: HasX
         case _:
             reveal_type(arg)  # revealed: ~HasX
@@ -7094,6 +7459,21 @@ def match_runtime_checkable(arg: object):
             reveal_type(arg)  # revealed: ~RuntimeCheckableHasX
 ```
 
+```snapshot
+error[isinstance-against-protocol]: Class `HasX` cannot be used in a class pattern
+  --> src/mdtest_snippet.py:12:14
+   |
+12 |         case HasX():  # snapshot: isinstance-against-protocol
+   |              ^^^^ This will raise `TypeError` at runtime
+info: `HasX` is declared as a protocol class, but it is not declared as runtime-checkable
+ --> src/mdtest_snippet.py:3:7
+  |
+3 | class HasX(Protocol):
+  |       ^^^^^^^^^^^^^^ `HasX` declared here
+info: A protocol class can only be used in a match class pattern if it is decorated with `@typing.runtime_checkable` or `@typing_extensions.runtime_checkable`
+info: See https://docs.python.org/3/library/typing.html#typing.runtime_checkable
+```
+
 The same applies to nested class patterns:
 
 ```py
@@ -7102,8 +7482,23 @@ class Wrapper:
 
 def match_nested_non_runtime_checkable(arg: Wrapper):
     match arg:
-        case Wrapper(inner=HasX()):  # error: [isinstance-against-protocol]
+        case Wrapper(inner=HasX()):  # snapshot: isinstance-against-protocol
             pass
+```
+
+```snapshot
+error[isinstance-against-protocol]: Class `HasX` cannot be used in a class pattern
+  --> src/mdtest_snippet.py:28:28
+   |
+28 |         case Wrapper(inner=HasX()):  # snapshot: isinstance-against-protocol
+   |                            ^^^^ This will raise `TypeError` at runtime
+info: `HasX` is declared as a protocol class, but it is not declared as runtime-checkable
+ --> src/mdtest_snippet.py:3:7
+  |
+3 | class HasX(Protocol):
+  |       ^^^^^^^^^^^^^^ `HasX` declared here
+info: A protocol class can only be used in a match class pattern if it is decorated with `@typing.runtime_checkable` or `@typing_extensions.runtime_checkable`
+info: See https://docs.python.org/3/library/typing.html#typing.runtime_checkable
 ```
 
 ## Truthiness of protocol instances

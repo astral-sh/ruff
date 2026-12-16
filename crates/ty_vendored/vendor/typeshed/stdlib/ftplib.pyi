@@ -112,7 +112,7 @@ class FTP:
         """
 
     def connect(
-        self, host: str = "", port: int = 0, timeout: FloatInt = -999, source_address: tuple[str, int] | None = None
+        self, host: str = "", port: int = 0, timeout: float | int = -999, source_address: tuple[str, int] | None = None
     ) -> str:
         """Connect to host.  Arguments are:
         - host: hostname to connect to (string, default previous host)

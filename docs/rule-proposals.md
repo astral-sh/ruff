@@ -90,8 +90,8 @@ config:
     fontSize: 13px
 ---
 flowchart TD
-    A("Formatting, security,<br/>or language restriction?")
-    A -->|Yes| B["Formatting · Security · Restriction"]
+    A("Formatting or<br/>language restriction?")
+    A -->|Yes| B["Formatting · Restriction"]
     A -->|No| C("Too noisy or opinionated?")
 
     C -->|Yes| D["Pedantic"]
@@ -108,7 +108,7 @@ flowchart TD
 ```
 
 The first question filters out special categories of rules: those that relate to the visual
-presentation of code (`formatting`), those that relate to `security` vulnerabilities, and those that
+presentation of code (`formatting`) and those that
 impose `restriction`s on certain features. "Restriction" here specifically means an arbitrary or
 severe restriction, not the broad way in which any lint rule could be considered to restrict usage.
 Examples of restriction lints are rules like `assert` (`S101`) and `print` (`T201`), which ban basic

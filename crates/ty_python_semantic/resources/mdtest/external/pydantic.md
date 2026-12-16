@@ -1590,9 +1590,9 @@ class FrozenFieldWithCustomSetattr(BaseModel):
 FrozenFieldWithCustomSetattr(value=1).value = 2  # ok
 ```
 
-## Hashability of frozen models
+## Model hashability
 
-Pydantic generates a hash for frozen models even when they define their own equality method.
+Pydantic models are unhashable by default.
 
 ```py
 from collections.abc import Hashable
@@ -1601,6 +1601,17 @@ from pydantic import BaseModel
 
 def accepts_hashable(value: Hashable) -> None: ...
 
+class Mutable(BaseModel):
+    value: int = 0
+
+reveal_type(BaseModel.__hash__)  # revealed: None
+reveal_type(Mutable.__hash__)  # revealed: None
+accepts_hashable(Mutable())  # error: [invalid-argument-type]
+```
+
+Pydantic generates a hash for frozen models even when they define their own equality method.
+
+```py
 class Frozen(BaseModel, frozen=True):
     value: int = 0
     __eq__ = object.__eq__
@@ -1626,6 +1637,7 @@ class Inherited(Custom, frozen=True): ...
 class Disabled(Custom, frozen=True):
     __eq__ = object.__eq__
 
+accepts_hashable(Custom())
 reveal_type(Inherited().__hash__())  # revealed: Literal[7]
 accepts_hashable(Disabled())  # error: [invalid-argument-type]
 ```

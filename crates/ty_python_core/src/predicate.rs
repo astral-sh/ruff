@@ -331,21 +331,30 @@ impl<'db> PatternPredicateKind<'db> {
                     })
                     .collect::<Result<_, _>>()?,
             }),
-            // Retain keyed entries for subject-aware exhaustiveness analysis.
-            ast::Pattern::MatchMapping(pattern) => Self::Mapping(MappingPatternPredicateKind {
-                entries: pattern
-                    .keys
-                    .iter()
-                    .zip(&pattern.patterns)
-                    .map(|(key, pattern)| {
-                        Ok::<_, E>(MappingPatternEntryPredicateKind {
-                            key: resolve_expr(key)?,
-                            pattern: Self::from_ast(pattern, &mut *resolve_expr)?,
-                        })
-                    })
-                    .collect::<Result<_, _>>()?,
-                rest: pattern.rest.as_ref().map(|name| name.id.clone()),
-            }),
+            ast::Pattern::MatchMapping(pattern) => {
+                // A final `**name` is stored separately. Exclude it so converting to a
+                // boxed slice doesn't have to shrink the buffer for a valid pattern.
+                let capacity = pattern.items.len() - usize::from(pattern.rest().is_some());
+                let mut entries = Vec::with_capacity(capacity);
+                let mut rest = None;
+                for item in &pattern.items {
+                    match item {
+                        ast::MappingPatternItem::KeyPatternPair { key, pattern } => {
+                            entries.push(MappingPatternEntryPredicateKind {
+                                key: resolve_expr(key)?,
+                                pattern: Self::from_ast(pattern, &mut *resolve_expr)?,
+                            });
+                        }
+                        ast::MappingPatternItem::Rest(name) => rest = Some(name),
+                    }
+                }
+
+                // Retain keyed entries for subject-aware exhaustiveness analysis.
+                Self::Mapping(MappingPatternPredicateKind {
+                    entries: entries.into_boxed_slice(),
+                    rest: rest.map(|name| name.id.clone()),
+                })
+            }
             ast::Pattern::MatchSequence(pattern) => Self::Sequence(SequencePatternPredicateKind {
                 patterns: pattern
                     .patterns
