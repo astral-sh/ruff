@@ -45,6 +45,11 @@ pub enum PlaceExpr {
 }
 
 impl PlaceExpr {
+    /// Returns whether we can track `base[slice]` as a distinct place given a trackable `base`.
+    pub fn tracks_subscript(slice: &ast::Expr) -> bool {
+        MemberExprBuilder::tracks_subscript(slice)
+    }
+
     /// Create a new `PlaceExpr` from a name.
     ///
     /// This always returns a `PlaceExpr::Symbol` with empty flags and `name`.
@@ -96,6 +101,13 @@ impl std::fmt::Display for PlaceExpr {
             Self::Member(member) => std::fmt::Display::fmt(member, f),
         }
     }
+}
+
+/// A string or integer key recovered from a place such as `d["a"]` or `xs[0]`.
+#[derive(Debug, Copy, Clone)]
+pub enum SubscriptKey<'a> {
+    String(&'a str),
+    Int(i64),
 }
 
 /// Reference to a place expression, which can be a symbol or a member expression.
@@ -158,6 +170,14 @@ impl<'a> PlaceExprRef<'a> {
         match self {
             PlaceExprRef::Symbol(symbol) => symbol.is_bound(),
             PlaceExprRef::Member(member) => member.is_bound(),
+        }
+    }
+
+    /// Returns the key if the place ends in a string or `i64` subscript.
+    pub fn subscript_key(self) -> Option<SubscriptKey<'a>> {
+        match self {
+            Self::Symbol(_) => None,
+            Self::Member(member) => member.expression().subscript_key(),
         }
     }
 
@@ -382,6 +402,19 @@ impl PlaceTableBuilder {
         self.associated_members
             .get(&place)
             .map_or(&[], SmallVec::as_slice)
+    }
+
+    /// Yields descendants whose first access after `base` is a subscript.
+    /// A write to `x[key]` can affect `x[0]` and `x[0].attr`, but leaves `x.attr[0]` alone.
+    pub(super) fn subscript_places(
+        &self,
+        base: ScopedPlaceId,
+    ) -> impl Iterator<Item = ScopedMemberId> {
+        let depth = self.place(base).num_member_segments();
+        self.associated_place_ids(base)
+            .iter()
+            .copied()
+            .filter(move |&id| self.member(id).expression().is_subscript_at(depth))
     }
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = PlaceExprRef<'_>> {

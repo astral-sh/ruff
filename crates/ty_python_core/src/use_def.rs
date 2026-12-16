@@ -795,6 +795,8 @@ pub enum BindingKind {
     /// d = {"key": 1}
     /// ```
     DictKeyAssignment,
+    /// A write such as `d[key] = value` that may replace this particular entry.
+    PossibleSubscriptAssignment,
     /// A binding that carries writes to `x` from one loop iteration to the next.
     ///
     /// ```python
@@ -1430,6 +1432,10 @@ impl<'db> UseDefMap<'db> {
 
     pub fn definition(&self, id: ScopedDefinitionId) -> DefinitionState<'db> {
         self.all_definitions.get(id).state()
+    }
+
+    pub fn binding_kind(&self, id: ScopedDefinitionId) -> BindingKind {
+        self.all_definitions.get(id).binding_kind()
     }
 
     /// Returns whether any predicate in this scope may narrow `place`.
@@ -3036,8 +3042,11 @@ impl<'db> UseDefMapBuilder<'db> {
         );
         // The retained map uses implicit start-of-scope defaults for missing entries.
         // Avoid cloning and storing those states for the common first binding.
-        if place_state.bindings().is_always_unbound()
-            && place_state.declarations().is_always_undeclared()
+        // A possible subscript assignment cannot redeclare a place or rebind a Final.
+        // Saving all earlier writes for each such assignment would take quadratic space.
+        if kind == BindingKind::PossibleSubscriptAssignment
+            || (place_state.bindings().is_always_unbound()
+                && place_state.declarations().is_always_undeclared())
         {
             self.definitions_by_definition.remove(&binding);
         } else {
@@ -3050,9 +3059,16 @@ impl<'db> UseDefMapBuilder<'db> {
             );
         }
 
+        // Even an unconditional `d[k] = v` only reaches `d["a"]` if the keys compare equal.
+        let reachability = if kind == BindingKind::PossibleSubscriptAssignment {
+            self.reachability_constraints
+                .add_and_constraint(self.reachability, ScopedReachabilityConstraintId::AMBIGUOUS)
+        } else {
+            self.reachability
+        };
         place_state.record_binding(
             def_id,
-            self.reachability,
+            reachability,
             self.is_class_scope,
             place.is_symbol(),
             previous_definitions,
@@ -3072,7 +3088,7 @@ impl<'db> UseDefMapBuilder<'db> {
 
         definitions.bindings.record_binding(
             def_id,
-            self.reachability,
+            reachability,
             self.is_class_scope,
             place.is_symbol(),
             PreviousDefinitions::AreKept,
