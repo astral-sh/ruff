@@ -21,10 +21,10 @@ use crate::types::signatures::CallableSignature;
 use crate::types::tuple::TupleType;
 use crate::types::visitor::any_over_type;
 use crate::types::{
-    CallableType, ClassBase, ClassLiteral, EnumLiteralType, IntersectionBuilder, IntersectionType,
-    KnownClass, Parameter, Parameters, Signature, SpecialFormType, Type, TypeContext,
-    TypeVarBoundOrConstraints, TypedDictType, UnionType, binding_type, equality_truthiness,
-    infer_same_file_expression_type,
+    CallableType, ClassBase, ClassLiteral, CycleDetector, EnumLiteralType, IntersectionBuilder,
+    IntersectionType, KnownClass, Parameter, Parameters, Signature, SpecialFormType, Type,
+    TypeContext, TypeVarBoundOrConstraints, TypedDictType, UnionType, binding_type,
+    equality_truthiness, infer_same_file_expression_type,
 };
 
 /// Identifies a pattern by its address and subject type without hashing the pattern subtree.
@@ -128,36 +128,50 @@ pub(crate) fn typed_dict_matches_class_pattern<'db>(
     )
 }
 
-/// Return whether every value in `ty` belongs to a `TypedDict` domain accepted by `predicate`.
+/// Return whether we can prove that every value in `ty` is represented by a `TypedDict` schema
+/// accepted by `predicate`.
+///
+/// `predicate` must give the same answer for a given schema throughout the call. We cache
+/// results by type because following unions in a type variable's bound can lead to the
+/// same alias along exponentially many paths.
 fn typed_dict_pattern_domain_satisfies<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     predicate: &mut impl FnMut(TypedDictType<'db>) -> bool,
 ) -> bool {
-    match ty.resolve_type_alias(db) {
-        Type::TypedDict(typed_dict) => predicate(typed_dict),
-        Type::TypeVar(typevar) => match typevar.typevar(db).bound_or_constraints(db, env) {
-            Some(TypeVarBoundOrConstraints::UpperBound(bound)) => {
-                typed_dict_pattern_domain_satisfies(db, env, bound, predicate)
-            }
-            Some(TypeVarBoundOrConstraints::Constraints(constraints)) => {
-                constraints.elements(db).iter().all(|constraint| {
-                    typed_dict_pattern_domain_satisfies(db, env, *constraint, predicate)
-                })
-            }
-            None => false,
-        },
-        Type::Union(union) => union
-            .elements(db)
-            .iter()
-            .all(|element| typed_dict_pattern_domain_satisfies(db, env, *element, predicate)),
-        Type::Intersection(intersection) => intersection
-            .positive(db)
-            .iter()
-            .any(|element| typed_dict_pattern_domain_satisfies(db, env, *element, predicate)),
-        _ => false,
+    // Like other visitors keyed by a single `Type`, we keep up to three active visits inline
+    // to avoid allocating the recursion stack on the heap. In the ecosystem measurements in
+    // https://github.com/astral-sh/ruff/pull/26181, three slots kept 98.64% of stacks inline,
+    // up from 94.97% with two. A fourth slot raised that to 99.61% but made every detector larger.
+    type DomainVisitor<'db> = CycleDetector<'db, (), Type<'db>, bool, 3>;
+
+    fn visit<'db>(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+        predicate: &mut impl FnMut(TypedDictType<'db>) -> bool,
+        visitor: &DomainVisitor<'db>,
+    ) -> bool {
+        let mut check =
+            |element| visitor.visit(db, element, || visit(db, env, element, predicate, visitor));
+        match ty.resolve_type_alias(db) {
+            Type::TypedDict(typed_dict) => predicate(typed_dict),
+            Type::TypeVar(typevar) => match typevar.typevar(db).bound_or_constraints(db, env) {
+                Some(TypeVarBoundOrConstraints::UpperBound(bound)) => check(bound),
+                Some(TypeVarBoundOrConstraints::Constraints(constraints)) => {
+                    constraints.elements(db).iter().copied().all(check)
+                }
+                None => false,
+            },
+            Type::Union(union) => union.elements(db).iter().copied().all(check),
+            Type::Intersection(intersection) => intersection.iter_positive(db).any(check),
+            _ => false,
+        }
     }
+
+    // A recursive visit returns `false` on a cycle because the cycle alone can't prove coverage.
+    visit(db, env, ty, predicate, &DomainVisitor::new(false))
 }
 
 /// Return whether every value in `ty` is represented by a `TypedDict` schema at runtime.

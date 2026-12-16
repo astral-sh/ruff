@@ -1,18 +1,14 @@
 //! Diagnostics and fixes for non-exhaustive `match` statements.
 
-use std::borrow::Cow;
 use std::cell::Cell;
 
 use itertools::{Either, Itertools};
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
 use ruff_db::parsed::parsed_module;
-use ruff_db::source::source_text;
-use ruff_diagnostics::{Edit, Fix};
+use ruff_diagnostics::Fix;
 use ruff_python_ast as ast;
 use ruff_python_ast::visitor::{Visitor, walk_pattern};
 use ruff_python_stdlib::identifiers::is_identifier;
-use ruff_python_trivia::indentation_at_offset;
-use ruff_source_file::{LineRanges, UniversalNewlineIterator, find_newline};
 use ruff_text_size::{Ranged, TextSize};
 use rustc_hash::FxHashMap;
 use smallvec::{SmallVec, smallvec};
@@ -20,11 +16,12 @@ use ty_module_resolver::file_to_module;
 use ty_python_core::place::PlaceExpr;
 use ty_python_core::predicate::PatternPredicate;
 use ty_python_core::symbol::Symbol;
-use ty_python_core::{place_table, use_def_map};
+use ty_python_core::{PlaceExprRef, place_table, use_def_map};
 
 use crate::diagnostic::format_enumeration;
 use crate::importer::ImportRequest;
 use crate::types::class::{ClassLiteral, DynamicEnumLiteral};
+use crate::types::diagnostic::branch_insertion::append_branches;
 use crate::types::display::DisplaySettings;
 use crate::types::enums::enum_member_literals;
 use crate::types::equality::{ComparisonSoundnessPolicy, equality_truthiness, is_same_enum_domain};
@@ -71,7 +68,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         // A fully covered enum can share its name with one that still has missing members.
         // To qualify ambiguous names, include both the subject type as displayed and the
         // enums behind its aliases, type variables and `NewType` wrappers.
-        let alternatives = |ty: Type<'db>| match ty.expand_top_level_aliases(db, env) {
+        let expanded_subject = subject_type.expand_top_level_aliases(db, env);
+        let alternatives = |ty: Type<'db>| match ty {
             Type::Union(union) => Either::Left(union.elements(db).iter().copied()),
             ty => Either::Right(std::iter::once(ty)),
         };
@@ -80,8 +78,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         // with an unbounded `T` would simplify `Color | object` to `object` and lose the
         // enum name. Split any union in a type variable's bound too, so we can see the
         // individual `NewType` wrappers and look up their bases.
-        let expanded_types = alternatives(subject_type)
-            .flat_map(|ty| alternatives(ty.flatten_typevars(db, env)))
+        let expanded_types = alternatives(expanded_subject)
+            .map(|ty| {
+                ty.flatten_typevars(db, env)
+                    .expand_top_level_aliases(db, env)
+            })
+            .flat_map(alternatives)
             .map(|ty| match ty {
                 Type::NewTypeInstance(newtype) => newtype.concrete_base_type(db),
                 ty => ty,
@@ -149,10 +151,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         if let Some(missing_values) = missing {
             // When the subject is a single enum, labels on its definition can use bare member
             // names like `RED`. Keep the full lookup for names like `Color["not-green"]`.
+            // Reuse the expanded union so the domain check doesn't follow exponentially many
+            // paths through aliases that refer to the same union.
             let is_single_enum_subject = missing_values
                 .iter()
                 .find_map(|value| value.as_enum_literal())
-                .is_some_and(|member| is_same_enum_domain(db, env, subject_type, member));
+                .is_some_and(|member| is_same_enum_domain(db, env, expanded_subject, member));
 
             // Functional enum members share a definition instead of having individual ones.
             // Group their missing names by enum so the second loop can annotate each shared
@@ -382,45 +386,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     ) -> Option<(Fix, &'static str)> {
         let db = self.db();
         let env = self.program_environment();
-        let source = source_text(db, self.file());
         let last_case = match_statement.cases.last()?;
-        let case_indent = indentation_at_offset(last_case.start(), &source)?;
-
-        let body_indent = last_case
-            .body
-            .first()
-            .and_then(|statement| indentation_at_offset(statement.start(), &source))
-            .map(Cow::Borrowed)
-            .unwrap_or_else(|| {
-                Cow::Owned(format!(
-                    "{case_indent}{}",
-                    self.context.importer().indentation()
-                ))
-            });
-
-        let line_ending = find_newline(&source)
-            .map(|(_, ending)| ending)
-            .unwrap_or_default()
-            .as_str();
-
-        let mut end = source.full_line_end(last_case.end());
-
-        for line in UniversalNewlineIterator::with_offset(&source[usize::from(end)..], end) {
-            if line.trim().is_empty() {
-                continue;
-            }
-            if line.starts_with(&*body_indent) && line.trim_start().starts_with('#') {
-                end = line.full_end();
-            } else {
-                break;
-            }
-        }
-
-        let leading_newline = if source.line_start(end) == end {
-            ""
-        } else {
-            line_ending
-        };
 
         let explicit_patterns = |values: &[Type<'db>]| {
             let mut patterns = SmallVec::new();
@@ -471,13 +437,15 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             (_, 1) => "Add a `case` branch for the remaining values",
             _ => "Add `case` branches for the remaining values",
         };
-        let cases = patterns.iter().format_with("", |pattern, f| {
-            f(&format_args!(
-                "{case_indent}case {pattern}:{line_ending}\
-                 {body_indent}raise NotImplementedError(\"TODO\"){line_ending}"
-            ))
-        });
-        let edit = Edit::insertion(format!("{leading_newline}{cases}"), end);
+        let headers = patterns
+            .iter()
+            .map(|pattern| std::fmt::from_fn(move |f| write!(f, "case {pattern}")));
+        let edit = append_branches(
+            &self.context,
+            last_case,
+            headers,
+            r#"raise NotImplementedError("TODO")"#,
+        )?;
         let fix = if SemanticModel::new(db, self.program_file()).definitely_has_builtin_binding(
             "NotImplementedError",
             match_statement.subject.as_ref().into(),
@@ -548,8 +516,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         Some(patterns)
     }
 
-    /// Return a name for the enum in a suggested pattern, e.g. `palette.Color` in
-    /// `case palette.Color.RED:`.
+    /// Return a name for the enum that a suggested pattern can use at offset `at`,
+    /// e.g. `palette.Color` in `case palette.Color.RED:`.
     ///
     /// Reuse the defining name in this file or an existing import, which may be aliased.
     /// Return `None` if the name is shadowed, reassigned, or unsuitable for a value pattern.
@@ -613,14 +581,24 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 return None;
             }
 
-            let module = file_to_module(db, class.program_file(db).resolver_file(db))?;
-            let action = self.context.importer().import_for_diagnostic(
-                ImportRequest::import_from(module.name(db), name),
+            let module = file_to_module(db, class.program_file(db).resolver_file(db))?.name(db);
+            let importer = self.context.importer();
+            let mut action = importer.import_for_diagnostic(
+                ImportRequest::import_from(module, name),
                 current_scope,
                 at,
             )?;
             if action.import().is_some() {
-                return None;
+                // The importer may suggest an edit to extend `from colors import ...` even
+                // when `import colors` is already available. Force a module import to try
+                // `colors.Color`, accepting it only if it needs no edit.
+                action = importer
+                    .import_for_diagnostic(
+                        ImportRequest::import(module, name).force(),
+                        current_scope,
+                        at,
+                    )
+                    .filter(|action| action.import().is_none())?;
             }
             action.symbol_text().to_owned()
         };
@@ -639,8 +617,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             return None;
         }
 
-        // The importer checks the root name `pkg`. An assignment to `pkg.colors` or
-        // `pkg.colors.Color` can also change what `pkg.colors.Color` refers to.
+        // The importer checks the root name `pkg`. Assigning to or deleting `pkg.colors`
+        // or `pkg.colors.Color` can also invalidate a reference to the enum.
         if qualifier.contains('.') {
             let place = PlaceExpr::from_dotted_name(&qualifier);
             for (scope, _) in self.index.visible_ancestor_scopes(current_scope) {
@@ -649,7 +627,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     .place_id(&place)
                     .into_iter()
                     .chain(table.parents(&place))
-                    .any(|id| id.is_member() && table.place(id).is_bound())
+                    .any(|id| match table.place(id) {
+                        PlaceExprRef::Member(member) => member.is_bound_or_deleted(),
+                        PlaceExprRef::Symbol(_) => false,
+                    })
                 {
                     return None;
                 }

@@ -12,10 +12,10 @@ use ruff_diagnostics::{Applicability, Edit, Fix};
 use ruff_python_ast::{
     self as ast, PythonVersion,
     helpers::any_over_expr,
-    token::{TokenKind, Tokens, parenthesized_range},
+    token::{TokenKind, parenthesized_range},
 };
 use ruff_python_trivia::indentation_at_offset;
-use ruff_source_file::{LineRanges, UniversalNewlineIterator, find_newline};
+use ruff_source_file::{LineRanges, find_newline};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use ty_module_resolver::{SearchPath, file_to_module};
 use ty_python_core::{
@@ -39,7 +39,10 @@ use crate::{
         call::bind::CallableDescription,
         context::InferContext,
         definition_expression_type_in_scope,
-        diagnostic::typing_module_for_fix,
+        diagnostic::{
+            branch_insertion::{append_branches, logical_line_end},
+            typing_module_for_fix,
+        },
         enum_metadata,
         function::KnownFunction,
         infer::{
@@ -1425,9 +1428,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// The fix is unsafe because the new branch raises if the static assumptions fail at runtime.
     fn add_assert_never_else(&self, clause: &ast::ElifElseClause, test: &ast::Expr) -> Option<Fix> {
         let db = self.db();
-        let first_statement = clause.body.first()?;
-        let source = source_text(db, self.file());
-        let indentation = indentation_at_offset(clause.start(), &source)?;
+        if clause.body.is_empty() {
+            return None;
+        }
         let argument = self.assert_never_argument(test)?;
 
         let module = typing_module_for_fix(&self.context, "assert_never", PythonVersion::PY311)?;
@@ -1439,45 +1442,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             clause.start(),
         )?;
 
-        let body_indentation = indentation_at_offset(first_statement.start(), &source)
-            .map(Cow::Borrowed)
-            .unwrap_or_else(|| Cow::Owned(format!("{indentation}{}", importer.indentation())));
-
-        let line_ending = find_newline(&source)
-            .map_or_default(|(_, ending)| ending)
-            .as_str();
-
-        let mut end = logical_line_end(&source, self.module().tokens(db), clause.end());
-
-        // Keep trailing body comments with the `elif`, including those after a nested statement.
-        for line in UniversalNewlineIterator::with_offset(&source[usize::from(end)..], end) {
-            if line.trim().is_empty() {
-                continue;
-            }
-            if line.starts_with(body_indentation.as_ref()) && line.trim_start().starts_with('#') {
-                end = line.full_end();
-            } else {
-                break;
-            }
-        }
-
-        let leading_newline = if source.line_start(end) == end {
-            ""
-        } else {
-            line_ending
-        };
-
-        Some(Fix::unsafe_edits(
-            Edit::insertion(
-                format!(
-                    "{leading_newline}{indentation}else:{line_ending}{body_indentation}{}({}){line_ending}",
-                    action.symbol_text(),
-                    argument.id,
-                ),
-                end,
-            ),
-            action.import().cloned(),
-        ))
+        let edit = append_branches(
+            &self.context,
+            clause,
+            ["else"],
+            format_args!("{}({})", action.symbol_text(), argument.id),
+        )?;
+        Some(Fix::unsafe_edits(edit, action.import().cloned()))
     }
 
     /// Find a variable tested directly, by a comparison, or by a narrowing function.
@@ -1629,16 +1600,6 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             )],
         ))
     }
-}
-
-/// Returns the end of the logical line at `offset`, including its newline.
-/// A trailing backslash can extend the line beyond its last AST node's physical line.
-fn logical_line_end(source: &str, tokens: &Tokens, offset: TextSize) -> TextSize {
-    tokens
-        .after(offset)
-        .iter()
-        .find(|token| token.kind() == TokenKind::Newline)
-        .map_or_else(|| source.full_line_end(offset), Ranged::end)
 }
 
 /// Return the first "nontrivial" statement in `suite`, if any.

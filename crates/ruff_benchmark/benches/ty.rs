@@ -3274,41 +3274,24 @@ fn benchmark_enum_or_pattern_exhaustiveness(criterion: &mut Criterion) {
     );
 }
 
-/// Benchmark checking a match on `T | None` that handles only `None`. The bound of `T`
-/// is a nested union of aliases for `Literal[0]` and `Literal[1]`. Each pair of aliases
-/// refers to both aliases at the previous level, so expanding every occurrence takes
-/// exponential time to find just two missing values.
+/// Benchmark three ways that checking a non-exhaustive match can revisit shared type aliases.
+/// Each pair of aliases refers to both aliases at the previous level, so following every path
+/// takes exponential time even though the union only has two distinct alternatives.
 fn benchmark_non_exhaustive_match_shared_aliases(criterion: &mut Criterion) {
     const DEPTH: usize = 20;
     const RULE: &str = "non-exhaustive-match";
 
-    let mut code = String::from(
-        "
-        from typing import Literal
-
-        type Left0 = Literal[0]
-        type Right0 = Literal[1]",
-    );
+    let mut aliases = String::new();
     for level in 1..=DEPTH {
         let previous = level - 1;
         write!(
-            &mut code,
+            aliases,
             "
         type Left{level} = Left{previous} | Right{previous}
         type Right{level} = Left{previous} | Right{previous}"
         )
         .ok();
     }
-    write!(
-        &mut code,
-        "
-
-        def f[T: Left{DEPTH}](value: T | None) -> None:
-            match value:
-                case None:
-                    pass"
-    )
-    .ok();
 
     let options = MicroCaseOptions {
         rules: Some(Rules::from_iter([(
@@ -3319,17 +3302,79 @@ fn benchmark_non_exhaustive_match_shared_aliases(criterion: &mut Criterion) {
     };
 
     setup_rayon();
-    criterion.bench_function("ty_micro[non_exhaustive_match_shared_aliases]", |b| {
-        b.iter_batched_ref(
-            || setup_micro_case_with_options(&code, &options),
-            |case| {
-                let diagnostics = case.db.check();
-                assert_eq!(diagnostics.len(), 1);
-                assert_eq!(diagnostics[0].id(), DiagnosticId::lint(RULE));
-            },
-            BatchSize::SmallInput,
-        );
-    });
+    for (name, code) in [
+        // Enumerating the missing values requires expanding the bound of T.
+        (
+            "ty_micro[non_exhaustive_match_shared_aliases]",
+            format!(
+                "
+        from typing import Literal
+
+        type Left0 = Literal[0]
+        type Right0 = Literal[1]
+        {aliases}
+
+        def f[T: Left{DEPTH}](value: T | None) -> None:
+            match value:
+                case None:
+                    pass"
+            ),
+        ),
+        // Shortening member labels requires proving that both members belong to the same enum.
+        (
+            "ty_micro[non_exhaustive_match_shared_aliases_enum]",
+            format!(
+                "
+        from enum import Enum
+        from typing import Literal
+
+        class Color(Enum):
+            RED = 1
+            BLUE = 2
+
+        type Left0 = Literal[Color.RED]
+        type Right0 = Literal[Color.BLUE]
+        {aliases}
+
+        def f(value: Left{DEPTH}, enabled: bool) -> None:
+            match value:
+                case _ if enabled:
+                    pass"
+            ),
+        ),
+        // Narrowing the subject to None requires proving that dict() matches every TypedDict.
+        (
+            "ty_micro[non_exhaustive_match_shared_aliases_typed_dict]",
+            format!(
+                "
+        from typing import TypedDict
+
+        class Left0(TypedDict):
+            a: int
+
+        class Right0(TypedDict):
+            b: int
+        {aliases}
+
+        def f[T: Left{DEPTH}](value: T | None) -> None:
+            match value:
+                case dict():
+                    pass"
+            ),
+        ),
+    ] {
+        criterion.bench_function(name, |b| {
+            b.iter_batched_ref(
+                || setup_micro_case_with_options(&code, &options),
+                |case| {
+                    let diagnostics = case.db.check();
+                    assert_eq!(diagnostics.len(), 1);
+                    assert_eq!(diagnostics[0].id(), DiagnosticId::lint(RULE));
+                },
+                BatchSize::SmallInput,
+            );
+        });
+    }
 }
 
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/4676>.

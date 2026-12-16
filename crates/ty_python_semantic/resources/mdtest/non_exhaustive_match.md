@@ -1781,7 +1781,7 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variant `Color.BLUE` 
   ::: src/mdtest_snippet.py:6:5
    |
  6 |     BLUE = 2
-   |     ---- enum variant `Color.BLUE` is not covered
+   |     ---- enum variant `BLUE` is not covered
 help: Add a `case` branch for the remaining value
    |
 15 |             pass
@@ -3092,6 +3092,8 @@ from enum import Enum
 class Color(Enum):
     RED = 1
     BLUE = 2
+
+DEFAULT = Color.RED
 ```
 
 The enum is available as `Hue` in both functions in the following file. `describe` already uses
@@ -3241,15 +3243,17 @@ help: Add a `case` branch for the remaining values
 note: This is an unsafe fix and may change runtime behavior
 ```
 
-Importing the module under an alias here makes the enum available as `palette.Color`:
+Since `colors` is already imported as `palette`, the fix can suggest `case palette.Color.RED:`
+without adding `Color` to `from colors import DEFAULT`.
 
 `module_alias.py`:
 
 ```py
 from typing import Literal
 import colors as palette
+from colors import DEFAULT
 
-def describe(value: palette.Color | Literal["stop"]) -> None:
+def describe(value: palette.Color | Literal["stop"] = DEFAULT) -> None:
     match value:  # snapshot: non-exhaustive-match
         case "stop":
             pass
@@ -3257,9 +3261,9 @@ def describe(value: palette.Color | Literal["stop"]) -> None:
 
 ```snapshot
 error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` and `Color.BLUE` are not covered
- --> src/module_alias.py:5:11
+ --> src/module_alias.py:6:11
   |
-5 |     match value:  # snapshot: non-exhaustive-match
+6 |     match value:  # snapshot: non-exhaustive-match
   |           ^^^^^ Subject has type `Color | Literal["stop"]`
   |
  ::: src/colors.py:4:5
@@ -3270,13 +3274,13 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` 
   |     ---- enum variant `Color.BLUE` is not covered
 help: Add `case` branches for the remaining values
    |
-6  |         case "stop":
+7  |         case "stop":
    -             pass
-7  +             pass
-8  +         case palette.Color.RED:
-9  +             raise NotImplementedError("TODO")
-10 +         case palette.Color.BLUE:
-11 +             raise NotImplementedError("TODO")
+8  +             pass
+9  +         case palette.Color.RED:
+10 +             raise NotImplementedError("TODO")
+11 +         case palette.Color.BLUE:
+12 +             raise NotImplementedError("TODO")
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
@@ -3497,7 +3501,44 @@ help: Add a `case` branch for the remaining value
 note: This is an unsafe fix and may change runtime behavior
 ```
 
-The reassignment can also happen in a guard. If `palette.Color.RED` matches, the guard replaces
+After `del pkg.colors`, `pkg` is still in scope, but looking up `colors` on it would raise
+`AttributeError`.
+
+`deleted_module.py`:
+
+```py
+import pkg.colors
+
+def describe(value: pkg.colors.Color | None) -> None:
+    del pkg.colors
+    match value:  # snapshot: non-exhaustive-match
+        case None:
+            pass
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: enum variant `Color.RED` is not covered
+ --> src/deleted_module.py:5:11
+  |
+5 |     match value:  # snapshot: non-exhaustive-match
+  |           ^^^^^ Subject has type `Color | None`
+  |
+ ::: src/pkg/colors.py:4:5
+  |
+4 |     RED = 1
+  |     --- enum variant `Color.RED` is not covered
+help: Add a `case` branch for the remaining value
+  |
+6 |         case None:
+  -             pass
+7 +             pass
+8 +         case _:
+9 +             raise NotImplementedError("TODO")
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+A reassignment can also happen in a guard. If `palette.Color.RED` matches, the guard replaces
 `palette.Color` with `None` and returns `False`. Looking up another member in a later `case` would
 then raise `AttributeError`.
 
@@ -3778,3 +3819,69 @@ help: Add a `case` branch for the remaining value
   |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+### Explicit line continuations
+
+The backslash after `pass` joins it to the blank line that follows. Inserting `case False:` before
+that line would put it on the same logical line as `pass`, which is invalid Python.
+
+<!-- fmt:off -->
+
+```py
+def continued_statement(value: bool) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case True:
+            pass \
+
+    print("done")
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: value `False` is not covered
+ --> src/mdtest_snippet.py:2:11
+  |
+2 |     match value:  # snapshot: non-exhaustive-match
+  |           ^^^^^ Subject has type `bool`
+help: Add a `case` branch for the remaining value
+  |
+5 |
+6 +         case False:
+7 +             raise NotImplementedError("TODO")
+8 |     print("done")
+  |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->
+
+The backslash after `case True:` puts `pass` on the same logical line as the header. Copying the
+indentation of `pass` would leave the suggested `raise` level with `case False:`, making the fix
+invalid Python.
+
+<!-- fmt:off -->
+
+```py
+def continued_header(value: bool) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case True: \
+        pass
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: value `False` is not covered
+ --> src/mdtest_snippet.py:8:11
+  |
+8 |     match value:  # snapshot: non-exhaustive-match
+  |           ^^^^^ Subject has type `bool`
+help: Add a `case` branch for the remaining value
+   |
+9  |         case True: \
+   -         pass
+10 +         pass
+11 +         case False:
+12 +             raise NotImplementedError("TODO")
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+<!-- fmt:on -->

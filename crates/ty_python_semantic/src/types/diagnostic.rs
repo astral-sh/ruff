@@ -65,6 +65,8 @@ use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinition
 use ty_python_core::place::{PlaceTable, ScopedPlaceId};
 use ty_python_core::{ProgramFile, global_scope, place_table, use_def_map};
 
+pub(super) mod branch_insertion;
+
 const RUNTIME_CHECKABLE_DOCS_URL: &str =
     "https://docs.python.org/3/library/typing.html#typing.runtime_checkable";
 

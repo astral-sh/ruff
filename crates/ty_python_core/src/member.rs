@@ -47,6 +47,11 @@ impl Member {
         self.flags.contains(MemberFlags::IS_BOUND)
     }
 
+    /// Is the member assigned to or explicitly deleted anywhere in its containing scope?
+    pub const fn is_bound_or_deleted(&self) -> bool {
+        self.is_bound() || self.flags.contains(MemberFlags::IS_DELETED)
+    }
+
     /// Is the place declared in its containing scope?
     pub(crate) fn is_declared(&self) -> bool {
         self.flags.contains(MemberFlags::IS_DECLARED)
@@ -54,6 +59,10 @@ impl Member {
 
     pub(super) fn mark_bound(&mut self) {
         self.insert_flags(MemberFlags::IS_BOUND);
+    }
+
+    pub(super) fn mark_deleted(&mut self) {
+        self.insert_flags(MemberFlags::IS_DELETED);
     }
 
     pub(super) fn mark_declared(&mut self) {
@@ -143,6 +152,7 @@ bitflags! {
         const IS_BOUND              = 1 << 0;
         const IS_DECLARED           = 1 << 1;
         const IS_INSTANCE_ATTRIBUTE = 1 << 2;
+        const IS_DELETED            = 1 << 3;
     }
 }
 
