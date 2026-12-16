@@ -2277,9 +2277,9 @@ fn assignment_declaration_annotation<'db>(
         }
         DefinitionKind::Parameter(parameter) => {
             let parameter = parameter.node(context.module());
-            let kind = match parameter.role {
-                ast::ParameterRole::Vararg => DeclarationKind::VariadicParameter,
-                ast::ParameterRole::Kwarg => DeclarationKind::KeywordVariadicParameter,
+            let kind = match parameter.kind {
+                ast::ParameterKind::Vararg => DeclarationKind::VariadicParameter,
+                ast::ParameterKind::Kwarg => DeclarationKind::KeywordVariadicParameter,
                 _ => DeclarationKind::Regular,
             };
             Some((parameter.annotation()?, kind))

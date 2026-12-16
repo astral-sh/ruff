@@ -29,7 +29,7 @@ Module(
                             Parameter {
                                 range: 8..9,
                                 node_index: NodeIndex(None),
-                                role: PositionalOrKeyword,
+                                kind: PositionalOrKeyword,
                                 name: Identifier {
                                     id: Name("x"),
                                     range: 8..9,
@@ -143,7 +143,7 @@ Module(
                             Parameter {
                                 range: 38..39,
                                 node_index: NodeIndex(None),
-                                role: PositionalOrKeyword,
+                                kind: PositionalOrKeyword,
                                 name: Identifier {
                                     id: Name("x"),
                                     range: 38..39,
@@ -155,7 +155,7 @@ Module(
                             Parameter {
                                 range: 41..42,
                                 node_index: NodeIndex(None),
-                                role: PositionalOrKeyword,
+                                kind: PositionalOrKeyword,
                                 name: Identifier {
                                     id: Name("y"),
                                     range: 41..42,
@@ -167,7 +167,7 @@ Module(
                             Parameter {
                                 range: 44..45,
                                 node_index: NodeIndex(None),
-                                role: PositionalOrKeyword,
+                                kind: PositionalOrKeyword,
                                 name: Identifier {
                                     id: Name("z"),
                                     range: 44..45,

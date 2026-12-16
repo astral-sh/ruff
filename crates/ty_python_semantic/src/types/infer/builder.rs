@@ -1568,11 +1568,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             }
             DefinitionKind::Parameter(parameter) => {
                 let parameter = parameter.node(self.module());
-                match parameter.role {
-                    ast::ParameterRole::Vararg => {
+                match parameter.kind {
+                    ast::ParameterKind::Vararg => {
                         self.infer_variadic_positional_parameter_definition(parameter, definition);
                     }
-                    ast::ParameterRole::Kwarg => {
+                    ast::ParameterKind::Kwarg => {
                         self.infer_variadic_keyword_parameter_definition(parameter, definition);
                     }
                     _ => self.infer_parameter_definition(parameter, Some(definition)),
@@ -8955,14 +8955,14 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
             let parameters = parameters.iter_in_binding_order().map(|node| {
                 let name = node.name.id.clone();
-                let parameter = match node.role {
-                    ast::ParameterRole::PositionalOnly => Parameter::positional_only(Some(name)),
-                    ast::ParameterRole::PositionalOrKeyword => {
+                let parameter = match node.kind {
+                    ast::ParameterKind::PositionalOnly => Parameter::positional_only(Some(name)),
+                    ast::ParameterKind::PositionalOrKeyword => {
                         Parameter::positional_or_keyword(name)
                     }
-                    ast::ParameterRole::KeywordOnly => Parameter::keyword_only(name),
-                    ast::ParameterRole::Vararg => Parameter::variadic(name),
-                    ast::ParameterRole::Kwarg => Parameter::keyword_variadic(name),
+                    ast::ParameterKind::KeywordOnly => Parameter::keyword_only(name),
+                    ast::ParameterKind::Vararg => Parameter::variadic(name),
+                    ast::ParameterKind::Kwarg => Parameter::keyword_variadic(name),
                 }
                 .with_inferred_type(Type::Dynamic(DynamicType::UnknownLambdaParameter));
                 if node.is_variadic() {

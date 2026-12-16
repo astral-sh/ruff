@@ -2757,7 +2757,7 @@ Module(
                                         Parameter {
                                             range: 1676..1681,
                                             node_index: NodeIndex(None),
-                                            role: PositionalOrKeyword,
+                                            kind: PositionalOrKeyword,
                                             name: Identifier {
                                                 id: Name("query"),
                                                 range: 1676..1681,
@@ -3133,7 +3133,7 @@ Module(
                                         Parameter {
                                             range: 1821..1822,
                                             node_index: NodeIndex(None),
-                                            role: PositionalOrKeyword,
+                                            kind: PositionalOrKeyword,
                                             name: Identifier {
                                                 id: Name("x"),
                                                 range: 1821..1822,

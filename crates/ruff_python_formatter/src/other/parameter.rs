@@ -1,5 +1,5 @@
 use ruff_formatter::write;
-use ruff_python_ast::{Parameter, ParameterRole};
+use ruff_python_ast::{Parameter, ParameterKind};
 
 use crate::comments::{leading_comments, trailing_comments};
 use crate::prelude::*;
@@ -12,18 +12,18 @@ impl FormatNodeRule<Parameter> for FormatParameter {
         let Parameter {
             range: _,
             node_index: _,
-            role,
+            kind,
             name,
             annotation,
             default,
         } = item;
 
-        match role {
-            ParameterRole::Vararg => token("*").fmt(f)?,
-            ParameterRole::Kwarg => token("**").fmt(f)?,
-            ParameterRole::PositionalOnly
-            | ParameterRole::PositionalOrKeyword
-            | ParameterRole::KeywordOnly => {}
+        match kind {
+            ParameterKind::Vararg => token("*").fmt(f)?,
+            ParameterKind::Kwarg => token("**").fmt(f)?,
+            ParameterKind::PositionalOnly
+            | ParameterKind::PositionalOrKeyword
+            | ParameterKind::KeywordOnly => {}
         }
 
         name.format().fmt(f)?;
@@ -46,6 +46,24 @@ impl FormatNodeRule<Parameter> for FormatParameter {
             let spacing = annotation.is_some().then_some(space());
             write!(f, [spacing, token("=")])?;
 
+            // Comments on the parameter require a line break after `=`. Comments
+            // inside the default's parentheses are formatted with the expression.
+            // ```python
+            // def f(
+            //     a =  # end-of-line comment
+            //     1,
+            //     b =
+            //     # own-line comment
+            //     2,
+            //     c = (  # end-of-line comment inside parentheses
+            //         3
+            //     ),
+            //     d = (
+            //         # own-line comment inside parentheses
+            //         4
+            //     ),
+            // ): ...
+            // ```
             let comments = f.context().comments().clone();
             let dangling = comments.dangling(item);
             if dangling.is_empty() {

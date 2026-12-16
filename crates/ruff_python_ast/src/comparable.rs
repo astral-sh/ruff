@@ -495,7 +495,7 @@ impl<'a> From<&'a ast::Parameters> for ComparableParametersFields<'a> {
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct ComparableParameter<'a> {
-    role: ast::ParameterRole,
+    kind: ast::ParameterKind,
     name: &'a str,
     annotation: Option<ComparableExpr<'a>>,
     default: Option<ComparableExpr<'a>>,
@@ -504,7 +504,7 @@ struct ComparableParameter<'a> {
 impl<'a> From<&'a ast::Parameter> for ComparableParameter<'a> {
     fn from(parameter: &'a ast::Parameter) -> Self {
         let ast::Parameter {
-            role,
+            kind,
             name,
             annotation,
             default,
@@ -512,7 +512,7 @@ impl<'a> From<&'a ast::Parameter> for ComparableParameter<'a> {
             node_index: _,
         } = parameter;
         Self {
-            role: *role,
+            kind: *kind,
             name: name.as_str(),
             annotation: annotation.as_ref().map(Into::into),
             default: default.as_ref().map(Into::into),

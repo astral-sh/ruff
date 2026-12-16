@@ -29,7 +29,7 @@ Module(
                             Parameter {
                                 range: 8..9,
                                 node_index: NodeIndex(None),
-                                role: PositionalOnly,
+                                kind: PositionalOnly,
                                 name: Identifier {
                                     id: Name("a"),
                                     range: 8..9,
@@ -41,7 +41,7 @@ Module(
                             Parameter {
                                 range: 17..18,
                                 node_index: NodeIndex(None),
-                                role: PositionalOrKeyword,
+                                kind: PositionalOrKeyword,
                                 name: Identifier {
                                     id: Name("b"),
                                     range: 17..18,
@@ -88,7 +88,7 @@ Module(
                             Parameter {
                                 range: 33..34,
                                 node_index: NodeIndex(None),
-                                role: PositionalOnly,
+                                kind: PositionalOnly,
                                 name: Identifier {
                                     id: Name("a"),
                                     range: 33..34,
@@ -100,7 +100,7 @@ Module(
                             Parameter {
                                 range: 39..40,
                                 node_index: NodeIndex(None),
-                                role: PositionalOrKeyword,
+                                kind: PositionalOrKeyword,
                                 name: Identifier {
                                     id: Name("b"),
                                     range: 39..40,
@@ -112,7 +112,7 @@ Module(
                             Parameter {
                                 range: 42..43,
                                 node_index: NodeIndex(None),
-                                role: PositionalOrKeyword,
+                                kind: PositionalOrKeyword,
                                 name: Identifier {
                                     id: Name("c"),
                                     range: 42..43,

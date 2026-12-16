@@ -119,6 +119,8 @@ pub(crate) fn method_receiver_default(checker: &Checker, scope: &Scope) {
         return;
     };
 
+    // Delete through the end of the parameter so the fix removes the parentheses
+    // along with the default value in `self=(None)`.
     let edit = Edit::deletion(
         first_param.range_without_default(checker.tokens()).end(),
         first_param.end(),

@@ -1383,7 +1383,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
                     );
 
                 // Evaluate parameter defaults in the enclosing scope.
-                for default in parameters.iter().filter_map(Parameter::default) {
+                for default in parameters.iter_defaults() {
                     self.visit_expr(default);
                 }
 
@@ -1927,7 +1927,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
             ) => {
                 // Visit the default arguments, but avoid the body, which will be deferred.
                 if let Some(parameters) = parameters {
-                    for default in parameters.iter().filter_map(Parameter::default) {
+                    for default in parameters.iter_defaults() {
                         self.visit_expr(default);
                     }
                 }

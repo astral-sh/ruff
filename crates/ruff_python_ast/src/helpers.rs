@@ -287,8 +287,7 @@ where
             }) => {
                 parameters
                     .iter()
-                    .flat_map(|parameters| parameters.iter())
-                    .filter_map(ast::Parameter::default)
+                    .flat_map(|parameters| parameters.iter_defaults())
                     .any(|default| any_over_expr(default, &mut *func))
                     || any_over_expr(body, func)
             }

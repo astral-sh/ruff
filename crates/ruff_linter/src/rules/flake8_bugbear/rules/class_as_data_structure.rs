@@ -107,11 +107,11 @@ pub(crate) fn class_as_data_structure(checker: &Checker, class_def: &ast::StmtCl
 fn has_dataclass_parameters(parameters: &ast::Parameters, target: PythonVersion) -> bool {
     parameters.iter().enumerate().all(|(index, parameter)| {
         // Dataclasses support keyword-only fields starting in Python 3.10.
-        if target < PythonVersion::PY310 && parameter.role == ast::ParameterRole::KeywordOnly {
+        if target < PythonVersion::PY310 && parameter.is_keyword_only() {
             return false;
         }
         // Every parameter after self must be an annotated field.
-        index == 0 || (!parameter.is_variadic() && parameter.annotation().is_some())
+        index == 0 || (!parameter.is_variadic() && parameter.has_annotation())
     })
 }
 

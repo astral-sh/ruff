@@ -3025,10 +3025,10 @@ pub struct ExceptHandlerExceptHandler {
     pub body: Suite,
 }
 
-/// A parameter's role in a signature, ordered by argument binding order.
+/// The kind of a function or lambda parameter. Variants are listed in argument binding order.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
-pub enum ParameterRole {
+pub enum ParameterKind {
     PositionalOnly,
     PositionalOrKeyword,
     Vararg,
@@ -3037,12 +3037,14 @@ pub enum ParameterRole {
 }
 
 /// A parameter in a function or lambda signature, including any leading stars and default value.
+///
+/// See also [`ast.arg`](https://docs.python.org/3/library/ast.html#ast.arg).
 #[derive(Clone, Debug, PartialEq)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 pub struct Parameter {
     pub range: TextRange,
     pub node_index: AtomicNodeIndex,
-    pub role: ParameterRole,
+    pub kind: ParameterKind,
     pub name: Identifier,
     pub annotation: Option<Box<Expr>>,
     /// Variadic parameters can have a default only in invalid syntax.
@@ -3062,16 +3064,46 @@ impl Parameter {
         self.default.as_deref()
     }
 
+    pub const fn has_annotation(&self) -> bool {
+        self.annotation.is_some()
+    }
+
+    pub const fn has_default(&self) -> bool {
+        self.default.is_some()
+    }
+
+    pub const fn is_positional_only(&self) -> bool {
+        matches!(self.kind, ParameterKind::PositionalOnly)
+    }
+
+    pub const fn is_positional_or_keyword(&self) -> bool {
+        matches!(self.kind, ParameterKind::PositionalOrKeyword)
+    }
+
+    pub const fn is_vararg(&self) -> bool {
+        matches!(self.kind, ParameterKind::Vararg)
+    }
+
+    pub const fn is_keyword_only(&self) -> bool {
+        matches!(self.kind, ParameterKind::KeywordOnly)
+    }
+
+    pub const fn is_kwarg(&self) -> bool {
+        matches!(self.kind, ParameterKind::Kwarg)
+    }
+
     pub const fn is_variadic(&self) -> bool {
-        matches!(self.role, ParameterRole::Vararg | ParameterRole::Kwarg)
+        self.is_vararg() || self.is_kwarg()
     }
 
     /// Returns whether the parameter accepts a positional argument, excluding `*args`.
     pub const fn is_positional(&self) -> bool {
-        matches!(
-            self.role,
-            ParameterRole::PositionalOnly | ParameterRole::PositionalOrKeyword
-        )
+        self.is_positional_only() || self.is_positional_or_keyword()
+    }
+
+    /// Returns whether the parameter accepts a keyword argument, excluding `**kwargs`.
+    pub const fn is_keyword(&self) -> bool {
+        self.is_positional_or_keyword() || self.is_keyword_only()
     }
 
     /// Returns the range through the name or annotation, excluding the default value and its `=`.
@@ -3351,8 +3383,12 @@ pub struct Decorator {
     pub expression: Expr,
 }
 
-/// Parameters of a function or lambda, in source order. The role records which
-/// side of a `/` or `*` separator the parameter belongs to.
+/// Parameters of a function or lambda in source order. Each parameter's kind
+/// records which side of a `/` or `*` separator it belongs to.
+///
+/// Python's [`ast.arguments`](https://docs.python.org/3/library/ast.html#ast.arguments)
+/// stores defaults in separate `defaults` and `kw_defaults` lists. Ruff stores
+/// each default on its [`Parameter`] so visitors can walk the signature in source order.
 #[derive(Clone, Debug, PartialEq, Default)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 pub struct Parameters {
@@ -3367,35 +3403,56 @@ impl Parameters {
         self.items.iter()
     }
 
-    /// Iterates the parameter roles in source order.
-    pub fn roles(
+    /// Iterates the parameter kinds in source order.
+    pub fn kinds(
         &self,
-    ) -> impl DoubleEndedIterator<Item = ParameterRole> + ExactSizeIterator + FusedIterator + Clone
+    ) -> impl DoubleEndedIterator<Item = ParameterKind> + ExactSizeIterator + FusedIterator + Clone
     {
-        self.iter().map(|p| p.role)
+        self.iter().map(|p| p.kind)
+    }
+
+    /// Iterates all default expressions in source order, including invalid defaults on variadics.
+    pub fn iter_defaults(&self) -> impl DoubleEndedIterator<Item = &Expr> + Clone {
+        self.iter().filter_map(Parameter::default)
+    }
+
+    /// Iterates all parameter annotations in source order.
+    pub fn iter_annotations(&self) -> impl DoubleEndedIterator<Item = &Expr> + Clone {
+        self.iter().filter_map(Parameter::annotation)
+    }
+
+    /// Returns whether any written parameter has a default expression.
+    pub fn has_defaults(&self) -> bool {
+        self.iter().any(Parameter::has_default)
+    }
+
+    /// Returns whether any parameters are positional-only because they precede a `/`.
+    pub fn has_positional_only(&self) -> bool {
+        // The parser marks every positional parameter before the first `/`, even during recovery.
+        self.first_positional()
+            .is_some_and(Parameter::is_positional_only)
     }
 
     /// Iterates parameters that accept either positional or keyword arguments.
     pub fn iter_positional_or_keyword(
         &self,
     ) -> impl DoubleEndedIterator<Item = &Parameter> + Clone {
-        self.iter()
-            .filter(|p| p.role == ParameterRole::PositionalOrKeyword)
+        self.iter().filter(|p| p.is_positional_or_keyword())
     }
 
     /// Iterates parameters that accept only keyword arguments.
     pub fn iter_keyword_only(&self) -> impl DoubleEndedIterator<Item = &Parameter> + Clone {
-        self.iter().filter(|p| p.role == ParameterRole::KeywordOnly)
+        self.iter().filter(|p| p.is_keyword_only())
     }
 
     /// Returns the first `*args` parameter, even if error recovery preserved more than one.
     pub fn vararg(&self) -> Option<&Parameter> {
-        self.iter().find(|p| p.role == ParameterRole::Vararg)
+        self.iter().find(|p| p.is_vararg())
     }
 
     /// Returns the last `**kwargs` parameter, even if error recovery preserved more than one.
     pub fn kwarg(&self) -> Option<&Parameter> {
-        self.iter().rfind(|p| p.role == ParameterRole::Kwarg)
+        self.iter().rfind(|p| p.is_kwarg())
     }
 
     /// Returns the first parameter that can receive a positional argument.
@@ -3403,7 +3460,7 @@ impl Parameters {
         // Recovery can put `**kwargs` before a positional parameter. After a bare `*`
         // or `*args`, the parser treats all remaining named parameters as keyword-only.
         self.iter()
-            .find(|p| p.role != ParameterRole::Kwarg)
+            .find(|p| !p.is_kwarg())
             .filter(|p| p.is_positional())
     }
 
@@ -3414,17 +3471,17 @@ impl Parameters {
 
     /// Iterates parameters that can receive keyword arguments, excluding `**kwargs`.
     pub fn iter_keywords(&self) -> impl DoubleEndedIterator<Item = &Parameter> + Clone {
-        self.iter().filter(|p| {
-            matches!(
-                p.role,
-                ParameterRole::PositionalOrKeyword | ParameterRole::KeywordOnly
-            )
-        })
+        self.iter().filter(|p| p.is_keyword())
     }
 
     /// Iterates all parameters except `*args` and `**kwargs`.
     pub fn iter_non_variadic_params(&self) -> impl DoubleEndedIterator<Item = &Parameter> {
         self.iter().filter(|p| !p.is_variadic())
+    }
+
+    /// Returns the first non-variadic parameter, which may be keyword-only.
+    pub fn first_non_variadic(&self) -> Option<&Parameter> {
+        self.iter_non_variadic_params().next()
     }
 
     /// Visits non-variadic parameters and returns the first `*args` and last `**kwargs`.
@@ -3436,14 +3493,14 @@ impl Parameters {
         let mut vararg = None;
         let mut kwarg = None;
         for parameter in &self.items {
-            match parameter.role {
-                ParameterRole::Vararg => {
+            match parameter.kind {
+                ParameterKind::Vararg => {
                     vararg.get_or_insert(parameter);
                 }
-                ParameterRole::Kwarg => kwarg = Some(parameter),
-                ParameterRole::PositionalOnly
-                | ParameterRole::PositionalOrKeyword
-                | ParameterRole::KeywordOnly => non_variadic(parameter),
+                ParameterKind::Kwarg => kwarg = Some(parameter),
+                ParameterKind::PositionalOnly
+                | ParameterKind::PositionalOrKeyword
+                | ParameterKind::KeywordOnly => non_variadic(parameter),
             }
         }
         (vararg, kwarg)
@@ -3462,6 +3519,7 @@ impl Parameters {
         item.range().contains_range(range).then_some(item)
     }
 
+    /// Returns the first parameter with this name, excluding `*args` and `**kwargs`.
     pub fn find(&self, name: &str) -> Option<&Parameter> {
         self.iter_non_variadic_params()
             .find(|p| p.name.as_str() == name)
@@ -3480,14 +3538,14 @@ impl Parameters {
         // Only malformed signatures need regrouping. In `def f(**kw, x)`, `x`
         // still occupies the first positional slot, even though it follows `**kw`.
         if self.iter().is_sorted_by(|left, right| {
-            left.role < right.role || (left.role == right.role && !left.is_variadic())
+            left.kind < right.kind || (left.kind == right.kind && !left.is_variadic())
         }) {
             return itertools::Either::Left(self.iter());
         }
 
         itertools::Either::Right(
             self.iter()
-                .filter(|p| p.role == ParameterRole::PositionalOnly)
+                .filter(|p| p.is_positional_only())
                 .chain(self.iter_positional_or_keyword())
                 .chain(self.vararg())
                 .chain(self.iter_keyword_only())

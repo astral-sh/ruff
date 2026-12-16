@@ -5,7 +5,7 @@ use crate::{FixAvailability, Violation};
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::{
-    Arguments, Expr, ExprAttribute, ExprCall, Identifier, ParameterRole, StmtFunctionDef,
+    Arguments, Expr, ExprAttribute, ExprCall, Identifier, ParameterKind, StmtFunctionDef,
 };
 use ruff_python_semantic::Modules;
 use ruff_python_semantic::analyze::typing;
@@ -122,8 +122,8 @@ pub(crate) fn airflow_3_incompatible_method_signature_def(
         let mut positional_count = 0;
         let mut has_ti_key = false;
         for parameter in function_def.parameters.as_ref() {
-            match parameter.role {
-                ParameterRole::PositionalOnly | ParameterRole::PositionalOrKeyword => {
+            match parameter.kind {
+                ParameterKind::PositionalOnly | ParameterKind::PositionalOrKeyword => {
                     positional_count += 1;
                     if positional_count == 3 {
                         has_ti_key = parameter.name().as_str() == "ti_key";
@@ -131,7 +131,7 @@ pub(crate) fn airflow_3_incompatible_method_signature_def(
                         break;
                     }
                 }
-                ParameterRole::KeywordOnly if positional_count < 3 => {
+                ParameterKind::KeywordOnly if positional_count < 3 => {
                     has_ti_key |= parameter.name().as_str() == "ti_key";
                 }
                 _ => {}

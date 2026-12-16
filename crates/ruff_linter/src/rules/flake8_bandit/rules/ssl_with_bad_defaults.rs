@@ -51,11 +51,7 @@ impl Violation for SslWithBadDefaults {
 
 /// S503
 pub(crate) fn ssl_with_bad_defaults(checker: &Checker, function_def: &StmtFunctionDef) {
-    for default in function_def
-        .parameters
-        .iter()
-        .filter_map(ast::Parameter::default)
-    {
+    for default in function_def.parameters.iter_defaults() {
         match default {
             Expr::Name(ast::ExprName { id, range, .. }) if is_insecure_protocol(id.as_str()) => {
                 checker.report_diagnostic(

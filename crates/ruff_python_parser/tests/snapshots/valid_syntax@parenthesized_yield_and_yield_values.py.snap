@@ -29,7 +29,7 @@ Module(
                             Parameter {
                                 range: 13..17,
                                 node_index: NodeIndex(None),
-                                role: PositionalOrKeyword,
+                                kind: PositionalOrKeyword,
                                 name: Identifier {
                                     id: Name("flag"),
                                     range: 13..17,
@@ -41,7 +41,7 @@ Module(
                             Parameter {
                                 range: 19..24,
                                 node_index: NodeIndex(None),
-                                role: PositionalOrKeyword,
+                                kind: PositionalOrKeyword,
                                 name: Identifier {
                                     id: Name("items"),
                                     range: 19..24,

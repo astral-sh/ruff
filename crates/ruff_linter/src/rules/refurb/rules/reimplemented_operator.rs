@@ -455,7 +455,7 @@ fn match_arguments(
 /// the argument has a default, it is not considered the same as any expression; if both match the
 /// same name, they are considered the same.
 fn is_same_expression(param: &ast::Parameter, expr: &Expr) -> bool {
-    if param.default.is_some() {
+    if param.has_default() {
         false
     } else if let Expr::Name(name) = expr {
         name.id == param.name().as_str()

@@ -3175,11 +3175,17 @@ impl<'src> Parser<'src> {
     }
 
     /// Parses one parameter, including its annotation and default value if present.
+    ///
+    /// Only `*args` allows a starred annotation (`param_no_default_star_annotation`
+    /// in the [Python grammar]). For error recovery, keep defaults on `*args` and
+    /// `**kwargs` even though the grammar disallows them.
+    ///
+    /// [Python grammar]: https://docs.python.org/3/reference/grammar.html
     fn parse_parameter(
         &mut self,
         start: TextSize,
         function_kind: FunctionKind,
-        role: ast::ParameterRole,
+        kind: ast::ParameterKind,
     ) -> ast::Parameter {
         let name = self.parse_identifier();
 
@@ -3188,7 +3194,7 @@ impl<'src> Parser<'src> {
         let annotation = match function_kind {
             FunctionKind::FunctionDef if self.eat(TokenKind::Colon) => {
                 if self.at_expr() {
-                    let parsed_expr = if role == ast::ParameterRole::Vararg {
+                    let parsed_expr = if kind == ast::ParameterKind::Vararg {
                         // test_ok param_with_star_annotation
                         // def foo(*args: *int | str): ...
                         // def foo(*args: *(int or str)): ...
@@ -3263,9 +3269,8 @@ impl<'src> Parser<'src> {
             // def foo(a, *args=(1, 2)): ...
 
             // test_err params_variadic_defaults_recovery
-            // def f(*args=1, x=2, **kwargs=3): ...
             // lambda *args=1, x=2, **kwargs=3: x
-            if matches!(role, ast::ParameterRole::Vararg | ast::ParameterRole::Kwarg) {
+            if matches!(kind, ast::ParameterKind::Vararg | ast::ParameterKind::Kwarg) {
                 self.add_error(
                     ParseErrorType::VarParameterWithDefault,
                     self.current_token_range(),
@@ -3300,7 +3305,7 @@ impl<'src> Parser<'src> {
 
         ast::Parameter {
             range: self.node_range(start),
-            role,
+            kind,
             name,
             annotation,
             default,
@@ -3351,7 +3356,7 @@ impl<'src> Parser<'src> {
                         let param = parser.parse_parameter(
                             param_start,
                             function_kind,
-                            ast::ParameterRole::Vararg,
+                            ast::ParameterKind::Vararg,
                         );
 
                         if seen_keyword_only_separator || seen_vararg {
@@ -3409,7 +3414,7 @@ impl<'src> Parser<'src> {
                     let param = parser.parse_parameter(
                         param_start,
                         function_kind,
-                        ast::ParameterRole::Kwarg,
+                        ast::ParameterKind::Kwarg,
                     );
 
                     if seen_kwarg {
@@ -3504,16 +3509,16 @@ impl<'src> Parser<'src> {
                     last_keyword_only_separator_range = None;
                 }
                 _ if parser.at_identifier_or_soft_keyword() => {
-                    let role = if seen_keyword_only_separator || seen_vararg {
-                        ast::ParameterRole::KeywordOnly
+                    let kind = if seen_keyword_only_separator || seen_vararg {
+                        ast::ParameterKind::KeywordOnly
                     } else {
-                        ast::ParameterRole::PositionalOrKeyword
+                        ast::ParameterKind::PositionalOrKeyword
                     };
-                    let param = parser.parse_parameter(param_start, function_kind, role);
+                    let param = parser.parse_parameter(param_start, function_kind, kind);
 
                     // TODO(dhruvmanila): Pyright seems to only highlight the first non-default argument
                     // https://github.com/microsoft/pyright/blob/3b70417dd549f6663b8f86a76f75d8dfd450f4a8/packages/pyright-internal/src/parser/parser.ts#L2038-L2042
-                    if param.default.is_none()
+                    if !param.has_default()
                         && seen_default_param
                         && !seen_keyword_only_separator
                         && !seen_vararg
@@ -3527,7 +3532,7 @@ impl<'src> Parser<'src> {
                         parser.add_error(ParseErrorType::NonDefaultParamAfterDefaultParam, &param);
                     }
 
-                    seen_default_param |= param.default.is_some();
+                    seen_default_param |= param.has_default();
 
                     if seen_keyword_only_separator {
                         seen_keyword_only_param_after_separator = true;
@@ -3561,8 +3566,8 @@ impl<'src> Parser<'src> {
         let mut items: Vec<ast::Parameter> = self.parameter_scratch.take(snapshot);
         if let Some(slash) = slash_index {
             for parameter in &mut items[..slash] {
-                if parameter.role == ast::ParameterRole::PositionalOrKeyword {
-                    parameter.role = ast::ParameterRole::PositionalOnly;
+                if parameter.is_positional_or_keyword() {
+                    parameter.kind = ast::ParameterKind::PositionalOnly;
                 }
             }
         }

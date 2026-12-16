@@ -372,10 +372,7 @@ fn check_legacy_positional_only_convention<'db>(
 
     // If the function has any PEP-570 positional-only parameters,
     // assume that `__`-prefixed parameters are not meant to be positional-only
-    if ast_parameters
-        .roles()
-        .any(|role| role == ast::ParameterRole::PositionalOnly)
-    {
+    if ast_parameters.has_positional_only() {
         return;
     }
     let parsed_parameters = signature.parameters();

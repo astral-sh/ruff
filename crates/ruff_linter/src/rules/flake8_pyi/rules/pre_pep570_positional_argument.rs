@@ -1,6 +1,5 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast as ast;
-use ruff_python_ast::ParameterRole;
 use ruff_python_ast::identifier::Identifier;
 use ruff_python_semantic::analyze::function_type;
 
@@ -68,7 +67,7 @@ pub(crate) fn pep_484_positional_parameter(checker: &Checker, function_def: &ast
     let Some(first) = positional.next() else {
         return;
     };
-    if first.role == ParameterRole::PositionalOnly {
+    if first.is_positional_only() {
         return;
     }
 

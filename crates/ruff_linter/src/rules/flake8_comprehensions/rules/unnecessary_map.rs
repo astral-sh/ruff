@@ -228,7 +228,7 @@ fn lambda_contains_yield(expr: &Expr) -> bool {
 /// A lambda as the first argument to `map()` has the "expected" arity when:
 ///
 /// * It has exactly one parameter
-/// * That parameter is not variadic
+/// * That parameter is positional-or-keyword
 /// * That parameter does not have a default value
 fn lambda_has_expected_arity(lambda: &ExprLambda) -> bool {
     let Some(parameters) = lambda.parameters.as_deref() else {
@@ -239,7 +239,7 @@ fn lambda_has_expected_arity(lambda: &ExprLambda) -> bool {
         return false;
     };
 
-    if parameter.role != ast::ParameterRole::PositionalOrKeyword || parameter.default.is_some() {
+    if !parameter.is_positional_or_keyword() || parameter.has_default() {
         return false;
     }
     if late_binding(parameters, &lambda.body) {

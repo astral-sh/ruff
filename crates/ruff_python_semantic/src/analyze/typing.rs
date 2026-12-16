@@ -3,7 +3,7 @@
 use ruff_python_ast::helpers::{any_over_expr, map_subscript};
 use ruff_python_ast::name::QualifiedName;
 use ruff_python_ast::{
-    self as ast, Expr, ExprCall, ExprName, Operator, ParameterRole, Stmt, StmtAssign,
+    self as ast, Expr, ExprCall, ExprName, Operator, ParameterKind, Stmt, StmtAssign,
 };
 use ruff_python_stdlib::typing::{
     as_pep_585_generic, is_immutable_generic_type, is_immutable_non_generic_type,
@@ -717,12 +717,12 @@ pub fn check_type<T: TypeChecker>(binding: &Binding, semantic: &SemanticModel) -
                 }
                 // In `def f(*args: int, **kwargs: str)`, the annotations describe the
                 // elements, while `args` and `kwargs` themselves are a tuple and a dict.
-                match param.role {
-                    ParameterRole::Vararg => T::match_variadic_type(PythonType::Tuple),
-                    ParameterRole::Kwarg => T::match_variadic_type(PythonType::Dict),
-                    ParameterRole::PositionalOnly
-                    | ParameterRole::PositionalOrKeyword
-                    | ParameterRole::KeywordOnly => param
+                match param.kind {
+                    ParameterKind::Vararg => T::match_variadic_type(PythonType::Tuple),
+                    ParameterKind::Kwarg => T::match_variadic_type(PythonType::Dict),
+                    ParameterKind::PositionalOnly
+                    | ParameterKind::PositionalOrKeyword
+                    | ParameterKind::KeywordOnly => param
                         .annotation()
                         .is_some_and(|annotation| T::match_annotation(annotation, semantic)),
                 }

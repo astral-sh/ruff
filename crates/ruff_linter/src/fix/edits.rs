@@ -352,20 +352,20 @@ pub(crate) fn add_parameter(
     let mut last_positional_only = None;
     let mut separator = None;
     for arg in parameters.iter().rev() {
-        match arg.role {
-            ast::ParameterRole::PositionalOrKeyword => {
-                if arg.default.is_none() {
+        match arg.kind {
+            ast::ParameterKind::PositionalOrKeyword => {
+                if !arg.has_default() {
                     return Some(Edit::insertion(format!(", {parameter}"), arg.end()));
                 }
                 first_regular = Some(arg);
             }
-            ast::ParameterRole::PositionalOnly => {
+            ast::ParameterKind::PositionalOnly => {
                 last_positional_only.get_or_insert(arg);
             }
-            ast::ParameterRole::Vararg | ast::ParameterRole::KeywordOnly => {
+            ast::ParameterKind::Vararg | ast::ParameterKind::KeywordOnly => {
                 separator = Some(SimpleTokenKind::Star);
             }
-            ast::ParameterRole::Kwarg => {
+            ast::ParameterKind::Kwarg => {
                 separator.get_or_insert(SimpleTokenKind::DoubleStar);
             }
         }
@@ -373,7 +373,7 @@ pub(crate) fn add_parameter(
 
     // The default requirement carries through the `/` separator. If the last
     // positional-only parameter has a default, a required parameter cannot follow it.
-    if last_positional_only.is_some_and(|arg| arg.default.is_some()) {
+    if last_positional_only.is_some_and(ast::Parameter::has_default) {
         return None;
     }
     if let Some(first) = first_regular {

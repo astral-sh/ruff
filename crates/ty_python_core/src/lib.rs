@@ -1697,14 +1697,14 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
             .unwrap();
         assert_matches!(
             args_binding.kind(&db),
-            DefinitionKind::Parameter(parameter) if parameter.node(&module).role == ast::ParameterRole::Vararg
+            DefinitionKind::Parameter(parameter) if parameter.node(&module).is_vararg()
         );
         let kwargs_binding = use_def
             .first_public_binding(function_table.symbol_id("kwargs").expect("symbol exists"))
             .unwrap();
         assert_matches!(
             kwargs_binding.kind(&db),
-            DefinitionKind::Parameter(parameter) if parameter.node(&module).role == ast::ParameterRole::Kwarg
+            DefinitionKind::Parameter(parameter) if parameter.node(&module).is_kwarg()
         );
     }
 
@@ -1801,7 +1801,7 @@ def i(): 'doc'; pass; ...; ...
                 assert_eq!(use_def.first_public_binding(symbol), Some(definition));
                 assert_eq!(
                     use_def.first_public_declaration(symbol),
-                    parameter.annotation().map(|_| definition),
+                    parameter.has_annotation().then_some(definition),
                 );
                 assert_eq!(
                     use_def
@@ -1857,7 +1857,7 @@ def i(): 'doc'; pass; ...; ...
             DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
                 index: 3,
                 parameter, ..
-            }) if parameter.node(&module).role == ast::ParameterRole::Vararg
+            }) if parameter.node(&module).is_vararg()
         );
         let kwargs_binding = use_def
             .first_public_binding(lambda_table.symbol_id("kwargs").expect("symbol exists"))
@@ -1867,7 +1867,7 @@ def i(): 'doc'; pass; ...; ...
             DefinitionKind::LambdaParameter(LambdaParameterDefinitionNodeKind {
                 index: 5,
                 parameter, ..
-            }) if parameter.node(&module).role == ast::ParameterRole::Kwarg
+            }) if parameter.node(&module).is_kwarg()
         );
     }
 

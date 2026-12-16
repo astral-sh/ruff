@@ -1,7 +1,7 @@
 use std::fmt::{Display, Formatter};
 
 use ruff_python_ast::{
-    Expr, ExprBinOp, ExprSubscript, ExprTuple, Operator, Parameter, ParameterRole, Parameters,
+    Expr, ExprBinOp, ExprSubscript, ExprTuple, Operator, Parameter, ParameterKind, Parameters,
     Stmt, StmtClassDef, StmtFunctionDef,
 };
 use smallvec::SmallVec;
@@ -181,14 +181,14 @@ pub(crate) fn bad_exit_annotation(checker: &Checker, function: &StmtFunctionDef)
 
     // Every additional positional argument and every keyword-only argument must have a default.
     for parameter in remaining {
-        let error_kind = match parameter.role {
-            ParameterRole::PositionalOnly | ParameterRole::PositionalOrKeyword => {
+        let error_kind = match parameter.kind {
+            ParameterKind::PositionalOnly | ParameterKind::PositionalOrKeyword => {
                 ErrorKind::ArgsAfterFirstFourMustHaveDefault
             }
-            ParameterRole::KeywordOnly => ErrorKind::AllKwargsMustHaveDefault,
-            ParameterRole::Vararg | ParameterRole::Kwarg => continue,
+            ParameterKind::KeywordOnly => ErrorKind::AllKwargsMustHaveDefault,
+            ParameterKind::Vararg | ParameterKind::Kwarg => continue,
         };
-        if parameter.default.is_none() {
+        if !parameter.has_default() {
             checker.report_diagnostic(
                 BadExitAnnotation {
                     func_kind,
@@ -210,7 +210,7 @@ fn check_short_args_list(
     parameters_range: TextRange,
     func_kind: FuncKind,
 ) {
-    if let Some(varargs) = next.filter(|p| p.role == ParameterRole::Vararg) {
+    if let Some(varargs) = next.filter(|p| p.is_vararg()) {
         if let Some(annotation) = varargs.annotation().filter(|ann| {
             !checker.match_maybe_stringized_annotation(ann, |expr| {
                 is_object_or_unused(expr, checker.semantic())

@@ -1397,23 +1397,21 @@ impl<'a> Generator<'a> {
 
     fn unparse_parameters(&mut self, parameters: &Parameters) {
         let mut first = true;
-        let slash_after = parameters
-            .roles()
-            .rposition(|role| role == ast::ParameterRole::PositionalOnly);
+        let slash_after = parameters.iter().rposition(Parameter::is_positional_only);
         let mut seen_star = false;
 
         for (index, parameter) in parameters.iter().enumerate() {
             self.p_delim(&mut first, ", ");
-            match parameter.role {
-                ast::ParameterRole::Vararg => {
+            match parameter.kind {
+                ast::ParameterKind::Vararg => {
                     self.p("*");
                     seen_star = true;
                 }
-                ast::ParameterRole::KeywordOnly if !seen_star => {
+                ast::ParameterKind::KeywordOnly if !seen_star => {
                     self.p("*, ");
                     seen_star = true;
                 }
-                ast::ParameterRole::Kwarg => self.p("**"),
+                ast::ParameterKind::Kwarg => self.p("**"),
                 _ => {}
             }
             self.unparse_parameter(parameter);

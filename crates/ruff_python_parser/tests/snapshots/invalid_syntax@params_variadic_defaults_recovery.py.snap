@@ -8,129 +8,28 @@ input_file: crates/ruff_python_parser/resources/inline/err/params_variadic_defau
 Module(
     ModModule {
         node_index: NodeIndex(None),
-        range: 0..72,
+        range: 0..35,
         body: [
-            FunctionDef(
-                StmtFunctionDef {
-                    node_index: NodeIndex(None),
-                    range: 0..36,
-                    is_async: false,
-                    decorator_list: [],
-                    name: Identifier {
-                        id: Name("f"),
-                        range: 4..5,
-                        node_index: NodeIndex(None),
-                    },
-                    type_params: None,
-                    parameters: Parameters {
-                        range: 5..31,
-                        node_index: NodeIndex(None),
-                        items: [
-                            Parameter {
-                                range: 6..13,
-                                node_index: NodeIndex(None),
-                                role: Vararg,
-                                name: Identifier {
-                                    id: Name("args"),
-                                    range: 7..11,
-                                    node_index: NodeIndex(None),
-                                },
-                                annotation: None,
-                                default: Some(
-                                    NumberLiteral(
-                                        ExprNumberLiteral {
-                                            node_index: NodeIndex(None),
-                                            range: 12..13,
-                                            value: Int(
-                                                1,
-                                            ),
-                                        },
-                                    ),
-                                ),
-                            },
-                            Parameter {
-                                range: 15..18,
-                                node_index: NodeIndex(None),
-                                role: KeywordOnly,
-                                name: Identifier {
-                                    id: Name("x"),
-                                    range: 15..16,
-                                    node_index: NodeIndex(None),
-                                },
-                                annotation: None,
-                                default: Some(
-                                    NumberLiteral(
-                                        ExprNumberLiteral {
-                                            node_index: NodeIndex(None),
-                                            range: 17..18,
-                                            value: Int(
-                                                2,
-                                            ),
-                                        },
-                                    ),
-                                ),
-                            },
-                            Parameter {
-                                range: 20..30,
-                                node_index: NodeIndex(None),
-                                role: Kwarg,
-                                name: Identifier {
-                                    id: Name("kwargs"),
-                                    range: 22..28,
-                                    node_index: NodeIndex(None),
-                                },
-                                annotation: None,
-                                default: Some(
-                                    NumberLiteral(
-                                        ExprNumberLiteral {
-                                            node_index: NodeIndex(None),
-                                            range: 29..30,
-                                            value: Int(
-                                                3,
-                                            ),
-                                        },
-                                    ),
-                                ),
-                            },
-                        ],
-                    },
-                    returns: None,
-                    body: [
-                        Expr(
-                            StmtExpr {
-                                node_index: NodeIndex(None),
-                                range: 33..36,
-                                value: EllipsisLiteral(
-                                    ExprEllipsisLiteral {
-                                        node_index: NodeIndex(None),
-                                        range: 33..36,
-                                    },
-                                ),
-                            },
-                        ),
-                    ],
-                },
-            ),
             Expr(
                 StmtExpr {
                     node_index: NodeIndex(None),
-                    range: 37..71,
+                    range: 0..34,
                     value: Lambda(
                         ExprLambda {
                             node_index: NodeIndex(None),
-                            range: 37..71,
+                            range: 0..34,
                             parameters: Some(
                                 Parameters {
-                                    range: 44..68,
+                                    range: 7..31,
                                     node_index: NodeIndex(None),
                                     items: [
                                         Parameter {
-                                            range: 44..51,
+                                            range: 7..14,
                                             node_index: NodeIndex(None),
-                                            role: Vararg,
+                                            kind: Vararg,
                                             name: Identifier {
                                                 id: Name("args"),
-                                                range: 45..49,
+                                                range: 8..12,
                                                 node_index: NodeIndex(None),
                                             },
                                             annotation: None,
@@ -138,7 +37,7 @@ Module(
                                                 NumberLiteral(
                                                     ExprNumberLiteral {
                                                         node_index: NodeIndex(None),
-                                                        range: 50..51,
+                                                        range: 13..14,
                                                         value: Int(
                                                             1,
                                                         ),
@@ -147,12 +46,12 @@ Module(
                                             ),
                                         },
                                         Parameter {
-                                            range: 53..56,
+                                            range: 16..19,
                                             node_index: NodeIndex(None),
-                                            role: KeywordOnly,
+                                            kind: KeywordOnly,
                                             name: Identifier {
                                                 id: Name("x"),
-                                                range: 53..54,
+                                                range: 16..17,
                                                 node_index: NodeIndex(None),
                                             },
                                             annotation: None,
@@ -160,7 +59,7 @@ Module(
                                                 NumberLiteral(
                                                     ExprNumberLiteral {
                                                         node_index: NodeIndex(None),
-                                                        range: 55..56,
+                                                        range: 18..19,
                                                         value: Int(
                                                             2,
                                                         ),
@@ -169,12 +68,12 @@ Module(
                                             ),
                                         },
                                         Parameter {
-                                            range: 58..68,
+                                            range: 21..31,
                                             node_index: NodeIndex(None),
-                                            role: Kwarg,
+                                            kind: Kwarg,
                                             name: Identifier {
                                                 id: Name("kwargs"),
-                                                range: 60..66,
+                                                range: 23..29,
                                                 node_index: NodeIndex(None),
                                             },
                                             annotation: None,
@@ -182,7 +81,7 @@ Module(
                                                 NumberLiteral(
                                                     ExprNumberLiteral {
                                                         node_index: NodeIndex(None),
-                                                        range: 67..68,
+                                                        range: 30..31,
                                                         value: Int(
                                                             3,
                                                         ),
@@ -196,7 +95,7 @@ Module(
                             body: Name(
                                 ExprName {
                                     node_index: NodeIndex(None),
-                                    range: 70..71,
+                                    range: 33..34,
                                     id: Name("x"),
                                     ctx: Load,
                                 },
@@ -212,26 +111,10 @@ Module(
 ## Errors
 
   |
-1 | def f(*args=1, x=2, **kwargs=3): ...
-  |            ^ Syntax Error: Parameter with `*` or `**` cannot have default value
-2 | lambda *args=1, x=2, **kwargs=3: x
-  |
-
-
-  |
-1 | def f(*args=1, x=2, **kwargs=3): ...
-  |                             ^ Syntax Error: Parameter with `*` or `**` cannot have default value
-2 | lambda *args=1, x=2, **kwargs=3: x
-  |
-
-
-  |
-1 | def f(*args=1, x=2, **kwargs=3): ...
-2 | lambda *args=1, x=2, **kwargs=3: x
+1 | lambda *args=1, x=2, **kwargs=3: x
   |             ^ Syntax Error: Parameter with `*` or `**` cannot have default value
 
 
   |
-1 | def f(*args=1, x=2, **kwargs=3): ...
-2 | lambda *args=1, x=2, **kwargs=3: x
+1 | lambda *args=1, x=2, **kwargs=3: x
   |                              ^ Syntax Error: Parameter with `*` or `**` cannot have default value

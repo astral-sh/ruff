@@ -29,7 +29,7 @@ Module(
                             Parameter {
                                 range: 8..16,
                                 node_index: NodeIndex(None),
-                                role: Vararg,
+                                kind: Vararg,
                                 name: Identifier {
                                     id: Name("args"),
                                     range: 9..13,
@@ -92,7 +92,7 @@ Module(
                             Parameter {
                                 range: 31..51,
                                 node_index: NodeIndex(None),
-                                role: Vararg,
+                                kind: Vararg,
                                 name: Identifier {
                                     id: Name("args"),
                                     range: 32..36,
@@ -170,7 +170,7 @@ Module(
                             Parameter {
                                 range: 66..84,
                                 node_index: NodeIndex(None),
-                                role: Vararg,
+                                kind: Vararg,
                                 name: Identifier {
                                     id: Name("args"),
                                     range: 67..71,
@@ -250,7 +250,7 @@ Module(
                             Parameter {
                                 range: 99..114,
                                 node_index: NodeIndex(None),
-                                role: Vararg,
+                                kind: Vararg,
                                 name: Identifier {
                                     id: Name("args"),
                                     range: 100..104,

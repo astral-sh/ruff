@@ -671,7 +671,7 @@ pub fn walk_arguments<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, arguments: &
 
 pub fn walk_parameters<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, parameters: &'a Parameters) {
     // Defaults are evaluated before annotations.
-    for default in parameters.iter().filter_map(Parameter::default) {
+    for default in parameters.iter_defaults() {
         visitor.visit_expr(default);
     }
 

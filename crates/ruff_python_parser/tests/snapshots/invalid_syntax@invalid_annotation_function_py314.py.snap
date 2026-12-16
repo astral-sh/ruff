@@ -87,7 +87,7 @@ Module(
                             Parameter {
                                 range: 75..88,
                                 node_index: NodeIndex(None),
-                                role: PositionalOrKeyword,
+                                kind: PositionalOrKeyword,
                                 name: Identifier {
                                     id: Name("arg"),
                                     range: 75..78,
@@ -177,7 +177,7 @@ Module(
                                         Parameter {
                                             range: 118..130,
                                             node_index: NodeIndex(None),
-                                            role: PositionalOrKeyword,
+                                            kind: PositionalOrKeyword,
                                             name: Identifier {
                                                 id: Name("x"),
                                                 range: 118..119,
@@ -294,7 +294,7 @@ Module(
                                         Parameter {
                                             range: 177..194,
                                             node_index: NodeIndex(None),
-                                            role: PositionalOrKeyword,
+                                            kind: PositionalOrKeyword,
                                             name: Identifier {
                                                 id: Name("x"),
                                                 range: 177..178,
@@ -479,7 +479,7 @@ Module(
                                         Parameter {
                                             range: 295..309,
                                             node_index: NodeIndex(None),
-                                            role: PositionalOrKeyword,
+                                            kind: PositionalOrKeyword,
                                             name: Identifier {
                                                 id: Name("arg"),
                                                 range: 295..298,

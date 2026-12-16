@@ -117,7 +117,7 @@ Module(
                             Parameter {
                                 range: 91..100,
                                 node_index: NodeIndex(None),
-                                role: PositionalOrKeyword,
+                                kind: PositionalOrKeyword,
                                 name: Identifier {
                                     id: Name("__debug__"),
                                     range: 91..100,
@@ -161,7 +161,7 @@ Module(
                                         Parameter {
                                             range: 132..141,
                                             node_index: NodeIndex(None),
-                                            role: PositionalOrKeyword,
+                                            kind: PositionalOrKeyword,
                                             name: Identifier {
                                                 id: Name("__debug__"),
                                                 range: 132..141,

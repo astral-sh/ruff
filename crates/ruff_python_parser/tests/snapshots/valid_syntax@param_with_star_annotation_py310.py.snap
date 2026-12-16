@@ -66,7 +66,7 @@ Module(
                             Parameter {
                                 range: 215..224,
                                 node_index: NodeIndex(None),
-                                role: Vararg,
+                                kind: Vararg,
                                 name: Identifier {
                                     id: Name("args"),
                                     range: 216..220,
@@ -122,7 +122,7 @@ Module(
                             Parameter {
                                 range: 239..289,
                                 node_index: NodeIndex(None),
-                                role: Vararg,
+                                kind: Vararg,
                                 name: Identifier {
                                     id: Name("x"),
                                     range: 240..241,
@@ -206,7 +206,7 @@ Module(
                             Parameter {
                                 range: 304..361,
                                 node_index: NodeIndex(None),
-                                role: Vararg,
+                                kind: Vararg,
                                 name: Identifier {
                                     id: Name("x"),
                                     range: 305..306,
@@ -308,7 +308,7 @@ Module(
                             Parameter {
                                 range: 376..386,
                                 node_index: NodeIndex(None),
-                                role: Vararg,
+                                kind: Vararg,
                                 name: Identifier {
                                     id: Name("args"),
                                     range: 377..381,
@@ -329,7 +329,7 @@ Module(
                             Parameter {
                                 range: 388..399,
                                 node_index: NodeIndex(None),
-                                role: Kwarg,
+                                kind: Kwarg,
                                 name: Identifier {
                                     id: Name("kwds"),
                                     range: 390..394,
@@ -385,7 +385,7 @@ Module(
                             Parameter {
                                 range: 416..425,
                                 node_index: NodeIndex(None),
-                                role: Vararg,
+                                kind: Vararg,
                                 name: Identifier {
                                     id: Name("x"),
                                     range: 417..418,

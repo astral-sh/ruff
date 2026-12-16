@@ -327,7 +327,7 @@ impl ast::Parameter {
             range: _,
             node_index: _,
             name,
-            role: _,
+            kind: _,
             annotation,
             default,
         } = self;

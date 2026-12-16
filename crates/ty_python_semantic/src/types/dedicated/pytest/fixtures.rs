@@ -1145,12 +1145,8 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
             return false;
         }
 
-        let has_explicit_positional_only = LazyCell::new(|| {
-            self.function
-                .parameters
-                .roles()
-                .any(|role| role == ast::ParameterRole::PositionalOnly)
-        });
+        let has_explicit_positional_only =
+            LazyCell::new(|| self.function.parameters.has_positional_only());
         let is_source_keyword_parameter = |parameter: &SignatureParameter<'db>| {
             parameter.keyword_name().is_some()
                 // ty applies PEP 484's legacy positional-only convention to leading `__name`

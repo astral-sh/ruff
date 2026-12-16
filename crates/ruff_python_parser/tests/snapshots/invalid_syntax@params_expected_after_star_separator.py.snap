@@ -97,7 +97,7 @@ Module(
                             Parameter {
                                 range: 41..42,
                                 node_index: NodeIndex(None),
-                                role: PositionalOrKeyword,
+                                kind: PositionalOrKeyword,
                                 name: Identifier {
                                     id: Name("a"),
                                     range: 41..42,
@@ -144,7 +144,7 @@ Module(
                             Parameter {
                                 range: 60..61,
                                 node_index: NodeIndex(None),
-                                role: PositionalOrKeyword,
+                                kind: PositionalOrKeyword,
                                 name: Identifier {
                                     id: Name("a"),
                                     range: 60..61,
@@ -191,7 +191,7 @@ Module(
                             Parameter {
                                 range: 83..91,
                                 node_index: NodeIndex(None),
-                                role: Kwarg,
+                                kind: Kwarg,
                                 name: Identifier {
                                     id: Name("kwargs"),
                                     range: 85..91,

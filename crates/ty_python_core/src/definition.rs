@@ -1104,7 +1104,7 @@ impl<'db> DefinitionKind<'db> {
                 ..
             }) => {
                 // A parameter always binds a value, but only declares a type if annotated.
-                if parameter.node(module).annotation.is_some() {
+                if parameter.node(module).has_annotation() {
                     DefinitionCategory::DeclarationAndBinding
                 } else {
                     DefinitionCategory::Binding

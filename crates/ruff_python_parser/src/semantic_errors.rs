@@ -485,8 +485,8 @@ impl SemanticSyntaxChecker {
                 } else {
                     return;
                 }
-                for param in parameters.iter().filter_map(ast::Parameter::annotation) {
-                    visitor.visit_expr(param);
+                for annotation in parameters.iter_annotations() {
+                    visitor.visit_expr(annotation);
                 }
                 if let Some(returns) = returns {
                     visitor.visit_expr(returns);

@@ -516,7 +516,7 @@ pub(crate) fn typed_argument_simple_defaults(checker: &Checker, parameters: &Par
         let Some(default) = parameter.default() else {
             continue;
         };
-        if parameter.annotation().is_some() {
+        if parameter.has_annotation() {
             if !is_valid_default_value_with_annotation(
                 default,
                 true,
@@ -541,7 +541,7 @@ pub(crate) fn argument_simple_defaults(checker: &Checker, parameters: &Parameter
         let Some(default) = parameter.default() else {
             continue;
         };
-        if parameter.annotation().is_none() {
+        if !parameter.has_annotation() {
             if !is_valid_default_value_with_annotation(
                 default,
                 true,

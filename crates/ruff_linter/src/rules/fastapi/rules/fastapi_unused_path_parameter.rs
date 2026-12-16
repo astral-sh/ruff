@@ -148,7 +148,7 @@ pub(crate) fn fastapi_unused_path_parameter(
     let mut positional_only_args = vec![];
 
     for parameter in function_def.parameters.iter_non_variadic_params() {
-        if parameter.role == ast::ParameterRole::PositionalOnly {
+        if parameter.is_positional_only() {
             positional_only_args.push(parameter.name().as_str());
             continue;
         }

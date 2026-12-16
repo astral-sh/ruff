@@ -271,12 +271,12 @@ fn first_positional_or_keyword(parameters: &ast::Parameters) -> Option<&ast::Par
     // AST rules only run on valid syntax, so positional-only parameters form a prefix.
     // Avoid scanning that prefix for every `super` call in the same method.
     let (first, rest) = parameters.items.split_first()?;
-    let parameter = if first.role == ast::ParameterRole::PositionalOnly {
-        rest.get(rest.partition_point(|p| p.role == ast::ParameterRole::PositionalOnly))?
+    let parameter = if first.is_positional_only() {
+        rest.get(rest.partition_point(ast::Parameter::is_positional_only))?
     } else {
         first
     };
-    (parameter.role == ast::ParameterRole::PositionalOrKeyword).then_some(parameter)
+    parameter.is_positional_or_keyword().then_some(parameter)
 }
 
 /// Collects the chain of names from an attribute expression.

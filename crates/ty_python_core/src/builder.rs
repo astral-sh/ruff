@@ -3427,7 +3427,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         StubParameter {
             symbol,
             definition: self.create_definition(symbol.into(), node),
-            annotated: node.annotation.is_some(),
+            annotated: node.has_annotation(),
         }
     }
 
@@ -3439,7 +3439,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         let info = places.symbol_mut(symbol);
         info.mark_bound();
         info.mark_parameter();
-        if parameter.annotation.is_some() {
+        if parameter.has_annotation() {
             info.mark_declared();
         }
         symbol
@@ -3760,7 +3760,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 if let Some(parameters) = &lambda.parameters {
                     // The default value of the parameters needs to be evaluated in the
                     // enclosing scope.
-                    for default in parameters.iter().filter_map(ast::Parameter::default) {
+                    for default in parameters.iter_defaults() {
                         self.visit_expr(default);
                     }
                     self.visit_parameters(parameters);
@@ -4069,7 +4069,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 //     x = 2
                 // reveal_type(x)  # Literal[1, 2]
                 // ```
-                for default in parameters.iter().filter_map(ast::Parameter::default) {
+                for default in parameters.iter_defaults() {
                     self.visit_expr(default);
                 }
 
@@ -4102,8 +4102,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                         builder.declare_parameters(parameters, parameter_only);
 
                         let mut first_parameter_name = parameters
-                            .iter_non_variadic_params()
-                            .next()
+                            .first_non_variadic()
                             .map(|first_param| first_param.name.id().as_str());
                         std::mem::swap(
                             &mut builder.current_first_parameter_name,
@@ -5599,11 +5598,11 @@ fn parameter_nodes(parameters: &ast::Parameters) -> impl Iterator<Item = &ast::P
     let mut kwarg = None;
     std::iter::from_fn(move || {
         for item in items.by_ref() {
-            match item.role {
-                ast::ParameterRole::Vararg => {
+            match item.kind {
+                ast::ParameterKind::Vararg => {
                     vararg.get_or_insert(item);
                 }
-                ast::ParameterRole::Kwarg => kwarg = Some(item),
+                ast::ParameterKind::Kwarg => kwarg = Some(item),
                 _ => return Some(item),
             }
         }
@@ -5632,7 +5631,7 @@ pub(super) fn stub_parameters<'db>(
         StubParameter {
             symbol,
             definition: Definition::new(db, scope, symbol.into(), kind, is_reexported),
-            annotated: parameter.annotation.is_some(),
+            annotated: parameter.has_annotation(),
         }
     }));
     stubs.into_boxed_slice()

@@ -118,19 +118,19 @@ pub(crate) fn fastapi_non_annotated_dependency(
     // A `noqa` or a conflicting edit can prevent an earlier fix from removing its default.
     let mut seen_default = false;
     for parameter in function_def.parameters.as_ref() {
-        match parameter.role {
-            ast::ParameterRole::PositionalOnly => {
-                seen_default |= parameter.default.is_some();
+        match parameter.kind {
+            ast::ParameterKind::PositionalOnly => {
+                seen_default |= parameter.has_default();
             }
-            ast::ParameterRole::PositionalOrKeyword => {
+            ast::ParameterKind::PositionalOrKeyword => {
                 check_parameter(checker, parameter, seen_default);
-                seen_default |= parameter.default.is_some();
+                seen_default |= parameter.has_default();
             }
             // Keyword-only parameters can be required after a parameter with a default.
-            ast::ParameterRole::KeywordOnly => {
+            ast::ParameterKind::KeywordOnly => {
                 check_parameter(checker, parameter, false);
             }
-            ast::ParameterRole::Vararg | ast::ParameterRole::Kwarg => {}
+            ast::ParameterKind::Vararg | ast::ParameterKind::Kwarg => {}
         }
     }
 }

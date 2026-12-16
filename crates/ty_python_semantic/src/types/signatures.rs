@@ -5646,17 +5646,17 @@ impl<'db> Parameters<'db> {
                 let definition = index.expect_single_definition(db, node);
                 let name = node.name.id.clone();
                 let default_type = node
-                    .default()
-                    .map(|_| ParameterDefault::Deferred(definition));
-                let kind = match node.role {
-                    ast::ParameterRole::PositionalOnly => {
+                    .has_default()
+                    .then_some(ParameterDefault::Deferred(definition));
+                let kind = match node.kind {
+                    ast::ParameterKind::PositionalOnly => {
                         legacy_positional_prefix = false;
                         ParameterKind::PositionalOnly {
                             name: Some(name),
                             default_type,
                         }
                     }
-                    ast::ParameterRole::PositionalOrKeyword
+                    ast::ParameterKind::PositionalOrKeyword
                         if legacy_positional_prefix
                             && ((i == 0 && has_implicitly_positional_first_parameter)
                                 || node.uses_pep_484_positional_only_convention()) =>
@@ -5666,15 +5666,15 @@ impl<'db> Parameters<'db> {
                             default_type,
                         }
                     }
-                    ast::ParameterRole::PositionalOrKeyword => {
+                    ast::ParameterKind::PositionalOrKeyword => {
                         legacy_positional_prefix = false;
                         ParameterKind::PositionalOrKeyword { name, default_type }
                     }
-                    ast::ParameterRole::KeywordOnly => {
+                    ast::ParameterKind::KeywordOnly => {
                         ParameterKind::KeywordOnly { name, default_type }
                     }
-                    ast::ParameterRole::Vararg => ParameterKind::Variadic { name },
-                    ast::ParameterRole::Kwarg => ParameterKind::KeywordVariadic { name },
+                    ast::ParameterKind::Vararg => ParameterKind::Variadic { name },
+                    ast::ParameterKind::Kwarg => ParameterKind::KeywordVariadic { name },
                 };
                 Parameter::from_node_and_kind(db, definition, annotation, node, kind)
                     .with_source_parameter_index(Some(i))

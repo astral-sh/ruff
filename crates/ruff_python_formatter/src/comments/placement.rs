@@ -783,7 +783,7 @@ fn handle_parameter_comment<'a>(
         }
     }
 
-    if parameter.annotation().is_some() {
+    if parameter.has_annotation() {
         if context
             .tokens_after(&comment)
             .iter()

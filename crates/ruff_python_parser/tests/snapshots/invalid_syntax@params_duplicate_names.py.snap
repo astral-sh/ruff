@@ -29,7 +29,7 @@ Module(
                             Parameter {
                                 range: 8..9,
                                 node_index: NodeIndex(None),
-                                role: PositionalOrKeyword,
+                                kind: PositionalOrKeyword,
                                 name: Identifier {
                                     id: Name("a"),
                                     range: 8..9,
@@ -41,7 +41,7 @@ Module(
                             Parameter {
                                 range: 11..15,
                                 node_index: NodeIndex(None),
-                                role: PositionalOrKeyword,
+                                kind: PositionalOrKeyword,
                                 name: Identifier {
                                     id: Name("a"),
                                     range: 11..12,
@@ -63,7 +63,7 @@ Module(
                             Parameter {
                                 range: 17..19,
                                 node_index: NodeIndex(None),
-                                role: Vararg,
+                                kind: Vararg,
                                 name: Identifier {
                                     id: Name("a"),
                                     range: 18..19,
@@ -75,7 +75,7 @@ Module(
                             Parameter {
                                 range: 21..22,
                                 node_index: NodeIndex(None),
-                                role: KeywordOnly,
+                                kind: KeywordOnly,
                                 name: Identifier {
                                     id: Name("a"),
                                     range: 21..22,
@@ -87,7 +87,7 @@ Module(
                             Parameter {
                                 range: 24..30,
                                 node_index: NodeIndex(None),
-                                role: KeywordOnly,
+                                kind: KeywordOnly,
                                 name: Identifier {
                                     id: Name("a"),
                                     range: 24..25,
@@ -108,7 +108,7 @@ Module(
                             Parameter {
                                 range: 32..35,
                                 node_index: NodeIndex(None),
-                                role: Kwarg,
+                                kind: Kwarg,
                                 name: Identifier {
                                     id: Name("a"),
                                     range: 34..35,

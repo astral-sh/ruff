@@ -77,7 +77,7 @@ Module(
                                         Parameter {
                                             range: 57..61,
                                             node_index: NodeIndex(None),
-                                            role: PositionalOrKeyword,
+                                            kind: PositionalOrKeyword,
                                             name: Identifier {
                                                 id: Name("self"),
                                                 range: 57..61,
@@ -323,7 +323,7 @@ Module(
                                         Parameter {
                                             range: 206..210,
                                             node_index: NodeIndex(None),
-                                            role: PositionalOrKeyword,
+                                            kind: PositionalOrKeyword,
                                             name: Identifier {
                                                 id: Name("self"),
                                                 range: 206..210,
@@ -364,7 +364,7 @@ Module(
                                         Parameter {
                                             range: 255..259,
                                             node_index: NodeIndex(None),
-                                            role: PositionalOrKeyword,
+                                            kind: PositionalOrKeyword,
                                             name: Identifier {
                                                 id: Name("self"),
                                                 range: 255..259,
@@ -376,7 +376,7 @@ Module(
                                         Parameter {
                                             range: 261..274,
                                             node_index: NodeIndex(None),
-                                            role: PositionalOrKeyword,
+                                            kind: PositionalOrKeyword,
                                             name: Identifier {
                                                 id: Name("arg"),
                                                 range: 261..264,

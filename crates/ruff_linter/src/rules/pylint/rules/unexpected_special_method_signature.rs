@@ -1,6 +1,6 @@
 use std::cmp::Ordering;
 
-use ruff_python_ast::{Decorator, ParameterRole, Parameters, Stmt};
+use ruff_python_ast::{Decorator, ParameterKind, Parameters, Stmt};
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::identifier::Identifier;
@@ -150,15 +150,16 @@ pub(crate) fn unexpected_special_method_signature(
 
     // In a valid signature, keyword-only parameters and `**kwargs` come last.
     // Also skip methods with no positional-or-keyword or variadic parameter.
-    let has_vararg = match parameters.items.last().map(|p| p.role) {
-        Some(ParameterRole::Vararg) => true,
-        Some(ParameterRole::PositionalOrKeyword) => false,
+    // PLE0211 checks for methods with no parameters.
+    let has_vararg = match parameters.kinds().next_back() {
+        Some(ParameterKind::Vararg) => true,
+        Some(ParameterKind::PositionalOrKeyword) => false,
         _ => return,
     };
     let actual_params = parameters.len() - usize::from(has_vararg);
     let mandatory_params = parameters.items[..actual_params]
         .iter()
-        .take_while(|arg| arg.default.is_none())
+        .take_while(|arg| !arg.has_default())
         .count();
 
     let Some(expected_params) =

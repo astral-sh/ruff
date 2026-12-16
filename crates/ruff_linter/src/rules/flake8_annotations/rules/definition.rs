@@ -969,7 +969,7 @@ pub(crate) fn definition(
             && !visibility::is_staticmethod(decorator_list, checker.semantic())
             && parameters
                 .first_positional()
-                .is_some_and(|first_param| first_param.annotation().is_some()));
+                .is_some_and(ast::Parameter::has_annotation));
 
     if !diagnostics_enabled {
         for diagnostic in diagnostics {

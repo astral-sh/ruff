@@ -281,8 +281,7 @@ We check invalid default expressions in the enclosing scope, but omit them from 
 ```py
 # error: [invalid-syntax] "Parameter with `*` or `**` cannot have default value"
 # error: [unresolved-reference] "Name `args` used when not defined"
-def f(*args: int = args) -> None:
-    reveal_type(args)  # revealed: tuple[int, ...]
+def f(*args: int = args) -> None: ...
 
 reveal_type(f)  # revealed: def f(*args: int) -> None
 ```
