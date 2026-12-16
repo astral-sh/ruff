@@ -194,44 +194,62 @@ pub(crate) fn implicit_optional(checker: &Checker, parameters: &Parameters) {
             continue;
         };
 
-        if let Expr::StringLiteral(string_expr) = annotation {
-            // Quoted annotation.
-            if let Ok(parsed_annotation) = checker.parse_type_annotation(string_expr) {
-                let Some(expr) = type_hint_explicitly_allows_none(
-                    parsed_annotation.expression(),
-                    checker,
-                    checker.target_version(),
-                ) else {
-                    continue;
-                };
-
-                let conversion_type = checker.target_version().into();
-
-                let mut diagnostic =
-                    checker.report_diagnostic(ImplicitOptional { conversion_type }, expr.range());
-                if parsed_annotation.kind().is_simple() {
-                    diagnostic.try_set_fix(|| generate_fix(checker, conversion_type, expr));
-                }
-            }
-        } else {
-            // Unquoted annotation.
-            let Some(expr) =
-                type_hint_explicitly_allows_none(annotation, checker, checker.target_version())
-            else {
-                continue;
-            };
-
-            let conversion_type = if checker.target_version() >= PythonVersion::PY310
-                || checker.settings().future_annotations
-            {
-                ConversionType::BinOpOr
-            } else {
-                ConversionType::Optional
-            };
-
-            let mut diagnostic =
-                checker.report_diagnostic(ImplicitOptional { conversion_type }, expr.range());
-            diagnostic.try_set_fix(|| generate_fix(checker, conversion_type, expr));
+        let Some(optional) = OptionalAnnotation::new(checker, annotation) else {
+            continue;
+        };
+        let mut diagnostic = checker.report_diagnostic(
+            ImplicitOptional {
+                conversion_type: optional.conversion_type,
+            },
+            optional.expr.range(),
+        );
+        if let Some(fix) = optional.fix(checker) {
+            diagnostic.set_fix(fix);
         }
+    }
+}
+
+pub(crate) struct OptionalAnnotation<'a> {
+    expr: &'a Expr,
+    conversion_type: ConversionType,
+    can_fix: bool,
+}
+
+impl<'a> OptionalAnnotation<'a> {
+    /// Identify the part of an annotation to widen, if it doesn't accept `None`.
+    pub(crate) fn new(checker: &'a Checker, annotation: &'a Expr) -> Option<Self> {
+        let (annotation, conversion_type, can_fix) =
+            if let Expr::StringLiteral(string_expr) = annotation {
+                let parsed = checker.parse_type_annotation(string_expr).ok()?;
+                (
+                    parsed.expression(),
+                    checker.target_version().into(),
+                    parsed.kind().is_simple(),
+                )
+            } else {
+                let conversion_type = if checker.settings().future_annotations {
+                    ConversionType::BinOpOr
+                } else {
+                    checker.target_version().into()
+                };
+                (annotation, conversion_type, true)
+            };
+
+        let expr = type_hint_explicitly_allows_none(annotation, checker, checker.target_version())?;
+        Some(Self {
+            expr,
+            conversion_type,
+            can_fix,
+        })
+    }
+
+    pub(crate) fn fix(&self, checker: &Checker) -> Option<Fix> {
+        if !self.can_fix
+            || (self.conversion_type == ConversionType::BinOpOr
+                && self.expr.is_string_literal_expr())
+        {
+            return None;
+        }
+        generate_fix(checker, self.conversion_type, self.expr).ok()
     }
 }

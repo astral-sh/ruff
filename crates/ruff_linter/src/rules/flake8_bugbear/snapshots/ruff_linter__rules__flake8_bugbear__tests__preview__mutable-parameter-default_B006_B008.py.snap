@@ -279,7 +279,7 @@ help: Replace with `None`; initialize within function
     |
 280 |     b: Optional[Dict[int, int]] = {},
     -     c: Annotated[Union[Set[str], abc.Sized], "annotation"] = set(),
-281 +     c: Annotated[Union[Set[str], abc.Sized], "annotation"] = None,
+281 +     c: Annotated[Union[Set[str], abc.Sized] | None, "annotation"] = None,
 282 |     d: typing_extensions.Annotated[Union[Set[str], abc.Sized], "annotation"] = set(),
     |
 note: This is an unsafe fix and may change runtime behavior
@@ -298,7 +298,7 @@ help: Replace with `None`; initialize within function
     |
 281 |     c: Annotated[Union[Set[str], abc.Sized], "annotation"] = set(),
     -     d: typing_extensions.Annotated[Union[Set[str], abc.Sized], "annotation"] = set(),
-282 +     d: typing_extensions.Annotated[Union[Set[str], abc.Sized], "annotation"] = None,
+282 +     d: typing_extensions.Annotated[Union[Set[str], abc.Sized] | None, "annotation"] = None,
 283 | ):
     |
 note: This is an unsafe fix and may change runtime behavior
@@ -314,7 +314,7 @@ help: Replace with `None`; initialize within function
     |
 286 |
     - def single_line_func_wrong(value: dict[str, str] = {}):
-287 + def single_line_func_wrong(value: dict[str, str] = None):
+287 + def single_line_func_wrong(value: dict[str, str] | None = None):
 288 |     """Docstring"""
     |
 note: This is an unsafe fix and may change runtime behavior
@@ -331,7 +331,7 @@ help: Replace with `None`; initialize within function
     |
 290 |
     - def single_line_func_wrong(value: dict[str, str] = {}):
-291 + def single_line_func_wrong(value: dict[str, str] = None):
+291 + def single_line_func_wrong(value: dict[str, str] | None = None):
 292 |     """Docstring"""
     |
 note: This is an unsafe fix and may change runtime behavior
@@ -347,7 +347,7 @@ help: Replace with `None`; initialize within function
     |
 295 |
     - def single_line_func_wrong(value: dict[str, str] = {}):
-296 + def single_line_func_wrong(value: dict[str, str] = None):
+296 + def single_line_func_wrong(value: dict[str, str] | None = None):
 297 |     """Docstring"""; ...
     |
 note: This is an unsafe fix and may change runtime behavior
@@ -364,7 +364,7 @@ help: Replace with `None`; initialize within function
     |
 299 |
     - def single_line_func_wrong(value: dict[str, str] = {}):
-300 + def single_line_func_wrong(value: dict[str, str] = None):
+300 + def single_line_func_wrong(value: dict[str, str] | None = None):
 301 |     """Docstring"""; \
     |
 note: This is an unsafe fix and may change runtime behavior
@@ -385,7 +385,7 @@ help: Replace with `None`; initialize within function
     - def single_line_func_wrong(value: dict[str, str] = {
     -     # This is a comment
     - }):
-305 + def single_line_func_wrong(value: dict[str, str] = None):
+305 + def single_line_func_wrong(value: dict[str, str] | None = None):
 306 |     """Docstring"""
     |
 note: This is an unsafe fix and may change runtime behavior
@@ -411,7 +411,7 @@ help: Replace with `None`; initialize within function
     |
 315 |
     - def single_line_func_wrong(value: dict[str, str] = {}):
-316 + def single_line_func_wrong(value: dict[str, str] = None):
+316 + def single_line_func_wrong(value: dict[str, str] | None = None):
 317 |     """Docstring without newline"""
     |
 note: This is an unsafe fix and may change runtime behavior

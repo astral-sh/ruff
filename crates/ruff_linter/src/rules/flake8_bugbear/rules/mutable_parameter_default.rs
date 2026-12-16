@@ -18,6 +18,7 @@ use crate::preview::{
     is_b006_check_guaranteed_mutable_expr_enabled,
     is_b006_unsafe_fix_preserve_assignment_expr_enabled,
 };
+use crate::rules::ruff::rules::OptionalAnnotation;
 use crate::{Edit, Fix, FixAvailability, Violation};
 
 /// ## What it does
@@ -175,9 +176,18 @@ fn move_initialization(
     // Set the default argument value to `None`.
     let default_edit = Edit::range_replacement("None".to_string(), range);
 
-    // If the function is a stub, this is the only necessary edit.
+    let mut edits = if let Some(optional) = parameter
+        .annotation()
+        .and_then(|annotation| OptionalAnnotation::new(checker, annotation))
+    {
+        optional.fix(checker)?.into_edits()
+    } else {
+        Vec::new()
+    };
+
+    // If the function is a stub, don't insert an initialization.
     if is_stub(function_def, checker.semantic()) {
-        return Some(Fix::unsafe_edit(default_edit));
+        return Some(Fix::unsafe_edits(default_edit, edits));
     }
 
     // Add an `if`, to set the argument to its original value if still `None`.
@@ -243,6 +253,6 @@ fn move_initialization(
         }
     }
 
-    let initialization_edit = Edit::insertion(content, pos);
-    Some(Fix::unsafe_edits(default_edit, [initialization_edit]))
+    edits.push(Edit::insertion(content, pos));
+    Some(Fix::unsafe_edits(default_edit, edits))
 }
