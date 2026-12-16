@@ -238,6 +238,124 @@ help: Add a `case` branch for the remaining values
 note: This is an unsafe fix and may change runtime behavior
 ```
 
+### Enum members that compare equal to other literals
+
+`Code.ONE` and `1` have distinct types, so ty reports both missing values. Since `Code.ONE == 1`,
+`case Code.ONE` handles both. A separate `case 1` would be unreachable.
+
+```py
+from enum import IntEnum, StrEnum
+from typing import Literal
+
+class Code(IntEnum):
+    ONE = 1
+
+def missing_number(value: Code | Literal[1] | None) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case None:
+            pass
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: values `Code.ONE` and `1` are not covered
+ --> src/mdtest_snippet.py:8:11
+  |
+5 |     ONE = 1
+  |     --- enum variant `Code.ONE` is not covered
+6 |
+7 | def missing_number(value: Code | Literal[1] | None) -> None:
+8 |     match value:  # snapshot: non-exhaustive-match
+  |           ^^^^^ Subject has type `Code | Literal[1] | None`
+help: Add a `case` branch for the remaining values
+   |
+10 |             pass
+11 +         case Code.ONE:
+12 +             raise NotImplementedError("TODO")
+13 | class Color(StrEnum):
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+The same applies to a `StrEnum` and a string literal. Here the string comes first in the union, so
+ty keeps `case "red"`, which also matches `Color.RED`.
+
+```py
+class Color(StrEnum):
+    RED = "red"
+
+def missing_string(value: Literal["red"] | Color | None) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case None:
+            pass
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: values `"red"` and `Color.RED` are not covered
+  --> src/mdtest_snippet.py:15:11
+   |
+12 |     RED = "red"
+   |     --- enum variant `Color.RED` is not covered
+13 |
+14 | def missing_string(value: Literal["red"] | Color | None) -> None:
+15 |     match value:  # snapshot: non-exhaustive-match
+   |           ^^^^^ Subject has type `Literal["red"] | Color | None`
+help: Add a `case` branch for the remaining values
+   |
+16 |         case None:
+   -             pass
+17 +             pass
+18 +         case "red":
+19 +             raise NotImplementedError("TODO")
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
+### Enums with custom equality
+
+A pattern like `case E.A` compares the subject to `E.A` using `==`. Here the return type of `__eq__`
+is just `bool`, so ty cannot prove that even `E.A == E.A` is true. Adding a branch for each member
+would leave the same diagnostic, so ty suggests a wildcard.
+
+```py
+from enum import Enum
+
+class E(Enum):
+    A = 1
+    B = 2
+
+    def __eq__(self, other: object) -> bool:
+        return self is other
+
+def custom_equality(value: E | None) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case None:
+            pass
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: enum variants `E.A` and `E.B` are not covered
+  --> src/mdtest_snippet.py:11:11
+   |
+11 |     match value:  # snapshot: non-exhaustive-match
+   |           ^^^^^ Subject has type `E | None`
+   |
+  ::: src/mdtest_snippet.py:4:5
+   |
+ 4 |     A = 1
+   |     - enum variant `E.A` is not covered
+ 5 |     B = 2
+   |     - enum variant `E.B` is not covered
+help: Add a `case` branch for the remaining values
+   |
+12 |         case None:
+   -             pass
+13 +             pass
+14 +         case _:
+15 +             raise NotImplementedError("TODO")
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
+
 ### Wildcard and capture patterns
 
 Unguarded wildcard and capture patterns handle every remaining value.
@@ -490,7 +608,8 @@ def true_guarded_wildcard(value: str) -> None:
 ```
 
 Every integer satisfies one of the following guards. ty cannot yet combine the two comparisons to
-prove that the `match` is exhaustive.
+prove that the `match` is exhaustive. Removing either guard would make its pattern cover every
+integer, so ty highlights the first guard.
 
 ```py
 def sign(value: int) -> None:
@@ -556,6 +675,47 @@ def final_ambiguous_guard(value: Literal[1, 2], flag: bool) -> None:
             pass
         case 2 if flag:
             pass
+```
+
+The unguarded `case 1` handles `1` even if `first` is false. The guards `second` and `third` can
+each leave a value unhandled on their own, so ty skips `first` and highlights `second`.
+
+```py
+def repeated_pattern(value: Literal[1, 2, 3], first: bool, second: bool, third: bool) -> None:
+    match value:  # snapshot: non-exhaustive-match
+        case 1 if first:
+            pass
+        case 1:
+            pass
+        case 2 if second:
+            pass
+        case 3 if third:
+            pass
+```
+
+```snapshot
+error[non-exhaustive-match]: Match is not exhaustive: values `2` and `3` are not covered
+  --> src/mdtest_snippet.py:70:11
+   |
+70 |     match value:  # snapshot: non-exhaustive-match
+   |           ^^^^^ Subject has type `Literal[1, 2, 3]`
+71 |         case 1 if first:
+72 |             pass
+73 |         case 1:
+74 |             pass
+75 |         case 2 if second:
+   |                   ------ note: ty does not count a `case` toward exhaustiveness if its guard may be false
+info: This `match` would be exhaustive without guards
+help: Add `case` branches for the remaining values
+   |
+78 |             pass
+79 +         case 2:
+80 +             raise NotImplementedError("TODO")
+81 +         case 3:
+82 +             raise NotImplementedError("TODO")
+83 | def changing_subject(value: int | str, again: bool) -> None:
+   |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 Even if `value` changes type between iterations, `str() as captured` guarantees that the guard
@@ -2176,30 +2336,14 @@ help: Add a `case` branch for the remaining value
 note: This is an unsafe fix and may change runtime behavior
 ```
 
-In the next two examples, only `None` is missing. The first pattern matches a single string, and the
-second matches every integer.
+Here `case "red"` matches a single string and `case int()` matches every integer. Both leave only
+`None` uncovered.
 
 ```py
 def optional_string(value: Literal["red"] | None) -> None:
-    match value:  # snapshot: non-exhaustive-match
+    match value:  # error: [non-exhaustive-match] "`None` is not covered"
         case "red":
             pass
-```
-
-```snapshot
-error[non-exhaustive-match]: Match is not exhaustive: `None` is not covered
-  --> src/mdtest_snippet.py:28:11
-   |
-28 |     match value:  # snapshot: non-exhaustive-match
-   |           ^^^^^ Subject has type `Literal["red"] | None`
-help: Add a `case` branch for the remaining value
-   |
-30 |             pass
-31 +         case None:
-32 +             raise NotImplementedError("TODO")
-33 | def optional_int(value: int | None) -> None:
-   |
-note: This is an unsafe fix and may change runtime behavior
 ```
 
 ```py
@@ -2225,44 +2369,45 @@ help: Add a `case` branch for the remaining value
 note: This is an unsafe fix and may change runtime behavior
 ```
 
-The missing values can include both an enum member (`Color.BLUE`) and a string literal (`"stop"`).
+Here the missing values are `Color.BLUE` and `"blue"`. Although `Color.BLUE.value` is `"blue"`, a
+plain `Enum` member does not compare equal to its value. The fix needs both patterns.
 
 ```py
 from enum import Enum
 
 class Color(Enum):
-    RED = 1
-    BLUE = 2
+    RED = "red"
+    BLUE = "blue"
 
-def enum_and_literal(value: Color | Literal["stop"]) -> None:
+def enum_and_literal(value: Color | Literal["blue"]) -> None:
     match value:  # snapshot: non-exhaustive-match
         case Color.RED:
             pass
 ```
 
 ```snapshot
-error[non-exhaustive-match]: Match is not exhaustive: values `Color.BLUE` and `"stop"` are not covered
+error[non-exhaustive-match]: Match is not exhaustive: values `Color.BLUE` and `"blue"` are not covered
   --> src/mdtest_snippet.py:42:11
    |
-39 |     BLUE = 2
+39 |     BLUE = "blue"
    |     ---- enum variant `Color.BLUE` is not covered
 40 |
-41 | def enum_and_literal(value: Color | Literal["stop"]) -> None:
+41 | def enum_and_literal(value: Color | Literal["blue"]) -> None:
 42 |     match value:  # snapshot: non-exhaustive-match
-   |           ^^^^^ Subject has type `Color | Literal["stop"]`
+   |           ^^^^^ Subject has type `Color | Literal["blue"]`
 help: Add `case` branches for the remaining values
    |
 44 |             pass
 45 +         case Color.BLUE:
 46 +             raise NotImplementedError("TODO")
-47 +         case "stop":
+47 +         case "blue":
 48 +             raise NotImplementedError("TODO")
 49 | def enum_and_str(value: Color | str) -> None:
    |
 note: This is an unsafe fix and may change runtime behavior
 ```
 
-Replacing `Literal["stop"]` with `str` leaves `Color.BLUE` and every possible string unhandled.
+Replacing `Literal["blue"]` with `str` leaves `Color.BLUE` and every possible string unhandled.
 Since ty cannot list all the missing values, it suggests a single wildcard to cover them all.
 
 ```py
@@ -2443,9 +2588,9 @@ error[non-exhaustive-match]: Match is not exhaustive: enum variants `Color.RED` 
    |
   ::: src/mdtest_snippet.py:38:5
    |
-38 |     RED = 1
+38 |     RED = "red"
    |     --- enum variant `RED` is not covered
-39 |     BLUE = 2
+39 |     BLUE = "blue"
    |     ---- enum variant `BLUE` is not covered
 help: Add a `case` branch for the remaining values
    |
@@ -2457,9 +2602,10 @@ help: Add a `case` branch for the remaining values
 note: This is an unsafe fix and may change runtime behavior
 ```
 
-Removing `if allow_one` and `if allow_two` would make this `match` exhaustive. ty highlights
-`allow_one`, the first guard whose truth value it cannot determine. Since `case 1` and `case 2`
-require no name lookup, ty can suggest an unguarded branch for each missing value.
+ty suggests unguarded branches for both `1` and `2`. To choose a guard to highlight, ty asks whether
+keeping that guard alone could leave a value unhandled. Removing `if False` lets the first `case 1`
+handle `1` even if `allow_one` is false. The guard `if allow_two` can still leave `2` unhandled on
+its own, so ty highlights it.
 
 ```py
 def guarded_literals(value: Literal[1, 2, 3], allow_one: bool, allow_two: bool) -> None:
@@ -2480,11 +2626,10 @@ error[non-exhaustive-match]: Match is not exhaustive: values `1` and `2` are not
    |
 90 |     match value:  # snapshot: non-exhaustive-match
    |           ^^^^^ Subject has type `Literal[1, 2, 3]`
-91 |         case 3 if True:
-92 |             pass
-93 |         case 1 if False:
-94 |             pass
-95 |         case 1 if allow_one:
+   |
+  ::: src/mdtest_snippet.py:97:19
+   |
+97 |         case 2 if allow_two:
    |                   --------- note: ty does not count a `case` toward exhaustiveness if its guard may be false
 info: This `match` would be exhaustive without guards
 help: Add `case` branches for the remaining values
