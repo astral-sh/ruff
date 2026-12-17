@@ -8,7 +8,8 @@ Released on 2026-12-17.
 
 - Update categories of 224 rules ([#31689](https://github.com/astral-sh/ruff/pull/31689), [#31690](https://github.com/astral-sh/ruff/pull/31690), [#31694](https://github.com/astral-sh/ruff/pull/31694), [#31695](https://github.com/astral-sh/ruff/pull/31695), [#31697](https://github.com/astral-sh/ruff/pull/31697), [#31698](https://github.com/astral-sh/ruff/pull/31698), [#31700](https://github.com/astral-sh/ruff/pull/31700), [#31701](https://github.com/astral-sh/ruff/pull/31701), [#31734](https://github.com/astral-sh/ruff/pull/31734), [#31735](https://github.com/astral-sh/ruff/pull/31735), [#31756](https://github.com/astral-sh/ruff/pull/31756), [#31758](https://github.com/astral-sh/ruff/pull/31758), [#31760](https://github.com/astral-sh/ruff/pull/31760), [#31831](https://github.com/astral-sh/ruff/pull/31831), [#31832](https://github.com/astral-sh/ruff/pull/31832), [#31839](https://github.com/astral-sh/ruff/pull/31839), [#31894](https://github.com/astral-sh/ruff/pull/31894), [#31897](https://github.com/astral-sh/ruff/pull/31897))
 
-    The following rules are now enabled by default:
+    <details markdown="1">
+    <summary>24 rules now enabled by default</summary>
 
     - `not-in-test` (`E713`)
     - `not-is-test` (`E714`)
@@ -35,7 +36,10 @@ Released on 2026-12-17.
     - `functional-typed-dict` (`UP013`)
     - `redundant-open-modes` (`UP015`)
 
-    The following rules are no longer enabled by default:
+    </details>
+
+    <details markdown="1">
+    <summary>8 rules no longer enabled by default</summary>
 
     - `django-model-without-dunder-str` (`DJ008`)
     - `pandas-use-of-dot-is-null` (`PD003`)
@@ -45,6 +49,8 @@ Released on 2026-12-17.
     - `float-equality-comparison` (`RUF069`)
     - `in-dict-keys` (`SIM118`)
     - `unnecessary-class-parentheses` (`UP039`)
+
+    </details>
 
     The `security` category has been removed. The full list of category changes is shown below:
 
