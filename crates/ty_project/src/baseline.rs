@@ -78,7 +78,8 @@ use ruff_db::system::{SystemPath, SystemPathBuf};
 use ruff_source_file::LineRanges;
 use ruff_text_size::{TextRange, TextSize};
 use rustc_hash::FxHashMap;
-use serde::{Deserialize, Serialize};
+use serde::de::{MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 use similar::{Algorithm, DiffTag, capture_diff_slices};
 
 use crate::Db;
@@ -238,13 +239,53 @@ fn baselines(db: &dyn Db) -> Result<Option<BaselineFile>, Error> {
     Ok(Some(baseline))
 }
 
+type BaselineFiles = BTreeMap<SystemPathBuf, Box<[BaselineEntry]>>;
+
 /// The project-wide diagnostic baseline as stored in JSON.
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize, get_size2::GetSize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 struct BaselineFile {
     version: u32,
     /// Map from source file path to its baseline entries. Paths are relative to the project root.
-    files: BTreeMap<SystemPathBuf, Box<[BaselineEntry]>>,
+    #[serde(deserialize_with = "deserialize_files")]
+    files: BaselineFiles,
+}
+
+/// Read the baseline in bulk. Even a single-file check loads the entire baseline.
+/// We write paths in sorted order, so collecting them into a `BTreeMap` takes linear
+/// time and avoids repeatedly comparing long common directory prefixes.
+fn deserialize_files<'de, D: Deserializer<'de>>(
+    deserializer: D,
+) -> Result<BaselineFiles, D::Error> {
+    struct FilesVisitor;
+
+    impl<'de> Visitor<'de> for FilesVisitor {
+        type Value = BaselineFiles;
+
+        fn expecting(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            formatter.write_str("a map")
+        }
+
+        fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Self::Value, A::Error> {
+            let mut sorted = Vec::new();
+            while let Some((path, entries)) = map.next_entry()? {
+                // A hand-edited or merged baseline can be out of order or repeat a path.
+                // Fall back to inserting one at a time so the last value for a path wins.
+                if sorted.last().is_some_and(|(previous, _)| previous >= &path) {
+                    let mut files: BaselineFiles = sorted.into_iter().collect();
+                    files.insert(path, entries);
+                    while let Some((path, entries)) = map.next_entry()? {
+                        files.insert(path, entries);
+                    }
+                    return Ok(files);
+                }
+                sorted.push((path, entries));
+            }
+            Ok(sorted.into_iter().collect())
+        }
+    }
+
+    deserializer.deserialize_map(FilesVisitor)
 }
 
 impl BaselineFile {
@@ -434,7 +475,20 @@ mod tests {
     use crate::db::testing::TestDb;
     use ty_python_semantic::Db as _;
 
-    use super::baselines;
+    use super::{BaselineFile, baselines};
+
+    #[test]
+    fn read_out_of_order_baseline() {
+        let input = r#"{"version": 0, "files": {
+            "a.py": [],
+            "src/c.py": [{"rule": "unresolved-reference", "startColumn": 0, "endColumn": 1, "lineCount": 1}],
+            "src/./c.py": [],
+            "b.py": []
+        }}"#;
+        let baseline: BaselineFile = serde_json::from_str(input).unwrap();
+        assert_eq!(baseline.files.len(), 3);
+        assert!(baseline.files.values().all(|entries| entries.is_empty()));
+    }
 
     #[test]
     fn disabled_baseline_does_not_run_baseline_query() -> anyhow::Result<()> {
