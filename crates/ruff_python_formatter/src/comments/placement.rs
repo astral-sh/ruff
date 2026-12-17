@@ -14,9 +14,7 @@ use std::debug_assert_matches;
 
 use crate::comments::visitor::{CommentPlacement, DecoratedComment};
 use crate::expression::expr_slice::{ExprSliceCommentSection, assign_comment_in_slice};
-use crate::other::parameters::{
-    assign_argument_separator_comment_placement, find_parameter_separators,
-};
+use crate::other::parameters::find_parameter_separators;
 use crate::pattern::pattern_match_sequence::SequenceType;
 
 /// Manually attach comments to nodes that the default placement gets wrong.
@@ -799,21 +797,17 @@ fn handle_own_line_comment_after_branch<'a>(
 
 /// Attaches comments for the positional-only parameters separator `/` or the keywords-only
 /// parameters separator `*` as dangling comments to the enclosing [`Parameters`] node.
-///
-/// See [`assign_argument_separator_comment_placement`]
 fn handle_parameters_separator_comment<'a>(
     comment: DecoratedComment<'a>,
     parameters: &Parameters,
     source: &str,
 ) -> CommentPlacement<'a> {
     let (slash, star) = find_parameter_separators(source, parameters);
-    let placement = assign_argument_separator_comment_placement(
-        slash.as_ref(),
-        star.as_ref(),
-        comment.range(),
-        comment.line_position(),
-    );
-    if placement.is_some() {
+    if slash
+        .iter()
+        .chain(&star)
+        .any(|separator| separator.matches_comment(comment.start(), comment.line_position()))
+    {
         return CommentPlacement::dangling(comment.enclosing_node(), comment);
     }
 

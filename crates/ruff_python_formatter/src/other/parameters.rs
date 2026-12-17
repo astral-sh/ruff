@@ -59,8 +59,7 @@ impl FormatNodeRule<Parameters> for FormatParameters {
             kwarg,
         } = item;
 
-        let (slash, star) = find_parameter_separators(f.context().source(), item);
-
+        let source = f.context().source();
         let comments = f.context().comments().clone();
         let dangling = comments.dangling(item);
 
@@ -76,19 +75,17 @@ impl FormatNodeRule<Parameters> for FormatParameters {
         let parenthesis_comments_end = usize::from(dangling.first().is_some_and(|comment| {
             if comment.line_position().is_end_of_line() {
                 // Ensure that there are no tokens between the open bracket and the comment.
-                let mut lexer = SimpleTokenizer::new(
-                    f.context().source(),
-                    TextRange::new(item.start(), comment.start()),
-                )
-                .skip_trivia()
-                .skip_while(|t| {
-                    matches!(
-                        t.kind(),
-                        SimpleTokenKind::LParen
-                            | SimpleTokenKind::LBrace
-                            | SimpleTokenKind::LBracket
-                    )
-                });
+                let mut lexer =
+                    SimpleTokenizer::new(source, TextRange::new(item.start(), comment.start()))
+                        .skip_trivia()
+                        .skip_while(|t| {
+                            matches!(
+                                t.kind(),
+                                SimpleTokenKind::LParen
+                                    | SimpleTokenKind::LBrace
+                                    | SimpleTokenKind::LBracket
+                            )
+                        });
                 if lexer.next().is_none() {
                     return true;
                 }
@@ -120,36 +117,36 @@ impl FormatNodeRule<Parameters> for FormatParameters {
                 last_node = Some(parameter_with_default.into());
             }
 
-            // Second dangling comment: trailing the slash, e.g.:
+            // Split comments on `/` from those on a bare `*`. Both can occur
+            // between the same two parameters.
             // ```python
             // def f(
             //     x,
-            //     /,  # comment
+            //     /,  # trailing slash comment
+            //     # leading star comment
+            //     *,
             //     y,
-            //     z,
             // ): ...
+            // ```
             let slash_comments_end = if posonlyargs.is_empty() {
                 0
             } else {
-                let slash_comments_end = parameters_dangling.partition_point(|comment| {
-                    let assignment = assign_argument_separator_comment_placement(
-                        slash.as_ref(),
-                        star.as_ref(),
-                        comment.range(),
-                        comment.line_position(),
-                    )
-                    .expect("Unexpected dangling comment type in function parameters");
-                    matches!(
-                        assignment,
-                        ArgumentSeparatorCommentLocation::SlashLeading
-                            | ArgumentSeparatorCommentLocation::SlashTrailing
-                    )
-                });
+                let end = if !parameters_dangling.is_empty()
+                    && vararg.is_none()
+                    && !kwonlyargs.is_empty()
+                    && let (Some(slash), _) = find_parameter_separators(source, item)
+                {
+                    parameters_dangling.partition_point(|comment| {
+                        slash.matches_comment(comment.start(), comment.line_position())
+                    })
+                } else {
+                    parameters_dangling.len()
+                };
                 joiner.entry(&CommentsAroundText {
                     text: "/",
-                    comments: &parameters_dangling[..slash_comments_end],
+                    comments: &parameters_dangling[..end],
                 });
-                slash_comments_end
+                end
             };
 
             for parameter_with_default in args {
@@ -169,9 +166,8 @@ impl FormatNodeRule<Parameters> for FormatParameters {
                 ]);
                 last_node = Some(vararg.as_ref().into());
             } else if !kwonlyargs.is_empty() {
-                // Given very strange comment placement, comments here may not actually have been
-                // marked as `StarLeading`/`StarTrailing`, but that's fine since we still produce
-                // a stable formatting in this case
+                // Even if a comment after the comma belongs to the slash, keep
+                // the remaining comments together so their order stays stable.
                 // ```python
                 // def f42(
                 //     a,
@@ -223,14 +219,14 @@ impl FormatNodeRule<Parameters> for FormatParameters {
             if self.parentheses == ParametersParentheses::Never {
                 // For lambdas (no parentheses), preserve the trailing comma. It doesn't
                 // behave like a magic trailing comma, it's just preserved
-                if has_trailing_comma(item, last_node, f.context().source()) {
+                if has_trailing_comma(item, last_node, source) {
                     write!(f, [token(",")])?;
                 }
             } else {
                 write!(f, [if_group_breaks(&token(","))])?;
 
                 if f.options().magic_trailing_comma().is_respect()
-                    && has_trailing_comma(item, last_node, f.context().source())
+                    && has_trailing_comma(item, last_node, source)
                 {
                     // Make the magic trailing comma expand the group
                     write!(f, [hard_line_break()])?;
@@ -336,6 +332,35 @@ pub(crate) struct ParameterSeparator {
     separator: TextRange,
     /// The start of the first node or separator following this separator
     following_start: TextSize,
+}
+
+impl ParameterSeparator {
+    /// Returns whether a comment belongs to this separator.
+    ///
+    /// Own-line comments precede the separator and end-of-line comments follow it.
+    /// When both separators fall between the same two parameters, each one
+    /// bounds the comments that can belong to the other.
+    ///
+    /// ```python
+    /// def f(
+    ///     a,
+    ///     # before slash
+    ///     /,  # after slash
+    ///     # before star
+    ///     *,  # after star
+    ///     b,
+    /// ): ...
+    /// ```
+    pub(crate) fn matches_comment(&self, start: TextSize, position: CommentLinePosition) -> bool {
+        match position {
+            CommentLinePosition::OwnLine => {
+                self.preceding_end < start && start < self.separator.start()
+            }
+            CommentLinePosition::EndOfLine => {
+                self.separator.end() < start && start < self.following_start
+            }
+        }
+    }
 }
 
 /// Finds slash and star in `f(a, /, b, *, c)` or `lambda a, /, b, *, c: 1`.
@@ -454,202 +479,6 @@ pub(crate) fn find_parameter_separators(
     });
 
     (slash, star)
-}
-
-/// Locates positional only parameters separator `/` or the keywords only parameters
-/// separator `*` comments.
-///
-/// ```python
-/// def test(
-///     a,
-///     # Positional only parameters after here
-///     /, # trailing positional argument comment.
-///     b,
-/// ):
-///     pass
-/// ```
-/// or
-/// ```python
-/// def f(
-///     a="",
-///     # Keyword only parameters only after here
-///     *, # trailing keyword argument comment.
-///     b="",
-/// ):
-///     pass
-/// ```
-/// or
-/// ```python
-/// def f(
-///     a,
-///     # positional only comment, leading
-///     /,  # positional only comment, trailing
-///     b,
-///     # keyword only comment, leading
-///     *, # keyword only comment, trailing
-///     c,
-/// ):
-///     pass
-/// ```
-/// Notably, the following is possible:
-/// ```python
-/// def f32(
-///     a,
-///     # positional only comment, leading
-///     /,  # positional only comment, trailing
-///     # keyword only comment, leading
-///     *, # keyword only comment, trailing
-///     c,
-/// ):
-///     pass
-/// ```
-///
-/// ## Background
-///
-/// ```text
-/// def f(a1, a2): pass
-///       ^^^^^^ parameters (args)
-/// ```
-/// Use a star to separate keyword only parameters:
-/// ```text
-/// def f(a1, a2, *, a3, a4): pass
-///       ^^^^^^            parameters (args)
-///                  ^^^^^^ keyword only parameters (kwargs)
-/// ```
-/// Use a slash to separate positional only parameters. Note that this changes the parameters left
-/// of the slash while the star change the parameters right of it:
-/// ```text
-/// def f(a1, a2, /, a3, a4): pass
-///       ^^^^^^            positional only parameters (posonlyargs)
-///                  ^^^^^^ parameters (args)
-/// ```
-/// You can combine both:
-/// ```text
-/// def f(a1, a2, /, a3, a4, *, a5, a6): pass
-///       ^^^^^^                       positional only parameters (posonlyargs)
-///                  ^^^^^^            parameters (args)
-///                             ^^^^^^ keyword only parameters (kwargs)
-/// ```
-/// They can all have defaults, meaning that the preceding node ends at the default instead of the
-/// argument itself:
-/// ```text
-/// def f(a1=1, a2=2, /, a3=3, a4=4, *, a5=5, a6=6): pass
-///          ^     ^        ^     ^        ^     ^ defaults
-///       ^^^^^^^^^^                               positional only parameters (posonlyargs)
-///                      ^^^^^^^^^^                parameters (args)
-///                                     ^^^^^^^^^^ keyword only parameters (kwargs)
-/// ```
-/// An especially difficult case is having no regular parameters, so comments from both slash and
-/// star will attach to either a2 or a3 and the next token is incorrect.
-/// ```text
-/// def f(a1, a2, /, *, a3, a4): pass
-///       ^^^^^^               positional only parameters (posonlyargs)
-///                     ^^^^^^ keyword only parameters (kwargs)
-/// ```
-pub(crate) fn assign_argument_separator_comment_placement(
-    slash: Option<&ParameterSeparator>,
-    star: Option<&ParameterSeparator>,
-    comment_range: TextRange,
-    text_position: CommentLinePosition,
-) -> Option<ArgumentSeparatorCommentLocation> {
-    if let Some(ParameterSeparator {
-        preceding_end,
-        separator: slash,
-        following_start,
-    }) = slash
-    {
-        // ```python
-        // def f(
-        //    # start too early
-        //    a,  # not own line
-        //    # this is the one
-        //    /, # too late (handled later)
-        //    b,
-        // )
-        // ```
-        if comment_range.start() > *preceding_end
-            && comment_range.start() < slash.start()
-            && text_position.is_own_line()
-        {
-            return Some(ArgumentSeparatorCommentLocation::SlashLeading);
-        }
-
-        // ```python
-        // def f(
-        //    a,
-        //    # too early (handled above)
-        //    /, # this is the one
-        //    # not end-of-line
-        //    b,
-        // )
-        // ```
-        if comment_range.start() > slash.end()
-            && comment_range.start() < *following_start
-            && text_position.is_end_of_line()
-        {
-            return Some(ArgumentSeparatorCommentLocation::SlashTrailing);
-        }
-    }
-
-    if let Some(ParameterSeparator {
-        preceding_end,
-        separator: star,
-        following_start,
-    }) = star
-    {
-        // ```python
-        // def f(
-        //    # start too early
-        //    a,  # not own line
-        //    # this is the one
-        //    *, # too late (handled later)
-        //    b,
-        // )
-        // ```
-        if comment_range.start() > *preceding_end
-            && comment_range.start() < star.start()
-            && text_position.is_own_line()
-        {
-            return Some(ArgumentSeparatorCommentLocation::StarLeading);
-        }
-
-        // ```python
-        // def f(
-        //    a,
-        //    # too early (handled above)
-        //    *, # this is the one
-        //    # not end-of-line
-        //    b,
-        // )
-        // ```
-        if comment_range.start() > star.end()
-            && comment_range.start() < *following_start
-            && text_position.is_end_of_line()
-        {
-            return Some(ArgumentSeparatorCommentLocation::StarTrailing);
-        }
-    }
-    None
-}
-
-/// ```python
-/// def f(
-///     a,
-///     # before slash
-///     /,  # after slash
-///     b,
-///     # before star
-///     *, # after star
-///     c,
-/// ):
-///     pass
-/// ```
-#[derive(Debug)]
-pub(crate) enum ArgumentSeparatorCommentLocation {
-    SlashLeading,
-    SlashTrailing,
-    StarLeading,
-    StarTrailing,
 }
 
 fn has_trailing_comma(
