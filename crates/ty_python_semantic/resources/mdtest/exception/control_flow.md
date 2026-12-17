@@ -1664,9 +1664,12 @@ try:
     x = could_raise_returns_str()
     reveal_type(x)  # revealed: str
 finally:
+    copy = x
     reveal_type(x)  # revealed: Literal[1] | str
 
 reveal_type(x)  # revealed: str
+# TODO: `copy` should also be `str` here. If we copied `1`, the exception propagates.
+reveal_type(copy)  # revealed: Literal[1] | str
 ```
 
 The same distinction applies to narrowing. The assertion can fail, so `x` might be `None` inside
