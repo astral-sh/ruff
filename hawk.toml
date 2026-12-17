@@ -124,6 +124,22 @@ kind = "field"
 level = "expect"
 reason = "third-party library users read the types of members returned by `all_members`"
 
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::Type::<'db>::known_specialization"
+kind = "inherent_method"
+level = "expect"
+reason = "third-party library users look up the specialization of a known generic class"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::generics::Specialization::<'db>::types"
+kind = "inherent_method"
+level = "expect"
+reason = "third-party library users read the type arguments of a specialization"
+
 # Keep APIs referenced by public documentation or paired with sibling APIs.
 
 [[override]]
