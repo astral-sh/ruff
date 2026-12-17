@@ -1148,14 +1148,23 @@ impl<'a> ProjectFiles<'a> {
         initial_full_check: bool,
         check: impl Fn(&ProjectDatabase, File) + Send + Sync,
     ) {
-        if !initial_full_check || rayon::current_num_threads() == 1 {
+        if !initial_full_check || self.len() < 2 || rayon::current_num_threads() == 1 {
             let files: Vec<_> = self.into_iter().collect();
             files.into_par_iter().for_each_with_project_db(db, check);
             return;
         }
 
-        let files = self.largest_first(db);
-        parallel::schedule_in_order(files).for_each_with_project_db(db, check);
+        // Discovery uses a separate thread pool. Start indexing shared stubs here so
+        // prefetching, sorting, and checking all share the same Rayon worker limit.
+        let prefetch_db = db.clone();
+        let db = db.clone();
+        rayon::join(
+            move || prefetch::prefetch_shared_stubs(&prefetch_db),
+            move || {
+                let files = salsa::attach_allow_change(&db, || self.largest_first(&db));
+                parallel::schedule_in_order(files).for_each_with_project_db(&db, check);
+            },
+        );
     }
 
     fn largest_first(&self, db: &dyn Db) -> Vec<File> {
