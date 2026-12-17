@@ -4,8 +4,8 @@ use ruff_python_ast::{
     self as ast, AnyNodeRef, Comprehension, Expr, ModModule, Parameter, Parameters, StringLike,
 };
 use ruff_python_trivia::{
-    PythonWhitespace, SimpleToken, SimpleTokenKind, SimpleTokenizer, TriviaRanges,
-    find_only_token_in_range, first_non_trivia_token, indentation_at_offset,
+    PythonWhitespace, SimpleTokenKind, TriviaRanges, find_only_token_in_range,
+    indentation_at_offset,
 };
 use ruff_source_file::{LineRanges, UniversalNewlineIterator};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
@@ -169,7 +169,6 @@ fn handle_enclosed_comment<'a>(
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     let source = context.source;
-    let trivia = context.trivia;
     match comment.enclosing_node() {
         AnyNodeRef::Parameters(parameters) => handle_parameters_separator_comment(comment, context)
             .or_else(|comment| {
@@ -179,7 +178,7 @@ fn handle_enclosed_comment<'a>(
                     CommentPlacement::Default(comment)
                 }
             }),
-        AnyNodeRef::Parameter(parameter) => handle_parameter_comment(comment, parameter, source),
+        AnyNodeRef::Parameter(parameter) => handle_parameter_comment(comment, parameter, context),
         AnyNodeRef::Arguments(_) | AnyNodeRef::TypeParams(_) | AnyNodeRef::PatternArguments(_) => {
             handle_bracketed_end_of_line_comment(comment, context)
         }
@@ -188,7 +187,7 @@ fn handle_enclosed_comment<'a>(
         }
 
         AnyNodeRef::ExprAttribute(attribute) => {
-            handle_attribute_comment(comment, attribute, source)
+            handle_attribute_comment(comment, attribute, context)
         }
         AnyNodeRef::ExprBinOp(binary_expression) => {
             handle_trailing_binary_expression_left_or_operator_comment(
@@ -254,7 +253,7 @@ fn handle_enclosed_comment<'a>(
             }
         }
         AnyNodeRef::PatternMatchClass(class) => handle_pattern_match_class_comment(comment, class),
-        AnyNodeRef::PatternMatchAs(_) => handle_pattern_match_as_comment(comment, source),
+        AnyNodeRef::PatternMatchAs(_) => handle_pattern_match_as_comment(comment, context),
         AnyNodeRef::PatternMatchStar(_) => handle_pattern_match_star_comment(comment),
         AnyNodeRef::PatternMatchMapping(pattern) => {
             handle_bracketed_end_of_line_comment(comment, context)
@@ -265,9 +264,9 @@ fn handle_enclosed_comment<'a>(
             handle_leading_class_with_decorators_comment(comment, class_def)
         }
         AnyNodeRef::StmtImportFrom(import_from) => {
-            handle_import_from_comment(comment, import_from, source)
+            handle_import_from_comment(comment, import_from, context)
         }
-        AnyNodeRef::Alias(alias) => handle_alias_comment(comment, alias, source),
+        AnyNodeRef::Alias(alias) => handle_alias_comment(comment, alias, context),
         AnyNodeRef::StmtWith(with_) => handle_with_comment(comment, with_),
         AnyNodeRef::ExprCall(_) => handle_call_comment(comment),
         AnyNodeRef::ExprStringLiteral(_) => match comment.enclosing_parent() {
@@ -309,14 +308,14 @@ fn handle_enclosed_comment<'a>(
             handle_bracketed_end_of_line_comment(comment, context)
         }
         AnyNodeRef::StmtReturn(_) => {
-            handle_trailing_implicit_concatenated_string_comment(comment, trivia, source)
+            handle_trailing_implicit_concatenated_string_comment(comment, context)
         }
         AnyNodeRef::StmtAssign(assignment)
             if comment.preceding_node().is_some_and(|preceding| {
                 preceding.ptr_eq(AnyNodeRef::from(&*assignment.value))
             }) =>
         {
-            handle_trailing_implicit_concatenated_string_comment(comment, trivia, source)
+            handle_trailing_implicit_concatenated_string_comment(comment, context)
         }
         AnyNodeRef::StmtAnnAssign(assignment)
             if comment.preceding_node().is_some_and(|preceding| {
@@ -326,21 +325,21 @@ fn handle_enclosed_comment<'a>(
                     .is_some_and(|value| preceding.ptr_eq(value.into()))
             }) =>
         {
-            handle_trailing_implicit_concatenated_string_comment(comment, trivia, source)
+            handle_trailing_implicit_concatenated_string_comment(comment, context)
         }
         AnyNodeRef::StmtAugAssign(assignment)
             if comment.preceding_node().is_some_and(|preceding| {
                 preceding.ptr_eq(AnyNodeRef::from(&*assignment.value))
             }) =>
         {
-            handle_trailing_implicit_concatenated_string_comment(comment, trivia, source)
+            handle_trailing_implicit_concatenated_string_comment(comment, context)
         }
         AnyNodeRef::StmtTypeAlias(assignment)
             if comment.preceding_node().is_some_and(|preceding| {
                 preceding.ptr_eq(AnyNodeRef::from(&*assignment.value))
             }) =>
         {
-            handle_trailing_implicit_concatenated_string_comment(comment, trivia, source)
+            handle_trailing_implicit_concatenated_string_comment(comment, context)
         }
 
         _ => CommentPlacement::Default(comment),
@@ -796,16 +795,14 @@ fn handle_parameters_separator_comment<'a>(
 fn handle_parameter_comment<'a>(
     comment: DecoratedComment<'a>,
     parameter: &'a Parameter,
-    source: &str,
+    context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     if parameter.annotation().is_some() {
-        let colon = first_non_trivia_token(parameter.name.end(), source).expect(
-            "A annotated parameter should have a colon following its name when it is valid syntax.",
-        );
-
-        assert_eq!(colon.kind(), SimpleTokenKind::Colon);
-
-        if comment.start() < colon.start() {
+        if context
+            .tokens_after(&comment)
+            .iter()
+            .any(|token| token.kind() == TokenKind::Colon)
+        {
             // The comment is before the colon, pull it out and make it a leading comment of the parameter.
             CommentPlacement::leading(parameter, comment)
         } else {
@@ -1309,7 +1306,7 @@ fn handle_call_comment(comment: DecoratedComment) -> CommentPlacement {
 fn handle_attribute_comment<'a>(
     comment: DecoratedComment<'a>,
     attribute: &'a ast::ExprAttribute,
-    source: &str,
+    context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     if comment.preceding_node().is_none() {
         // ```text
@@ -1340,14 +1337,9 @@ fn handle_attribute_comment<'a>(
     //     .attribute
     // )
     // ```
-    if let Some(right_paren) = SimpleTokenizer::starts_at(attribute.value.end(), source)
-        .skip_trivia()
-        .take_while(|token| token.kind == SimpleTokenKind::RParen)
-        .last()
-    {
-        if comment.start() < right_paren.start() {
-            return CommentPlacement::trailing(attribute.value.as_ref(), comment);
-        }
+    let next = context.tokens_after(&comment).first().map(Token::kind);
+    if next == Some(TokenKind::Rpar) {
+        return CommentPlacement::trailing(attribute.value.as_ref(), comment);
     }
 
     // If the comment precedes the `.`, treat it as trailing _if_ it's on the same line as the
@@ -1367,15 +1359,8 @@ fn handle_attribute_comment<'a>(
     //     .attribute
     // )
     // ```
-    if comment.line_position().is_end_of_line() {
-        let dot_token = find_only_token_in_range(
-            TextRange::new(attribute.value.end(), attribute.attr.start()),
-            SimpleTokenKind::Dot,
-            source,
-        );
-        if comment.end() < dot_token.start() {
-            return CommentPlacement::trailing(attribute.value.as_ref(), comment);
-        }
+    if comment.line_position().is_end_of_line() && next == Some(TokenKind::Dot) {
+        return CommentPlacement::trailing(attribute.value.as_ref(), comment);
     }
 
     CommentPlacement::dangling(comment.enclosing_node(), comment)
@@ -1536,7 +1521,7 @@ fn handle_pattern_match_class_comment<'a>(
 /// ```
 fn handle_pattern_match_as_comment<'a>(
     comment: DecoratedComment<'a>,
-    source: &str,
+    context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     debug_assert!(comment.enclosing_node().is_pattern_match_as());
 
@@ -1544,13 +1529,11 @@ fn handle_pattern_match_as_comment<'a>(
         return CommentPlacement::Default(comment);
     };
 
-    let mut tokens = SimpleTokenizer::starts_at(pattern.end(), source)
-        .skip_trivia()
-        .skip_while(|token| token.kind == SimpleTokenKind::RParen);
-
-    let Some(as_token) = tokens
-        .next()
-        .filter(|token| token.kind == SimpleTokenKind::As)
+    let Some(as_token) = context
+        .tokens
+        .iter()
+        .find(|token| token.kind() != TokenKind::Rpar)
+        .filter(|token| token.kind() == TokenKind::As)
     else {
         return CommentPlacement::Default(comment);
     };
@@ -1898,7 +1881,7 @@ fn handle_bracketed_end_of_line_comment<'a>(
 fn handle_import_from_comment<'a>(
     comment: DecoratedComment<'a>,
     import_from: &'a ast::StmtImportFrom,
-    source: &str,
+    context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     // The comment needs to be on the same line, but before the first member. For example, we want
     // to treat this as a dangling comment:
@@ -1925,23 +1908,17 @@ fn handle_import_from_comment<'a>(
         })
     {
         CommentPlacement::dangling(comment.enclosing_node(), comment)
+    } else if let Some(AnyNodeRef::Alias(alias)) = comment.preceding_node()
+        && context
+            .tokens_after(&comment)
+            .first()
+            .is_some_and(|token| token.kind() == TokenKind::Comma)
+    {
+        // Keep the comment with the alias so it prints before the comma.
+        // After the comma, an own-line comment can lead the next alias.
+        CommentPlacement::dangling(alias, comment)
     } else {
-        if let Some(SimpleToken {
-            kind: SimpleTokenKind::Comma,
-            ..
-        }) = SimpleTokenizer::starts_at(comment.start(), source)
-            .skip_trivia()
-            .next()
-        {
-            // Treat comments before the comma as dangling, after as trailing (default)
-            if let Some(AnyNodeRef::Alias(alias)) = comment.preceding_node() {
-                CommentPlacement::dangling(alias, comment)
-            } else {
-                CommentPlacement::Default(comment)
-            }
-        } else {
-            CommentPlacement::Default(comment)
-        }
+        CommentPlacement::Default(comment)
     }
 }
 
@@ -1969,24 +1946,21 @@ fn handle_import_from_comment<'a>(
 fn handle_alias_comment<'a>(
     comment: DecoratedComment<'a>,
     alias: &'a ruff_python_ast::Alias,
-    source: &str,
+    context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
-    if let Some(asname) = &alias.asname {
-        if let Some(SimpleToken {
-            kind: SimpleTokenKind::As,
-            range: as_range,
-        }) = SimpleTokenizer::starts_at(alias.name.end(), source)
-            .skip_trivia()
-            .next()
-        {
-            return if comment.start() < as_range.start() {
-                CommentPlacement::trailing(&alias.name, comment)
-            } else {
-                CommentPlacement::leading(asname, comment)
-            };
-        }
+    let Some(asname) = &alias.asname else {
+        return CommentPlacement::Default(comment);
+    };
+
+    if context
+        .tokens_after(&comment)
+        .first()
+        .is_some_and(|token| token.kind() == TokenKind::As)
+    {
+        CommentPlacement::trailing(&alias.name, comment)
+    } else {
+        CommentPlacement::leading(asname, comment)
     }
-    CommentPlacement::Default(comment)
 }
 
 /// Attach an enclosed end-of-line comment to a [`ast::StmtWith`].
@@ -2173,8 +2147,7 @@ fn handle_comprehension_comment<'a>(
 /// joining the string literals into a single string literal if it fits on the line.
 fn handle_trailing_implicit_concatenated_string_comment<'a>(
     comment: DecoratedComment<'a>,
-    trivia: &TriviaRanges,
-    source: &str,
+    context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     if !comment.line_position().is_end_of_line() {
         return CommentPlacement::Default(comment);
@@ -2193,19 +2166,19 @@ fn handle_trailing_implicit_concatenated_string_comment<'a>(
         return CommentPlacement::Default(comment);
     };
 
-    if source.contains_line_break(TextRange::new(second_last.end(), last.start()))
-        && trivia
+    if context
+        .source
+        .contains_line_break(TextRange::new(second_last.end(), last.start()))
+        && context
+            .trivia
             .parenthesized()
             .contains(string_like.as_expression_ref().range())
+        && !context
+            .tokens_before(&comment)
+            .iter()
+            .any(|token| token.kind() == TokenKind::Rpar)
     {
-        let range = TextRange::new(last.end(), comment.start());
-
-        if !SimpleTokenizer::new(source, range)
-            .skip_trivia()
-            .any(|token| token.kind() == SimpleTokenKind::RParen)
-        {
-            return CommentPlacement::trailing(AnyNodeRef::from(last), comment);
-        }
+        return CommentPlacement::trailing(AnyNodeRef::from(last), comment);
     }
 
     CommentPlacement::Default(comment)
