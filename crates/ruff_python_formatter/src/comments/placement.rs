@@ -10,7 +10,6 @@ use std::cmp::Ordering;
 use std::debug_assert_matches;
 
 use crate::comments::visitor::{CommentPlacement, DecoratedComment};
-use crate::expression::expr_slice::{ExprSliceCommentSection, assign_comment_in_slice};
 use crate::other::parameters::find_parameter_separators;
 
 /// Manually attach comments to nodes that the default placement gets wrong.
@@ -198,7 +197,7 @@ fn handle_enclosed_comment<'a>(
             .or_else(|comment| handle_key_value_comment(comment, context))
             .or_else(|comment| handle_bracketed_end_of_line_comment(comment, context)),
         AnyNodeRef::ExprIf(_) => handle_expr_if_comment(comment, context),
-        AnyNodeRef::ExprSlice(expr_slice) => handle_slice_comments(comment, expr_slice, source),
+        AnyNodeRef::ExprSlice(expr_slice) => handle_slice_comments(comment, expr_slice, context),
         AnyNodeRef::ExprStarred(starred) => {
             handle_trailing_expression_starred_star_end_of_line_comment(comment, starred, context)
         }
@@ -218,7 +217,7 @@ fn handle_enclosed_comment<'a>(
             }
 
             if let Expr::Slice(expr_slice) = expr_subscript.slice.as_ref() {
-                handle_slice_comments(comment, expr_slice, source)
+                handle_slice_comments(comment, expr_slice, context)
             } else {
                 CommentPlacement::Default(comment)
             }
@@ -1031,8 +1030,8 @@ fn handle_module_level_own_line_comment_before_class_or_function_comment<'a>(
     }
 }
 
-/// Handles the attaching comments left or right of the colon in a slice as trailing comment of the
-/// preceding node or leading comment of the following node respectively.
+/// Attaches a comment to the slice bound on the same side of the colon.
+/// Both comments here trail `1`.
 /// ```python
 /// a = "input"[
 ///     1 # c
@@ -1040,37 +1039,54 @@ fn handle_module_level_own_line_comment_before_class_or_function_comment<'a>(
 ///     :2
 /// ]
 /// ```
+///
+/// When a bound is missing, its comments dangle on the slice. The formatter
+/// uses the colons to put them back in the corresponding section.
+/// ```python
+/// "sliceable"[
+///     # lower comment
+///     :
+///     # upper comment
+///     :
+///     # step comment
+/// ]
+/// ```
 fn handle_slice_comments<'a>(
     comment: DecoratedComment<'a>,
     expr_slice: &'a ast::ExprSlice,
-    source: &str,
+    context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
-    let ast::ExprSlice {
-        range: _,
-        node_index: _,
-        lower,
-        upper,
-        step,
-    } = expr_slice;
-
-    let assignment = assign_comment_in_slice(comment.range(), source, expr_slice);
-    let node = match assignment {
-        ExprSliceCommentSection::Lower => lower,
-        ExprSliceCommentSection::Upper => upper,
-        ExprSliceCommentSection::Step => step,
-    };
-
-    if let Some(node) = node {
-        if comment.start() < node.start() {
-            CommentPlacement::leading(node.as_ref(), comment)
-        } else {
-            // If a trailing comment is an end of line comment that's fine because we have a node
-            // ahead of it
-            CommentPlacement::trailing(node.as_ref(), comment)
+    // Comments before the first token or after the last token of the slice
+    // are enclosed by the subscript. The visitor sees the slice as a single
+    // child there, so look up the bound on the slice itself.
+    if comment.end() <= expr_slice.start() {
+        if let Some(lower) = expr_slice.lower.as_deref() {
+            return CommentPlacement::leading(lower, comment);
         }
-    } else {
-        CommentPlacement::dangling(expr_slice, comment)
+    } else if comment.start() >= expr_slice.end() {
+        // In `x[lo:hi]` a comment before `]` trails `hi`. In `x[lo:hi:]` it
+        // belongs to the empty step. Both slices have `step == None`.
+        if !context.source[expr_slice.range()].ends_with(':')
+            && let Some(last) = expr_slice.step.as_deref().or(expr_slice.upper.as_deref())
+        {
+            return CommentPlacement::trailing(last, comment);
+        }
+    } else if let Some(previous) = comment.preceding_node()
+        && !context
+            .tokens_before(&comment)
+            .iter()
+            .any(|token| token.kind() == TokenKind::Colon)
+    {
+        return CommentPlacement::trailing(previous, comment);
+    } else if let Some(next) = comment.following_node()
+        && !context
+            .tokens_after(&comment)
+            .iter()
+            .any(|token| token.kind() == TokenKind::Colon)
+    {
+        return CommentPlacement::leading(next, comment);
     }
+    CommentPlacement::dangling(expr_slice, comment)
 }
 
 /// Handles own line comments between the last function decorator and the *header* of the function.
