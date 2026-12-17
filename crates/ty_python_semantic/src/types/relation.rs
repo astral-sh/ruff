@@ -4759,7 +4759,7 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
                 self.with_recursion_guard(db, left, right, || {
                     // A subclass can supply missing protocol members. Keep `Self` in inherited
                     // attributes such as `values: list[Self]` free to specialize to that subclass.
-                    // We check members independently, so we can miss cases where the only
+                    // TODO: We check members independently, so we can miss cases where the only
                     // specialization that matches one member cannot satisfy another.
                     let attribute_receiver = LazyCell::new(|| match other {
                         Type::NominalInstance(instance) => {
