@@ -233,9 +233,8 @@ fn handle_enclosed_comment<'a>(
             handle_bracketed_end_of_line_comment(comment, context)
                 .or_else(|comment| handle_pattern_match_mapping_comment(comment, pattern, context))
         }
-        AnyNodeRef::StmtFunctionDef(_) => handle_leading_function_with_decorators_comment(comment),
-        AnyNodeRef::StmtClassDef(class_def) => {
-            handle_leading_class_with_decorators_comment(comment, class_def)
+        AnyNodeRef::StmtFunctionDef(_) | AnyNodeRef::StmtClassDef(_) => {
+            handle_decorated_definition_comment(comment, context)
         }
         AnyNodeRef::StmtImportFrom(import_from) => {
             handle_import_from_comment(comment, import_from, context)
@@ -1055,56 +1054,40 @@ fn handle_slice_comments<'a>(
     CommentPlacement::dangling(expr_slice, comment)
 }
 
-/// Handles own line comments between the last function decorator and the *header* of the function.
-/// It attaches these comments as dangling comments to the function instead of making them
-/// leading argument comments.
+/// Attaches comments between the last decorator and the definition to the
+/// function or class. This keeps them above the header, even when the next
+/// child the visitor sees is the parameter list or the base classes.
 ///
 /// ```python
 /// @decorator
-/// # leading function comment
+/// # comment
 /// def test():
 ///      ...
 /// ```
-fn handle_leading_function_with_decorators_comment(comment: DecoratedComment) -> CommentPlacement {
-    let is_preceding_decorator = comment
-        .preceding_node()
-        .is_some_and(|node| node.is_decorator());
-
-    let is_following_parameters = comment
-        .following_node()
-        .is_some_and(|node| node.is_parameters() || node.is_type_params());
-
-    if comment.line_position().is_own_line() && is_preceding_decorator && is_following_parameters {
-        CommentPlacement::dangling(comment.enclosing_node(), comment)
-    } else {
-        CommentPlacement::Default(comment)
-    }
-}
-
-/// Handle comments between decorators and the decorated node.
 ///
-/// For example, given:
 /// ```python
 /// @dataclass
 /// # comment
 /// class Foo(Bar):
 ///     ...
 /// ```
-///
-/// The comment should be attached to the enclosing [`ast::StmtClassDef`] as a dangling node,
-/// as opposed to being treated as a leading comment on `Bar` or similar.
-fn handle_leading_class_with_decorators_comment<'a>(
+fn handle_decorated_definition_comment<'a>(
     comment: DecoratedComment<'a>,
-    class_def: &'a ast::StmtClassDef,
+    context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
-    if comment.line_position().is_own_line() && comment.start() < class_def.name.start() {
-        if let Some(decorator) = class_def.decorator_list.last() {
-            if decorator.end() < comment.start() {
-                return CommentPlacement::dangling(class_def, comment);
-            }
-        }
+    if comment.line_position().is_own_line()
+        && comment
+            .preceding_node()
+            .is_some_and(|node| node.is_decorator())
+        && context
+            .tokens_after(&comment)
+            .iter()
+            .any(|token| matches!(token.kind(), TokenKind::Def | TokenKind::Class))
+    {
+        CommentPlacement::dangling(comment.enclosing_node(), comment)
+    } else {
+        CommentPlacement::Default(comment)
     }
-    CommentPlacement::Default(comment)
 }
 
 /// Handles comments between a keyword and its value in calls and class patterns:
