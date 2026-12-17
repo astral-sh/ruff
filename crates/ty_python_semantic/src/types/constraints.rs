@@ -5215,6 +5215,10 @@ impl<'db> CandidateSolutions<'db> {
 
         // Prefer the declared candidate when it is mutually assignable with the inferred
         // candidate. Otherwise, prefer the inferred candidate.
+        //
+        // If the inferred candidate does not satisfy the bounds on this path, we apply the same
+        // heuristic between the declared candidate and the default solution, which combines both
+        // declared and inferred constraints.
         let candidates = match (inferred, declared) {
             (Some(inferred), Some(declared)) if prefer_declared => {
                 let mutually_assignable = |candidate: Type<'db>| {
@@ -5227,8 +5231,6 @@ impl<'db> CandidateSolutions<'db> {
                 } else if path_bound.try_accepts_candidate(db, env, builder, inferred, cache)? {
                     return Ok(PathBoundSolution::Solved(inferred));
                 } else if mutually_assignable(default) {
-                    // If the inferred candidate is incompatible, apply the same preference to the
-                    // declared candidate over the default solution.
                     [Some(declared), None]
                 } else {
                     return Ok(default_solution);

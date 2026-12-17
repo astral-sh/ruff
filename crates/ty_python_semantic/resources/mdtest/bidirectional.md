@@ -1829,6 +1829,10 @@ def _(a: int | None, i: int):
 
     # revealed: Mapping[str, int | str]
     x4: Mapping[str, object] = reveal_type(make_mapping(i, identity))
+
+    x5: list[Any | None]
+    x5 = f(i)
+    reveal_type(x5)  # revealed: list[Any | None]
 ```
 
 ## Declared type preference sees through subtyping
