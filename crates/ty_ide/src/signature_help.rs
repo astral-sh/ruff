@@ -6,10 +6,9 @@
 //! types, and documentation. It supports multiple signatures for union types
 //! and overloads.
 
-use crate::Db;
-use crate::FxIndexMap;
 use crate::docstring::Docstring;
-use crate::goto::docstring_for_call_definition;
+use crate::goto::{docstring_for_call_definition, docstring_for_parameter_field};
+use crate::{Db, FxIndexMap, MarkupKind};
 use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
 use ruff_python_ast::find_node::covering_node;
@@ -82,10 +81,12 @@ pub fn signature_help<'db>(
     file: ProgramFile<'db>,
     offset: TextSize,
 ) -> Option<SignatureHelpInfo<'db>> {
-    let parsed = parsed_module(db, file.python_file(db)).load(db);
+    let python_file = file.python_file(db);
+    let parsed = parsed_module(db, python_file).load(db);
+    let source = source_text(db, python_file.file(db));
 
     // Get the call expression at the given position.
-    let (call_expr, current_arg_index) = get_call_expr(db, &parsed, offset)?;
+    let (call_expr, current_arg_index) = get_call_expr(db, &parsed, &source, offset)?;
 
     let model = SemanticModel::new(db, file);
 
@@ -119,10 +120,10 @@ pub fn signature_help<'db>(
 fn get_call_expr<'ast>(
     db: &dyn Db,
     parsed: &'ast ruff_db::parsed::ParsedModuleRef,
+    source: &str,
     offset: TextSize,
 ) -> Option<(&'ast ast::ExprCall, usize)> {
     let root_node: AnyNodeRef = parsed.syntax().into();
-    let source = source_text(db, parsed.module().file());
     let line_range = source.line_range(offset);
     let line = &source[line_range];
     let line_end = line_range.start() + TextSize::of(line.trim_whitespace_end());
@@ -130,7 +131,7 @@ fn get_call_expr<'ast>(
 
     // Find the token under the cursor and use its offset to find the node
     let token = parsed
-        .tokens()
+        .tokens(db)
         .at_offset(token_offset)
         .max_by_key(|token| match token.kind() {
             TokenKind::Identifier
@@ -138,8 +139,11 @@ fn get_call_expr<'ast>(
             | TokenKind::Complex
             | TokenKind::Float
             | TokenKind::Int => 1,
-            // Prefer the real token immediately before an empty recovery token at EOF.
-            TokenKind::Unknown => -1,
+            // An incomplete call can end just before a newline or comment.
+            // Prefer the preceding token so the lookup stays inside the call.
+            TokenKind::Newline | TokenKind::NonLogicalNewline | TokenKind::Comment => -1,
+            // At EOF, even a newline should win over an empty recovery token.
+            TokenKind::Unknown => -2,
             _ => 0,
         })?;
 
@@ -235,7 +239,7 @@ fn create_signature_details_from_call_signature_details<'db>(
                 })
         };
 
-    let parameters = create_parameters(details.parameters, documentation.as_ref());
+    let parameters = create_parameters(db, details.parameters, documentation.as_ref());
     let active_parameter = active_parameter.filter(|&index| index < parameters.len());
     SignatureDetails {
         label: details.label,
@@ -247,6 +251,7 @@ fn create_signature_details_from_call_signature_details<'db>(
 
 /// Create `ParameterDetails` objects from semantic displayed parameter details.
 fn create_parameters<'db>(
+    db: &'db dyn Db,
     parameters: Vec<CallSignatureParameter<'db>>,
     docstring: Option<&Docstring>,
 ) -> Vec<ParameterDetails<'db>> {
@@ -261,6 +266,7 @@ fn create_parameters<'db>(
         .into_iter()
         .map(|parameter| {
             let CallSignatureParameter {
+                definition,
                 label,
                 name,
                 ty,
@@ -268,8 +274,10 @@ fn create_parameters<'db>(
                 is_variadic,
                 is_keyword_variadic,
             } = parameter;
-            // Get the parameter name for documentation lookup.
-            let documentation = param_docs.get(name.as_str()).cloned();
+            let documentation = param_docs.get(name.as_str()).cloned().or_else(|| {
+                docstring_for_parameter_field(db, definition)
+                    .map(|docstring| docstring.render(MarkupKind::PlainText))
+            });
 
             ParameterDetails {
                 name,
@@ -1374,6 +1382,33 @@ def ab(a: int, *, c: int):
     }
 
     #[test]
+    fn signature_help_named_tuple_field_documentation() {
+        let test = cursor_test(
+            r#"
+        from typing import NamedTuple
+
+        class Point(NamedTuple):
+            x: int
+            """Horizontal coordinate."""
+
+        Point(<CURSOR>1)
+        "#,
+        );
+
+        assert_snapshot!(test.signature_help_render(), @"
+
+        ============== active signature =============
+        (x: int) -> Point
+        ---------------------------------------------
+
+        -------------- active parameter -------------
+        x: int
+        ---------------------------------------------
+        Horizontal coordinate.
+        ");
+    }
+
+    #[test]
     fn signature_help_after_closing_paren() {
         let test = cursor_test(
             r#"
@@ -1445,6 +1480,120 @@ def ab(a: int, *, c: int):
 
         let result = test.signature_help().expect("Should have signature help");
         assert_eq!(result.signatures[0].active_parameter, Some(1));
+    }
+
+    #[test]
+    fn signature_help_after_opening_paren_before_next_statement() {
+        let test = cursor_test(
+            r#"
+            def func(first: int, second: str) -> None: ...
+
+            func(<CURSOR>
+            if True: pass
+            "#,
+        );
+
+        assert_snapshot!(test.signature_help_render(), @"
+
+        ============== active signature =============
+        (first: int, second: str) -> None
+        ---------------------------------------------
+
+        -------------- active parameter -------------
+        first: int
+        ---------------------------------------------
+        ");
+    }
+
+    #[test]
+    fn signature_help_after_comma_before_next_statement() {
+        let test = cursor_test(
+            r#"
+            def func(first: int, second: str) -> None: ...
+
+            func(1,<CURSOR>
+            if True: pass
+            "#,
+        );
+
+        assert_snapshot!(test.signature_help_render(), @"
+
+        ============== active signature =============
+        (first: int, second: str) -> None
+        ---------------------------------------------
+
+        -------------- active parameter -------------
+        second: str
+        ---------------------------------------------
+        ");
+    }
+
+    #[test]
+    fn signature_help_after_comma_before_comment() {
+        let test = cursor_test(
+            r#"
+            def func(first: int, second: str) -> None: ...
+
+            func(1,<CURSOR># comment
+            if True: pass
+            "#,
+        );
+
+        assert_snapshot!(test.signature_help_render(), @"
+
+        ============== active signature =============
+        (first: int, second: str) -> None
+        ---------------------------------------------
+
+        -------------- active parameter -------------
+        second: str
+        ---------------------------------------------
+        ");
+    }
+
+    #[test]
+    fn signature_help_in_nested_call_before_next_statement() {
+        let test = cursor_test(
+            r#"
+            def func(first: int, second: str) -> None: ...
+
+            print(func(1,<CURSOR>
+            if True: pass
+            "#,
+        );
+
+        assert_snapshot!(test.signature_help_render(), @"
+
+        ============== active signature =============
+        (first: int, second: str) -> None
+        ---------------------------------------------
+
+        -------------- active parameter -------------
+        second: str
+        ---------------------------------------------
+        ");
+    }
+
+    #[test]
+    fn signature_help_after_newline_at_end_of_file() {
+        let test = cursor_test(
+            r#"
+            def func(first: int, second: str) -> None: ...
+
+            func(
+            <CURSOR>"#,
+        );
+
+        assert_snapshot!(test.signature_help_render(), @"
+
+        ============== active signature =============
+        (first: int, second: str) -> None
+        ---------------------------------------------
+
+        -------------- active parameter -------------
+        first: int
+        ---------------------------------------------
+        ");
     }
 
     #[test]
@@ -1708,8 +1857,7 @@ def ab(a: int, *, c: int):
                     docs = signature
                         .documentation
                         .as_ref()
-                        .map(|docstring| docstring.render(MarkupKind::PlainText))
-                        .unwrap_or_default(),
+                        .map_or_default(|docstring| docstring.render(MarkupKind::PlainText)),
                 )
                 .unwrap();
                 if let Some(active_parameter) = signature.active_parameter {
@@ -1746,8 +1894,7 @@ def ab(a: int, *, c: int):
                     docs = signature
                         .documentation
                         .as_ref()
-                        .map(|docstring| docstring.render(MarkupKind::PlainText))
-                        .unwrap_or_default(),
+                        .map_or_default(|docstring| docstring.render(MarkupKind::PlainText)),
                 )
                 .unwrap();
                 if let Some(active_parameter) = signature.active_parameter {

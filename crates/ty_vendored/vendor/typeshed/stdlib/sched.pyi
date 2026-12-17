@@ -24,6 +24,7 @@ has another way to reference private data (besides global variables).
 """
 
 import time
+from _typeshed import FloatInt
 from collections.abc import Callable
 from typing import Any, NamedTuple, TypeAlias
 
@@ -34,7 +35,7 @@ _ActionCallback: TypeAlias = Callable[..., Any]
 class Event(NamedTuple):
     """Event(time, priority, sequence, action, argument, kwargs)"""
 
-    time: float
+    time: FloatInt
     priority: Any
     sequence: int
     action: _ActionCallback
@@ -43,15 +44,17 @@ class Event(NamedTuple):
 
 class scheduler:
     timefunc: Callable[[], float]
-    delayfunc: Callable[[float], object]
+    delayfunc: Callable[[FloatInt], object]
 
-    def __init__(self, timefunc: Callable[[], float] = time.monotonic, delayfunc: Callable[[float], object] = time.sleep) -> None:
+    def __init__(
+        self, timefunc: Callable[[], float] = time.monotonic, delayfunc: Callable[[FloatInt], object] = time.sleep
+    ) -> None:
         """Initialize a new instance, passing the time and delay
         functions
         """
 
     def enterabs(
-        self, time: float, priority: Any, action: _ActionCallback, argument: tuple[Any, ...] = (), kwargs: dict[str, Any] = ...
+        self, time: FloatInt, priority: Any, action: _ActionCallback, argument: tuple[Any, ...] = (), kwargs: dict[str, Any] = ...
     ) -> Event:
         """Enter a new event in the queue at an absolute time.
 
@@ -61,7 +64,12 @@ class scheduler:
         """
 
     def enter(
-        self, delay: float, priority: Any, action: _ActionCallback, argument: tuple[Any, ...] = (), kwargs: dict[str, Any] = ...
+        self,
+        delay: FloatInt,
+        priority: Any,
+        action: _ActionCallback,
+        argument: tuple[Any, ...] = (),
+        kwargs: dict[str, Any] = ...,
     ) -> Event:
         """A variant that specifies the time as a relative time.
 

@@ -45,8 +45,10 @@ reveal_type(f(*("a", "b")))  # revealed: Unknown
 
 ## Type checking
 
-The second step is to perform type checking. This is done for all the overloads that passed the
-arity check.
+The second step checks argument types against the overloads that passed the arity check. If a
+literal argument rules out an overload, ty can check the other candidates first. If any of them
+matches, ty skips type checking the deferred overloads. If none matches, ty checks them too so it
+can use their errors to choose the closest overload for diagnostics.
 
 ### Single match
 
@@ -113,6 +115,73 @@ reveal_type(f(*("a",)))  # revealed: Unknown
 More examples of this diagnostic can be found in the
 [single_matching_overload.md](../diagnostics/single_matching_overload.md) document.
 
+### Overloads distinguished by a string literal
+
+A literal-valued variable can select an overload by keyword.
+
+```py
+from functools import partial
+from typing import Literal, overload
+
+@overload
+def select(key: Literal["number"], value: int) -> int: ...
+@overload
+def select(key: Literal["text"], value: str) -> str: ...
+def select(key: str, value: int | str) -> int | str:
+    return value
+
+def use(key: Literal["text"]):
+    reveal_type(select(key=key, value="hello"))  # revealed: str
+```
+
+Binding the literal with `functools.partial` selects the same overload for later calls.
+
+```py
+select_text = partial(select, "text")
+reveal_type(select_text)  # revealed: partial[(value: str) -> str]
+select_text(1)  # error: [invalid-argument-type]
+```
+
+### Literal promotion in a matching overload
+
+The literal bound in the matching overload keeps `"blue"` from widening to `str` when the call
+result becomes a list element.
+
+```py
+from typing import Literal, TypeVar, overload
+
+T = TypeVar("T", bound=Literal["blue"])
+
+@overload
+def color(value: Literal["red"]) -> str: ...
+@overload
+def color(value: Literal["green"]) -> str: ...
+@overload
+def color(value: T) -> T: ...
+def color(value: str) -> str:
+    return value
+
+reveal_type([color("blue")])  # revealed: list[Literal["blue"]]
+```
+
+### Type context when no overload matches
+
+Both overloads reject the value, but only the first also rejects the key. The second overload
+therefore supplies the type of the lambda parameter.
+
+```py
+from typing import Callable, Literal, overload
+
+@overload
+def visit(value: int, callback: Callable[[int], object], *, key: Literal["number"]) -> None: ...
+@overload
+def visit(value: str, callback: Callable[[str], object], *, key: Literal["text"]) -> None: ...
+def visit(value, callback, *, key): ...
+
+# error: [no-matching-overload]
+visit(b"bad", lambda x: reveal_type(x), key="text")  # revealed: str
+```
+
 ### Multiple matches
 
 `overloaded.pyi`:
@@ -142,6 +211,77 @@ reveal_type(f(*(B(),)))  # revealed: A
 # But, in this case, the arity check filters out the first overload, so we only have one match:
 reveal_type(f(B(), 1))  # revealed: B
 reveal_type(f(*(B(), 1)))  # revealed: B
+```
+
+### Overloads with the same unpacked tuple parameter
+
+The positional prefix shifts the elements of `Args` by one position. The second argument therefore
+matches `list[str]` in the overload without a prefix and `list[int]` in the overload with a prefix.
+Reversing the overloads preserves both the inferred list types and the error on the third argument.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Any, overload
+
+type Args = tuple[list[int], list[str], *tuple[list[Any], ...]]
+
+@overload
+def f(*args: *Args) -> int: ...
+@overload
+def f(prefix: str, /, *args: *Args) -> str: ...
+def f(*args): ...
+
+f([1], reveal_type([]), [])  # revealed: list[str]
+f("x", reveal_type([]), [])  # revealed: list[int]
+reveal_type(f("x", [], []))  # revealed: str
+f("x", [1], [1])  # error: [no-matching-overload]
+
+@overload
+def g(prefix: str, /, *args: *Args) -> str: ...
+@overload
+def g(*args: *Args) -> int: ...
+def g(*args): ...
+
+g([1], reveal_type([]), [])  # revealed: list[str]
+g("x", reveal_type([]), [])  # revealed: list[int]
+reveal_type(g("x", [], []))  # revealed: str
+g("x", [1], [1])  # error: [no-matching-overload]
+
+def check(first: list[int] | str):
+    reveal_type(f(first, [], []))  # revealed: int | str
+    reveal_type(g(first, [], []))  # revealed: int | str
+```
+
+### Overloads with both ordinary and unpacked parameters
+
+A `list[int]` element of an unpacked tuple provides the same context as an ordinary `list[int]`
+parameter. The first two overloads can reuse the inferred type of `list(items)` even in a nested
+call.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Any, overload
+
+@overload
+def f(x: int, y: list[int], /) -> int: ...
+@overload
+def f(*args: *tuple[str, list[int]]) -> str: ...
+@overload
+def f(x: int, y: list[str], /) -> bytes: ...
+def f(*args): ...
+def identity[T: object](x: T) -> T:
+    return x
+
+def check(items: Any):
+    reveal_type(identity(f(1, list(items))))  # revealed: int
 ```
 
 ## Argument type expansion
@@ -282,6 +422,64 @@ def _(a: A, bc: B | C, cd: C | D):
     reveal_type(f(a, cd))  # revealed: Unknown
     # error: [no-matching-overload] "No overload of function `f` matches arguments"
     reveal_type(f(*(a, cd)))  # revealed: Unknown
+```
+
+### Expanding a context-dependent argument after a literal mismatch
+
+Both calls reach argument expansion. The annotated variable has the same union type under all three
+signatures. For the conditional expression, the `"repeat"` signature gives `[1]` the type
+`list[object]`, and the `"add"` signatures infer `list[int]`. This disagreement prevents expansion.
+
+```py
+from typing import Literal, overload
+
+@overload
+def transform(operation: Literal["repeat"], value: list[object], amount: int) -> list[object]: ...
+@overload
+def transform(operation: Literal["add"], value: list[int], amount: int) -> list[int]: ...
+@overload
+def transform(operation: Literal["add"], value: int, amount: int) -> int: ...
+def transform(operation, value, amount): ...
+def example(many: bool, value: list[int] | int):
+    reveal_type(transform("add", value, 2))  # revealed: list[int] | int
+    # error: [no-matching-overload]
+    reveal_type(transform("add", [1] if many else 1, 2))  # revealed: Unknown
+```
+
+### Expanding an argument for the first callable in a union
+
+After ruling out `mode=1`, `visit_name` needs to expand `None | Node` to match its other overloads.
+Checking `Node` against `Named` during expansion starts inference at `Node.name`. If `visit_path`
+checks `Node` against `HasPath` first, inference enters the cycle through `Node.path` and can lose
+the `str` from `"root"`, hiding the return type error in `depth`.
+
+```py
+from typing import Literal, Protocol, overload
+
+class Named(Protocol):
+    name: str
+
+class HasPath(Protocol):
+    path: tuple[str]
+
+@overload
+def visit_name(mode: Literal[0], item: None) -> None: ...
+@overload
+def visit_name(mode: Literal[0], item: Named) -> None: ...
+@overload
+def visit_name(mode: Literal[1], item: str) -> None: ...
+def visit_name(mode, item): ...
+def visit_path(mode: int, item: HasPath | None) -> None: ...
+
+class Node:
+    def __init__(self, parent: "None | Node", by_name: bool):
+        visit = visit_name if by_name else visit_path
+        visit(0, parent)
+        self.name = parent.path[0] if parent else "root"
+        self.path = (self.name,)
+
+    def depth(self) -> int:
+        return self.path[0]  # error: [invalid-explicit-return]
 ```
 
 ### Expanding a keyword argument after unpacking into a variadic parameter
@@ -1436,6 +1634,31 @@ def _(x1: int, x2: int, args: list[int]):
     reveal_type(f(*args))  # revealed: int
 ```
 
+### A variadic overload must accept the unpacked arguments
+
+If none of the variadic overloads accepts the element type, a fixed parameter can still match.
+
+`overloaded.pyi`:
+
+```pyi
+from typing import overload
+
+@overload
+def f(x: bytes | str) -> bytes: ...
+@overload
+def f(*args: int) -> int: ...
+@overload
+def f(*args: str) -> str: ...
+```
+
+```py
+from overloaded import f
+
+def _(strings: list[str], raw: list[bytes]):
+    reveal_type(f(*strings))  # revealed: str
+    reveal_type(f(*raw))  # revealed: bytes
+```
+
 ### Variable `*args`
 
 ```toml
@@ -1529,6 +1752,41 @@ def _(foo: Foo, kwargs: dict[str, int]):
     reveal_type(f(**kwargs))  # revealed: tuple[int, ...]
 ```
 
+### Recursive attribute inference
+
+Only the first overload can match because each node's path contains a string. Checking the variadic
+overload first enters the inference cycle through `path` instead of `name`. We lose the `str` from
+`"root"` and incorrectly select the variadic overload.
+
+```py
+from typing import Protocol, overload
+
+class Named(Protocol):
+    name: str
+    path: tuple[str]
+
+class HasIntPath(Protocol):
+    path: tuple[int]
+
+@overload
+def visit(item: Named, x: int, /) -> int: ...
+@overload
+def visit(item: HasIntPath, *xs: int) -> str: ...
+def visit(item, *xs):
+    return 0 if isinstance(item.path[0], str) else "visited"
+
+class Node:
+    def __init__(self, parent: "Node | None", xs: list[int]):
+        if parent is not None:
+            # TODO: We should infer int for this call.
+            # error: [invalid-assignment] "Object of type `str` is not assignable to `int`"
+            count: int = visit(parent, *xs)
+            # TODO: This assignment should fail because the path contains a string.
+            depth: int = parent.path[0]
+        self.name = parent.path[0] if parent else "root"
+        self.path = (self.name,)
+```
+
 ## Filtering based on `Any` / `Unknown`
 
 This is the step 5 of the overload call evaluation algorithm which specifies that:
@@ -1538,6 +1796,205 @@ This is the step 5 of the overload call evaluation algorithm which specifies tha
 > eliminate all of the subsequent remaining overloads.
 
 This is only performed if the previous step resulted in more than one matching overload.
+
+### Protocols and an argument of type `Any`
+
+The first two overloads of `read` cannot cover `object` together, so the last one still contributes
+to the result. The first overload of `select` accepts `object()` through `Hashable`.
+
+```py
+from collections.abc import Hashable
+from typing import Any, Protocol, overload
+
+class Readable(Protocol):
+    def read(self) -> str: ...
+
+@overload
+def read(value: Readable | str) -> str: ...
+@overload
+def read(value: bytes) -> str: ...
+@overload
+def read(value: object) -> int: ...
+def read(value: object) -> str | int:
+    raise NotImplementedError
+
+@overload
+def select(value: Hashable) -> str: ...
+@overload
+def select(value: bytes) -> int: ...
+def select(value: object) -> str | int:
+    raise NotImplementedError
+
+def _(value: Any):
+    reveal_type(read(value))  # revealed: Unknown
+    reveal_type(select(value))  # revealed: str
+```
+
+### Literal parameters and an argument of type `Any`
+
+No union of service names covers every value of `Any`. The fallback overload still contributes to
+the result when the name is dynamic.
+
+`overloaded.pyi`:
+
+```pyi
+from typing import Literal, overload
+
+@overload
+def client(name: Literal["storage"]) -> int: ...
+@overload
+def client(name: Literal["logs", "metrics"]) -> int: ...
+@overload
+def client(name: object) -> str: ...
+```
+
+```py
+from typing import Any
+from overloaded import client
+
+def _(name: Any):
+    reveal_type(client(name))  # revealed: Unknown
+
+reveal_type(client("storage"))  # revealed: int
+reveal_type(client("other"))  # revealed: str
+```
+
+### Different overloads cover different argument positions
+
+We check each position independently. The first overload accepts any `y`, and the second accepts any
+`x`, so we can drop the fallback after the second overload.
+
+`api.pyi`:
+
+```pyi
+from typing import Any, overload
+
+@overload
+def convert(x: bytes, y: Any) -> str: ...
+@overload
+def convert(x: int | Any, y: type[bytes]) -> str: ...
+@overload
+def convert(x: object, y: object) -> int: ...
+```
+
+```py
+from typing import Any
+from api import convert
+
+def f(x: Any, y: Any):
+    reveal_type(convert(x, y))  # revealed: str
+```
+
+### Earlier overloads still contribute after the argument context changes
+
+The first overload cannot cover the first argument, even after narrowing away `None`. The empty list
+has a different inferred type in the second overload. When checking that overload, the first
+overload's third parameter must still contribute to the union.
+
+`api.pyi`:
+
+```pyi
+from typing import Any, overload
+
+@overload
+def carry(x: bytes, y: list[int], z: Any) -> int: ...
+@overload
+def carry(x: Any, y: list[str], z: str) -> int: ...
+@overload
+def carry(x: object, y: object, z: object) -> str: ...
+```
+
+```py
+from typing import Any
+from api import carry
+
+def f(x: Any):
+    if x is not None:
+        reveal_type(carry(x, [], x))  # revealed: int
+```
+
+### Finding the first covering prefix across multiple argument contexts
+
+The empty list gets a different type in each of the first three overloads. The first two overloads
+only accept bytes and callables for `x`. The third accepts any `x`, and the first already accepts
+any `y`. These three overloads agree on the first tuple element, and the fallback is excluded.
+
+`api.pyi`:
+
+```pyi
+from collections.abc import Callable
+from typing import Any, overload
+
+@overload
+def select(x: bytes, y: object) -> tuple[int, int]: ...
+@overload
+def select(x: Callable[..., int], y: list[int]) -> tuple[int, int]: ...
+@overload
+def select(x: Any, y: list[str]) -> tuple[int, str]: ...
+@overload
+def select(x: object, y: object) -> object: ...
+```
+
+```py
+from typing import Any
+from api import select
+
+def f(x: Any):
+    reveal_type(select(x, []))  # revealed: tuple[int, Unknown]
+```
+
+### Two overloads can cover an argument together
+
+Neither of the first two overloads accepts every possible value of `x`. Their parameter types cover
+`object` together, so we can still drop the fallback.
+
+`api.pyi`:
+
+```pyi
+from typing import overload
+from ty_extensions import Not
+
+@overload
+def convert(x: int) -> str: ...
+@overload
+def convert(x: Not[int]) -> str: ...
+@overload
+def convert(x: object) -> bytes: ...
+```
+
+```py
+from typing import Any
+from api import convert
+
+def f(x: Any):
+    reveal_type(convert(x))  # revealed: str
+```
+
+### Class objects and an argument of type `Any`
+
+The first two overloads accept only classes. A dynamic argument can also be an ordinary instance, so
+the fallback still contributes to the result.
+
+`api.pyi`:
+
+```pyi
+from typing import overload
+
+@overload
+def create(x: type[int] | type[bytes]) -> int: ...
+@overload
+def create(x: type[str]) -> int: ...
+@overload
+def create(x: object) -> str: ...
+```
+
+```py
+from typing import Any
+from api import create
+
+def f(x: Any):
+    reveal_type(create(x))  # revealed: Unknown
+```
 
 ### Single list argument
 
@@ -1983,6 +2440,57 @@ def _(list_int: list[int], list_any: list[Any], int_str: tuple[int, str], int_an
     reveal_type(f(*(list_int, any_any)))  # revealed: Unknown
 ```
 
+### `Never` arguments
+
+`Never` is fully static and assignable to `bytes`, so the first overload covers the argument even
+when its type is an alias for `Never`.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Never, overload
+
+@overload
+def convert(value: bytes) -> str: ...
+@overload
+def convert(value: None) -> None: ...
+def convert(value: bytes | None) -> str | None:
+    return None if value is None else value.decode()
+
+type Bottom = Never
+type OtherBottom = Bottom | Never
+
+def check(value: Never, alias: Bottom, nested: OtherBottom):
+    reveal_type(convert(value))  # revealed: str
+    reveal_type(convert(alias))  # revealed: str
+    reveal_type(convert(nested))  # revealed: str
+```
+
+### `Never` arguments and parameters in different positions
+
+When `x` is `Never`, the second argument still has to match `y`. The first overload accepts `Never`
+for `y` but cannot accept every materialization of `Any`.
+
+```py
+from typing import Any, Never, overload
+
+@overload
+def f(x: object, y: Never) -> int: ...
+@overload
+def f(x: bytes, y: str) -> str: ...
+def f(x, y):
+    return y
+
+def check(bottom: Never, dynamic: Any):
+    reveal_type(f(bottom, bottom))  # revealed: int
+    reveal_type(f(*(bottom, bottom)))  # revealed: int
+    reveal_type(f(bottom, dynamic))  # revealed: Unknown
+    reveal_type(f(*(bottom, dynamic)))  # revealed: Unknown
+```
+
 ### `LiteralString` and `str`
 
 `overloaded.pyi`:
@@ -2197,6 +2705,27 @@ from overloaded import f
 
 def _(args: tuple[int, ...]):
     reveal_type(f(*args, flag=""))  # revealed: Unknown
+```
+
+### Unpacking a variable-length tuple ending in `Never`
+
+When the tuple has two elements, `Never` matches either type of `y`. The first overload accepts only
+one argument, so the call remains ambiguous.
+
+```py
+from typing import Never, overload
+
+@overload
+def f(x: int) -> int: ...
+@overload
+def f(x: int, y: bytes) -> str: ...
+@overload
+def f(x: int, y: str) -> str: ...
+def f(x, y=None):
+    return x if y is None else str(y)
+
+def check(args: tuple[*tuple[int, ...], Never]):
+    reveal_type(f(*args))  # revealed: Unknown
 ```
 
 ### Required tuple elements before a later positional argument
@@ -2542,7 +3071,7 @@ def f(components: Iterable[T | None]) -> T: ...
 
 ```py
 from overloaded import f
-from nonexistent_module import something_unknown  # error: [unresolved-import]
+from nonexistent_module import something_unknown  # error: [import-not-found]
 
 reveal_type(something_unknown)  # revealed: Unknown
 
@@ -2556,6 +3085,68 @@ def _(s: str):
     reveal_type(f((s, s, None)))  # revealed: str
 
 reveal_type(f((None, None, None)))  # revealed: Literal[b""]
+```
+
+### An unannotated parameter with a context-dependent argument
+
+Both overloads initially match when `index` is `1`. The first leaves `value` unannotated, so
+`first()` uses its type variable's default of `int`. Filtering with that argument type selects the
+first overload. When `index` is a string, only the second overload matches and it supplies `Never`
+as the expected type for `first()`.
+
+```py
+from typing import overload
+from typing_extensions import Never, TypeVar
+
+T = TypeVar("T", default=int)
+
+def first(*values: T) -> T:
+    return values[0]
+
+@overload
+def choose(value, index: int) -> int: ...
+@overload
+def choose(value: Never, index: object) -> object: ...
+def choose(value, index):
+    return index
+
+result = choose(reveal_type(first()), 1)  # revealed: int
+reveal_type(result)  # revealed: int
+
+choose(reveal_type(first()), "x")  # revealed: Never
+```
+
+## Names in different positions of an unpacked tuple
+
+The second `list` matches the head of `Args` in the second overload, but not the `GenericAlias` tail
+in the first. The same overload should match inside a generic call.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from __future__ import annotations
+
+from types import GenericAlias
+from typing import overload
+
+type Args = tuple[type[list[str]], *tuple[GenericAlias, ...]]
+
+@overload
+def f(*args: *Args) -> int: ...
+@overload
+def f(prefix: type[list[str]], /, *args: *Args) -> str: ...
+def f(*args) -> int | str:
+    raise NotImplementedError
+
+def identity[T: object](x: T) -> T:
+    return x
+
+reveal_type(f(list, list))  # revealed: str
+reveal_type(identity(f(list, list)))  # revealed: str
+x: int = identity(f(list, list))  # error: [invalid-assignment]
 ```
 
 ## Bidirectional Type Inference
@@ -2603,6 +3194,37 @@ def f(value: Any) -> Any: ...
 def f(value: Any) -> Any: ...
 
 values: list[int] = reveal_type(f([]))  # revealed: list[int]
+```
+
+`self.items` supplies the element type for `[]`, while `Self` needs the `TypeForm` context.
+
+```py
+from typing import Self, overload
+from typing_extensions import TypeForm
+
+type Target[T] = TypeForm[T] | None
+
+@overload
+def choose[T](items: list[T], target: list[T]) -> T: ...
+@overload
+def choose[T](items: object, target: Target[T]) -> T: ...
+def choose(items, target): ...
+
+class C:
+    items: list[int]
+
+    def run(self):
+        choose(self.items, reveal_type([]))  # revealed: list[int]
+        reveal_type(choose(self.items, Self))  # revealed: Self@run
+
+def use_row(rows: list[list[int]], n: int):
+    # `rows[n]` supplies T, and the left operand of `*` still needs that context.
+    reveal_type(choose(rows[n], [] * n))  # revealed: int
+
+    # Each of these arguments can also be interpreted as a type expression.
+    reveal_type(choose(rows[n], list[str]))  # revealed: list[str]
+    reveal_type(choose(rows[n], "str"))  # revealed: str
+    reveal_type(choose(rows[n], str | bytes))  # revealed: str | bytes
 ```
 
 Non-matching overloads do not produce diagnostics:
@@ -2667,7 +3289,7 @@ select_payload({"name": "missing count"}, 1)
 # error: [no-matching-overload]
 select_payload({"name": "bad count", "count": "not an int"}, 1)
 
-# error: [invalid-key]
+# error: [unknown-typed-dict-constructor-key]
 # error: [no-matching-overload]
 select_payload({"name": "extra key", "count": 1, "extra": None}, 1)
 
@@ -2709,4 +3331,38 @@ def takes_str_or_float(x: float): ...
 def takes_str_or_float(x: float | str): ...
 
 takes_str_or_float(round(1.0))
+```
+
+## Unpacked tuples in a nested call
+
+The second argument to `f` is an `int` in the first overload and a `TypeForm[int]` in the second.
+Passing the result to `identity` should preserve the first overload's interpretation of that
+argument.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import overload
+from typing_extensions import TypeForm
+
+type Args = tuple[TypeForm[int], *tuple[int, ...]]
+
+@overload
+def f(*args: *Args) -> int: ...
+@overload
+def f(prefix: int, /, *args: *Args) -> int: ...
+def f(*args) -> int:
+    return 1
+
+def identity[T: int](x: T) -> T:
+    return x
+
+def check(n: int):
+    reveal_type(identity(f(int, 1)))  # revealed: int
+    reveal_type(identity(f(int, n)))  # revealed: int
+    reveal_type(identity(f(*(int, 1))))  # revealed: int
+    reveal_type(identity(f(*(int, n))))  # revealed: int
 ```

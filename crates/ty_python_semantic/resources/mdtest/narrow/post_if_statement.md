@@ -29,6 +29,29 @@ def _(value: Base):
     reveal_type(value)  # revealed: Base
 ```
 
+Successive guarded calls should preserve every alternative except the one whose call never returns,
+including when a later read reuses an earlier narrowing checkpoint.
+
+```py
+from typing import NoReturn
+
+def fail() -> NoReturn:
+    raise ValueError
+
+def _(name: str | None):
+    if name == "a" or name == "A":
+        consume(name)
+    if name == "b":
+        consume(name)
+    if name == "c":
+        consume(name)
+    if name is None:
+        fail()
+    if name == "d":
+        consume(name)
+    reveal_type(name)  # revealed: str
+```
+
 ## Narrowing can have a persistent effect if the variable is mutated in one branch
 
 ```py
@@ -161,6 +184,45 @@ def _(x: A | B | C):
 
     # Second if-statement's narrowing also cancels out.
     reveal_type(x)  # revealed: A | B | C
+```
+
+## Guarded calls preserve earlier narrowing alternatives
+
+After the calls, `value` can still refer to `numbers`. When we narrow `value` to a list, we check
+`append` against the `list[int]` from that alternative.
+
+```py
+def _(value: object, numbers: list[int], other: object, verbose: bool):
+    assert value is numbers or value is other
+    if verbose and numbers:
+        print(numbers)
+    if verbose and other:
+        print(other)
+    if isinstance(value, list):
+        value.append("bad")  # error: [invalid-argument-type]
+```
+
+The same alternative reaches `append` if printing raises while `value` is `numbers`. The identity
+check and the first guard in `else` fall at successive narrowing checkpoints. Even after the guard
+in `else` rejoins, the exception path carries the earlier identity check.
+
+```py
+def _(value: object, numbers: list[int], other: object, verbose: bool):
+    if verbose and (numbers or other):
+        print(numbers or "-", other or "-")
+    try:
+        if value is numbers or value is other:
+            print(value or "-", numbers or "-", other or "-")
+    except OSError:
+        pass
+    else:
+        if verbose and isinstance(value, list) and value:
+            print(value)
+        if value is not None:
+            return
+
+    if isinstance(value, list):
+        value.append("bad")  # error: [invalid-argument-type]
 ```
 
 ## Narrowing after a `NoReturn` call in one branch
@@ -508,4 +570,18 @@ if api_key is None:
     exit(1)
 
 reveal_type(api_key)  # revealed: str
+```
+
+## Reading two places in both branches preserves their individual types
+
+```py
+def _(condition: bool, number: int, text: str):
+    if condition:
+        pair = (number, text)
+    else:
+        pair = (text, number)
+
+    reveal_type(number)  # revealed: int
+    reveal_type(text)  # revealed: str
+    return pair
 ```

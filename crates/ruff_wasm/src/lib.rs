@@ -280,7 +280,25 @@ impl Workspace {
     #[wasm_bindgen(constructor)]
     pub fn new(options: JsValue, position_encoding: PositionEncoding) -> Result<Workspace, Error> {
         let _guard = ValueSourceGuard::new(ValueSource::Cli, false);
-        let options: Options = serde_wasm_bindgen::from_value(options).map_err(into_error)?;
+        let options = serde_wasm_bindgen::from_value(options).map_err(into_error)?;
+        Self::from_options(options, position_encoding)
+    }
+
+    /// Creates a workspace from the contents of a `ruff.toml` file.
+    #[wasm_bindgen(js_name = fromToml)]
+    pub fn from_toml(
+        contents: &str,
+        position_encoding: PositionEncoding,
+    ) -> Result<Workspace, Error> {
+        let _guard = ValueSourceGuard::new(ValueSource::Cli, true);
+        let options = toml::from_str(contents).map_err(into_error)?;
+        Self::from_options(options, position_encoding)
+    }
+
+    fn from_options(
+        options: Options,
+        position_encoding: PositionEncoding,
+    ) -> Result<Workspace, Error> {
         let configuration =
             Configuration::from_options(options, Some(Path::new(".")), Path::new("."))
                 .map_err(into_error)?;
@@ -497,9 +515,11 @@ impl Workspace {
 
     pub fn comments(&self, contents: &str) -> Result<String, Error> {
         let parsed = ParsedModule::from_source(contents)?;
-        let trivia_ranges = TriviaRanges::from(parsed.parsed.tokens());
-        let comments = pretty_comments(parsed.parsed.syntax(), &trivia_ranges, contents);
-        Ok(comments)
+        Ok(pretty_comments(
+            &parsed.parsed,
+            &parsed.trivia_ranges,
+            contents,
+        ))
     }
 
     /// Parses the content and returns its AST

@@ -15,8 +15,8 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 use ruff_python_ast::PythonVersion;
 
 use super::{
-    DisplayTypeVars, TypeParamKind, TypeVar, TypeVarReferenceVisitor, expr_name_to_type_var,
-    non_default_follows_default,
+    DisplayTypeVars, TypeParamKind, TypeVar, TypeVarLookup, TypeVarReferenceVisitor,
+    expr_name_to_type_var, non_default_follows_default,
 };
 
 /// ## What it does
@@ -176,14 +176,17 @@ pub(crate) fn non_pep695_type_alias_type(checker: &Checker, stmt: &StmtAssign) {
     let Some(vars) = type_params
         .iter()
         .map(|expr| {
-            expr.as_name_expr().map(|name| {
-                expr_name_to_type_var(checker.semantic(), name).unwrap_or(TypeVar {
+            let name = expr.as_name_expr()?;
+            match expr_name_to_type_var(checker.semantic(), name) {
+                TypeVarLookup::Resolved(var) => Some(var),
+                TypeVarLookup::UnpackedKwargs => None,
+                TypeVarLookup::Unresolved => Some(TypeVar {
                     name: &name.id,
                     restriction: None,
                     kind: TypeParamKind::TypeVar,
                     default: None,
-                })
-            })
+                }),
+            }
         })
         .collect::<Option<Vec<_>>>()
     else {
@@ -234,14 +237,10 @@ pub(crate) fn non_pep695_type_alias(checker: &Checker, stmt: &StmtAnnAssign) {
         return;
     };
 
-    let vars = {
-        let mut visitor = TypeVarReferenceVisitor {
-            vars: vec![],
-            semantic: checker.semantic(),
-            any_skipped: false,
-        };
-        visitor.visit_expr(value);
-        visitor.vars
+    let mut visitor = TypeVarReferenceVisitor::new(checker.semantic());
+    visitor.visit_expr(value);
+    let Some(vars) = visitor.vars else {
+        return;
     };
 
     // Type variables must be unique; filter while preserving order.

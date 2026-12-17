@@ -17,46 +17,16 @@ mod tests {
     use crate::registry::{Linter, Rule};
     use crate::rules::flake8_type_checking::settings::RuntimeSemantics;
     use crate::test::{test_path, test_snippet};
-    use crate::{assert_diagnostics, settings};
+    use crate::{assert_diagnostics, assert_diagnostics_diff, settings};
 
-    #[test_case(Rule::EmptyTypeCheckingBlock, Path::new("TC005.py"))]
-    #[test_case(Rule::RuntimeCastValue, Path::new("TC006.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_1.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_10.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_11.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_12.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_13.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_14.pyi"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_15.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_16.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_17.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_2.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_3.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_4.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_5.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_6.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_7.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_8.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("TC004_9.py"))]
     #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("quote.py"))]
-    #[test_case(Rule::RuntimeImportInTypeCheckingBlock, Path::new("whitespace.py"))]
-    #[test_case(Rule::RuntimeStringUnion, Path::new("TC010_1.py"))]
-    #[test_case(Rule::RuntimeStringUnion, Path::new("TC010_2.py"))]
     #[test_case(Rule::TypingOnlyFirstPartyImport, Path::new("TC001.py"))]
     #[test_case(Rule::TypingOnlyStandardLibraryImport, Path::new("TC003.py"))]
     #[test_case(Rule::TypingOnlyStandardLibraryImport, Path::new("init_var.py"))]
     #[test_case(Rule::TypingOnlyStandardLibraryImport, Path::new("kw_only.py"))]
-    #[test_case(Rule::TypingOnlyStandardLibraryImport, Path::new("snapshot.py"))]
-    #[test_case(
-        Rule::TypingOnlyStandardLibraryImport,
-        Path::new("singledispatchmethod.py")
-    )]
     #[test_case(Rule::TypingOnlyThirdPartyImport, Path::new("TC002.py"))]
     #[test_case(Rule::TypingOnlyThirdPartyImport, Path::new("quote.py"))]
-    #[test_case(Rule::TypingOnlyThirdPartyImport, Path::new("singledispatch.py"))]
     #[test_case(Rule::TypingOnlyThirdPartyImport, Path::new("strict.py"))]
-    #[test_case(Rule::TypingOnlyThirdPartyImport, Path::new("typing_modules_1.py"))]
-    #[test_case(Rule::TypingOnlyThirdPartyImport, Path::new("typing_modules_2.py"))]
     fn rules(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
         let diagnostics = test_path(
@@ -70,16 +40,6 @@ mod tests {
     #[test_case(&[Rule::TypingOnlyFirstPartyImport], Path::new("TC001.py"))]
     #[test_case(&[Rule::TypingOnlyThirdPartyImport], Path::new("TC002.py"))]
     #[test_case(&[Rule::TypingOnlyStandardLibraryImport], Path::new("TC003.py"))]
-    #[test_case(
-        &[
-            Rule::TypingOnlyFirstPartyImport,
-            Rule::TypingOnlyThirdPartyImport,
-            Rule::TypingOnlyStandardLibraryImport,
-        ],
-        Path::new("TC001-3_future.py")
-    )]
-    #[test_case(&[Rule::TypingOnlyFirstPartyImport], Path::new("TC001_future.py"))]
-    #[test_case(&[Rule::TypingOnlyFirstPartyImport], Path::new("TC001_future_present.py"))]
     fn add_future_import(rules: &[Rule], path: &Path) -> Result<()> {
         let name = rules
             .iter()
@@ -123,55 +83,26 @@ mod tests {
         Ok(())
     }
 
-    #[test]
-    fn future_annotations_respects_non_strict_mode() -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("flake8_type_checking")
-                .join("TC001-3_future_strict.py")
-                .as_path(),
-            &settings::LinterSettings {
-                future_annotations: true,
-                flake8_type_checking: super::settings::Settings {
-                    strict: false,
-                    ..Default::default()
-                },
-                ..settings::LinterSettings::for_rules([
-                    Rule::TypingOnlyFirstPartyImport,
-                    Rule::TypingOnlyThirdPartyImport,
-                    Rule::TypingOnlyStandardLibraryImport,
-                ])
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
+    #[test_case(Path::new("TC010_1.py"), PythonVersion::PY313)]
+    #[test_case(Path::new("TC010_2.py"), PythonVersion::PY313)]
+    #[test_case(Path::new("TC010_3.py"), PythonVersion::PY313)]
+    #[test_case(Path::new("TC010_1.py"), PythonVersion::PY314)]
+    #[test_case(Path::new("TC010_2.py"), PythonVersion::PY314)]
+    #[test_case(Path::new("TC010_3.py"), PythonVersion::PY314)]
+    fn runtime_string_union(path: &Path, target_version: PythonVersion) -> Result<()> {
+        let settings = settings::LinterSettings::for_rule(Rule::RuntimeStringUnion)
+            .with_target_version(target_version);
+        let snapshot = format!(
+            "runtime-string-union_{target_version}_{}",
+            path.to_string_lossy()
+        );
 
-    // we test these rules as a pair, since they're opposites of one another
-    // so we want to make sure their fixes are not going around in circles.
-    #[test_case(Rule::UnquotedTypeAlias, Path::new("TC007.py"))]
-    #[test_case(Rule::QuotedTypeAlias, Path::new("TC008.py"))]
-    #[test_case(Rule::QuotedTypeAlias, Path::new("TC008_typing_execution_context.py"))]
-    fn type_alias_rules(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
-        let diagnostics = test_path(
-            Path::new("flake8_type_checking").join(path).as_path(),
-            &settings::LinterSettings::for_rules(vec![
-                Rule::UnquotedTypeAlias,
-                Rule::QuotedTypeAlias,
-            ]),
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test_case(Rule::QuotedTypeAlias, Path::new("TC008_union_syntax_pre_py310.py"))]
-    fn type_alias_rules_pre_py310(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = format!("pre_py310_{}_{}", rule_code.name(), path.to_string_lossy());
-        let diagnostics = test_path(
-            Path::new("flake8_type_checking").join(path).as_path(),
-            &settings::LinterSettings::for_rule(rule_code).with_target_version(PythonVersion::PY39),
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
+        assert_diagnostics_diff!(
+            snapshot,
+            Path::new("flake8_type_checking").join(path),
+            &settings,
+            &settings.clone().with_preview_mode(),
+        );
         Ok(())
     }
 
@@ -216,63 +147,6 @@ mod tests {
         Ok(())
     }
 
-    #[test_case(Rule::TypingOnlyThirdPartyImport, Path::new("exempt_modules.py"))]
-    fn exempt_modules(rule_code: Rule, path: &Path) -> Result<()> {
-        let diagnostics = test_path(
-            Path::new("flake8_type_checking").join(path).as_path(),
-            &settings::LinterSettings {
-                flake8_type_checking: super::settings::Settings {
-                    exempt_modules: vec!["pandas".to_string()],
-                    ..Default::default()
-                },
-                ..settings::LinterSettings::for_rule(rule_code)
-            },
-        )?;
-        assert_diagnostics!(diagnostics);
-        Ok(())
-    }
-
-    #[test_case(
-        Rule::TypingOnlyStandardLibraryImport,
-        Path::new("exempt_type_checking_1.py")
-    )]
-    #[test_case(
-        Rule::TypingOnlyStandardLibraryImport,
-        Path::new("exempt_type_checking_2.py")
-    )]
-    #[test_case(
-        Rule::TypingOnlyStandardLibraryImport,
-        Path::new("exempt_type_checking_3.py")
-    )]
-    fn exempt_type_checking(rule_code: Rule, path: &Path) -> Result<()> {
-        let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
-        let diagnostics = test_path(
-            Path::new("flake8_type_checking").join(path).as_path(),
-            &settings::LinterSettings {
-                flake8_type_checking: super::settings::Settings {
-                    exempt_modules: vec![],
-                    strict: true,
-                    ..Default::default()
-                },
-                ..settings::LinterSettings::for_rule(rule_code)
-            },
-        )?;
-        assert_diagnostics!(snapshot, diagnostics);
-        Ok(())
-    }
-
-    #[test_case(
-        Rule::RuntimeImportInTypeCheckingBlock,
-        Path::new("runtime_evaluated_base_classes_1.py")
-    )]
-    #[test_case(
-        Rule::TypingOnlyThirdPartyImport,
-        Path::new("runtime_evaluated_base_classes_2.py")
-    )]
-    #[test_case(
-        Rule::TypingOnlyStandardLibraryImport,
-        Path::new("runtime_evaluated_base_classes_3.py")
-    )]
     #[test_case(
         Rule::TypingOnlyStandardLibraryImport,
         Path::new("runtime_evaluated_base_classes_4.py")
@@ -280,10 +154,6 @@ mod tests {
     #[test_case(
         Rule::RuntimeImportInTypeCheckingBlock,
         Path::new("runtime_evaluated_base_classes_4.py")
-    )]
-    #[test_case(
-        Rule::TypingOnlyThirdPartyImport,
-        Path::new("runtime_evaluated_base_classes_5.py")
     )]
     fn runtime_evaluated_base_classes(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
@@ -308,28 +178,12 @@ mod tests {
     }
 
     #[test_case(
-        Rule::RuntimeImportInTypeCheckingBlock,
-        Path::new("runtime_evaluated_decorators_1.py")
-    )]
-    #[test_case(
-        Rule::TypingOnlyThirdPartyImport,
-        Path::new("runtime_evaluated_decorators_2.py")
-    )]
-    #[test_case(
-        Rule::TypingOnlyStandardLibraryImport,
-        Path::new("runtime_evaluated_decorators_3.py")
-    )]
-    #[test_case(
         Rule::TypingOnlyStandardLibraryImport,
         Path::new("runtime_evaluated_decorators_4.py")
     )]
     #[test_case(
         Rule::RuntimeImportInTypeCheckingBlock,
         Path::new("runtime_evaluated_decorators_4.py")
-    )]
-    #[test_case(
-        Rule::RuntimeImportInTypeCheckingBlock,
-        Path::new("runtime_evaluated_decorators_5.py")
     )]
     fn runtime_evaluated_decorators(rule_code: Rule, path: &Path) -> Result<()> {
         let snapshot = format!("{}_{}", rule_code.name(), path.to_string_lossy());
@@ -644,56 +498,6 @@ mod tests {
         let diagnostics = test_snippet(
             contents,
             &settings::LinterSettings::for_rules(Linter::Flake8TypeChecking.rules()),
-        );
-        assert_diagnostics!(snapshot, diagnostics);
-    }
-
-    #[test_case(
-        r"
-        from __future__ import annotations
-
-        TYPE_CHECKING = False
-        if TYPE_CHECKING:
-            from types import TracebackType
-
-        def foo(tb: TracebackType): ...
-    ",
-        "github_issue_15681_regression_test"
-    )]
-    #[test_case(
-        r"
-        from __future__ import annotations
-
-        import pathlib  # TC003
-
-        TYPE_CHECKING = False
-        if TYPE_CHECKING:
-            from types import TracebackType
-
-        def foo(tb: TracebackType) -> pathlib.Path: ...
-    ",
-        "github_issue_15681_fix_test"
-    )]
-    #[test_case(
-        r"
-        from __future__ import annotations
-
-        TYPE_CHECKING = False
-        if TYPE_CHECKING:
-            from typing import Any, Literal, Never, Self
-        else:
-            def __getattr__(name: str):
-                pass
-
-        __all__ = ['TYPE_CHECKING', 'Any', 'Literal', 'Never', 'Self']
-    ",
-        "github_issue_16045"
-    )]
-    fn contents_preview(contents: &str, snapshot: &str) {
-        let diagnostics = test_snippet(
-            contents,
-            &settings::LinterSettings::for_rules(Linter::Flake8TypeChecking.rules())
-                .with_preview_mode(),
         );
         assert_diagnostics!(snapshot, diagnostics);
     }

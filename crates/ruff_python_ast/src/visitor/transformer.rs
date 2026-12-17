@@ -776,12 +776,17 @@ pub fn walk_pattern<V: Transformer + ?Sized>(visitor: &V, pattern: &mut Pattern)
                 visitor.visit_pattern(pattern);
             }
         }
-        Pattern::MatchMapping(ast::PatternMatchMapping { keys, patterns, .. }) => {
-            for expr in keys {
-                visitor.visit_expr(expr);
+        Pattern::MatchMapping(ast::PatternMatchMapping { items, .. }) => {
+            // CPython evaluates all keys in a mapping pattern before matching any of its values.
+            for item in items.iter_mut() {
+                if let ast::MappingPatternItem::KeyPatternPair { key, .. } = item {
+                    visitor.visit_expr(key);
+                }
             }
-            for pattern in patterns {
-                visitor.visit_pattern(pattern);
+            for item in items {
+                if let ast::MappingPatternItem::KeyPatternPair { pattern, .. } = item {
+                    visitor.visit_pattern(pattern);
+                }
             }
         }
         Pattern::MatchClass(ast::PatternMatchClass { cls, arguments, .. }) => {
@@ -806,11 +811,11 @@ pub fn walk_pattern_arguments<V: Transformer + ?Sized>(
     visitor: &V,
     pattern_arguments: &mut PatternArguments,
 ) {
-    for pattern in &mut pattern_arguments.patterns {
-        visitor.visit_pattern(pattern);
-    }
-    for keyword in &mut pattern_arguments.keywords {
-        visitor.visit_pattern_keyword(keyword);
+    for item in &mut pattern_arguments.items {
+        match item {
+            ast::PatternOrKeyword::Pattern(pattern) => visitor.visit_pattern(pattern),
+            ast::PatternOrKeyword::Keyword(keyword) => visitor.visit_pattern_keyword(keyword),
+        }
     }
 }
 

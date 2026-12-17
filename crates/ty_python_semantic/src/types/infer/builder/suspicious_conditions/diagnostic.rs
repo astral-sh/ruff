@@ -12,17 +12,17 @@ use ruff_diagnostics::{Applicability, Edit, Fix};
 use ruff_python_ast::{
     self as ast, PythonVersion,
     helpers::any_over_expr,
-    token::{TokenKind, Tokens, parenthesized_range},
+    token::{TokenKind, parenthesized_range},
 };
 use ruff_python_trivia::indentation_at_offset;
-use ruff_source_file::{LineRanges, UniversalNewlineIterator, find_newline};
+use ruff_source_file::{LineRanges, find_newline};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use ty_module_resolver::{SearchPath, file_to_module};
 use ty_python_core::{
     Truthiness,
     ast_ids::HasScopedUseId,
     definition::{Definition, DefinitionKind},
-    place::PlaceExpr,
+    place::{PlaceExpr, PlaceExprRef},
     predicate::{Predicate, PredicateNode},
     scope::FileScopeId,
     semantic_index,
@@ -31,8 +31,7 @@ use ty_python_core::{
 use crate::{
     SemanticModel,
     importer::ImportRequest,
-    place::{Place, PlaceAndQualifiers},
-    place_load::{PlaceLoadMode, PlaceLoadResolutionStep, resolve_place_load},
+    place_load::{PlaceLoadMode, PlaceLoadResolver},
     reachability::is_range_reachable,
     types::{
         KnownClass, KnownUnion, LintDiagnosticGuard, LintDiagnosticGuardBuilder,
@@ -40,7 +39,10 @@ use crate::{
         call::bind::CallableDescription,
         context::InferContext,
         definition_expression_type_in_scope,
-        diagnostic::typing_module_for_fix,
+        diagnostic::{
+            branch_insertion::{append_branches, logical_line_end},
+            typing_module_for_fix,
+        },
         enum_metadata,
         function::KnownFunction,
         infer::{
@@ -49,6 +51,7 @@ use crate::{
                 SuiteExitKind, is_trivial_statement, suite_ends_with_exit,
             },
         },
+        inferred_declaration,
         narrow::{NarrowingConstraint, infer_narrowing_constraints},
         signatures::CallableSignature,
         tuple::{Tuple, TupleLength},
@@ -933,8 +936,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             DefinitionKind::Parameter(parameter) => parameter.annotation(module)?,
             _ => return None,
         };
-        (self.annotation_expression_type(definition, annotation)? == inferred_type)
-            .then_some(annotation)
+        let declared_type = inferred_declaration(db, definition)
+            .declared()?
+            .inner_type()?;
+        (declared_type == inferred_type).then_some(annotation)
     }
 
     fn annotation_expression_type(
@@ -1423,9 +1428,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// The fix is unsafe because the new branch raises if the static assumptions fail at runtime.
     fn add_assert_never_else(&self, clause: &ast::ElifElseClause, test: &ast::Expr) -> Option<Fix> {
         let db = self.db();
-        let first_statement = clause.body.first()?;
-        let source = source_text(db, self.file());
-        let indentation = indentation_at_offset(clause.start(), &source)?;
+        if clause.body.is_empty() {
+            return None;
+        }
         let argument = self.assert_never_argument(test)?;
 
         let module = typing_module_for_fix(&self.context, "assert_never", PythonVersion::PY311)?;
@@ -1437,46 +1442,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             clause.start(),
         )?;
 
-        let body_indentation = indentation_at_offset(first_statement.start(), &source)
-            .map(Cow::Borrowed)
-            .unwrap_or_else(|| Cow::Owned(format!("{indentation}{}", importer.indentation())));
-
-        let line_ending = find_newline(&source)
-            .map(|(_, ending)| ending)
-            .unwrap_or_default()
-            .as_str();
-
-        let mut end = logical_line_end(&source, self.module().tokens(), clause.end());
-
-        // Keep trailing body comments with the `elif`, including those after a nested statement.
-        for line in UniversalNewlineIterator::with_offset(&source[usize::from(end)..], end) {
-            if line.trim().is_empty() {
-                continue;
-            }
-            if line.starts_with(body_indentation.as_ref()) && line.trim_start().starts_with('#') {
-                end = line.full_end();
-            } else {
-                break;
-            }
-        }
-
-        let leading_newline = if source.line_start(end) == end {
-            ""
-        } else {
-            line_ending
-        };
-
-        Some(Fix::unsafe_edits(
-            Edit::insertion(
-                format!(
-                    "{leading_newline}{indentation}else:{line_ending}{body_indentation}{}({}){line_ending}",
-                    action.symbol_text(),
-                    argument.id,
-                ),
-                end,
-            ),
-            action.import().cloned(),
-        ))
+        let edit = append_branches(
+            &self.context,
+            clause,
+            ["else"],
+            format_args!("{}({})", action.symbol_text(), argument.id),
+        )?;
+        Some(Fix::unsafe_edits(edit, action.import().cloned()))
     }
 
     /// Find a variable tested directly, by a comparison, or by a narrowing function.
@@ -1509,15 +1481,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let places = self.index.place_table(self.scope().file_scope_id(db));
 
         let predicate = Predicate {
-            node: PredicateNode::Expression {
-                expression: self.index.expression(test),
-                truthiness_from_type: test.is_name_expr() || test.is_literal_expr(),
-            },
+            node: PredicateNode::Expression(self.index.expression(test)),
             is_positive: false,
         };
 
         candidates.into_iter().flatten().find_map(|candidate| {
-            let name = candidate.as_name_expr()?;
+            let name = candidate.as_name_expr().filter(|name| name.ctx.is_load())?;
             let ty = self.expression_type(candidate);
             if ty.is_never()
                 || !self
@@ -1541,28 +1510,25 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// This preserves earlier narrowing, including constraints on captured variables.
     fn type_before_if_chain(&self, name: &ast::ExprName) -> Option<Type<'db>> {
         let db = self.db();
-        let env = self.program_environment();
-        let use_def = self.index.use_def_map(self.scope().file_scope_id(db));
+        let use_def = self.index.use_def_map(db, self.scope().file_scope_id(db));
         let snapshot =
             use_def.if_chain_start_for_use(name.scoped_use_id(db, self.program_file()))?;
-        let mut resolution = resolve_place_load(
+        let place_expr = PlaceExpr::from_expr_name(name);
+        let resolver = PlaceLoadResolver::new(
             db,
+            self.program_environment(),
             self.index,
             self.scope(),
-            PlaceExpr::from_expr_name(name),
+            &place_expr,
             PlaceLoadMode::AtNameSnapshot(snapshot),
+            Some(self.reachability_cache()),
         );
-        let mut place = PlaceAndQualifiers::from(Place::Undefined);
-        while let Some(PlaceLoadResolutionStep::Source(source)) = resolution.next() {
-            let constraints = resolution.narrowing_constraints_for(&source);
-            place = place.or_fall_back_to(db, env, || {
-                self.infer_place_load_source(resolution.place_expr(), source, constraints)
-            });
-            if place.place.is_definitely_bound() {
-                break;
-            }
-        }
-        place.place.ignore_possibly_undefined()
+
+        let resolved = resolver.resolve(|source| {
+            self.narrow_place_load_source(PlaceExprRef::from(&place_expr), None, source);
+        });
+
+        resolved.place.ignore_possibly_undefined()
     }
 
     /// Replaces an always-true final `elif` with an `else` branch and a defensive assertion.
@@ -1581,7 +1547,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     ) -> Option<Fix> {
         let first_statement = clause.body.first()?;
         let source = source_text(self.db(), self.file());
-        let tokens = self.module().tokens();
+        let tokens = self.module().tokens(self.db());
         let first_statement_line_start = source.line_start(first_statement.start());
 
         if first_statement_line_start < logical_line_end(&source, tokens, clause.start()) {
@@ -1620,8 +1586,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             condition.to_string()
         };
         let line_ending = find_newline(&source)
-            .map(|(_, ending)| ending)
-            .unwrap_or_default()
+            .map_or_default(|(_, ending)| ending)
             .as_str();
 
         Some(Fix::unsafe_edits(
@@ -1635,16 +1600,6 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             )],
         ))
     }
-}
-
-/// Returns the end of the logical line at `offset`, including its newline.
-/// A trailing backslash can extend the line beyond its last AST node's physical line.
-fn logical_line_end(source: &str, tokens: &Tokens, offset: TextSize) -> TextSize {
-    tokens
-        .after(offset)
-        .iter()
-        .find(|token| token.kind() == TokenKind::Newline)
-        .map_or_else(|| source.full_line_end(offset), Ranged::end)
 }
 
 /// Return the first "nontrivial" statement in `suite`, if any.

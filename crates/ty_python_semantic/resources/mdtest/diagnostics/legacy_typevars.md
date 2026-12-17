@@ -29,7 +29,7 @@ T = TypeVar("T", name="T")
 ```
 
 ```snapshot
-error[invalid-legacy-type-variable]: The `name` parameter of `TypeVar` can only be provided once.
+error[invalid-legacy-type-variable]: The `name` parameter of `TypeVar` can only be provided once
  --> src/mdtest_snippet.py:4:18
   |
 4 | T = TypeVar("T", name="T")
@@ -74,16 +74,22 @@ error[invalid-legacy-type-variable]: A `TypeVar` definition must be a simple var
 ```py
 from typing import TypeVar
 
-# snapshot: mismatched-type-name
+# snapshot: mismatched-typevar-name
 T = TypeVar("Q")
 ```
 
 ```snapshot
-warning[mismatched-type-name]: The name passed to `TypeVar` must match the variable it is assigned to
+warning[mismatched-typevar-name]: The name passed to `TypeVar` must match the variable it is assigned to
  --> src/mdtest_snippet.py:4:13
   |
 4 | T = TypeVar("Q")
   |             ^^^ Expected "T", got "Q"
+help: Use `"T"` as the name
+  |
+3 | # snapshot: mismatched-typevar-name
+  - T = TypeVar("Q")
+4 + T = TypeVar("T")
+  |
 ```
 
 ## Must not be redefined

@@ -852,6 +852,21 @@ function defineTomlLanguage(monaco: Monaco) {
     aliases: ["TOML", "toml"],
   });
 
+  monaco.languages.setLanguageConfiguration("toml", {
+    brackets: [
+      ["[", "]"],
+      ["{", "}"],
+    ],
+    autoClosingPairs: [
+      { open: "[", close: "]", notIn: ["string", "comment"] },
+      { open: "{", close: "}", notIn: ["string", "comment"] },
+      { open: '"', close: '"', notIn: ["string", "comment"] },
+      { open: "'", close: "'", notIn: ["string", "comment"] },
+    ],
+    // Typing a quoted value over a diagnostic selection should replace it.
+    surroundingPairs: [],
+  });
+
   monaco.languages.setMonarchTokensProvider("toml", {
     keywords: ["true", "false"],
     tokenizer: {

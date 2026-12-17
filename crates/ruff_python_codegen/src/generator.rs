@@ -7,8 +7,8 @@ use ruff_python_ast::str::Quote;
 use ruff_python_ast::{
     self as ast, Alias, AnyStringFlags, ArgOrKeyword, BoolOp, BytesLiteralFlags, CmpOp,
     Comprehension, ConversionFlag, DebugText, ExceptHandler, Expr, Identifier, MatchCase, Operator,
-    Parameter, Parameters, Pattern, Singleton, Stmt, StringFlags, Suite, TypeParam,
-    TypeParamParamSpec, TypeParamTypeVar, TypeParamTypeVarTuple, WithItem,
+    Parameter, Parameters, Pattern, PatternOrKeyword, Singleton, Stmt, StringFlags, Suite,
+    TypeParam, TypeParamParamSpec, TypeParamTypeVar, TypeParamTypeVarTuple, WithItem,
 };
 use ruff_python_ast::{ParameterWithDefault, TypeParams};
 use ruff_python_literal::escape::{AsciiEscape, Escape, UnicodeEscape};
@@ -795,29 +795,47 @@ impl<'a> Generator<'a> {
                 }
                 self.p("]");
             }
-            Pattern::MatchMapping(ast::PatternMatchMapping {
-                keys,
-                patterns,
-                rest,
-                range: _,
-                node_index: _,
-            }) => {
+            Pattern::MatchMapping(mapping) => {
                 self.p("{");
                 let mut first = true;
-                for (key, pattern) in keys.iter().zip(patterns) {
+                for item in &mapping.items {
                     self.p_delim(&mut first, ", ");
-                    self.unparse_expr(key, precedence::MAX);
-                    self.p(": ");
-                    self.unparse_pattern(pattern);
-                }
-                if let Some(rest) = rest {
-                    self.p_delim(&mut first, ", ");
-                    self.p("**");
-                    self.p_id(rest);
+                    match item {
+                        ast::MappingPatternItem::KeyPatternPair { key, pattern } => {
+                            self.unparse_expr(key, precedence::MAX);
+                            self.p(": ");
+                            self.unparse_pattern(pattern);
+                        }
+                        ast::MappingPatternItem::Rest(rest) => {
+                            self.p("**");
+                            self.p_id(rest);
+                        }
+                    }
                 }
                 self.p("}");
             }
-            Pattern::MatchClass(_) => {}
+            Pattern::MatchClass(ast::PatternMatchClass {
+                cls,
+                arguments,
+                range: _,
+                node_index: _,
+            }) => {
+                self.unparse_expr(cls, precedence::MAX);
+                self.p("(");
+                let mut first = true;
+                for pattern_or_keyword in &arguments.items {
+                    self.p_delim(&mut first, ", ");
+                    match pattern_or_keyword {
+                        PatternOrKeyword::Pattern(pattern) => self.unparse_pattern(pattern),
+                        PatternOrKeyword::Keyword(keyword) => {
+                            self.p_id(&keyword.attr);
+                            self.p("=");
+                            self.unparse_pattern(&keyword.pattern);
+                        }
+                    }
+                }
+                self.p(")");
+            }
             Pattern::MatchStar(ast::PatternMatchStar {
                 name,
                 range: _,
@@ -1836,6 +1854,8 @@ except* Exception as e:
             r"match x:
     case [1, 2, 3]:
         return 2
+    case shape.Point(Empty(), y=other):
+        return other
     case 4 as y:
         return y"
         );

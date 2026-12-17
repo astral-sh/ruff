@@ -5,7 +5,7 @@ use lsp_types::{FoldingRange, FoldingRangeKind, FoldingRangeParams, Uri};
 use ty_ide::folding_ranges;
 use ty_project::{ProjectDatabase, SemanticDb as _};
 
-use crate::document::{ToRangeExt, cell_range};
+use crate::document::{RangeConverter, cell_content_range};
 use crate::server::api::traits::{
     BackgroundDocumentRequestHandler, RequestHandler, RetriableRequestHandler,
 };
@@ -45,7 +45,7 @@ impl BackgroundDocumentRequestHandler for FoldingRangeRequestHandler {
         // would produce invalid coordinates for every other cell. A cell without a range in the
         // notebook's Python source, such as one that uses a cell magic, has no folding ranges.
         let cell_range = if snapshot.document().is_cell() {
-            let Some(range) = cell_range(db, file, snapshot.document().uri()) else {
+            let Some(range) = cell_content_range(db, file, snapshot.document().uri()) else {
                 return Ok(None);
             };
             Some(range)
@@ -53,12 +53,11 @@ impl BackgroundDocumentRequestHandler for FoldingRangeRequestHandler {
             None
         };
 
+        let ranges = RangeConverter::new(db, file, snapshot.encoding());
         let results: Vec<_> = folding_ranges(db, db.program_file(file).python_file(db), cell_range)
             .into_iter()
             .filter_map(|folding_range| {
-                let lsp_range = folding_range
-                    .range
-                    .to_lsp_range(db, file, snapshot.encoding())?;
+                let lsp_range = ranges.to_local_range(folding_range.range)?;
 
                 let kind = folding_range.kind.map(|k| match k {
                     ty_ide::FoldingRangeKind::Comment => FoldingRangeKind::Comment,
@@ -67,10 +66,10 @@ impl BackgroundDocumentRequestHandler for FoldingRangeRequestHandler {
                 });
 
                 Some(FoldingRange {
-                    start_line: lsp_range.local_range().start.line,
-                    start_character: Some(lsp_range.local_range().start.character),
-                    end_line: lsp_range.local_range().end.line,
-                    end_character: Some(lsp_range.local_range().end.character),
+                    start_line: lsp_range.start.line,
+                    start_character: Some(lsp_range.start.character),
+                    end_line: lsp_range.end.line,
+                    end_character: Some(lsp_range.end.character),
                     kind,
                     collapsed_text: None,
                 })

@@ -23,6 +23,13 @@ pub struct Member {
     flags: MemberFlags,
 }
 
+impl Hash for Member {
+    fn hash<H: std::hash::Hasher>(&self, state: &mut H) {
+        self.expression.as_ref().hash(state);
+        self.flags.bits().hash(state);
+    }
+}
+
 impl Member {
     pub(crate) fn new(expression: MemberExpr) -> Self {
         Self {
@@ -40,6 +47,11 @@ impl Member {
         self.flags.contains(MemberFlags::IS_BOUND)
     }
 
+    /// Is the member assigned to or explicitly deleted anywhere in its containing scope?
+    pub const fn is_bound_or_deleted(&self) -> bool {
+        self.is_bound() || self.flags.contains(MemberFlags::IS_DELETED)
+    }
+
     /// Is the place declared in its containing scope?
     pub(crate) fn is_declared(&self) -> bool {
         self.flags.contains(MemberFlags::IS_DECLARED)
@@ -47,6 +59,10 @@ impl Member {
 
     pub(super) fn mark_bound(&mut self) {
         self.insert_flags(MemberFlags::IS_BOUND);
+    }
+
+    pub(super) fn mark_deleted(&mut self) {
+        self.insert_flags(MemberFlags::IS_DELETED);
     }
 
     pub(super) fn mark_declared(&mut self) {
@@ -81,14 +97,14 @@ impl Member {
     /// parameter of the method (i.e. `self`). To answer those questions,
     /// use [`Self::as_instance_attribute`].
     fn as_instance_attribute_candidate(&self) -> Option<&str> {
-        let mut segments = self.expression().segments();
-        let first_segment = segments.next()?;
-
-        if first_segment.kind == SegmentKind::Attribute && segments.next().is_none() {
-            Some(first_segment.text)
-        } else {
-            None
+        let expression = self.expression();
+        if expression.num_segments() != 1 {
+            return None;
         }
+
+        let segment = expression.segment_infos().next()?;
+        (segment.kind() == SegmentKind::Attribute)
+            .then(|| &expression.path.as_str()[usize::from(segment.offset())..])
     }
 
     /// Return `true` if the place expression has the form `<NAME>.<MEMBER>`,
@@ -136,6 +152,7 @@ bitflags! {
         const IS_BOUND              = 1 << 0;
         const IS_DECLARED           = 1 << 1;
         const IS_INSTANCE_ATTRIBUTE = 1 << 2;
+        const IS_DELETED            = 1 << 3;
     }
 }
 
@@ -163,8 +180,47 @@ pub(crate) struct MemberExpr {
 }
 
 impl MemberExpr {
-    #[cfg(test)]
-    fn try_from_expr(expression: ast::ExprRef<'_>) -> Option<Self> {
+    /// Build an attribute path from a dotted name such as `pkg.colors.Color`.
+    /// Return `None` for a bare name, which denotes a symbol.
+    pub(super) fn from_dotted_name(name: &str) -> Option<Self> {
+        let (root, attributes) = name.split_once('.')?;
+        // Give `parts` room for the root name plus one entry per attribute so it stays
+        // inline whenever the segment metadata fits in `SmallSegments`.
+        let mut parts: SmallVec<[_; INLINE_MAX_SEGMENTS + 1]> = SmallVec::new();
+        let mut segments = SmallVec::new();
+        parts.push(root);
+        let mut offset = root.text_len();
+        for attribute in attributes.split('.') {
+            segments.push(SegmentInfo::new(SegmentKind::Attribute, offset));
+            parts.push(attribute);
+            offset += attribute.text_len();
+        }
+        Some(Self {
+            path: CharStr::concat(&parts),
+            segments: Segments::from_vec(segments),
+        })
+    }
+
+    /// Build a member path from an attribute or a supported subscript.
+    pub(super) fn try_from_expr(expression: ast::ExprRef<'_>) -> Option<Self> {
+        // Direct attribute accesses have one segment. Avoid collecting and copying
+        // two temporary vectors of path parts and segment metadata.
+        if let ast::ExprRef::Attribute(attribute) = expression
+            && let ast::Expr::Name(name) = attribute.value.as_ref()
+        {
+            let name = name.id.as_str();
+            let segment = SegmentInfo::new(SegmentKind::Attribute, name.text_len());
+            let segments = if let Some(small) = SmallSegments::try_from_slice(&[segment]) {
+                Segments::Small(small)
+            } else {
+                Segments::Heap(Box::new([segment]))
+            };
+            return Some(Self {
+                path: CharStr::concat(&[name, attribute.attr.id.as_str()]),
+                segments,
+            });
+        }
+
         MemberExprBuilder::visit_expr(expression).and_then(Self::try_from_builder)
     }
 
@@ -361,12 +417,13 @@ impl MemberExprBuilder {
             )),
             // Handle bytes literal subscripts, like `x[b"key"]`.
             ast::Expr::BytesLiteral(bytes) => {
-                let bytes_vec: Vec<u8> = bytes.value.bytes().collect();
-                let text = String::from_utf8_lossy(&bytes_vec);
-                Some((
-                    SegmentKind::BytesSubscript,
-                    MemberPathPart::Owned(CharString::from(text.as_ref())),
-                ))
+                let escaped = bytes
+                    .value
+                    .bytes()
+                    .flat_map(std::ascii::escape_default)
+                    .map(char::from)
+                    .collect();
+                Some((SegmentKind::BytesSubscript, MemberPathPart::Owned(escaped)))
             }
             _ => None,
         }
@@ -1159,6 +1216,23 @@ mod tests {
         // Test parent of single segment is a symbol and not a member.
         let parent3 = parent2.parent();
         assert!(parent3.is_none());
+    }
+
+    #[test]
+    fn direct_attribute_matches_its_path_in_a_chained_access() {
+        use ruff_python_parser::parse_expression;
+
+        // With a two-byte suffix, the receiver spans 63 or 64 bytes.
+        for n in [61, 62] {
+            let receiver = format!("{}é", "a".repeat(n));
+            let direct = parse_expression(&format!("{receiver}.π")).unwrap();
+            let chained = parse_expression(&format!("{receiver}.π[0]")).unwrap();
+            let direct = MemberExpr::try_from_expr(direct.expr().into()).unwrap();
+            let chained = MemberExpr::try_from_expr(chained.expr().into()).unwrap();
+
+            assert_eq!(direct.symbol_name(), receiver);
+            assert_eq!(direct.as_ref(), chained.as_ref().parent().unwrap());
+        }
     }
 
     #[test]

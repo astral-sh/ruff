@@ -142,7 +142,7 @@ fn run_corpus_tests(pattern: &str) -> anyhow::Result<()> {
 #[derive(Clone)]
 pub struct CorpusDb {
     storage: salsa::Storage<Self>,
-    files: Files,
+    files: Arc<Files>,
     rule_selection: RuleSelection,
     system: TestSystem,
     vendored: VendoredFileSystem,
@@ -160,7 +160,7 @@ impl CorpusDb {
             system: TestSystem::default(),
             vendored,
             rule_selection: RuleSelection::from_registry(default_lint_registry()),
-            files: Files::default(),
+            files: Arc::default(),
             analysis_settings: Arc::new(AnalysisSettings::default()),
             program_settings,
         }
@@ -221,6 +221,10 @@ impl ty_python_semantic::Db for CorpusDb {
 
     fn program_file(&self, file: File) -> ProgramFile<'_> {
         self.program().program_file(self, file)
+    }
+
+    fn project_root(&self, _file: File) -> &SystemPath {
+        SystemPath::new("/src")
     }
 
     fn python_version_with_source(&self, _file: File) -> &PythonVersionWithSource {

@@ -273,6 +273,87 @@ def f(items):
     }
 
     #[test]
+    fn cannot_rename_earlier_mapping_capture() {
+        let first = cursor_test(
+            "
+            match x:
+                case {**re<CURSOR>st, **rest}: print(rest)
+            ",
+        );
+        assert_eq!(first.rename("tail"), "Cannot rename");
+    }
+
+    #[test]
+    fn recovered_mapping_capture_cannot_rename_global() {
+        let test = CursorTest::builder()
+            .source(
+                "lib.py",
+                "
+                first = 1
+
+                def f(subject):
+                    match subject:
+                        case 1 + {**fi<CURSOR>rst, **last}: pass
+                ",
+            )
+            .source(
+                "main.py",
+                "
+                from lib import first
+                print(first)
+                ",
+            )
+            .build();
+
+        assert_eq!(test.rename("other"), "Cannot rename");
+    }
+
+    #[test]
+    fn renaming_global_skips_recovered_mapping_capture() {
+        let test = cursor_test(
+            "
+            fi<CURSOR>rst = 1
+
+            def f(subject):
+                match subject:
+                    case 1 + {**first, **last}: pass
+                return first
+            ",
+        );
+
+        assert_snapshot!(test.rename("other"), @"
+        info[rename]: Rename symbol (found 2 locations)
+         --> main.py:2:1
+          |
+        2 | first = 1
+          | ^^^^^
+        3 |
+        4 | def f(subject):
+        5 |     match subject:
+        6 |         case 1 + {**first, **last}: pass
+        7 |     return first
+          |            -----
+        ");
+    }
+
+    #[test]
+    fn rename_last_mapping_capture() {
+        let last = cursor_test(
+            "
+            match x:
+                case {**first, **la<CURSOR>st}: print(last)
+            ",
+        );
+        assert_snapshot!(last.rename("tail"), @"
+        info[rename]: Rename symbol (found 2 locations)
+         --> main.py:3:22
+          |
+        3 |     case {**first, **last}: print(last)
+          |                      ^^^^         ----
+        ");
+    }
+
+    #[test]
     fn prepare_rename_parameter() {
         let test = cursor_test(
             "

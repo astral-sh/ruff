@@ -394,6 +394,83 @@ class ClassMethods(Generic[T_co]):
     def static_accepts(value: T_co) -> None: ...
 ```
 
+## Method variance with recursive annotations
+
+`Node` is independent of `T_co`. Accepting it alongside `T_co` still consumes `T_co`. Accepting
+`Marker[T_co]` also consumes `T_co` because callers rely on the protocol's declared covariance.
+
+```py
+from typing import Generic, Protocol, TypedDict, TypeVar
+
+T_co = TypeVar("T_co", covariant=True)
+
+class Node(TypedDict):
+    children: list["Node"]
+
+class Marker(Protocol[T_co]):
+    def ready(self) -> bool: ...
+
+class Producer(Generic[T_co]):
+    # error: [invalid-generic-class]
+    def accept_both(self, node: Node, value: T_co) -> None: ...
+    def accept_node(self, node: Node) -> None: ...
+    # error: [invalid-generic-class]
+    def accept_marker(self, value: Marker[T_co]) -> None: ...
+```
+
+## Method variance through mutually recursive aliases
+
+Each child contains a `T_co` through `Node`. Reading a node is safe, but accepting its children
+would let callers supply values of a wider type.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Generic, TypeVar
+
+T_co = TypeVar("T_co", covariant=True)
+
+class Tree(Generic[T_co]):
+    type Node = tuple[Children, T_co]
+    type Children = tuple[Node, ...]
+
+    def read(self) -> Node:
+        raise NotImplementedError
+
+    # error: [invalid-generic-class]
+    def write(self, children: Children) -> None: ...
+```
+
+## Method variance through a recursive union
+
+A sink can return a scalar or a source that produces another sink. `Sink` is contravariant because
+`put` consumes `T`. A covariant class can accept a `Sink[T_co]`. Returning one would let a caller
+widen the class's type argument and send the sink values it cannot accept.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```pyi
+from typing import Generic, Protocol, TypeVar
+
+T_co = TypeVar("T_co", covariant=True)
+
+class Consumer(Generic[T_co]):
+    def accept(self, sink: Sink[T_co]) -> None: ...  # no diagnostic
+    def sink(self) -> Sink[T_co]: ...  # error: [invalid-generic-class]
+
+class Sink[T]:
+    def put(self, value: T) -> Source[T] | Source[object] | int: ...
+
+class Source[T](Protocol):
+    def pair(self) -> tuple[Sink[T], Source[T]] | tuple[Sink[object], Source[object]]: ...
+```
+
 ## Variance in composed return types
 
 A mutable member makes a union or intersection return type invariant. A union of read-only types can

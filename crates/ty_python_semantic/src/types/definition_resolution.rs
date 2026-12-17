@@ -21,7 +21,7 @@ use ty_python_core::definition::{
 };
 use ty_python_core::scope::ScopeId;
 use ty_python_core::{
-    ProgramFile, attribute_scopes, global_scope, place_table, semantic_index, use_def_map,
+    ProgramFile, global_scope, place_table, receiver_attribute_places, semantic_index, use_def_map,
 };
 
 use crate::place::implicit_builtins_symbol_scope;
@@ -42,7 +42,7 @@ pub enum ImportAliasResolution {
 /// This enum helps distinguish between cases where an import resolves to:
 /// - A specific definition within a module (e.g., `from os import path` -> definition of `path`)
 /// - A specific range within a file, sometimes an empty range at the top of the file
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum ResolvedDefinition<'db> {
     /// The import resolved to a specific definition within a module
     Definition(Definition<'db>),
@@ -175,8 +175,7 @@ pub(crate) fn definitions_for_name<'db>(
     }
     let env = ProgramEnvironment::from_scope(scope);
     implicit_builtins_symbol_scope(db, &env, name)
-        .map(|scope| definitions_for_builtin(db, scope, name))
-        .unwrap_or_default()
+        .map_or_default(|scope| definitions_for_builtin(db, scope, name))
 }
 
 /// Resolves definitions in visible scopes, without falling back to implicit builtins.
@@ -202,7 +201,7 @@ pub(crate) fn scoped_definitions_for_name<'db>(
             continue; // Name not found in this scope, try parent scope
         };
 
-        let use_def_map = index.use_def_map(scope_id);
+        let use_def_map = index.use_def_map(db, scope_id);
 
         // Check if this place is marked as global or nonlocal
         let place_expr = place_table.symbol(symbol_id);
@@ -345,9 +344,7 @@ pub(crate) fn definitions_for_attribute<'db>(
             SubclassOfInner::Protocol(protocol) => protocol.class_origin(db).map(|origin| *origin),
             subclass_of => subclass_of.into_class(db, env),
         }?;
-        class
-            .static_class_literal(db)
-            .map(|(literal, _)| ClassLiteral::Static(literal))
+        class.static_class_literal(db).map(ClassLiteral::Static)
     };
 
     let tys = match lhs_ty {
@@ -456,7 +453,7 @@ fn definitions_for_attribute_in_class_hierarchy<'db>(
     'scopes: for ancestor in class_literal
         .iter_mro(db)
         .filter_map(ClassBase::into_class)
-        .filter_map(|cls: ClassType<'db>| cls.static_class_literal(db).map(|(lit, _)| lit))
+        .filter_map(|cls: ClassType<'db>| cls.static_class_literal(db))
     {
         let class_scope = ancestor.body_scope(db);
         let class_place_table = ty_python_core::place_table(db, class_scope);
@@ -486,29 +483,26 @@ fn definitions_for_attribute_in_class_hierarchy<'db>(
         // Look for instance attributes in method scopes (e.g., self.x = 1)
         let index = semantic_index(db, class_scope.program_file(db));
 
-        for function_scope_id in attribute_scopes(db, class_scope) {
-            if let Some(place_id) = index
-                .place_table(function_scope_id)
-                .member_id_by_instance_attribute_name(attribute_name)
-            {
-                let use_def = index.use_def_map(function_scope_id);
-                let resolved_in_scope = resolve_reachable_definitions(
-                    db,
-                    env,
-                    attribute_name,
-                    use_def
-                        .reachable_member_declarations(place_id)
-                        .filter_map(|declaration| declaration.declaration.definition())
-                        .chain(
-                            use_def
-                                .reachable_member_bindings(place_id)
-                                .filter_map(|binding| binding.binding.definition()),
-                        ),
-                );
-                if !resolved_in_scope.is_empty() {
-                    resolved.extend(resolved_in_scope);
-                    break 'scopes;
-                }
+        for (function_scope_id, place_id) in
+            receiver_attribute_places(db, class_scope, attribute_name)
+        {
+            let use_def = index.use_def_map(db, function_scope_id);
+            let resolved_in_scope = resolve_reachable_definitions(
+                db,
+                env,
+                attribute_name,
+                use_def
+                    .reachable_member_declarations(place_id)
+                    .filter_map(|declaration| declaration.declaration.definition())
+                    .chain(
+                        use_def
+                            .reachable_member_bindings(place_id)
+                            .filter_map(|binding| binding.binding.definition()),
+                    ),
+            );
+            if !resolved_in_scope.is_empty() {
+                resolved.extend(resolved_in_scope);
+                break 'scopes;
             }
         }
     }
@@ -546,7 +540,7 @@ pub(super) fn user_visible_definitions<'db>(
             DefinitionKind::NestedBindings(nested) => {
                 let index = semantic_index(db, definition.program_file(db));
                 let sources = nested
-                    .visible_binding_sources(index, definition.file_scope(db))
+                    .visible_binding_sources(db, index, definition.file_scope(db))
                     .flatten()
                     .filter_map(|binding| binding.binding.definition());
                 // A lazy function proxy can lead to an eager comprehension proxy. Follow that
@@ -896,7 +890,7 @@ mod tests {
             .first()
             .and_then(ast::Stmt::as_class_def_stmt)
             .context("expected a class definition")?;
-        let definition = semantic_index(&db, file).expect_single_definition(class);
+        let definition = semantic_index(&db, file).expect_single_definition(&db, class);
         let receiver = binding_type(&db, definition);
         let definitions =
             definitions_for_attribute(&db, &db.program_environment(), receiver, "flag");

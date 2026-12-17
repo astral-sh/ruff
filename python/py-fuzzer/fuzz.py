@@ -17,7 +17,8 @@ run ID from the workflow URL; GitHub Actions sets them automatically.
 
 On normal completion, the fuzzer exits with status 0 when it checks every seed
 and finds no bugs, 1 when it checks every seed and finds bugs, and 2 when it
-leaves seeds unchecked.
+leaves seeds unchecked. When minimizing previously reported failures, it exits
+with status 0 after processing all of them.
 
 Example invocations of the script using `uv`:
 - Run the fuzzer on Ruff's parser using seeds 0, 1, 2, 78 and 93 to generate the code:
@@ -37,6 +38,7 @@ import argparse
 import ast
 import concurrent.futures
 import contextlib
+import dataclasses
 import enum
 import json
 import multiprocessing
@@ -49,21 +51,33 @@ import sys
 import tempfile
 import threading
 import time
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
 from dataclasses import KW_ONLY, dataclass
 from pathlib import Path
-from typing import Final, NamedTuple, NewType, NoReturn, assert_never
+from typing import Final, NamedTuple, NewType, NoReturn, assert_never, final
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined
 from pysource_codegen import generate as generate_random_code
 from pysource_minimize import CouldNotMinimize, minimize as minimize_repro
 from rich_argparse import RawDescriptionRichHelpFormatter
 from termcolor import colored
+from typing_extensions import sentinel
 
 Seed = NewType("Seed", int)
 ExitCode = NewType("ExitCode", int)
 
+ERROR = sentinel("ERROR")
+"""The checker exited with an unexpected status code."""
+
+CHECKER_INVOCATION_TIMEOUT = sentinel("CHECKER_INVOCATION_TIMEOUT")
+"""A single invocation of the test or baseline build exceeded its time limit."""
+
+TIMEOUT_WITHOUT_BASELINE = sentinel("TIMEOUT_WITHOUT_BASELINE")
+"""The test build timed out and no baseline was configured."""
+
 TY_TARGET_PLATFORM: Final = "linux"
+CHECK_TIMEOUT_SECONDS: Final = 5
+TIMEOUT_RETRY_FACTOR: Final = 1.5
 
 # Reserve time within the budget for CI job setup before the first step,
 # the final summary and any issue report, and steps after fuzzing.
@@ -88,15 +102,34 @@ class MinimizationTimedOut(Exception):
     """The fuzzing deadline was reached or the run was cancelled during minimization."""
 
 
-def run_executable(command: Sequence[str | Path], *, input: str | None = None) -> int:
-    """Run a command with a five-second timeout and return its exit code.
+@final
+@dataclass(slots=True, kw_only=True, frozen=True)
+class Success:
+    elapsed_seconds: float
+
+
+type CheckResult = Success | ERROR | CHECKER_INVOCATION_TIMEOUT
+
+
+def run_executable(
+    command: Sequence[str | Path],
+    *,
+    successful_exit_codes: Collection[int],
+    timeout_seconds: float,
+    input: str | None = None,
+) -> CheckResult:
+    """Run a command with the given timeout and classify its outcome.
+
+    Return `Success` with the elapsed time for exit codes in
+    `successful_exit_codes`, `ERROR` for other exit codes, and
+    `CHECKER_INVOCATION_TIMEOUT` if the command times out. The elapsed
+    time excludes process startup.
 
     Send `input` to standard input if provided; otherwise, inherit standard
     input from the caller. Standard output and standard error are discarded.
     On POSIX, start the command in a new session and, on timeout, kill its
     process group to terminate any children in that group without killing
-    the caller. On other platforms, kill only the command. Then raise
-    `subprocess.TimeoutExpired`.
+    the caller. On other platforms, kill only the command.
 
     For other errors or interruptions while communicating with the command,
     terminate it if it is still running and wait for it to exit, then re-raise
@@ -114,16 +147,18 @@ def run_executable(command: Sequence[str | Path], *, input: str | None = None) -
         text=True,
         start_new_session=os.name == "posix",
     ) as process:
+        started = time.monotonic()
         try:
-            process.communicate(input=input, timeout=5)
+            process.communicate(input=input, timeout=timeout_seconds)
         except BaseException as error:
+            timed_out = isinstance(error, subprocess.TimeoutExpired)
             # Ctrl+C can interrupt communicate() while the checker is still running;
             # on POSIX, the checker is in a separate session and doesn't receive the signal.
             # `poll()` returns `None` when the checker is still running, so we can kill it
             # before re-raising the interruption.
             # On POSIX, a timeout may leave children in the checker's process group
             # even after the checker exits, so we try to kill the group regardless.
-            if isinstance(error, subprocess.TimeoutExpired) or process.poll() is None:
+            if timed_out or process.poll() is None:
                 if os.name == "posix":
                     # The process group may have disappeared
                     # if its members exited, leaving nothing in the group to kill.
@@ -136,12 +171,19 @@ def run_executable(command: Sequence[str | Path], *, input: str | None = None) -
                     # https://github.com/python/cpython/blob/v3.12.0/Lib/subprocess.py#L1518-L1532
                     process.kill()
                 process.wait()
+            if timed_out:
+                return CHECKER_INVOCATION_TIMEOUT
             raise
-        return process.wait()
+        if process.returncode in successful_exit_codes:
+            return Success(elapsed_seconds=time.monotonic() - started)
+        return ERROR
 
 
-def ty_contains_bug(code: str, *, ty_executable: Path) -> bool:
-    """Return `True` if the code triggers a panic in type-checking code."""
+def check_ty(code: str, *, ty_executable: Path, timeout_seconds: float) -> CheckResult:
+    """Type-check the input with ty and return its outcome.
+
+    A completed check can report diagnostics and still count as successful.
+    """
     with tempfile.TemporaryDirectory() as tempdir:
         input_file = Path(tempdir, "input.py")
         input_file.write_text(code)
@@ -154,15 +196,15 @@ def ty_contains_bug(code: str, *, ty_executable: Path) -> bool:
             "--python-platform",
             TY_TARGET_PLATFORM,
         ]
-        try:
-            returncode = run_executable(command)
-        except subprocess.TimeoutExpired:
-            return True
-    return returncode not in {0, 1, 2}
+        return run_executable(
+            command, successful_exit_codes=(0, 1, 2), timeout_seconds=timeout_seconds
+        )
 
 
-def ruff_contains_bug(code: str, *, ruff_executable: Path) -> bool:
-    """Return `True` if the code triggers a parser error."""
+def check_ruff(
+    code: str, *, ruff_executable: Path, timeout_seconds: float
+) -> CheckResult:
+    """Run Ruff on the input with lint rules disabled and return its outcome."""
     command: list[str | Path] = [
         ruff_executable,
         "check",
@@ -176,51 +218,166 @@ def ruff_contains_bug(code: str, *, ruff_executable: Path) -> bool:
         "--preview",
         "-",
     ]
-    try:
-        returncode = run_executable(command, input=code)
-    except subprocess.TimeoutExpired:
-        return True
-    return returncode != 0
+    return run_executable(
+        command, successful_exit_codes=(0,), timeout_seconds=timeout_seconds, input=code
+    )
 
 
-def contains_bug(code: str, *, executable: Executable, executable_path: Path) -> bool:
-    """Return `True` if the code triggers an error."""
+def check_code(
+    code: str,
+    *,
+    executable: Executable,
+    executable_path: Path,
+    timeout_seconds: float = CHECK_TIMEOUT_SECONDS,
+) -> CheckResult:
+    """Return the outcome of checking the input with Ruff or ty."""
     match executable:
         case Executable.RUFF:
-            return ruff_contains_bug(code, ruff_executable=executable_path)
+            return check_ruff(
+                code, ruff_executable=executable_path, timeout_seconds=timeout_seconds
+            )
         case Executable.TY:
-            return ty_contains_bug(code, ty_executable=executable_path)
+            return check_ty(
+                code, ty_executable=executable_path, timeout_seconds=timeout_seconds
+            )
         case _ as unreachable:
             assert_never(unreachable)
 
 
-def contains_new_bug(
-    code: str,
-    *,
-    executable: Executable,
-    test_executable_path: Path,
-    baseline_executable_path: Path,
-) -> bool:
-    """Return `True` if the code triggers a *new* parser error.
+class ReportKind(enum.Enum):
+    DAILY_FUZZ_ISSUE = "daily fuzz issue"
+    PULL_REQUEST_COMMENT = "pull request comment"
 
-    A "new" parser error is one that exists with `test_executable`,
-    but did not exist with `baseline_executable`.
+    def template_name(self) -> str:
+        """Return the Jinja template filename for this report kind."""
+        match self:
+            case ReportKind.DAILY_FUZZ_ISSUE:
+                return "daily_fuzz_issue.md.jinja"
+            case ReportKind.PULL_REQUEST_COMMENT:
+                return "fuzz_reproducers.md.jinja"
+            case _ as unreachable:
+                assert_never(unreachable)
+
+
+@final
+@dataclass(slots=True, kw_only=True, frozen=True)
+class InitialTimeoutWithBaseline:
+    """The test build timed out on an input the baseline passed.
+
+    The initial cutoff already allowed at least 1.5 times the baseline runtime,
+    so no retry was needed.
     """
-    return contains_bug(
-        code, executable=executable, executable_path=test_executable_path
-    ) and not contains_bug(
-        code, executable=executable, executable_path=baseline_executable_path
+
+    baseline_seconds: float
+
+
+@final
+@dataclass(slots=True, kw_only=True, frozen=True)
+class RetriedTimeoutWithBaseline:
+    """The test build timed out twice on an input the baseline passed.
+
+    The retry allowed 1.5 times the baseline runtime.
+    """
+
+    baseline_seconds: float
+    retry_seconds: float
+
+
+type DetectedFailure = (
+    ERROR
+    | TIMEOUT_WITHOUT_BASELINE
+    | InitialTimeoutWithBaseline
+    | RetriedTimeoutWithBaseline
+)
+
+
+class DetectedFailureKind(enum.Enum):
+    ERROR = "error"
+    TIMEOUT_WITHOUT_BASELINE = "timeout-without-baseline"
+    INITIAL_TIMEOUT_WITH_BASELINE = "initial-timeout"
+    RETRIED_TIMEOUT_WITH_BASELINE = "retried-timeout"
+
+
+def read_failure(path: Path) -> DetectedFailure:
+    """Read the original failure from the JSON file written by `--save-failures`."""
+    data = json.loads(path.read_text(encoding="utf-8"))
+    kind = DetectedFailureKind(data.pop("kind"))
+    match kind:
+        case DetectedFailureKind.ERROR:
+            return ERROR
+        case DetectedFailureKind.TIMEOUT_WITHOUT_BASELINE:
+            return TIMEOUT_WITHOUT_BASELINE
+        case DetectedFailureKind.INITIAL_TIMEOUT_WITH_BASELINE:
+            return InitialTimeoutWithBaseline(**data)
+        case DetectedFailureKind.RETRIED_TIMEOUT_WITH_BASELINE:
+            return RetriedTimeoutWithBaseline(**data)
+        case _ as unreachable:
+            assert_never(unreachable)
+
+
+def write_failure(failure: DetectedFailure, path: Path) -> None:
+    """Save the failure record as JSON for a later minimization run."""
+    match failure:
+        case _ if failure is ERROR:
+            data = {"kind": DetectedFailureKind.ERROR.value}
+        case _ if failure is TIMEOUT_WITHOUT_BASELINE:
+            data = {"kind": DetectedFailureKind.TIMEOUT_WITHOUT_BASELINE.value}
+        case InitialTimeoutWithBaseline():
+            data = {
+                "kind": DetectedFailureKind.INITIAL_TIMEOUT_WITH_BASELINE.value,
+                **dataclasses.asdict(failure),
+            }
+        case RetriedTimeoutWithBaseline():
+            data = {
+                "kind": DetectedFailureKind.RETRIED_TIMEOUT_WITH_BASELINE.value,
+                **dataclasses.asdict(failure),
+            }
+        case _:
+            assert_never(failure)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def describe_failure(failure: DetectedFailure, executable: Executable) -> str:
+    """Format the recorded failure as Markdown.
+
+    For a timeout, include the cutoff and any recorded baseline duration.
+    """
+    if failure is ERROR:
+        if executable is Executable.TY:
+            return "ty **panicked or overflowed** on this seed."
+        return "Ruff reported a **parser error** on this seed."
+
+    tool_name = "Ruff" if executable is Executable.RUFF else "ty"
+    if failure is TIMEOUT_WITHOUT_BASELINE:
+        # Runs that check a single build, such as the daily Ruff job,
+        # have no baseline duration to report.
+        return f"{tool_name} **timed out** on this seed ({CHECK_TIMEOUT_SECONDS} s cutoff)."
+
+    match failure:
+        case InitialTimeoutWithBaseline():
+            cutoff = f"{CHECK_TIMEOUT_SECONDS} s"
+        case RetriedTimeoutWithBaseline():
+            cutoff = f"{failure.retry_seconds:.3f} s ({TIMEOUT_RETRY_FACTOR} times the baseline runtime)"
+        case _ as unreachable:
+            assert_never(unreachable)
+    return (
+        f"{tool_name} **timed out** on the original input. "
+        f"The baseline build completed in {failure.baseline_seconds:.3f} s. "
+        f"The test build failed to finish within {cutoff}."
     )
 
 
+@final
 @dataclass(slots=True, kw_only=True, frozen=True)
 class Bug:
-    """A bug reproducer and whether minimization succeeded."""
+    """A bug reproducer, its minimization status, and the original input's failure."""
 
     source: str
     minimization_succeeded: bool
+    failure: DetectedFailure
 
 
+@final
 @dataclass(slots=True, frozen=True)
 class FuzzResult:
     # The seed used to generate the random Python file.
@@ -270,21 +427,50 @@ class FuzzResult:
             print(flush=True)
 
 
-def contains_reportable_bug(code: str, args: ResolvedCliArgs) -> bool:
-    """Return whether the test executable finds a bug in the code.
+def find_reportable_failure(code: str, args: ResolvedCliArgs) -> DetectedFailure | None:
+    """Check the input on the test build and return any reportable failure.
 
-    If a baseline executable is provided, only return `True` if the baseline
-    does not find a bug in the code.
+    If a baseline is configured, only report failures on inputs it passes.
+    To filter out small slowdowns that cross the initial cutoff, allow the
+    test build at least 1.5 times the baseline runtime. If the initial
+    cutoff already allows that much time, report the timeout immediately.
+    Otherwise, retry with the longer cutoff and return any failure from
+    the retry.
     """
+    test = check_code(
+        code, executable=args.executable, executable_path=args.test_executable_path
+    )
+    if isinstance(test, Success):
+        return None
+
     if args.baseline_executable_path is None:
-        return contains_bug(
-            code, executable=args.executable, executable_path=args.test_executable_path
-        )
-    return contains_new_bug(
+        return TIMEOUT_WITHOUT_BASELINE if test is CHECKER_INVOCATION_TIMEOUT else test
+
+    baseline = check_code(
+        code, executable=args.executable, executable_path=args.baseline_executable_path
+    )
+    if not isinstance(baseline, Success):
+        return None
+
+    if test is ERROR:
+        return ERROR
+
+    retry_seconds = baseline.elapsed_seconds * TIMEOUT_RETRY_FACTOR
+    if retry_seconds <= CHECK_TIMEOUT_SECONDS:
+        return InitialTimeoutWithBaseline(baseline_seconds=baseline.elapsed_seconds)
+
+    retry = check_code(
         code,
         executable=args.executable,
-        test_executable_path=args.test_executable_path,
-        baseline_executable_path=args.baseline_executable_path,
+        executable_path=args.test_executable_path,
+        timeout_seconds=retry_seconds,
+    )
+    if isinstance(retry, Success):
+        return None
+    if retry is ERROR:
+        return ERROR
+    return RetriedTimeoutWithBaseline(
+        baseline_seconds=baseline.elapsed_seconds, retry_seconds=retry_seconds
     )
 
 
@@ -294,25 +480,55 @@ def fuzz_code(
     deadline: float | None,
     cancelled: threading.Event,
 ) -> FuzzResult | None:
-    """Check one seed and minimize any failure, or return None if it was not checked."""
+    """Process one seed, or return None if it was not checked."""
     if cancelled.is_set() or (deadline is not None and time.monotonic() >= deadline):
         return None
 
-    code = generate_random_code(seed)
+    failure = None
+    if args.corpus_dir is None:
+        code = generate_random_code(seed)
+    else:
+        input_path = args.corpus_dir / f"{seed}.py"
+        code = input_path.read_text(encoding="utf-8")
+        if args.minimize_failures:
+            failure = read_failure(input_path.with_suffix(".json"))
 
     if cancelled.is_set() or (deadline is not None and time.monotonic() >= deadline):
         return None
 
-    if not contains_reportable_bug(code, args):
-        return FuzzResult(
-            seed,
-            None,
-            args.executable,
-            only_new_bugs=args.baseline_executable_path is not None,
-            minimization_timed_out=False,
-        )
+    bug = None
+    # With `--minimize-failures`, reuse the failure recorded in <seed>.json.
+    # A fresh check here could drop the original input from the report if
+    # an intermittent failure no longer reproduces.
+    if not args.minimize_failures:
+        failure = find_reportable_failure(code, args)
+    if failure is not None:
+        if args.output_format is OutputFormat.GITHUB and not args.minimize_failures:
+            print(
+                f"::error::{args.executable} fuzzing failed on seed {seed}", flush=True
+            )
+        bug = Bug(source=code, minimization_succeeded=False, failure=failure)
+        if args.save_failures is None:
+            return minimize_failure(seed, bug, args, deadline, cancelled)
+        write_failure(failure, args.save_failures / f"{seed}.json")
+        (args.save_failures / f"{seed}.py").write_text(code, encoding="utf-8")
 
-    maybe_bug = Bug(source=code, minimization_succeeded=False)
+    return FuzzResult(
+        seed,
+        bug,
+        args.executable,
+        only_new_bugs=args.baseline_executable_path is not None,
+        minimization_timed_out=False,
+    )
+
+
+def minimize_failure(
+    seed: Seed,
+    bug: Bug,
+    args: ResolvedCliArgs,
+    deadline: float | None,
+    cancelled: threading.Event,
+) -> FuzzResult:
     minimization_timed_out = False
 
     if not args.quiet:
@@ -328,7 +544,7 @@ def fuzz_code(
             deadline is not None and time.monotonic() >= deadline
         ):
             raise MinimizationTimedOut
-        found = contains_reportable_bug(candidate, args)
+        found = find_reportable_failure(candidate, args) is not None
         if cancelled.is_set() or (
             deadline is not None and time.monotonic() >= deadline
         ):
@@ -336,35 +552,25 @@ def fuzz_code(
         return found
 
     try:
-        minimized = minimize_repro(code, bounded_callback)
+        minimized = minimize_repro(bug.source, bounded_callback)
     except CouldNotMinimize as e:
         # This is to double-check that there isn't a bug in
         # `pysource-minimize`/`pysource-codegen`.
         # `pysource-minimize` *should* never produce code that's invalid syntax.
         try:
-            ast.parse(code)
+            ast.parse(bug.source)
         except SyntaxError:
             raise e from None
         if not args.quiet:
             print(f"Could not minimize seed {seed}: {e}", file=sys.stderr, flush=True)
     except MinimizationTimedOut:
         minimization_timed_out = True
-    # An input whose execution time is close to the timeout may time out during
-    # the minimizer's initial check but finish when the same source is rechecked.
-    # `pysource-minimize` currently raises a plain `ValueError` in this case, so
-    # catch it to preserve the original finding. This also catches unrelated
-    # `ValueError`s. Remove this handler once a release containing the fix in
-    # https://github.com/15r10nk/pysource-minimize/pull/50 is the minimum
-    # supported `pysource-minimize` version.
-    except ValueError as e:
-        if not args.quiet:
-            print(f"Could not minimize seed {seed}: {e}", file=sys.stderr, flush=True)
     else:
-        maybe_bug = Bug(source=minimized, minimization_succeeded=True)
+        bug = dataclasses.replace(bug, source=minimized, minimization_succeeded=True)
 
     return FuzzResult(
         seed=seed,
-        maybe_bug=maybe_bug,
+        maybe_bug=bug,
         executable=args.executable,
         only_new_bugs=args.baseline_executable_path is not None,
         minimization_timed_out=minimization_timed_out,
@@ -381,7 +587,7 @@ class FuzzRunResult(NamedTuple):
 def run_fuzzer_concurrently(
     args: ResolvedCliArgs, deadline: float | None
 ) -> FuzzRunResult:
-    """Check seeds concurrently and minimize failures, returning failures and unchecked seeds."""
+    """Process seeds concurrently, returning failures and unchecked seeds."""
     num_seeds = len(args.seeds)
     print(
         f"Concurrently running the fuzzer on "
@@ -420,7 +626,7 @@ def run_fuzzer_concurrently(
 def run_fuzzer_sequentially(
     args: ResolvedCliArgs, *, deadline: float | None
 ) -> FuzzRunResult:
-    """Check seeds sequentially and minimize failures, returning failures and unchecked seeds."""
+    """Process seeds sequentially, returning failures and unchecked seeds."""
     num_seeds = len(args.seeds)
     print(
         f"Sequentially running the fuzzer on "
@@ -442,6 +648,7 @@ def run_fuzzer_sequentially(
     return FuzzRunResult(bugs=bugs, unchecked_seeds=[])
 
 
+@final
 @dataclass(slots=True, kw_only=True, frozen=True)
 class RenderableReproducer:
     """A bug and its seed, paired with a Markdown fence for its source."""
@@ -449,6 +656,7 @@ class RenderableReproducer:
     seed: Seed
     bug: Bug
     fence: str
+    failure_description: str
 
 
 def render_issue_body(
@@ -461,11 +669,7 @@ def render_issue_body(
     run_url: str,
     fuzzer_revision: str,
 ) -> str:
-    """Render a GitHub issue body containing reproducers and unchecked seeds.
-
-    Omit reproducers or unchecked seeds when including them alongside omission
-    notices would exceed the issue body size limit.
-    """
+    """Render the daily fuzz issue with instructions for reproducing its failures."""
     match executable:
         case Executable.RUFF:
             failure_description = (
@@ -489,6 +693,27 @@ def render_issue_body(
         case _ as unreachable:
             assert_never(unreachable)
 
+    return render_github_report(
+        ReportKind.DAILY_FUZZ_ISSUE,
+        bugs,
+        unchecked_seeds,
+        run_url=run_url,
+        fuzzer_revision=fuzzer_revision,
+        executable=executable,
+        executable_revision=executable_revision,
+        failure_description=failure_description,
+        reproduction_command=reproduction_command,
+        seed_rerun_command=rerun_command,
+    )
+
+
+def render_github_report(
+    report_kind: ReportKind,
+    bugs: list[FuzzResult],
+    unchecked_seeds: list[Seed],
+    **context: str,
+) -> str:
+    """Render reproducers and unchecked seeds within GitHub's size limit."""
     environment = Environment(
         loader=FileSystemLoader(Path(__file__).parent),
         undefined=StrictUndefined,
@@ -497,26 +722,20 @@ def render_issue_body(
         lstrip_blocks=True,
     )
 
-    template = environment.get_template("daily_fuzz_issue.md.jinja")
+    template = environment.get_template(report_kind.template_name())
     unchecked_seeds = sorted(unchecked_seeds)
     selected_seeds: list[Seed] = []
 
     def render(reproducers: list[RenderableReproducer], *, omitted: bool) -> str:
         """Render selected reproducers and unchecked seeds with any omission notices."""
         return template.render(
-            run_url=run_url,
-            fuzzer_revision=fuzzer_revision,
-            executable=executable,
-            executable_revision=executable_revision,
-            failure_description=failure_description,
-            reproduction_command=reproduction_command,
             reproducers=reproducers,
             omitted=omitted,
             unchecked_count=len(unchecked_seeds),
             unchecked_seeds=selected_seeds,
             seeds_omitted=len(selected_seeds) < len(unchecked_seeds),
-            seed_rerun_command=rerun_command,
-        ).removesuffix("\n")
+            **context,
+        ).strip()
 
     reproducers: list[RenderableReproducer] = []
     omitted = False
@@ -533,6 +752,9 @@ def render_issue_body(
             seed=result.seed,
             bug=result.maybe_bug,
             fence="`" * max(3, longest_fence + 1),
+            failure_description=describe_failure(
+                result.maybe_bug.failure, result.executable
+            ),
         )
         candidate = render([*reproducers, renderable], omitted=True)
         if len(candidate.encode("utf-8")) <= MAX_GITHUB_ISSUE_BODY_BYTES:
@@ -599,6 +821,9 @@ def write_github_issue_body(
 
 
 def run_fuzzer(args: ResolvedCliArgs) -> ExitCode:
+    if args.save_failures is not None:
+        # An earlier run's failures must not be passed to the minimizer.
+        args.save_failures.mkdir()
     deadline = None
     if args.budget_minutes is not None and args.job_started_at is not None:
         remaining = (
@@ -608,7 +833,10 @@ def run_fuzzer(args: ResolvedCliArgs) -> ExitCode:
         )
         deadline = time.monotonic() + remaining
 
-    if len(args.seeds) <= 5:
+    # Starting a process pool costs more than checking a few seeds, but each
+    # known failure can take minutes to minimize.
+    sequential_limit = 1 if args.minimize_failures else 5
+    if len(args.seeds) <= sequential_limit:
         run_result = run_fuzzer_sequentially(args, deadline=deadline)
     else:
         run_result = run_fuzzer_concurrently(args, deadline=deadline)
@@ -650,11 +878,16 @@ def run_fuzzer(args: ResolvedCliArgs) -> ExitCode:
             write_github_issue_body(
                 run_result, args, args.github_issue_path, rerun_command=rerun_command
             )
+        elif args.github_comment_path is not None:
+            body = render_github_report(
+                ReportKind.PULL_REQUEST_COMMENT, bugs, unchecked
+            )
+            args.github_comment_path.write_text(body, encoding="utf-8")
 
     if unchecked:
         return ExitCode(2)
 
-    return ExitCode(1 if bugs else 0)
+    return ExitCode(1 if bugs and not args.minimize_failures else 0)
 
 
 def absolute_path(p: str) -> Path:
@@ -684,11 +917,32 @@ def parse_seed_argument(arg: str) -> int | range:
     return int(arg)
 
 
+def generate_corpus() -> None:
+    """Write the Python source for each requested seed to a directory."""
+    parser = argparse.ArgumentParser(description=generate_corpus.__doc__)
+    parser.add_argument("seeds", type=parse_seed_argument)
+    parser.add_argument("directory", type=Path)
+    args = parser.parse_args()
+    seeds = [args.seeds] if isinstance(args.seeds, int) else args.seeds
+    args.directory.mkdir(exist_ok=True)
+    with concurrent.futures.ProcessPoolExecutor() as pool:
+        for seed, source in zip(
+            seeds, pool.map(generate_random_code, seeds, chunksize=16), strict=True
+        ):
+            (args.directory / f"{seed}.py").write_text(source, encoding="utf-8")
+
+
 class Executable(enum.StrEnum):
     RUFF = "ruff"
     TY = "ty"
 
 
+class OutputFormat(enum.StrEnum):
+    GITHUB = "github"
+    TEXT = "text"
+
+
+@final
 @dataclass(slots=True, frozen=True, kw_only=True)
 class ResolvedCliArgs:
     seeds: list[Seed]
@@ -697,9 +951,14 @@ class ResolvedCliArgs:
     test_executable_path: Path
     baseline_executable_path: Path | None
     quiet: bool
+    output_format: OutputFormat
     github_issue_path: Path | None
+    github_comment_path: Path | None
     budget_minutes: float | None
     job_started_at: float | None
+    corpus_dir: Path | None
+    save_failures: Path | None
+    minimize_failures: bool
 
 
 def parse_args() -> ResolvedCliArgs:
@@ -710,22 +969,51 @@ def parse_args() -> ResolvedCliArgs:
     parser.add_argument(
         "seeds",
         type=parse_seed_argument,
-        nargs="+",
+        nargs="*",
         help="Either a single seed, or an inclusive range of seeds in the format `0-5`",
+    )
+    parser.add_argument(
+        "--corpus-dir",
+        type=Path,
+        help="Read the generated source for each seed from <seed>.py in this directory.",
+    )
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
+        "--save-failures",
+        type=Path,
+        metavar="DIR",
+        help=(
+            "Save each reported input as <seed>.py and its detection result as "
+            "<seed>.json in DIR. DIR must not already exist. Skip minimization."
+        ),
+    )
+    modes.add_argument(
+        "--minimize-failures",
+        type=Path,
+        metavar="DIR",
+        help="Minimize the inputs saved by --save-failures.",
     )
     parser.add_argument(
         "--only-new-bugs",
         action="store_true",
         help=(
-            "Only report bugs if they exist on the current branch, "
-            "but *didn't* exist on the released version "
-            "installed into the Python environment we're running in"
+            "Only report failures on inputs that pass on the baseline build "
+            "(see `--baseline-executable`). If the test build times out after "
+            f"{CHECK_TIMEOUT_SECONDS} seconds and {TIMEOUT_RETRY_FACTOR} times "
+            "the baseline runtime is longer, retry with that longer cutoff "
+            "and report only failures from the retry."
         ),
     )
     parser.add_argument(
         "--quiet",
         action="store_true",
         help="Print fewer things to the terminal while running the fuzzer",
+    )
+    parser.add_argument(
+        "--output-format",
+        choices=[member.value for member in OutputFormat],
+        default=OutputFormat.TEXT.value,
+        help="Use 'github' to emit GitHub Actions error annotations for detected failures (default: text).",
     )
     parser.add_argument(
         "--budget-minutes",
@@ -753,11 +1041,18 @@ def parse_args() -> ResolvedCliArgs:
             "before fuzzing begins."
         ),
     )
-    parser.add_argument(
+    reports = parser.add_mutually_exclusive_group()
+    reports.add_argument(
         "--write-github-issue",
         type=Path,
         metavar="PATH",
         help="Write a GitHub issue body to PATH if bugs are found or seeds are unchecked (intended for CI workflows)",
+    )
+    reports.add_argument(
+        "--write-github-comment",
+        type=Path,
+        metavar="PATH",
+        help="Write reproducers and unchecked seeds to PATH for a pull request comment.",
     )
     parser.add_argument(
         "--test-executable",
@@ -784,6 +1079,19 @@ def parse_args() -> ResolvedCliArgs:
     )
 
     args = parser.parse_args()
+
+    if args.minimize_failures is not None:
+        if args.seeds or args.corpus_dir is not None:
+            parser.error(
+                "--minimize-failures supplies both the seeds and their sources"
+            )
+        args.corpus_dir = args.minimize_failures
+        try:
+            args.seeds = [int(path.stem) for path in args.corpus_dir.glob("*.py")]
+        except ValueError:
+            parser.error("--minimize-failures expects files named <seed>.py")
+    if not args.seeds:
+        parser.error("no seeds to check")
 
     if (args.budget_minutes is None) != (args.job_started_at is None):
         parser.error(
@@ -867,12 +1175,17 @@ def parse_args() -> ResolvedCliArgs:
     return ResolvedCliArgs(
         seeds=sorted(map(Seed, seen_seeds)),
         quiet=args.quiet,
+        output_format=OutputFormat(args.output_format),
         executable=executable,
         test_executable_path=args.test_executable,
         baseline_executable_path=args.baseline_executable,
         github_issue_path=args.write_github_issue,
+        github_comment_path=args.write_github_comment,
         budget_minutes=args.budget_minutes,
         job_started_at=args.job_started_at,
+        corpus_dir=args.corpus_dir,
+        save_failures=args.save_failures,
+        minimize_failures=args.minimize_failures is not None,
     )
 
 

@@ -49,7 +49,7 @@ pub fn unreachable_ranges(db: &dyn Db, file: ProgramFile<'_>) -> Box<[Unreachabl
     let index = semantic_index(db, file);
     let mut unreachable = Vec::new();
     for scope_id in index.scope_ids() {
-        let use_def = index.use_def_map(scope_id.file_scope_id(db));
+        let use_def = index.use_def_map(db, scope_id.file_scope_id(db));
         unreachable.extend(
             use_def
                 .range_reachability()
@@ -94,8 +94,9 @@ mod tests {
     use super::{UnreachableKind, unreachable_ranges};
     use crate::db::tests::{TestDb, TestDbBuilder};
     use insta::assert_snapshot;
+    use ruff_db::diagnostic::render::{FullRenderer, Renderer};
     use ruff_db::diagnostic::{
-        Annotation, Diagnostic, DiagnosticId, DisplayDiagnosticConfig, DisplayDiagnostics, Severity,
+        Annotation, Diagnostic, DiagnosticId, DisplayDiagnosticConfig, Severity,
     };
     use ruff_db::files::{FileRange, system_path_to_file};
     use ruff_python_ast::PythonVersion;
@@ -168,13 +169,10 @@ mod tests {
         })
         .collect::<Vec<_>>();
 
-        DisplayDiagnostics::new(
-            db,
-            &DisplayDiagnosticConfig::new("ty").context(0),
-            &diagnostics,
-        )
-        .to_string()
-        .replace('\\', "/")
+        FullRenderer::new(db, &DisplayDiagnosticConfig::new("ty").context(0))
+            .display(&diagnostics)
+            .to_string()
+            .replace('\\', "/")
     }
 
     #[test]

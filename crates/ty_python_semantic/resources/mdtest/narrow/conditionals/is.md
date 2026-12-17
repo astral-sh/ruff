@@ -79,6 +79,22 @@ def overlapping_generic_types(integers: tuple[int, ...], strings: tuple[str, ...
         reveal_type(strings)  # revealed: tuple[str, ...] & tuple[int, ...]
 ```
 
+## `is` with runtime unions
+
+`typing` can reuse the same union object when a nested union repeats its members in a different
+order. The identity branch is reachable in that case.
+
+```py
+from typing import Union
+from typing_extensions import assert_never
+
+Base = Union[int, str, bytes]
+Forward = Base | Union[str, bytes]
+Reverse = Base | Union[bytes, str]
+if Forward is Reverse:
+    assert_never(Forward)  # error: [type-assertion-failure]
+```
+
 ## `is` with `functools.partial`
 
 In the following example, the class body creates `callback` only once, so `C[int].callback` and
@@ -220,6 +236,50 @@ def bounded_type_variable(value: object, other: BoundedT) -> BoundedT:
 reveal_type(bounded_type_variable(1, UserId(1)))  # revealed: UserId
 ```
 
+## `is` with `type[T]` and a bounded type variable
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+For a union of final classes, identity checks can exclude every class allowed by the bound:
+
+```py
+from typing import final
+
+@final
+class A:
+    value: int = 0
+
+@final
+class B: ...
+
+type EitherAOrB = A | B
+
+def _[T: EitherAOrB](cls: type[T]):
+    if cls is A:
+        return
+    reveal_type(cls)  # revealed: type[T@_] & ~<class 'A'>
+
+    if cls is B:
+        return
+    reveal_type(cls)  # revealed: Never
+```
+
+`A` satisfies `HasValue` without inheriting from it, so this `if` branch is reachable:
+
+```py
+from typing import Protocol
+
+class HasValue(Protocol):
+    value: int
+
+def _[T: HasValue](cls: type[T]):
+    if cls is A:
+        reveal_type(cls)  # revealed: type[T@_] & <class 'A'>
+```
+
 ## `is` with constrained type variables
 
 Identity transfers a constrained type variable's possible runtime types without transferring any
@@ -238,6 +298,11 @@ def constrained_type_variable(value: object, other: TaggedChoice) -> None:
 ```
 
 ## Narrowing tagged unions of nominal classes by attribute identity
+
+```toml
+[environment]
+python-version = "3.12"
+```
 
 ```py
 from dataclasses import dataclass
@@ -278,6 +343,14 @@ def boolean_tags(value: Foo | Bar):
         reveal_type(value)  # revealed: Bar
 
 def ambiguous_tag(value: Foo | Bar | UnknownTag):
+    if value.tag is True:
+        reveal_type(value)  # revealed: Bar | UnknownTag
+    else:
+        reveal_type(value)  # revealed: Foo | UnknownTag
+
+type KnownTags = Foo | Bar
+
+def nested_alias(value: KnownTags | UnknownTag):
     if value.tag is True:
         reveal_type(value)  # revealed: Bar | UnknownTag
     else:
@@ -631,6 +704,17 @@ from ty_extensions import Intersection, Not
 def literal_string(value: object, text: LiteralString) -> None:
     if value is text:
         reveal_type(value)  # revealed: LiteralString
+```
+
+An identity check against an inferred union narrows to the shared literals in that union's order.
+Those literals still widen when inferring the element type of a mutable list.
+
+```py
+def overlapping_literals(value: Literal["a", "b", "c"], flag: bool) -> None:
+    other = "b" if flag else "a"
+    if value is other:
+        reveal_type(value)  # revealed: Literal["b", "a"]
+        reveal_type([value])  # revealed: list[str]
 ```
 
 The same string object (same memory address) can be referenced by multiple different expressions

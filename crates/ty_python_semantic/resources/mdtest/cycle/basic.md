@@ -36,6 +36,30 @@ def f(x: f):
 reveal_type(f)  # revealed: def f(x: Unknown) -> Unknown
 ```
 
+## A `TypeVar` name depends on its own `__name__`
+
+The name passed to `TypeVar` comes from `T.__name__` in another module. Inferring `T.__name__` leads
+back to the name argument, so ty falls back to `str` for the attribute.
+
+`parameter.py`:
+
+```py
+from typing import TypeVar
+from typing_extensions import reveal_type
+from names import name
+
+T = TypeVar(name)  # error: [mismatched-typevar-name]
+reveal_type(T.__name__)  # revealed: str
+```
+
+`names.py`:
+
+```py
+from parameter import T
+
+name = T.__name__
+```
+
 ## Unpacking a recursively growing tuple
 
 This is a regression test for <https://github.com/astral-sh/ty/issues/3838>.
@@ -74,6 +98,101 @@ def alternate(flag: bool):
     while flag:
         value = ("a", "b") if len(value) == 1 else (1,)
     reveal_type(value)  # revealed: tuple[Literal[1]] | tuple[Literal["a"], Literal["b"]]
+```
+
+## Swapping two deeply nested types
+
+Swapping the values adds a second alternative to each variable's type. Neither alternative gets
+deeper, so their innermost element types stay distinct.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import assert_type
+
+type Nest[T] = list[list[list[list[list[T] | bytes] | bytes] | bytes] | bytes]
+
+def swap(ints: Nest[int], strs: Nest[str], again: bool):
+    x, y = ints, strs
+    while again:
+        x, y = y, x
+    assert_type(x, Nest[int] | Nest[str])
+    assert_type(y, Nest[int] | Nest[str])
+```
+
+## Unpacking a value with a growing type argument
+
+Each update wraps the boxed item in another callable. The first unpacked value remains a `Box`, and
+the second remains a `bool`. If the loop never runs, the box still contains the original integer.
+
+```toml
+[environment]
+python-version = "3.14"
+```
+
+```py
+from collections.abc import Callable
+
+class Box[T]:
+    item: T
+    next: tuple[Box[Callable[[], T]], bool]
+
+def read(more: bool):
+    value = Box[int]()
+    while more:
+        value, more = value.next
+        reveal_type(more)  # revealed: bool
+    value.missing  # error: [missing-attribute]
+    value.item()  # error: [not-callable] "Object of type `int` is not callable"
+```
+
+## Repeatedly specializing a type alias object
+
+The alias object retains its type arguments, so each specialization nests the previous one.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+type Alias[T] = tuple[T]
+
+def wrap(more: bool):
+    value = Alias[int]
+    while more:
+        value = Alias[value]
+    return value
+```
+
+## Looking up an inherited method through `super`
+
+Each update wraps the receiver's type argument in a tuple. The `super` object also stores the
+specialized class where method lookup starts. Widening preserves the `super` object.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import assert_never
+
+class Base[T]:
+    def grow(self) -> "Child[tuple[T]]":
+        raise NotImplementedError
+
+class Child[T](Base[T]): ...
+
+def wrap(more: bool):
+    value = super(Child, Child[int]())
+    while more:
+        value = super(Child, value.grow())
+    if not isinstance(value, super):
+        assert_never(value)
 ```
 
 ## Generic `NamedTuple` with recursive fields
@@ -125,7 +244,7 @@ class B(Protocol):
 x = 5
 
 while isinstance(x, B):
-    x = B()  # error: [call-non-callable]
+    x = B()  # error: [abstract-class-instantiation]
 
 type(x)
 x = 2
@@ -138,7 +257,7 @@ if bool:
     x = 5
 
 while isinstance(x, B):
-    x = B()  # error: [call-non-callable]
+    x = B()  # error: [abstract-class-instantiation]
 
 class A: ...
 ```
@@ -266,13 +385,13 @@ class C:
         self.c = lambda positional_only=self.c, /: positional_only
         self.d = lambda *, kw_only=self.d: kw_only
 
-        # revealed: (positional: Unknown = ...) -> Unknown | ((positional=...) -> Divergent)
+        # revealed: (positional=...) -> Unknown | ((positional=...) -> Divergent)
         reveal_type(self.a)
 
         # revealed: (*, kw_only=...) -> Unknown | ((*, kw_only=...) -> Divergent)
         reveal_type(self.b)
 
-        # revealed: (positional_only: Unknown = ..., /) -> Unknown | ((positional_only=..., /) -> Divergent)
+        # revealed: (positional_only=..., /) -> Unknown | ((positional_only=..., /) -> Divergent)
         reveal_type(self.c)
 
         # revealed: (*, kw_only=...) -> Unknown | ((*, kw_only=...) -> Divergent)
@@ -410,8 +529,8 @@ annotations and preserve the class binding, so constructor calls can still be ch
 ```pyi
 from typing_extensions import reveal_type
 
-# error: [invalid-type-form] "Variable of type `Example` is not allowed in a parameter annotation"
-# error: [invalid-type-form] "Variable of type `Example` is not allowed in a return type annotation"
+# error: [invalid-type-form] "Variable `annotation` cannot be used as a type"
+# error: [invalid-type-form] "Variable `annotation` cannot be used as a type"
 def identity(value: annotation) -> annotation: ...
 
 @identity
@@ -458,6 +577,45 @@ Example("example")
 Example(123)  # error: [invalid-argument-type] "Expected `str`, found `Literal[123]`"
 ```
 
+## Inherited annotations depend on the result of overload resolution
+
+Looking up `kind` to select a decorator overload requires resolving the bases, which refer back to
+the decorated class. Since `kind` is `int`, the second overload applies and `Child.Item` resolves to
+the type alias on `Result`.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```pyi
+from typing import NamedTuple, Protocol, overload
+
+class Result:
+    type Item = int
+
+class HasStrKind(Protocol):
+    kind: type[str] | None
+
+class Base:
+    kind: type["Child.Item"] | None
+
+class Record(NamedTuple):
+    item: "Child.Item"
+
+@overload
+def choose[T: HasStrKind](cls: type[T]) -> type[T]: ...
+@overload
+def choose(cls: type[Base]) -> type[Result]: ...
+
+@choose
+class Child(Base, Record):
+    kind = int
+    Item = kind
+
+reveal_type(Child)  # revealed: type[Result]
+```
+
 ## Dataclass outside a decorator whose annotations depend on the class
 
 An outer `@dataclass` still generates an initializer when the inner decorator's annotations depend
@@ -467,8 +625,8 @@ on the decorated class.
 from dataclasses import dataclass
 from typing_extensions import reveal_type
 
-# error: [invalid-type-form] "Variable of type `Example` is not allowed in a parameter annotation"
-# error: [invalid-type-form] "Variable of type `Example` is not allowed in a return type annotation"
+# error: [invalid-type-form] "Variable `annotation` cannot be used as a type"
+# error: [invalid-type-form] "Variable `annotation` cannot be used as a type"
 def identity(value: annotation) -> annotation: ...
 
 @dataclass
@@ -499,7 +657,7 @@ except Exception:
 
     result = make
 finally:
-    from unknown_module import member as result  # error: [unresolved-import]
+    from unknown_module import member as result  # error: [import-not-found]
 ```
 
 ## Decorated methods with implicit class attributes
@@ -526,7 +684,7 @@ class B:
 
     @d()
     def m2(self, p):
-        self.__slots__  # error: [unresolved-attribute]
+        self.__slots__  # error: [missing-attribute]
 ```
 
 ## Function annotation and dynamic `NamedTuple` / `NewType`
@@ -726,4 +884,166 @@ from types import new_class
 value = 0
 while value:
     value = new_class("C", (value,))
+```
+
+## Generic call constraining a list initializer
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+An unannotated list receives element types from both its initializer and its later uses. Here the
+return annotation supplies `T` through `keep`, but the list also contains an `int`. Returning it as
+`list[T]` would be unsafe.
+
+```py
+def keep[U](values: list[U]) -> list[U]:
+    return values
+
+def make[T](arg: T) -> list[T]:
+    values = [42]
+    reveal_type(values)  # revealed: list[T@make | int]
+    return keep(values)  # error: [invalid-explicit-return]
+```
+
+## A nested union inside and outside a bound method
+
+Both alternatives for `items` are one-element tuples. While normalizing the outer `copy` method, ty
+can encounter the same method on the inner frozenset. That recursion must not affect the independent
+tuple in the next field.
+
+```py
+from typing import Literal
+
+def check(flag: bool):
+    items = (frozenset({1}).copy,) if flag else (0,)
+    state = None
+    for _ in range(2):
+        state = (frozenset((items,)).copy, items, state)
+        size: Literal[1] = len(state[1])
+        state[1].append(42)  # error: [missing-attribute]
+```
+
+## A decorator whose inferred return type changes during cycle recovery
+
+The decorator's overload depends on `Child.item`, whose inherited type depends in turn on the
+decorated `Child`. Even if we widen the public binding to include both overload results, the class
+body still needs the original class to infer `self`.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Any, Protocol, overload
+
+class HasItem(Protocol):
+    item: type[str]
+
+@overload
+def wrap[T: HasItem](cls: type[T]) -> type[T]: ...
+@overload
+def wrap(cls: type) -> type[Any]: ...
+def wrap(cls: type) -> type:
+    return cls
+
+class Base[T = "Child.Item"]:
+    item: type[T]
+
+@wrap
+class Child(Base):
+    item = str
+    Item = item
+
+    def read(self):
+        reveal_type(self)  # revealed: Self@read
+```
+
+## Recursive function decorators
+
+When checking whether we can instantiate `C`, ty looks at method decorators to find abstract
+methods. This can start an inference cycle in the decorator itself if it refers back to the
+decorated method. See <https://github.com/astral-sh/ty/issues/5228>.
+
+### Returning a callable
+
+The default argument refers back to the decorated method. We can still tell that the bound method
+takes no arguments.
+
+```py
+class C:
+    @lambda _: lambda self: lambda y=C.f: y
+    def f(self): ...
+
+reveal_type(C().f)  # revealed: () -> Divergent
+C().f(1)  # error: [too-many-positional-arguments]
+```
+
+### Using a dictionary lookup as a decorator
+
+`main.pyi`:
+
+```pyi
+import main
+
+class C:
+    @{0: [main.C.f]}.get
+    def f(self): ...
+
+reveal_type(C().f)  # revealed: list[Divergent] | None
+```
+
+### Widening a growing tuple
+
+```py
+class C:
+    @lambda _: (*C.f, 1)
+    def f(self): ...
+
+reveal_type(C().f)  # revealed: tuple[Divergent, ...]
+C.f = ()
+```
+
+## Excluding nodes handled by an AST visitor
+
+The base of `DeferredBlock` depends on `Pending`, which itself excludes `DeferredBlock`. During
+inference, ty can retain both `~stmt` and `~DeferredBlock`. By the time we check for an expression,
+the hierarchy is known and `~stmt` also excludes `DeferredBlock`.
+
+The 16 classes in `Handled` plus `ast.stmt` give us 17 exclusions. With more than 16 exclusions, ty
+checks the whole group for classes that inherit from another excluded class.
+
+```py
+import ast
+from collections.abc import Sequence
+from typing import TypeAlias
+from ty_extensions import Intersection, Not
+
+class DeferredBlock(ast.stmt, Sequence["Pending"]): ...
+
+Handled: TypeAlias = (
+    ast.Name
+    | ast.Constant
+    | ast.Attribute
+    | ast.Subscript
+    | ast.List
+    | ast.Tuple
+    | ast.Set
+    | ast.Dict
+    | ast.Starred
+    | ast.BinOp
+    | ast.UnaryOp
+    | ast.BoolOp
+    | ast.Compare
+    | ast.Call
+    | ast.IfExp
+    | DeferredBlock
+)
+Pending: TypeAlias = Intersection[ast.AST, Not[Handled], Not[ast.stmt]]
+
+def visit(node: Pending):
+    if not isinstance(node, ast.expr):
+        reveal_type(node)  # revealed: AST & ~stmt & ~expr
 ```

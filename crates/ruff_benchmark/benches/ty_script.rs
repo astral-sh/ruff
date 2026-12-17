@@ -1,11 +1,14 @@
+use std::num::NonZeroUsize;
 use std::process::Command;
 use std::time::Duration;
 
 use divan::{Bencher, bench};
 use rayon::ThreadPoolBuilder;
 use ruff_db::system::{OsSystem, System, SystemPath, TestSystem};
+use ruff_ranged_value::RangedValue;
+use ty_project::metadata::options::{Options, ProjectManagerOptions, ScriptProjectManager};
 use ty_project::{
-    Db, ProjectDatabase, ProjectMetadata, ScriptEnvironmentAvailability, UseUv, uv_test_env_vars,
+    Db, ProjectDatabase, ProjectMetadata, ScriptEnvironmentAvailability, uv_test_env_vars,
 };
 use ty_static::EnvVars;
 
@@ -15,9 +18,14 @@ fn setup_iteration(root: &SystemPath, uv: &SystemPath) -> ProjectDatabase {
     system.set_env_vars(uv_test_env_vars());
     system.set_env_var(EnvVars::UV, uv.as_str());
 
-    let metadata = ProjectMetadata::discover(root, &system)
-        .unwrap()
-        .with_use_uv(UseUv::Scripts);
+    let mut metadata = ProjectMetadata::discover(root, &system).unwrap();
+    metadata.set_override_options(Options {
+        project_manager: Some(ProjectManagerOptions {
+            script: Some(RangedValue::cli(ScriptProjectManager::Uv)),
+            ..ProjectManagerOptions::default()
+        }),
+        ..Options::default()
+    });
     ProjectDatabase::fallible(metadata, system).unwrap()
 }
 
@@ -46,18 +54,23 @@ def greet(user: User) -> str:
     )
     .unwrap();
 
-    // Synchronize once before measuring so this benchmark covers the warm uv cache case.
-    let output = Command::new(uv.as_std_path())
-        .args(["workspace", "metadata", "--sync", "--script"])
+    let mut sync = Command::new(uv.as_std_path());
+    sync.args(["workspace", "metadata", "--sync", "--script"])
         .arg(root.join("script.py").as_std_path())
-        .current_dir(root.as_std_path())
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "failed to prepare script environment: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
+        .current_dir(root.as_std_path());
+
+    // The first sync creates the script environment. The second lets uv query and cache
+    // the new interpreter's metadata so the first timed check doesn't have to start Python.
+    // One sync will suffice once uv caches the metadata when creating the environment
+    // (https://github.com/astral-sh/uv/pull/22524).
+    for _ in 0..2 {
+        let output = sync.output().unwrap();
+        assert!(
+            output.status.success(),
+            "failed to prepare script environment: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
 
     bencher
         .with_inputs(|| setup_iteration(root, &uv))
@@ -84,11 +97,13 @@ def greet(user: User) -> str:
 }
 
 fn main() {
+    // File discovery and uv synchronization use their own workers outside Rayon's pool.
+    ruff_db::set_max_parallelism(NonZeroUsize::MIN).expect("parallelism already initialized");
     ThreadPoolBuilder::new()
-        .num_threads(1)
+        .num_threads(ruff_db::max_parallelism().get())
         .use_current_thread()
         .build_global()
-        .unwrap();
+        .expect("Initialize benchmark worker pool");
 
     divan::main();
 }

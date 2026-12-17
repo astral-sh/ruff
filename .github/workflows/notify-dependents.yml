@@ -28,7 +28,7 @@ jobs:
     steps:
       - name: "Get pre-commit token"
         id: token
-        uses: astral-sh/github-actions/simple-token-service@eb81cf4d13127c3f9539f621c17e4c65327636c8
+        uses: astral-sh/github-actions/simple-token-service@114670ce49a10b432d3fc6282dd9fcc5cfec6643 # 2026.12.14.0
         with:
           exchange-url: ${{ secrets.RELEASES_STS_API_URL }}/exchange
           audience: ${{ secrets.RELEASES_STS_API_URL }}
@@ -47,3 +47,23 @@ jobs:
               workflow_id: 'main.yml',
               ref: 'main',
             })
+
+      - name: Get VS Code extension token
+        if: ${{ !cancelled() && !fromJson(inputs.plan).announcement_is_prerelease }}
+        id: vscode-token
+        uses: astral-sh/github-actions/simple-token-service@114670ce49a10b432d3fc6282dd9fcc5cfec6643
+        with:
+          exchange-url: ${{ secrets.RELEASES_STS_API_URL }}/exchange
+          audience: ${{ secrets.RELEASES_STS_API_URL }}
+          repository: astral-sh/ruff-vscode
+          permissions: |
+            actions: write
+
+      - name: Prepare extension release
+        if: ${{ !cancelled() && steps.vscode-token.outcome == 'success' }}
+        env:
+          GH_TOKEN: ${{ steps.vscode-token.outputs.token }}
+          RUFF_VERSION: ${{ fromJson(inputs.plan).releases[0].app_version }}
+        run: |
+          gh workflow run release-prepare.yml --repo astral-sh/ruff-vscode \
+            -f ruff-version="$RUFF_VERSION" -f auto-promote=true

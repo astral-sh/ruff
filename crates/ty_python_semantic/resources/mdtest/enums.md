@@ -268,6 +268,21 @@ reveal_type(Pet6.species)  # revealed: str
 reveal_type(Pet6.CAT.species)  # revealed: str
 ```
 
+An annotation in an enum method declares a local variable. A nested enum still has its own members.
+
+```py
+class Direction(Enum):
+    UP = 1
+
+    def label(self) -> str:
+        text: str = "up"  # ok
+
+        class Style(Enum):
+            SHORT: int = 1  # error: [invalid-enum-member-annotation]
+
+        return text
+```
+
 ### Pure declarations in stubs
 
 In stubs, these should still be treated as non-member attributes rather than enum members:
@@ -621,6 +636,27 @@ class Child(Parent):
     B = "not an int"  # error: [invalid-assignment]
 
 reveal_type(Child.A.value)  # revealed: int
+```
+
+### Inherited `_value_` annotation referring to a subclass member
+
+Regression test for a `too many cycle iterations` panic. ty used to include the inherited `_value_`
+type in the identity of every `Node` member. Looking up `Node.ROOT` therefore required identifying
+`Node.LEAF`, whose identity in turn depended on that same type.
+
+```py
+from enum import Enum
+from typing import Literal
+
+class Base(Enum):
+    _value_: "list[Literal[Node.LEAF]] | None"
+
+class Node(Base):
+    LEAF = None
+    ROOT = []
+
+reveal_type(Node.ROOT)  # revealed: Literal[Node.ROOT]
+reveal_type(Node.ROOT.value)  # revealed: list[Literal[Node.LEAF]] | None
 ```
 
 ### Inherited `__init__`
@@ -1183,6 +1219,39 @@ class Answer(Enum):
 reveal_type(enum_members(Answer))
 ```
 
+A tuple can be an enum member, but a tuple subclass that defines `__get__` is a descriptor.
+
+```py
+class TupleDescriptor(tuple[int, ...]):
+    def __get__(self, instance: object, owner: type) -> int:
+        return 0
+
+class Point(Enum):
+    ORIGIN = (0, 0)
+    label = TupleDescriptor()
+
+reveal_type(enum_members(Point))  # revealed: tuple[Literal["ORIGIN"]]
+```
+
+An enum member can itself be a descriptor. In that case, assigning it in another enum's body doesn't
+create a member of the second enum.
+
+```py
+class Label(Enum):
+    SHORT = "short"
+    LONG = "long"
+
+    def __get__(self, instance: object, owner: type) -> str:
+        return self.value
+
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+    label = Label.SHORT
+
+reveal_type(enum_members(Color))  # revealed: tuple[Literal["RED"], Literal["BLUE"]]
+```
+
 ### `enum.property`
 
 Enum attributes that are defined using `enum.property` are not considered members:
@@ -1273,6 +1342,26 @@ class InheritedChoices(BaseChoices):
         return self.value
 
 reveal_type(InheritedChoices.A.value)  # revealed: str
+```
+
+A member named `value` redirects instance access to the inherited `enum.property`, skipping ordinary
+mixin attributes.
+
+```py
+class Mixin(Enum):
+    @property
+    def value(self) -> str:
+        return "mixin"
+
+class WithValueMember(Mixin, BaseChoices):
+    value = 1
+
+reveal_type(WithValueMember.value.value)  # revealed: str
+
+class WithDefaultValue(Mixin):
+    value = 1
+
+reveal_type(WithDefaultValue.value.value)  # revealed: Literal[1]
 ```
 
 ### Subclasses of `enum.property`
@@ -1484,6 +1573,33 @@ reveal_type(PairsAlias.A)  # revealed: PairsAlias
 reveal_type(PairsAlias.B)  # revealed: PairsAlias
 ```
 
+### Conditional aliases
+
+A member declared in one branch cannot determine the canonical name of an equal value in another
+branch. When the identity is uncertain, ty uses the enum instance type.
+
+```py
+from enum import Enum, auto
+from ty_extensions._internal import enum_members
+
+def example(flag: bool):
+    class E(Enum):
+        A = 1
+        if flag:
+            B = auto()
+        else:
+            C = 2
+        D = 2
+        ALSO_A = 1
+
+    if not flag:
+        reveal_type(E.C)  # revealed: E
+        reveal_type(E.C.name)  # revealed: Literal["A", "B", "C", "D"]
+    reveal_type(E.D)  # revealed: E
+    reveal_type(E.ALSO_A.name)  # revealed: Literal["A"]
+    reveal_type(enum_members(E))  # revealed: Unknown
+```
+
 ### Using `auto()`
 
 ```toml
@@ -1511,7 +1627,8 @@ class SingleMember(Enum):
 reveal_type(SingleMember.SINGLE.value)  # revealed: Literal[1]
 ```
 
-Usages of `auto()` can be combined with manual value assignments:
+For integer values, `auto()` adds one to the highest value so far, on Python 3.11.4 and later.
+Python 3.11.0 through 3.11.3 had a different behavior, but for 3.11+ we assume the 3.11.4+ behavior.
 
 ```py
 class Mixed(Enum):
@@ -1521,27 +1638,78 @@ class Mixed(Enum):
     AUTO_2 = auto()
 
 reveal_type(Mixed.MANUAL_1.value)  # revealed: Literal[-1]
-reveal_type(Mixed.AUTO_1.value)  # revealed: Literal[1]
+reveal_type(Mixed.AUTO_1.value)  # revealed: Literal[0]
 reveal_type(Mixed.MANUAL_2.value)  # revealed: Literal[-2]
-reveal_type(Mixed.AUTO_2.value)  # revealed: Literal[2]
+reveal_type(Mixed.AUTO_2.value)  # revealed: Literal[1]
+
+Descending = Enum("Descending", {"FIVE": 5, "FOUR": 4, "NEXT": auto()})
+reveal_type(Descending.NEXT.value)  # revealed: Literal[6]
 ```
 
-If `auto()` follows a non-literal value, the generated value widens to `int` since the previous
-value isn't known at type-check time:
+Only member values contribute to `auto()` numbering.
+
+```py
+from enum import nonmember
+
+class WithNonmember(Enum):
+    FIRST = 5
+    SKIPPED = nonmember(100)
+    NEXT = auto()
+
+reveal_type(WithNonmember.NEXT.value)  # revealed: Literal[6]
+```
+
+Reading a global before assigning a member of the same name does not change the member order.
+
+```py
+LATER = 10
+
+class Shadow(Enum):
+    __doc__ = str(LATER)
+    ONE = 1
+    TWO = auto()
+    LATER = 50
+
+reveal_type(Shadow.TWO.value)  # revealed: Literal[2]
+reveal_type(Shadow.TWO.name)  # revealed: Literal["TWO"]
+```
+
+If an earlier integer is non-literal or only conditionally defined, the generated value can widen to
+`int`.
 
 ```py
 def f(n: int):
     class StaticDynamic(Enum):
         A = n
         B = auto()
+        C = 1
+        D = auto()
 
     reveal_type(StaticDynamic.A.value)  # revealed: int
     reveal_type(StaticDynamic.B.value)  # revealed: int
+    reveal_type(StaticDynamic.D.value)  # revealed: int
 
-    Dynamic = Enum("Dynamic", {"A": n, "B": auto()})
+    Dynamic = Enum("Dynamic", {"A": n, "B": auto(), "C": 1, "D": auto()})
 
     reveal_type(Dynamic.A.value)  # revealed: int
     reveal_type(Dynamic.B.value)  # revealed: int
+    reveal_type(Dynamic.D.value)  # revealed: int
+
+    class Conditional(Enum):
+        if n:
+            TEN = 10
+        NEXT = auto()
+
+    reveal_type(Conditional.NEXT.value)  # revealed: int
+
+    class BranchOrder(Enum):
+        if n:
+            NINE = 9
+        else:
+            FIRST = auto()
+            NINE = 9
+
+    reveal_type(BranchOrder.FIRST.value)  # revealed: int
 ```
 
 Bool literals are still concrete predecessors for `auto()`:
@@ -1586,9 +1754,12 @@ from enum import IntEnum, auto
 class Answer(IntEnum):
     YES = auto()
     NO = auto()
+    OTHER = 10
+    UNKNOWN = auto()
 
 reveal_type(Answer.YES.value)  # revealed: Literal[1]
 reveal_type(Answer.NO.value)  # revealed: Literal[2]
+reveal_type(Answer.UNKNOWN.value)  # revealed: Literal[11]
 ```
 
 As does using `auto()` for other enums that use `int` as a mixin:
@@ -1644,18 +1815,43 @@ Combining aliases with `auto()`:
 from enum import Enum, auto
 
 class Answer(Enum):
+    ZERO = 0
     YES = auto()
     NO = auto()
-
     DEFINITELY = YES
+    ALSO_YES = DEFINITELY
+    LATER = auto()
 
-# TODO: This should ideally be `tuple[Literal["YES"], Literal["NO"]]`
-# revealed: tuple[Literal["YES"], Literal["NO"], Literal["DEFINITELY"]]
+# revealed: tuple[Literal["ZERO"], Literal["YES"], Literal["NO"], Literal["LATER"]]
 reveal_type(enum_members(Answer))
+reveal_type(Answer.DEFINITELY.value)  # revealed: Literal[1]
+reveal_type(Answer.ALSO_YES.name)  # revealed: Literal["YES"]
+reveal_type(Answer.LATER.value)  # revealed: Literal[3]
+
+class TextAnswer(Enum):
+    @staticmethod
+    def _generate_next_value_(name, start, count, last_values) -> str:
+        return name
+
+    FIRST = auto()
+    ALSO_FIRST = FIRST
+
+reveal_type(TextAnswer.ALSO_FIRST.value)  # revealed: str
+reveal_type(TextAnswer.ALSO_FIRST.name)  # revealed: Literal["FIRST"]
+
+class SeparateAnnotation(Enum):
+    FIRST: auto
+    FIRST = auto()
+    ALIAS = FIRST
+    NEXT = auto()
+
+reveal_type(SeparateAnnotation.ALIAS.name)  # revealed: Literal["FIRST"]
+reveal_type(SeparateAnnotation.ALIAS.value)  # revealed: Literal[1]
+reveal_type(SeparateAnnotation.NEXT.value)  # revealed: Literal[2]
 ```
 
-`auto()` values are computed at runtime by the enum metaclass, so we skip validation against both
-`_value_` annotations and custom `__init__` signatures:
+The enum metaclass computes `auto()` values at runtime. For standalone `auto()`, we skip validation
+against both `_value_` annotations and custom `__init__` signatures.
 
 ```py
 from enum import Enum, auto
@@ -1947,6 +2143,234 @@ def _inherited_mixed_instance(x: InheritedCustomNextValueChild):
     reveal_type(x.value)  # revealed: str | Literal[1]
 ```
 
+An enum with multiple bases inherits `_generate_next_value_`, the method that computes values for
+`auto()`, from its last direct enum base. Here, `DefaultChild` inherits the default method through
+`UseDefault`. Reversing the bases in `UseCustom` selects the method that returns a string.
+
+```py
+Empty = Enum("Empty", [])
+
+class UseDefault(InheritedCustomNextValue, Empty): ...
+
+class DefaultChild(UseDefault):
+    FIRST = 5
+    NEXT = auto()
+    ALIAS = 6
+
+class UseCustom(Empty, InheritedCustomNextValue):
+    FIRST = 5
+    NEXT = auto()
+
+reveal_type(DefaultChild.NEXT.value)  # revealed: Literal[6]
+reveal_type(DefaultChild.ALIAS.name)  # revealed: Literal["NEXT"]
+reveal_type(UseCustom.NEXT.value)  # revealed: str
+```
+
+### Inheriting `_generate_next_value_` from `Enum` and `Flag`
+
+`Permissions` inherits `Flag`'s power-of-two numbering through the functional enum `EmptyFlag`.
+`Sequential` uses `Enum`'s integer numbering because `Enum` is its last direct base.
+
+```py
+from enum import Enum, Flag, auto
+
+EmptyFlag = Flag("EmptyFlag", [])
+
+class Permissions(EmptyFlag):
+    READ = 4
+    WRITE = auto()
+
+class Sequential(Flag, Enum):
+    FIRST = 4
+    SECOND = auto()
+
+reveal_type(Permissions.WRITE.value)  # revealed: Literal[8]
+reveal_type(Sequential.SECOND.value)  # revealed: Literal[5]
+```
+
+A functional enum can also supply a custom `_generate_next_value_` to its subclasses.
+
+```py
+from typing import Literal
+
+def generate(name: str, start: int, count: int, last_values: list[object]) -> Literal[42]:
+    return 42
+
+Base = Enum("Base", {"_generate_next_value_": generate})
+
+class Child(Base):
+    A = auto()
+
+reveal_type(Child.A.value)  # revealed: Literal[42]
+```
+
+### `auto()` in tuple values
+
+Since Python 3.11.1, the enum resolves direct `auto()` elements before calling the member
+constructor. Each generated value contributes to subsequent numbering. Other elements, including
+nested tuples, are left alone.
+
+```toml
+[environment]
+python-version = "3.11"
+```
+
+```py
+from enum import Enum, auto
+
+class Numbers(Enum):
+    FIRST = auto(), 100
+    MORE = auto(), auto(), (auto(),)
+    NEXT = auto()
+
+reveal_type(Numbers.FIRST.value)  # revealed: tuple[Literal[1], Literal[100]]
+reveal_type(Numbers.MORE.value)  # revealed: tuple[Literal[2], Literal[3], tuple[auto]]
+reveal_type(Numbers.NEXT.value)  # revealed: Literal[4]
+```
+
+We check every argument to `__init__`, including values supplied by a custom generator.
+
+```py
+class Item(Enum):
+    def __init__(self, number: int, label: str) -> None: ...
+
+    FIRST = auto(), "first"  # ok
+    SECOND = auto(), 2  # error: [invalid-assignment]
+
+class Named(Enum):
+    @staticmethod
+    def _generate_next_value_(name, start, count, last_values) -> str:
+        return name
+
+    def __init__(self, number: int, label: str) -> None: ...
+
+    FIRST = 1, auto()  # ok
+    SECOND = auto(), "second"  # error: [invalid-assignment]
+```
+
+Even with a `str` mixin, the default generator passes an integer to `__new__`.
+
+```py
+class Code(str, Enum):
+    def __new__(cls, number: int, label: str):
+        obj = str.__new__(cls, label)
+        obj._value_ = label
+        return obj
+
+    FIRST = auto(), "first"  # ok
+    SECOND = 2, auto()  # error: [invalid-assignment]
+```
+
+### Reusing generated values in tuples
+
+References to earlier members read their generated values. Chained assignments share the same
+`auto()` object, so the generator runs only once.
+
+```py
+from enum import Enum, auto, member
+
+class Numbers(Enum):
+    FIRST = auto()
+    OTHER, PAIR = FIRST, (FIRST, auto())
+    WRAPPED = member((FIRST, auto()))
+    LEFT = RIGHT = auto(), 100
+    NEXT = auto()
+    ALIAS = PAIR
+
+reveal_type(Numbers.OTHER.name)  # revealed: Literal["FIRST"]
+reveal_type(Numbers.PAIR.value)  # revealed: tuple[Literal[1], Literal[2]]
+reveal_type(Numbers.WRAPPED.value)  # revealed: tuple[Literal[1], Literal[3]]
+reveal_type(Numbers.RIGHT.name)  # revealed: Literal["LEFT"]
+reveal_type(Numbers.NEXT.value)  # revealed: Literal[5]
+reveal_type(Numbers.ALIAS.name)  # revealed: Literal["PAIR"]
+```
+
+Unpacking the same tuple into individual members also reuses each generated value, in either
+assignment order.
+
+```py
+class Shared(Enum):
+    PAIR = A, B = auto(), auto()
+    C, D = OTHER = auto(), auto()
+    NEXT = auto()
+
+reveal_type(Shared.A.value)  # revealed: Literal[1]
+reveal_type(Shared.B.value)  # revealed: Literal[2]
+reveal_type(Shared.OTHER.value)  # revealed: tuple[Literal[3], Literal[4]]
+reveal_type(Shared.NEXT.value)  # revealed: Literal[5]
+```
+
+### Conditional references to generated values
+
+Both branches generate one new value. The condition determines its position in the tuple.
+
+```py
+from enum import Enum, auto
+
+def f(flag: bool):
+    class Numbers(Enum):
+        FIRST = auto()
+        PAIR, ZERO = ((FIRST, auto()) if flag else (auto(), FIRST)), 0
+        NEXT = auto()
+        LAST = (FIRST, auto()) if True else (auto(), FIRST)
+
+    reveal_type(Numbers.PAIR.value)  # revealed: tuple[Literal[1], Literal[2]] | tuple[Literal[2], Literal[1]]
+    reveal_type(Numbers.NEXT.value)  # revealed: Literal[3]
+    reveal_type(Numbers.LAST.value)  # revealed: tuple[Literal[1], Literal[4]]
+```
+
+### Multiple `auto()` calls in the first flag
+
+The flag generator returns 1 whenever there are no preceding members. This applies to every `auto()`
+in the first member.
+
+```py
+from enum import Flag, auto
+from typing import Literal
+
+class Bits(Flag):
+    def __new__(cls, a: Literal[1], b: Literal[1]):
+        obj = object.__new__(cls)
+        obj._value_ = a | b
+        return obj
+
+    FIRST = auto(), auto()  # ok
+```
+
+### `auto()` before Python 3.11
+
+With integer values, `auto()` adds one to the last declared value. A descending sequence can
+therefore produce an alias of an earlier member.
+
+```toml
+[environment]
+python-version = "3.10"
+```
+
+```py
+from enum import Enum, auto
+
+class Descending(Enum):
+    FIVE = 5
+    FOUR = 4
+    NEXT = auto()
+
+reveal_type(Descending.NEXT.value)  # revealed: Literal[5]
+reveal_type(Descending.NEXT.name)  # revealed: Literal["FIVE"]
+
+Functional = Enum("Functional", {"FIVE": 5, "FOUR": 4, "NEXT": auto()})
+reveal_type(Functional.NEXT.value)  # revealed: Literal[5]
+```
+
+Before Python 3.11, `auto()` inside a tuple remains an `auto` object.
+
+```py
+class Pair(Enum):
+    FIRST = auto(), 100
+
+reveal_type(Pair.FIRST.value)  # revealed: tuple[auto, Literal[100]]
+```
+
 ### `auto()` after an alias
 
 Even when a declaration becomes an alias, its original value is included in the `last_values` passed
@@ -2054,7 +2478,7 @@ from enum import Enum
 from ty_extensions._internal import enum_members
 
 class Answer(Enum):
-    _ignore_ = "IGNORED _other_ignored       also_ignored"
+    _ignore_ = "IGNORED _other_ignored       also_ignored value"
 
     YES = 1
     NO = 2
@@ -2062,9 +2486,11 @@ class Answer(Enum):
     IGNORED = 3
     _other_ignored = "test"
     also_ignored = "test2"
+    value = "ignored"
 
 # revealed: tuple[Literal["YES"], Literal["NO"]]
 reveal_type(enum_members(Answer))
+reveal_type(Answer.YES.value)  # revealed: Literal[1]
 ```
 
 `_ignore_` can also be a list of names:
@@ -2086,14 +2512,15 @@ reveal_type(enum_members(Answer2))
 
 ### Special names
 
-Make sure that special names like `name` and `value` can be used for enum members (without
-conflicting with `Enum.name` and `Enum.value`):
+An enum can have members named `name` and `value`. Reserved names such as `_order_` are excluded
+from the member list.
 
 ```py
 from enum import Enum
 from ty_extensions._internal import enum_members
 
 class Answer(Enum):
+    _order_ = "name value"
     name = 1
     value = 2
 
@@ -2102,6 +2529,8 @@ reveal_type(enum_members(Answer))
 
 reveal_type(Answer.name)  # revealed: Literal[Answer.name]
 reveal_type(Answer.value)  # revealed: Literal[Answer.value]
+reveal_type(Answer.name.value)  # revealed: Literal[1]
+reveal_type(Answer.value.name)  # revealed: Literal["value"]
 ```
 
 ## Enum classes as collection protocols
@@ -2161,6 +2590,21 @@ for color in Color:
     reveal_type(color)  # revealed: Color
 
 reveal_type(list(Color))  # revealed: list[Color]
+```
+
+## Combining flag members
+
+Flag operators accept other members of the same enum. A member's literal type does not restrict the
+other operand to that same member.
+
+```py
+from enum import Flag
+
+class Flags(Flag):
+    A = 1
+    B = 2
+
+Flags.A | Flags.B  # ok
 ```
 
 ## Methods / non-member attributes
@@ -2227,12 +2671,13 @@ def _(answer: type[Answer]) -> None:
     reveal_type(answer.NO)  # revealed: Literal[Answer.NO]
 ```
 
-## Reassigning enum members
+## Reassigning and deleting enum members
 
 ### Class attributes
 
-Enum members cannot be reassigned on the class, even to their original value or to the member
-itself. This also applies to aliases, including aliases declared with the same value.
+Enum members cannot be deleted or reassigned on the class, even if the assignment uses the original
+value or the member itself. This also applies to aliases, including aliases declared with the same
+value.
 
 ```py
 from enum import Enum
@@ -2248,6 +2693,7 @@ Answer.NO = 0  # error: [invalid-assignment]
 Answer.NO = Answer.NO  # error: [invalid-assignment]
 Answer.ALIAS = 0  # error: [invalid-assignment]
 Answer.SAME_VALUE = 0  # error: [invalid-assignment]
+del Answer.NO  # error: [invalid-assignment] "Cannot delete read-only attribute `NO`"
 ```
 
 The assigned expression is still checked when the target is read-only:
@@ -2417,6 +2863,50 @@ def _(answer: Answer):
     reveal_type(answer.value)  # revealed: Literal["yes", "no"]
 ```
 
+A bare annotation does not replace the inherited `value` property.
+
+```py
+class Annotated(Enum):
+    value: str
+    A = 1
+
+reveal_type(Annotated.A.value)  # revealed: Literal[1]
+```
+
+### Recursive member values
+
+Looking up `Group.ALL` at module scope forces ty to infer the enum's members before checking the
+class body. The type of `group.value` depends on `ALL` itself. We should preserve the outer list and
+mark the recursive part as `Divergent`.
+
+```py
+from enum import Enum
+
+class Group(Enum):
+    ALL = [group.value for group in list["Group"]()]
+
+reveal_type(Group.ALL.value)  # revealed: list[Divergent]
+```
+
+### Member values that depend on earlier members
+
+Each member can take another iteration to resolve. Once the chain reaches `A`, no `Divergent` should
+remain.
+
+```py
+from enum import Enum
+
+groups: list["Group"] = []
+
+class Group(Enum):
+    A = 1
+    B = [g.A.value for g in groups]
+    C = [g.B.value for g in groups]
+    D = [g.C.value for g in groups]
+
+reveal_type(Group.D.value)  # revealed: list[list[list[int]]]
+```
+
 ### Special attributes on method receivers
 
 Implicit receivers and receivers annotated with `Self` retain the special attributes of their enum
@@ -2427,7 +2917,7 @@ bound. Their `Self` type preserves the particular member at call sites.
 python-version = "3.11"
 
 [rules]
-unsound-return-statement = "error"
+unsound-return = "error"
 ```
 
 ```py
@@ -2460,13 +2950,29 @@ class Answer(Enum):
 reveal_type(Answer.YES.identity())  # revealed: Literal[Answer.YES]
 ```
 
+### Contextual element types when listing enum members
+
+The fresh list can use the annotated enum element type even when the classmethod receiver has a more
+specific `Self` type.
+
+```py
+from enum import Enum
+
+class Mode(Enum):
+    A = 1
+
+    @classmethod
+    def all(cls) -> list["Mode"]:
+        return reveal_type(list(cls))  # revealed: list[Mode]
+```
+
 ### Special attributes on bounded type variables
 
 An ordinary type variable bounded by an enum has the same special attributes as the enum itself.
 
 ```toml
 [rules]
-unsound-return-statement = "error"
+unsound-return = "error"
 ```
 
 ```py
@@ -2494,7 +3000,7 @@ from every possible enum.
 
 ```toml
 [rules]
-unsound-return-statement = "error"
+unsound-return = "error"
 ```
 
 ```py
@@ -2656,9 +3162,9 @@ reveal_type(EnumWithSubclassOfEnumMetaMetaclass.NO)  # revealed: Literal[EnumWit
 
 # Attributes `.value` and `.name` can *not* be accessed on members of these enums:
 
-# error: [unresolved-attribute]
+# error: [missing-attribute]
 EnumWithSubclassOfEnumMetaMetaclass.NO.value
-# error: [unresolved-attribute]
+# error: [missing-attribute]
 EnumWithSubclassOfEnumMetaMetaclass.NO.name
 
 # But the internal underscore attributes are available:
@@ -2667,9 +3173,9 @@ reveal_type(EnumWithSubclassOfEnumMetaMetaclass.NO._value_)  # revealed: Any
 reveal_type(EnumWithSubclassOfEnumMetaMetaclass.NO._name_)  # revealed: Literal["NO"]
 
 def _(x: EnumWithSubclassOfEnumMetaMetaclass):
-    # error: [unresolved-attribute]
+    # error: [missing-attribute]
     x.value
-    # error: [unresolved-attribute]
+    # error: [missing-attribute]
     x.name
     reveal_type(x._value_)  # revealed: Any
     reveal_type(x._name_)  # revealed: Literal["NO", "YES"]
@@ -2730,9 +3236,9 @@ reveal_type(EnumWithSubclassOfEnumMetaMetaclass.NO)  # revealed: Literal[EnumWit
 
 # Attributes `.value` and `.name` can *not* be accessed on members of these enums:
 
-# error: [unresolved-attribute]
+# error: [missing-attribute]
 EnumWithSubclassOfEnumMetaMetaclass.NO.value
-# error: [unresolved-attribute]
+# error: [missing-attribute]
 EnumWithSubclassOfEnumMetaMetaclass.NO.name
 
 # But the internal underscore attributes are available:
@@ -2741,9 +3247,9 @@ reveal_type(EnumWithSubclassOfEnumMetaMetaclass.NO._value_)  # revealed: Any
 reveal_type(EnumWithSubclassOfEnumMetaMetaclass.NO._name_)  # revealed: Literal["NO"]
 
 def _(x: EnumWithSubclassOfEnumMetaMetaclass):
-    # error: [unresolved-attribute]
+    # error: [missing-attribute]
     x.value
-    # error: [unresolved-attribute]
+    # error: [missing-attribute]
     x.name
     reveal_type(x._value_)  # revealed: Any
     reveal_type(x._name_)  # revealed: Literal["NO", "YES"]
@@ -2782,7 +3288,8 @@ reveal_type(enum_members(Color))
 
 ### Name mismatch diagnostics
 
-The name passed to `Enum` must match the variable it is assigned to:
+When enabled, `mismatched-enum-name` checks whether a class name with a string literal type matches
+the assigned variable:
 
 ```py
 from enum import Enum
@@ -2796,32 +3303,61 @@ GoodMatch2 = Enum(name, "A B")  # also fine
 If there is a mismatch, we emit the following diagnostic:
 
 ```py
-# snapshot: mismatched-type-name
+# snapshot: mismatched-enum-name
 Mismatch = Enum("WrongName", "A B")
 ```
 
 ```snapshot
-warning[mismatched-type-name]: The name passed to `Enum` must match the variable it is assigned to
+info[mismatched-enum-name]: The name passed to `Enum` must match the variable it is assigned to
  --> src/mdtest_snippet.py:8:17
   |
 8 | Mismatch = Enum("WrongName", "A B")
   |                 ^^^^^^^^^^^ Expected "Mismatch", got "WrongName"
+help: Use `"Mismatch"` as the name
+  |
+7 | # snapshot: mismatched-enum-name
+  - Mismatch = Enum("WrongName", "A B")
+8 + Mismatch = Enum("Mismatch", "A B")
+9 | # error: [mismatched-enum-name]
+  |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
-If the name is not a string literal, we also emit a diagnostic:
+A name passed through a variable is still checked if its inferred type is a string literal:
 
 ```py
-def f(name: str) -> None:
-    # snapshot: mismatched-type-name
-    DynamicMismatch = Enum(name, "A B")
+# error: [mismatched-enum-name]
+Other = Enum(name, "A B")
 ```
 
-```snapshot
-warning[mismatched-type-name]: The name passed to `Enum` must match the variable it is assigned to
-  --> src/mdtest_snippet.py:11:28
-   |
-11 |     DynamicMismatch = Enum(name, "A B")
-   |                            ^^^^ Expected "DynamicMismatch", got variable of type `str`
+### Names specified by type aliases
+
+When the name argument's type resolves to a single string literal, ty uses that literal as the enum
+class's name and checks it against the assigned variable. The rule is meant to spot simple, obvious
+typos. It allows names of type `str` so callers can still construct enums dynamically when that's
+desirable. If the name argument has a union of string literals as its type, the caller is likely
+doing the same thing, so these cases also do not trigger the rule:
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from enum import Enum
+from typing import Literal
+
+type PaletteName = Literal["Palette"]
+type ColorNames = Literal["Palette", "Swatch"]
+
+def fixed_name(name: PaletteName) -> None:
+    # error: [mismatched-enum-name] "Expected "Color", got "Palette""
+    Color = Enum(name, "RED BLUE")
+    reveal_type(Color.RED)  # revealed: Literal[Palette.RED]
+
+def choose_name(name: Literal["Palette", "Swatch"], aliased_name: ColorNames) -> None:
+    Color = Enum(name, "RED BLUE")  # ok
+    Color = Enum(aliased_name, "RED BLUE")  # ok
 ```
 
 ### List/tuple of tuples
@@ -2885,8 +3421,8 @@ reveal_type(Color.GREEN.value)  # revealed: Literal[2]
 reveal_type(Color.BLUE.value)  # revealed: Literal[3]
 ```
 
-When mixing explicit values with `auto()` in a dict, the auto value is derived from the previous
-member's value, not from `start + index`:
+When mixing explicit values with `auto()` in a dict, the generated values here count up from the
+explicit value:
 
 ```py
 from enum import Enum, auto
@@ -2912,6 +3448,29 @@ reveal_type(AfterFalse.B.value)  # revealed: Literal[1]
 
 AfterTrue = Enum("AfterTrue", {"A": True, "B": auto()})
 reveal_type(AfterTrue.B.value)  # revealed: Literal[2]
+```
+
+### Conditional `auto()` in tuple values
+
+Both alternatives for `FIRST` generate one value. In `PAIR`, the second `auto()` can produce 2 or 3,
+depending on whether the first element was generated.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from enum import Enum, auto, member
+
+type First = tuple[auto, int] | tuple[int, auto]
+
+def f(first: member[First], flag: bool):
+    pair = (auto() if flag else 42, auto())
+    Numbers = Enum("Numbers", {"FIRST": first, "PAIR": pair, "NEXT": auto()})
+    reveal_type(Numbers.FIRST.value)  # revealed: tuple[Literal[1], int] | tuple[int, Literal[1]]
+    reveal_type(Numbers.PAIR.value)  # revealed: tuple[Literal[2, 42], int]
+    reveal_type(Numbers.NEXT.value)  # revealed: int
 ```
 
 ### `auto()` in tuple/list entries
@@ -2951,6 +3510,79 @@ Perm = Flag("Perm", (("READ", auto()), ("WRITE", auto())), start=3)
 
 reveal_type(Perm.READ.value)  # revealed: Literal[1]
 reveal_type(Perm.WRITE.value)  # revealed: Literal[2]
+```
+
+### Nonmember attributes
+
+Only enum members contribute to `auto()` numbering. A value wrapped in `nonmember` remains
+accessible as an ordinary class attribute.
+
+```toml
+[environment]
+python-version = "3.11"
+```
+
+```py
+from enum import Enum, auto, member, nonmember
+from typing import assert_type
+from ty_extensions._internal import enum_members
+
+Filtered = Enum("Filtered", {"FIRST": 5, "skip": nonmember(100), "NEXT": auto()})
+reveal_type(enum_members(Filtered))  # revealed: tuple[Literal["FIRST"], Literal["NEXT"]]
+reveal_type(Filtered.NEXT.value)  # revealed: Literal[6]
+assert_type(Filtered.skip, int)
+```
+
+A nonmember named `value` shadows the inherited `Enum.value` property on instances.
+
+```py
+WithValue = Enum("WithValue", {"value": nonmember("label"), "FIRST": auto()})
+assert_type(WithValue.value, str)
+assert_type(WithValue.FIRST.value, str)
+```
+
+Functions supplied in a list of pairs become methods. An explicit `member(auto())` still receives
+the next number.
+
+```py
+def label(self: Enum) -> str:
+    return self.name
+
+WithMethod = Enum("WithMethod", [("FIRST", 5), ("label", label), ("NEXT", member(auto()))])
+reveal_type(enum_members(WithMethod))  # revealed: tuple[Literal["FIRST"], Literal["NEXT"]]
+reveal_type(WithMethod.NEXT.value)  # revealed: Literal[6]
+assert_type(WithMethod.FIRST.label(), str)
+```
+
+If an entry could be either a member or a method, the member names and the next value are uncertain.
+
+```py
+def uncertain(flag: bool):
+    Mixed = Enum("Mixed", {"ENTRY": 10 if flag else label, "NEXT": auto()})
+    reveal_type(enum_members(Mixed))  # revealed: Unknown
+    reveal_type(Mixed.NEXT.value)  # revealed: Unknown
+```
+
+Names listed in `_ignore_` are removed from the enum namespace. Only `FIRST` contributes to the
+value of `NEXT` here.
+
+```py
+Ignored = Enum(
+    "Ignored",
+    {"label": nonmember("red"), "_ignore_": "label skip", "FIRST": 5, "skip": 100, "NEXT": auto()},
+)
+reveal_type(Ignored.NEXT.value)  # revealed: Literal[6]
+Ignored.skip  # error: [missing-attribute]
+Ignored.label  # error: [missing-attribute]
+```
+
+In the names-only form, Python assigns a value to each name before deciding which names become
+members.
+
+```py
+Generated = Enum("Generated", "FIRST __note__ NEXT")
+reveal_type(Generated.__note__)  # revealed: Literal[2]
+reveal_type(Generated.NEXT.value)  # revealed: Literal[3]
 ```
 
 ### Duplicate member names
@@ -3086,14 +3718,14 @@ Enum("Color", bad_kwarg=True)
 
 ### Non-literal name
 
-Non-literal names should still be recognized as creating an enum class.
+ty skips the name comparison when the class name has type `str`. It still infers the result as an
+enum class and checks the types of the other arguments.
 
 ```py
 from enum import Enum
 
 def make_enum(name: str) -> type[Enum]:
-    # error: [mismatched-type-name]
-    result = Enum(name.title(), "RED BLUE", module=__name__)
+    result = Enum(name.title(), "RED BLUE", module=__name__)  # ok
     reveal_type(result)  # revealed: type[Enum]
     return result
 
@@ -3554,7 +4186,7 @@ def color_name(color: Color) -> str:
     else:
         assert_never(color)
 
-# No `invalid-return-type` error here because the implicit `else` branch is detected as unreachable:
+# The implicit `else` branch is unreachable, so ty accepts this function's return type.
 def color_name_without_assertion(color: Color) -> str:
     if color is Color.RED:
         return "Red"

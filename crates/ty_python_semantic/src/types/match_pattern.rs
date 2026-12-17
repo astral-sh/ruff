@@ -1,7 +1,6 @@
 use std::hash::{Hash, Hasher};
 
-use crate::Db;
-use crate::ProgramEnvironment;
+use crate::{Db, FxOrderSet, ProgramEnvironment};
 use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
 use rustc_hash::FxHashMap;
@@ -14,16 +13,18 @@ use ty_python_core::predicate::{
 use crate::place::{DefinedPlace, Place};
 use crate::types::callable::CallableTypeKind;
 use crate::types::equality::{
-    ComparisonSoundnessPolicy, evaluate_type_equality, is_same_enum_domain,
+    ComparisonSoundnessPolicy, enum_has_distinct_member_equality, evaluate_type_equality,
+    is_same_enum_domain,
 };
+use crate::types::set_theoretic::RecursivelyDefined;
 use crate::types::signatures::CallableSignature;
 use crate::types::tuple::TupleType;
 use crate::types::visitor::any_over_type;
 use crate::types::{
-    CallableType, ClassBase, ClassLiteral, EnumLiteralType, IntersectionBuilder, KnownClass,
-    Parameter, Parameters, Signature, SpecialFormType, Type, TypeContext,
-    TypeVarBoundOrConstraints, TypedDictType, UnionType, binding_type, equality_truthiness,
-    infer_same_file_expression_type,
+    CallableType, ClassBase, ClassLiteral, CycleDetector, EnumLiteralType, IntersectionBuilder,
+    IntersectionType, KnownClass, Parameter, Parameters, Signature, SpecialFormType, Type,
+    TypeContext, TypeVarBoundOrConstraints, TypedDictType, UnionType, binding_type,
+    equality_truthiness, infer_same_file_expression_type,
 };
 
 /// Identifies a pattern by its address and subject type without hashing the pattern subtree.
@@ -85,6 +86,25 @@ pub(crate) fn mapping_pattern_type<'db>(
         .top_materialization(db, env)
 }
 
+/// Return the class expression type for coverage analysis.
+pub(crate) fn class_pattern_coverage_target<'db>(
+    db: &'db dyn Db,
+    pattern: &ClassPatternPredicateKind<'db>,
+) -> Type<'db> {
+    let class_ty = infer_same_file_expression_type(db, pattern.class, TypeContext::default());
+    // After `cls is A`, the type of `A` can be `<class 'A'> & type[T]`. The class literal
+    // still fixes the runtime class that the pattern tests, so coverage can use it directly.
+    match class_ty {
+        Type::Intersection(intersection) => intersection
+            .positive(db)
+            .iter()
+            .copied()
+            .find(|ty| matches!(ty, Type::ClassLiteral(_)))
+            .unwrap_or(class_ty),
+        _ => class_ty,
+    }
+}
+
 /// Return whether every runtime value represented by a `TypedDict` satisfies `class`.
 ///
 /// `TypedDict` is not a nominal subtype of `dict` in the static type system, but every runtime
@@ -108,36 +128,50 @@ pub(crate) fn typed_dict_matches_class_pattern<'db>(
     )
 }
 
-/// Return whether every value in `ty` belongs to a `TypedDict` domain accepted by `predicate`.
+/// Return whether we can prove that every value in `ty` is represented by a `TypedDict` schema
+/// accepted by `predicate`.
+///
+/// `predicate` must give the same answer for a given schema throughout the call. We cache
+/// results by type because following unions in a type variable's bound can lead to the
+/// same alias along exponentially many paths.
 fn typed_dict_pattern_domain_satisfies<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     predicate: &mut impl FnMut(TypedDictType<'db>) -> bool,
 ) -> bool {
-    match ty.resolve_type_alias(db) {
-        Type::TypedDict(typed_dict) => predicate(typed_dict),
-        Type::TypeVar(typevar) => match typevar.typevar(db).bound_or_constraints(db, env) {
-            Some(TypeVarBoundOrConstraints::UpperBound(bound)) => {
-                typed_dict_pattern_domain_satisfies(db, env, bound, predicate)
-            }
-            Some(TypeVarBoundOrConstraints::Constraints(constraints)) => {
-                constraints.elements(db).iter().all(|constraint| {
-                    typed_dict_pattern_domain_satisfies(db, env, *constraint, predicate)
-                })
-            }
-            None => false,
-        },
-        Type::Union(union) => union
-            .elements(db)
-            .iter()
-            .all(|element| typed_dict_pattern_domain_satisfies(db, env, *element, predicate)),
-        Type::Intersection(intersection) => intersection
-            .positive(db)
-            .iter()
-            .any(|element| typed_dict_pattern_domain_satisfies(db, env, *element, predicate)),
-        _ => false,
+    // Like other visitors keyed by a single `Type`, we keep up to three active visits inline
+    // to avoid allocating the recursion stack on the heap. In the ecosystem measurements in
+    // https://github.com/astral-sh/ruff/pull/26181, three slots kept 98.64% of stacks inline,
+    // up from 94.97% with two. A fourth slot raised that to 99.61% but made every detector larger.
+    type DomainVisitor<'db> = CycleDetector<'db, (), Type<'db>, bool, 3>;
+
+    fn visit<'db>(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+        predicate: &mut impl FnMut(TypedDictType<'db>) -> bool,
+        visitor: &DomainVisitor<'db>,
+    ) -> bool {
+        let mut check =
+            |element| visitor.visit(db, element, || visit(db, env, element, predicate, visitor));
+        match ty.resolve_type_alias(db) {
+            Type::TypedDict(typed_dict) => predicate(typed_dict),
+            Type::TypeVar(typevar) => match typevar.typevar(db).bound_or_constraints(db, env) {
+                Some(TypeVarBoundOrConstraints::UpperBound(bound)) => check(bound),
+                Some(TypeVarBoundOrConstraints::Constraints(constraints)) => {
+                    constraints.elements(db).iter().copied().all(check)
+                }
+                None => false,
+            },
+            Type::Union(union) => union.elements(db).iter().copied().all(check),
+            Type::Intersection(intersection) => intersection.iter_positive(db).any(check),
+            _ => false,
+        }
     }
+
+    // A recursive visit returns `false` on a cycle because the cycle alone can't prove coverage.
+    visit(db, env, ty, predicate, &DomainVisitor::new(false))
 }
 
 /// Return whether every value in `ty` is represented by a `TypedDict` schema at runtime.
@@ -664,8 +698,8 @@ fn sequence_pattern_is_exhaustive_for_subject<'pattern, 'db>(
 /// answer depends on the subject.
 ///
 /// This is an under-approximation used for negative narrowing and ordered alternatives: callers
-/// may subtract the result from `subject_ty`. A subject-independent pattern can return a type wider
-/// than `subject_ty`; for example, `case Base()` returns `Base` even for a `Child` subject. Class
+/// may subtract the result from `subject_ty`. The definite-match type can be wider
+/// than `subject_ty`. For example, `case Base()` returns `Base` even for a `Child` subject. Class
 /// patterns need the current subject type when member extraction depends on the subject's statically
 /// known members.
 /// A subject-independent pattern can return its context-free definite-match type directly. A
@@ -675,8 +709,8 @@ fn sequence_pattern_is_exhaustive_for_subject<'pattern, 'db>(
 /// could raise at runtime. The same rule is propagated through nested sequence, `or`, and `as`
 /// patterns.
 ///
-/// When a pattern exhausts a gradual subject, the definite-match type is the subject's top
-/// materialization. Negative narrowing can then eliminate every materialization of the subject,
+/// When a pattern exhausts a gradual subject, the definite-match type should cover the subject's
+/// top materialization. Negative narrowing can then eliminate every materialization of the subject,
 /// including when exhaustiveness depends on a nested pattern.
 ///
 /// ```python
@@ -787,8 +821,19 @@ fn definite_match_pattern_type_for_subject_impl<'pattern, 'db>(
                 return subject_ty;
             }
         }
+        // For `case dict()` on `A | B`, return `dict` for both arms. Negating
+        // `(A & dict) | (B & dict)` can grow exponentially with the number of arms.
+        // A TypedDict needs separate handling if it matches only at runtime.
+        PatternPredicateKind::Class(pattern)
+            if pattern.is_empty()
+                && let class_ty = definite_match_pattern_type(db, env, kind)
+                && (!is_typed_dict_runtime_domain(db, env, resolved_subject_ty)
+                    || resolved_subject_ty.is_subtype_of(db, env, class_ty)) =>
+        {
+            return class_ty;
+        }
         PatternPredicateKind::Class(kind) => {
-            let class_ty = infer_same_file_expression_type(db, kind.class, TypeContext::default());
+            let class_ty = class_pattern_coverage_target(db, kind);
             match class_ty {
                 Type::ClassLiteral(class) => {
                     if class_pattern_is_exhaustive(db, env, class, resolved_subject_ty, kind, cache)
@@ -874,6 +919,32 @@ fn definite_match_pattern_type_for_subject_impl<'pattern, 'db>(
 }
 
 /// Return the part of `subject_ty` that can reach a later alternative after `kind` fails.
+fn pattern_fallthrough_type<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    kind: &PatternPredicateKind<'db>,
+    subject_ty: Type<'db>,
+) -> Type<'db> {
+    if let PatternPredicateKind::Value(value) = kind
+        && let Some(remaining) = value_pattern_fallthrough_type(
+            db,
+            env,
+            subject_ty,
+            infer_same_file_expression_type(db, *value, TypeContext::default()),
+            ComparisonSoundnessPolicy::from_analysis_settings(db.analysis_settings(value.file(db))),
+        )
+    {
+        return remaining;
+    }
+
+    // Without an equality constraint, exclude only values the pattern definitely matches.
+    // `from_positive_and_negative` caches the difference so reachability and capture inference
+    // can reuse the remaining subject type after each alternative in an OR pattern fails.
+    let definitely_matched = definite_match_pattern_type_for_subject(db, env, kind, subject_ty);
+    IntersectionType::from_positive_and_negative(db, env, subject_ty, definitely_matched)
+}
+
+/// Narrow `subject_ty` after a value pattern fails, if equality gives us a constraint.
 ///
 /// Value patterns use Python equality. Reusing the equality constraint here both accounts for
 /// cross-type equal values and avoids checking every member of a large literal union separately:
@@ -888,56 +959,78 @@ fn definite_match_pattern_type_for_subject_impl<'pattern, 'db>(
 ///         case other:
 ///             reveal_type(other)  # Literal[2]
 /// ```
-fn pattern_fallthrough_type<'db>(
+pub(super) fn value_pattern_fallthrough_type<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    kind: &PatternPredicateKind<'db>,
     subject_ty: Type<'db>,
-) -> Type<'db> {
-    if let PatternPredicateKind::Value(value) = kind {
-        let value_ty = infer_same_file_expression_type(db, *value, TypeContext::default());
-        // A subject confined to the same enum cannot contain cross-type values that compare equal
-        // to the pattern, so direct subtraction avoids repeated equality evaluation in large enum
-        // matches. This includes narrowed intersections containing `Self` or another type variable
-        // whose upper bound is that enum.
-        if let Some(enum_literal) = value_ty.as_enum_literal()
-            && is_same_enum_pattern_domain(db, env, subject_ty, enum_literal)
-            && equality_truthiness(
-                db,
-                env,
-                value_ty,
-                value_ty,
-                ComparisonSoundnessPolicy::from_analysis_settings(
-                    db.analysis_settings(value.file(db)),
-                ),
-            ) == Truthiness::AlwaysTrue
-        {
-            return IntersectionBuilder::new(db, env)
+    value_ty: Type<'db>,
+    policy: ComparisonSoundnessPolicy,
+) -> Option<Type<'db>> {
+    // A subject confined to the same enum cannot contain cross-type values that compare equal
+    // to the pattern, so direct subtraction avoids repeated equality evaluation in large enum
+    // matches. This includes narrowed intersections containing `Self` or another type variable
+    // whose upper bound is that enum. We can only subtract a member that always equals itself.
+    if let Some(enum_literal) = value_ty.as_enum_literal()
+        && is_same_enum_pattern_domain(db, env, subject_ty, enum_literal)
+        && equality_truthiness(db, env, value_ty, value_ty, policy) == Truthiness::AlwaysTrue
+    {
+        return Some(
+            IntersectionBuilder::new(db, env)
                 .add_positive(subject_ty)
                 .add_negative(value_ty)
-                .build();
-        }
-        if let Some(constraint) = evaluate_type_equality(
-            db,
-            env,
-            subject_ty,
-            value_ty,
-            false,
-            ComparisonSoundnessPolicy::from_analysis_settings(db.analysis_settings(value.file(db))),
-        ) {
-            return IntersectionBuilder::new(db, env)
-                .add_positive(subject_ty)
-                .add_positive(constraint)
-                .build();
-        }
+                .build(),
+        );
     }
 
-    IntersectionBuilder::new(db, env)
-        .add_positive(subject_ty)
-        .add_negative(definite_match_pattern_type_for_subject(
-            db, env, kind, subject_ty,
-        ))
-        .build()
+    let equality_holds = false;
+    let constraint = evaluate_type_equality(db, env, subject_ty, value_ty, equality_holds, policy)?;
+    Some(IntersectionBuilder::intersect(
+        db, env, subject_ty, constraint,
+    ))
+}
+
+/// Return the exact set of values matched within the subject's enum by an OR of member patterns.
+pub(crate) fn same_enum_or_pattern_type<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    patterns: &[PatternPredicateKind<'db>],
+    subject_ty: Type<'db>,
+) -> Option<Type<'db>> {
+    let mut literals = patterns.iter().map(|pattern| {
+        let PatternPredicateKind::Value(value) = pattern else {
+            return None;
+        };
+        infer_same_file_expression_type(db, *value, TypeContext::default()).as_enum_literal()
+    });
+    let first = literals.next()??;
+    let enum_class = first.enum_class_literal(db);
+    if !is_same_enum_pattern_domain(db, env, subject_ty, first)
+        || !enum_has_distinct_member_equality(db, enum_class)
+    {
+        return None;
+    }
+
+    // Expression inference already resolves aliases to canonical member literals.
+    let mut members = FxOrderSet::from_iter([Type::enum_literal(first)]);
+    for literal in literals {
+        let literal = literal?;
+        if literal.enum_class_literal(db) != enum_class {
+            return None;
+        }
+        members.insert(Type::enum_literal(literal));
+    }
+
+    if members.len() == 1 {
+        return members.first().copied();
+    }
+    // A general union builder can widen a large literal union to the whole enum, which would
+    // incorrectly exclude the unmatched members when the pattern fails.
+    let members: Box<[_]> = members.into_iter().collect();
+    Some(Type::Union(UnionType::new(
+        db,
+        members,
+        RecursivelyDefined::No,
+    )))
 }
 
 /// Return the fallthrough type for a binding that can reach a later match case.
@@ -986,6 +1079,15 @@ fn try_pattern_binding_fallthrough_type<'db>(
         PatternPredicateKind::Sequence(sequence) => {
             try_sequence_pattern_binding_fallthrough_type(db, env, sequence, subject_ty, budget)
         }
+        PatternPredicateKind::Or(patterns)
+            if let Some(matched) = same_enum_or_pattern_type(db, env, patterns, subject_ty) =>
+        {
+            // Subtract all the members in one intersection so we don't rebuild the growing list
+            // of exclusions for every alternative, especially when the subject is `Self`.
+            Ok(IntersectionType::from_positive_and_negative(
+                db, env, subject_ty, matched,
+            ))
+        }
         PatternPredicateKind::Or(patterns) => {
             patterns.iter().try_fold(subject_ty, |remaining, pattern| {
                 try_pattern_binding_fallthrough_type(db, env, pattern, remaining, budget)
@@ -1009,6 +1111,11 @@ fn conservative_pattern_binding_fallthrough_type<'db>(
     subject_ty: Type<'db>,
 ) -> Type<'db> {
     match kind {
+        PatternPredicateKind::Or(patterns)
+            if let Some(matched) = same_enum_or_pattern_type(db, env, patterns, subject_ty) =>
+        {
+            IntersectionType::from_positive_and_negative(db, env, subject_ty, matched)
+        }
         PatternPredicateKind::Or(patterns) => {
             patterns.iter().fold(subject_ty, |remaining, pattern| {
                 conservative_pattern_binding_fallthrough_type(db, env, pattern, remaining)
@@ -1034,11 +1141,20 @@ fn try_sequence_pattern_binding_fallthrough_type<'db>(
 ) -> Result<Type<'db>, ()> {
     let resolved = subject_ty.resolve_type_alias(db);
     let narrowed = match resolved {
-        Type::Union(union) => union
-            .try_map(db, env, |element| {
-                try_sequence_pattern_binding_fallthrough_type(db, env, kind, *element, budget).ok()
-            })
-            .ok_or(())?,
+        Type::Union(union) => {
+            // Wait until every element fits within the expansion budget before simplifying the
+            // union. Otherwise, we can spend substantial time simplifying a partial result that
+            // must be discarded when a later element exceeds the budget.
+            let mapped = union
+                .elements(db)
+                .iter()
+                .map(|element| {
+                    try_sequence_pattern_binding_fallthrough_type(db, env, kind, *element, budget)
+                })
+                .collect::<Result<Vec<_>, ()>>()?;
+            let mut mapped = mapped.into_iter();
+            union.try_map(db, env, |_| mapped.next()).ok_or(())?
+        }
         Type::Intersection(intersection) => {
             let mut failed = false;
             let narrowed = intersection.map_positive(db, env, |element| {
@@ -1191,7 +1307,12 @@ fn is_same_enum_pattern_domain<'db>(
         Type::TypeVar(typevar) => typevar
             .typevar(db)
             .upper_bound(db, env)
-            .is_some_and(|bound| is_same_enum_domain(db, env, bound, right)),
+            .is_some_and(|bound| {
+                // The enum check can follow exponentially many paths to the same alias
+                // through unions in the bound. `expand_top_level_aliases` follows aliases
+                // through union elements and skips those it has already visited.
+                is_same_enum_domain(db, env, bound.expand_top_level_aliases(db, env), right)
+            }),
         Type::Union(union) => union
             .elements(db)
             .iter()
@@ -1216,7 +1337,8 @@ fn subject_independent_definite_match_pattern_type<'db>(
 ) -> Option<Type<'db>> {
     match kind {
         PatternPredicateKind::Class(kind) => {
-            match infer_same_file_expression_type(db, kind.class, TypeContext::default()) {
+            let class_ty = class_pattern_coverage_target(db, kind);
+            match class_ty {
                 Type::ClassLiteral(class) if kind.is_empty() => {
                     let class_instance_ty =
                         Type::instance(db, env, class.unknown_specialization(db))
@@ -1282,7 +1404,8 @@ pub(crate) fn definite_match_pattern_type<'db>(
             }
         }
         PatternPredicateKind::Class(kind) => {
-            match infer_same_file_expression_type(db, kind.class, TypeContext::default()) {
+            let class_ty = class_pattern_coverage_target(db, kind);
+            match class_ty {
                 Type::ClassLiteral(class) if kind.is_empty() => {
                     Type::instance(db, env, class.unknown_specialization(db))
                         .top_materialization(db, env)

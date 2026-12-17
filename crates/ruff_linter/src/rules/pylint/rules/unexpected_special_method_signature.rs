@@ -111,7 +111,7 @@ impl ExpectedParams {
 /// ## References
 /// - [Python documentation: Data model](https://docs.python.org/3/reference/datamodel.html)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.263", category = Category::Pedantic)]
+#[violation_metadata(stable_since = "v0.0.263", category = Category::Suspicious)]
 pub(crate) struct UnexpectedSpecialMethodSignature {
     method_name: String,
     expected_params: ExpectedParams,
@@ -153,7 +153,7 @@ pub(crate) fn unexpected_special_method_signature(
         return;
     }
 
-    // Method has no parameter, will be caught by no-method-argument (E0211/N805).
+    // Method has no parameter, will be caught by method-without-parameters (E0211/N805).
     if parameters.args.is_empty() && parameters.vararg.is_none() {
         return;
     }

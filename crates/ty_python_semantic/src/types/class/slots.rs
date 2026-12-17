@@ -99,11 +99,14 @@ impl InstanceDictionary {
             | KnownClass::BuiltinFunctionType
             | KnownClass::EllipsisType
             | KnownClass::NoneType => Some(Self::Absent),
-            // Typeshed adds these abstract bases to builtin sequences and mappings even though
+            // Typeshed adds these abstract bases to builtin collections even though
             // they do not occur in their runtime inheritance chains or provide instance storage.
-            KnownClass::Sequence | KnownClass::Mapping | KnownClass::MutableMapping => {
-                Some(Self::Absent)
-            }
+            KnownClass::AbstractSet
+            | KnownClass::MutableSet
+            | KnownClass::Sequence
+            | KnownClass::MutableSequence
+            | KnownClass::Mapping
+            | KnownClass::MutableMapping => Some(Self::Absent),
             // This synthetic base supplies named-tuple members without changing instance layouts.
             KnownClass::NamedTupleFallback => Some(Self::Absent),
             KnownClass::Type
@@ -130,6 +133,7 @@ impl InstanceDictionary {
             | KnownClass::ABCMeta
             | KnownClass::SupportsKeysAndGetItem
             | KnownClass::Awaitable
+            | KnownClass::Coroutine
             | KnownClass::Generator
             | KnownClass::AsyncGenerator
             | KnownClass::Deprecated
@@ -179,12 +183,18 @@ impl InstanceDictionary {
             | KnownClass::UnittestTestCase
             | KnownClass::DjangoModel
             | KnownClass::DjangoField
+            | KnownClass::DjangoDateField
+            | KnownClass::DjangoForeignKey
+            | KnownClass::DjangoModelForm
+            | KnownClass::FactoryMetaClass
             | KnownClass::PydanticBaseModel
             | KnownClass::PydanticBaseSettings
             | KnownClass::PydanticConfigDict
+            | KnownClass::PydanticSettingsConfigDict
             | KnownClass::PydanticRootModel
             | KnownClass::PydanticStrict
-            | KnownClass::PytestParametrizeMarkDecorator => None,
+            | KnownClass::PytestParametrizeMarkDecorator
+            | KnownClass::SqlModelSqlModel => None,
         }
     }
 
@@ -222,7 +232,7 @@ impl<'db> StaticClassLiteral<'db> {
     }
 
     /// Returns whether a binding for this name reaches the end of the class body.
-    fn has_own_class_binding(self, db: &'db dyn Db, name: &str) -> bool {
+    pub(in crate::types) fn has_own_class_binding(self, db: &'db dyn Db, name: &str) -> bool {
         let scope = self.body_scope(db);
         place_table(db, scope)
             .symbol_id(name)
@@ -259,7 +269,7 @@ impl<'db> StaticClassLiteral<'db> {
     }
 
     /// Returns whether this class synthesizes slots through a dataclass or named tuple.
-    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _| false)]
+    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| false)]
     pub(super) fn has_generated_slots(self, db: &'db dyn Db) -> bool {
         CodeGeneratorKind::from_class(db, self.into()).is_some_and(|field_policy| {
             matches!(field_policy, CodeGeneratorKind::DataclassLike(_))
@@ -281,7 +291,7 @@ impl<'db> StaticClassLiteral<'db> {
     /// dictionary literals are resolved from the indexed reaching assignment.
     #[salsa::tracked(
         returns(ref),
-        cycle_initial=|_, _, _| SlotDefinition::DynamicOrNone,
+        cycle_initial=|_, _, _, _| SlotDefinition::DynamicOrNone,
         heap_size=ruff_memory_usage::heap_size,
     )]
     fn slot_definition(self, db: &'db dyn Db) -> SlotDefinition {
@@ -322,7 +332,7 @@ impl<'db> StaticClassLiteral<'db> {
                 .iter_mro(db, None)
                 .skip(1)
                 .filter_map(ClassBase::into_class)
-                .filter_map(|class| class.static_class_literal(db).map(|(class, _)| class))
+                .filter_map(|class| class.static_class_literal(db))
                 .filter_map(|class| class.slot_names(db))
                 .flatten()
                 .cloned()
@@ -444,7 +454,7 @@ impl<'db> StaticClassLiteral<'db> {
     /// Here, `Child` has both slots and can also store additional dictionary-backed attributes.
     #[salsa::tracked(
         returns(ref),
-        cycle_initial=|_, _, _| InstanceLayout::unknown(),
+        cycle_initial=|_, _, _, _| InstanceLayout::unknown(),
         heap_size=ruff_memory_usage::heap_size,
     )]
     fn instance_layout(self, db: &'db dyn Db) -> InstanceLayout {

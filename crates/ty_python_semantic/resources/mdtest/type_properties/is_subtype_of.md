@@ -157,6 +157,7 @@ static_assert(is_subtype_of(NonEmptyRange, range))
 ## Heterogeneous tuple types
 
 ```py
+from typing import Any, Sized
 from ty_extensions import static_assert
 from ty_extensions._internal import is_subtype_of
 
@@ -171,16 +172,19 @@ static_assert(is_subtype_of(B2, A2))
 
 # Zero-element tuples
 static_assert(is_subtype_of(tuple[()], tuple[()]))
+static_assert(is_subtype_of(tuple[()], Sized))
 static_assert(not is_subtype_of(tuple[()], tuple[Unrelated]))
 
 # One-element tuples
 static_assert(is_subtype_of(tuple[B1], tuple[A1]))
+static_assert(is_subtype_of(tuple[Any], Sized))
 static_assert(not is_subtype_of(tuple[B1], tuple[Unrelated]))
 static_assert(not is_subtype_of(tuple[B1], tuple[()]))
 static_assert(not is_subtype_of(tuple[B1], tuple[A1, Unrelated]))
 
 # Two-element tuples
 static_assert(is_subtype_of(tuple[B1, B2], tuple[A1, A2]))
+static_assert(is_subtype_of(tuple[Any, Any], Sized))
 static_assert(not is_subtype_of(tuple[B1, B2], tuple[Unrelated, A2]))
 static_assert(not is_subtype_of(tuple[B1, B2], tuple[A1, Unrelated]))
 static_assert(not is_subtype_of(tuple[B1, B2], tuple[Unrelated, Unrelated]))
@@ -377,7 +381,9 @@ static_assert(not is_subtype_of(tuple[Any, ...], tuple[int, ...]))
 static_assert(not is_subtype_of(tuple[Any, ...], tuple[int]))
 static_assert(not is_subtype_of(tuple[Any, ...], tuple[int, int]))
 static_assert(is_subtype_of(tuple[Any, ...], tuple[object, ...]))
-static_assert(is_subtype_of(tuple[Never, ...], tuple[Any, ...]))
+static_assert(not is_subtype_of(tuple[Never, ...], tuple[Any, ...]))
+static_assert(not is_subtype_of(tuple[()], tuple[Any, ...]))
+static_assert(not is_subtype_of(tuple[Never], tuple[Any, ...]))
 ```
 
 Same applies when `tuple[Any, ...]` is unpacked into a mixed tuple.
@@ -1743,14 +1749,16 @@ static_assert(is_subtype_of(RegularCallableTypeOf[variadic_keyword], RegularCall
 static_assert(not is_subtype_of(RegularCallableTypeOf[variadic_keyword], RegularCallableTypeOf[standard_variadic_float]))
 ```
 
-The keyword part of the standard parameter can be matched against keyword-only parameter with the
-same name if the keyword-variadic parameter is absent.
+An optional keyword-only parameter with the same name accepts the keyword form of the call. The
+positional form passes its argument to `*args` and leaves that keyword-only parameter unset.
 
 ```py
-def variadic_a(*args: int, a: int) -> None: ...
+def variadic_a(*args: int, a: int = 0) -> None: ...
+def required_a(*args: int, a: int) -> None: ...
 def variadic_b(*args: int, b: int) -> None: ...
 
 static_assert(is_subtype_of(RegularCallableTypeOf[variadic_a], RegularCallableTypeOf[standard_int]))
+static_assert(not is_subtype_of(RegularCallableTypeOf[required_a], RegularCallableTypeOf[standard_int]))
 # The parameter name is different
 static_assert(not is_subtype_of(RegularCallableTypeOf[variadic_b], RegularCallableTypeOf[standard_int]))
 ```
@@ -2016,6 +2024,17 @@ static_assert(not is_subtype_of(Callable[[], object], Callable[..., object]))
 static_assert(not is_subtype_of(Callable[..., object], Callable[[], object]))
 ```
 
+An optional positional-only parameter of type `object` can accept any first argument. A narrower
+type restricts which calls the function accepts.
+
+```py
+def any_first(value: object = None, /, *args: object, **kwargs: object) -> None: ...
+def string_first(value: str = "", /, *args: object, **kwargs: object) -> None: ...
+
+static_assert(is_subtype_of(RegularCallableTypeOf[any_first], Callable[..., None]))
+static_assert(not is_subtype_of(RegularCallableTypeOf[string_first], Callable[..., None]))
+```
+
 According to the spec, `*args: Any, **kwargs: Any` is equivalent to `...`. This is a subtle but
 important distinction. No materialization of the former signature (if taken literally) can have any
 required arguments, but `...` can materialize to a signature with required arguments. The below test
@@ -2061,8 +2080,9 @@ static_assert(is_subtype_of(BottomCallable, RegularCallableTypeOf[gradual_prefix
 
 #### Object-variadic callables with matching gradual prefixes
 
-Object-variadic callables are subtypes of gradual callables when their required positional
-parameters match the gradual callable's prefix.
+An object-variadic callable with a matching positional-only prefix accepts every materialization of
+the gradual tail. A positional-or-keyword source parameter can receive a second value from a target
+call such as `callback(1, value=2)`.
 
 ```py
 from typing import Callable, Concatenate
@@ -2074,7 +2094,7 @@ def positional_only(value: int, /, *args: object, **kwargs: object) -> None: ...
 
 type GradualIntCallable = Callable[Concatenate[int, ...], None]
 
-static_assert(is_subtype_of(RegularCallableTypeOf[positional_or_keyword], GradualIntCallable))
+static_assert(not is_subtype_of(RegularCallableTypeOf[positional_or_keyword], GradualIntCallable))
 static_assert(is_subtype_of(RegularCallableTypeOf[positional_only], GradualIntCallable))
 ```
 

@@ -23,6 +23,7 @@ use crate::{FixAvailability, Violation};
 /// @dataclass
 /// class Foo:
 ///     bar: list[int] = field(default_factory=lambda: [])
+///     baz: dict[str, int] = field(default_factory=lambda: {})
 /// ```
 ///
 /// Use instead:
@@ -37,9 +38,10 @@ use crate::{FixAvailability, Violation};
 /// ```
 ///
 /// ## References
-/// - [Python documentation: `list`](https://docs.python.org/3/library/functions.html#func-list)
+/// - [Python documentation: `list`](https://docs.python.org/3/builtins/functions.html#func-list)
+/// - [Python documentation: `dict`](https://docs.python.org/3/builtins/functions.html#func-dict)
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.208", category = Category::Complexity)]
+#[violation_metadata(stable_since = "v0.0.208", category = Category::Style)]
 pub(crate) struct ReimplementedContainerBuiltin {
     container: Container,
 }

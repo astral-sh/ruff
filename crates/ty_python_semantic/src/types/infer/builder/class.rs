@@ -1,8 +1,10 @@
 use crate::Db;
 use crate::ProgramEnvironment;
+use crate::place::TypeOrigin;
 use crate::types::{
-    CallArguments, DataclassParams, KnownClass, KnownInstanceType, SpecialFormType,
-    StaticClassLiteral, SubclassOfType, Type, TypeContext, TypingModule, UnionType,
+    CallArguments, DataclassParams, DeclaredType, KnownClass, KnownInstanceType, SpecialFormType,
+    StaticClassLiteral, SubclassOfType, Type, TypeContext, TypeQualifiers, TypingModule, UnionType,
+    class::StaticClassHeader,
     function::{KnownFunction, OverloadLiteral},
     infer::{
         TypeInferenceBuilder,
@@ -10,9 +12,10 @@ use crate::types::{
         original_class_type,
     },
     special_form::TypeQualifier,
+    typed_dict::typed_dict_params_from_class_def,
 };
 use ruff_python_ast::{self as ast, helpers::any_over_expr};
-use ty_module_resolver::{ImportingFile, KnownModule, file_to_module};
+use ty_module_resolver::{KnownModule, file_to_module};
 use ty_python_core::{definition::Definition, scope::NodeWithScopeRef};
 
 enum ClassDecoratorApplication<'db> {
@@ -50,7 +53,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             .as_deref()
             .expect("class type params scope without type params");
 
-        let binding_context = self.index.expect_single_definition(class);
+        let binding_context = self.index.expect_single_definition(self.db(), class);
         let previous_typevar_binding_context =
             self.typevar_binding_context.replace(binding_context);
 
@@ -128,8 +131,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             .node_scope(NodeWithScopeRef::Class(class_node))
             .to_scope_id(db, self.program_file());
 
-        let file = self.program_file();
-        let importing_file = ImportingFile::File(file.file(db), env.resolver_environment(db));
+        let importing_file = self.context.importing_file();
         let maybe_known_class = KnownClass::try_from_file_and_name(db, importing_file, name);
 
         let known_module = || {
@@ -157,6 +159,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             .arguments
             .as_deref()
             .is_some_and(|arguments| arguments.find_keyword("metaclass").is_some());
+        let typed_dict_params = typed_dict_params_from_class_def(class_node);
         let infer_original_class_ty = |deprecated,
                                        type_check_only,
                                        dataclass_params,
@@ -174,16 +177,19 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     db,
                     &name.id,
                     body_scope,
-                    maybe_known_class,
+                    StaticClassHeader {
+                        known: maybe_known_class,
+                        dataclass_params,
+                        typed_dict_params,
+                        has_explicit_bases,
+                        has_explicit_metaclass,
+                    },
                     deprecated,
                     type_check_only,
-                    dataclass_params,
                     dataclass_transformer_params,
                     total_ordering,
                     !class_node.decorator_list.is_empty(),
                     class_node.type_params.is_some(),
-                    has_explicit_bases,
-                    has_explicit_metaclass,
                 )),
             }
         };
@@ -271,25 +277,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             }
 
             if let Type::FunctionLiteral(f) = decorator_ty {
-                // We do not yet detect or flag `@dataclass_transform` applied to more than one
-                // overload, or an overload and the implementation both. Nevertheless, this is not
-                // allowed. We do not try to treat the offenders intelligently -- just use the
-                // params of the last seen usage of `@dataclass_transform`.
-                //
                 // In class-decorator position, dataclass-transform metadata shapes the
                 // original class object. We keep it metadata-only here because the call path
                 // uses synthetic dataclass-transform return types to model decorator factories;
                 // treating this as an ordinary replacement-returning class decorator would
                 // conflate those two cases.
-                let transformer_params = f
-                    .iter_overloads_and_implementation(db)
-                    .rev()
-                    .find_map(|overload| overload.dataclass_transformer_params(db));
-                if let Some(transformer_params) = transformer_params {
-                    dataclass_params = Some(DataclassParams::from_transformer_params(
-                        db,
-                        transformer_params,
-                    ));
+                if let Some(params) = f.dataclass_params(db) {
+                    dataclass_params = Some(params);
                     // We only model the metadata of this application, but its selected overload
                     // can still be deprecated. Avoid resolving the call when no overload is
                     // deprecated: the decorator's annotations may depend on this class.
@@ -333,7 +327,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             ));
         }
 
-        let mut inferred_ty = infer_original_class_ty(
+        let original_class_ty = infer_original_class_ty(
             deprecated,
             type_check_only,
             dataclass_params,
@@ -341,12 +335,16 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             total_ordering,
         );
 
-        let original_class_ty = inferred_ty;
-        let mut undecorated_ty = None;
+        // Class-body lookups need the original class even if the decorators currently
+        // preserve it. Cycle recovery can widen the public binding to a union.
+        if !decorator_list.is_empty() {
+            self.undecorated_type = Some(original_class_ty);
+        }
 
         // In the second pass, apply class decorators from inner to outer and use their return types
         // to update the public binding. `original_class_ty` remains the class object whose body and
         // metadata were inferred above.
+        let mut inferred_ty = original_class_ty;
         for (decorator_ty, decorator_node, application) in decorators_to_apply {
             let precomputed_result = match application {
                 ClassDecoratorApplication::Ordinary(precomputed_result) => precomputed_result,
@@ -421,20 +419,26 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     decorated_ty,
                 )
             } else {
-                // Only record an undecorated type once a decorator actually replaces the public
-                // binding. If all decorators preserve the class, there is no alternate class type
-                // to expose.
-                undecorated_ty.get_or_insert(inferred_ty);
                 decorated_ty
             };
         }
 
-        self.undecorated_type = undecorated_ty;
-
+        // A decorator can replace a nested class with a writable value, including another class.
+        let qualifiers = if self.scope().scope(db).kind().is_class()
+            && type_retains_original_class(db, env, original_class_ty, inferred_ty)
+        {
+            TypeQualifiers::NESTED_CLASS
+        } else {
+            TypeQualifiers::empty()
+        };
         self.add_declaration_with_binding(
             class_node.into(),
             definition,
-            &DeclaredAndInferredType::are_the_same_type(inferred_ty),
+            &DeclaredAndInferredType::FromDeclaration(DeclaredType::new(
+                Some(inferred_ty),
+                TypeOrigin::Inferred,
+                qualifiers,
+            )),
         );
 
         // if there are type parameters, then the keywords and bases are within that scope
@@ -556,10 +560,10 @@ fn class_decorator_preserves_class_binding<'db>(
 
     match decorated_class {
         Type::ClassLiteral(decorated_literal) => {
-            let decorated_definition = decorated_literal.definition(db);
             decorated_literal == original_literal
-                || decorated_definition.is_some()
-                    && decorated_definition == original_literal.definition(db)
+                || decorated_literal
+                    .definition(db)
+                    .is_some_and(|definition| Some(definition) == original_literal.definition(db))
         }
         Type::SubclassOf(subclass_of) => subclass_of
             .subclass_of()

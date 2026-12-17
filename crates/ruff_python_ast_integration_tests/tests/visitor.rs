@@ -13,7 +13,8 @@ use ruff_python_ast::{
     Expr, FString, InterpolatedStringElement, Keyword, MatchCase, Operator, Parameter, Parameters,
     Pattern, Stmt, StringLiteral, TString, TypeParam, UnaryOp, WithItem,
 };
-use ruff_python_parser::{Mode, ParseOptions, parse};
+use ruff_python_parser::{Mode, ParseOptions, parse, parse_unchecked};
+use ruff_python_trivia::textwrap::dedent;
 
 #[test]
 fn function_arguments() {
@@ -70,6 +71,18 @@ fn set_comprehension() {
 }
 
 #[test]
+fn mapping_pattern_keys_before_nested_patterns() {
+    let source = dedent(
+        "
+        match x:
+            case {1: a, 2: b, **rest}: pass
+        ",
+    );
+    let trace = trace_visitation(&source);
+    assert_snapshot!(trace);
+}
+
+#[test]
 fn match_class_pattern() {
     let source = r"
 match x:
@@ -82,6 +95,22 @@ match x:
     let trace = trace_visitation(source);
 
     assert_snapshot!(trace);
+}
+
+#[test]
+fn class_pattern_with_misplaced_positional_pattern() {
+    let source = dedent(
+        "
+        match subject:
+            case Point(y=1, x): pass
+        ",
+    );
+    let parsed = parse_unchecked(&source, ParseOptions::from(Mode::Module));
+    assert!(!parsed.errors().is_empty());
+
+    let mut visitor = RecordVisitor::default();
+    walk_module(&mut visitor, parsed.syntax());
+    assert_snapshot!(visitor.output);
 }
 
 #[test]
