@@ -1,12 +1,9 @@
 use ruff_python_ast::token::{Token, TokenKind, Tokens};
 use ruff_python_ast::whitespace::indentation;
 use ruff_python_ast::{
-    self as ast, AnyNodeRef, Comprehension, Expr, ModModule, Parameter, Parameters, StringLike,
+    self as ast, AnyNodeRef, Expr, ModModule, Parameter, Parameters, StringLike,
 };
-use ruff_python_trivia::{
-    PythonWhitespace, SimpleTokenKind, TriviaRanges, find_only_token_in_range,
-    indentation_at_offset,
-};
+use ruff_python_trivia::{PythonWhitespace, TriviaRanges, indentation_at_offset};
 use ruff_source_file::{LineRanges, UniversalNewlineIterator};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 use smallvec::SmallVec;
@@ -182,9 +179,7 @@ fn handle_enclosed_comment<'a>(
         AnyNodeRef::Arguments(_) | AnyNodeRef::TypeParams(_) | AnyNodeRef::PatternArguments(_) => {
             handle_bracketed_end_of_line_comment(comment, context)
         }
-        AnyNodeRef::Comprehension(comprehension) => {
-            handle_comprehension_comment(comment, comprehension, source)
-        }
+        AnyNodeRef::Comprehension(_) => handle_comprehension_comment(comment, context),
 
         AnyNodeRef::ExprAttribute(attribute) => {
             handle_attribute_comment(comment, attribute, context)
@@ -211,7 +206,7 @@ fn handle_enclosed_comment<'a>(
         AnyNodeRef::ExprDictComp(_) => handle_dict_unpacking_comment(comment, context)
             .or_else(|comment| handle_key_value_comment(comment, context))
             .or_else(|comment| handle_bracketed_end_of_line_comment(comment, context)),
-        AnyNodeRef::ExprIf(expr_if) => handle_expr_if_comment(comment, expr_if, source),
+        AnyNodeRef::ExprIf(_) => handle_expr_if_comment(comment, context),
         AnyNodeRef::ExprSlice(expr_slice) => handle_slice_comments(comment, expr_slice, source),
         AnyNodeRef::ExprStarred(starred) => {
             handle_trailing_expression_starred_star_end_of_line_comment(comment, starred, context)
@@ -1366,8 +1361,8 @@ fn handle_attribute_comment<'a>(
     CommentPlacement::dangling(comment.enclosing_node(), comment)
 }
 
-/// Assign comments between `if` and `test` and `else` and `orelse` as leading to the respective
-/// node.
+/// Attach end-of-line comments after `if` and `else` to the following expression
+/// so the comments stay in source order.
 ///
 /// ```python
 /// x = (
@@ -1378,47 +1373,21 @@ fn handle_attribute_comment<'a>(
 ///     "b"
 /// )
 /// ```
-///
-/// This placement ensures comments remain in their previous order. This an edge case that only
-/// happens if the comments are in a weird position but it also doesn't hurt handling it.
 fn handle_expr_if_comment<'a>(
     comment: DecoratedComment<'a>,
-    expr_if: &'a ast::ExprIf,
-    source: &str,
+    context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
-    let ast::ExprIf {
-        range: _,
-        node_index: _,
-        test,
-        body,
-        orelse,
-    } = expr_if;
-
-    if comment.line_position().is_own_line() {
-        return CommentPlacement::Default(comment);
+    if comment.line_position().is_end_of_line()
+        && let Some(following) = comment.following_node()
+        && context
+            .tokens_before(&comment)
+            .last()
+            .is_some_and(|token| matches!(token.kind(), TokenKind::If | TokenKind::Else))
+    {
+        CommentPlacement::leading(following, comment)
+    } else {
+        CommentPlacement::Default(comment)
     }
-
-    let if_token = find_only_token_in_range(
-        TextRange::new(body.end(), test.start()),
-        SimpleTokenKind::If,
-        source,
-    );
-    // Between `if` and `test`
-    if if_token.start() < comment.start() && comment.start() < test.start() {
-        return CommentPlacement::leading(test.as_ref(), comment);
-    }
-
-    let else_token = find_only_token_in_range(
-        TextRange::new(test.end(), orelse.start()),
-        SimpleTokenKind::Else,
-        source,
-    );
-    // Between `else` and `orelse`
-    if else_token.start() < comment.start() && comment.start() < orelse.start() {
-        return CommentPlacement::leading(orelse.as_ref(), comment);
-    }
-
-    CommentPlacement::Default(comment)
 }
 
 /// Handles trailing comments on between the `*` of a starred expression and the
@@ -1992,126 +1961,99 @@ fn handle_with_comment<'a>(
     }
 }
 
-/// Handle comments inside comprehensions, e.g.
+/// Attach comments on the `for`, `in`, and `if` keywords to the comprehension.
+/// The formatter prints these dangling comments immediately before or after
+/// the corresponding keyword. Comments on the expressions use the default placement.
 ///
 /// ```python
 /// [
-///      a
-///      for  # dangling on the comprehension
-///      b
-///      # dangling on the comprehension
-///      in  # dangling on comprehension.iter
-///      # leading on the iter
-///      c
-///      # dangling on comprehension.if.n
-///      if  # dangling on comprehension.if.n
-///      d
+///     a
+///     for  # dangling on the comprehension
+///     b
+///     # dangling on the comprehension, before `in`
+///     in  # dangling on the comprehension
+///     # leading on c
+///     c
+///     # dangling on the comprehension, before `if`
+///     if  # dangling on the comprehension
+///     # leading on d
+///     d
 /// ]
 /// ```
 fn handle_comprehension_comment<'a>(
     comment: DecoratedComment<'a>,
-    comprehension: &'a Comprehension,
-    source: &str,
+    context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
-    let is_own_line = comment.line_position().is_own_line();
-
-    // Comments between the `for` and target
+    // Before the target, end-of-line comments belong to `async for` or `for`.
+    // Own-line comments already lead the target by default.
     // ```python
     // [
-    //      a
-    //      for  # attach as dangling on the comprehension
-    //      b in c
-    //  ]
+    //     a
+    //     for  # attach as dangling on the comprehension
+    //     # leading on b
+    //     b in c
+    // ]
     // ```
-    if comment.end() < comprehension.target.start() {
-        return if is_own_line {
-            // own line comments are correctly assigned as leading the target
-            CommentPlacement::Default(comment)
+    if comment.preceding_node().is_none() {
+        return if comment.line_position().is_end_of_line() {
+            CommentPlacement::dangling(comment.enclosing_node(), comment)
         } else {
-            // after the `for`
-            CommentPlacement::dangling(comprehension, comment)
-        };
-    }
-
-    let in_token = find_only_token_in_range(
-        TextRange::new(comprehension.target.end(), comprehension.iter.start()),
-        SimpleTokenKind::In,
-        source,
-    );
-
-    // Comments between the target and the `in`
-    // ```python
-    // [
-    //      a for b
-    //      # attach as dangling on the target
-    //      # (to be rendered as leading on the "in")
-    //      in c
-    //  ]
-    // ```
-    if comment.start() < in_token.start() {
-        // attach as dangling comments on the target
-        // (to be rendered as leading on the "in")
-        return if is_own_line {
-            CommentPlacement::dangling(comprehension, comment)
-        } else {
-            // correctly trailing on the target
             CommentPlacement::Default(comment)
         };
     }
 
-    // Comments between the `in` and the iter
+    // For an own-line comment, look at the next token. If it's `in`, print the
+    // comment just before the keyword. A comment on the same line as the target
+    // already trails the target by default.
     // ```python
     // [
-    //      a for b
-    //      in  #  attach as dangling on the iter
-    //      c
-    //  ]
+    //     a for b  # trailing on b
+    //     # before `in`
+    //     in c
+    // ]
     // ```
-    if comment.start() < comprehension.iter.start() {
-        return if is_own_line {
-            CommentPlacement::Default(comment)
-        } else {
-            // after the `in` but same line, turn into trailing on the `in` token
-            CommentPlacement::dangling(comprehension, comment)
-        };
+    //
+    // For an end-of-line comment, look at the previous token. If it's `in`, print
+    // the comment just after the keyword. The own-line comment already leads `c`.
+    // ```python
+    // [
+    //     a for b
+    //     in  # after `in`
+    //     # leading on c
+    //     c
+    // ]
+    // ```
+    //
+    // The same rules apply to each `if`. Even with multiple filters, there's
+    // only one `if` between the two expressions surrounding the comment.
+    // ```python
+    // [
+    //     a
+    //     for
+    //     c
+    //     in
+    //     e
+    //     # above if   <-- find these own-line between previous and `if` token
+    //     if  # if     <-- find these end-of-line between `if` and if node (`f`)
+    //     # above f    <-- already correctly assigned as leading `f`
+    //     f  # f       <-- already correctly assigned as trailing `f`
+    //     # above if2
+    //     if  # if2
+    //     # above g
+    //     g  # g
+    // ]
+    // ```
+    let adjacent = if comment.line_position().is_own_line() {
+        context.tokens_after(&comment).first()
+    } else {
+        context.tokens_before(&comment).last()
+    };
+
+    if adjacent.is_some_and(|token| matches!(token.kind(), TokenKind::In | TokenKind::If)) {
+        CommentPlacement::dangling(comment.enclosing_node(), comment)
+    } else {
+        CommentPlacement::Default(comment)
     }
-
-    let mut last_end = comprehension.iter.end();
-
-    for if_node in &comprehension.ifs {
-        // ```python
-        // [
-        //     a
-        //     for
-        //     c
-        //     in
-        //     e
-        //     # above if   <-- find these own-line between previous and `if` token
-        //     if  # if     <-- find these end-of-line between `if` and if node (`f`)
-        //     # above f    <-- already correctly assigned as leading `f`
-        //     f  # f       <-- already correctly assigned as trailing `f`
-        //     # above if2
-        //     if  # if2
-        //     # above g
-        //     g  # g
-        // ]
-        // ```
-        let if_token = find_only_token_in_range(
-            TextRange::new(last_end, if_node.start()),
-            SimpleTokenKind::If,
-            source,
-        );
-        if is_own_line {
-            if last_end < comment.start() && comment.start() < if_token.start() {
-                return CommentPlacement::dangling(comprehension, comment);
-            }
-        } else if if_token.start() < comment.start() && comment.start() < if_node.start() {
-            return CommentPlacement::dangling(comprehension, comment);
-        }
-        last_end = if_node.end();
-    }
-
-    CommentPlacement::Default(comment)
 }
 
 /// Handle end-of-line comments for parenthesized implicitly concatenated strings when used in
