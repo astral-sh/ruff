@@ -710,7 +710,8 @@ x6: Iterable[list[int]] | Iterable[list[str]] = ([True],)
 reveal_type(x6)  # revealed: tuple[list[int]]
 ```
 
-A user-defined protocol can also partially constrain a tuple expression through structural subtyping:
+A user-defined protocol can also partially constrain a tuple expression through structural
+subtyping:
 
 ```py
 from typing import Protocol
