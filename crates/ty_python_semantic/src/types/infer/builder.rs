@@ -9184,14 +9184,13 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         Some(collection_ty)
     }
 
-    /// Infers the first iterable in the enclosing scope. Only this iterable is evaluated
-    /// unconditionally, even in a generator expression. If it has type `Never`, so does the
-    /// whole expression, but we still infer the body for diagnostics.
-    fn infer_first_comprehension_iter(&mut self, generators: &[ast::Comprehension]) -> Type<'db> {
-        let Some(first) = generators.first() else {
+    /// Infer the type of the `iter` expression of the first comprehension.
+    fn infer_first_comprehension_iter(&mut self, comprehensions: &[ast::Comprehension]) {
+        let mut comprehensions_iter = comprehensions.iter();
+        let Some(first_comprehension) = comprehensions_iter.next() else {
             unreachable!("Comprehension must contain at least one generator");
         };
-        self.infer_maybe_standalone_expression(&first.iter, TypeContext::default())
+        self.infer_maybe_standalone_expression(&first_comprehension.iter, TypeContext::default());
     }
 
     /// Derive the type context for a generator expression's yielded element from the expected type
@@ -9269,7 +9268,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             parenthesized: _,
         } = generator;
 
-        let iterable = self.infer_first_comprehension_iter(generators);
+        self.infer_first_comprehension_iter(generators);
 
         let Some(scope_id) = self
             .index
@@ -9283,12 +9282,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let scope = scope_id.to_scope_id(self.db(), self.program_file());
         let inference = infer_scope_types(self.db(), scope, yield_tcx);
         self.extend_scope(inference);
-
-        if iterable.is_equivalent_to(db, env, Type::Never) {
-            return Type::Never;
-        }
-
         let yield_type = self.comprehension_element_type(elt, inference);
+
         if evaluation_mode.is_async() {
             KnownClass::AsyncGeneratorType.to_specialized_instance(
                 db,
@@ -9329,10 +9324,9 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         collection_expr: ast::ExprRef<'_>,
         elements: [Option<&ast::Expr>; N],
         scope: ScopeId<'db>,
-        iterable: Type<'db>,
         tcx: TypeContext<'db>,
     ) -> Option<Type<'db>> {
-        let result = self.infer_collection_with_union_context(tcx, |builder, narrowed_tcx| {
+        self.infer_collection_with_union_context(tcx, |builder, narrowed_tcx| {
             let inference = infer_scope_types(builder.db(), scope, narrowed_tcx);
             builder.extend_scope(inference);
 
@@ -9343,13 +9337,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 &mut |_builder, (_, elt, _)| inference.expression_type(elt),
                 narrowed_tcx,
             )
-        });
-
-        if iterable.is_equivalent_to(self.db(), self.program_environment(), Type::Never) {
-            Some(Type::Never)
-        } else {
-            result
-        }
+        })
     }
 
     fn infer_list_comprehension_expression(
@@ -9365,7 +9353,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             generators,
         } = listcomp;
 
-        let iterable = self.infer_first_comprehension_iter(generators);
+        self.infer_first_comprehension_iter(generators);
 
         let Some(scope_id) = self
             .index
@@ -9380,7 +9368,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             listcomp.into(),
             [Some(elt)],
             scope,
-            iterable,
             tcx,
         )
         .unwrap_or_else(|| {
@@ -9405,7 +9392,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             generators,
         } = setcomp;
 
-        let iterable = self.infer_first_comprehension_iter(generators);
+        self.infer_first_comprehension_iter(generators);
 
         let Some(scope_id) = self
             .index
@@ -9420,7 +9407,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             setcomp.into(),
             [Some(elt)],
             scope,
-            iterable,
             tcx,
         )
         .unwrap_or_else(|| {
@@ -9446,7 +9432,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             generators,
         } = dictcomp;
 
-        let iterable = self.infer_first_comprehension_iter(generators);
+        self.infer_first_comprehension_iter(generators);
 
         let Some(scope_id) = self
             .index
@@ -9461,7 +9447,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             dictcomp.into(),
             [key.as_deref(), Some(value)],
             scope,
-            iterable,
             tcx,
         )
         .unwrap_or_else(|| {

@@ -469,55 +469,6 @@ squares: list[int | None] = [x**2 for x in range(10)]
 reveal_type(squares)  # revealed: list[int | None]
 ```
 
-## Comprehensions over `Never`
-
-The first iterable is evaluated immediately, even in a generator expression. If it has type `Never`,
-the comprehension itself never produces a result.
-
-```toml
-[environment]
-python-version = "3.12"
-```
-
-```py
-from typing import Never
-
-def _(xs: Never):
-    reveal_type([x for x in xs])  # revealed: Never
-    reveal_type({1 for x in xs})  # revealed: Never
-    reveal_type({x: 1 for x in xs})  # revealed: Never
-    reveal_type(x for x in xs)  # revealed: Never
-
-type Bottom = Never
-
-async def _(xs: Bottom):
-    reveal_type([x async for x in xs])  # revealed: Never
-    reveal_type(x async for x in xs)  # revealed: Never
-```
-
-We still check the body for errors:
-
-```py
-def _(xs: Never):
-    [missing for x in xs]  # error: [unresolved-reference]
-```
-
-An iterable with element type `Never` can be empty. A later iterable might not be evaluated at all.
-
-```py
-def _(empty: list[Never], xs: Never, ys: list[int]):
-    reveal_type([x for x in empty])  # revealed: list[Never]
-    reveal_type([y for y in ys for x in xs])  # revealed: list[int]
-```
-
-Unlike `list[Never]`, the result of a comprehension over `Never` is assignable to any list type:
-
-```py
-def _(xs: Never):
-    result = [x for x in xs]
-    strings: list[str] = result  # ok
-```
-
 ## PEP 798 unpacking comprehensions
 
 ```toml
