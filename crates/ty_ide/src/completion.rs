@@ -3346,10 +3346,7 @@ impl Eq for CompletionRanker<'_> {}
 
 impl PartialEq for CompletionRanker<'_> {
     fn eq(&self, rhs: &CompletionRanker<'_>) -> bool {
-        self.0.relevance == rhs.0.relevance
-            && self.0.name == rhs.0.name
-            && self.0.module_dependency_kind == rhs.0.module_dependency_kind
-            && self.0.module_name == rhs.0.module_name
+        self.cmp(rhs).is_eq()
     }
 }
 
@@ -3367,6 +3364,9 @@ impl Ord for CompletionRanker<'_> {
                 rhs.0.module_dependency_kind,
                 &rhs.0.module_name,
             ))
+            // A module and a member it exports can have the same name. Prefer
+            // the module itself if only one fits, regardless of discovery order.
+            .then_with(|| self.0.qualified.cmp(&rhs.0.qualified))
     }
 }
 
@@ -7219,6 +7219,24 @@ from os.<CURSOR>
             .completion_test_builder()
             .build()
             .contains("AbraKadabra");
+    }
+
+    #[test]
+    fn auto_import_prefers_module_over_member_with_same_name() {
+        // The dotted name in `__all__` gives `import pkg.mod` and
+        // `from pkg.mod import pkg.mod` the same label. Rank the valid import first.
+        let builder = CursorTest::builder()
+            .source("main.py", "pkgmod<CURSOR>")
+            .source("pkg/__init__.py", "")
+            .source("pkg/mod.py", "import pkg.mod\n__all__ = ['pkg.mod']\n")
+            .completion_test_builder();
+        let test = builder.build();
+        let first = test
+            .completions()
+            .iter()
+            .find(|c| c.name == "pkg.mod")
+            .unwrap();
+        assert_eq!(first.qualified.as_deref(), Some("pkg.mod"));
     }
 
     #[test]
