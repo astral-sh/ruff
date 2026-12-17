@@ -1915,14 +1915,14 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         let typevars = path.ordered_constraints(&self.source_orders);
         let source_orders = typevars
             .iter()
-            .map(|(_, source_order)| *source_order)
+            .map(|(_, source_order, _)| *source_order)
             .collect();
 
         // Then collect the combined lower and upper bounds for each typevar.
         let mut mappings: FxIndexMap<BoundTypeVarInstance<'db>, CandidateTypeVarSolver<'db>> =
             FxIndexMap::default();
 
-        for (id, _) in typevars {
+        for (id, _, _) in typevars {
             let constraint = storage.atomic_constraint_data(id);
             let subjects = self.candidate_subjects.entry(id).or_insert_with(|| {
                 constraint.candidate_subjects(
