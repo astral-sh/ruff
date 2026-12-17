@@ -149,22 +149,20 @@ impl<'ast> SourceOrderVisitor<'ast> for CommentsVisitor<'ast, '_> {
     }
 
     fn visit_body(&mut self, body: &'ast [Stmt]) {
-        match body {
-            [] => {
-                // no-op
-            }
-            [only] => self.visit_stmt(only),
-            [first, .., last] => {
-                if self.can_skip(last.end()) {
-                    // Skip traversing the body when there's no comment between the first and last statement.
-                    // It is still necessary to visit the first statement to process all comments between
-                    // the previous node and the first statement.
-                    self.visit_stmt(first);
-                    self.preceding_node = Some(last.into());
-                } else {
-                    walk_body(self, body);
-                }
-            }
+        let Some((first, rest)) = body.split_first() else {
+            return;
+        };
+
+        // Skip traversing the body when there's no comment between the first and last statement.
+        // It is still necessary to visit the first statement to process all comments between
+        // the previous node and the first statement.
+        self.visit_stmt(first);
+        if let Some(last) = rest.last()
+            && self.can_skip(last.end())
+        {
+            self.preceding_node = Some(last.into());
+        } else {
+            walk_body(self, rest);
         }
     }
 
