@@ -299,13 +299,11 @@ impl<'db> Type<'db> {
                     }
                     _ => None,
                 },
-                Type::Never => {
-                    // Treat an unreachable iterable permissively. Inferring that it yields
-                    // no elements would cause spurious indexing errors on `tuple(iterable)`.
-                    // TODO: Consider removing this special case and suppressing the indexing
-                    // diagnostic in unreachable code instead.
-                    Some(Cow::Owned(TupleSpec::homogeneous(Type::unknown())))
-                }
+                // For `xs: Never`, `tuple(xs)` never returns. The fallback below would
+                // turn the `Never` element type into `tuple[()]` and incorrectly flag
+                // `tuple(xs)[0]` as out of bounds. Unlike `tuple[Never, ...]`, the bottom
+                // tuple type is also a subtype of every fixed-length tuple type.
+                Type::Never => Some(Cow::Owned(TupleSpec::bottom())),
                 Type::TypeAlias(alias) => non_async_special_case(db, env, alias.value_type(db)),
                 Type::Recursive(recursive) => {
                     non_async_special_case(db, env, recursive.unfold(db, env).into_unfolded()?)
