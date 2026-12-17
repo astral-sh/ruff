@@ -1416,7 +1416,7 @@ impl<'db> Specialization<'db> {
         self.fields(db).generic_context
     }
 
-    pub(crate) fn types(self, db: &'db dyn Db) -> &'db [Type<'db>] {
+    pub fn types(self, db: &'db dyn Db) -> &'db [Type<'db>] {
         &self.fields(db).types
     }
 
