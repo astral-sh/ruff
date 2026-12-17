@@ -81,8 +81,8 @@ str(b"M\xc3\xbcsli", b"utf-8")
 
 ## Calls to `isinstance`
 
-We infer `Literal[True]` for a limited set of cases where we can be sure that the answer is correct,
-but fall back to `bool` otherwise.
+For a single class, we infer `Literal[True]` for subtypes, `Literal[False]` for disjoint types, and
+`bool` otherwise.
 
 ```py
 from enum import Enum
@@ -107,7 +107,7 @@ def f(): ...
 
 reveal_type(isinstance(f, FunctionType))  # revealed: Literal[True]
 
-reveal_type(isinstance("", int))  # revealed: bool
+reveal_type(isinstance("", int))  # revealed: Literal[False]
 
 class A: ...
 class SubclassOfA(A): ...
@@ -233,22 +233,32 @@ def subclass_target(x: A, target: type[A]) -> bool:  # error: [invalid-implicit-
         return True
 ```
 
-The single-class path already leaves runtime-checkable protocol checks as `bool`. Tuple members use
-the same inference, so a class that only appears structurally compatible does not make the tuple
-check certain.
+We use structural subtyping for protocols, including protocols in tuples. Here, the protocol accepts
+any type for the `value` attribute:
 
 ```py
-from typing import Protocol, runtime_checkable
+from typing import Any, Protocol, runtime_checkable
 
 @runtime_checkable
 class RuntimeProtocol(Protocol):
-    value: int
+    value: Any
 
 class StructuralImplementation:
+    value: int = 1
+
+reveal_type(isinstance(StructuralImplementation(), RuntimeProtocol))  # revealed: Literal[True]
+reveal_type(isinstance(StructuralImplementation(), (RuntimeProtocol,)))  # revealed: Literal[True]
+reveal_type(isinstance(None, RuntimeProtocol))  # revealed: Literal[False]
+```
+
+We still infer the result if the protocol isn't runtime-checkable, but report the invalid call:
+
+```py
+class HasValue(Protocol):
     value: int
 
-reveal_type(isinstance(StructuralImplementation(), RuntimeProtocol))  # revealed: bool
-reveal_type(isinstance(StructuralImplementation(), (RuntimeProtocol,)))  # revealed: bool
+# error: [isinstance-against-protocol]
+reveal_type(isinstance(StructuralImplementation(), HasValue))  # revealed: Literal[True]
 ```
 
 Single-class `isinstance` inference does not account for an overridden `__instancecheck__`. Tuple
@@ -328,6 +338,29 @@ isinstance("", t.Any)  # error: [invalid-argument-type]
 
 # The same applies when `Any` is nested inside a tuple
 isinstance("", (int, t.Any))  # error: [invalid-argument-type]
+```
+
+## `isinstance` checks against a generic class
+
+The check accepts every specialization of `list`. For a union, we infer a literal only if every
+alternative gives the same result.
+
+```py
+from typing import Any
+
+def f(lists: list[int] | list[str], scalar: str | int, mixed: str | list[int], gradual: str | Any):
+    reveal_type(isinstance(lists, list))  # revealed: Literal[True]
+    reveal_type(isinstance(scalar, list))  # revealed: Literal[False]
+    reveal_type(isinstance(mixed, list))  # revealed: bool
+    reveal_type(isinstance(gradual, list))  # revealed: bool
+```
+
+If the first check fails, we exclude all specializations of `list`:
+
+```py
+def repeated(x: object):
+    if not isinstance(x, list):
+        reveal_type(isinstance(x, list))  # revealed: Literal[False]
 ```
 
 ## Calls to `isinstance` with tuple-covered aliases and type variables
