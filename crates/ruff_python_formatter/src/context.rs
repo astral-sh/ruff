@@ -2,9 +2,9 @@ use std::fmt::{Debug, Formatter};
 use std::ops::{Deref, DerefMut};
 
 use ruff_formatter::{Buffer, FormatContext, GroupId, IndentWidth, SourceCode};
-use ruff_python_ast::ExprRef;
-use ruff_python_ast::str::Quote;
+use ruff_python_ast::str::{Quote, TripleQuotes};
 use ruff_python_ast::token::Tokens;
+use ruff_python_ast::{AnyStringFlags, ExprRef, StringFlags};
 use ruff_python_trivia::TriviaRanges;
 use ruff_text_size::Ranged;
 
@@ -151,50 +151,115 @@ impl Debug for PyFormatContext<'_> {
     }
 }
 
+/// Tracks the strictest quote flags of enclosing interpolated strings for single (`'` / `'''`)
+/// and double (`"` / `"""`) quote styles.
+///
+/// Before PEP 701 (Python < 3.12), an f-string cannot contain its own closing quote delimiter
+/// inside any interpolation expression. Because a non-triple quote (`'` or `"`) is a substring of
+/// the corresponding triple quote (`'''` or `"""`), storing the strictest enclosing flags for each
+/// quote character retains all constraints across arbitrary nesting depths.
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) struct EnclosingQuotes {
+    single: Option<AnyStringFlags>,
+    double: Option<AnyStringFlags>,
+}
+
+impl EnclosingQuotes {
+    pub(crate) fn enter(mut self, flags: AnyStringFlags) -> Self {
+        let slot = match flags.quote_style() {
+            Quote::Single => &mut self.single,
+            Quote::Double => &mut self.double,
+        };
+
+        // Non-triple quotes (`'` / `"`) are strictly more restrictive than triple quotes
+        // (`'''` / `"""`) before PEP 701, so only update the slot if it is empty or currently
+        // triple-quoted.
+        if slot.is_none_or(StringFlags::is_triple_quoted) {
+            *slot = Some(flags);
+        }
+
+        self
+    }
+
+    /// Returns `true` if a string using `quote` and `triple_quotes` can validly appear inside all
+    /// enclosing interpolated strings before PEP 701 (Python < 3.12).
+    pub(crate) fn allows(self, quote: Quote, triple_quotes: TripleQuotes) -> bool {
+        let enclosing = match quote {
+            Quote::Single => self.single,
+            Quote::Double => self.double,
+        };
+
+        match enclosing {
+            None => true,
+            Some(flags) => flags.is_triple_quoted() && triple_quotes.is_no(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) enum InterpolatedStringState {
-    /// The formatter is inside the elements of an f-string or t-string, including
+    /// The formatter is inside the elements of one or more f-strings or t-strings, including
     /// literal text and interpolations. In `f"foo {x}"`, this state is active
     /// while formatting both `foo ` and `{x}`.
-    ///
-    /// The containing `InterpolatedStringContext` is the surrounding f-string context.
-    InsideInterpolatedElement(InterpolatedStringContext),
-    /// The formatter is inside more than one nested interpolated string, such as
-    /// in `nested` in:
-    ///
-    /// ```py
-    /// f"{f'''{'nested'} inner'''} outer"
-    /// ```
-    NestedInterpolatedElement(InterpolatedStringContext),
-    /// The formatter is outside an f-string.
+    Inside {
+        /// The context of the immediate enclosing f-string or t-string.
+        current: InterpolatedStringContext,
+        /// The strictest enclosing quote flags across all enclosing f/t-strings (including `current`).
+        enclosing_quotes: EnclosingQuotes,
+        /// `true` if the formatter is inside more than one nested interpolated string, e.g.
+        /// `nested` in `f"{f'''{'nested'} inner'''} outer"`.
+        nested: bool,
+    },
+    /// The formatter is outside an f-string or t-string.
     #[default]
     Outside,
 }
 
 impl InterpolatedStringState {
-    /// Entering another interpolated string increases the nesting depth.
+    /// Entering another interpolated string updates the immediate context and records its quote
+    /// flags in [`EnclosingQuotes`].
     pub(crate) fn enter_string(self, context: InterpolatedStringContext) -> Self {
-        match self {
-            Self::Outside => Self::InsideInterpolatedElement(context),
-            Self::InsideInterpolatedElement(_) | Self::NestedInterpolatedElement(_) => {
-                Self::NestedInterpolatedElement(context)
-            }
+        let enclosing_quotes = match self {
+            Self::Outside => EnclosingQuotes::default(),
+            Self::Inside {
+                enclosing_quotes, ..
+            } => enclosing_quotes,
+        };
+
+        Self::Inside {
+            current: context,
+            enclosing_quotes: enclosing_quotes.enter(context.flags()),
+            nested: matches!(self, Self::Inside { .. }),
         }
+    }
+
+    /// Updates the immediate [`InterpolatedStringContext`] (e.g. its layout) without entering
+    /// another nested interpolated string.
+    pub(crate) fn with_context(self, context: InterpolatedStringContext) -> Self {
+        match self {
+            Self::Outside => self.enter_string(context),
+            Self::Inside {
+                enclosing_quotes,
+                nested,
+                ..
+            } => Self::Inside {
+                current: context,
+                enclosing_quotes,
+                nested,
+            },
+        }
+    }
+
+    /// Returns `true` if the formatter is inside more than one nested interpolated string.
+    pub(crate) fn is_nested(self) -> bool {
+        matches!(self, Self::Inside { nested: true, .. })
     }
 
     pub(crate) fn can_contain_line_breaks(self) -> Option<bool> {
         match self {
-            InterpolatedStringState::InsideInterpolatedElement(context)
-            | InterpolatedStringState::NestedInterpolatedElement(context) => {
-                Some(context.is_multiline())
-            }
-            InterpolatedStringState::Outside => None,
+            Self::Inside { current, .. } => Some(current.is_multiline()),
+            Self::Outside => None,
         }
-    }
-
-    /// Returns `true` if the interpolated string state is [`Self::NestedInterpolatedElement`].
-    pub(crate) fn is_nested(self) -> bool {
-        matches!(self, Self::NestedInterpolatedElement(..))
     }
 }
 

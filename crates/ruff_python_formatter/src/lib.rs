@@ -223,12 +223,14 @@ mod tests {
     use anyhow::Result;
     use insta::assert_snapshot;
 
-    use ruff_python_ast::PySourceType;
+    use ruff_python_ast::{PySourceType, PythonVersion};
     use ruff_python_parser::{ParseOptions, parse};
     use ruff_python_trivia::TriviaRanges;
     use ruff_text_size::{TextRange, TextSize};
 
-    use crate::{PyFormatOptions, format_module_ast, format_module_source, format_range};
+    use crate::{
+        PreviewMode, PyFormatOptions, format_module_ast, format_module_source, format_range,
+    };
 
     /// Very basic test intentionally kept very similar to the CLI
     #[test]
@@ -249,6 +251,61 @@ if True:
             .to_string();
         assert_eq!(expected, actual);
         Ok(())
+    }
+
+    #[test]
+    fn nested_fstring_quotes_pre_pep_701_preview_parses_on_py311() {
+        let options = PyFormatOptions::default()
+            .with_preview(PreviewMode::Enabled)
+            .with_target_version(PythonVersion::PY311);
+        let parse_options =
+            ParseOptions::from(PySourceType::Python).with_target_version(PythonVersion::PY311);
+
+        let cases = [
+            (
+                r#"f"""{f'{task_label} ({row.get("task_id", "null")})'}""""#,
+                r#"f"""{f"{task_label} ({row.get('task_id', 'null')})"}""""#,
+            ),
+            (
+                r#"f"""{f'{task_label} ({row.get("task_id","null")})'}""""#,
+                r#"f"""{f"{task_label} ({row.get('task_id', 'null')})"}""""#,
+            ),
+            (r#"f"""{f'{row["key"]}'}""""#, r#"f"""{f"{row['key']}"}""""#),
+            (
+                r#"f"""{f'{row[f"{key}"]}'}""""#,
+                r#"f"""{f"{row[f'{key}']}"}""""#,
+            ),
+            (
+                r#"f"""{f'{row["key"]=}'}""""#,
+                r#"f"""{f'{row["key"]=}'}""""#,
+            ),
+            (
+                "f'''{f'\"\"\"{row[\"key\"]}\"\"\"'}'''",
+                "f'''{f'\"\"\"{row[\"key\"]}\"\"\"'}'''",
+            ),
+        ];
+
+        for (input, expected) in cases {
+            let formatted = format_module_source(input, options.clone())
+                .unwrap_or_else(|err| panic!("failed to format {input:?}: {err}"))
+                .into_code();
+
+            assert_eq!(
+                formatted,
+                format!("{expected}\n"),
+                "unexpected formatted output for {input:?}"
+            );
+
+            let parsed = parse(&formatted, parse_options.clone()).unwrap_or_else(|err| {
+                panic!("formatted output has a syntax error: {formatted:?}\n{err:?}")
+            });
+            assert!(parsed.errors().is_empty());
+            assert!(
+                parsed.unsupported_syntax_errors().is_empty(),
+                "formatted output has unsupported syntax errors: {formatted:?}\n{:#?}",
+                parsed.unsupported_syntax_errors()
+            );
+        }
     }
 
     /// Use this test to debug the formatting of some snipped
