@@ -2945,12 +2945,15 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
     /// the pattern matched but the guard failed.
     ///
     /// When present, `subject` pairs the subject's place with the bindings known to refer
-    /// to the value Python saved at the start of the match.
+    /// to the value Python saved at the start of the match. We use
+    /// `first_definition_after_subject` to detect rebindings of its parents in any case
+    /// up to and including this guard.
     fn visit_match_guard(
         &mut self,
         guard: &'ast ast::Expr,
         pattern: PatternPredicate<'db>,
         subject: Option<(ScopedPlaceId, &[ScopedDefinitionId])>,
+        first_definition_after_subject: ScopedDefinitionId,
     ) -> FlowSnapshot {
         self.visit_condition(guard);
         let condition_flow_snapshot = self.flow_snapshot_for_condition(guard);
@@ -2973,16 +2976,23 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             .record_negated_narrowing_constraint_for_places(predicate_id, &targets);
         self.record_negated_reachability_constraint(reachability);
 
-        // A pattern capture or an assignment in a guard can rebind the subject's name.
-        // Later cases still match the original value. Record the guard for those cases
-        // only if it can narrow the subject's place and every live binding of that place
-        // still refers to the original value.
+        // Record the failed guard for later cases only if it can narrow the saved subject
+        // and no pattern or guard has rebound its place to a different value.
+        //
+        // Check the parents too. In a class body we retain member bindings for nested
+        // scopes, so rebinding `x` can change what `x.y.z` refers to without changing
+        // either member's binding ID.
+        let use_def = self.current_use_def_map();
         if let Some((place, bindings)) = subject
             && targets.contains(&place)
-            && self
-                .current_use_def_map()
+            && use_def
                 .current_binding_ids(place)
                 .all(|binding| bindings.contains(&binding))
+            && self
+                .current_place_table()
+                .parents(place)
+                .flat_map(|parent| use_def.current_binding_ids(parent))
+                .all(|binding| binding < first_definition_after_subject)
         {
             self.match_guard_subjects
                 .push((ExpressionNodeKey::from(guard), place));
@@ -5048,6 +5058,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                 // A match subject is evaluated once. Retain the bindings read by each place so
                 // that case predicates constrain those values rather than later rebindings.
+                let first_definition_after_subject =
+                    self.current_use_def_map().next_definition_id();
                 let subject_places = match_subject_place_expressions(subject)
                     .into_iter()
                     .filter_map(|expression| {
@@ -5155,7 +5167,12 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             .iter()
                             .find(|(place, _)| Some(*place) == subject_place)
                             .map(|(place, bindings)| (*place, bindings.as_slice()));
-                        self.visit_match_guard(guard, match_pattern_predicate, subject)
+                        self.visit_match_guard(
+                            guard,
+                            match_pattern_predicate,
+                            subject,
+                            first_definition_after_subject,
+                        )
                     });
 
                     self.visit_body(&case.body);

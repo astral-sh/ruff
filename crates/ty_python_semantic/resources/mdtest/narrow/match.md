@@ -3748,6 +3748,34 @@ def capture_member(holder: Holder) -> None:
             reveal_type(value)  # revealed: int | str
 ```
 
+In a class body, as in a function, a failed guard can narrow a member for a later capture.
+
+```py
+def box(value: int | None) -> tuple[tuple[int | None]]:
+    return ((value,),)
+
+class SameOwner:
+    items = box(1)
+    match items[0][0]:
+        case _ if items[0][0] is None:
+            pass
+        case remaining:
+            reveal_type(remaining)  # revealed: int
+```
+
+Rebinding `items` in the guard changes what `items[0][0]` refers to. The guard checks the new tuple,
+but the next case captures the element of the original tuple.
+
+```py
+class ReboundOwner:
+    items = box(None)
+    match items[0][0]:
+        case _ if (items := box(1))[0][0] is None:
+            pass
+        case remaining:
+            reveal_type(remaining)  # revealed: int | None
+```
+
 ## Named-expression subjects
 
 A named expression creates a new binding for the subject. The successful pattern narrows that
