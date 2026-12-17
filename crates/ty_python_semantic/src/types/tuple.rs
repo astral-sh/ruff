@@ -967,7 +967,7 @@ fn to_class_type_cycle_initial<'db>(
 }
 
 /// A tuple spec describes the contents of a tuple type, which might be fixed- or variable-length.
-pub(crate) type TupleSpec<'db> = Tuple<Type<'db>, VariableSegment<'db>>;
+pub type TupleSpec<'db> = Tuple<Type<'db>, VariableSegment<'db>>;
 
 /// The variable-length portion of a [`TupleSpec`].
 ///
@@ -1059,7 +1059,7 @@ impl<T> FixedLengthTuple<T> {
         self.0
     }
 
-    pub(crate) fn all_elements(&self) -> &[T] {
+    pub fn all_elements(&self) -> &[T] {
         &self.0
     }
 
@@ -1239,14 +1239,14 @@ impl<T, V> VariableLengthTuple<T, V> {
         }
     }
 
-    pub(crate) fn variable(&self) -> V
+    pub fn variable(&self) -> V
     where
         V: Copy,
     {
         self.variable_segment
     }
 
-    pub(crate) fn prefix_elements(&self) -> &[T] {
+    pub fn prefix_elements(&self) -> &[T] {
         &self.fixed_elements[..self.prefix_len]
     }
 
@@ -1257,7 +1257,7 @@ impl<T, V> VariableLengthTuple<T, V> {
         self.prefix_elements().iter().copied()
     }
 
-    pub(crate) fn suffix_elements(&self) -> &[T] {
+    pub fn suffix_elements(&self) -> &[T] {
         &self.fixed_elements[self.prefix_len..]
     }
 
