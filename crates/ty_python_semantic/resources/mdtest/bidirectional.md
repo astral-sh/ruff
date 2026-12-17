@@ -693,7 +693,7 @@ x4: tuple[list[Literal[1]], ...] = (*[[1], []],)
 reveal_type(x4)  # revealed: tuple[list[Literal[1]], list[Literal[1]]]
 ```
 
-A nominal collection annotation can also supply context to a tuple expression:
+A collection annotation can also supply context to a tuple expression:
 
 ```py
 from collections.abc import Iterable, Sequence
@@ -708,6 +708,23 @@ reveal_type(x5)  # revealed: tuple[list[int], list[int]]
 
 x6: Iterable[list[int]] | Iterable[list[str]] = ([True],)
 reveal_type(x6)  # revealed: tuple[list[int]]
+```
+
+A user-defined protocol can also partially constrain a tuple expression through structural subtyping:
+
+```py
+from typing import Protocol
+
+class HasListIntFirstElement(Protocol):
+    def __getitem__(self, key: Literal[0], /) -> list[int]: ...
+
+def consume_first(values: HasListIntFirstElement) -> None: ...
+
+consume_first((reveal_type([]),))  # revealed: list[int]
+consume_first((reveal_type([0]), "foo", "bar"))  # revealed: list[int]
+consume_first((reveal_type([True]),))  # revealed: list[int]
+# error: [invalid-argument-type]
+consume_first((reveal_type(["baz"]),))  # revealed: list[str]
 ```
 
 ## Generator expressions
