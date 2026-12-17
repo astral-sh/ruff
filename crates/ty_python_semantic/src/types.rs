@@ -746,7 +746,7 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
     ) -> bool {
         self.materialization_equivalence()
             .visit(db, (left, right), || {
-                left.is_equivalent_to_with_materialization_visitor(db, right, self)
+                right.is_equivalent_to_with_materialization_visitor(db, left, self)
             })
     }
 
