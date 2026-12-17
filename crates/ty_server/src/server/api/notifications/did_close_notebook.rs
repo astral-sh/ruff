@@ -3,10 +3,9 @@ use lsp_types::{
     NotebookDocumentIdentifier,
 };
 
+use crate::server::Result;
 use crate::server::api::LSPResult;
-use crate::server::api::traits::{
-    NotificationHandler, NotificationResult, SyncNotificationHandler,
-};
+use crate::server::api::traits::{NotificationHandler, SyncNotificationHandler};
 use crate::session::Session;
 use crate::session::client::Client;
 
@@ -21,7 +20,7 @@ impl SyncNotificationHandler for DidCloseNotebookHandler {
         session: &mut Session,
         client: &Client,
         params: DidCloseNotebookDocumentParams,
-    ) -> NotificationResult {
+    ) -> Result<()> {
         let DidCloseNotebookDocumentParams {
             notebook_document: NotebookDocumentIdentifier { uri },
             ..
@@ -37,6 +36,6 @@ impl SyncNotificationHandler for DidCloseNotebookHandler {
             .close(session, client)
             .with_failure_code(lsp_server::ErrorCode::InternalError)?;
 
-        Ok(None)
+        Ok(())
     }
 }

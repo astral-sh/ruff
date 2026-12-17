@@ -8,9 +8,12 @@ mod thread;
 
 use ruff_db::STACK_SIZE;
 
-use self::thread::ThreadPriority;
+use self::{
+    task::{BackgroundTaskBuilder, SyncTask},
+    thread::ThreadPriority,
+};
 use crate::session::client::Client;
-pub(super) use task::{BackgroundSchedule, BackgroundWork, Task};
+pub(super) use task::{BackgroundSchedule, Task};
 
 /// The event loop thread is actually a secondary thread that we spawn from the
 /// _actual_ main thread. This secondary thread has a larger stack size
@@ -42,6 +45,11 @@ impl Scheduler {
         }
     }
 
+    /// Returns a wakeup for deferred work if the worker queue is full.
+    pub(super) fn capacity_wakeup(&self) -> Option<crossbeam::channel::Receiver<()>> {
+        self.background_pool.capacity_wakeup()
+    }
+
     /// Dispatches a `task` by either running it as a blocking function or
     /// executing it on a background thread pool.
     pub(super) fn dispatch(
@@ -50,15 +58,16 @@ impl Scheduler {
         session: &mut Session,
         client: &Client,
     ) -> Result<(), TrySendError<()>> {
-        let (job, build) = match task {
-            Task::Sync(task) => {
-                let Some(follow_up) = (task.func)(session, client) else {
-                    return Ok(());
-                };
-                (self.background_pool.spawn_follow_up()?, follow_up)
+        match task {
+            Task::Sync(SyncTask { func }) => {
+                func(session, client);
             }
-            Task::Background(task) => {
-                let job = match task.schedule {
+            Task::Background(BackgroundTaskBuilder {
+                schedule,
+                builder: func,
+                ..
+            }) => {
+                let job = match schedule {
                     BackgroundSchedule::Worker => {
                         self.background_pool.spawn(ThreadPriority::Worker)
                     }
@@ -69,12 +78,11 @@ impl Scheduler {
                         self.fmt_pool.spawn(ThreadPriority::LatencySensitive)
                     }
                 }?;
-                (job, task.builder)
+                let task = func(session);
+                let client = client.clone();
+                job.run(move || task(&client))?;
             }
-        };
-        let task = build(session);
-        let client = client.clone();
-        job.run(move || task(&client))?;
+        }
         Ok(())
     }
 }

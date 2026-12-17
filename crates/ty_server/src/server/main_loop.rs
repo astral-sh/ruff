@@ -22,7 +22,8 @@ impl Server {
 
         let mut scheduler = Scheduler::new(self.worker_threads);
 
-        while let Ok(next_event) = self.next_event() {
+        let mut worker_wakeup = None;
+        while let Ok(next_event) = self.next_event(worker_wakeup.as_ref()) {
             let Some(next_event) = next_event else {
                 anyhow::bail!("client exited without proper shutdown sequence");
             };
@@ -107,15 +108,10 @@ impl Server {
                         }
                     }
                 }
+                Event::WorkerAvailable => {}
                 Event::Action(action) => match action {
                     Action::PublishDiagnostics(result) => {
-                        scheduler.dispatch(
-                            Task::sync_with_follow_up(move |session, client| {
-                                result.publish(session, client)
-                            }),
-                            &mut self.session,
-                            &client,
-                        )?;
+                        result.publish(&mut self.session, &client);
                     }
                     Action::SendResponse(response) => {
                         // Filter out responses for already canceled requests.
@@ -183,6 +179,15 @@ impl Server {
                     self.session.poll_uv_sync(&client, &project_root);
                 }
             }
+
+            // Only the main loop submits work. Once there's room, a follow-up
+            // can safely capture its snapshot without waiting for a worker.
+            worker_wakeup = scheduler.capacity_wakeup();
+            if worker_wakeup.is_none()
+                && let Some(task) = api::next_background_task(&mut self.session)
+            {
+                scheduler.dispatch(task, &mut self.session, &client)?;
+            }
         }
 
         Ok(())
@@ -191,7 +196,10 @@ impl Server {
     /// Waits for the next message from the client or action.
     ///
     /// Returns `Ok(None)` if the client connection is closed.
-    fn next_event(&mut self) -> Result<Option<Event>, crossbeam::channel::RecvError> {
+    fn next_event(
+        &mut self,
+        wakeup: Option<&crossbeam::channel::Receiver<()>>,
+    ) -> Result<Option<Event>, crossbeam::channel::RecvError> {
         // Deliver ready worker responses before replaying more deferred requests.
         if let Ok(event) = self.main_loop_receiver.try_recv() {
             return Ok(Some(event));
@@ -216,7 +224,7 @@ impl Server {
         }
 
         let uv_sync = UvSyncWakeups(self.session.uv_sync_wakeups());
-        uv_sync.select(&self.connection.receiver, &self.main_loop_receiver)
+        uv_sync.select(&self.connection.receiver, &self.main_loop_receiver, wakeup)
     }
 
     fn initialize(&mut self, client: &Client) {
@@ -247,9 +255,7 @@ fn dispatch_request(
     let id = request.id.clone();
     let task = api::request(request);
     let retry_error = match (&task, attempt) {
-        (Task::Background(background), RequestAttempt::Retry) => {
-            Some(background.cancellation_error)
-        }
+        (Task::Background(background), RequestAttempt::Retry) => background.cancellation_error,
         _ => None,
     };
     if session.is_shutdown_requested()
@@ -318,6 +324,8 @@ pub(crate) enum Event {
 
     Action(Action),
 
+    WorkerAvailable,
+
     PollUvEnvironments {
         project_root: SystemPathBuf,
     },
@@ -342,17 +350,19 @@ impl std::fmt::Debug for SendRequest {
 struct UvSyncWakeups(Vec<(SystemPathBuf, crossbeam::channel::Receiver<()>)>);
 
 impl UvSyncWakeups {
-    /// Waits for a main-loop action, project wakeup, or client message, in that order.
+    /// Waits for a main-loop action, project wakeup, worker slot, or client message, in that order.
     fn select(
         &self,
         connection: &crossbeam::channel::Receiver<Message>,
         main_loop: &MainLoopReceiver,
+        wakeup: Option<&crossbeam::channel::Receiver<()>>,
     ) -> Result<Option<Event>, crossbeam::channel::RecvError> {
         let mut select = crossbeam::channel::Select::new_biased();
         let main_loop_index = select.recv(main_loop);
         for (_, receiver) in &self.0 {
             select.recv(receiver);
         }
+        let capacity_index = wakeup.map(|receiver| select.recv(receiver));
         let connection_index = select.recv(connection);
         let operation = select.select();
         let index = operation.index();
@@ -367,6 +377,14 @@ impl UvSyncWakeups {
                     project_root: project_root.clone(),
                 })
             });
+        }
+
+        if let Some(wakeup) = wakeup
+            && Some(index) == capacity_index
+        {
+            return operation
+                .recv(wakeup)
+                .map(|()| Some(Event::WorkerAvailable));
         }
 
         debug_assert_eq!(index, connection_index);

@@ -26,7 +26,7 @@ use super::{TaskResult, background_document_task};
 use crate::capabilities::ResolvedClientCapabilities;
 use crate::document::{FileRangeExt, ToRangeExt};
 use crate::server::Action;
-use crate::server::schedule::BackgroundWork;
+use crate::server::schedule::Task;
 use crate::session::client::Client;
 use crate::session::{DocumentRequestTarget, GlobalSettings, OpenDocumentHandle};
 use crate::system::{AnySystemPath, file_to_uri};
@@ -212,8 +212,8 @@ pub(crate) struct PendingDiagnostics {
 
 impl PendingDiagnostics {
     /// Suppresses any queued or in-flight report for this URI.
-    pub(crate) fn remove(&mut self, uri: &Uri) {
-        self.documents.swap_remove(uri);
+    pub(crate) fn remove(&mut self, uri: &Uri) -> bool {
+        self.documents.shift_remove(uri)
     }
 
     /// Discards pending reports. A running worker will still return its completion.
@@ -221,11 +221,17 @@ impl PendingDiagnostics {
         self.documents.clear();
     }
 
-    pub(crate) fn take_documents(&mut self) -> IndexSet<Uri> {
-        std::mem::take(&mut self.documents)
+    /// Finishes pending reports when leaving open-files mode. A workspace
+    /// report can outlive its document, so publish it before the next close.
+    pub(crate) fn flush(session: &mut Session, client: &Client) {
+        for uri in std::mem::take(&mut session.pending_diagnostics.documents) {
+            if let Ok(document) = session.open_document_handle(&uri) {
+                publish_diagnostics(&document, session, client);
+            }
+        }
     }
 
-    fn next_task(session: &mut Session) -> Option<BackgroundWork> {
+    pub(in crate::server) fn next_task(session: &mut Session) -> Option<Task> {
         if session.is_shutdown_requested() || session.pending_diagnostics.running {
             return None;
         }
@@ -275,30 +281,24 @@ pub(crate) struct PushDiagnostics {
 }
 
 impl PushDiagnostics {
-    pub(in crate::server) fn publish(
-        self,
-        session: &mut Session,
-        client: &Client,
-    ) -> Option<BackgroundWork> {
+    pub(in crate::server) fn publish(self, session: &mut Session, client: &Client) {
         session.pending_diagnostics.running = false;
-        if session.is_shutdown_requested() {
-            return None;
+
+        // Leave stale and cancelled checks pending so we retry on the latest
+        // snapshot. A synchronous refresh or close may have removed the URI.
+        if session.is_shutdown_requested()
+            || self.revision != session.revision()
+            || matches!(self.result, TaskResult::Cancelled)
+        {
+            return;
         }
 
-        // A newer edit or an unrelated write can invalidate even a completed
-        // result. Leave the URI pending so the next task uses the latest state.
-        if self.revision != session.revision() || matches!(self.result, TaskResult::Cancelled) {
-            return PendingDiagnostics::next_task(session);
-        }
-
-        // A synchronous refresh or clear may already have handled this URI.
-        if session.pending_diagnostics.documents.swap_remove(&self.uri)
+        if session.pending_diagnostics.remove(&self.uri)
             && let TaskResult::Completed(Some(diagnostics)) = self.result
             && let Ok(document) = session.open_document_handle(&self.uri)
         {
             send_diagnostics(&document, session, client, diagnostics);
         }
-        PendingDiagnostics::next_task(session)
     }
 }
 
@@ -306,7 +306,7 @@ impl PushDiagnostics {
 pub(crate) fn publish_all_document_diagnostics(session: &mut Session, client: &Client) {
     session.pending_diagnostics.clear();
     for document in session.file_document_handles() {
-        publish_diagnostics_now(&document, session, client);
+        publish_diagnostics(&document, session, client);
     }
 }
 
@@ -327,15 +327,16 @@ fn push_target<'a>(
     Some((db, file))
 }
 
-/// Publishes diagnostics for an open or changed document. Returns a worker
-/// task if this notification starts a background check.
-pub(super) fn publish_diagnostics_if_needed(
+/// Schedules push diagnostics after opening or editing a text document.
+pub(super) fn schedule_diagnostics(
     document: &OpenDocumentHandle,
     session: &mut Session,
     client: &Client,
-) -> Option<BackgroundWork> {
+) {
     session.pending_diagnostics.remove(document.uri());
-    let (db, file) = push_target(document, session)?;
+    let Some((db, file)) = push_target(document, session) else {
+        return;
+    };
     // Workspace diagnostics can outlive an open document. Notebook cells need
     // a coordinated report, and a script awaiting its environment must clear
     // its diagnostics before the main loop processes the sync result.
@@ -350,15 +351,13 @@ pub(super) fn publish_diagnostics_if_needed(
             .pending_diagnostics
             .documents
             .insert(document.uri().clone());
-        PendingDiagnostics::next_task(session)
     } else {
         compute_and_publish(db, file, document, session, client);
-        None
     }
 }
 
-/// Refreshes a document synchronously after a save or environment change.
-pub(crate) fn publish_diagnostics_now(
+/// Publishes push diagnostics synchronously for notebooks and explicit refreshes.
+pub(crate) fn publish_diagnostics(
     document: &OpenDocumentHandle,
     session: &Session,
     client: &Client,
@@ -852,6 +851,7 @@ impl DiagnosticData {
 
 #[cfg(test)]
 mod tests {
+    use std::num::NonZeroUsize;
     use std::sync::Arc;
 
     use anyhow::Context;
@@ -859,8 +859,9 @@ mod tests {
     use lsp_types::{LanguageKind, Uri};
     use ruff_db::system::{OsSystem, SystemPath};
 
-    use super::publish_diagnostics_if_needed;
+    use super::{PendingDiagnostics, schedule_diagnostics};
     use crate::capabilities::ResolvedClientCapabilities;
+    use crate::server::schedule::Scheduler;
     use crate::server::{Action, Event};
     use crate::session::client::Client;
     use crate::session::{ClientName, InitializationOptions};
@@ -896,10 +897,13 @@ mod tests {
                     LanguageKind::Python,
                 ),
             );
-            let check = publish_diagnostics_if_needed(&document, &mut session, &client)
+            schedule_diagnostics(&document, &mut session, &client);
+            let check = PendingDiagnostics::next_task(&mut session)
                 .context("expected a background check")?;
             // Complete the check but hold its result until the configuration changes.
-            check(&session)(&client);
+            let mut scheduler = Scheduler::new(NonZeroUsize::MIN);
+            scheduler.dispatch(check, &mut session, &client)?;
+            drop(scheduler);
             let Event::Action(Action::PublishDiagnostics(result)) = actions.try_recv()? else {
                 anyhow::bail!("expected a diagnostic report");
             };
@@ -909,7 +913,8 @@ mod tests {
                 let options = ClientOptions::default().with_diagnostic_mode(DiagnosticMode::Off);
                 session.initialize_workspace_folders(&client, vec![(workspace.clone(), options)]);
             }
-            assert!(result.publish(&mut session, &client).is_none());
+            result.publish(&mut session, &client);
+            assert!(PendingDiagnostics::next_task(&mut session).is_none());
             assert!(messages.is_empty());
         }
         Ok(())

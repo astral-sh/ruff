@@ -14,11 +14,11 @@
 //!    |                 [[ Input | 0 ]]
 //!    |                        |
 //!    |                        v
-//!    |                   [Main loop] -----------------------> [[ Jobs | 2048 + 1 ]]
+//!    |                   [Main loop] -----------------------> [[ Jobs | 2048 ]]
 //!    |                      |    ^                                    |
 //!    |                      |    |                                    v
 //!    |                      |    +-- [[ Actions | unbounded ]] <- [Workers]
-//!    |                      |                                         |
+//!    |                      |    +-- [[ Capacity | 1 ]] <-------------+
 //!    |                      v                                         |
 //!    |               [[ Writer | 0 ]] <--- progress notifications ----+
 //!    |                      |
@@ -30,9 +30,8 @@
 //! **Legend**
 //!
 //! - `[ ]` An active component or thread.
-//! - `[[ name | capacity ]]` A channel. `0` means a direct handoff, `2048 + 1` allows
-//!   2,048 queued requests and one reserved slot for a notification follow-up,
-//!   and `unbounded` means no fixed limit.
+//! - `[[ name | capacity ]]` A channel. `0` means a direct handoff, `2048` allows
+//!   2,048 waiting jobs per pool, and `unbounded` means no fixed limit.
 //! - `-->` Direction of message flow.
 //! - `buffered stdin` and `buffered stdout` OS pipes that buffer bytes.
 //!
@@ -59,9 +58,11 @@
 //! ## Push diagnostics
 //!
 //! The main loop applies opens and edits in order. For clients that need push
-//! diagnostics on open text files, the handler can return a background check.
-//! There is at most one such check in the worker pool. The main loop keeps the
-//! remaining URIs pending so repeated edits coalesce without holding snapshots.
+//! diagnostics on open text files, it keeps a set of URIs that need a report.
+//! Repeated edits coalesce and at most one check runs at a time. If `Jobs` is
+//! full, the main loop waits for a `Capacity` wakeup alongside incoming messages.
+//! Each worker signals when it takes a job, even if the job was cancelled.
+//! Wakeups coalesce, so the main loop always checks capacity before dispatch.
 //!
 //! The worker releases its database handle and returns the report through
 //! `Actions`. The main loop publishes only if the document still needs a report

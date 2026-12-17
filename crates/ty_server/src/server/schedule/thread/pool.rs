@@ -29,6 +29,7 @@ pub(crate) struct Pool {
     // so that the channel is actually closed
     // before we join the worker threads!
     job_sender: Sender<Job>,
+    capacity_available: Receiver<()>,
     _handles: Vec<JoinHandle>,
 }
 
@@ -38,12 +39,20 @@ struct Job {
 }
 
 impl Pool {
+    /// Returns a wakeup when the queue is full. A wakeup can be stale, so
+    /// the caller must check for space again before building a task.
+    pub(crate) fn capacity_wakeup(&self) -> Option<Receiver<()>> {
+        self.job_sender
+            .is_full()
+            .then(|| self.capacity_available.clone())
+    }
+
     /// Reserves space for one job, returning `Full` before the caller builds the work.
     pub(crate) fn spawn(
         &mut self,
         priority: ThreadPriority,
     ) -> Result<PendingJob<'_>, TrySendError<()>> {
-        if self.job_sender.len() >= MAX_QUEUED_REQUESTS {
+        if self.job_sender.is_full() {
             return Err(TrySendError::Full(()));
         }
         Ok(PendingJob {
@@ -52,25 +61,13 @@ impl Pool {
         })
     }
 
-    /// Reserves the slot that remains available even when the request queue is full.
-    pub(crate) fn spawn_follow_up(&mut self) -> Result<PendingJob<'_>, TrySendError<()>> {
-        if self.job_sender.is_full() {
-            return Err(TrySendError::Full(()));
-        }
-        Ok(PendingJob {
-            sender: &mut self.job_sender,
-            priority: ThreadPriority::Worker,
-        })
-    }
-
     pub(crate) fn new(threads: NonZeroUsize) -> Pool {
         const INITIAL_PRIORITY: ThreadPriority = ThreadPriority::Worker;
 
         let threads = usize::from(threads);
 
-        // Requests can fail when the queue fills. Reserve one extra slot for the
-        // single outstanding notification follow-up, which has no error response.
-        let (job_sender, job_receiver) = crossbeam::channel::bounded(MAX_QUEUED_REQUESTS + 1);
+        let (job_sender, job_receiver) = crossbeam::channel::bounded(MAX_QUEUED_REQUESTS);
+        let (notify, capacity_available) = crossbeam::channel::bounded(1);
 
         let mut handles = Vec::with_capacity(threads);
         for i in 0..threads {
@@ -79,9 +76,12 @@ impl Pool {
                 .name(format!("ty:worker:{i}"))
                 .spawn({
                     let job_receiver: Receiver<Job> = job_receiver.clone();
+                    let notify = notify.clone();
                     move || {
                         let mut current_priority = INITIAL_PRIORITY;
                         for job in job_receiver {
+                            // Even a cancelled job that sends no response frees a slot.
+                            let _ = notify.try_send(());
                             if job.requested_priority != current_priority {
                                 job.requested_priority.apply_to_current_thread();
                                 current_priority = job.requested_priority;
@@ -123,6 +123,7 @@ impl Pool {
         Pool {
             _handles: handles,
             job_sender,
+            capacity_available,
         }
     }
 }
@@ -156,7 +157,7 @@ impl PendingJob<'_> {
         let queued = sender.len();
         if queued != 0 && queued.is_multiple_of(256) {
             tracing::info!(
-                "{queued} requests are waiting for a worker. The request limit is {MAX_QUEUED_REQUESTS}."
+                "{queued} requests are waiting for a worker. The queue can hold up to {MAX_QUEUED_REQUESTS}."
             );
         }
         Ok(())
@@ -166,31 +167,39 @@ impl PendingJob<'_> {
 #[cfg(test)]
 mod tests {
     use std::num::NonZeroUsize;
+    use std::time::Duration;
 
-    use crossbeam::channel::{TrySendError, bounded};
+    use anyhow::Context;
+    use crossbeam::channel::bounded;
 
     use super::{MAX_QUEUED_REQUESTS, Pool, ThreadPriority};
 
     #[test]
-    fn a_full_request_queue_still_accepts_a_notification_follow_up() -> anyhow::Result<()> {
+    fn full_queue_wakes_the_main_loop_on_the_next_dequeue() -> anyhow::Result<()> {
         let mut pool = Pool::new(NonZeroUsize::MIN);
-        let (ready, started) = bounded(0);
         let (release, wait) = bounded::<()>(0);
+        let (started, ready) = bounded(0);
         pool.spawn(ThreadPriority::Worker)?.run(move || {
-            let _ = ready.send(());
+            let _ = started.send(());
             let _ = wait.recv();
         })?;
-        started.recv()?;
+        ready.recv()?;
 
-        for _ in 0..MAX_QUEUED_REQUESTS {
+        // Block the next job too, so only its dequeue can wake the main loop.
+        let (finish, wait) = bounded::<()>(0);
+        pool.spawn(ThreadPriority::Worker)?.run(move || {
+            let _ = wait.recv();
+        })?;
+        for _ in 1..MAX_QUEUED_REQUESTS {
             pool.spawn(ThreadPriority::Worker)?.run(|| {})?;
         }
-        assert!(matches!(
-            pool.spawn(ThreadPriority::Worker),
-            Err(TrySendError::Full(()))
-        ));
-        pool.spawn_follow_up()?.run(|| {})?;
+
+        let wakeup = pool.capacity_wakeup().context("expected a full queue")?;
+        let _ = wakeup.try_recv(); // Discard the wakeup from the first job.
         drop(release);
+        wakeup.recv_timeout(Duration::from_secs(5))?;
+        assert!(pool.capacity_wakeup().is_none());
+        drop(finish);
         Ok(())
     }
 }

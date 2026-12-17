@@ -24,7 +24,7 @@ mod script_progress;
 use crate::session::client::Client;
 pub(crate) use api::Error;
 pub(crate) use api::{
-    PendingDiagnostics, publish_all_document_diagnostics, publish_diagnostics_now,
+    PendingDiagnostics, publish_all_document_diagnostics, publish_diagnostics,
     publish_settings_diagnostics,
 };
 pub(crate) use lazy_work_done_progress::LazyWorkDoneProgress;

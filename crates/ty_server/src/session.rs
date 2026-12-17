@@ -41,7 +41,7 @@ use crate::db::Db as _;
 use crate::document::{DocumentKey, DocumentVersion, LanguageId, NotebookDocument};
 use crate::server::{
     Action, LazyWorkDoneProgress, PendingDiagnostics, ScriptProgress,
-    publish_all_document_diagnostics, publish_diagnostics_now, publish_settings_diagnostics,
+    publish_all_document_diagnostics, publish_diagnostics, publish_settings_diagnostics,
 };
 use crate::session::client::Client;
 use crate::session::file_watcher::LspFileWatcher;
@@ -337,7 +337,7 @@ impl Session {
                 if let Some(document) = project.db.document(file) {
                     let document = OpenDocumentHandle::from_document(document);
                     self.pending_diagnostics.remove(document.uri());
-                    publish_diagnostics_now(&document, self, client);
+                    publish_diagnostics(&document, self, client);
                 }
             }
         }
@@ -717,15 +717,7 @@ impl Session {
             // for an open file without changing its document version.
             self.bump_revision();
             if !diagnostic_mode.is_open_files_only() {
-                // A workspace report can outlive its document. Finish pending reports
-                // now, before a close can remove the document from the index.
-                for uri in self.pending_diagnostics.take_documents() {
-                    if diagnostic_mode.is_workspace()
-                        && let Ok(document) = self.open_document_handle(&uri)
-                    {
-                        publish_diagnostics_now(&document, self, client);
-                    }
-                }
+                PendingDiagnostics::flush(self, client);
             }
         }
 

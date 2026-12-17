@@ -39,15 +39,19 @@ def foo() -> str:
     Ok(())
 }
 
+fn push_diagnostics_server() -> Result<TestServer> {
+    Ok(TestServerBuilder::new()?
+        .with_workspace(SystemPath::new("src"), None)?
+        .enable_pull_diagnostics(false)
+        .build()
+        .wait_until_workspaces_are_initialized())
+}
+
 #[test]
 fn opening_another_document_preserves_both_diagnostic_reports() -> Result<()> {
     let foo = SystemPath::new("src/foo.py");
     let bar = SystemPath::new("src/bar.py");
-    let mut server = TestServerBuilder::new()?
-        .with_workspace(SystemPath::new("src"), None)?
-        .enable_pull_diagnostics(false)
-        .build()
-        .wait_until_workspaces_are_initialized();
+    let mut server = push_diagnostics_server()?;
 
     // Opening bar can cancel the check for foo even though foo hasn't changed.
     server.open_text_document(foo, "x: str = 1", 1);
@@ -66,11 +70,7 @@ fn opening_another_document_preserves_both_diagnostic_reports() -> Result<()> {
 fn rapid_edits_publish_the_latest_diagnostics_for_each_document() -> Result<()> {
     let foo = SystemPath::new("src/foo.py");
     let bar = SystemPath::new("src/bar.py");
-    let mut server = TestServerBuilder::new()?
-        .with_workspace(SystemPath::new("src"), None)?
-        .enable_pull_diagnostics(false)
-        .build()
-        .wait_until_workspaces_are_initialized();
+    let mut server = push_diagnostics_server()?;
 
     server.open_text_document(foo, "x: str = 1", 1);
     server.open_text_document(bar, "y: int = 2", 1);
@@ -104,11 +104,7 @@ fn rapid_edits_publish_the_latest_diagnostics_for_each_document() -> Result<()> 
 #[test]
 fn reopening_with_the_same_version_publishes_new_diagnostics_after_clear() -> Result<()> {
     let foo = SystemPath::new("src/foo.py");
-    let mut server = TestServerBuilder::new()?
-        .with_workspace(SystemPath::new("src"), None)?
-        .enable_pull_diagnostics(false)
-        .build()
-        .wait_until_workspaces_are_initialized();
+    let mut server = push_diagnostics_server()?;
 
     server.open_text_document(foo, "x: str = 1", 1);
     server.close_text_document(foo);

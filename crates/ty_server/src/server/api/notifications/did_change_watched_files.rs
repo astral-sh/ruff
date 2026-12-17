@@ -1,10 +1,9 @@
 use crate::document::DocumentKey;
+use crate::server::Result;
 use crate::server::api::diagnostics::{
     publish_all_document_diagnostics, publish_settings_diagnostics,
 };
-use crate::server::api::traits::{
-    NotificationHandler, NotificationResult, SyncNotificationHandler,
-};
+use crate::server::api::traits::{NotificationHandler, SyncNotificationHandler};
 use crate::session::Session;
 use crate::session::client::Client;
 use crate::system::AnySystemPath;
@@ -23,7 +22,7 @@ impl SyncNotificationHandler for DidChangeWatchedFiles {
         session: &mut Session,
         client: &Client,
         params: types::DidChangeWatchedFilesParams,
-    ) -> NotificationResult {
+    ) -> Result<()> {
         let mut changes = Vec::new();
         let system = session.system();
 
@@ -67,7 +66,7 @@ impl SyncNotificationHandler for DidChangeWatchedFiles {
         }
 
         if changes.is_empty() {
-            return Ok(None);
+            return Ok(());
         }
 
         let client_capabilities = session.client_capabilities();
@@ -93,6 +92,6 @@ impl SyncNotificationHandler for DidChangeWatchedFiles {
             client.send_request::<types::InlayHintRefreshRequest>(session, (), |_, ()| {});
         }
 
-        Ok(None)
+        Ok(())
     }
 }

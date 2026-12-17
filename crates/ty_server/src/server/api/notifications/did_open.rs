@@ -1,10 +1,9 @@
 use lsp_types::{DidOpenTextDocumentNotification, DidOpenTextDocumentParams, TextDocumentItem};
 
 use crate::TextDocument;
-use crate::server::api::diagnostics::publish_diagnostics_if_needed;
-use crate::server::api::traits::{
-    NotificationHandler, NotificationResult, SyncNotificationHandler,
-};
+use crate::server::Result;
+use crate::server::api::diagnostics::schedule_diagnostics;
+use crate::server::api::traits::{NotificationHandler, SyncNotificationHandler};
 use crate::session::Session;
 use crate::session::client::Client;
 
@@ -19,7 +18,7 @@ impl SyncNotificationHandler for DidOpenTextDocumentHandler {
         session: &mut Session,
         client: &Client,
         params: DidOpenTextDocumentParams,
-    ) -> NotificationResult {
+    ) -> Result<()> {
         let DidOpenTextDocumentParams {
             text_document:
                 TextDocumentItem {
@@ -32,6 +31,8 @@ impl SyncNotificationHandler for DidOpenTextDocumentHandler {
 
         let text_doc = TextDocument::new(uri, text, version, language_id);
         let document = session.open_text_document(client, text_doc);
-        Ok(publish_diagnostics_if_needed(&document, session, client))
+        schedule_diagnostics(&document, session, client);
+
+        Ok(())
     }
 }

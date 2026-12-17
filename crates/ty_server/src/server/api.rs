@@ -1,5 +1,5 @@
 use crate::server::Action;
-use crate::server::schedule::{BackgroundWork, Task};
+use crate::server::schedule::Task;
 use crate::session::{DocumentSnapshot, Session};
 use anyhow::anyhow;
 use lsp_server as server;
@@ -21,7 +21,7 @@ use self::traits::{NotificationHandler, RequestHandler};
 use super::{Result, schedule::BackgroundSchedule};
 use crate::session::client::Client;
 pub(crate) use diagnostics::{
-    PendingDiagnostics, PushDiagnostics, publish_all_document_diagnostics, publish_diagnostics_now,
+    PendingDiagnostics, PushDiagnostics, publish_all_document_diagnostics, publish_diagnostics,
     publish_settings_diagnostics,
 };
 use ruff_db::panic::PanicError;
@@ -306,7 +306,7 @@ where
     };
     Ok(Task::background(
         schedule,
-        R::salsa_cancellation_error,
+        Some(R::salsa_cancellation_error),
         build,
     ))
 }
@@ -380,7 +380,7 @@ where
     };
     Ok(Task::background(
         schedule,
-        R::salsa_cancellation_error,
+        Some(R::salsa_cancellation_error),
         build,
     ))
 }
@@ -429,24 +429,28 @@ fn sync_notification_task<N: traits::SyncNotificationHandler>(
     notif: server::Notification,
 ) -> Result<Task> {
     let (id, params) = cast_notification::<N>(notif)?;
-    Ok(Task::sync_with_follow_up(move |session, client| {
+    Ok(Task::sync(move |session, client| {
         let _span = tracing::debug_span!("notification", method = %N::METHOD).entered();
-        let follow_up = match N::run(session, client, params) {
-            Ok(follow_up) => follow_up,
-            Err(err) => {
-                tracing::error!("An error occurred while running {id}: {err}");
-                client.show_error_message(format!(
-                    "ty encountered a problem. {}",
-                    session.client_name().log_guidance()
-                ));
-                return None;
-            }
-        };
+        if let Err(err) = N::run(session, client, params) {
+            tracing::error!("An error occurred while running {id}: {err}");
+            client.show_error_message(format!(
+                "ty encountered a problem. {}",
+                session.client_name().log_guidance()
+            ));
 
-        // Resume a pending workspace diagnostic long poll if the notification changed the revision.
+            return;
+        }
+
+        // If there's a pending workspace diagnostic long-polling request,
+        // resume it, but only if the session revision changed (e.g. because some document changed).
         session.resume_suspended_workspace_diagnostic_request(client);
-        follow_up
     }))
+}
+
+/// Returns work left pending by earlier tasks. Capture a fresh snapshot only
+/// when the scheduler can dispatch it immediately.
+pub(super) fn next_background_task(session: &mut Session) -> Option<Task> {
+    PendingDiagnostics::next_task(session)
 }
 
 #[derive(Debug)]
@@ -462,8 +466,8 @@ fn background_document_task<T: 'static>(
     snapshot: DocumentSnapshot,
     compute: fn(&ProjectDatabase, &DocumentSnapshot) -> T,
     finish: impl FnOnce(TaskResult<T>) -> Action + Send + 'static,
-) -> BackgroundWork {
-    Box::new(move |session| {
+) -> Task {
+    Task::background(BackgroundSchedule::Worker, None, move |session| {
         let db = session
             .project_db(snapshot.document().notebook_or_file_path())
             .clone();

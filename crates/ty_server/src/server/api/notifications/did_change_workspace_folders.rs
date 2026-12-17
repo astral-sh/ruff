@@ -1,8 +1,7 @@
 use lsp_types::{self as types, DidChangeWorkspaceFoldersNotification};
 
-use crate::server::api::traits::{
-    NotificationHandler, NotificationResult, SyncNotificationHandler,
-};
+use crate::server::Result;
+use crate::server::api::traits::{NotificationHandler, SyncNotificationHandler};
 use crate::session::Session;
 use crate::session::client::Client;
 
@@ -17,7 +16,7 @@ impl SyncNotificationHandler for DidChangeWorkspaceFoldersHandler {
         session: &mut Session,
         client: &Client,
         params: types::DidChangeWorkspaceFoldersParams,
-    ) -> NotificationResult {
+    ) -> Result<()> {
         let format_workspace_folders = |folders: &[lsp_types::WorkspaceFolder]| -> String {
             if folders.is_empty() {
                 "<empty>".to_string()
@@ -77,6 +76,6 @@ impl SyncNotificationHandler for DidChangeWorkspaceFoldersHandler {
         if added_workspace_folder {
             session.request_uninitialized_workspace_folder_configurations(client);
         }
-        Ok(None)
+        Ok(())
     }
 }

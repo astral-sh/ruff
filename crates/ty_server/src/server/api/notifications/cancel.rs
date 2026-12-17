@@ -2,9 +2,8 @@ use lsp_server::RequestId;
 use lsp_types::CancelNotification;
 use lsp_types::CancelParams;
 
-use crate::server::api::traits::{
-    NotificationHandler, NotificationResult, SyncNotificationHandler,
-};
+use crate::server::Result;
+use crate::server::api::traits::{NotificationHandler, SyncNotificationHandler};
 use crate::session::Session;
 use crate::session::client::Client;
 
@@ -15,7 +14,7 @@ impl NotificationHandler for CancelNotificationHandler {
 }
 
 impl SyncNotificationHandler for CancelNotificationHandler {
-    fn run(session: &mut Session, client: &Client, params: CancelParams) -> NotificationResult {
+    fn run(session: &mut Session, client: &Client, params: CancelParams) -> Result<()> {
         let id: RequestId = match params.id {
             lsp_types::Id::Int(id) => id.into(),
             lsp_types::Id::String(id) => id.into(),
@@ -23,6 +22,6 @@ impl SyncNotificationHandler for CancelNotificationHandler {
 
         client.cancel(session, id);
 
-        Ok(None)
+        Ok(())
     }
 }

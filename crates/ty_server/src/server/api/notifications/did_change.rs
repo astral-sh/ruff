@@ -4,11 +4,10 @@ use lsp_types::{
     VersionedTextDocumentIdentifier,
 };
 
+use crate::server::Result;
 use crate::server::api::LSPResult;
-use crate::server::api::diagnostics::publish_diagnostics_if_needed;
-use crate::server::api::traits::{
-    NotificationHandler, NotificationResult, SyncNotificationHandler,
-};
+use crate::server::api::diagnostics::schedule_diagnostics;
+use crate::server::api::traits::{NotificationHandler, SyncNotificationHandler};
 use crate::session::Session;
 use crate::session::client::Client;
 
@@ -23,7 +22,7 @@ impl SyncNotificationHandler for DidChangeTextDocumentHandler {
         session: &mut Session,
         client: &Client,
         params: DidChangeTextDocumentParams,
-    ) -> NotificationResult {
+    ) -> Result<()> {
         let DidChangeTextDocumentParams {
             text_document:
                 VersionedTextDocumentIdentifier {
@@ -41,6 +40,8 @@ impl SyncNotificationHandler for DidChangeTextDocumentHandler {
             .update_text_document(session, client, content_changes, version)
             .with_failure_code(ErrorCode::InternalError)?;
 
-        Ok(publish_diagnostics_if_needed(&document, session, client))
+        schedule_diagnostics(&document, session, client);
+
+        Ok(())
     }
 }

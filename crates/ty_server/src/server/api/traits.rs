@@ -10,8 +10,8 @@
 //! the execution model of the handler.
 //!
 //! [`SyncRequestHandler`] and [`SyncNotificationHandler`] run on the main loop with
-//! mutable access to the [`Session`]. A notification can return work to run in the
-//! background after updating the session.
+//! mutable access to the [`Session`]. Notifications can leave work pending for the
+//! main loop to schedule in the background.
 //!
 //! [`BackgroundDocumentRequestHandler`] operates on a snapshot of a single document.
 //! [`BackgroundRequestHandler`] operates on a snapshot of the entire session, including
@@ -28,7 +28,6 @@
 //! See the `./requests` and `./notifications` directories for concrete implementations of these
 //! traits in action.
 
-use crate::server::schedule::BackgroundWork;
 use crate::session::client::Client;
 use crate::session::{DocumentSnapshot, Session, SessionSnapshot};
 use lsp_server::RequestId;
@@ -174,9 +173,6 @@ pub(super) trait NotificationHandler {
         <<Self as NotificationHandler>::NotificationType>::METHOD;
 }
 
-/// An optional background task to run after the notification updates the session.
-pub(super) type NotificationResult = super::Result<Option<BackgroundWork>>;
-
 /// A notification handler that needs mutable access to the session.
 ///
 /// This will block the main message receiver loop, meaning that no incoming requests or
@@ -187,5 +183,5 @@ pub(super) trait SyncNotificationHandler: NotificationHandler {
         session: &mut Session,
         client: &Client,
         params: <<Self as NotificationHandler>::NotificationType as Notification>::Params,
-    ) -> NotificationResult;
+    ) -> super::Result<()>;
 }
