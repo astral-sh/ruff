@@ -9,8 +9,8 @@ avoiding false positives on cases such as `if DEBUG:` where `DEBUG = 0` or `DEBU
 constant.
 
 The remaining cases -- where the inferred type is assignable to `int`, or only short-circuit
-evaluation makes the condition's truthiness fixed -- are covered by a separate, stricter rule
-(`redundant-condition-strict`).
+evaluation or the value of a numeric literal makes the condition's truthiness fixed -- are covered
+by a separate, stricter rule (`redundant-condition-strict`).
 
 ```toml
 [environment]
@@ -4926,7 +4926,7 @@ help: Replace this `elif` with an `else` branch that asserts the condition to be
 
 <!-- fmt:on -->
 
-## `if` and `while` conditions that use AST literal bools or ints
+## `if` and `while` conditions that use AST literal bools or numbers
 
 We maintain a special case for `while` loops, since `while True:` and `while 1:` are common idioms
 used to create infinite loops in Python code. Complaining that the conditions `True` and `1` are
@@ -4966,6 +4966,12 @@ if True:  # ok
 
 if 2:  # ok
     pass
+
+if 0.0:  # ok
+    pass
+
+if 1j:  # ok
+    pass
 ```
 
 `assert None` also comes up unexpectedly often in certain ecosystem projects to assert an
@@ -4978,10 +4984,11 @@ assert None  # ok
 ## Defensive assertions
 
 Assertion tests and their subexpressions are exempt from both rules when their inferred value type
-is a subtype of `bool` or `int`, or when their truthiness is fixed only by short-circuit evaluation.
-Other always-truthy or always-falsy values remain eligible for the ordinary rule, or the strict rule
-if they contain a walrus expression. These exemptions avoid false positives on defensive assertions
-such as the following, which are common in well written Python code:
+is a subtype of `bool` or `int`, or when their truthiness is fixed only by short-circuit evaluation
+or the values of numeric literals. Other always-truthy or always-falsy values remain eligible for
+the ordinary rule, or the strict rule if they contain a walrus expression. These exemptions avoid
+false positives on defensive assertions such as the following, which are common in well written
+Python code:
 
 ```py
 def f(x: str, y: str | int, z: str | int | bytes):

@@ -97,6 +97,17 @@ Even when an integer literal is too large for ty to infer a literal type, we kno
 ```py
 reveal_type(9223372036854775808)  # revealed: int
 reveal_type(not 9223372036854775808)  # revealed: Literal[False]
+reveal_type(2 if 9223372036854775808 else 1)  # revealed: Literal[2]
+reveal_type(1 if not 9223372036854775808 else 2)  # revealed: Literal[2]
+```
+
+## Float and imaginary literals
+
+When the operand of `not` is a float or imaginary literal, ty knows whether it's zero.
+
+```py
+reveal_type(not 0.5)  # revealed: Literal[False]
+reveal_type(not 0j)  # revealed: Literal[True]
 ```
 
 ## Boolean literal

@@ -11458,16 +11458,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         // fallback to the generalized `match` on the types provided by `self.infer_unary_expression_type()`
         if let ast::Expr::NumberLiteral(literal) = &*unary.operand {
             match &unary.op {
+                // Either + or - preserves the built-in `float` or `complex` type of a float/complex
+                // literal, so we improve precision here by directly returning the operand type. The
+                // `float` return  annotation on `float.__pos__` and `float.__neg__`, for example,
+                // would also admit `int`.
                 ast::UnaryOp::UAdd => return operand_type,
-                ast::UnaryOp::Invert => {}
-                ast::UnaryOp::Not => {
-                    return match &literal.value {
-                        ast::Number::Complex { .. } | ast::Number::Float(_) => {
-                            KnownClass::Bool.to_instance(self.db(), self.program_environment())
-                        }
-                        ast::Number::Int(int) => Type::bool_literal(int.as_u8() == Some(0)),
-                    };
-                }
                 ast::UnaryOp::USub => {
                     return match &literal.value {
                         ast::Number::Float(_) | ast::Number::Complex { .. } => operand_type,
@@ -11480,6 +11475,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                             }),
                     };
                 }
+                ast::UnaryOp::Not => return Type::bool_literal(literal.value.is_equal_to_zero()),
+                ast::UnaryOp::Invert => {}
             }
         }
 

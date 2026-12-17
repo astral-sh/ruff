@@ -1399,29 +1399,13 @@ impl Truthiness {
                     Self::Truthy
                 }
             }
-            Expr::NumberLiteral(ast::ExprNumberLiteral { value, .. }) => match value {
-                ast::Number::Int(int) => {
-                    if *int == 0 {
-                        Self::Falsey
-                    } else {
-                        Self::Truthy
-                    }
+            Expr::NumberLiteral(ast::ExprNumberLiteral { value, .. }) => {
+                if value.is_equal_to_zero() {
+                    Self::Falsey
+                } else {
+                    Self::Truthy
                 }
-                ast::Number::Float(float) => {
-                    if *float == 0.0 {
-                        Self::Falsey
-                    } else {
-                        Self::Truthy
-                    }
-                }
-                ast::Number::Complex { real, imag, .. } => {
-                    if *real == 0.0 && *imag == 0.0 {
-                        Self::Falsey
-                    } else {
-                        Self::Truthy
-                    }
-                }
-            },
+            }
             Expr::BooleanLiteral(ast::ExprBooleanLiteral { value, .. }) => {
                 if *value {
                     Self::True

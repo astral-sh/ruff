@@ -2714,6 +2714,17 @@ pub enum Number {
     Complex { real: f64, imag: f64 },
 }
 
+impl Number {
+    /// Return `true` if `self` represents a number that compares equal to `0` at runtime.
+    pub fn is_equal_to_zero(&self) -> bool {
+        match self {
+            Number::Int(int) => *int == 0,
+            Number::Float(f) => *f == 0.0,
+            Number::Complex { real, imag } => *real == 0.0 && *imag == 0.0,
+        }
+    }
+}
+
 impl ExprName {
     pub fn id(&self) -> &Name {
         &self.id
