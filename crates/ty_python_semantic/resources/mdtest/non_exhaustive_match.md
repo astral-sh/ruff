@@ -588,7 +588,7 @@ error[non-exhaustive-match]: Match is not exhaustive: value `1` is not covered
 4 |     match value:  # snapshot: non-exhaustive-match
   |           ^^^^^ Subject has type `Literal[1, 2]`
 5 |         case 1 if flag:
-  |                   ---- note: ty does not count a `case` toward exhaustiveness if its guard may be false
+  |                   ---- note: ty may not count a `case` toward exhaustiveness if its guard may be false
 info: This `match` would be exhaustive without guards
 help: Add a `case` branch for the remaining value
    |
@@ -670,7 +670,7 @@ error[non-exhaustive-match]: Match is not exhaustive: objects of type `int` are 
 38 |     match value:  # snapshot: non-exhaustive-match
    |           ^^^^^ Subject has type `int`
 39 |         case n if n >= 0:
-   |                   ------ note: ty does not count a `case` toward exhaustiveness if its guard may be false
+   |                   ------ note: ty may not count a `case` toward exhaustiveness if its guard may be false
 info: This `match` would be exhaustive without guards
 help: Add a `case` branch for the remaining values
    |
@@ -747,7 +747,7 @@ error[non-exhaustive-match]: Match is not exhaustive: values `2` and `3` are not
 73 |         case 1:
 74 |             pass
 75 |         case 2 if second:
-   |                   ------ note: ty does not count a `case` toward exhaustiveness if its guard may be false
+   |                   ------ note: ty may not count a `case` toward exhaustiveness if its guard may be false
 info: This `match` would be exhaustive without guards
 help: Add `case` branches for the remaining values
    |
@@ -772,6 +772,32 @@ def changing_subject(value: int | str, again: bool) -> None:
                 value = 1
             case int():
                 value = 0
+```
+
+The wildcard matches every value, but `value is None` lets only `None` enter the first case. That
+leaves only integers for `case int()`.
+
+```py
+def guarded_none(value: int | None) -> int:
+    match value:  # ok
+        case _ if value is None:
+            return 0
+        case int():
+            return value
+```
+
+A string would satisfy `value is not None`, but it never reaches that guard because it doesn't match
+`int() | None`. The first case handles integers and the second handles `None`, leaving only strings
+uncovered.
+
+```py
+def guarded_alternatives(value: int | str | None) -> None:
+    # error: [non-exhaustive-match] "objects of type `str` are not covered"
+    match value:
+        case int() | None if value is not None:
+            pass
+        case None:
+            pass
 ```
 
 ### Unreachable matches
@@ -2673,7 +2699,7 @@ error[non-exhaustive-match]: Match is not exhaustive: values `1` and `2` are not
   ::: src/mdtest_snippet.py:97:19
    |
 97 |         case 2 if allow_two:
-   |                   --------- note: ty does not count a `case` toward exhaustiveness if its guard may be false
+   |                   --------- note: ty may not count a `case` toward exhaustiveness if its guard may be false
 info: This `match` would be exhaustive without guards
 help: Add `case` branches for the remaining values
     |

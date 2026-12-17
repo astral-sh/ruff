@@ -411,6 +411,31 @@ def match_non_exhaustive_literal_or_pattern(v: Literal[Color.RED, Color.GREEN, C
             assert_never(v)  # error: [type-assertion-failure]
 ```
 
+Here, `case _ if value is Color.RED` handles `Color.RED`. The second pattern covers both remaining
+members, so the function always returns an integer.
+
+```py
+def match_guarded_subset(value: Literal[Color.RED, Color.GREEN, Color.BLUE]) -> int:
+    match value:
+        case _ if value is Color.RED:
+            return 1
+        case Color.GREEN | Color.BLUE:
+            return 2
+```
+
+If we also guard `Color.GREEN | Color.BLUE`, either member can reach the end of the function when
+`flag` is false. The function then implicitly returns `None`.
+
+```py
+# error: [invalid-implicit-return]
+def match_guarded_remainder(value: Literal[Color.RED, Color.GREEN, Color.BLUE], flag: bool) -> int:
+    match value:
+        case _ if value is Color.RED:
+            return 1
+        case Color.GREEN | Color.BLUE if flag:
+            return 2
+```
+
 ## `isinstance` checks
 
 ```toml

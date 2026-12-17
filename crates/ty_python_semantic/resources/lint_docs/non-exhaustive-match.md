@@ -55,10 +55,12 @@ def describe_north(direction: Direction) -> None:
 
 ## Known issues
 
-A guard can prevent a `case` from running even when its pattern matches. ty currently counts a
-guarded `case` toward exhaustiveness only if it can prove that the guard always succeeds when the
-pattern matches. Here, every integer satisfies one of the two guards, but ty does not currently
-attempt to combine the comparisons to prove that the `match` is exhaustive.
+A guard can prevent a `case` from running even when its pattern matches. ty can use some guards to
+determine which values a `case` handles. For example, in a `match` on `value`, ty knows that
+`case _ if value is None` handles `None`.
+
+ty cannot always prove that guards cover every possibility. Here, every integer satisfies one of the
+two guards, but ty cannot combine the comparisons to prove that the `match` is exhaustive.
 
 ```py
 def describe_sign(value: int) -> None:

@@ -141,6 +141,32 @@ def ambiguous_guard(value: int | str, flag: bool) -> None:
             reveal_type(value)  # revealed: int | str
 ```
 
+In `case _ if value is None`, the wildcard always matches. The next case can only run when the guard
+fails, so both `value` and `remaining` have type `int`.
+
+```py
+def guard_narrows_subject(value: int | None) -> int:
+    match value:
+        case _ if value is None:
+            return 0
+        case remaining:
+            reveal_type(value)  # revealed: int
+            reveal_type(remaining)  # revealed: int
+            return remaining
+```
+
+If the pattern can fail, the next case also receives values that never reached the guard. Here,
+strings fail the pattern and `None` fails the guard.
+
+```py
+def refutable_pattern(value: int | str | None) -> None:
+    match value:
+        case int() | None if value is not None:
+            pass
+        case remaining:
+            reveal_type(remaining)  # revealed: str | None
+```
+
 ## Previous patterns with short-circuit guards
 
 When a guard is evaluated directly as a condition, short-circuiting can determine its outcome even
@@ -228,8 +254,8 @@ def guard_using_comparison(value: Literal[1, 2]) -> None:
 
 ## Multiple previous guarded patterns
 
-With multiple preceding guarded cases, only a pattern whose guard is always true excludes values
-from a later capture.
+Here, none of the guards narrow the subject, so only the pattern with an always-true guard excludes
+values from the final capture.
 
 ```py
 def mixed_guards(value: int | str | bytes, flag: bool) -> None:
@@ -3627,6 +3653,18 @@ def narrow_after_capture(value: int | str | bytes) -> None:
             reveal_type(value)  # revealed: bytes
 ```
 
+The failed guard can also narrow the subject for a later pattern. Here, only the tuple containing an
+integer reaches `case [item]`.
+
+```py
+def narrow_after_element_check(value: tuple[int] | tuple[str]) -> None:
+    match value:
+        case value if isinstance(value[0], str):
+            pass
+        case [item]:
+            reveal_type(item)  # revealed: int
+```
+
 ### Constrained `as` patterns
 
 If the first pattern matches but its guard fails, the captured integer cannot reach the string case.
@@ -3678,6 +3716,18 @@ def reassign_capture(value: int | str, flag: bool) -> None:
             return
         case int():
             reveal_type(value)  # revealed: Literal["changed"]
+```
+
+Conversely, a failed guard can narrow the new binding without narrowing the saved subject.
+
+```py
+def reassign_subject(value: int | None, replacement: int | None) -> None:
+    match value:
+        case _ if (value := replacement) is None:
+            pass
+        case remaining:
+            reveal_type(value)  # revealed: int
+            reveal_type(remaining)  # revealed: int | None
 ```
 
 ### Member subjects
