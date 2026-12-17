@@ -1352,6 +1352,7 @@ results in `Unknown`, even though the `bytes` overload is preserved in the chain
 reveal_type(f(1))  # revealed: int
 reveal_type(f("one"))  # revealed: Unknown
 reveal_type(f(b""))  # revealed: Unknown
+f(extra=True)  # ok
 ```
 
 We currently implement the same behavior when the inferred type of the decorated overload is a union
