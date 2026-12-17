@@ -293,8 +293,12 @@ mod merge {
         symbols
     }
 
-    /// Scratch space for merging members with the same name. All indices are
-    /// relative to the start of the group.
+    /// Scratch space for a *candidate* group of symbols that may form a re-export chain.
+    ///
+    /// The symbols share a name but may be unrelated. Some, all or none of these
+    /// symbols may get merged together.
+    ///
+    /// All indices are relative to the start of the group.
     #[derive(Default)]
     struct Group {
         /// Members introduced by an import.
@@ -390,6 +394,10 @@ mod merge {
         /// explicit stack since the length of a chain depends on user code.
         fn find_reexports(&mut self, members: &[AllSymbolInfo<'_>], origin: usize) {
             self.reachable.clear();
+
+            // Starting from the original definition, find all members of this group
+            // imported directly from its module. Repeat for each newly discovered
+            // re-export until we've found all transitive re-exports.
             self.stack.push(origin);
             while let Some(index) = self.stack.pop() {
                 let module = members[index].module_name();
