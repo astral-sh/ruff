@@ -62,3 +62,7 @@ crates/ruff_linter/resources/mdtest/pyflakes/unused-import-whitespace.md whitesp
 
 # RUF054 accepts an unindented form feed followed by two spaces.
 crates/ruff_linter/resources/mdtest/ruff/indented-form-feed.md whitespace=-blank-at-eol
+
+# The formatter preserves significant trailing whitespace in doctest expected output.
+crates/ruff_python_formatter/resources/test/fixtures/ruff/docstring_doctest_expected_output.py whitespace=-blank-at-eol
+crates/ruff_python_formatter/tests/snapshots/format@docstring_doctest_expected_output.py.snap whitespace=-blank-at-eol

@@ -200,6 +200,7 @@ pub(crate) fn format(normalized: &NormalizedString, f: &mut PyFormatter) -> Form
         already_normalized,
         quote_char: quotes.quote_char,
         code_example: CodeExample::default(),
+        doctest_tracker: DoctestTracker::default(),
     }
     .add_iter(lines)?;
 
@@ -226,6 +227,91 @@ fn contains_unescaped_newline(haystack: &str) -> bool {
     }
 
     false
+}
+
+/// Splits a doctest primary prompt line into its indentation and code.
+///
+/// Prompts must be followed by an ASCII space character.[1]
+///
+/// [1]: https://github.com/python/cpython/blob/0ff6368519ed7542ad8b443de01108690102420a/Lib/doctest.py#L809-L812
+fn split_doctest_ps1(line: &str) -> Option<(&str, &str)> {
+    let trim_start = line.trim_start();
+    let code = trim_start.strip_prefix(">>> ")?;
+    let indent_len = line
+        .len()
+        .checked_sub(trim_start.len())
+        .expect("suffix is <= original");
+    Some((&line[..indent_len], code))
+}
+
+/// Returns the code after a valid doctest continuation prompt matching `ps1_indent`.
+///
+/// Continuation prompts must have the same indentation as their corresponding primary prompt[1]
+/// and be followed by an ASCII space character unless they are otherwise empty[2].
+///
+/// [1]: https://github.com/python/cpython/blob/0ff6368519ed7542ad8b443de01108690102420a/Lib/doctest.py#L733
+/// [2]: https://github.com/python/cpython/blob/0ff6368519ed7542ad8b443de01108690102420a/Lib/doctest.py#L809-L812
+fn doctest_ps2_code<'a>(line: &'a str, ps1_indent: &str) -> Option<&'a str> {
+    let (ps2_indent, ps2_after) = line.split_once("...")?;
+    if ps1_indent != ps2_indent {
+        return None;
+    }
+    match ps2_after.strip_prefix(' ') {
+        None if ps2_after.is_empty() => Some(""),
+        None => None,
+        Some(code) => Some(code),
+    }
+}
+
+/// Tracks whether a docstring line is part of a doctest's expected output.
+#[derive(Debug, Default)]
+struct DoctestTracker<'src> {
+    state: DoctestTrackerState<'src>,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+enum DoctestTrackerState<'src> {
+    #[default]
+    Outside,
+    Source {
+        ps1_indent: &'src str,
+    },
+    ExpectedOutput,
+}
+
+impl<'src> DoctestTracker<'src> {
+    /// Advances the tracker for the next line and returns `true` if the line is part of the
+    /// expected output of a doctest.
+    fn advance(&mut self, line: &'src str) -> bool {
+        if let Some((ps1_indent, _)) = split_doctest_ps1(line) {
+            self.state = DoctestTrackerState::Source { ps1_indent };
+            return false;
+        }
+
+        let is_blank = line.trim().is_empty();
+        match self.state {
+            DoctestTrackerState::Outside => false,
+            DoctestTrackerState::Source { ps1_indent } => {
+                if is_blank {
+                    self.state = DoctestTrackerState::Outside;
+                    false
+                } else if doctest_ps2_code(line, ps1_indent).is_some() {
+                    false
+                } else {
+                    self.state = DoctestTrackerState::ExpectedOutput;
+                    true
+                }
+            }
+            DoctestTrackerState::ExpectedOutput => {
+                if is_blank {
+                    self.state = DoctestTrackerState::Outside;
+                    false
+                } else {
+                    true
+                }
+            }
+        }
+    }
 }
 
 /// An abstraction for printing each line of a docstring.
@@ -261,6 +347,9 @@ struct DocstringLinePrinter<'ast, 'buf, 'state, 'fmt, 'src> {
 
     /// The current code example detected in the docstring.
     code_example: CodeExample<'src>,
+
+    /// Tracks doctest lines to identify expected output.
+    doctest_tracker: DoctestTracker<'src>,
 }
 
 impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
@@ -274,10 +363,12 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
         mut lines: std::iter::Peekable<std::str::Split<'src, char>>,
     ) -> FormatResult<()> {
         while let Some(line) = lines.next() {
+            let preserve_trailing_whitespace = self.doctest_tracker.advance(line);
             let line = InputDocstringLine {
                 line,
                 offset: self.offset,
                 next: lines.peek().copied(),
+                preserve_trailing_whitespace,
             };
             // We know that the normalized string has \n line endings.
             self.offset += line.line.text_len() + "\n".text_len();
@@ -395,6 +486,13 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
             };
         }
 
+        // Trailing whitespace is significant in doctest expected output.
+        let line_content = if line.preserve_trailing_whitespace {
+            line.line.as_ref()
+        } else {
+            trim_end
+        };
+
         let indent_offset = match self.f.options().indent_style() {
             // Normalize all indent to spaces.
             IndentStyle::Space => {
@@ -437,14 +535,13 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
         };
 
         if let Some(indent_offset) = indent_offset {
-            // Take the string with the trailing whitespace removed, then also
-            // skip the leading whitespace.
+            // Skip the leading whitespace shared with the docstring statement.
             if self.already_normalized {
-                let trimmed_line_range =
-                    TextRange::at(line.offset, trim_end.text_len()).add_start(indent_offset);
-                source_text_slice(trimmed_line_range).fmt(self.f)?;
+                let line_range =
+                    TextRange::at(line.offset, line_content.text_len()).add_start(indent_offset);
+                source_text_slice(line_range).fmt(self.f)?;
             } else {
-                text(&trim_end[indent_offset.to_usize()..]).fmt(self.f)?;
+                text(&line_content[indent_offset.to_usize()..]).fmt(self.f)?;
             }
         } else {
             // We strip the indentation that is shared with the docstring
@@ -456,7 +553,7 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
             // prepend the in-docstring indentation to the string.
             let indent_len =
                 Indentation::from_str(trim_end).columns() - self.stripped_indentation.columns();
-            let in_docstring_indent = " ".repeat(indent_len) + trim_end.trim_start();
+            let in_docstring_indent = " ".repeat(indent_len) + line_content.trim_start();
             text(&in_docstring_indent).fmt(self.f)?;
         }
 
@@ -582,6 +679,7 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
                 line: Cow::Owned(line.to_string()),
                 offset: unformatted_first.original.offset,
                 is_last: false,
+                preserve_trailing_whitespace: false,
             })
             .collect::<Vec<_>>();
         if let Some(reformatted_last) = lines.last_mut() {
@@ -613,6 +711,10 @@ struct InputDocstringLine<'src> {
     ///
     /// This is `None` if and only if this is the last line in the docstring.
     next: Option<&'src str>,
+
+    /// Whether this line is part of a doctest's expected output, where trailing whitespace is
+    /// significant.
+    preserve_trailing_whitespace: bool,
 }
 
 impl<'src> InputDocstringLine<'src> {
@@ -622,6 +724,7 @@ impl<'src> InputDocstringLine<'src> {
             line: Cow::Borrowed(self.line),
             offset: self.offset,
             is_last: self.is_last(),
+            preserve_trailing_whitespace: self.preserve_trailing_whitespace,
         }
     }
 
@@ -656,6 +759,10 @@ struct OutputDocstringLine<'src> {
     /// the docstring. If it was, then it follows that the last line in the
     /// reformatted code snippet is also the last line in the docstring.
     is_last: bool,
+
+    /// Whether trailing whitespace is significant because this is a line of doctest expected
+    /// output.
+    preserve_trailing_whitespace: bool,
 }
 
 impl OutputDocstringLine<'_> {
@@ -879,18 +986,8 @@ impl<'src> CodeExampleDoctest<'src> {
     /// If one was found, then state for a new doctest code example is
     /// returned, along with the code example line.
     fn new(original: InputDocstringLine<'src>) -> Option<CodeExampleDoctest<'src>> {
-        let trim_start = original.line.trim_start();
-        // Prompts must be followed by an ASCII space character[1].
-        //
-        // [1]: https://github.com/python/cpython/blob/0ff6368519ed7542ad8b443de01108690102420a/Lib/doctest.py#L809-L812
-        let code = trim_start.strip_prefix(">>> ")?;
-        let indent_len = original
-            .line
-            .len()
-            .checked_sub(trim_start.len())
-            .expect("suffix is <= original");
+        let (ps1_indent, code) = split_doctest_ps1(original.line)?;
         let lines = vec![CodeExampleLine { original, code }];
-        let ps1_indent = &original.line[..indent_len];
         let doctest = CodeExampleDoctest { lines, ps1_indent };
         Some(doctest)
     }
@@ -910,31 +1007,9 @@ impl<'src> CodeExampleDoctest<'src> {
         original: InputDocstringLine<'src>,
         queue: &mut VecDeque<CodeExampleAddAction<'src>>,
     ) -> Option<CodeExampleDoctest<'src>> {
-        let Some((ps2_indent, ps2_after)) = original.line.split_once("...") else {
+        let Some(code) = doctest_ps2_code(original.line, self.ps1_indent) else {
             queue.push_back(self.into_format_action());
             return None;
-        };
-        // PS2 prompts must have the same indentation as their
-        // corresponding PS1 prompt.[1] While the 'doctest' Python
-        // module will error in this case, we just treat this line as a
-        // non-doctest line.
-        //
-        // [1]: https://github.com/python/cpython/blob/0ff6368519ed7542ad8b443de01108690102420a/Lib/doctest.py#L733
-        if self.ps1_indent != ps2_indent {
-            queue.push_back(self.into_format_action());
-            return None;
-        }
-        // PS2 prompts must be followed by an ASCII space character unless
-        // it's an otherwise empty line[1].
-        //
-        // [1]: https://github.com/python/cpython/blob/0ff6368519ed7542ad8b443de01108690102420a/Lib/doctest.py#L809-L812
-        let code = match ps2_after.strip_prefix(' ') {
-            None if ps2_after.is_empty() => "",
-            None => {
-                queue.push_back(self.into_format_action());
-                return None;
-            }
-            Some(code) => code,
         };
         self.lines.push(CodeExampleLine { original, code });
         queue.push_back(CodeExampleAddAction::Kept);
