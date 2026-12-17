@@ -1,8 +1,6 @@
 use ruff_python_ast::token::{Token, TokenKind, Tokens};
 use ruff_python_ast::whitespace::indentation;
-use ruff_python_ast::{
-    self as ast, AnyNodeRef, Expr, ModModule, Parameter, Parameters, StringLike,
-};
+use ruff_python_ast::{self as ast, AnyNodeRef, Expr, ModModule, Parameter, StringLike};
 use ruff_python_trivia::{PythonWhitespace, TriviaRanges, indentation_at_offset};
 use ruff_source_file::{LineRanges, UniversalNewlineIterator};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
@@ -167,14 +165,8 @@ fn handle_enclosed_comment<'a>(
 ) -> CommentPlacement<'a> {
     let source = context.source;
     match comment.enclosing_node() {
-        AnyNodeRef::Parameters(parameters) => handle_parameters_separator_comment(comment, context)
-            .or_else(|comment| {
-                if are_parameters_parenthesized(parameters, source) {
-                    handle_bracketed_end_of_line_comment(comment, context)
-                } else {
-                    CommentPlacement::Default(comment)
-                }
-            }),
+        AnyNodeRef::Parameters(_) => handle_parameters_separator_comment(comment, context)
+            .or_else(|comment| handle_bracketed_end_of_line_comment(comment, context)),
         AnyNodeRef::Parameter(parameter) => handle_parameter_comment(comment, parameter, context),
         AnyNodeRef::Arguments(_) | AnyNodeRef::TypeParams(_) | AnyNodeRef::PatternArguments(_) => {
             handle_bracketed_end_of_line_comment(comment, context)
@@ -760,7 +752,7 @@ fn handle_own_line_comment_after_branch<'a>(
 }
 
 /// Attaches comments for the positional-only parameters separator `/` or the keywords-only
-/// parameters separator `*` as dangling comments to the enclosing [`Parameters`] node.
+/// parameters separator `*` as dangling comments to the enclosing [`ast::Parameters`] node.
 fn handle_parameters_separator_comment<'a>(
     comment: DecoratedComment<'a>,
     context: &CommentPlacementContext,
@@ -1798,11 +1790,11 @@ fn handle_bracketed_end_of_line_comment<'a>(
     if comment.line_position().is_end_of_line()
         && comment.preceding_node().is_none()
         && let [bracket] = context.tokens_before(&comment)
-    {
-        debug_assert_matches!(
+        && matches!(
             bracket.kind(),
             TokenKind::Lpar | TokenKind::Lbrace | TokenKind::Lsqb
-        );
+        )
+    {
         return CommentPlacement::dangling(comment.enclosing_node(), comment);
     }
 
@@ -2124,13 +2116,6 @@ fn handle_trailing_implicit_concatenated_string_comment<'a>(
     }
 
     CommentPlacement::Default(comment)
-}
-
-/// Returns `true` if the parameters are parenthesized (as in a function definition), or `false` if
-/// not (as in a lambda).
-fn are_parameters_parenthesized(parameters: &Parameters, contents: &str) -> bool {
-    // A lambda never has parentheses around its parameters, but a function definition always does.
-    contents[parameters.range()].starts_with('(')
 }
 
 /// The source and trivia used to place comments, including any tokens shared
