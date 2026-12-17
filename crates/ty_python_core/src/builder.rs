@@ -70,7 +70,7 @@ use crate::unpack::{Unpack, UnpackKind, UnpackPosition, UnpackValue};
 use crate::use_def::{
     BindingKind, EnclosingSnapshotKey, FlowSnapshot, FutureDefinitions, ImportedQualifierAction,
     LiveBinding, LiveBindingStatus, PreviousDefinitions, ScopedDefinitionId,
-    ScopedEnclosingSnapshotId, StubParameter, StubParameters, UseDefMapBuilder, UseDefMaps,
+    ScopedEnclosingSnapshotId, StubParameter, UseDefMapBuilder, UseDefMaps,
 };
 use crate::{
     AncestorsIter, EvaluationMode, LoopHeader, LoopHeaderId, NarrowingAliasPredicate,
@@ -519,25 +519,36 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         self.push_scope_with_parent(node, Some(self.current_scope()));
     }
 
-    fn push_scope_with_parent(&mut self, node: NodeWithScopeRef, parent: Option<FileScopeId>) {
+    /// Register a scope with no descendants. Entering the scope lets us add descendants later.
+    fn add_scope(
+        &mut self,
+        node: NodeWithScopeRef,
+        parent: Option<FileScopeId>,
+        places: PlaceTableBuilder,
+    ) -> FileScopeId {
         let children_start = self.scopes.next_index() + 1;
 
         // Note `node` is guaranteed to be a child of `self.module`
         let node_with_kind = node.to_kind(self.module);
 
         let scope = Scope::new(parent, node_with_kind, children_start..children_start);
-        let scope_kind = scope.kind();
-        self.exception_context_stack_manager.enter_nested_scope();
 
         let file_scope_id = self.scopes.push(scope);
-        self.place_tables.push(PlaceTableBuilder::default());
-        self.use_def_maps.push(scope_kind);
+        self.place_tables.push(places);
 
         let scope_id = ScopeId::new(self.db, self.file, file_scope_id);
 
         self.scope_ids_by_scope.push(scope_id);
         let previous = self.scopes_by_node.insert(node.node_key(), file_scope_id);
         debug_assert_eq!(previous, None);
+
+        file_scope_id
+    }
+
+    fn push_scope_with_parent(&mut self, node: NodeWithScopeRef, parent: Option<FileScopeId>) {
+        let file_scope_id = self.add_scope(node, parent, PlaceTableBuilder::default());
+        self.exception_context_stack_manager.enter_nested_scope();
+        self.use_def_maps.push(self.scopes[file_scope_id].kind());
 
         // Save narrowing aliases. They will be restored with `pop_scope` after returning from inspecting the inner scope.
         // TODO: Cross-scope alias narrowing is not supported yet.
@@ -3261,27 +3272,46 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         self.flow_restore(included_path)
     }
 
+    /// Index a stub function whose use-def map will be built on demand.
+    /// Its body has no bindings, control flow, or semantic syntax errors, so
+    /// we can record the scope without entering it or building a temporary map.
+    fn add_deferred_stub(&mut self, function: &'ast ast::StmtFunctionDef) {
+        // Only the parameters introduce symbols.
+        let places = PlaceTableBuilder::with_symbol_capacity(function.parameters.len());
+        let scope = self.add_scope(
+            NodeWithScopeRef::Function(function),
+            Some(self.current_scope()),
+            places,
+        );
+        self.use_def_maps.push_deferred();
+
+        let places = &mut self.place_tables[scope];
+        for (position, node) in parameter_nodes(&function.parameters).enumerate() {
+            Self::declare_stub_symbol(places, node);
+            // Use the position because repeated names share a symbol.
+            let position =
+                u32::try_from(position).expect("parameter positions fit in a node index");
+            self.deferred_parameters
+                .push((node.parameter().into(), (scope, position)));
+        }
+
+        // Keep the scope of the docstring and any ellipses.
+        for statement in &function.body {
+            if let ast::Stmt::Expr(expr) = statement {
+                self.ast_ids.record_expression(expr.value.as_ref(), scope);
+            }
+        }
+        // A parameter can share its name with a binding in an enclosing scope.
+        self.record_lazy_snapshots(scope);
+    }
+
     fn declare_parameters(&mut self, parameters: &'ast ast::Parameters, parameter_only: bool) {
         let nodes = parameter_nodes(parameters);
-        if parameter_only && self.source_type.is_stub() && !self.in_type_checking_block {
-            // These bodies have no control flow. Inside a TYPE_CHECKING block we still
-            // need the map to retain the ranges of statements guarded by the block.
-            self.current_use_def_map_mut().stub_parameters = Some(StubParameters::Deferred);
-            let scope = self.current_scope();
-            for (position, node) in nodes.enumerate() {
-                self.declare_stub_symbol(node);
-                // Use the position because repeated names share a symbol.
-                let position =
-                    u32::try_from(position).expect("parameter positions fit in a node index");
-                self.deferred_parameters
-                    .push((node.parameter().into(), (scope, position)));
-            }
-        } else if parameter_only {
+        if parameter_only {
             let parameters = nodes
                 .map(|node| self.declare_stub_parameter(node))
                 .collect();
-            self.current_use_def_map_mut().stub_parameters =
-                Some(StubParameters::Eager(parameters));
+            self.current_use_def_map_mut().stub_parameters = Some(parameters);
         } else {
             for node in nodes {
                 let symbol = self.add_symbol(node.parameter().name.id().clone());
@@ -3299,7 +3329,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         &mut self,
         node: ParameterDefinitionNodeRef<'ast>,
     ) -> StubParameter<'db> {
-        let symbol = self.declare_stub_symbol(node);
+        let symbol = Self::declare_stub_symbol(self.current_place_table_mut(), node);
         StubParameter {
             symbol,
             definition: self.create_definition(symbol.into(), node),
@@ -3307,12 +3337,13 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         }
     }
 
-    fn declare_stub_symbol(&mut self, node: ParameterDefinitionNodeRef<'ast>) -> ScopedSymbolId {
+    fn declare_stub_symbol(
+        places: &mut PlaceTableBuilder,
+        node: ParameterDefinitionNodeRef<'ast>,
+    ) -> ScopedSymbolId {
         let parameter = node.parameter();
-        let (symbol, _) = self
-            .current_place_table_mut()
-            .add_symbol(Symbol::new(parameter.name.id().clone()));
-        let info = self.current_place_table_mut().symbol_mut(symbol);
+        let (symbol, _) = places.add_name(parameter.name.id());
+        let info = places.symbol_mut(symbol);
         info.mark_bound();
         info.mark_parameter();
         if parameter.annotation.is_some() {
@@ -4013,13 +4044,23 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                             builder.visit_annotation(returns);
                         }
 
-                        builder.push_scope(NodeWithScopeRef::Function(function_def));
-
-                        // A leading docstring does not change any bindings. Still visit
-                        // it below to record its scope and statement range.
+                        // A leading docstring does not change any bindings.
                         let rest = ast::helpers::body_without_leading_docstring(body);
                         let parameter_only = (!body.is_empty() && rest.is_empty())
                             || ast::helpers::is_stub_body(rest);
+
+                        // Inside a TYPE_CHECKING block we still need the map to retain
+                        // the ranges of statements guarded by the block.
+                        if parameter_only
+                            && builder.source_type.is_stub()
+                            && !builder.in_type_checking_block
+                        {
+                            builder.add_deferred_stub(function_def);
+                            return NestedGlobalOrNonlocalDeclarations::default();
+                        }
+
+                        // Visit the whole body, including the docstring, to record statement ranges.
+                        builder.push_scope(NodeWithScopeRef::Function(function_def));
                         builder.declare_parameters(parameters, parameter_only);
 
                         let mut first_parameter_name = parameters
