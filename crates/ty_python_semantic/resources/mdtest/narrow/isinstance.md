@@ -533,6 +533,21 @@ else:
     reveal_type(x)  # revealed: ~A & ~B & ~C
 ```
 
+## Subclasses of `Any`
+
+`Mock` indirectly inherits from `Any` in typeshed. Even though `bool` is final, `Mock(spec=bool)`
+passes an `isinstance` check against `bool`, while `Mock()` does not.
+
+```py
+from unittest.mock import Mock
+
+def narrow_mock(value: Mock):
+    if isinstance(value, bool):
+        reveal_type(value)  # revealed: Mock & bool
+    else:
+        reveal_type(value)  # revealed: Mock & ~bool
+```
+
 ## `NewType` instances and concrete-base subclasses
 
 A `NewType` constructor returns its argument unchanged at runtime, and runtime class checks ignore

@@ -4477,6 +4477,15 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
                 }
             }),
 
+            // Like `Any`, instances of explicit `Any` subclasses can overlap even final classes
+            // and literals. Handle intersections first: for `class Proxy(Any)`, we still know
+            // that `Proxy` is disjoint from `~Proxy`.
+            (Type::NominalInstance(instance), _) | (_, Type::NominalInstance(instance))
+                if instance.inherits_from_explicit_any() =>
+            {
+                self.never()
+            }
+
             // A NewType's concrete base can be a metaclass: `N = NewType("N", Meta)`, where `Meta`
             // subclasses `type`. Unwrapping it here lets the earlier `to_instance_approximation`
             // arm reduce `type[T]` versus `Meta` to `T` versus `object`.
