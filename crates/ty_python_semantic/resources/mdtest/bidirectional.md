@@ -3189,9 +3189,9 @@ the other operand can provide type context for the literal. The fresh collection
 additional element types without widening the type of an existing collection.
 
 ```py
-from collections.abc import Mapping, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal, TypedDict, reveal_type
+from typing import Any, Literal, TypedDict, reveal_type
 
 type Key = Literal["foo", "bar"]
 
@@ -3224,6 +3224,21 @@ def from_conditional(values: set[str], allowed: set[str] | None) -> None:
 
 def collection_literal_first(values: list[str], flag: bool) -> None:
     reveal_type([] if flag else values)  # revealed: list[str]
+
+def normalize(options: Mapping[str, Any] | Iterable[tuple[str, Any]] | None) -> dict[str, Any]:
+    options = {} if options is None else dict(options)
+    reveal_type(options)  # revealed: dict[str, Any]
+    return options
+
+def nested_fallback(rows: list[list[int]]) -> None:
+    result: list[list[int]] | list[list[str]] = rows or [[]]
+    reveal_type(result)  # revealed: list[list[int]]
+
+def distinct_branches(values: list[int], flag: bool) -> list[int] | list[str]:
+    return values if flag else ["x"]
+
+def gradual_peer(values: list[Any], flag: bool) -> list[int] | None:
+    return values if flag else ["x"]  # error: [invalid-explicit-return]
 
 def non_empty_dict_fallback(values: dict[Key, int] | None) -> None:
     reveal_type(values or {"foo": 0})  # revealed: dict[Key, int]
