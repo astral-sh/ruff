@@ -270,6 +270,21 @@ fn function_node_ref<'db>(
     index.scope(body).node().expect_function()
 }
 
+/// How Python executes a function, determined by `async def` and the presence
+/// of `yield` or `yield from` in the function's own scope.
+#[derive(Debug, Copy, Clone, PartialEq, Eq, Hash, get_size2::GetSize)]
+#[repr(u8)]
+pub enum FunctionExecutionKind {
+    /// Calling the function runs its body immediately.
+    Regular,
+    /// Calling the function creates a coroutine.
+    Coroutine,
+    /// Calling the function creates a synchronous generator.
+    Generator,
+    /// Calling the function creates an asynchronous generator.
+    AsyncGenerator,
+}
+
 /// Representation of a function definition in the AST: either a non-generic function, or a generic
 /// function that has not been specialized.
 ///
@@ -305,6 +320,10 @@ pub struct OverloadLiteral<'db> {
     /// Whether this overload or implementation has an explicit return annotation.
     #[returns(copy)]
     pub(crate) has_explicit_return_annotation: bool,
+
+    /// The kind of the original, undecorated function.
+    #[returns(copy)]
+    pub(crate) kind: FunctionExecutionKind,
 }
 
 // The Salsa heap is tracked separately.
@@ -326,6 +345,7 @@ impl<'db> OverloadLiteral<'db> {
             Some(deprecated),
             self.dataclass_transformer_params(db),
             self.has_explicit_return_annotation(db),
+            self.kind(db),
         )
     }
 
@@ -343,6 +363,7 @@ impl<'db> OverloadLiteral<'db> {
             self.deprecated(db),
             Some(params),
             self.has_explicit_return_annotation(db),
+            self.kind(db),
         )
     }
 
@@ -571,25 +592,18 @@ impl<'db> OverloadLiteral<'db> {
     ///
     /// ## Warning
     ///
-    /// This uses the semantic index to find the definition of the function. This means that if the
-    /// calling query is not in the same file as this function is defined in, then this will create
-    /// a cross-module dependency directly on the full AST which will lead to cache
-    /// over-invalidation.
+    /// For definitions without `@overload`, this calls [`Self::raw_signature`] directly. A query
+    /// in another module then depends on the full AST of the defining file, so even unrelated
+    /// edits to that file can invalidate the query.
     pub(crate) fn signature(self, db: &'db dyn Db) -> Signature<'db> {
-        let scope = self.body_scope(db);
         let mut signature = if self.is_overload(db) {
             self.public_overload_signature(db).clone()
         } else {
             self.raw_signature(db, ReturnCallableTypeVarScope::Public)
         };
-        let index = semantic_index(db, scope.program_file(db));
-        let module = parsed_module(db, index.python_file).load(db);
-        let file_scope_id = scope.file_scope_id(db);
-        let function_node = function_node_ref(index, file_scope_id).node(&module);
-        let is_generator = file_scope_id.is_generator_function(index);
 
-        if function_node.is_async && !is_generator {
-            let env = ProgramEnvironment::from_program(index.program);
+        if self.kind(db) == FunctionExecutionKind::Coroutine {
+            let env = ProgramEnvironment::from_scope(self.body_scope(db));
             signature.return_ty = KnownClass::CoroutineType.to_specialized_instance(
                 db,
                 &env,
@@ -922,6 +936,7 @@ impl<'db> FunctionLiteral<'db> {
                 decorated.deprecated(db),
                 decorated.dataclass_transformer_params(db),
                 definition.has_explicit_return_annotation(db),
+                definition.kind(db),
             ),
             ..self
         }

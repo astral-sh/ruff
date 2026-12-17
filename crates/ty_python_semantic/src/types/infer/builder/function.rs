@@ -28,9 +28,9 @@ use crate::{
             report_unsound_return,
         },
         function::{
-            FunctionBodyKind, FunctionDecorators, FunctionLiteral, FunctionType, KnownFunction,
-            OverloadLiteral, function_body_kind, is_implicit_classmethod, report_revealed_type,
-            same_module_uncached_raw_signature,
+            FunctionBodyKind, FunctionDecorators, FunctionExecutionKind, FunctionLiteral,
+            FunctionType, KnownFunction, OverloadLiteral, function_body_kind,
+            is_implicit_classmethod, report_revealed_type, same_module_uncached_raw_signature,
         },
         generics::{enclosing_generic_contexts, typing_self},
         infer::{
@@ -549,19 +549,25 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             function_decorators |= FunctionDecorators::TYPE_CHECK_ONLY;
         }
 
-        let body_scope = self
-            .index
-            .scope_id(self.index.node_scope(NodeWithScopeRef::Function(function)));
+        let body_scope = self.index.node_scope(NodeWithScopeRef::Function(function));
+        let is_generator = body_scope.is_generator_function(self.index);
+        let kind = match (function.is_async, is_generator) {
+            (false, false) => FunctionExecutionKind::Regular,
+            (true, false) => FunctionExecutionKind::Coroutine,
+            (false, true) => FunctionExecutionKind::Generator,
+            (true, true) => FunctionExecutionKind::AsyncGenerator,
+        };
 
         let overload_literal = OverloadLiteral::new(
             db,
             &name.id,
             known_function,
-            body_scope,
+            self.index.scope_id(body_scope),
             function_decorators,
             None,
             dataclass_transformer_params,
             function.returns.is_some(),
+            kind,
         );
         let function_literal =
             FunctionLiteral::new(db, overload_literal, self.index, function, definition);
