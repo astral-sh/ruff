@@ -92,6 +92,13 @@ reveal_type(not -1234567890987654321)  # revealed: Literal[False]
 reveal_type(not --987)  # revealed: Literal[False]
 ```
 
+Even when an integer literal is too large for ty to infer a literal type, we know it's nonzero.
+
+```py
+reveal_type(9223372036854775808)  # revealed: int
+reveal_type(not 9223372036854775808)  # revealed: Literal[False]
+```
+
 ## Boolean literal
 
 ```py

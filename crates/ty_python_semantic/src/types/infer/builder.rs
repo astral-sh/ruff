@@ -11453,13 +11453,34 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     fn infer_unary_expression(&mut self, unary: &ast::ExprUnaryOp) -> Type<'db> {
         let operand_type = self.infer_expression(&unary.operand, TypeContext::default());
 
-        // Either sign preserves the built-in float type of a literal. The `float` return
-        // annotation on `__pos__` and `__neg__` would also admit `int`.
-        if matches!(unary.op, ast::UnaryOp::UAdd | ast::UnaryOp::USub)
-            && let ast::Expr::NumberLiteral(literal) = unary.operand.as_ref()
-            && matches!(literal.value, ast::Number::Float(_))
-        {
-            return operand_type;
+        // If the operand is a number literal, we can improve both precision and performance
+        // for some cases by looking directly at the AST. For anything nontrivial, we just
+        // fallback to the generalized `match` on the types provided by `self.infer_unary_expression_type()`
+        if let ast::Expr::NumberLiteral(literal) = &*unary.operand {
+            match &unary.op {
+                ast::UnaryOp::UAdd => return operand_type,
+                ast::UnaryOp::Invert => {}
+                ast::UnaryOp::Not => {
+                    return match &literal.value {
+                        ast::Number::Complex { .. } | ast::Number::Float(_) => {
+                            KnownClass::Bool.to_instance(self.db(), self.program_environment())
+                        }
+                        ast::Number::Int(int) => Type::bool_literal(int.as_u8() == Some(0)),
+                    };
+                }
+                ast::UnaryOp::USub => {
+                    return match &literal.value {
+                        ast::Number::Float(_) | ast::Number::Complex { .. } => operand_type,
+                        ast::Number::Int(int) => int
+                            .as_u64()
+                            .and_then(|n| 0_i64.checked_sub_unsigned(n))
+                            .map(Type::int_literal)
+                            .unwrap_or_else(|| {
+                                KnownClass::Int.to_instance(self.db(), self.program_environment())
+                            }),
+                    };
+                }
+            }
         }
 
         self.infer_unary_expression_type(unary, operand_type, None)
