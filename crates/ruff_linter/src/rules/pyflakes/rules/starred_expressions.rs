@@ -12,9 +12,8 @@ use crate::{Violation, checkers::ast::Checker};
 /// ## Why is this bad?
 /// In assignment statements, starred expressions can be used to unpack iterables.
 ///
-/// In Python 3, no more than `1 << 8` assignments are allowed before a starred
-/// expression, and no more than `1 << 24` expressions are allowed after a starred
-/// expression.
+/// CPython permits at most 255 targets before a starred expression and
+/// 16,777,215 targets after it.
 ///
 /// ## References
 /// - [PEP 3132 – Extended Iterable Unpacking](https://peps.python.org/pep-3132/)
@@ -57,18 +56,12 @@ impl Violation for MultipleStarredExpressions {
 }
 
 /// F621
-pub(crate) fn starred_expressions(
-    checker: &Checker,
-    elts: &[Expr],
-    check_too_many_expressions: bool,
-    location: TextRange,
-) {
-    let starred_index: Option<usize> = None;
-    if check_too_many_expressions {
-        if let Some(starred_index) = starred_index {
-            if starred_index >= 1 << 8 || elts.len() - starred_index > 1 << 24 {
-                checker.report_diagnostic(ExpressionsInStarAssignment, location);
-            }
-        }
+pub(crate) fn starred_expressions(checker: &Checker, elts: &[Expr], location: TextRange) {
+    if let Some(starred_index) = elts
+        .iter()
+        .position(|expr| matches!(expr, Expr::Starred(_)))
+        && (starred_index >= 1 << 8 || elts.len() - starred_index > 1 << 24)
+    {
+        checker.report_diagnostic(ExpressionsInStarAssignment, location);
     }
 }

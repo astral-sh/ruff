@@ -220,15 +220,8 @@ pub(crate) fn expression(expr: &Expr, checker: &Checker) {
                     elts,
                 );
             }
-            if ctx.is_store() {
-                let check_too_many_expressions =
-                    checker.is_rule_enabled(Rule::ExpressionsInStarAssignment);
-                pyflakes::rules::starred_expressions(
-                    checker,
-                    elts,
-                    check_too_many_expressions,
-                    expr.range(),
-                );
+            if ctx.is_store() && checker.is_rule_enabled(Rule::ExpressionsInStarAssignment) {
+                pyflakes::rules::starred_expressions(checker, elts, expr.range());
             }
         }
         Expr::Name(
