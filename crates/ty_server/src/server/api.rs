@@ -447,12 +447,6 @@ fn sync_notification_task<N: traits::SyncNotificationHandler>(
     }))
 }
 
-/// Returns work left pending by earlier tasks. Capture a fresh snapshot only
-/// when the scheduler can dispatch it immediately.
-pub(super) fn next_background_task(session: &mut Session) -> Option<Task> {
-    PendingDiagnostics::next_task(session)
-}
-
 #[derive(Debug)]
 enum TaskResult<T> {
     Completed(T),

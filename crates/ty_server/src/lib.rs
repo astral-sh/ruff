@@ -55,14 +55,17 @@
 //! stdin fills. If the editor stops reading, stdout can fill and the writer must finish
 //! its current write before it can accept another response.
 //!
-//! ## Push diagnostics
+//! ## Background work after notifications
 //!
-//! The main loop applies opens and edits in order. For clients that need push
-//! diagnostics on open text files, it keeps a set of URIs that need a report.
-//! Repeated edits coalesce and at most one check runs at a time. If `Jobs` is
-//! full, the main loop waits for a `Capacity` wakeup alongside incoming messages.
-//! Each worker signals when it takes a job, even if the job was cancelled.
-//! Wakeups coalesce, so the main loop always checks capacity before dispatch.
+//! A handler can queue a function that builds a worker task from the current
+//! session. Before waiting for the next event, the scheduler runs these functions
+//! in order while `Jobs` has room. If the queue fills, the main loop waits for a
+//! `Capacity` wakeup alongside incoming messages. Each worker signals when it takes
+//! a job, even if the job was cancelled.
+//!
+//! For example, the main loop applies opens and edits in order. For clients that
+//! need push diagnostics on open text files, it keeps a set of URIs that need a
+//! report. Repeated edits coalesce and at most one check runs at a time.
 //!
 //! The worker releases its database handle and returns the report through
 //! `Actions`. The main loop publishes only if the document still needs a report

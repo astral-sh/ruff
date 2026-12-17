@@ -207,7 +207,8 @@ impl LspDiagnostics {
 #[derive(Default)]
 pub(crate) struct PendingDiagnostics {
     documents: IndexSet<Uri>,
-    running: bool,
+    /// Set from the moment we enqueue a check until its result is handled.
+    scheduled: bool,
 }
 
 impl PendingDiagnostics {
@@ -231,15 +232,22 @@ impl PendingDiagnostics {
         }
     }
 
-    pub(in crate::server) fn next_task(session: &mut Session) -> Option<Task> {
-        if session.is_shutdown_requested() || session.pending_diagnostics.running {
-            return None;
+    fn schedule(session: &mut Session) {
+        let pending = &mut session.pending_diagnostics;
+        if !pending.scheduled && !pending.documents.is_empty() {
+            pending.scheduled = true;
+            session.pending_tasks.push(Self::next_task);
         }
+    }
 
+    fn next_task(session: &mut Session) -> Option<Task> {
         // Prefer the file the user just edited. A cancelled check for a large
         // unrelated file can otherwise delay diagnostics on every keystroke.
         let (uri, snapshot) = loop {
-            let uri = session.pending_diagnostics.documents.last()?.clone();
+            let Some(uri) = session.pending_diagnostics.documents.last().cloned() else {
+                session.pending_diagnostics.scheduled = false;
+                return None;
+            };
             if let Ok(snapshot) = session.snapshot_document(&uri)
                 && matches!(
                     snapshot.document(),
@@ -251,7 +259,6 @@ impl PendingDiagnostics {
             session.pending_diagnostics.remove(&uri);
         };
         let revision = session.revision();
-        session.pending_diagnostics.running = true;
         Some(background_document_task(
             snapshot,
             |db, snapshot| {
@@ -282,23 +289,22 @@ pub(crate) struct PushDiagnostics {
 
 impl PushDiagnostics {
     pub(in crate::server) fn publish(self, session: &mut Session, client: &Client) {
-        session.pending_diagnostics.running = false;
-
-        // Leave stale and cancelled checks pending so we retry on the latest
-        // snapshot. A synchronous refresh or close may have removed the URI.
-        if session.is_shutdown_requested()
-            || self.revision != session.revision()
-            || matches!(self.result, TaskResult::Cancelled)
-        {
+        session.pending_diagnostics.scheduled = false;
+        if session.is_shutdown_requested() {
             return;
         }
 
-        if session.pending_diagnostics.remove(&self.uri)
+        // Leave stale and cancelled checks pending so we retry on the latest
+        // snapshot. A synchronous refresh or close may have removed the URI.
+        if self.revision == session.revision()
+            && !matches!(self.result, TaskResult::Cancelled)
+            && session.pending_diagnostics.remove(&self.uri)
             && let TaskResult::Completed(Some(diagnostics)) = self.result
             && let Ok(document) = session.open_document_handle(&self.uri)
         {
             send_diagnostics(&document, session, client, diagnostics);
         }
+        PendingDiagnostics::schedule(session);
     }
 }
 
@@ -351,6 +357,7 @@ pub(super) fn schedule_diagnostics(
             .pending_diagnostics
             .documents
             .insert(document.uri().clone());
+        PendingDiagnostics::schedule(session);
     } else {
         compute_and_publish(db, file, document, session, client);
     }
@@ -859,7 +866,7 @@ mod tests {
     use lsp_types::{LanguageKind, Uri};
     use ruff_db::system::{OsSystem, SystemPath};
 
-    use super::{PendingDiagnostics, schedule_diagnostics};
+    use super::schedule_diagnostics;
     use crate::capabilities::ResolvedClientCapabilities;
     use crate::server::schedule::Scheduler;
     use crate::server::{Action, Event};
@@ -898,11 +905,9 @@ mod tests {
                 ),
             );
             schedule_diagnostics(&document, &mut session, &client);
-            let check = PendingDiagnostics::next_task(&mut session)
-                .context("expected a background check")?;
             // Complete the check but hold its result until the configuration changes.
             let mut scheduler = Scheduler::new(NonZeroUsize::MIN);
-            scheduler.dispatch(check, &mut session, &client)?;
+            scheduler.dispatch_pending(&mut session, &client)?;
             drop(scheduler);
             let Event::Action(Action::PublishDiagnostics(result)) = actions.try_recv()? else {
                 anyhow::bail!("expected a diagnostic report");
@@ -914,7 +919,7 @@ mod tests {
                 session.initialize_workspace_folders(&client, vec![(workspace.clone(), options)]);
             }
             result.publish(&mut session, &client);
-            assert!(PendingDiagnostics::next_task(&mut session).is_none());
+            assert!(!session.pending_diagnostics.scheduled);
             assert!(messages.is_empty());
         }
         Ok(())

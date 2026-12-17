@@ -15,23 +15,21 @@ pub(crate) type MainLoopReceiver = crossbeam::channel::Receiver<Event>;
 
 impl Server {
     pub(super) fn main_loop(&mut self) -> crate::Result<()> {
-        self.initialize(&Client::new(
+        let client = Client::new(
             self.main_loop_sender.clone(),
             self.connection.sender.clone(),
-        ));
+        );
+        self.initialize(&client);
 
         let mut scheduler = Scheduler::new(self.worker_threads);
-
-        let mut worker_wakeup = None;
-        while let Ok(next_event) = self.next_event(worker_wakeup.as_ref()) {
+        loop {
+            let worker_wakeup = scheduler.dispatch_pending(&mut self.session, &client)?;
+            let Ok(next_event) = self.next_event(worker_wakeup.as_ref()) else {
+                break;
+            };
             let Some(next_event) = next_event else {
                 anyhow::bail!("client exited without proper shutdown sequence");
             };
-
-            let client = Client::new(
-                self.main_loop_sender.clone(),
-                self.connection.sender.clone(),
-            );
 
             match next_event {
                 Event::Message(msg) => {
@@ -108,7 +106,7 @@ impl Server {
                         }
                     }
                 }
-                Event::WorkerAvailable => {}
+                Event::WorkerAvailable => continue,
                 Event::Action(action) => match action {
                     Action::PublishDiagnostics(result) => {
                         result.publish(&mut self.session, &client);
@@ -178,15 +176,6 @@ impl Server {
                 Event::PollUvEnvironments { project_root } => {
                     self.session.poll_uv_sync(&client, &project_root);
                 }
-            }
-
-            // Only the main loop submits work. Once there's room, a follow-up
-            // can safely capture its snapshot without waiting for a worker.
-            worker_wakeup = scheduler.capacity_wakeup();
-            if worker_wakeup.is_none()
-                && let Some(task) = api::next_background_task(&mut self.session)
-            {
-                scheduler.dispatch(task, &mut self.session, &client)?;
             }
         }
 
@@ -407,13 +396,12 @@ mod tests {
     use super::{Action, Event, RequestAttempt, dispatch_request};
     use crate::PositionEncoding;
     use crate::capabilities::ResolvedClientCapabilities;
-    use crate::server::schedule::Scheduler;
+    use crate::server::schedule::{BackgroundSchedule, Scheduler, Task};
     use crate::session::client::Client;
     use crate::session::{ClientName, InitializationOptions, Session};
 
-    #[test]
-    fn shutdown_finishes_pending_completion_retry() -> anyhow::Result<()> {
-        let mut session = Session::new(
+    fn test_session() -> anyhow::Result<Session> {
+        Session::new(
             ResolvedClientCapabilities::empty(),
             PositionEncoding::default(),
             vec![],
@@ -421,7 +409,43 @@ mod tests {
             Arc::new(TestSystem::default()),
             ClientName::Other,
             true,
-        )?;
+        )
+    }
+
+    #[test]
+    fn pending_tasks_skip_obsolete_work_and_dispatch_in_order() -> anyhow::Result<()> {
+        fn reply(id: i32) -> Task {
+            Task::background(BackgroundSchedule::Worker, None, move |_| {
+                Box::new(move |client| client.respond(&id.into(), Ok(())))
+            })
+        }
+
+        let mut session = test_session()?;
+        let (sender, actions) = unbounded();
+        let (writer, _messages) = unbounded();
+        let client = Client::new(sender, writer);
+        session.pending_tasks.push(|_| Some(reply(1)));
+        session.pending_tasks.push(|_| None);
+        session.pending_tasks.push(|_| Some(reply(2)));
+
+        // A single worker makes the order of execution deterministic.
+        let mut scheduler = Scheduler::new(NonZeroUsize::MIN);
+        assert!(scheduler.dispatch_pending(&mut session, &client)?.is_none());
+        drop(scheduler);
+
+        for id in [1, 2] {
+            let Event::Action(Action::SendResponse(response)) = actions.try_recv()? else {
+                anyhow::bail!("expected a response");
+            };
+            assert_eq!(response.id, id.into());
+        }
+        assert!(actions.is_empty());
+        Ok(())
+    }
+
+    #[test]
+    fn shutdown_finishes_pending_completion_retry() -> anyhow::Result<()> {
+        let mut session = test_session()?;
         // A retry that reaches the worker would return InvalidParams for this unopened file.
         let request = Request::new(
             42.into(),

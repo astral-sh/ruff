@@ -40,7 +40,7 @@ use crate::capabilities::{ResolvedClientCapabilities, server_diagnostic_options}
 use crate::db::Db as _;
 use crate::document::{DocumentKey, DocumentVersion, LanguageId, NotebookDocument};
 use crate::server::{
-    Action, LazyWorkDoneProgress, PendingDiagnostics, ScriptProgress,
+    Action, LazyWorkDoneProgress, PendingDiagnostics, PendingTasks, ScriptProgress,
     publish_all_document_diagnostics, publish_diagnostics, publish_settings_diagnostics,
 };
 use crate::session::client::Client;
@@ -121,6 +121,7 @@ pub(crate) struct Session {
     /// could result in different workspace diagnostics.
     revision: u64,
 
+    pub(crate) pending_tasks: PendingTasks,
     pub(crate) pending_diagnostics: PendingDiagnostics,
 
     /// A pending workspace diagnostics request because there were no diagnostics
@@ -199,6 +200,7 @@ impl Session {
             request_queue: RequestQueue::new(),
             shutdown_requested: false,
             in_test,
+            pending_tasks: PendingTasks::default(),
             pending_diagnostics: PendingDiagnostics::default(),
             suspended_workspace_diagnostics_request: None,
             revision: 0,
