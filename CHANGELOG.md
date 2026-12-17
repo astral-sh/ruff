@@ -6,26 +6,252 @@ Released on 2026-12-17.
 
 ### Preview features
 
+- Enable `E713`, `E714`, `PLE0302`, `PT003`, `PTH201`, `RUF021`, `RUF105`, `RUF201`, `SIM910`, `UP013`, and `UP015` by default in preview ([#31701](https://github.com/astral-sh/ruff/pull/31701), [#31734](https://github.com/astral-sh/ruff/pull/31734), [#31897](https://github.com/astral-sh/ruff/pull/31897))
+
 - Enable `PLW1514` by default in preview for targets before Python 3.15 ([#31700](https://github.com/astral-sh/ruff/pull/31700))
-- Enable seven additional rules by default in preview ([#31897](https://github.com/astral-sh/ruff/pull/31897))
-- Move `EXE004`, `SIM222`, and `SIM223` out of `correctness` ([#31832](https://github.com/astral-sh/ruff/pull/31832))
-- Move `RUF105` and `RUF201` to `style` ([#31701](https://github.com/astral-sh/ruff/pull/31701))
-- Move unnecessary collection and sorting rules to `performance` ([#31689](https://github.com/astral-sh/ruff/pull/31689))
-- Reclassify 27 docstring rules ([#31735](https://github.com/astral-sh/ruff/pull/31735))
-- Reclassify more opt-in lint rules ([#31760](https://github.com/astral-sh/ruff/pull/31760))
-- Reclassify opt-in lint rules ([#31695](https://github.com/astral-sh/ruff/pull/31695))
-- Remove six rules from the preview defaults ([#31697](https://github.com/astral-sh/ruff/pull/31697))
-- Remove the `security` category ([#31698](https://github.com/astral-sh/ruff/pull/31698))
-- Update categories of implicit string concatenation rules ([#31839](https://github.com/astral-sh/ruff/pull/31839))
-- Update categories of rules that remove unnecessary parentheses ([#31831](https://github.com/astral-sh/ruff/pull/31831))
-- Update the categories of 17 rules ([#31690](https://github.com/astral-sh/ruff/pull/31690))
-- \[`flake8-annotations`\] Move missing annotation rules from `pedantic` to `restriction` ([#31694](https://github.com/astral-sh/ruff/pull/31694))
-- \[`flake8-comprehensions`\] Split `reversed(sorted(...))` out of `C413` in preview ([#31727](https://github.com/astral-sh/ruff/pull/31727))
-- \[`flake8-comprehensions`\] Split `sum`, `min`, and `max` out of `C419` ([#31731](https://github.com/astral-sh/ruff/pull/31731))
-- \[`flake8-datetimez`\] Move seven datetime checks to `restriction` ([#31756](https://github.com/astral-sh/ruff/pull/31756))
-- \[`flake8-pytest-style`\] Reclassify four opt-in pytest rules ([#31758](https://github.com/astral-sh/ruff/pull/31758))
-- \[`flake8-todos`\] Move `TD001`-`TD006` to `restriction` and `TD007` to `formatting` ([#31894](https://github.com/astral-sh/ruff/pull/31894))
-- \[`pyupgrade`\] Update the categories of 13 rules ([#31734](https://github.com/astral-sh/ruff/pull/31734))
+
+- Move `S306`, `S323`, `S401`, `S501`, `S502`, `S503`, `S504`, `S505`, `S506`, `S507`, `S508`, and `S509` from `security` to `suspicious`, enabling them by default in preview ([#31698](https://github.com/astral-sh/ruff/pull/31698))
+
+- Disable `DJ008`, `PD003`, `PD004`, `PLC0414`, `PT028`, `RUF069`, `SIM118`, and `UP039` by default in preview ([#31690](https://github.com/astral-sh/ruff/pull/31690), [#31697](https://github.com/astral-sh/ruff/pull/31697), [#31831](https://github.com/astral-sh/ruff/pull/31831))
+
+- \[`flake8-comprehensions`\] Split `reversed(sorted(...))` out of `C413` into `unnecessary-reversed-call-around-sorted`, enabled by default in preview ([#31727](https://github.com/astral-sh/ruff/pull/31727))
+
+- \[`flake8-comprehensions`\] Split checks for `sum`, `min`, and `max` out of `C419` into `unnecessary-comprehension-in-reduction`, disabled by default in preview ([#31731](https://github.com/astral-sh/ruff/pull/31731))
+
+- Remove the `security` category and reclassify 224 active lint rules ([#31689](https://github.com/astral-sh/ruff/pull/31689), [#31694](https://github.com/astral-sh/ruff/pull/31694), [#31695](https://github.com/astral-sh/ruff/pull/31695), [#31735](https://github.com/astral-sh/ruff/pull/31735), [#31756](https://github.com/astral-sh/ruff/pull/31756), [#31758](https://github.com/astral-sh/ruff/pull/31758), [#31760](https://github.com/astral-sh/ruff/pull/31760), [#31832](https://github.com/astral-sh/ruff/pull/31832), [#31839](https://github.com/astral-sh/ruff/pull/31839), [#31894](https://github.com/astral-sh/ruff/pull/31894))
+
+    <details markdown="1">
+    <summary>Rule category changes</summary>
+
+    | Code       | Rule                                                | Old category  | New category  |
+    | ---------- | --------------------------------------------------- | ------------- | ------------- |
+    | `ANN001`   | `unannotated-parameter`                             | `pedantic`    | `restriction` |
+    | `ANN002`   | `unannotated-args`                                  | `pedantic`    | `restriction` |
+    | `ANN003`   | `unannotated-kwargs`                                | `pedantic`    | `restriction` |
+    | `ANN201`   | `missing-return-annotation-for-public-function`     | `pedantic`    | `restriction` |
+    | `ANN202`   | `missing-return-annotation-for-private-function`    | `pedantic`    | `restriction` |
+    | `ANN204`   | `missing-return-annotation-for-special-method`      | `pedantic`    | `restriction` |
+    | `ANN205`   | `missing-return-annotation-for-static-method`       | `pedantic`    | `restriction` |
+    | `ANN206`   | `missing-return-annotation-for-class-method`        | `pedantic`    | `restriction` |
+    | `ASYNC116` | `long-sleep-not-forever`                            | `style`       | `suspicious`  |
+    | `C403`     | `unnecessary-list-comprehension-set`                | `complexity`  | `performance` |
+    | `C404`     | `unnecessary-list-comprehension-dict`               | `complexity`  | `performance` |
+    | `C411`     | `unnecessary-list-call`                             | `complexity`  | `performance` |
+    | `C413`     | `unnecessary-list-call-around-sorted`               | `complexity`  | `performance` |
+    | `C414`     | `unnecessary-double-cast-or-process`                | `complexity`  | `performance` |
+    | `C415`     | `unnecessary-subscript-reversal`                    | `complexity`  | `performance` |
+    | `C418`     | `unnecessary-literal-within-dict-call`              | `complexity`  | `performance` |
+    | `C419`     | `unnecessary-comprehension-in-any-or-all`           | `complexity`  | `performance` |
+    | `CPY001`   | `missing-copyright-notice`                          | `pedantic`    | `restriction` |
+    | `D100`     | `undocumented-public-module`                        | `pedantic`    | `restriction` |
+    | `D101`     | `undocumented-public-class`                         | `pedantic`    | `restriction` |
+    | `D102`     | `undocumented-public-method`                        | `pedantic`    | `restriction` |
+    | `D103`     | `undocumented-public-function`                      | `pedantic`    | `restriction` |
+    | `D104`     | `undocumented-public-package`                       | `pedantic`    | `restriction` |
+    | `D105`     | `undocumented-magic-method`                         | `pedantic`    | `restriction` |
+    | `D106`     | `undocumented-public-nested-class`                  | `pedantic`    | `restriction` |
+    | `D107`     | `undocumented-public-init`                          | `pedantic`    | `restriction` |
+    | `D200`     | `unnecessary-multiline-docstring`                   | `pedantic`    | `formatting`  |
+    | `D205`     | `incorrect-blank-line-after-docstring-summary`      | `pedantic`    | `formatting`  |
+    | `D209`     | `missing-newline-after-last-docstring-paragraph`    | `pedantic`    | `formatting`  |
+    | `D212`     | `multiline-docstring-summary-on-separate-line`      | `pedantic`    | `formatting`  |
+    | `D213`     | `multiline-docstring-summary-on-first-line`         | `pedantic`    | `formatting`  |
+    | `D400`     | `docstring-summary-without-period`                  | `pedantic`    | `restriction` |
+    | `D401`     | `non-imperative-docstring-summary`                  | `pedantic`    | `restriction` |
+    | `D403`     | `docstring-starts-with-lowercase-letter`            | `pedantic`    | `restriction` |
+    | `D404`     | `docstring-starts-with-this`                        | `pedantic`    | `restriction` |
+    | `D405`     | `incorrectly-capitalized-docstring-section-name`    | `pedantic`    | `restriction` |
+    | `D412`     | `extra-blank-line-before-docstring-section-content` | `pedantic`    | `formatting`  |
+    | `D413`     | `missing-blank-line-after-last-docstring-section`   | `pedantic`    | `formatting`  |
+    | `D415`     | `docstring-summary-without-terminal-punctuation`    | `pedantic`    | `restriction` |
+    | `D418`     | `overload-with-docstring`                           | `pedantic`    | `restriction` |
+    | `D420`     | `incorrect-docstring-section-order`                 | `pedantic`    | `restriction` |
+    | `D421`     | `property-docstring-starts-with-verb`               | `pedantic`    | `restriction` |
+    | `DJ003`    | `django-locals-in-render-function`                  | `security`    | `pedantic`    |
+    | `DJ006`    | `django-exclude-with-model-form`                    | `security`    | `pedantic`    |
+    | `DJ007`    | `django-all-with-model-form`                        | `security`    | `pedantic`    |
+    | `DJ008`    | `django-model-without-dunder-str`                   | `style`       | `pedantic`    |
+    | `DOC201`   | `missing-docstring-returns-section`                 | `pedantic`    | `restriction` |
+    | `DOC402`   | `missing-docstring-yields-section`                  | `pedantic`    | `restriction` |
+    | `DOC501`   | `undocumented-raised-exception`                     | `pedantic`    | `restriction` |
+    | `DTZ001`   | `call-datetime-without-tzinfo`                      | `pedantic`    | `restriction` |
+    | `DTZ005`   | `call-datetime-now-without-tzinfo`                  | `pedantic`    | `restriction` |
+    | `DTZ006`   | `call-datetime-fromtimestamp`                       | `pedantic`    | `restriction` |
+    | `DTZ007`   | `call-datetime-strptime-without-zone`               | `pedantic`    | `restriction` |
+    | `DTZ011`   | `call-date-today`                                   | `pedantic`    | `restriction` |
+    | `DTZ012`   | `call-date-fromtimestamp`                           | `pedantic`    | `restriction` |
+    | `DTZ901`   | `datetime-min-max`                                  | `pedantic`    | `restriction` |
+    | `E266`     | `multiple-leading-hashes-for-block-comment`         | `pedantic`    | `formatting`  |
+    | `E713`     | `not-in-test`                                       | `pedantic`    | `complexity`  |
+    | `E714`     | `not-is-test`                                       | `pedantic`    | `complexity`  |
+    | `EXE004`   | `shebang-leading-whitespace`                        | `correctness` | `suspicious`  |
+    | `F403`     | `star-import`                                       | `restriction` | `pedantic`    |
+    | `F405`     | `possibly-undefined-name-with-star-import`          | `restriction` | `pedantic`    |
+    | `FBT001`   | `boolean-annotated-positional-parameter`            | `pedantic`    | `restriction` |
+    | `FBT002`   | `boolean-positional-parameter-default`              | `pedantic`    | `restriction` |
+    | `FBT003`   | `boolean-positional-value-in-call`                  | `pedantic`    | `restriction` |
+    | `FIX001`   | `line-contains-fixme`                               | `pedantic`    | `restriction` |
+    | `FIX002`   | `line-contains-todo`                                | `pedantic`    | `restriction` |
+    | `FIX003`   | `line-contains-xxx`                                 | `pedantic`    | `restriction` |
+    | `FIX004`   | `line-contains-hack`                                | `pedantic`    | `restriction` |
+    | `FURB129`  | `readlines-in-for`                                  | `complexity`  | `performance` |
+    | `FURB145`  | `slice-copy`                                        | `style`       | `complexity`  |
+    | `FURB154`  | `consecutive-global-or-nonlocal-statements`         | `formatting`  | `restriction` |
+    | `FURB192`  | `sorted-min-max`                                    | `complexity`  | `performance` |
+    | `G202`     | `logging-redundant-exc-info`                        | `style`       | `complexity`  |
+    | `I002`     | `missing-required-import`                           | `pedantic`    | `restriction` |
+    | `ICN002`   | `banned-import-alias`                               | `pedantic`    | `restriction` |
+    | `ICN003`   | `banned-import-from`                                | `pedantic`    | `restriction` |
+    | `ISC001`   | `single-line-implicit-string-concatenation`         | `restriction` | `pedantic`    |
+    | `ISC002`   | `multi-line-implicit-string-concatenation`          | `formatting`  | `restriction` |
+    | `PD003`    | `pandas-use-of-dot-is-null`                         | `style`       | `pedantic`    |
+    | `PD004`    | `pandas-use-of-dot-not-null`                        | `style`       | `pedantic`    |
+    | `PGH003`   | `blanket-type-ignore`                               | `restriction` | `pedantic`    |
+    | `PIE804`   | `unnecessary-dict-kwargs`                           | `style`       | `complexity`  |
+    | `PIE807`   | `reimplemented-container-builtin`                   | `complexity`  | `style`       |
+    | `PLC0414`  | `useless-import-alias`                              | `complexity`  | `pedantic`    |
+    | `PLC2401`  | `non-ascii-name`                                    | `pedantic`    | `restriction` |
+    | `PLC2403`  | `non-ascii-import-name`                             | `pedantic`    | `restriction` |
+    | `PLE0302`  | `unexpected-special-method-signature`               | `pedantic`    | `suspicious`  |
+    | `PLE2514`  | `unescaped-null-character`                          | `suspicious`  | `correctness` |
+    | `PLR0202`  | `non-decorator-classmethod`                         | `style`       | `complexity`  |
+    | `PLR0203`  | `non-decorator-staticmethod`                        | `style`       | `complexity`  |
+    | `PLR0904`  | `too-many-public-methods`                           | `pedantic`    | `restriction` |
+    | `PLR0911`  | `too-many-return-statements`                        | `pedantic`    | `restriction` |
+    | `PLR0912`  | `too-many-branches`                                 | `pedantic`    | `restriction` |
+    | `PLR0913`  | `too-many-parameters`                               | `pedantic`    | `restriction` |
+    | `PLR0914`  | `too-many-locals`                                   | `pedantic`    | `restriction` |
+    | `PLR0915`  | `too-many-statements`                               | `pedantic`    | `restriction` |
+    | `PLR0916`  | `too-many-boolean-expressions`                      | `pedantic`    | `restriction` |
+    | `PLR0917`  | `too-many-positional-parameters`                    | `pedantic`    | `restriction` |
+    | `PLR1702`  | `too-many-nested-blocks`                            | `pedantic`    | `restriction` |
+    | `PLW0120`  | `useless-else-on-loop`                              | `suspicious`  | `complexity`  |
+    | `PLW0717`  | `too-many-statements-in-try-clause`                 | `pedantic`    | `restriction` |
+    | `PLW1514`  | `unspecified-encoding`                              | `pedantic`    | `suspicious`  |
+    | `PT001`    | `pytest-fixture-incorrect-parentheses-style`        | `pedantic`    | `restriction` |
+    | `PT003`    | `pytest-extraneous-scope-function`                  | `pedantic`    | `complexity`  |
+    | `PT006`    | `pytest-parametrize-names-wrong-type`               | `pedantic`    | `restriction` |
+    | `PT007`    | `pytest-parametrize-values-wrong-type`              | `pedantic`    | `restriction` |
+    | `PT016`    | `pytest-fail-without-message`                       | `pedantic`    | `restriction` |
+    | `PT018`    | `pytest-composite-assertion`                        | `pedantic`    | `restriction` |
+    | `PT023`    | `pytest-incorrect-mark-parentheses-style`           | `pedantic`    | `restriction` |
+    | `PT028`    | `pytest-parameter-with-default-value`               | `suspicious`  | `pedantic`    |
+    | `PTH201`   | `path-constructor-current-directory`                | `pedantic`    | `complexity`  |
+    | `PYI001`   | `public-type-var-in-stub`                           | `style`       | `suspicious`  |
+    | `PYI032`   | `any-eq-ne-annotation`                              | `style`       | `suspicious`  |
+    | `PYI061`   | `redundant-none-literal`                            | `style`       | `complexity`  |
+    | `RSE102`   | `unnecessary-paren-on-raise-exception`              | `pedantic`    | `restriction` |
+    | `RUF001`   | `ambiguous-unicode-character-string`                | `security`    | `pedantic`    |
+    | `RUF002`   | `ambiguous-unicode-character-docstring`             | `security`    | `pedantic`    |
+    | `RUF003`   | `ambiguous-unicode-character-comment`               | `security`    | `pedantic`    |
+    | `RUF021`   | `unclear-boolean-precedence`                        | `pedantic`    | `style`       |
+    | `RUF031`   | `incorrectly-parenthesized-tuple-in-subscript`      | `pedantic`    | `restriction` |
+    | `RUF041`   | `unnecessary-nested-literal`                        | `style`       | `complexity`  |
+    | `RUF047`   | `needless-else`                                     | `style`       | `complexity`  |
+    | `RUF067`   | `non-empty-init-module`                             | `pedantic`    | `restriction` |
+    | `RUF069`   | `float-equality-comparison`                         | `suspicious`  | `pedantic`    |
+    | `RUF105`   | `noqa-comments`                                     | `pedantic`    | `style`       |
+    | `RUF201`   | `rule-codes-in-selectors`                           | `pedantic`    | `style`       |
+    | `S102`     | `exec`                                              | `security`    | `pedantic`    |
+    | `S103`     | `bad-file-permissions`                              | `security`    | `pedantic`    |
+    | `S104`     | `hardcoded-bind-all-interfaces`                     | `security`    | `pedantic`    |
+    | `S105`     | `hardcoded-password-string`                         | `security`    | `pedantic`    |
+    | `S106`     | `hardcoded-password-argument`                       | `security`    | `pedantic`    |
+    | `S107`     | `hardcoded-password-parameter-default`              | `security`    | `pedantic`    |
+    | `S108`     | `hardcoded-temp-file`                               | `security`    | `pedantic`    |
+    | `S113`     | `request-without-timeout`                           | `security`    | `pedantic`    |
+    | `S201`     | `flask-debug-true`                                  | `security`    | `pedantic`    |
+    | `S202`     | `tarfile-unsafe-members`                            | `security`    | `pedantic`    |
+    | `S301`     | `suspicious-pickle-usage`                           | `security`    | `pedantic`    |
+    | `S302`     | `suspicious-marshal-usage`                          | `security`    | `pedantic`    |
+    | `S303`     | `suspicious-insecure-hash-usage`                    | `security`    | `pedantic`    |
+    | `S304`     | `suspicious-insecure-cipher-usage`                  | `security`    | `pedantic`    |
+    | `S305`     | `suspicious-insecure-cipher-mode-usage`             | `security`    | `pedantic`    |
+    | `S306`     | `suspicious-mktemp-usage`                           | `security`    | `suspicious`  |
+    | `S307`     | `eval`                                              | `security`    | `pedantic`    |
+    | `S308`     | `suspicious-mark-safe-usage`                        | `security`    | `pedantic`    |
+    | `S310`     | `suspicious-url-open-usage`                         | `security`    | `pedantic`    |
+    | `S311`     | `suspicious-non-cryptographic-random-usage`         | `security`    | `restriction` |
+    | `S312`     | `suspicious-telnetlib-usage`                        | `security`    | `pedantic`    |
+    | `S313`     | `suspicious-xmlc-element-tree-usage`                | `security`    | `pedantic`    |
+    | `S314`     | `suspicious-xml-element-tree-usage`                 | `security`    | `pedantic`    |
+    | `S315`     | `suspicious-xml-expat-reader-usage`                 | `security`    | `pedantic`    |
+    | `S316`     | `suspicious-xml-expat-builder-usage`                | `security`    | `pedantic`    |
+    | `S317`     | `suspicious-xml-sax-usage`                          | `security`    | `pedantic`    |
+    | `S318`     | `suspicious-xml-mini-dom-usage`                     | `security`    | `pedantic`    |
+    | `S319`     | `suspicious-xml-pull-dom-usage`                     | `security`    | `pedantic`    |
+    | `S321`     | `suspicious-ftplib-usage`                           | `security`    | `pedantic`    |
+    | `S323`     | `suspicious-unverified-context-usage`               | `security`    | `suspicious`  |
+    | `S324`     | `hashlib-insecure-hash-function`                    | `security`    | `pedantic`    |
+    | `S401`     | `suspicious-telnetlib-import`                       | `security`    | `suspicious`  |
+    | `S402`     | `suspicious-ftplib-import`                          | `security`    | `restriction` |
+    | `S403`     | `suspicious-pickle-import`                          | `security`    | `restriction` |
+    | `S404`     | `suspicious-subprocess-import`                      | `security`    | `restriction` |
+    | `S405`     | `suspicious-xml-etree-import`                       | `security`    | `restriction` |
+    | `S406`     | `suspicious-xml-sax-import`                         | `security`    | `restriction` |
+    | `S407`     | `suspicious-xml-expat-import`                       | `security`    | `restriction` |
+    | `S408`     | `suspicious-xml-minidom-import`                     | `security`    | `restriction` |
+    | `S409`     | `suspicious-xml-pulldom-import`                     | `security`    | `restriction` |
+    | `S411`     | `suspicious-xmlrpc-import`                          | `security`    | `restriction` |
+    | `S412`     | `suspicious-httpoxy-import`                         | `security`    | `restriction` |
+    | `S413`     | `suspicious-pycrypto-import`                        | `security`    | `restriction` |
+    | `S415`     | `suspicious-pyghmi-import`                          | `security`    | `restriction` |
+    | `S501`     | `request-with-no-cert-validation`                   | `security`    | `suspicious`  |
+    | `S502`     | `ssl-insecure-version`                              | `security`    | `suspicious`  |
+    | `S503`     | `ssl-with-bad-defaults`                             | `security`    | `suspicious`  |
+    | `S504`     | `ssl-with-no-version`                               | `security`    | `suspicious`  |
+    | `S505`     | `weak-cryptographic-key`                            | `security`    | `suspicious`  |
+    | `S506`     | `unsafe-yaml-load`                                  | `security`    | `suspicious`  |
+    | `S507`     | `ssh-no-host-key-verification`                      | `security`    | `suspicious`  |
+    | `S508`     | `snmp-insecure-version`                             | `security`    | `suspicious`  |
+    | `S509`     | `snmp-weak-cryptography`                            | `security`    | `suspicious`  |
+    | `S601`     | `paramiko-call`                                     | `security`    | `pedantic`    |
+    | `S602`     | `subprocess-popen-with-shell-equals-true`           | `security`    | `pedantic`    |
+    | `S603`     | `subprocess-without-shell-equals-true`              | `security`    | `pedantic`    |
+    | `S604`     | `call-with-shell-equals-true`                       | `security`    | `pedantic`    |
+    | `S605`     | `start-process-with-a-shell`                        | `security`    | `pedantic`    |
+    | `S606`     | `start-process-with-no-shell`                       | `security`    | `pedantic`    |
+    | `S607`     | `start-process-with-partial-path`                   | `security`    | `pedantic`    |
+    | `S608`     | `suspicious-sql-string-construction`                | `security`    | `pedantic`    |
+    | `S609`     | `unix-command-wildcard-injection`                   | `security`    | `pedantic`    |
+    | `S610`     | `django-extra`                                      | `security`    | `pedantic`    |
+    | `S611`     | `django-raw-sql`                                    | `security`    | `pedantic`    |
+    | `S612`     | `logging-config-insecure-listen`                    | `security`    | `pedantic`    |
+    | `S701`     | `jinja2-autoescape-false`                           | `security`    | `pedantic`    |
+    | `S702`     | `mako-templates`                                    | `security`    | `pedantic`    |
+    | `S704`     | `unsafe-markup-use`                                 | `security`    | `pedantic`    |
+    | `SIM102`   | `collapsible-if`                                    | `complexity`  | `style`       |
+    | `SIM114`   | `if-with-identical-branches`                        | `suspicious`  | `style`       |
+    | `SIM118`   | `in-dict-keys`                                      | `complexity`  | `pedantic`    |
+    | `SIM222`   | `expr-or-true`                                      | `correctness` | `complexity`  |
+    | `SIM223`   | `expr-and-false`                                    | `correctness` | `complexity`  |
+    | `SIM910`   | `dict-get-with-none-default`                        | `pedantic`    | `complexity`  |
+    | `TD001`    | `invalid-todo-tag`                                  | `pedantic`    | `restriction` |
+    | `TD002`    | `missing-todo-author`                               | `pedantic`    | `restriction` |
+    | `TD003`    | `missing-todo-link`                                 | `pedantic`    | `restriction` |
+    | `TD004`    | `missing-todo-colon`                                | `pedantic`    | `restriction` |
+    | `TD005`    | `missing-todo-description`                          | `pedantic`    | `restriction` |
+    | `TD006`    | `invalid-todo-capitalization`                       | `pedantic`    | `restriction` |
+    | `TD007`    | `missing-space-after-todo-colon`                    | `pedantic`    | `formatting`  |
+    | `UP001`    | `useless-metaclass-type`                            | `style`       | `complexity`  |
+    | `UP003`    | `type-of-primitive`                                 | `style`       | `complexity`  |
+    | `UP007`    | `non-pep604-annotation-union`                       | `style`       | `complexity`  |
+    | `UP008`    | `redundant-super-arguments`                         | `style`       | `complexity`  |
+    | `UP011`    | `lru-cache-call-without-arguments`                  | `style`       | `complexity`  |
+    | `UP013`    | `functional-typed-dict`                             | `pedantic`    | `style`       |
+    | `UP015`    | `redundant-open-modes`                              | `pedantic`    | `complexity`  |
+    | `UP018`    | `unnecessary-literal-constructor`                   | `style`       | `complexity`  |
+    | `UP028`    | `yield-in-for-loop`                                 | `style`       | `complexity`  |
+    | `UP031`    | `printf-string-formatting`                          | `style`       | `complexity`  |
+    | `UP033`    | `lru-cache-with-maxsize-none`                       | `style`       | `complexity`  |
+    | `UP037`    | `quoted-annotation`                                 | `correctness` | `complexity`  |
+    | `UP039`    | `unnecessary-class-parentheses`                     | `style`       | `formatting`  |
+    | `UP045`    | `non-pep604-annotation-optional`                    | `style`       | `complexity`  |
+    | `UP050`    | `useless-class-metaclass-type`                      | `correctness` | `complexity`  |
+    | —          | `tarfile-ignore-zeros-true`                         | `security`    | `pedantic`    |
+
+    </details>
+
 - \[`ruff`\] Restrict `RUF038` to type definitions ([#31665](https://github.com/astral-sh/ruff/pull/31665))
 
 ### Bug fixes
@@ -43,7 +269,7 @@ Released on 2026-12-17.
 
 - Avoid quadratic comment placement by sharing parser tokens ([#31976](https://github.com/astral-sh/ruff/pull/31976))
 - Avoid rescanning comprehension filters when placing comments ([#31981](https://github.com/astral-sh/ruff/pull/31981))
-- Inline `walk_expr` into visitors in release builds ([#31938](https://github.com/astral-sh/ruff/pull/31938))
+- Allow the compiler to inline `walk_expr` into visitors ([#31938](https://github.com/astral-sh/ruff/pull/31938), [#31939](https://github.com/astral-sh/ruff/pull/31939))
 - Lex numeric literals as ASCII bytes ([#31966](https://github.com/astral-sh/ruff/pull/31966))
 - Reuse parser tokens to place comments around names and strings ([#31980](https://github.com/astral-sh/ruff/pull/31980))
 - Simplify comment placement using shared parser tokens ([#31989](https://github.com/astral-sh/ruff/pull/31989))
@@ -52,10 +278,6 @@ Released on 2026-12-17.
 
 - Update categorization guidelines ([#31707](https://github.com/astral-sh/ruff/pull/31707))
 - \[`flake8-simplify`\] Fix misleading example (`SIM107`) ([#26973](https://github.com/astral-sh/ruff/pull/26973))
-
-### Other changes
-
-- [ty] Cache matching fixture names instead of pytest plugin source text ([#31908](https://github.com/astral-sh/ruff/pull/31908))
 
 ### Contributors
 
@@ -116,204 +338,204 @@ Released on 2026-12-10.
     <details markdown="1">
     <summary>Renamed rules</summary>
 
-    | Code | Old name | New name |
-    | \---------- | --------------------------------------------------- | ------------------------------------------------------- |
-    | `A002` | `builtin-argument-shadowing` | `builtin-parameter-shadowing` |
-    | `A006` | `builtin-lambda-argument-shadowing` | `builtin-lambda-parameter-shadowing` |
-    | `ANN001` | `missing-type-function-argument` | `unannotated-parameter` |
-    | `ANN002` | `missing-type-args` | `unannotated-args` |
-    | `ANN003` | `missing-type-kwargs` | `unannotated-kwargs` |
-    | `ANN201` | `missing-return-type-public-function` | `missing-return-annotation-for-public-function` |
-    | `ANN202` | `missing-return-type-private-function` | `missing-return-annotation-for-private-function` |
-    | `ANN204` | `missing-return-type-special-method` | `missing-return-annotation-for-special-method` |
-    | `ANN205` | `missing-return-type-static-method` | `missing-return-annotation-for-static-method` |
-    | `ANN206` | `missing-return-type-class-method` | `missing-return-annotation-for-class-method` |
-    | `ARG001` | `unused-function-argument` | `unused-function-parameter` |
-    | `ARG002` | `unused-method-argument` | `unused-method-parameter` |
-    | `ARG003` | `unused-class-method-argument` | `unused-class-method-parameter` |
-    | `ARG004` | `unused-static-method-argument` | `unused-static-method-parameter` |
-    | `ARG005` | `unused-lambda-argument` | `unused-lambda-parameter` |
-    | `ASYNC105` | `trio-sync-call` | `trio-call-not-awaited` |
-    | `ASYNC240` | `blocking-path-method-in-async-function` | `blocking-path-call-in-async-function` |
-    | `B005` | `strip-with-multi-characters` | `strip-with-duplicate-characters` |
-    | `B006` | `mutable-argument-default` | `mutable-parameter-default` |
-    | `B008` | `function-call-in-default-argument` | `function-call-in-parameter-default` |
-    | `B009` | `get-attr-with-constant` | `getattr-with-constant` |
-    | `B010` | `set-attr-with-constant` | `setattr-with-constant` |
-    | `B017` | `assert-raises-exception` | `assert-raises-exception-or-base-exception` |
-    | `B026` | `star-arg-unpacking-after-keyword-arg` | `star-arg-after-keyword` |
-    | `B034` | `re-sub-positional-args` | `re-sub-positional-arguments` |
-    | `B043` | `del-attr-with-constant` | `delattr-with-constant` |
-    | `BLE001` | `blind-except` | `catch-exception-or-base-exception` |
-    | `COM819` | `prohibited-trailing-comma` | `unnecessary-trailing-comma` |
-    | `D201` | `blank-line-before-function` | `blank-line-before-function-docstring` |
-    | `D202` | `blank-line-after-function` | `blank-line-after-function-docstring` |
-    | `D203` | `incorrect-blank-line-before-class` | `incorrect-blank-line-before-class-docstring` |
-    | `D204` | `incorrect-blank-line-after-class` | `incorrect-blank-line-after-class-docstring` |
-    | `D205` | `missing-blank-line-after-summary` | `incorrect-blank-line-after-docstring-summary` |
-    | `D207` | `under-indentation` | `under-indented-docstring-line` |
-    | `D208` | `over-indentation` | `over-indented-docstring-line` |
-    | `D209` | `new-line-after-last-paragraph` | `missing-newline-after-last-docstring-paragraph` |
-    | `D210` | `surrounding-whitespace` | `whitespace-around-docstring-text` |
-    | `D211` | `blank-line-before-class` | `blank-line-before-class-docstring` |
-    | `D212` | `multi-line-summary-first-line` | `multiline-docstring-summary-on-separate-line` |
-    | `D213` | `multi-line-summary-second-line` | `multiline-docstring-summary-on-first-line` |
-    | `D214` | `overindented-section` | `over-indented-docstring-section` |
-    | `D215` | `overindented-section-underline` | `over-indented-docstring-section-underline` |
-    | `D300` | `triple-single-quotes` | `unconventional-docstring-quotes` |
-    | `D400` | `missing-trailing-period` | `docstring-summary-without-period` |
-    | `D401` | `non-imperative-mood` | `non-imperative-docstring-summary` |
-    | `D403` | `first-word-uncapitalized` | `docstring-starts-with-lowercase-letter` |
-    | `D405` | `non-capitalized-section-name` | `incorrectly-capitalized-docstring-section-name` |
-    | `D406` | `missing-new-line-after-section-name` | `missing-newline-after-docstring-section-name` |
-    | `D407` | `missing-dashed-underline-after-section` | `missing-docstring-section-underline` |
-    | `D408` | `missing-section-underline-after-name` | `blank-line-before-docstring-section-underline` |
-    | `D409` | `mismatched-section-underline-length` | `incorrect-docstring-section-underline-length` |
-    | `D410` | `no-blank-line-after-section` | `missing-blank-line-after-docstring-section` |
-    | `D411` | `no-blank-line-before-section` | `missing-blank-line-before-docstring-section` |
-    | `D412` | `blank-lines-between-header-and-content` | `extra-blank-line-before-docstring-section-content` |
-    | `D413` | `missing-blank-line-after-last-section` | `missing-blank-line-after-last-docstring-section` |
-    | `D415` | `missing-terminal-punctuation` | `docstring-summary-without-terminal-punctuation` |
-    | `D416` | `missing-section-name-colon` | `docstring-section-name-without-colon` |
-    | `D417` | `undocumented-param` | `undocumented-parameter` |
-    | `D420` | `incorrect-section-order` | `incorrect-docstring-section-order` |
-    | `DOC102` | `docstring-extraneous-parameter` | `extraneous-docstring-parameter` |
-    | `DOC201` | `docstring-missing-returns` | `missing-docstring-returns-section` |
-    | `DOC202` | `docstring-extraneous-returns` | `extraneous-docstring-returns-section` |
-    | `DOC402` | `docstring-missing-yields` | `missing-docstring-yields-section` |
-    | `DOC403` | `docstring-extraneous-yields` | `extraneous-docstring-yields-section` |
-    | `DOC501` | `docstring-missing-exception` | `undocumented-raised-exception` |
-    | `DOC502` | `docstring-extraneous-exception` | `extraneous-docstring-exception` |
-    | `E211` | `whitespace-before-parameters` | `whitespace-before-open-bracket` |
-    | `E251` | `unexpected-spaces-around-keyword-parameter-equals` | `unexpected-spaces-around-argument-or-parameter-equals` |
-    | `E301` | `blank-line-between-methods` | `missing-blank-line-before-method` |
-    | `E302` | `blank-lines-top-level` | `missing-blank-lines-before-top-level-definition` |
-    | `E305` | `blank-lines-after-function-or-class` | `missing-blank-lines-after-top-level-definition` |
-    | `E306` | `blank-lines-before-nested-definition` | `missing-blank-line-before-nested-definition` |
-    | `EM101` | `raw-string-in-exception` | `string-literal-in-exception` |
-    | `EM103` | `dot-format-in-exception` | `str-format-in-exception` |
-    | `EXE001` | `shebang-not-executable` | `non-executable-file-with-shebang` |
-    | `EXE002` | `shebang-missing-executable-file` | `executable-file-without-shebang` |
-    | `F403` | `undefined-local-with-import-star` | `star-import` |
-    | `F405` | `undefined-local-with-import-star-usage` | `possibly-undefined-name-with-star-import` |
-    | `F406` | `undefined-local-with-nested-import-star-usage` | `non-module-level-star-import` |
-    | `F501` | `percent-format-invalid-format` | `percent-format-invalid-syntax` |
-    | `F504` | `percent-format-extra-named-arguments` | `percent-format-unused-named-arguments` |
-    | `F521` | `string-dot-format-invalid-format` | `str-format-invalid-syntax` |
-    | `F522` | `string-dot-format-extra-named-arguments` | `str-format-unused-keyword-arguments` |
-    | `F523` | `string-dot-format-extra-positional-arguments` | `str-format-unused-positional-arguments` |
-    | `F524` | `string-dot-format-missing-arguments` | `str-format-missing-arguments` |
-    | `F525` | `string-dot-format-mixing-automatic` | `str-format-mixed-placeholder-numbering` |
-    | `FBT001` | `boolean-type-hint-positional-argument` | `boolean-annotated-positional-parameter` |
-    | `FBT002` | `boolean-default-value-positional-argument` | `boolean-positional-parameter-default` |
-    | `FLY002` | `static-join-to-f-string` | `unnecessary-str-join` |
-    | `FURB101` | `read-whole-file` | `manual-path-read` |
-    | `FURB103` | `write-whole-file` | `manual-path-write` |
-    | `FURB110` | `if-exp-instead-of-or-operator` | `if-expr-with-body-as-condition` |
-    | `FURB116` | `f-string-number-format` | `sliced-integer-base-conversion` |
-    | `FURB152` | `math-constant` | `hardcoded-math-constant` |
-    | `FURB154` | `repeated-global` | `consecutive-global-or-nonlocal-statements` |
-    | `G001` | `logging-string-format` | `logging-str-format` |
-    | `G201` | `logging-exc-info` | `logging-error-with-exc-info` |
-    | `INT001` | `f-string-in-get-text-func-call` | `f-string-in-gettext-call` |
-    | `INT002` | `format-in-get-text-func-call` | `str-format-in-gettext-call` |
-    | `INT003` | `printf-in-get-text-func-call` | `printf-in-gettext-call` |
-    | `LOG002` | `invalid-get-logger-argument` | `file-path-as-logger-name` |
-    | `LOG004` | `log-exception-outside-except-handler` | `logging-exception-outside-except-handler` |
-    | `LOG007` | `exception-without-exc-info` | `logging-exception-with-falsy-exc-info` |
-    | `LOG009` | `undocumented-warn` | `logging-warn-constant` |
-    | `LOG014` | `exc-info-outside-except-handler` | `logging-exc-info-outside-except-handler` |
-    | `N801` | `invalid-class-name` | `non-camel-case-class-name` |
-    | `N802` | `invalid-function-name` | `non-lowercase-function-name` |
-    | `N803` | `invalid-argument-name` | `non-lowercase-parameter-name` |
-    | `N804` | `invalid-first-argument-name-for-class-method` | `class-method-receiver-not-named-cls` |
-    | `N805` | `invalid-first-argument-name-for-method` | `instance-method-receiver-not-named-self` |
-    | `N813` | `camelcase-imported-as-lowercase` | `camel-case-imported-as-lowercase` |
-    | `N814` | `camelcase-imported-as-constant` | `camel-case-imported-as-constant` |
-    | `N817` | `camelcase-imported-as-acronym` | `camel-case-imported-as-acronym` |
-    | `N818` | `error-suffix-on-exception-name` | `exception-class-without-error-suffix` |
-    | `PLE0211` | `no-method-argument` | `method-without-parameters` |
-    | `PLE1205` | `logging-too-many-args` | `logging-too-many-arguments` |
-    | `PLE1206` | `logging-too-few-args` | `logging-too-few-arguments` |
-    | `PLE1507` | `invalid-envvar-value` | `invalid-getenv-key` |
-    | `PLE2510` | `invalid-character-backspace` | `unescaped-backspace-character` |
-    | `PLE2512` | `invalid-character-sub` | `unescaped-substitute-character` |
-    | `PLE2513` | `invalid-character-esc` | `unescaped-escape-character` |
-    | `PLE2514` | `invalid-character-nul` | `unescaped-null-character` |
-    | `PLE2515` | `invalid-character-zero-width-space` | `unescaped-zero-width-space-character` |
-    | `PLR0202` | `no-classmethod-decorator` | `non-decorator-classmethod` |
-    | `PLR0203` | `no-staticmethod-decorator` | `non-decorator-staticmethod` |
-    | `PLR0913` | `too-many-arguments` | `too-many-parameters` |
-    | `PLR0917` | `too-many-positional-arguments` | `too-many-positional-parameters` |
-    | `PLR1704` | `redefined-argument-from-local` | `redefined-parameter-from-local` |
-    | `PLR1708` | `stop-iteration-return` | `raise-stop-iteration-in-generator` |
-    | `PLR6301` | `no-self-use` | `unused-self` |
-    | `PLW0129` | `assert-on-string-literal` | `assert-string-literal` |
-    | `PLW0211` | `bad-staticmethod-argument` | `bad-staticmethod-parameter` |
-    | `PLW2901` | `redefined-loop-name` | `redefined-for-or-with-target` |
-    | `PT002` | `pytest-fixture-positional-args` | `pytest-fixture-positional-arguments` |
-    | `PT019` | `pytest-fixture-param-without-value` | `pytest-fixture-parameter-without-value` |
-    | `PT026` | `pytest-use-fixtures-without-parameters` | `pytest-use-fixtures-without-arguments` |
-    | `PT028` | `pytest-parameter-with-default-argument` | `pytest-parameter-with-default-value` |
-    | `PYI001` | `unprefixed-type-param` | `public-type-var-in-stub` |
-    | `PYI003` | `unrecognized-version-info-check` | `unrecognized-version-info-check-in-stub` |
-    | `PYI004` | `patch-version-comparison` | `patch-version-comparison-in-stub` |
-    | `PYI005` | `wrong-tuple-length-version-comparison` | `wrong-tuple-length-version-comparison-in-stub` |
-    | `PYI007` | `unrecognized-platform-check` | `unrecognized-platform-check-in-stub` |
-    | `PYI008` | `unrecognized-platform-name` | `unrecognized-platform-name-in-stub` |
-    | `PYI011` | `typed-argument-default-in-stub` | `complex-default-for-annotated-parameter-in-stub` |
-    | `PYI012` | `pass-in-class-body` | `pass-in-stub-class-body` |
-    | `PYI014` | `argument-default-in-stub` | `complex-default-for-unannotated-parameter-in-stub` |
-    | `PYI026` | `type-alias-without-annotation` | `unannotated-type-alias-in-stub` |
-    | `PYI050` | `no-return-argument-annotation-in-stub` | `parameter-annotated-with-no-return` |
-    | `PYI051` | `redundant-literal-union` | `literal-union-with-supertype` |
-    | `PYI053` | `string-or-bytes-too-long` | `string-or-bytes-too-long-in-stub` |
-    | `PYI054` | `numeric-literal-too-long` | `numeric-literal-too-long-in-stub` |
-    | `PYI057` | `byte-string-usage` | `deprecated-byte-string-type` |
-    | `PYI058` | `generator-return-from-iter-method` | `iter-method-with-generator-return-annotation` |
-    | `RET505` | `superfluous-else-return` | `unnecessary-else-after-return` |
-    | `RET506` | `superfluous-else-raise` | `unnecessary-else-after-raise` |
-    | `RET507` | `superfluous-else-continue` | `unnecessary-else-after-continue` |
-    | `RET508` | `superfluous-else-break` | `unnecessary-else-after-break` |
-    | `RUF008` | `mutable-dataclass-default` | `mutable-dataclass-field-default` |
-    | `RUF009` | `function-call-in-dataclass-default-argument` | `function-call-in-dataclass-field-default` |
-    | `RUF021` | `parenthesize-chained-operators` | `unclear-boolean-precedence` |
-    | `RUF027` | `missing-f-string-syntax` | `possibly-missing-f-string-prefix` |
-    | `RUF034` | `useless-if-else` | `if-expr-with-identical-branches` |
-    | `RUF040` | `invalid-assert-message-literal-argument` | `non-string-literal-as-assert-message` |
-    | `RUF061` | `legacy-form-pytest-raises` | `pytest-legacy-callable-form` |
-    | `RUF100` | `unused-noqa` | `unused-suppression-comment` |
-    | `RUF101` | `redirected-noqa` | `renamed-rule-in-suppression-comment` |
-    | `RUF102` | `invalid-rule-code` | `unknown-rule-in-suppression-comment` |
-    | `S102` | `exec-builtin` | `exec` |
-    | `S106` | `hardcoded-password-func-arg` | `hardcoded-password-argument` |
-    | `S107` | `hardcoded-password-default` | `hardcoded-password-parameter-default` |
-    | `S307` | `suspicious-eval-usage` | `eval` |
-    | `S312` | `suspicious-telnet-usage` | `suspicious-telnetlib-usage` |
-    | `S321` | `suspicious-ftp-lib-usage` | `suspicious-ftplib-usage` |
-    | `S608` | `hardcoded-sql-expression` | `suspicious-sql-string-construction` |
-    | `SIM108` | `if-else-block-instead-of-if-exp` | `if-else-assignment-to-same-variable` |
-    | `SIM113` | `enumerate-for-loop` | `manual-loop-counter` |
-    | `SIM114` | `if-with-same-arms` | `if-with-identical-branches` |
-    | `SIM115` | `open-file-with-context-handler` | `open-file-without-context-manager` |
-    | `SIM212` | `if-expr-with-twisted-arms` | `if-expr-with-negated-else-as-condition` |
-    | `T203` | `p-print` | `pprint` |
-    | `TC006` | `runtime-cast-value` | `cast-with-unquoted-type` |
-    | `TRY002` | `raise-vanilla-class` | `raise-exception-or-base-exception` |
-    | `TRY003` | `raise-vanilla-args` | `raise-exception-with-message` |
-    | `TRY400` | `error-instead-of-exception` | `logging-error-instead-of-exception` |
-    | `TRY401` | `verbose-log-message` | `redundant-exception-in-logging-message` |
-    | `UP008` | `super-call-with-parameters` | `redundant-super-arguments` |
-    | `UP011` | `lru-cache-without-parameters` | `lru-cache-call-without-arguments` |
-    | `UP013` | `convert-typed-dict-functional-to-class` | `functional-typed-dict` |
-    | `UP014` | `convert-named-tuple-functional-to-class` | `functional-named-tuple` |
-    | `UP018` | `native-literals` | `unnecessary-literal-constructor` |
-    | `UP021` | `replace-universal-newlines` | `subprocess-run-with-universal-newlines` |
-    | `UP022` | `replace-stdout-stderr` | `subprocess-run-with-piped-stdout-and-stderr` |
-    | `UP030` | `format-literals` | `unnecessary-positional-str-format-indices` |
-    | `UP032` | `f-string` | `str-format` |
-    | `UP042` | `replace-str-enum` | `manual-str-enum` |
-    | `UP043` | `unnecessary-default-type-args` | `unnecessary-default-type-arguments` |
+    | Code       | Old name                                            | New name                                                |
+    | ---------- | --------------------------------------------------- | ------------------------------------------------------- |
+    | `A002`     | `builtin-argument-shadowing`                        | `builtin-parameter-shadowing`                           |
+    | `A006`     | `builtin-lambda-argument-shadowing`                 | `builtin-lambda-parameter-shadowing`                    |
+    | `ANN001`   | `missing-type-function-argument`                    | `unannotated-parameter`                                 |
+    | `ANN002`   | `missing-type-args`                                 | `unannotated-args`                                      |
+    | `ANN003`   | `missing-type-kwargs`                               | `unannotated-kwargs`                                    |
+    | `ANN201`   | `missing-return-type-public-function`               | `missing-return-annotation-for-public-function`         |
+    | `ANN202`   | `missing-return-type-private-function`              | `missing-return-annotation-for-private-function`        |
+    | `ANN204`   | `missing-return-type-special-method`                | `missing-return-annotation-for-special-method`          |
+    | `ANN205`   | `missing-return-type-static-method`                 | `missing-return-annotation-for-static-method`           |
+    | `ANN206`   | `missing-return-type-class-method`                  | `missing-return-annotation-for-class-method`            |
+    | `ARG001`   | `unused-function-argument`                          | `unused-function-parameter`                             |
+    | `ARG002`   | `unused-method-argument`                            | `unused-method-parameter`                               |
+    | `ARG003`   | `unused-class-method-argument`                      | `unused-class-method-parameter`                         |
+    | `ARG004`   | `unused-static-method-argument`                     | `unused-static-method-parameter`                        |
+    | `ARG005`   | `unused-lambda-argument`                            | `unused-lambda-parameter`                               |
+    | `ASYNC105` | `trio-sync-call`                                    | `trio-call-not-awaited`                                 |
+    | `ASYNC240` | `blocking-path-method-in-async-function`            | `blocking-path-call-in-async-function`                  |
+    | `B005`     | `strip-with-multi-characters`                       | `strip-with-duplicate-characters`                       |
+    | `B006`     | `mutable-argument-default`                          | `mutable-parameter-default`                             |
+    | `B008`     | `function-call-in-default-argument`                 | `function-call-in-parameter-default`                    |
+    | `B009`     | `get-attr-with-constant`                            | `getattr-with-constant`                                 |
+    | `B010`     | `set-attr-with-constant`                            | `setattr-with-constant`                                 |
+    | `B017`     | `assert-raises-exception`                           | `assert-raises-exception-or-base-exception`             |
+    | `B026`     | `star-arg-unpacking-after-keyword-arg`              | `star-arg-after-keyword`                                |
+    | `B034`     | `re-sub-positional-args`                            | `re-sub-positional-arguments`                           |
+    | `B043`     | `del-attr-with-constant`                            | `delattr-with-constant`                                 |
+    | `BLE001`   | `blind-except`                                      | `catch-exception-or-base-exception`                     |
+    | `COM819`   | `prohibited-trailing-comma`                         | `unnecessary-trailing-comma`                            |
+    | `D201`     | `blank-line-before-function`                        | `blank-line-before-function-docstring`                  |
+    | `D202`     | `blank-line-after-function`                         | `blank-line-after-function-docstring`                   |
+    | `D203`     | `incorrect-blank-line-before-class`                 | `incorrect-blank-line-before-class-docstring`           |
+    | `D204`     | `incorrect-blank-line-after-class`                  | `incorrect-blank-line-after-class-docstring`            |
+    | `D205`     | `missing-blank-line-after-summary`                  | `incorrect-blank-line-after-docstring-summary`          |
+    | `D207`     | `under-indentation`                                 | `under-indented-docstring-line`                         |
+    | `D208`     | `over-indentation`                                  | `over-indented-docstring-line`                          |
+    | `D209`     | `new-line-after-last-paragraph`                     | `missing-newline-after-last-docstring-paragraph`        |
+    | `D210`     | `surrounding-whitespace`                            | `whitespace-around-docstring-text`                      |
+    | `D211`     | `blank-line-before-class`                           | `blank-line-before-class-docstring`                     |
+    | `D212`     | `multi-line-summary-first-line`                     | `multiline-docstring-summary-on-separate-line`          |
+    | `D213`     | `multi-line-summary-second-line`                    | `multiline-docstring-summary-on-first-line`             |
+    | `D214`     | `overindented-section`                              | `over-indented-docstring-section`                       |
+    | `D215`     | `overindented-section-underline`                    | `over-indented-docstring-section-underline`             |
+    | `D300`     | `triple-single-quotes`                              | `unconventional-docstring-quotes`                       |
+    | `D400`     | `missing-trailing-period`                           | `docstring-summary-without-period`                      |
+    | `D401`     | `non-imperative-mood`                               | `non-imperative-docstring-summary`                      |
+    | `D403`     | `first-word-uncapitalized`                          | `docstring-starts-with-lowercase-letter`                |
+    | `D405`     | `non-capitalized-section-name`                      | `incorrectly-capitalized-docstring-section-name`        |
+    | `D406`     | `missing-new-line-after-section-name`               | `missing-newline-after-docstring-section-name`          |
+    | `D407`     | `missing-dashed-underline-after-section`            | `missing-docstring-section-underline`                   |
+    | `D408`     | `missing-section-underline-after-name`              | `blank-line-before-docstring-section-underline`         |
+    | `D409`     | `mismatched-section-underline-length`               | `incorrect-docstring-section-underline-length`          |
+    | `D410`     | `no-blank-line-after-section`                       | `missing-blank-line-after-docstring-section`            |
+    | `D411`     | `no-blank-line-before-section`                      | `missing-blank-line-before-docstring-section`           |
+    | `D412`     | `blank-lines-between-header-and-content`            | `extra-blank-line-before-docstring-section-content`     |
+    | `D413`     | `missing-blank-line-after-last-section`             | `missing-blank-line-after-last-docstring-section`       |
+    | `D415`     | `missing-terminal-punctuation`                      | `docstring-summary-without-terminal-punctuation`        |
+    | `D416`     | `missing-section-name-colon`                        | `docstring-section-name-without-colon`                  |
+    | `D417`     | `undocumented-param`                                | `undocumented-parameter`                                |
+    | `D420`     | `incorrect-section-order`                           | `incorrect-docstring-section-order`                     |
+    | `DOC102`   | `docstring-extraneous-parameter`                    | `extraneous-docstring-parameter`                        |
+    | `DOC201`   | `docstring-missing-returns`                         | `missing-docstring-returns-section`                     |
+    | `DOC202`   | `docstring-extraneous-returns`                      | `extraneous-docstring-returns-section`                  |
+    | `DOC402`   | `docstring-missing-yields`                          | `missing-docstring-yields-section`                      |
+    | `DOC403`   | `docstring-extraneous-yields`                       | `extraneous-docstring-yields-section`                   |
+    | `DOC501`   | `docstring-missing-exception`                       | `undocumented-raised-exception`                         |
+    | `DOC502`   | `docstring-extraneous-exception`                    | `extraneous-docstring-exception`                        |
+    | `E211`     | `whitespace-before-parameters`                      | `whitespace-before-open-bracket`                        |
+    | `E251`     | `unexpected-spaces-around-keyword-parameter-equals` | `unexpected-spaces-around-argument-or-parameter-equals` |
+    | `E301`     | `blank-line-between-methods`                        | `missing-blank-line-before-method`                      |
+    | `E302`     | `blank-lines-top-level`                             | `missing-blank-lines-before-top-level-definition`       |
+    | `E305`     | `blank-lines-after-function-or-class`               | `missing-blank-lines-after-top-level-definition`        |
+    | `E306`     | `blank-lines-before-nested-definition`              | `missing-blank-line-before-nested-definition`           |
+    | `EM101`    | `raw-string-in-exception`                           | `string-literal-in-exception`                           |
+    | `EM103`    | `dot-format-in-exception`                           | `str-format-in-exception`                               |
+    | `EXE001`   | `shebang-not-executable`                            | `non-executable-file-with-shebang`                      |
+    | `EXE002`   | `shebang-missing-executable-file`                   | `executable-file-without-shebang`                       |
+    | `F403`     | `undefined-local-with-import-star`                  | `star-import`                                           |
+    | `F405`     | `undefined-local-with-import-star-usage`            | `possibly-undefined-name-with-star-import`              |
+    | `F406`     | `undefined-local-with-nested-import-star-usage`     | `non-module-level-star-import`                          |
+    | `F501`     | `percent-format-invalid-format`                     | `percent-format-invalid-syntax`                         |
+    | `F504`     | `percent-format-extra-named-arguments`              | `percent-format-unused-named-arguments`                 |
+    | `F521`     | `string-dot-format-invalid-format`                  | `str-format-invalid-syntax`                             |
+    | `F522`     | `string-dot-format-extra-named-arguments`           | `str-format-unused-keyword-arguments`                   |
+    | `F523`     | `string-dot-format-extra-positional-arguments`      | `str-format-unused-positional-arguments`                |
+    | `F524`     | `string-dot-format-missing-arguments`               | `str-format-missing-arguments`                          |
+    | `F525`     | `string-dot-format-mixing-automatic`                | `str-format-mixed-placeholder-numbering`                |
+    | `FBT001`   | `boolean-type-hint-positional-argument`             | `boolean-annotated-positional-parameter`                |
+    | `FBT002`   | `boolean-default-value-positional-argument`         | `boolean-positional-parameter-default`                  |
+    | `FLY002`   | `static-join-to-f-string`                           | `unnecessary-str-join`                                  |
+    | `FURB101`  | `read-whole-file`                                   | `manual-path-read`                                      |
+    | `FURB103`  | `write-whole-file`                                  | `manual-path-write`                                     |
+    | `FURB110`  | `if-exp-instead-of-or-operator`                     | `if-expr-with-body-as-condition`                        |
+    | `FURB116`  | `f-string-number-format`                            | `sliced-integer-base-conversion`                        |
+    | `FURB152`  | `math-constant`                                     | `hardcoded-math-constant`                               |
+    | `FURB154`  | `repeated-global`                                   | `consecutive-global-or-nonlocal-statements`             |
+    | `G001`     | `logging-string-format`                             | `logging-str-format`                                    |
+    | `G201`     | `logging-exc-info`                                  | `logging-error-with-exc-info`                           |
+    | `INT001`   | `f-string-in-get-text-func-call`                    | `f-string-in-gettext-call`                              |
+    | `INT002`   | `format-in-get-text-func-call`                      | `str-format-in-gettext-call`                            |
+    | `INT003`   | `printf-in-get-text-func-call`                      | `printf-in-gettext-call`                                |
+    | `LOG002`   | `invalid-get-logger-argument`                       | `file-path-as-logger-name`                              |
+    | `LOG004`   | `log-exception-outside-except-handler`              | `logging-exception-outside-except-handler`              |
+    | `LOG007`   | `exception-without-exc-info`                        | `logging-exception-with-falsy-exc-info`                 |
+    | `LOG009`   | `undocumented-warn`                                 | `logging-warn-constant`                                 |
+    | `LOG014`   | `exc-info-outside-except-handler`                   | `logging-exc-info-outside-except-handler`               |
+    | `N801`     | `invalid-class-name`                                | `non-camel-case-class-name`                             |
+    | `N802`     | `invalid-function-name`                             | `non-lowercase-function-name`                           |
+    | `N803`     | `invalid-argument-name`                             | `non-lowercase-parameter-name`                          |
+    | `N804`     | `invalid-first-argument-name-for-class-method`      | `class-method-receiver-not-named-cls`                   |
+    | `N805`     | `invalid-first-argument-name-for-method`            | `instance-method-receiver-not-named-self`               |
+    | `N813`     | `camelcase-imported-as-lowercase`                   | `camel-case-imported-as-lowercase`                      |
+    | `N814`     | `camelcase-imported-as-constant`                    | `camel-case-imported-as-constant`                       |
+    | `N817`     | `camelcase-imported-as-acronym`                     | `camel-case-imported-as-acronym`                        |
+    | `N818`     | `error-suffix-on-exception-name`                    | `exception-class-without-error-suffix`                  |
+    | `PLE0211`  | `no-method-argument`                                | `method-without-parameters`                             |
+    | `PLE1205`  | `logging-too-many-args`                             | `logging-too-many-arguments`                            |
+    | `PLE1206`  | `logging-too-few-args`                              | `logging-too-few-arguments`                             |
+    | `PLE1507`  | `invalid-envvar-value`                              | `invalid-getenv-key`                                    |
+    | `PLE2510`  | `invalid-character-backspace`                       | `unescaped-backspace-character`                         |
+    | `PLE2512`  | `invalid-character-sub`                             | `unescaped-substitute-character`                        |
+    | `PLE2513`  | `invalid-character-esc`                             | `unescaped-escape-character`                            |
+    | `PLE2514`  | `invalid-character-nul`                             | `unescaped-null-character`                              |
+    | `PLE2515`  | `invalid-character-zero-width-space`                | `unescaped-zero-width-space-character`                  |
+    | `PLR0202`  | `no-classmethod-decorator`                          | `non-decorator-classmethod`                             |
+    | `PLR0203`  | `no-staticmethod-decorator`                         | `non-decorator-staticmethod`                            |
+    | `PLR0913`  | `too-many-arguments`                                | `too-many-parameters`                                   |
+    | `PLR0917`  | `too-many-positional-arguments`                     | `too-many-positional-parameters`                        |
+    | `PLR1704`  | `redefined-argument-from-local`                     | `redefined-parameter-from-local`                        |
+    | `PLR1708`  | `stop-iteration-return`                             | `raise-stop-iteration-in-generator`                     |
+    | `PLR6301`  | `no-self-use`                                       | `unused-self`                                           |
+    | `PLW0129`  | `assert-on-string-literal`                          | `assert-string-literal`                                 |
+    | `PLW0211`  | `bad-staticmethod-argument`                         | `bad-staticmethod-parameter`                            |
+    | `PLW2901`  | `redefined-loop-name`                               | `redefined-for-or-with-target`                          |
+    | `PT002`    | `pytest-fixture-positional-args`                    | `pytest-fixture-positional-arguments`                   |
+    | `PT019`    | `pytest-fixture-param-without-value`                | `pytest-fixture-parameter-without-value`                |
+    | `PT026`    | `pytest-use-fixtures-without-parameters`            | `pytest-use-fixtures-without-arguments`                 |
+    | `PT028`    | `pytest-parameter-with-default-argument`            | `pytest-parameter-with-default-value`                   |
+    | `PYI001`   | `unprefixed-type-param`                             | `public-type-var-in-stub`                               |
+    | `PYI003`   | `unrecognized-version-info-check`                   | `unrecognized-version-info-check-in-stub`               |
+    | `PYI004`   | `patch-version-comparison`                          | `patch-version-comparison-in-stub`                      |
+    | `PYI005`   | `wrong-tuple-length-version-comparison`             | `wrong-tuple-length-version-comparison-in-stub`         |
+    | `PYI007`   | `unrecognized-platform-check`                       | `unrecognized-platform-check-in-stub`                   |
+    | `PYI008`   | `unrecognized-platform-name`                        | `unrecognized-platform-name-in-stub`                    |
+    | `PYI011`   | `typed-argument-default-in-stub`                    | `complex-default-for-annotated-parameter-in-stub`       |
+    | `PYI012`   | `pass-in-class-body`                                | `pass-in-stub-class-body`                               |
+    | `PYI014`   | `argument-default-in-stub`                          | `complex-default-for-unannotated-parameter-in-stub`     |
+    | `PYI026`   | `type-alias-without-annotation`                     | `unannotated-type-alias-in-stub`                        |
+    | `PYI050`   | `no-return-argument-annotation-in-stub`             | `parameter-annotated-with-no-return`                    |
+    | `PYI051`   | `redundant-literal-union`                           | `literal-union-with-supertype`                          |
+    | `PYI053`   | `string-or-bytes-too-long`                          | `string-or-bytes-too-long-in-stub`                      |
+    | `PYI054`   | `numeric-literal-too-long`                          | `numeric-literal-too-long-in-stub`                      |
+    | `PYI057`   | `byte-string-usage`                                 | `deprecated-byte-string-type`                           |
+    | `PYI058`   | `generator-return-from-iter-method`                 | `iter-method-with-generator-return-annotation`          |
+    | `RET505`   | `superfluous-else-return`                           | `unnecessary-else-after-return`                         |
+    | `RET506`   | `superfluous-else-raise`                            | `unnecessary-else-after-raise`                          |
+    | `RET507`   | `superfluous-else-continue`                         | `unnecessary-else-after-continue`                       |
+    | `RET508`   | `superfluous-else-break`                            | `unnecessary-else-after-break`                          |
+    | `RUF008`   | `mutable-dataclass-default`                         | `mutable-dataclass-field-default`                       |
+    | `RUF009`   | `function-call-in-dataclass-default-argument`       | `function-call-in-dataclass-field-default`              |
+    | `RUF021`   | `parenthesize-chained-operators`                    | `unclear-boolean-precedence`                            |
+    | `RUF027`   | `missing-f-string-syntax`                           | `possibly-missing-f-string-prefix`                      |
+    | `RUF034`   | `useless-if-else`                                   | `if-expr-with-identical-branches`                       |
+    | `RUF040`   | `invalid-assert-message-literal-argument`           | `non-string-literal-as-assert-message`                  |
+    | `RUF061`   | `legacy-form-pytest-raises`                         | `pytest-legacy-callable-form`                           |
+    | `RUF100`   | `unused-noqa`                                       | `unused-suppression-comment`                            |
+    | `RUF101`   | `redirected-noqa`                                   | `renamed-rule-in-suppression-comment`                   |
+    | `RUF102`   | `invalid-rule-code`                                 | `unknown-rule-in-suppression-comment`                   |
+    | `S102`     | `exec-builtin`                                      | `exec`                                                  |
+    | `S106`     | `hardcoded-password-func-arg`                       | `hardcoded-password-argument`                           |
+    | `S107`     | `hardcoded-password-default`                        | `hardcoded-password-parameter-default`                  |
+    | `S307`     | `suspicious-eval-usage`                             | `eval`                                                  |
+    | `S312`     | `suspicious-telnet-usage`                           | `suspicious-telnetlib-usage`                            |
+    | `S321`     | `suspicious-ftp-lib-usage`                          | `suspicious-ftplib-usage`                               |
+    | `S608`     | `hardcoded-sql-expression`                          | `suspicious-sql-string-construction`                    |
+    | `SIM108`   | `if-else-block-instead-of-if-exp`                   | `if-else-assignment-to-same-variable`                   |
+    | `SIM113`   | `enumerate-for-loop`                                | `manual-loop-counter`                                   |
+    | `SIM114`   | `if-with-same-arms`                                 | `if-with-identical-branches`                            |
+    | `SIM115`   | `open-file-with-context-handler`                    | `open-file-without-context-manager`                     |
+    | `SIM212`   | `if-expr-with-twisted-arms`                         | `if-expr-with-negated-else-as-condition`                |
+    | `T203`     | `p-print`                                           | `pprint`                                                |
+    | `TC006`    | `runtime-cast-value`                                | `cast-with-unquoted-type`                               |
+    | `TRY002`   | `raise-vanilla-class`                               | `raise-exception-or-base-exception`                     |
+    | `TRY003`   | `raise-vanilla-args`                                | `raise-exception-with-message`                          |
+    | `TRY400`   | `error-instead-of-exception`                        | `logging-error-instead-of-exception`                    |
+    | `TRY401`   | `verbose-log-message`                               | `redundant-exception-in-logging-message`                |
+    | `UP008`    | `super-call-with-parameters`                        | `redundant-super-arguments`                             |
+    | `UP011`    | `lru-cache-without-parameters`                      | `lru-cache-call-without-arguments`                      |
+    | `UP013`    | `convert-typed-dict-functional-to-class`            | `functional-typed-dict`                                 |
+    | `UP014`    | `convert-named-tuple-functional-to-class`           | `functional-named-tuple`                                |
+    | `UP018`    | `native-literals`                                   | `unnecessary-literal-constructor`                       |
+    | `UP021`    | `replace-universal-newlines`                        | `subprocess-run-with-universal-newlines`                |
+    | `UP022`    | `replace-stdout-stderr`                             | `subprocess-run-with-piped-stdout-and-stderr`           |
+    | `UP030`    | `format-literals`                                   | `unnecessary-positional-str-format-indices`             |
+    | `UP032`    | `f-string`                                          | `str-format`                                            |
+    | `UP042`    | `replace-str-enum`                                  | `manual-str-enum`                                       |
+    | `UP043`    | `unnecessary-default-type-args`                     | `unnecessary-default-type-arguments`                    |
 
     </details>
 
