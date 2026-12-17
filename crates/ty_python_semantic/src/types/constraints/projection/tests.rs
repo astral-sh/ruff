@@ -1167,6 +1167,7 @@ class E: ...
         let paths = CandidateSolutions::Constrained(
             alternatives
                 .map(|ty| CandidateSolution {
+                    dependencies: Box::new([]),
                     typevars: Box::new([CandidateTypeVarSolution::from_equivalence(
                         t, ty, inferable,
                     )]) as Box<[_]>,
@@ -1177,6 +1178,8 @@ class E: ...
 
         assert_eq!(
             paths.try_fold_with(
+                db,
+                &env,
                 |_, bound| CandidateSolutions::default_solve(db, &env, &builder, bound),
                 Type::object(),
                 &mut ProjectionTypeBudget::new(7),
