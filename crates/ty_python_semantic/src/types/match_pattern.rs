@@ -3,7 +3,7 @@ use std::hash::{Hash, Hasher};
 use crate::{Db, FxOrderSet, ProgramEnvironment};
 use ruff_python_ast as ast;
 use ruff_python_ast::name::Name;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ty_python_core::Truthiness;
 use ty_python_core::predicate::{
     ClassPatternPredicateKind, MappingPatternPredicateKind, PatternPredicateKind,
@@ -12,6 +12,7 @@ use ty_python_core::predicate::{
 
 use crate::place::{DefinedPlace, Place};
 use crate::types::callable::CallableTypeKind;
+use crate::types::enums::enum_member_literals;
 use crate::types::equality::{
     ComparisonSoundnessPolicy, enum_has_distinct_member_equality, evaluate_type_equality,
     is_same_enum_domain,
@@ -982,11 +983,75 @@ pub(super) fn value_pattern_fallthrough_type<'db>(
         );
     }
 
+    // Compare against enum members to preserve restrictions on the original subject, including
+    // those carried by a bounded type variable.
+    if let Some(enum_members) = enum_members_for_subject_type(db, env, subject_ty) {
+        let mut remaining = IntersectionBuilder::new(db, env).add_positive(subject_ty);
+        for member in enum_members {
+            match equality_truthiness(db, env, member, value_ty, policy) {
+                Truthiness::AlwaysTrue => remaining = remaining.add_negative(member),
+                Truthiness::AlwaysFalse | Truthiness::Uninhabited => {}
+                // Keep the general equality path when a member's comparison is uncertain.
+                Truthiness::Ambiguous => return None,
+            }
+        }
+        return Some(remaining.build());
+    }
+
     let equality_holds = false;
     let constraint = evaluate_type_equality(db, env, subject_ty, value_ty, equality_holds, policy)?;
     Some(IntersectionBuilder::intersect(
         db, env, subject_ty, constraint,
     ))
+}
+
+/// Return the finite enum members that cover every possible value of `ty`.
+///
+/// Intersections may add restrictions to an enum domain, so one enum-typed positive component
+/// suffices. Every alternative of a union or type-variable bound must be an enum domain.
+fn enum_members_for_subject_type<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    ty: Type<'db>,
+) -> Option<FxOrderSet<Type<'db>>> {
+    fn visit<'db>(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+        active: &mut FxHashSet<Type<'db>>,
+    ) -> Option<FxOrderSet<Type<'db>>> {
+        if !active.insert(ty) {
+            return None;
+        }
+
+        let result = match ty.resolve_type_alias(db) {
+            Type::TypeVar(typevar) => typevar
+                .typevar(db)
+                .bound_or_constraints(db, env)
+                .and_then(|bounds| visit(db, env, bounds.as_type(db, env), active)),
+            Type::Union(union) => {
+                let mut members = FxOrderSet::default();
+                for element in union.elements(db) {
+                    members.extend(visit(db, env, *element, active)?);
+                }
+                Some(members)
+            }
+            Type::Intersection(intersection) => intersection
+                .positive(db)
+                .iter()
+                .find_map(|positive| visit(db, env, *positive, active)),
+            Type::NominalInstance(instance) => {
+                enum_member_literals(db, instance.class_literal(db, env)).map(Iterator::collect)
+            }
+            Type::LiteralValue(literal) if literal.is_enum() => Some(FxOrderSet::from_iter([ty])),
+            _ => None,
+        };
+
+        active.remove(&ty);
+        result
+    }
+
+    visit(db, env, ty, &mut FxHashSet::default())
 }
 
 /// Return the exact set of values matched within the subject's enum by an OR of member patterns.
