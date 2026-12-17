@@ -108,20 +108,14 @@ impl Server {
                     }
                 }
                 Event::Action(action) => match action {
-                    Action::CheckOpenedDocument(document) => {
-                        if self.session.is_shutdown_requested() {
-                            continue;
-                        }
-                        let task = api::OpenDocumentDiagnostics::task(document.clone());
-                        if scheduler
-                            .dispatch(task, &mut self.session, &client)
-                            .is_err()
-                        {
-                            api::publish_diagnostics_if_needed(&document, &self.session, &client);
-                        }
-                    }
-                    Action::PublishOpenDiagnostics(result) => {
-                        result.publish(&self.session, &client);
+                    Action::PublishDiagnostics(result) => {
+                        scheduler.dispatch(
+                            Task::sync_with_follow_up(move |session, client| {
+                                result.publish(session, client)
+                            }),
+                            &mut self.session,
+                            &client,
+                        )?;
                     }
                     Action::SendResponse(response) => {
                         // Filter out responses for already canceled requests.
@@ -253,7 +247,9 @@ fn dispatch_request(
     let id = request.id.clone();
     let task = api::request(request);
     let retry_error = match (&task, attempt) {
-        (Task::Background(background), RequestAttempt::Retry) => background.cancellation_error,
+        (Task::Background(background), RequestAttempt::Retry) => {
+            Some(background.cancellation_error)
+        }
         _ => None,
     };
     if session.is_shutdown_requested()
@@ -297,9 +293,7 @@ enum RequestAttempt {
 /// An action that should be performed on the main loop.
 #[derive(Debug)]
 pub(crate) enum Action {
-    /// Start the initial push diagnostics check on the worker pool.
-    CheckOpenedDocument(crate::session::OpenDocumentHandle),
-    PublishOpenDiagnostics(Box<api::OpenDocumentDiagnostics>),
+    PublishDiagnostics(Box<api::PushDiagnostics>),
 
     /// Send a response to the client
     SendResponse(lsp_server::Response),

@@ -3,10 +3,11 @@ use lsp_types::{DidOpenNotebookDocumentNotification, DidOpenNotebookDocumentPara
 
 use crate::TextDocument;
 use crate::document::NotebookDocument;
-use crate::server::Result;
 use crate::server::api::LSPResult;
-use crate::server::api::diagnostics::publish_diagnostics;
-use crate::server::api::traits::{NotificationHandler, SyncNotificationHandler};
+use crate::server::api::diagnostics::publish_diagnostics_if_needed;
+use crate::server::api::traits::{
+    NotificationHandler, NotificationResult, SyncNotificationHandler,
+};
 use crate::session::Session;
 use crate::session::client::Client;
 
@@ -21,7 +22,7 @@ impl SyncNotificationHandler for DidOpenNotebookHandler {
         session: &mut Session,
         client: &Client,
         params: DidOpenNotebookDocumentParams,
-    ) -> Result<()> {
+    ) -> NotificationResult {
         let lsp_types::NotebookDocument {
             version,
             cells,
@@ -44,9 +45,6 @@ impl SyncNotificationHandler for DidOpenNotebookHandler {
             session.open_text_document(client, cell_document);
         }
 
-        // Always publish diagnostics because notebooks only support publish diagnostics.
-        publish_diagnostics(&document, session, client);
-
-        Ok(())
+        Ok(publish_diagnostics_if_needed(&document, session, client))
     }
 }

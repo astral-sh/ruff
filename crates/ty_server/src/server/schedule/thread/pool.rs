@@ -43,7 +43,7 @@ impl Pool {
         &mut self,
         priority: ThreadPriority,
     ) -> Result<PendingJob<'_>, TrySendError<()>> {
-        if self.job_sender.is_full() {
+        if self.job_sender.len() >= MAX_QUEUED_REQUESTS {
             return Err(TrySendError::Full(()));
         }
         Ok(PendingJob {
@@ -52,12 +52,25 @@ impl Pool {
         })
     }
 
+    /// Reserves the slot that remains available even when the request queue is full.
+    pub(crate) fn spawn_follow_up(&mut self) -> Result<PendingJob<'_>, TrySendError<()>> {
+        if self.job_sender.is_full() {
+            return Err(TrySendError::Full(()));
+        }
+        Ok(PendingJob {
+            sender: &mut self.job_sender,
+            priority: ThreadPriority::Worker,
+        })
+    }
+
     pub(crate) fn new(threads: NonZeroUsize) -> Pool {
         const INITIAL_PRIORITY: ThreadPriority = ThreadPriority::Worker;
 
         let threads = usize::from(threads);
 
-        let (job_sender, job_receiver) = crossbeam::channel::bounded(MAX_QUEUED_REQUESTS);
+        // Requests can fail when the queue fills. Reserve one extra slot for the
+        // single outstanding notification follow-up, which has no error response.
+        let (job_sender, job_receiver) = crossbeam::channel::bounded(MAX_QUEUED_REQUESTS + 1);
 
         let mut handles = Vec::with_capacity(threads);
         for i in 0..threads {
@@ -143,9 +156,41 @@ impl PendingJob<'_> {
         let queued = sender.len();
         if queued != 0 && queued.is_multiple_of(256) {
             tracing::info!(
-                "{queued} requests are waiting for a worker. The queue can hold up to {MAX_QUEUED_REQUESTS}."
+                "{queued} requests are waiting for a worker. The request limit is {MAX_QUEUED_REQUESTS}."
             );
         }
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::num::NonZeroUsize;
+
+    use crossbeam::channel::{TrySendError, bounded};
+
+    use super::{MAX_QUEUED_REQUESTS, Pool, ThreadPriority};
+
+    #[test]
+    fn a_full_request_queue_still_accepts_a_notification_follow_up() -> anyhow::Result<()> {
+        let mut pool = Pool::new(NonZeroUsize::MIN);
+        let (ready, started) = bounded(0);
+        let (release, wait) = bounded::<()>(0);
+        pool.spawn(ThreadPriority::Worker)?.run(move || {
+            let _ = ready.send(());
+            let _ = wait.recv();
+        })?;
+        started.recv()?;
+
+        for _ in 0..MAX_QUEUED_REQUESTS {
+            pool.spawn(ThreadPriority::Worker)?.run(|| {})?;
+        }
+        assert!(matches!(
+            pool.spawn(ThreadPriority::Worker),
+            Err(TrySendError::Full(()))
+        ));
+        pool.spawn_follow_up()?.run(|| {})?;
+        drop(release);
         Ok(())
     }
 }

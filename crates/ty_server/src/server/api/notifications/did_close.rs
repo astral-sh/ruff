@@ -2,9 +2,10 @@ use lsp_server::ErrorCode;
 use lsp_types::DidCloseTextDocumentNotification;
 use lsp_types::{DidCloseTextDocumentParams, TextDocumentIdentifier};
 
-use crate::server::Result;
 use crate::server::api::LSPResult;
-use crate::server::api::traits::{NotificationHandler, SyncNotificationHandler};
+use crate::server::api::traits::{
+    NotificationHandler, NotificationResult, SyncNotificationHandler,
+};
 use crate::session::Session;
 use crate::session::client::Client;
 
@@ -19,7 +20,7 @@ impl SyncNotificationHandler for DidCloseTextDocumentHandler {
         session: &mut Session,
         client: &Client,
         params: DidCloseTextDocumentParams,
-    ) -> Result<()> {
+    ) -> NotificationResult {
         let DidCloseTextDocumentParams {
             text_document: TextDocumentIdentifier { uri },
         } = params;
@@ -36,6 +37,6 @@ impl SyncNotificationHandler for DidCloseTextDocumentHandler {
             session.clear_diagnostics_if_needed(&document, client);
         }
 
-        Ok(())
+        Ok(None)
     }
 }

@@ -9,18 +9,13 @@
 //! notification types. These base traits are then extended by more specific traits that define
 //! the execution model of the handler.
 //!
-//! The [`SyncRequestHandler`] and [`SyncNotificationHandler`] traits are for handlers that
-//! executes synchronously on the main loop, providing mutable access to the [`Session`] that
-//! contains the current state of the server. This is useful for handlers that need to modify
-//! the server state such as when the content of a file changes.
+//! [`SyncRequestHandler`] and [`SyncNotificationHandler`] run on the main loop with
+//! mutable access to the [`Session`]. A notification can return work to run in the
+//! background after updating the session.
 //!
-//! The [`BackgroundDocumentRequestHandler`] and [`BackgroundDocumentNotificationHandler`] traits
-//! are for handlers that operate on a single document and can be executed on a background thread.
-//! These handlers will have access to a snapshot of the document at the time of the request or
-//! notification, allowing them to perform operations without blocking the main loop. There is also
-//! the [`BackgroundRequestHandler`] trait for handlers that operate on the entire session, which
-//! includes all the workspaces, instead of a single document and can also be executed on a
-//! background thread like fetching the workspace diagnostics.
+//! [`BackgroundDocumentRequestHandler`] operates on a snapshot of a single document.
+//! [`BackgroundRequestHandler`] operates on a snapshot of the entire session, including
+//! all workspaces, for requests such as workspace diagnostics.
 //!
 //! The [`RetriableRequestHandler`] trait is a marker trait for handlers that can be retried if the
 //! Salsa database is modified during execution.
@@ -33,6 +28,7 @@
 //! See the `./requests` and `./notifications` directories for concrete implementations of these
 //! traits in action.
 
+use crate::server::schedule::BackgroundWork;
 use crate::session::client::Client;
 use crate::session::{DocumentSnapshot, Session, SessionSnapshot};
 use lsp_server::RequestId;
@@ -178,6 +174,9 @@ pub(super) trait NotificationHandler {
         <<Self as NotificationHandler>::NotificationType>::METHOD;
 }
 
+/// An optional background task to run after the notification updates the session.
+pub(super) type NotificationResult = super::Result<Option<BackgroundWork>>;
+
 /// A notification handler that needs mutable access to the session.
 ///
 /// This will block the main message receiver loop, meaning that no incoming requests or
@@ -188,19 +187,5 @@ pub(super) trait SyncNotificationHandler: NotificationHandler {
         session: &mut Session,
         client: &Client,
         params: <<Self as NotificationHandler>::NotificationType as Notification>::Params,
-    ) -> super::Result<()>;
-}
-
-/// A notification handler that can be run on a background thread.
-pub(super) trait BackgroundDocumentNotificationHandler: NotificationHandler {
-    /// Returns the URI of the document that this notification handler operates on.
-    fn document_uri(
-        params: &<<Self as NotificationHandler>::NotificationType as Notification>::Params,
-    ) -> Cow<'_, Uri>;
-
-    fn run_with_snapshot(
-        snapshot: DocumentSnapshot,
-        client: &Client,
-        params: <<Self as NotificationHandler>::NotificationType as Notification>::Params,
-    ) -> super::Result<()>;
+    ) -> NotificationResult;
 }

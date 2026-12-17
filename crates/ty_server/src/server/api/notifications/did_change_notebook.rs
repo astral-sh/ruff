@@ -1,10 +1,11 @@
 use lsp_server::ErrorCode;
 use lsp_types::{self as types, DidChangeNotebookDocumentNotification};
 
-use crate::server::Result;
 use crate::server::api::LSPResult;
-use crate::server::api::diagnostics::publish_diagnostics;
-use crate::server::api::traits::{NotificationHandler, SyncNotificationHandler};
+use crate::server::api::diagnostics::publish_diagnostics_if_needed;
+use crate::server::api::traits::{
+    NotificationHandler, NotificationResult, SyncNotificationHandler,
+};
 use crate::session::Session;
 use crate::session::client::Client;
 
@@ -22,7 +23,7 @@ impl SyncNotificationHandler for DidChangeNotebookHandler {
             notebook_document: types::VersionedNotebookDocumentIdentifier { uri, version },
             change: types::NotebookDocumentChangeEvent { cells, metadata },
         }: types::DidChangeNotebookDocumentParams,
-    ) -> Result<()> {
+    ) -> NotificationResult {
         let mut document = session
             .open_document_handle(&uri)
             .with_failure_code(ErrorCode::InternalError)?;
@@ -31,9 +32,6 @@ impl SyncNotificationHandler for DidChangeNotebookHandler {
             .update_notebook_document(session, client, cells, metadata, version)
             .with_failure_code(ErrorCode::InternalError)?;
 
-        // Always publish diagnostics because notebooks only support publish diagnostics.
-        publish_diagnostics(&document, session, client);
-
-        Ok(())
+        Ok(publish_diagnostics_if_needed(&document, session, client))
     }
 }

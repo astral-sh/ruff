@@ -14,7 +14,7 @@
 //!    |                 [[ Input | 0 ]]
 //!    |                        |
 //!    |                        v
-//!    |                   [Main loop] -----------------------> [[ Jobs | 2048 ]]
+//!    |                   [Main loop] -----------------------> [[ Jobs | 2048 + 1 ]]
 //!    |                      |    ^                                    |
 //!    |                      |    |                                    v
 //!    |                      |    +-- [[ Actions | unbounded ]] <- [Workers]
@@ -30,8 +30,9 @@
 //! **Legend**
 //!
 //! - `[ ]` An active component or thread.
-//! - `[[ name | capacity ]]` A channel. `0` means a direct handoff, `2048` allows
-//!   2,048 waiting jobs per pool, and `unbounded` means no fixed limit.
+//! - `[[ name | capacity ]]` A channel. `0` means a direct handoff, `2048 + 1` allows
+//!   2,048 queued requests and one reserved slot for a notification follow-up,
+//!   and `unbounded` means no fixed limit.
 //! - `-->` Direction of message flow.
 //! - `buffered stdin` and `buffered stdout` OS pipes that buffer bytes.
 //!
@@ -54,6 +55,19 @@
 //! If the main loop falls behind, the reader waits and the editor's writes block once
 //! stdin fills. If the editor stops reading, stdout can fill and the writer must finish
 //! its current write before it can accept another response.
+//!
+//! ## Push diagnostics
+//!
+//! The main loop applies opens and edits in order. For clients that need push
+//! diagnostics on open text files, the handler can return a background check.
+//! There is at most one such check in the worker pool. The main loop keeps the
+//! remaining URIs pending so repeated edits coalesce without holding snapshots.
+//!
+//! The worker releases its database handle and returns the report through
+//! `Actions`. The main loop publishes only if the document still needs a report
+//! and the session revision is current. A stale or cancelled check leaves its URI
+//! pending for a fresh snapshot. Closing the file or clearing its diagnostics
+//! removes the URI, even when a result is already on its way back.
 //!
 //! ## Request cancellation
 //!

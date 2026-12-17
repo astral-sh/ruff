@@ -40,8 +40,8 @@ use crate::capabilities::{ResolvedClientCapabilities, server_diagnostic_options}
 use crate::db::Db as _;
 use crate::document::{DocumentKey, DocumentVersion, LanguageId, NotebookDocument};
 use crate::server::{
-    Action, LazyWorkDoneProgress, ScriptProgress, publish_all_document_diagnostics,
-    publish_diagnostics_if_needed, publish_settings_diagnostics,
+    Action, LazyWorkDoneProgress, PendingDiagnostics, ScriptProgress,
+    publish_all_document_diagnostics, publish_diagnostics_now, publish_settings_diagnostics,
 };
 use crate::session::client::Client;
 use crate::session::file_watcher::LspFileWatcher;
@@ -121,6 +121,8 @@ pub(crate) struct Session {
     /// could result in different workspace diagnostics.
     revision: u64,
 
+    pub(crate) pending_diagnostics: PendingDiagnostics,
+
     /// A pending workspace diagnostics request because there were no diagnostics
     /// or no changes when when the request ran last time.
     /// We'll re-run the request after every change to `Session` (see `revision`)
@@ -197,6 +199,7 @@ impl Session {
             request_queue: RequestQueue::new(),
             shutdown_requested: false,
             in_test,
+            pending_diagnostics: PendingDiagnostics::default(),
             suspended_workspace_diagnostics_request: None,
             revision: 0,
             registrations: HashSet::new(),
@@ -333,7 +336,8 @@ impl Session {
             for file in changes.scripts {
                 if let Some(document) = project.db.document(file) {
                     let document = OpenDocumentHandle::from_document(document);
-                    publish_diagnostics_if_needed(&document, self, client);
+                    self.pending_diagnostics.remove(document.uri());
+                    publish_diagnostics_now(&document, self, client);
                 }
             }
         }
@@ -708,6 +712,23 @@ impl Session {
             }
         }
 
+        if self.workspace_configuration_initialized {
+            // Adding a folder can change the selected project and global settings
+            // for an open file without changing its document version.
+            self.bump_revision();
+            if !diagnostic_mode.is_open_files_only() {
+                // A workspace report can outlive its document. Finish pending reports
+                // now, before a close can remove the document from the index.
+                for uri in self.pending_diagnostics.take_documents() {
+                    if diagnostic_mode.is_workspace()
+                        && let Ok(document) = self.open_document_handle(&uri)
+                    {
+                        publish_diagnostics_now(&document, self, client);
+                    }
+                }
+            }
+        }
+
         self.register_capabilities(client);
 
         // New workspace settings can affect diagnostics in existing workspaces. Re-registering
@@ -1051,6 +1072,10 @@ impl Session {
         for file_uri in self.remove_project(&workspace_path) {
             self.clear_diagnostics(client, &file_uri);
         }
+        if self.projects.is_empty() {
+            // External and virtual documents also need a project to check them.
+            self.pending_diagnostics.clear();
+        }
 
         // Collect all of the documents to clear upfront to
         // work around borrowck.
@@ -1078,7 +1103,7 @@ impl Session {
     }
 
     pub(crate) fn clear_diagnostics_if_needed(
-        &self,
+        &mut self,
         document: &OpenDocumentHandle,
         client: &Client,
     ) {
@@ -1086,6 +1111,7 @@ impl Session {
         {
             return;
         }
+        self.pending_diagnostics.remove(document.uri());
         self.clear_diagnostics(client, document.uri());
     }
 

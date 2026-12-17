@@ -1,8 +1,8 @@
 use std::collections::HashMap;
 use std::fmt::Write as _;
 use std::hash::{DefaultHasher, Hash as _, Hasher as _};
-use std::panic::AssertUnwindSafe;
 
+use indexmap::IndexSet;
 use lsp_types::{Code, PublishDiagnosticsNotification};
 use lsp_types::{
     CodeDescription, Diagnostic, DiagnosticRelatedInformation, DiagnosticSeverity, DiagnosticTag,
@@ -22,12 +22,13 @@ use ruff_db::system::SystemPathBuf;
 use serde::{Deserialize, Serialize};
 use ty_project::{Db as _, ProjectDatabase};
 
+use super::{TaskResult, background_document_task};
 use crate::capabilities::ResolvedClientCapabilities;
 use crate::document::{FileRangeExt, ToRangeExt};
 use crate::server::Action;
-use crate::server::schedule::{BackgroundSchedule, Task};
+use crate::server::schedule::BackgroundWork;
 use crate::session::client::Client;
-use crate::session::{GlobalSettings, OpenDocumentHandle};
+use crate::session::{DocumentRequestTarget, GlobalSettings, OpenDocumentHandle};
 use crate::system::{AnySystemPath, file_to_uri};
 use crate::{DIAGNOSTIC_NAME, Db};
 use crate::{PositionEncoding, Session};
@@ -199,154 +200,181 @@ impl LspDiagnostics {
     }
 }
 
-/// Schedule the first check of a text document without blocking interactive requests.
-pub(super) fn schedule_document_diagnostics(
-    document: OpenDocumentHandle,
-    session: &Session,
-    client: &Client,
-) {
-    // In workspace mode diagnostics outlive the open document. Keep publishing
-    // them synchronously so closing the file cannot discard an outstanding check.
-    if !document.is_cell_or_notebook()
-        && session
-            .global_settings()
-            .diagnostic_mode()
-            .is_open_files_only()
-        && !session.client_capabilities().supports_pull_diagnostics()
-    {
-        let db = session.project_db(document.notebook_or_file_path());
-        // If a script is waiting for its environment, clear its diagnostics
-        // before the main loop can process the sync result.
-        if document
-            .notebook_or_file(db)
-            .is_some_and(|file| ty_project::should_check_semantics(db, file))
-        {
-            client.queue_action(Action::CheckOpenedDocument(document));
-            return;
-        }
-    }
-
-    publish_diagnostics_if_needed(&document, session, client);
+/// Open documents awaiting push diagnostics, including the one currently being checked.
+///
+/// Keep only URIs until dispatch. An edit cancels database snapshots, so queueing
+/// a snapshot for each document would make the edit wait for every queued job.
+#[derive(Default)]
+pub(crate) struct PendingDiagnostics {
+    documents: IndexSet<Uri>,
+    running: bool,
 }
 
-#[derive(Debug)]
-pub(crate) struct OpenDocumentDiagnostics {
-    document: OpenDocumentHandle,
-    revision: u64,
-    /// Absent if a database write cancelled the worker.
-    diagnostics: Option<LspDiagnostics>,
-}
-
-impl OpenDocumentDiagnostics {
-    pub(in crate::server) fn task(document: OpenDocumentHandle) -> Task {
-        Task::background(BackgroundSchedule::Worker, None, move |session| {
-            let db = session.project_db(document.notebook_or_file_path()).clone();
-            let revision = session.revision();
-            let encoding = session.position_encoding();
-            let capabilities = session.client_capabilities();
-            let settings = session.global_settings().clone();
-            Box::new(move |client| {
-                let result = ruff_db::panic::catch_unwind(AssertUnwindSafe(|| {
-                    salsa::attach(&db, || {
-                        let file = document.notebook_or_file(&db)?;
-                        Some(
-                            compute_diagnostics(&db, file, encoding, &settings)
-                                .to_lsp_diagnostics(&db, capabilities),
-                        )
-                    })
-                }));
-                let diagnostics = match result {
-                    Ok(None) => return,
-                    Ok(diagnostics) => diagnostics,
-                    Err(error) if error.payload.downcast_ref::<salsa::Cancelled>().is_some() => {
-                        None
-                    }
-                    Err(error) => {
-                        tracing::error!("Failed to compute diagnostics: {error}");
-                        return;
-                    }
-                };
-                client.queue_action(Action::PublishOpenDiagnostics(Box::new(Self {
-                    document,
-                    revision,
-                    diagnostics,
-                })));
-            })
-        })
+impl PendingDiagnostics {
+    /// Suppresses any queued or in-flight report for this URI.
+    pub(crate) fn remove(&mut self, uri: &Uri) {
+        self.documents.swap_remove(uri);
     }
 
-    pub(in crate::server) fn publish(self, session: &Session, client: &Client) {
-        if session.is_shutdown_requested() {
-            return;
+    /// Discards pending reports. A running worker will still return its completion.
+    pub(crate) fn clear(&mut self) {
+        self.documents.clear();
+    }
+
+    pub(crate) fn take_documents(&mut self) -> IndexSet<Uri> {
+        std::mem::take(&mut self.documents)
+    }
+
+    fn next_task(session: &mut Session) -> Option<BackgroundWork> {
+        if session.is_shutdown_requested() || session.pending_diagnostics.running {
+            return None;
         }
-        let Ok(current) = session.open_document_handle(self.document.uri()) else {
-            return;
+
+        // Prefer the file the user just edited. A cancelled check for a large
+        // unrelated file can otherwise delay diagnostics on every keystroke.
+        let (uri, snapshot) = loop {
+            let uri = session.pending_diagnostics.documents.last()?.clone();
+            if let Ok(snapshot) = session.snapshot_document(&uri)
+                && matches!(
+                    snapshot.document(),
+                    DocumentRequestTarget::Open(OpenDocumentHandle::Text { .. })
+                )
+            {
+                break (uri, snapshot);
+            }
+            session.pending_diagnostics.remove(&uri);
         };
-        // Edits publish their own diagnostics. A change to another document
-        // can also cancel the check or invalidate a result waiting in the queue.
-        if current.version() != self.document.version() {
-            return;
+        let revision = session.revision();
+        session.pending_diagnostics.running = true;
+        Some(background_document_task(
+            snapshot,
+            |db, snapshot| {
+                let file = snapshot.document().to_notebook_or_file(db)?;
+                Some(
+                    compute_diagnostics(db, file, snapshot.encoding(), snapshot.global_settings())
+                        .to_lsp_diagnostics(db, snapshot.resolved_client_capabilities()),
+                )
+            },
+            move |result| {
+                Action::PublishDiagnostics(Box::new(PushDiagnostics {
+                    uri,
+                    revision,
+                    result,
+                }))
+            },
+        ))
+    }
+}
+
+/// A completed check waiting for the main loop to validate its snapshot.
+#[derive(Debug)]
+pub(crate) struct PushDiagnostics {
+    uri: Uri,
+    revision: u64,
+    result: TaskResult<Option<LspDiagnostics>>,
+}
+
+impl PushDiagnostics {
+    pub(in crate::server) fn publish(
+        self,
+        session: &mut Session,
+        client: &Client,
+    ) -> Option<BackgroundWork> {
+        session.pending_diagnostics.running = false;
+        if session.is_shutdown_requested() {
+            return None;
         }
-        if let Some(diagnostics) = self.diagnostics
-            && session.revision() == self.revision
+
+        // A newer edit or an unrelated write can invalidate even a completed
+        // result. Leave the URI pending so the next task uses the latest state.
+        if self.revision != session.revision() || matches!(self.result, TaskResult::Cancelled) {
+            return PendingDiagnostics::next_task(session);
+        }
+
+        // A synchronous refresh or clear may already have handled this URI.
+        if session.pending_diagnostics.documents.swap_remove(&self.uri)
+            && let TaskResult::Completed(Some(diagnostics)) = self.result
+            && let Ok(document) = session.open_document_handle(&self.uri)
         {
-            send_diagnostics(&current, session, client, diagnostics);
-        } else {
-            // Finish on the main loop so a burst of opens cannot repeatedly
-            // cancel and restart the first check of every earlier document.
-            publish_diagnostics_if_needed(&current, session, client);
+            send_diagnostics(&document, session, client, diagnostics);
         }
+        PendingDiagnostics::next_task(session)
     }
 }
 
 /// Publishes diagnostics for all open files that need push diagnostics.
-pub(crate) fn publish_all_document_diagnostics(session: &Session, client: &Client) {
+pub(crate) fn publish_all_document_diagnostics(session: &mut Session, client: &Client) {
+    session.pending_diagnostics.clear();
     for document in session.file_document_handles() {
-        publish_diagnostics_if_needed(&document, session, client);
+        publish_diagnostics_now(&document, session, client);
     }
 }
 
-/// Publishes the diagnostics for the given document snapshot using the [publish diagnostics
-/// notification] .
-///
-/// Unlike [`publish_diagnostics`], this function only publishes diagnostics if a client doesn't support
-/// pull diagnostics and `document` is not a notebook or cell (VS Code
-/// does not support pull diagnostics for notebooks or cells (as of 2025-11-12).
-///
-/// [publish diagnostics notification]: https://microsoft.github.io/language-server-protocol/specifications/lsp/3.17/specification/#textDocument_publishDiagnostics
-pub(crate) fn publish_diagnostics_if_needed(
+/// Returns the file to check when the client needs push diagnostics for this document.
+fn push_target<'a>(
     document: &OpenDocumentHandle,
-    session: &Session,
-    client: &Client,
-) {
-    if !document.is_cell_or_notebook() && session.client_capabilities().supports_pull_diagnostics()
+    session: &'a Session,
+) -> Option<(&'a ProjectDatabase, File)> {
+    // VS Code doesn't support pull diagnostics for notebook cells.
+    if session.global_settings().diagnostic_mode().is_off()
+        || (!document.is_cell_or_notebook()
+            && session.client_capabilities().supports_pull_diagnostics())
     {
-        return;
+        return None;
     }
-
-    publish_diagnostics(document, session, client);
+    let db = session.project_db(document.notebook_or_file_path());
+    let file = document.notebook_or_file(db)?;
+    Some((db, file))
 }
 
-/// Publishes the diagnostics for the given document snapshot using the [publish diagnostics
-/// notification].
-pub(super) fn publish_diagnostics(
+/// Publishes diagnostics for an open or changed document. Returns a worker
+/// task if this notification starts a background check.
+pub(super) fn publish_diagnostics_if_needed(
+    document: &OpenDocumentHandle,
+    session: &mut Session,
+    client: &Client,
+) -> Option<BackgroundWork> {
+    session.pending_diagnostics.remove(document.uri());
+    let (db, file) = push_target(document, session)?;
+    // Workspace diagnostics can outlive an open document. Notebook cells need
+    // a coordinated report, and a script awaiting its environment must clear
+    // its diagnostics before the main loop processes the sync result.
+    if session
+        .global_settings()
+        .diagnostic_mode()
+        .is_open_files_only()
+        && !document.is_cell_or_notebook()
+        && ty_project::should_check_semantics(db, file)
+    {
+        session
+            .pending_diagnostics
+            .documents
+            .insert(document.uri().clone());
+        PendingDiagnostics::next_task(session)
+    } else {
+        compute_and_publish(db, file, document, session, client);
+        None
+    }
+}
+
+/// Refreshes a document synchronously after a save or environment change.
+pub(crate) fn publish_diagnostics_now(
     document: &OpenDocumentHandle,
     session: &Session,
     client: &Client,
 ) {
-    if session.global_settings().diagnostic_mode().is_off() {
-        return;
+    if let Some((db, file)) = push_target(document, session) {
+        compute_and_publish(db, file, document, session, client);
     }
+}
 
-    let db = session.project_db(document.notebook_or_file_path());
-
-    let Some(file) = document.notebook_or_file(db) else {
-        tracing::info!(
-            "No file found for snapshot for `{}`",
-            document.notebook_or_file_path()
-        );
-        return;
-    };
+fn compute_and_publish(
+    db: &ProjectDatabase,
+    file: File,
+    document: &OpenDocumentHandle,
+    session: &Session,
+    client: &Client,
+) {
     let diagnostics = compute_diagnostics(
         db,
         file,
@@ -819,5 +847,71 @@ impl DiagnosticData {
             edits: lsp_edits,
             preferred: fix.applies(Applicability::Safe),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use anyhow::Context;
+    use crossbeam::channel::unbounded;
+    use lsp_types::{LanguageKind, Uri};
+    use ruff_db::system::{OsSystem, SystemPath};
+
+    use super::publish_diagnostics_if_needed;
+    use crate::capabilities::ResolvedClientCapabilities;
+    use crate::server::{Action, Event};
+    use crate::session::client::Client;
+    use crate::session::{ClientName, InitializationOptions};
+    use crate::{ClientOptions, DiagnosticMode, PositionEncoding, Session, TextDocument};
+
+    #[test]
+    fn workspace_changes_discard_a_completed_check_before_publication() -> anyhow::Result<()> {
+        let directory = tempfile::tempdir()?;
+        let root = SystemPath::from_std_path(directory.path()).context("UTF-8 workspace path")?;
+        let workspace = Uri::from_file_path(directory.path())
+            .ok()
+            .context("workspace URI")?;
+        for remove in [false, true] {
+            let mut session = Session::new(
+                ResolvedClientCapabilities::empty(),
+                PositionEncoding::default(),
+                vec![workspace.clone()],
+                InitializationOptions::default(),
+                Arc::new(OsSystem::new(root)),
+                ClientName::Other,
+                true,
+            )?;
+            let (sender, actions) = unbounded();
+            let (writer, messages) = unbounded();
+            let client = Client::new(sender, writer);
+            session.request_uninitialized_workspace_folder_configurations(&client);
+            let document = session.open_text_document(
+                &client,
+                TextDocument::new(
+                    Uri::parse("untitled:example.py")?,
+                    "x: str = 1".into(),
+                    1,
+                    LanguageKind::Python,
+                ),
+            );
+            let check = publish_diagnostics_if_needed(&document, &mut session, &client)
+                .context("expected a background check")?;
+            // Complete the check but hold its result until the configuration changes.
+            check(&session)(&client);
+            let Event::Action(Action::PublishDiagnostics(result)) = actions.try_recv()? else {
+                anyhow::bail!("expected a diagnostic report");
+            };
+            if remove {
+                session.remove_workspace_folder(&client, &workspace)?;
+            } else {
+                let options = ClientOptions::default().with_diagnostic_mode(DiagnosticMode::Off);
+                session.initialize_workspace_folders(&client, vec![(workspace.clone(), options)]);
+            }
+            assert!(result.publish(&mut session, &client).is_none());
+            assert!(messages.is_empty());
+        }
+        Ok(())
     }
 }

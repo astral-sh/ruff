@@ -4,11 +4,11 @@ use serde::Serialize;
 use crate::session::Session;
 use crate::session::client::Client;
 
-type LocalFn = Box<dyn FnOnce(&mut Session, &Client)>;
+type LocalFn = Box<dyn FnOnce(&mut Session, &Client) -> Option<BackgroundWork>>;
 
 type BackgroundFn = Box<dyn FnOnce(&Client) + Send + 'static>;
 
-type BackgroundFnBuilder = Box<dyn FnOnce(&Session) -> BackgroundFn>;
+pub(in crate::server) type BackgroundWork = Box<dyn FnOnce(&Session) -> BackgroundFn>;
 
 /// Describes how the task should be run.
 #[derive(Clone, Copy, Debug, Default)]
@@ -55,11 +55,8 @@ pub(in crate::server) struct BackgroundTaskBuilder {
     /// retries the request while it is still pending. There is no limit on the number of retries.
     /// If the worker queue is full or shutdown has started when a retry is due, the main loop
     /// replies with this error.
-    ///
-    /// Request builders store the handler's `salsa_cancellation_error` here.
-    /// Use `None` for requests that have no response, such as notifications.
-    pub(in crate::server) cancellation_error: Option<fn() -> lsp_server::ResponseError>,
-    pub(super) builder: BackgroundFnBuilder,
+    pub(in crate::server) cancellation_error: fn() -> lsp_server::ResponseError,
+    pub(super) builder: BackgroundWork,
 }
 
 pub(in crate::server) struct SyncTask {
@@ -67,10 +64,10 @@ pub(in crate::server) struct SyncTask {
 }
 
 impl Task {
-    /// Creates a new background task.
+    /// Creates a background request.
     pub(crate) fn background<F>(
         schedule: BackgroundSchedule,
-        cancellation_error: Option<fn() -> lsp_server::ResponseError>,
+        cancellation_error: fn() -> lsp_server::ResponseError,
         func: F,
     ) -> Self
     where
@@ -87,6 +84,16 @@ impl Task {
     where
         F: FnOnce(&mut Session, &Client) + 'static,
     {
+        Self::sync_with_follow_up(move |session, client| {
+            func(session, client);
+            None
+        })
+    }
+
+    /// Runs the session mutation first, then schedules any work it returned.
+    pub(in crate::server) fn sync_with_follow_up(
+        func: impl FnOnce(&mut Session, &Client) -> Option<BackgroundWork> + 'static,
+    ) -> Self {
         Self::Sync(SyncTask {
             func: Box::new(func),
         })

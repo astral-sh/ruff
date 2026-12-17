@@ -8,12 +8,9 @@ mod thread;
 
 use ruff_db::STACK_SIZE;
 
-use self::{
-    task::{BackgroundTaskBuilder, SyncTask},
-    thread::ThreadPriority,
-};
+use self::thread::ThreadPriority;
 use crate::session::client::Client;
-pub(super) use task::{BackgroundSchedule, Task};
+pub(super) use task::{BackgroundSchedule, BackgroundWork, Task};
 
 /// The event loop thread is actually a secondary thread that we spawn from the
 /// _actual_ main thread. This secondary thread has a larger stack size
@@ -53,16 +50,15 @@ impl Scheduler {
         session: &mut Session,
         client: &Client,
     ) -> Result<(), TrySendError<()>> {
-        match task {
-            Task::Sync(SyncTask { func }) => {
-                func(session, client);
+        let (job, build) = match task {
+            Task::Sync(task) => {
+                let Some(follow_up) = (task.func)(session, client) else {
+                    return Ok(());
+                };
+                (self.background_pool.spawn_follow_up()?, follow_up)
             }
-            Task::Background(BackgroundTaskBuilder {
-                schedule,
-                builder: func,
-                ..
-            }) => {
-                let job = match schedule {
+            Task::Background(task) => {
+                let job = match task.schedule {
                     BackgroundSchedule::Worker => {
                         self.background_pool.spawn(ThreadPriority::Worker)
                     }
@@ -73,11 +69,12 @@ impl Scheduler {
                         self.fmt_pool.spawn(ThreadPriority::LatencySensitive)
                     }
                 }?;
-                let task = func(session);
-                let client = client.clone();
-                job.run(move || task(&client))?;
+                (job, task.builder)
             }
-        }
+        };
+        let task = build(session);
+        let client = client.clone();
+        job.run(move || task(&client))?;
         Ok(())
     }
 }
