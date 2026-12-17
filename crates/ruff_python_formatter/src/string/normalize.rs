@@ -48,32 +48,40 @@ impl<'a, 'src> StringNormalizer<'a, 'src> {
             .unwrap_or(self.context.options().quote_style());
         let supports_pep_701 = self.context.options().target_version().supports_pep_701();
 
-        if !supports_pep_701 && is_nested_fstring_quote_tracking_enabled(self.context) {
-            // Before Python 3.12, a string can't contain the quote character of any enclosing
-            // f-string, unless the enclosing f-string is triple quoted and the string isn't.
-            // Pick the only quote that is still available, or preserve the quotes if none is.
-            if let InterpolatedStringState::Inside {
+        if !supports_pep_701 {
+            if is_nested_fstring_quote_tracking_enabled(self.context) {
+                // Before Python 3.12, a string can't contain the quote character of any enclosing
+                // f-string, unless the enclosing f-string is triple quoted and the string isn't.
+                // Pick the only quote that is still available, or preserve the quotes if none is.
+                if let InterpolatedStringState::Inside {
+                    enclosing_quotes, ..
+                } = self.context.interpolated_string_state()
+                {
+                    let triple_quotes = string.flags().triple_quotes();
+
+                    match (
+                        enclosing_quotes.allows(Quote::Single, triple_quotes),
+                        enclosing_quotes.allows(Quote::Double, triple_quotes),
+                    ) {
+                        (false, false) => return QuoteStyle::Preserve,
+                        (true, false) => return QuoteStyle::Single,
+                        (false, true) => return QuoteStyle::Double,
+                        // Both quotes are available: use the preferred quote style (the remaining
+                        // logic below).
+                        (true, true) => {}
+                    }
+                }
+            } else if let InterpolatedStringState::Inside {
                 enclosing_quotes, ..
             } = self.context.interpolated_string_state()
+                && enclosing_quotes.has_both_quote_styles()
             {
-                let triple_quotes = string.flags().triple_quotes();
-
-                match (
-                    enclosing_quotes.allows(Quote::Single, triple_quotes),
-                    enclosing_quotes.allows(Quote::Double, triple_quotes),
-                ) {
-                    (false, false) => return QuoteStyle::Preserve,
-                    (true, false) => return QuoteStyle::Single,
-                    (false, true) => return QuoteStyle::Double,
-                    // Both quotes are available: use the preferred quote style (the remaining
-                    // logic below).
-                    (true, true) => {}
-                }
+                // Preserve the existing quote style for strings enclosed by interpolations with
+                // both quote styles. Same-quote nesting (e.g. `f"""{f"{...}"}"""`) leaves only one
+                // slot populated, but alternation still chooses the only valid quote for its
+                // strings.
+                return QuoteStyle::Preserve;
             }
-        } else if !supports_pep_701 && self.context.interpolated_string_state().is_nested() {
-            // Preserve the existing quote style for nested interpolations more than one layer
-            // deep, if PEP 701 isn't supported.
-            return QuoteStyle::Preserve;
         }
 
         // For f-strings and t-strings prefer alternating the quotes unless the outer string is

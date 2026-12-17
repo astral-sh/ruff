@@ -181,6 +181,12 @@ impl EnclosingQuotes {
         self
     }
 
+    /// Returns `true` if at least one single-quoted and one double-quoted interpolated string
+    /// enclose the current string.
+    pub(crate) fn has_both_quote_styles(self) -> bool {
+        self.single.is_some() && self.double.is_some()
+    }
+
     /// Returns `true` if a string using `quote` and `triple_quotes` can validly appear inside all
     /// enclosing interpolated strings before PEP 701 (Python < 3.12).
     pub(crate) fn allows(self, quote: Quote, triple_quotes: TripleQuotes) -> bool {
@@ -206,9 +212,6 @@ pub(crate) enum InterpolatedStringState {
         current: InterpolatedStringContext,
         /// The strictest enclosing quote flags across all enclosing f/t-strings (including `current`).
         enclosing_quotes: EnclosingQuotes,
-        /// `true` if the formatter is inside more than one nested interpolated string, e.g.
-        /// `nested` in `f"{f'''{'nested'} inner'''} outer"`.
-        nested: bool,
     },
     /// The formatter is outside an f-string or t-string.
     #[default]
@@ -229,7 +232,6 @@ impl InterpolatedStringState {
         Self::Inside {
             current: context,
             enclosing_quotes: enclosing_quotes.enter(context.flags()),
-            nested: matches!(self, Self::Inside { .. }),
         }
     }
 
@@ -239,20 +241,12 @@ impl InterpolatedStringState {
         match self {
             Self::Outside => self.enter_string(context),
             Self::Inside {
-                enclosing_quotes,
-                nested,
-                ..
+                enclosing_quotes, ..
             } => Self::Inside {
                 current: context,
                 enclosing_quotes,
-                nested,
             },
         }
-    }
-
-    /// Returns `true` if the formatter is inside more than one nested interpolated string.
-    pub(crate) fn is_nested(self) -> bool {
-        matches!(self, Self::Inside { nested: true, .. })
     }
 
     pub(crate) fn can_contain_line_breaks(self) -> Option<bool> {

@@ -253,59 +253,80 @@ if True:
         Ok(())
     }
 
-    #[test]
-    fn nested_fstring_quotes_pre_pep_701_preview_parses_on_py311() {
+    fn assert_preview_fstring_quotes_pre_pep_701(input: &str, expected: &str) {
         let options = PyFormatOptions::default()
             .with_preview(PreviewMode::Enabled)
             .with_target_version(PythonVersion::PY311);
         let parse_options =
             ParseOptions::from(PySourceType::Python).with_target_version(PythonVersion::PY311);
 
-        let cases = [
-            (
-                r#"f"""{f'{task_label} ({row.get("task_id", "null")})'}""""#,
-                r#"f"""{f"{task_label} ({row.get('task_id', 'null')})"}""""#,
-            ),
-            (
-                r#"f"""{f'{task_label} ({row.get("task_id","null")})'}""""#,
-                r#"f"""{f"{task_label} ({row.get('task_id', 'null')})"}""""#,
-            ),
-            (r#"f"""{f'{row["key"]}'}""""#, r#"f"""{f"{row['key']}"}""""#),
-            (
-                r#"f"""{f'{row[f"{key}"]}'}""""#,
-                r#"f"""{f"{row[f'{key}']}"}""""#,
-            ),
-            (
-                r#"f"""{f'{row["key"]=}'}""""#,
-                r#"f"""{f'{row["key"]=}'}""""#,
-            ),
-            (
-                "f'''{f'\"\"\"{row[\"key\"]}\"\"\"'}'''",
-                "f'''{f'\"\"\"{row[\"key\"]}\"\"\"'}'''",
-            ),
-        ];
+        let formatted = format_module_source(input, options)
+            .unwrap_or_else(|err| panic!("failed to format {input:?}: {err}"))
+            .into_code();
 
-        for (input, expected) in cases {
-            let formatted = format_module_source(input, options.clone())
-                .unwrap_or_else(|err| panic!("failed to format {input:?}: {err}"))
-                .into_code();
+        assert_eq!(
+            formatted,
+            format!("{expected}\n"),
+            "unexpected formatted output for {input:?}"
+        );
 
-            assert_eq!(
-                formatted,
-                format!("{expected}\n"),
-                "unexpected formatted output for {input:?}"
-            );
+        let parsed = parse(&formatted, parse_options).unwrap_or_else(|err| {
+            panic!("formatted output has a syntax error: {formatted:?}\n{err:?}")
+        });
+        assert!(parsed.errors().is_empty());
+        assert!(
+            parsed.unsupported_syntax_errors().is_empty(),
+            "formatted output has unsupported syntax errors: {formatted:?}\n{:#?}",
+            parsed.unsupported_syntax_errors()
+        );
+    }
 
-            let parsed = parse(&formatted, parse_options.clone()).unwrap_or_else(|err| {
-                panic!("formatted output has a syntax error: {formatted:?}\n{err:?}")
-            });
-            assert!(parsed.errors().is_empty());
-            assert!(
-                parsed.unsupported_syntax_errors().is_empty(),
-                "formatted output has unsupported syntax errors: {formatted:?}\n{:#?}",
-                parsed.unsupported_syntax_errors()
-            );
-        }
+    #[test]
+    fn nested_fstring_quotes_pre_pep_701_preview_repro() {
+        assert_preview_fstring_quotes_pre_pep_701(
+            r#"f"""{f'{task_label} ({row.get("task_id", "null")})'}""""#,
+            r#"f"""{f"{task_label} ({row.get('task_id', 'null')})"}""""#,
+        );
+    }
+
+    #[test]
+    fn nested_fstring_quotes_pre_pep_701_preview_call_argument_spacing() {
+        assert_preview_fstring_quotes_pre_pep_701(
+            r#"f"""{f'{task_label} ({row.get("task_id","null")})'}""""#,
+            r#"f"""{f"{task_label} ({row.get('task_id', 'null')})"}""""#,
+        );
+    }
+
+    #[test]
+    fn nested_fstring_quotes_pre_pep_701_preview_middle_quote() {
+        assert_preview_fstring_quotes_pre_pep_701(
+            r#"f"""{f'{row["key"]}'}""""#,
+            r#"f"""{f"{row['key']}"}""""#,
+        );
+    }
+
+    #[test]
+    fn nested_fstring_quotes_pre_pep_701_preview_nested_key_quote() {
+        assert_preview_fstring_quotes_pre_pep_701(
+            r#"f"""{f'{row[f"{key}"]}'}""""#,
+            r#"f"""{f"{row[f'{key}']}"}""""#,
+        );
+    }
+
+    #[test]
+    fn nested_fstring_quotes_pre_pep_701_preview_debug_expression() {
+        assert_preview_fstring_quotes_pre_pep_701(
+            r#"f"""{f'{row["key"]=}'}""""#,
+            r#"f"""{f'{row["key"]=}'}""""#,
+        );
+    }
+
+    #[test]
+    fn nested_fstring_quotes_pre_pep_701_preview_triple_quote_conflict() {
+        assert_preview_fstring_quotes_pre_pep_701(
+            "f'''{f'\"\"\"{row[\"key\"]}\"\"\"'}'''",
+            "f'''{f'\"\"\"{row[\"key\"]}\"\"\"'}'''",
+        );
     }
 
     /// Use this test to debug the formatting of some snipped
