@@ -13,9 +13,8 @@ use crate::types::class::KnownClass;
 use crate::types::enums::EnumComplement;
 use crate::types::{
     ApplyTypeMappingVisitor, InstanceProjection, LiteralValueType, PromotionKind, PromotionMode,
-    RecursiveTypeNormalizer, Type, TypeContext, TypeMapping, TypePair, TypeQualifiers,
+    RecursiveTypeNormalizer, Type, TypeContext, TypeMapping, TypePair, TypeQualifiers, visitor,
 };
-use crate::types::{SubclassOfType, visitor};
 use crate::{Db, FxOrderSet, Program};
 
 pub(crate) mod builder;
@@ -1786,9 +1785,21 @@ fn expand_intersection_typevars_and_newtypes<'db>(
                     .require_bound_or_constraints(db, env)
                     .as_type(db, env)
                     .expand_top_level_aliases(db, env);
-                // A protocol's nominal class would exclude its structural implementations.
-                SubclassOfType::try_from_instance(db, env, bound)
-                    .unwrap_or_else(|_| KnownClass::Type.to_instance(db, env))
+                // The expanded intersection must be a supertype of the original.
+                // For `T: str | int`, we can safely widen `type[T]` to `type[str] | type[int]`.
+                // For `T: SupportsIndex`, use the structural meta-type (`type[SupportsIndex]`),
+                // not the nominal class hierarchy (`typing.SupportsIndex` and its subclasses)
+                // returned by `Type::to_meta_type`. The former includes e.g. `int`, which
+                // implements the protocol without inheriting from it.
+                let class_bound = |ty: &Type<'db>| match ty {
+                    Type::NominalInstance(instance) => instance.to_meta_type(db, env),
+                    Type::ProtocolInstance(protocol) => protocol.to_meta_type(db, env),
+                    _ => KnownClass::Type.to_instance(db, env),
+                };
+                match bound {
+                    Type::Union(union) => union.map(db, env, class_bound),
+                    _ => class_bound(&bound),
+                }
             }
             Type::NewTypeInstance(newtype) => newtype.concrete_base_type(db),
             _ => element,
