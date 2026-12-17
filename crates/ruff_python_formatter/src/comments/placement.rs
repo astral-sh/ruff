@@ -174,14 +174,7 @@ fn handle_enclosed_comment<'a>(
         AnyNodeRef::ExprAttribute(attribute) => {
             handle_attribute_comment(comment, attribute, context)
         }
-        AnyNodeRef::ExprBinOp(binary_expression) => {
-            handle_trailing_binary_expression_left_or_operator_comment(
-                comment,
-                binary_expression,
-                context,
-            )
-        }
-        AnyNodeRef::ExprBoolOp(_) | AnyNodeRef::ExprCompare(_) => {
+        AnyNodeRef::ExprBinOp(_) | AnyNodeRef::ExprBoolOp(_) | AnyNodeRef::ExprCompare(_) => {
             handle_trailing_binary_like_comment(comment, context)
         }
         AnyNodeRef::Keyword(_) | AnyNodeRef::PatternKeyword(_) => {
@@ -809,8 +802,9 @@ fn handle_parameter_comment<'a>(
     }
 }
 
-/// Handles comments between the left side and the operator of a binary expression (trailing comments of the left),
-/// and trailing end-of-line comments that are on the same line as the operator.
+/// Attaches comments before a binary operator to the preceding operand.
+/// For an `ExprBinOp`, a comment on the operator's own line dangles on the
+/// binary expression so the formatter can print it after the operator.
 ///
 /// ```python
 /// a = (
@@ -820,15 +814,23 @@ fn handle_parameter_comment<'a>(
 ///     3
 /// )
 /// ```
-fn handle_trailing_binary_expression_left_or_operator_comment<'a>(
+///
+/// Comments before Boolean and comparison operators also trail the preceding operand.
+///
+/// ```python
+/// a = (
+///     5 > 3
+///     # trailing comment
+///     and 3 == 3
+/// )
+/// ```
+fn handle_trailing_binary_like_comment<'a>(
     comment: DecoratedComment<'a>,
-    binary_expression: &'a ast::ExprBinOp,
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
-    // Only if there's a preceding node (in which case, the preceding node is `left`).
-    if comment.preceding_node().is_none() || comment.following_node().is_none() {
+    let (Some(left), Some(right)) = (comment.preceding_node(), comment.following_node()) else {
         return CommentPlacement::Default(comment);
-    }
+    };
 
     let Some(operator) = context
         .tokens
@@ -849,16 +851,14 @@ fn handle_trailing_binary_expression_left_or_operator_comment<'a>(
         //      3
         // )
         // ```
-        CommentPlacement::trailing(binary_expression.left.as_ref(), comment)
-    } else if comment.line_position().is_end_of_line() {
-        // Is the operator on its own line.
-        if source.contains_line_break(TextRange::new(
-            binary_expression.left.end(),
-            operator_offset,
-        )) && source.contains_line_break(TextRange::new(
-            operator_offset,
-            binary_expression.right.start(),
-        )) {
+        CommentPlacement::trailing(left, comment)
+    } else if matches!(comment.enclosing_node(), AnyNodeRef::ExprBinOp(_))
+        && comment.line_position().is_end_of_line()
+    {
+        // Keep the comment with the operator if the operands are on separate lines from it.
+        if source.contains_line_break(TextRange::new(left.end(), operator_offset))
+            && source.contains_line_break(TextRange::new(operator_offset, right.start()))
+        {
             // ```python
             // a = (
             //      5
@@ -866,7 +866,7 @@ fn handle_trailing_binary_expression_left_or_operator_comment<'a>(
             //      3
             // )
             // ```
-            CommentPlacement::dangling(binary_expression, comment)
+            CommentPlacement::dangling(comment.enclosing_node(), comment)
         } else {
             // ```python
             // a = (
@@ -894,40 +894,6 @@ fn handle_trailing_binary_expression_left_or_operator_comment<'a>(
         //      3
         // )
         // ```
-        CommentPlacement::Default(comment)
-    }
-}
-
-/// Attaches comments between two bool or compare expression operands to the preceding operand if the comment is before the operator.
-///
-/// ```python
-/// a = (
-///     5 > 3
-///     # trailing comment
-///     and 3 == 3
-/// )
-/// ```
-fn handle_trailing_binary_like_comment<'a>(
-    comment: DecoratedComment<'a>,
-    context: &CommentPlacementContext,
-) -> CommentPlacement<'a> {
-    debug_assert!(
-        comment.enclosing_node().is_expr_bool_op() || comment.enclosing_node().is_expr_compare()
-    );
-
-    // Only if there's a preceding node (in which case, the preceding node is `left` or middle node).
-    let (Some(left_operand), Some(_)) = (comment.preceding_node(), comment.following_node()) else {
-        return CommentPlacement::Default(comment);
-    };
-
-    if context
-        .tokens
-        .iter()
-        .find(|token| token.kind() != TokenKind::Rpar)
-        .is_some_and(|operator| comment.end() < operator.start())
-    {
-        CommentPlacement::trailing(left_operand, comment)
-    } else {
         CommentPlacement::Default(comment)
     }
 }
