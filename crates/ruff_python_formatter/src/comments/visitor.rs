@@ -2,6 +2,7 @@ use std::fmt::Debug;
 use std::iter::Peekable;
 
 use ruff_formatter::{SourceCode, SourceCodeSlice};
+use ruff_python_ast::token::Tokens;
 use ruff_python_ast::{AnyNodeRef, Identifier};
 use ruff_python_ast::{Mod, Stmt};
 // The interface is designed to only export the members relevant for iterating nodes in
@@ -12,7 +13,7 @@ use ruff_python_trivia::{CommentLinePosition, CommentRanges, TriviaRanges};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::comments::node_key::NodeRefEqualityKey;
-use crate::comments::placement::place_comment;
+use crate::comments::placement::{CommentPlacementContext, place_comment};
 use crate::comments::{CommentsMap, SourceComment};
 
 /// Collect the preceding, following and enclosing node for each comment without applying
@@ -533,14 +534,13 @@ impl<'a> PushComment<'a> for CommentsVecBuilder<'a> {
 /// [`CommentsMap`].
 pub(super) struct CommentsMapBuilder<'a> {
     comments: CommentsMap<'a>,
-    /// We need those for backwards lexing
-    trivia: &'a TriviaRanges,
-    source: &'a str,
+    context: CommentPlacementContext<'a>,
 }
 
 impl<'a> PushComment<'a> for CommentsMapBuilder<'a> {
-    fn push_comment(&mut self, placement: DecoratedComment<'a>) {
-        let placement = place_comment(placement, self.trivia, self.source);
+    fn push_comment(&mut self, comment: DecoratedComment<'a>) {
+        self.context.advance(&comment);
+        let placement = place_comment(comment, &self.context);
         match placement {
             CommentPlacement::Leading { node, comment } => {
                 self.push_leading_comment(node, comment);
@@ -602,11 +602,10 @@ impl<'a> PushComment<'a> for CommentsMapBuilder<'a> {
 }
 
 impl<'a> CommentsMapBuilder<'a> {
-    pub(crate) fn new(source: &'a str, trivia: &'a TriviaRanges) -> Self {
+    pub(crate) fn new(source: &'a str, trivia: &'a TriviaRanges, tokens: &'a Tokens) -> Self {
         Self {
             comments: CommentsMap::default(),
-            trivia,
-            source,
+            context: CommentPlacementContext::new(source, trivia, tokens),
         }
     }
 

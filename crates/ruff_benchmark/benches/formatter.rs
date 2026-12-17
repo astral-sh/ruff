@@ -66,6 +66,24 @@ fn benchmark_formatter(criterion: &mut Criterion) {
         );
     }
 
+    // Repeatedly scanning from either statement to each comment makes placement quadratic.
+    // https://github.com/astral-sh/ruff/issues/17191
+    let source = format!(
+        "apply(x)\n{}apply(x)\n",
+        "# comment comment comment\n".repeat(1_000)
+    );
+    let parsed = parse(&source, ParseOptions::from(Mode::Module)).expect("Valid Python");
+    let trivia = TriviaRanges::from(parsed.tokens());
+    group.throughput(Throughput::Bytes(source.len() as u64));
+    group.bench_function("comments_between_statements", |b| {
+        b.iter(|| {
+            format_module_ast(&parsed, &trivia, &source, PyFormatOptions::default())
+                .expect("Formatting to succeed")
+                .print()
+                .expect("Printing to succeed")
+        });
+    });
+
     group.finish();
 }
 
