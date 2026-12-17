@@ -42,7 +42,7 @@ jobs:
   security-review:
     needs: determine_changes
     if: ${{ github.event_name == 'pull_request' && github.repository == 'astral-sh/ruff' && github.event.pull_request.head.repo.full_name == github.repository && needs.determine_changes.outputs.code == 'true' }}
-    uses: astral-sh/github-actions/.github/workflows/pull-request-security-review.yml@e3d054a0792b4a99979f920913d9647c1cd5cd09 # 2026.12.15.3
+    uses: astral-sh/github-actions/.github/workflows/pull-request-security-review.yml@ff43423cbbeb19ef26cde92fe1636bcf871232cc # 2026.12.16.0
     secrets:
       OPENAI_IDENTITY_PROVIDER_ID: ${{ secrets.OPENAI_IDENTITY_PROVIDER_ID }}
       OPENAI_SERVICE_ACCOUNT_ID: ${{ secrets.OPENAI_SERVICE_ACCOUNT_ID }}
