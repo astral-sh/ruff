@@ -737,19 +737,16 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
         )
     }
 
-    fn is_equivalent_to_top_materialization(
+    fn is_equivalent_to_materialization(
         &self,
         db: &'db dyn Db,
-        ty: Type<'db>,
-        top: Type<'db>,
+        left: Type<'db>,
+        right: Type<'db>,
     ) -> bool {
-        self.materialization_equivalence().visit(db, (ty, top), || {
-            // Equivalence requires redundancy in both directions. Check whether the
-            // top materialization is redundant with the original type first. For example,
-            // `Top[list[Any]]` isn't redundant with `list[Any]`. The reverse check would
-            // succeed and can be expensive for nested type arguments.
-            top.is_equivalent_to_with_materialization_visitor(db, ty, self)
-        })
+        self.materialization_equivalence()
+            .visit(db, (left, right), || {
+                right.is_equivalent_to_with_materialization_visitor(db, left, self)
+            })
     }
 
     fn for_new_materialization_root(&self) -> Self {
@@ -13529,7 +13526,7 @@ impl<'db> TypeIsType<'db> {
 
                 // `TypeIs` with a static argument is equivalent to its top and bottom materializations.
                 let top = argument.materialize(db, MaterializationKind::Top, visitor);
-                if visitor.is_equivalent_to_top_materialization(db, argument, top) {
+                if visitor.is_equivalent_to_materialization(db, argument, top) {
                     return Type::TypeIs(self);
                 }
 
