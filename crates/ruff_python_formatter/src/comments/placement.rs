@@ -1,8 +1,6 @@
 use ruff_python_ast::token::{Token, TokenKind, Tokens};
 use ruff_python_ast::whitespace::indentation;
-use ruff_python_ast::{
-    self as ast, AnyNodeRef, Expr, ModModule, Parameter, Parameters, StringLike,
-};
+use ruff_python_ast::{self as ast, AnyNodeRef, Expr, ModModule, Parameter, StringLike};
 use ruff_python_trivia::{PythonWhitespace, TriviaRanges, indentation_at_offset};
 use ruff_source_file::{LineRanges, UniversalNewlineIterator};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
@@ -12,9 +10,7 @@ use std::cmp::Ordering;
 use std::debug_assert_matches;
 
 use crate::comments::visitor::{CommentPlacement, DecoratedComment};
-use crate::expression::expr_slice::{ExprSliceCommentSection, assign_comment_in_slice};
 use crate::other::parameters::find_parameter_separators;
-use crate::pattern::pattern_match_sequence::SequenceType;
 
 /// Manually attach comments to nodes that the default placement gets wrong.
 pub(super) fn place_comment<'a>(
@@ -167,14 +163,8 @@ fn handle_enclosed_comment<'a>(
 ) -> CommentPlacement<'a> {
     let source = context.source;
     match comment.enclosing_node() {
-        AnyNodeRef::Parameters(parameters) => handle_parameters_separator_comment(comment, context)
-            .or_else(|comment| {
-                if are_parameters_parenthesized(parameters, source) {
-                    handle_bracketed_end_of_line_comment(comment, context)
-                } else {
-                    CommentPlacement::Default(comment)
-                }
-            }),
+        AnyNodeRef::Parameters(_) => handle_parameters_separator_comment(comment, context)
+            .or_else(|comment| handle_bracketed_end_of_line_comment(comment, context)),
         AnyNodeRef::Parameter(parameter) => handle_parameter_comment(comment, parameter, context),
         AnyNodeRef::Arguments(_) | AnyNodeRef::TypeParams(_) | AnyNodeRef::PatternArguments(_) => {
             handle_bracketed_end_of_line_comment(comment, context)
@@ -184,14 +174,7 @@ fn handle_enclosed_comment<'a>(
         AnyNodeRef::ExprAttribute(attribute) => {
             handle_attribute_comment(comment, attribute, context)
         }
-        AnyNodeRef::ExprBinOp(binary_expression) => {
-            handle_trailing_binary_expression_left_or_operator_comment(
-                comment,
-                binary_expression,
-                context,
-            )
-        }
-        AnyNodeRef::ExprBoolOp(_) | AnyNodeRef::ExprCompare(_) => {
+        AnyNodeRef::ExprBinOp(_) | AnyNodeRef::ExprBoolOp(_) | AnyNodeRef::ExprCompare(_) => {
             handle_trailing_binary_like_comment(comment, context)
         }
         AnyNodeRef::Keyword(_) | AnyNodeRef::PatternKeyword(_) => {
@@ -207,7 +190,7 @@ fn handle_enclosed_comment<'a>(
             .or_else(|comment| handle_key_value_comment(comment, context))
             .or_else(|comment| handle_bracketed_end_of_line_comment(comment, context)),
         AnyNodeRef::ExprIf(_) => handle_expr_if_comment(comment, context),
-        AnyNodeRef::ExprSlice(expr_slice) => handle_slice_comments(comment, expr_slice, source),
+        AnyNodeRef::ExprSlice(expr_slice) => handle_slice_comments(comment, expr_slice, context),
         AnyNodeRef::ExprStarred(starred) => {
             handle_trailing_expression_starred_star_end_of_line_comment(comment, starred, context)
         }
@@ -227,7 +210,7 @@ fn handle_enclosed_comment<'a>(
             }
 
             if let Expr::Slice(expr_slice) = expr_subscript.slice.as_ref() {
-                handle_slice_comments(comment, expr_slice, source)
+                handle_slice_comments(comment, expr_slice, context)
             } else {
                 CommentPlacement::Default(comment)
             }
@@ -240,12 +223,8 @@ fn handle_enclosed_comment<'a>(
             })
         }
         AnyNodeRef::WithItem(_) => handle_with_item_comment(comment, context),
-        AnyNodeRef::PatternMatchSequence(pattern_match_sequence) => {
-            if SequenceType::from_pattern(pattern_match_sequence, source).is_parenthesized() {
-                handle_bracketed_end_of_line_comment(comment, context)
-            } else {
-                CommentPlacement::Default(comment)
-            }
+        AnyNodeRef::PatternMatchSequence(_) => {
+            handle_bracketed_end_of_line_comment(comment, context)
         }
         AnyNodeRef::PatternMatchClass(class) => handle_pattern_match_class_comment(comment, class),
         AnyNodeRef::PatternMatchAs(_) => handle_pattern_match_as_comment(comment, context),
@@ -254,9 +233,8 @@ fn handle_enclosed_comment<'a>(
             handle_bracketed_end_of_line_comment(comment, context)
                 .or_else(|comment| handle_pattern_match_mapping_comment(comment, pattern, context))
         }
-        AnyNodeRef::StmtFunctionDef(_) => handle_leading_function_with_decorators_comment(comment),
-        AnyNodeRef::StmtClassDef(class_def) => {
-            handle_leading_class_with_decorators_comment(comment, class_def)
+        AnyNodeRef::StmtFunctionDef(_) | AnyNodeRef::StmtClassDef(_) => {
+            handle_decorated_definition_comment(comment, context)
         }
         AnyNodeRef::StmtImportFrom(import_from) => {
             handle_import_from_comment(comment, import_from, context)
@@ -760,7 +738,7 @@ fn handle_own_line_comment_after_branch<'a>(
 }
 
 /// Attaches comments for the positional-only parameters separator `/` or the keywords-only
-/// parameters separator `*` as dangling comments to the enclosing [`Parameters`] node.
+/// parameters separator `*` as dangling comments to the enclosing [`ast::Parameters`] node.
 fn handle_parameters_separator_comment<'a>(
     comment: DecoratedComment<'a>,
     context: &CommentPlacementContext,
@@ -823,8 +801,9 @@ fn handle_parameter_comment<'a>(
     }
 }
 
-/// Handles comments between the left side and the operator of a binary expression (trailing comments of the left),
-/// and trailing end-of-line comments that are on the same line as the operator.
+/// Attaches comments before a binary operator to the preceding operand.
+/// For an `ExprBinOp`, a comment on the operator's own line dangles on the
+/// binary expression so the formatter can print it after the operator.
 ///
 /// ```python
 /// a = (
@@ -834,15 +813,23 @@ fn handle_parameter_comment<'a>(
 ///     3
 /// )
 /// ```
-fn handle_trailing_binary_expression_left_or_operator_comment<'a>(
+///
+/// Comments before Boolean and comparison operators also trail the preceding operand.
+///
+/// ```python
+/// a = (
+///     5 > 3
+///     # trailing comment
+///     and 3 == 3
+/// )
+/// ```
+fn handle_trailing_binary_like_comment<'a>(
     comment: DecoratedComment<'a>,
-    binary_expression: &'a ast::ExprBinOp,
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
-    // Only if there's a preceding node (in which case, the preceding node is `left`).
-    if comment.preceding_node().is_none() || comment.following_node().is_none() {
+    let (Some(left), Some(right)) = (comment.preceding_node(), comment.following_node()) else {
         return CommentPlacement::Default(comment);
-    }
+    };
 
     let Some(operator) = context
         .tokens
@@ -863,16 +850,14 @@ fn handle_trailing_binary_expression_left_or_operator_comment<'a>(
         //      3
         // )
         // ```
-        CommentPlacement::trailing(binary_expression.left.as_ref(), comment)
-    } else if comment.line_position().is_end_of_line() {
-        // Is the operator on its own line.
-        if source.contains_line_break(TextRange::new(
-            binary_expression.left.end(),
-            operator_offset,
-        )) && source.contains_line_break(TextRange::new(
-            operator_offset,
-            binary_expression.right.start(),
-        )) {
+        CommentPlacement::trailing(left, comment)
+    } else if matches!(comment.enclosing_node(), AnyNodeRef::ExprBinOp(_))
+        && comment.line_position().is_end_of_line()
+    {
+        // Keep the comment with the operator if the operands are on separate lines from it.
+        if source.contains_line_break(TextRange::new(left.end(), operator_offset))
+            && source.contains_line_break(TextRange::new(operator_offset, right.start()))
+        {
             // ```python
             // a = (
             //      5
@@ -880,7 +865,7 @@ fn handle_trailing_binary_expression_left_or_operator_comment<'a>(
             //      3
             // )
             // ```
-            CommentPlacement::dangling(binary_expression, comment)
+            CommentPlacement::dangling(comment.enclosing_node(), comment)
         } else {
             // ```python
             // a = (
@@ -908,40 +893,6 @@ fn handle_trailing_binary_expression_left_or_operator_comment<'a>(
         //      3
         // )
         // ```
-        CommentPlacement::Default(comment)
-    }
-}
-
-/// Attaches comments between two bool or compare expression operands to the preceding operand if the comment is before the operator.
-///
-/// ```python
-/// a = (
-///     5 > 3
-///     # trailing comment
-///     and 3 == 3
-/// )
-/// ```
-fn handle_trailing_binary_like_comment<'a>(
-    comment: DecoratedComment<'a>,
-    context: &CommentPlacementContext,
-) -> CommentPlacement<'a> {
-    debug_assert!(
-        comment.enclosing_node().is_expr_bool_op() || comment.enclosing_node().is_expr_compare()
-    );
-
-    // Only if there's a preceding node (in which case, the preceding node is `left` or middle node).
-    let (Some(left_operand), Some(_)) = (comment.preceding_node(), comment.following_node()) else {
-        return CommentPlacement::Default(comment);
-    };
-
-    if context
-        .tokens
-        .iter()
-        .find(|token| token.kind() != TokenKind::Rpar)
-        .is_some_and(|operator| comment.end() < operator.start())
-    {
-        CommentPlacement::trailing(left_operand, comment)
-    } else {
         CommentPlacement::Default(comment)
     }
 }
@@ -1044,8 +995,8 @@ fn handle_module_level_own_line_comment_before_class_or_function_comment<'a>(
     }
 }
 
-/// Handles the attaching comments left or right of the colon in a slice as trailing comment of the
-/// preceding node or leading comment of the following node respectively.
+/// Attaches a comment to the slice bound on the same side of the colon.
+/// Both comments here trail `1`.
 /// ```python
 /// a = "input"[
 ///     1 # c
@@ -1053,89 +1004,90 @@ fn handle_module_level_own_line_comment_before_class_or_function_comment<'a>(
 ///     :2
 /// ]
 /// ```
+///
+/// When a bound is missing, its comments dangle on the slice. The formatter
+/// uses the colons to put them back in the corresponding section.
+/// ```python
+/// "sliceable"[
+///     # lower comment
+///     :
+///     # upper comment
+///     :
+///     # step comment
+/// ]
+/// ```
 fn handle_slice_comments<'a>(
     comment: DecoratedComment<'a>,
     expr_slice: &'a ast::ExprSlice,
-    source: &str,
+    context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
-    let ast::ExprSlice {
-        range: _,
-        node_index: _,
-        lower,
-        upper,
-        step,
-    } = expr_slice;
-
-    let assignment = assign_comment_in_slice(comment.range(), source, expr_slice);
-    let node = match assignment {
-        ExprSliceCommentSection::Lower => lower,
-        ExprSliceCommentSection::Upper => upper,
-        ExprSliceCommentSection::Step => step,
-    };
-
-    if let Some(node) = node {
-        if comment.start() < node.start() {
-            CommentPlacement::leading(node.as_ref(), comment)
-        } else {
-            // If a trailing comment is an end of line comment that's fine because we have a node
-            // ahead of it
-            CommentPlacement::trailing(node.as_ref(), comment)
+    // Comments before the first token or after the last token of the slice
+    // are enclosed by the subscript. The visitor sees the slice as a single
+    // child there, so look up the bound on the slice itself.
+    if comment.end() <= expr_slice.start() {
+        if let Some(lower) = expr_slice.lower.as_deref() {
+            return CommentPlacement::leading(lower, comment);
         }
-    } else {
-        CommentPlacement::dangling(expr_slice, comment)
+    } else if comment.start() >= expr_slice.end() {
+        // In `x[lo:hi]` a comment before `]` trails `hi`. In `x[lo:hi:]` it
+        // belongs to the empty step. Both slices have `step == None`.
+        if !context.source[expr_slice.range()].ends_with(':')
+            && let Some(last) = expr_slice.step.as_deref().or(expr_slice.upper.as_deref())
+        {
+            return CommentPlacement::trailing(last, comment);
+        }
+    } else if let Some(previous) = comment.preceding_node()
+        && !context
+            .tokens_before(&comment)
+            .iter()
+            .any(|token| token.kind() == TokenKind::Colon)
+    {
+        return CommentPlacement::trailing(previous, comment);
+    } else if let Some(next) = comment.following_node()
+        && !context
+            .tokens_after(&comment)
+            .iter()
+            .any(|token| token.kind() == TokenKind::Colon)
+    {
+        return CommentPlacement::leading(next, comment);
     }
+    CommentPlacement::dangling(expr_slice, comment)
 }
 
-/// Handles own line comments between the last function decorator and the *header* of the function.
-/// It attaches these comments as dangling comments to the function instead of making them
-/// leading argument comments.
+/// Attaches comments between the last decorator and the definition to the
+/// function or class. This keeps them above the header, even when the next
+/// child the visitor sees is the parameter list or the base classes.
 ///
 /// ```python
 /// @decorator
-/// # leading function comment
+/// # comment
 /// def test():
 ///      ...
 /// ```
-fn handle_leading_function_with_decorators_comment(comment: DecoratedComment) -> CommentPlacement {
-    let is_preceding_decorator = comment
-        .preceding_node()
-        .is_some_and(|node| node.is_decorator());
-
-    let is_following_parameters = comment
-        .following_node()
-        .is_some_and(|node| node.is_parameters() || node.is_type_params());
-
-    if comment.line_position().is_own_line() && is_preceding_decorator && is_following_parameters {
-        CommentPlacement::dangling(comment.enclosing_node(), comment)
-    } else {
-        CommentPlacement::Default(comment)
-    }
-}
-
-/// Handle comments between decorators and the decorated node.
 ///
-/// For example, given:
 /// ```python
 /// @dataclass
 /// # comment
 /// class Foo(Bar):
 ///     ...
 /// ```
-///
-/// The comment should be attached to the enclosing [`ast::StmtClassDef`] as a dangling node,
-/// as opposed to being treated as a leading comment on `Bar` or similar.
-fn handle_leading_class_with_decorators_comment<'a>(
+fn handle_decorated_definition_comment<'a>(
     comment: DecoratedComment<'a>,
-    class_def: &'a ast::StmtClassDef,
+    context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
-    if comment.line_position().is_own_line() && comment.start() < class_def.name.start() {
-        if let Some(decorator) = class_def.decorator_list.last() {
-            if decorator.end() < comment.start() {
-                return CommentPlacement::dangling(class_def, comment);
-            }
-        }
+    if comment.line_position().is_own_line()
+        && comment
+            .preceding_node()
+            .is_some_and(|node| node.is_decorator())
+        && context
+            .tokens_after(&comment)
+            .iter()
+            .any(|token| matches!(token.kind(), TokenKind::Def | TokenKind::Class))
+    {
+        CommentPlacement::dangling(comment.enclosing_node(), comment)
+    } else {
+        CommentPlacement::Default(comment)
     }
-    CommentPlacement::Default(comment)
 }
 
 /// Handles comments between a keyword and its value in calls and class patterns:
@@ -1798,11 +1750,11 @@ fn handle_bracketed_end_of_line_comment<'a>(
     if comment.line_position().is_end_of_line()
         && comment.preceding_node().is_none()
         && let [bracket] = context.tokens_before(&comment)
-    {
-        debug_assert_matches!(
+        && matches!(
             bracket.kind(),
             TokenKind::Lpar | TokenKind::Lbrace | TokenKind::Lsqb
-        );
+        )
+    {
         return CommentPlacement::dangling(comment.enclosing_node(), comment);
     }
 
@@ -2124,13 +2076,6 @@ fn handle_trailing_implicit_concatenated_string_comment<'a>(
     }
 
     CommentPlacement::Default(comment)
-}
-
-/// Returns `true` if the parameters are parenthesized (as in a function definition), or `false` if
-/// not (as in a lambda).
-fn are_parameters_parenthesized(parameters: &Parameters, contents: &str) -> bool {
-    // A lambda never has parentheses around its parameters, but a function definition always does.
-    contents[parameters.range()].starts_with('(')
 }
 
 /// The source and trivia used to place comments, including any tokens shared
