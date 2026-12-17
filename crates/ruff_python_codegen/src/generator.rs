@@ -1505,24 +1505,27 @@ impl<'a> Generator<'a> {
         spec: Option<&ast::InterpolatedStringFormatSpec>,
         flags: AnyStringFlags,
     ) {
-        let mut generator = Generator::new(self.indent, self.line_ending);
-        generator.unparse_expr(val, precedence::FORMATTED_VALUE);
-        let brace = if generator.buffer.starts_with('{') {
-            // put a space to avoid escaping the bracket
-            "{ "
+        if let Some(debug_text) = debug_text {
+            let text = debug_text.as_str();
+            let brace = if text.starts_with('{') {
+                // put a space to avoid escaping the bracket
+                "{ "
+            } else {
+                "{"
+            };
+            self.p(brace);
+            self.buffer += text;
         } else {
-            "{"
-        };
-        self.p(brace);
-
-        if let Some(debug_text) = debug_text {
-            self.buffer += debug_text.leading();
-        }
-
-        self.buffer += &generator.buffer;
-
-        if let Some(debug_text) = debug_text {
-            self.buffer += debug_text.trailing();
+            let mut generator = Generator::new(self.indent, self.line_ending);
+            generator.unparse_expr(val, precedence::FORMATTED_VALUE);
+            let brace = if generator.buffer.starts_with('{') {
+                // put a space to avoid escaping the bracket
+                "{ "
+            } else {
+                "{"
+            };
+            self.p(brace);
+            self.buffer += &generator.buffer;
         }
 
         if !conversion.is_none() {
@@ -2003,6 +2006,10 @@ class Foo:
         assert_round_trip!(r#"f"{ chr(65)  =   :#x}""#);
         assert_round_trip!(r#"f"{  ( chr(65)  ) = }""#);
         assert_round_trip!(r#"f"{a=!r:0.05f}""#);
+        assert_round_trip!(r#"f"{0x0=}""#);
+        assert_round_trip!(r#"f"{ {1}=}""#);
+        assert_round_trip!(r#"t"{0x0=}""#);
+        assert_round_trip!(r#"t"{ {1}=}""#);
         // https://github.com/astral-sh/ruff/issues/18742
         assert_eq!(
             round_trip(

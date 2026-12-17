@@ -1079,3 +1079,128 @@ help: Remove duplicate union member `typing.Literal[f"{x}"]`
 147 + field54: typing.Literal[f"{x}"]  # Error (true duplicate)
 148 | field55: typing.Literal[f"{x =}"] | typing.Literal[f"{x=}"]  # OK (different debug text due to spaces)
     |
+
+PYI016 [*] Duplicate union member `typing.Literal[f"{0x0=}"]`
+   --> PYI016.py:150:38
+    |
+148 | field55: typing.Literal[f"{x =}"] | typing.Literal[f"{x=}"]  # OK (different debug text due to spaces)
+149 | field56: typing.Literal[f"{0x0=}"] | typing.Literal[f"{0o0=}"]  # OK (different source text: "0x0" vs "0o0")
+150 | field57: typing.Literal[f"{0x0=}"] | typing.Literal[f"{0x0=}"]  # Error (true duplicate; fix preserves "0x0=")
+    |                                      ^^^^^^^^^^^^^^^^^^^^^^^^^
+151 |
+152 | # Regression tests for https://github.com/astral-sh/ruff/issues/25164
+    |
+help: Remove duplicate union member `typing.Literal[f"{0x0=}"]`
+    |
+149 | field56: typing.Literal[f"{0x0=}"] | typing.Literal[f"{0o0=}"]  # OK (different source text: "0x0" vs "0o0")
+    - field57: typing.Literal[f"{0x0=}"] | typing.Literal[f"{0x0=}"]  # Error (true duplicate; fix preserves "0x0=")
+150 + field57: typing.Literal[f"{0x0=}"]  # Error (true duplicate; fix preserves "0x0=")
+151 |
+    |
+
+PYI016 [*] Duplicate union member `typing.Annotated[int, t"{0x0=}"]`
+   --> PYI016.py:162:45
+    |
+160 | field64: typing.Annotated[int, t"{ x :.2f}"] | typing.Annotated[int, t"{x:.2f}"] | None = None  # OK (" x " vs "x")
+161 | field65: typing.Annotated[int, t"{0x0=}"] | typing.Annotated[int, t"{0o0=}"] | None = None  # OK ("0x0=" vs "0o0=")
+162 | field66: typing.Annotated[int, t"{0x0=}"] | typing.Annotated[int, t"{0x0=}"] | None = None  # Error (true duplicate; fix preserves "0…
+    |                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+163 | field67: typing.Annotated[int, t"{00}"] | typing.Annotated[int, t"{00}"] | None = None  # Error (true duplicate; fix preserves "00")
+164 | field68: typing.Annotated[int,t"{00}"] | typing.Annotated[int, t"{00}"] | None = None  # Error (whitespace outside t-string is ignore…
+    |
+help: Remove duplicate union member `typing.Annotated[int, t"{0x0=}"]`
+    |
+161 | field65: typing.Annotated[int, t"{0x0=}"] | typing.Annotated[int, t"{0o0=}"] | None = None  # OK ("0x0=" vs "0o0=")
+    - field66: typing.Annotated[int, t"{0x0=}"] | typing.Annotated[int, t"{0x0=}"] | None = None  # Error (true duplicate; fix preserves "0x0=")
+162 + field66: typing.Annotated[int, t"{0x0=}"] | None = None  # Error (true duplicate; fix preserves "0x0=")
+163 | field67: typing.Annotated[int, t"{00}"] | typing.Annotated[int, t"{00}"] | None = None  # Error (true duplicate; fix preserves "00")
+    |
+
+PYI016 [*] Duplicate union member `typing.Annotated[int, t"{00}"]`
+   --> PYI016.py:163:43
+    |
+161 | field65: typing.Annotated[int, t"{0x0=}"] | typing.Annotated[int, t"{0o0=}"] | None = None  # OK ("0x0=" vs "0o0=")
+162 | field66: typing.Annotated[int, t"{0x0=}"] | typing.Annotated[int, t"{0x0=}"] | None = None  # Error (true duplicate; fix preserves "0…
+163 | field67: typing.Annotated[int, t"{00}"] | typing.Annotated[int, t"{00}"] | None = None  # Error (true duplicate; fix preserves "00")
+    |                                           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+164 | field68: typing.Annotated[int,t"{00}"] | typing.Annotated[int, t"{00}"] | None = None  # Error (whitespace outside t-string is ignore…
+165 | field69: typing.Union[typing.Annotated[int, t"{00}"], typing.Annotated[int, t"{00}"], None] = None  # Error (Union fix preserves "00")
+    |
+help: Remove duplicate union member `typing.Annotated[int, t"{00}"]`
+    |
+162 | field66: typing.Annotated[int, t"{0x0=}"] | typing.Annotated[int, t"{0x0=}"] | None = None  # Error (true duplicate; fix preserves "0x0=")
+    - field67: typing.Annotated[int, t"{00}"] | typing.Annotated[int, t"{00}"] | None = None  # Error (true duplicate; fix preserves "00")
+163 + field67: typing.Annotated[int, t"{00}"] | None = None  # Error (true duplicate; fix preserves "00")
+164 | field68: typing.Annotated[int,t"{00}"] | typing.Annotated[int, t"{00}"] | None = None  # Error (whitespace outside t-string is ignored)
+    |
+
+PYI016 [*] Duplicate union member `typing.Annotated[int, t"{00}"]`
+   --> PYI016.py:164:42
+    |
+162 | field66: typing.Annotated[int, t"{0x0=}"] | typing.Annotated[int, t"{0x0=}"] | None = None  # Error (true duplicate; fix preserves "0…
+163 | field67: typing.Annotated[int, t"{00}"] | typing.Annotated[int, t"{00}"] | None = None  # Error (true duplicate; fix preserves "00")
+164 | field68: typing.Annotated[int,t"{00}"] | typing.Annotated[int, t"{00}"] | None = None  # Error (whitespace outside t-string is ignore…
+    |                                          ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+165 | field69: typing.Union[typing.Annotated[int, t"{00}"], typing.Annotated[int, t"{00}"], None] = None  # Error (Union fix preserves "00")
+166 | field70: typing.Annotated[int, t"{ x !r }"] | typing.Annotated[int, t"{ x !r}"] | None = None  # Error (whitespace after !r is not pa…
+    |
+help: Remove duplicate union member `typing.Annotated[int, t"{00}"]`
+    |
+163 | field67: typing.Annotated[int, t"{00}"] | typing.Annotated[int, t"{00}"] | None = None  # Error (true duplicate; fix preserves "00")
+    - field68: typing.Annotated[int,t"{00}"] | typing.Annotated[int, t"{00}"] | None = None  # Error (whitespace outside t-string is ignored)
+164 + field68: typing.Annotated[int,t"{00}"] | None = None  # Error (whitespace outside t-string is ignored)
+165 | field69: typing.Union[typing.Annotated[int, t"{00}"], typing.Annotated[int, t"{00}"], None] = None  # Error (Union fix preserves "00")
+    |
+
+PYI016 [*] Duplicate union member `typing.Annotated[int, t"{00}"]`
+   --> PYI016.py:165:55
+    |
+163 | field67: typing.Annotated[int, t"{00}"] | typing.Annotated[int, t"{00}"] | None = None  # Error (true duplicate; fix preserves "00")
+164 | field68: typing.Annotated[int,t"{00}"] | typing.Annotated[int, t"{00}"] | None = None  # Error (whitespace outside t-string is ignore…
+165 | field69: typing.Union[typing.Annotated[int, t"{00}"], typing.Annotated[int, t"{00}"], None] = None  # Error (Union fix preserves "00")
+    |                                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+166 | field70: typing.Annotated[int, t"{ x !r }"] | typing.Annotated[int, t"{ x !r}"] | None = None  # Error (whitespace after !r is not pa…
+167 | field71: typing.Annotated[int, t"{x:{00}}"] | typing.Annotated[int, t"{x:{000}}"] | None = None  # Error (format spec is not an Inter…
+    |
+help: Remove duplicate union member `typing.Annotated[int, t"{00}"]`
+    |
+164 | field68: typing.Annotated[int,t"{00}"] | typing.Annotated[int, t"{00}"] | None = None  # Error (whitespace outside t-string is ignored)
+    - field69: typing.Union[typing.Annotated[int, t"{00}"], typing.Annotated[int, t"{00}"], None] = None  # Error (Union fix preserves "00")
+165 + field69: typing.Union[typing.Annotated[int, t"{00}"], None] = None  # Error (Union fix preserves "00")
+166 | field70: typing.Annotated[int, t"{ x !r }"] | typing.Annotated[int, t"{ x !r}"] | None = None  # Error (whitespace after !r is not part of Interpolation.expression)
+    |
+
+PYI016 [*] Duplicate union member `typing.Annotated[int, t"{ x !r}"]`
+   --> PYI016.py:166:47
+    |
+164 | field68: typing.Annotated[int,t"{00}"] | typing.Annotated[int, t"{00}"] | None = None  # Error (whitespace outside t-string is ignore…
+165 | field69: typing.Union[typing.Annotated[int, t"{00}"], typing.Annotated[int, t"{00}"], None] = None  # Error (Union fix preserves "00")
+166 | field70: typing.Annotated[int, t"{ x !r }"] | typing.Annotated[int, t"{ x !r}"] | None = None  # Error (whitespace after !r is not pa…
+    |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+167 | field71: typing.Annotated[int, t"{x:{00}}"] | typing.Annotated[int, t"{x:{000}}"] | None = None  # Error (format spec is not an Inter…
+168 | field72: typing.Annotated[int, t"{x:{00=}}"] | typing.Annotated[int, t"{x:{000=}}"] | None = None  # OK (debug specifier inside forma…
+    |
+help: Remove duplicate union member `typing.Annotated[int, t"{ x !r}"]`
+    |
+165 | field69: typing.Union[typing.Annotated[int, t"{00}"], typing.Annotated[int, t"{00}"], None] = None  # Error (Union fix preserves "00")
+    - field70: typing.Annotated[int, t"{ x !r }"] | typing.Annotated[int, t"{ x !r}"] | None = None  # Error (whitespace after !r is not part of Interpolation.expression)
+166 + field70: typing.Annotated[int, t"{ x !r }"] | None = None  # Error (whitespace after !r is not part of Interpolation.expression)
+167 | field71: typing.Annotated[int, t"{x:{00}}"] | typing.Annotated[int, t"{x:{000}}"] | None = None  # Error (format spec is not an Interpolation)
+    |
+
+PYI016 [*] Duplicate union member `typing.Annotated[int, t"{x:{000}}"]`
+   --> PYI016.py:167:47
+    |
+165 | field69: typing.Union[typing.Annotated[int, t"{00}"], typing.Annotated[int, t"{00}"], None] = None  # Error (Union fix preserves "00")
+166 | field70: typing.Annotated[int, t"{ x !r }"] | typing.Annotated[int, t"{ x !r}"] | None = None  # Error (whitespace after !r is not pa…
+167 | field71: typing.Annotated[int, t"{x:{00}}"] | typing.Annotated[int, t"{x:{000}}"] | None = None  # Error (format spec is not an Inter…
+    |                                               ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+168 | field72: typing.Annotated[int, t"{x:{00=}}"] | typing.Annotated[int, t"{x:{000=}}"] | None = None  # OK (debug specifier inside forma…
+    |
+help: Remove duplicate union member `typing.Annotated[int, t"{x:{000}}"]`
+    |
+166 | field70: typing.Annotated[int, t"{ x !r }"] | typing.Annotated[int, t"{ x !r}"] | None = None  # Error (whitespace after !r is not part of Interpolation.expression)
+    - field71: typing.Annotated[int, t"{x:{00}}"] | typing.Annotated[int, t"{x:{000}}"] | None = None  # Error (format spec is not an Interpolation)
+167 + field71: typing.Annotated[int, t"{x:{00}}"] | None = None  # Error (format spec is not an Interpolation)
+168 | field72: typing.Annotated[int, t"{x:{00=}}"] | typing.Annotated[int, t"{x:{000=}}"] | None = None  # OK (debug specifier inside format spec)
+    |

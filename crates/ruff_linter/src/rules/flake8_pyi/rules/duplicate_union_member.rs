@@ -1,13 +1,22 @@
-use rustc_hash::FxHashSet;
+use std::borrow::Cow;
 use std::collections::HashSet;
+
+use rustc_hash::FxHashSet;
 
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::comparable::ComparableExpr;
-use ruff_python_ast::{AtomicNodeIndex, Expr, ExprBinOp, ExprNoneLiteral, Operator, PythonVersion};
+use ruff_python_ast::helpers::any_over_expr;
+use ruff_python_ast::token::{TokenKind, Tokens};
+use ruff_python_ast::visitor::{Visitor, walk_expr};
+use ruff_python_ast::{
+    AtomicNodeIndex, Expr, ExprBinOp, ExprNoneLiteral, InterpolatedElement,
+    InterpolatedStringElement, Operator, PythonVersion,
+};
 use ruff_python_semantic::analyze::typing::traverse_union_and_optional;
-use ruff_text_size::{Ranged, TextRange, TextSize};
+use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
 use super::generate_union_fix;
+use crate::Locator;
 use crate::checkers::ast::Checker;
 use crate::codes::Category;
 use crate::{Applicability, Edit, Fix, FixAvailability, Violation};
@@ -60,7 +69,7 @@ impl Violation for DuplicateUnionMember {
 
 /// PYI016
 pub(crate) fn duplicate_union_member<'a>(checker: &Checker, expr: &'a Expr) {
-    let mut seen_nodes: HashSet<ComparableExpr<'_>, _> = FxHashSet::default();
+    let mut seen_nodes: HashSet<UnionMemberKey<'_>, _> = FxHashSet::default();
     let mut unique_nodes: Vec<&Expr> = Vec::new();
     let mut diagnostics = Vec::new();
 
@@ -81,12 +90,16 @@ pub(crate) fn duplicate_union_member<'a>(checker: &Checker, expr: &'a Expr) {
         };
 
         // If we've already seen this union member, raise a violation.
-        if seen_nodes.insert(virtual_expr.into()) {
+        if seen_nodes.insert(UnionMemberKey::from_expr(
+            virtual_expr,
+            checker.locator(),
+            checker.tokens(),
+        )) {
             unique_nodes.push(virtual_expr);
         } else {
             diagnostics.push(checker.report_diagnostic(
                 DuplicateUnionMember {
-                    duplicate_name: checker.generator().expr(virtual_expr),
+                    duplicate_name: render_union_member(checker, virtual_expr),
                 },
                 // Use the real expression's range for diagnostics.
                 expr.range(),
@@ -115,36 +128,50 @@ pub(crate) fn duplicate_union_member<'a>(checker: &Checker, expr: &'a Expr) {
         Applicability::Safe
     };
 
+    let has_non_debug_tstring = unique_nodes
+        .iter()
+        .any(|node| contains_non_debug_tstring(node));
+
     // Generate the flattened fix once.
     let fix = if let &[edit_expr] = unique_nodes.as_slice() {
         // Generate a [`Fix`] for a single type expression, e.g. `int`.
         Some(Fix::applicable_edit(
-            Edit::range_replacement(checker.generator().expr(edit_expr), expr.range()),
+            Edit::range_replacement(render_union_member(checker, edit_expr), expr.range()),
             applicability,
         ))
     } else {
         match union_type {
             // See redundant numeric union
-            UnionKind::PEP604 => Some(generate_pep604_fix(
-                checker,
-                unique_nodes,
-                expr,
-                applicability,
-            )),
+            UnionKind::PEP604 => Some(if has_non_debug_tstring {
+                generate_pep604_source_fix(checker, &unique_nodes, expr, applicability)
+            } else {
+                generate_pep604_fix(checker, unique_nodes, expr, applicability)
+            }),
             UnionKind::TypingUnion => {
                 // Request `typing.Union`
                 let Some(importer) = checker.typing_importer("Union", PythonVersion::lowest())
                 else {
                     return;
                 };
-                generate_union_fix(
-                    checker.generator(),
-                    &importer,
-                    unique_nodes,
-                    expr,
-                    applicability,
-                )
-                .ok()
+                if has_non_debug_tstring {
+                    generate_typing_union_source_fix(
+                        checker,
+                        &importer,
+                        &unique_nodes,
+                        expr,
+                        applicability,
+                    )
+                    .ok()
+                } else {
+                    generate_union_fix(
+                        checker.generator(),
+                        &importer,
+                        unique_nodes,
+                        expr,
+                        applicability,
+                    )
+                    .ok()
+                }
             }
         }
     };
@@ -154,6 +181,198 @@ pub(crate) fn duplicate_union_member<'a>(checker: &Checker, expr: &'a Expr) {
             diagnostic.set_fix(fix.clone());
         }
     }
+}
+
+#[derive(Debug, PartialEq, Eq, Hash)]
+struct UnionMemberKey<'a> {
+    comparable: ComparableExpr<'a>,
+    /// Normalized raw expression text for each non-debug interpolation in any t-strings
+    /// contained within this union member (PEP 750's `Interpolation.expression`).
+    ///
+    /// `ComparableExpr` intentionally ignores trivia and literal spellings (such as `00` vs
+    /// `000`, ` 0` vs `0`, or `(0)` vs `0`), which are runtime-visible on t-string
+    /// `Interpolation` objects.
+    tstring_expressions: Vec<Cow<'a, str>>,
+}
+
+impl<'a> UnionMemberKey<'a> {
+    fn from_expr(expr: &'a Expr, locator: &'a Locator<'a>, tokens: &Tokens) -> Self {
+        let mut collector = TStringExpressionCollector {
+            locator,
+            tokens,
+            expressions: Vec::new(),
+        };
+        collector.visit_expr(expr);
+
+        Self {
+            comparable: expr.into(),
+            tstring_expressions: collector.expressions,
+        }
+    }
+}
+
+struct TStringExpressionCollector<'a, 'b> {
+    locator: &'a Locator<'a>,
+    tokens: &'b Tokens,
+    expressions: Vec<Cow<'a, str>>,
+}
+
+impl<'a> Visitor<'a> for TStringExpressionCollector<'a, '_> {
+    fn visit_expr(&mut self, expr: &'a Expr) {
+        if let Expr::TString(tstring) = expr {
+            for element in tstring.value.elements() {
+                if let InterpolatedStringElement::Interpolation(interp) = element {
+                    // Self-documenting interpolations (`t"{x=}"`) are already distinguished via
+                    // `DebugText` inside `ComparableExpr`.
+                    if interp.debug_text.is_none() {
+                        self.expressions.push(tstring_interpolation_expression(
+                            interp,
+                            self.locator,
+                            self.tokens,
+                        ));
+                    }
+                }
+            }
+        }
+        walk_expr(self, expr);
+    }
+}
+
+/// Extract the raw source text between `{` and `!` / `:` / `}` for a non-debug t-string
+/// interpolation, normalizing CR and CRLF to LF to match Python's compile-time normalization of
+/// `Interpolation.expression`.
+fn tstring_interpolation_expression<'a>(
+    interp: &InterpolatedElement,
+    locator: &'a Locator<'a>,
+    tokens: &Tokens,
+) -> Cow<'a, str> {
+    let expr_start = interp.start() + "{".text_len();
+    let search_end = interp
+        .format_spec
+        .as_deref()
+        .map_or(interp.end(), Ranged::start);
+    let search_start = interp.expression.end().min(search_end);
+
+    let expr_end = tokens
+        .in_range(TextRange::new(search_start, search_end))
+        .iter()
+        .find(|token| {
+            matches!(
+                token.kind(),
+                TokenKind::Exclamation | TokenKind::Colon | TokenKind::Rbrace
+            )
+        })
+        .map_or(search_end, Ranged::start)
+        .max(expr_start);
+
+    normalize_newlines(locator.slice(TextRange::new(expr_start, expr_end)))
+}
+
+fn normalize_newlines(contents: &str) -> Cow<'_, str> {
+    if contents.contains('\r') {
+        Cow::Owned(contents.replace("\r\n", "\n").replace('\r', "\n"))
+    } else {
+        Cow::Borrowed(contents)
+    }
+}
+
+fn contains_non_debug_tstring(expr: &Expr) -> bool {
+    any_over_expr(expr, |expr| {
+        matches!(
+            expr,
+            Expr::TString(tstring)
+                if tstring.value.elements().any(|element| {
+                    matches!(
+                        element,
+                        InterpolatedStringElement::Interpolation(interp)
+                            if interp.debug_text.is_none()
+                    )
+                })
+        )
+    })
+}
+
+fn render_union_member(checker: &Checker, expr: &Expr) -> String {
+    if contains_non_debug_tstring(expr) {
+        checker.locator().slice(expr.range()).to_string()
+    } else {
+        checker.generator().expr(expr)
+    }
+}
+
+fn render_pep604_member(checker: &Checker, expr: &Expr) -> String {
+    let rendered = render_union_member(checker, expr);
+    if contains_non_debug_tstring(expr)
+        && matches!(
+            expr,
+            Expr::BoolOp(_)
+                | Expr::Compare(_)
+                | Expr::If(_)
+                | Expr::Lambda(_)
+                | Expr::Named(_)
+                | Expr::Tuple(_)
+                | Expr::Yield(_)
+                | Expr::YieldFrom(_)
+                | Expr::BinOp(ExprBinOp {
+                    op: Operator::BitOr | Operator::BitXor,
+                    ..
+                })
+        )
+    {
+        format!("({rendered})")
+    } else {
+        rendered
+    }
+}
+
+fn generate_pep604_source_fix(
+    checker: &Checker,
+    nodes: &[&Expr],
+    annotation: &Expr,
+    applicability: Applicability,
+) -> Fix {
+    debug_assert!(nodes.len() >= 2, "At least two nodes required");
+
+    let content = nodes
+        .iter()
+        .map(|node| render_pep604_member(checker, node))
+        .collect::<Vec<_>>()
+        .join(" | ");
+
+    Fix::applicable_edit(
+        Edit::range_replacement(content, annotation.range()),
+        applicability,
+    )
+}
+
+fn generate_typing_union_source_fix(
+    checker: &Checker,
+    importer: &crate::checkers::ast::TypingImporter,
+    nodes: &[&Expr],
+    annotation: &Expr,
+    applicability: Applicability,
+) -> anyhow::Result<Fix> {
+    debug_assert!(nodes.len() >= 2, "At least two nodes required");
+
+    let (import_edit, binding) = importer.import(annotation.start())?;
+    let members = nodes
+        .iter()
+        .map(|node| {
+            let rendered = render_union_member(checker, node);
+            if matches!(node, Expr::Tuple(tuple) if !tuple.parenthesized) {
+                format!("({rendered})")
+            } else {
+                rendered
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+
+    Ok(Fix::applicable_edits(
+        Edit::range_replacement(format!("{binding}[{members}]"), annotation.range()),
+        [import_edit],
+        applicability,
+    ))
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

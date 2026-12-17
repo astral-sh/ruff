@@ -111,4 +111,22 @@ value: Literal[f\"\"\"{(\r\n1\r\n)=}\"\"\"] | Literal[f\"\"\"{(\n1\n)=}\"\"\"]\n
 
         assert_eq!(diagnostics.len(), 1);
     }
+
+    #[test]
+    fn pyi016_multiline_tstring_mixed_newlines() {
+        let path = Path::new("<filename>.pyi");
+        let diagnostics = test_contents(
+            &SourceKind::Python {
+                code: "from typing import Annotated\n\
+value: Annotated[int, t\"\"\"{(\r\n1\r\n)}\"\"\"] | Annotated[int, t\"\"\"{(\n1\n)}\"\"\"]\n"
+                    .to_string(),
+                is_stub: true,
+            },
+            path,
+            &settings::LinterSettings::for_rule(Rule::DuplicateUnionMember),
+        )
+        .0;
+
+        assert_eq!(diagnostics.len(), 1);
+    }
 }

@@ -147,3 +147,22 @@ field53: typing.Literal[f"{x:.2f}"] | typing.Literal[f"{x:.3f}"]  # OK (differen
 field54: typing.Literal[f"{x}"] | typing.Literal[f"{x}"]  # Error (true duplicate)
 field55: typing.Literal[f"{x =}"] | typing.Literal[f"{x=}"]  # OK (different debug text due to spaces)
 field56: typing.Literal[f"{0x0=}"] | typing.Literal[f"{0o0=}"]  # OK (different source text: "0x0" vs "0o0")
+field57: typing.Literal[f"{0x0=}"] | typing.Literal[f"{0x0=}"]  # Error (true duplicate; fix preserves "0x0=")
+
+# Regression tests for https://github.com/astral-sh/ruff/issues/25164
+# t-string interpolations expose their raw expression text at runtime via `Interpolation.expression`
+field58: typing.Annotated[int, t"{00}"] | typing.Annotated[int, t"{000}"] | None = None  # OK ("00" vs "000")
+field59: typing.Annotated[int, t"{0x0}"] | typing.Annotated[int, t"{0o0}"] | None = None  # OK ("0x0" vs "0o0")
+field60: typing.Annotated[int, t"{ 0}"] | typing.Annotated[int, t"{0}"] | None = None  # OK (" 0" vs "0")
+field61: typing.Annotated[int, t"{ 0 }"] | typing.Annotated[int, t"{0}"] | None = None  # OK (" 0 " vs "0")
+field62: typing.Annotated[int, t"{(0)}"] | typing.Annotated[int, t"{0}"] | None = None  # OK ("(0)" vs "0")
+field63: typing.Annotated[int, t"{ x !r}"] | typing.Annotated[int, t"{x!r}"] | None = None  # OK (" x " vs "x")
+field64: typing.Annotated[int, t"{ x :.2f}"] | typing.Annotated[int, t"{x:.2f}"] | None = None  # OK (" x " vs "x")
+field65: typing.Annotated[int, t"{0x0=}"] | typing.Annotated[int, t"{0o0=}"] | None = None  # OK ("0x0=" vs "0o0=")
+field66: typing.Annotated[int, t"{0x0=}"] | typing.Annotated[int, t"{0x0=}"] | None = None  # Error (true duplicate; fix preserves "0x0=")
+field67: typing.Annotated[int, t"{00}"] | typing.Annotated[int, t"{00}"] | None = None  # Error (true duplicate; fix preserves "00")
+field68: typing.Annotated[int,t"{00}"] | typing.Annotated[int, t"{00}"] | None = None  # Error (whitespace outside t-string is ignored)
+field69: typing.Union[typing.Annotated[int, t"{00}"], typing.Annotated[int, t"{00}"], None] = None  # Error (Union fix preserves "00")
+field70: typing.Annotated[int, t"{ x !r }"] | typing.Annotated[int, t"{ x !r}"] | None = None  # Error (whitespace after !r is not part of Interpolation.expression)
+field71: typing.Annotated[int, t"{x:{00}}"] | typing.Annotated[int, t"{x:{000}}"] | None = None  # Error (format spec is not an Interpolation)
+field72: typing.Annotated[int, t"{x:{00=}}"] | typing.Annotated[int, t"{x:{000=}}"] | None = None  # OK (debug specifier inside format spec)
