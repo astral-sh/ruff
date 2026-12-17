@@ -1814,7 +1814,7 @@ impl<'db> Specialization<'db> {
             // Equivalence can recursively inspect a protocol's requirements. Only check it when
             // the result affects this materialization.
             let has_dynamic_type = LazyCell::new(|| {
-                !visitor.is_equivalent_to_materialization(db, vartype, *top_materialization)
+                !visitor.is_equivalent_to_top_materialization(db, vartype, *top_materialization)
             });
 
             match variance {
@@ -2093,7 +2093,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             ty.materialize(db, MaterializationKind::Top, self.materialization_visitor);
         if self
             .materialization_visitor
-            .is_equivalent_to_materialization(db, ty, argument_top)
+            .is_equivalent_to_top_materialization(db, ty, argument_top)
         {
             return ty;
         }

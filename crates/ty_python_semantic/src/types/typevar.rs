@@ -1526,7 +1526,7 @@ impl<'db> BoundTypeVarInstance<'db> {
                             mapped.materialize(db, *materialization_kind, &materialization_visitor);
 
                         if *materialization_kind == MaterializationKind::Top
-                            && !materialization_visitor.is_equivalent_to_materialization(
+                            && !materialization_visitor.is_equivalent_to_top_materialization(
                                 db,
                                 mapped,
                                 materialized,
