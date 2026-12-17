@@ -12211,6 +12211,15 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     }
 
     fn infer_unary_expression(&mut self, unary: &ast::ExprUnaryOp) -> Type<'db> {
+        // The positive magnitude of `i64::MIN` does not itself fit in an `i64`.
+        if unary.op == ast::UnaryOp::USub
+            && let ast::Expr::NumberLiteral(literal) = unary.operand.as_ref()
+            && let ast::Number::Int(value) = &literal.value
+            && value.as_u64() == Some(1_u64 << 63)
+        {
+            return Type::int_literal(i64::MIN);
+        }
+
         let operand_type = self.infer_expression(&unary.operand, TypeContext::default());
 
         // Either sign preserves the built-in float type of a literal. The `float` return
