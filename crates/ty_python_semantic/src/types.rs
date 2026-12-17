@@ -746,6 +746,9 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
     ) -> bool {
         self.materialization_equivalence()
             .visit(db, (left, right), || {
+                // Equivalence is symmetric, but empirically it's faster to check the top
+                // materialization (`right`) against the original type (`left`) first, since we
+                // can short-circuit the reverse check, which may walk deeply nested type arguments.
                 right.is_equivalent_to_with_materialization_visitor(db, left, self)
             })
     }
