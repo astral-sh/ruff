@@ -759,6 +759,22 @@ b()
     }
 
     #[test]
+    fn empty_line_after_continuation() {
+        let source = r"
+a()
+# before continuation
+\
+
+# after continuation
+b()
+";
+        let test_case = CommentsTestCase::from_code(source);
+        let comments = test_case.to_comments();
+
+        assert_debug_snapshot!(comments.debug(test_case.source_code));
+    }
+
+    #[test]
     fn indented_comment_after_dedent() {
         let source = r"
 if a:

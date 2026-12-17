@@ -7,9 +7,10 @@ use ruff_python_trivia::{
     PythonWhitespace, SimpleToken, SimpleTokenKind, SimpleTokenizer, TriviaRanges,
     find_only_token_in_range, first_non_trivia_token, indentation_at_offset,
 };
-use ruff_source_file::LineRanges;
+use ruff_source_file::{LineRanges, UniversalNewlineIterator};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 use smallvec::SmallVec;
+use std::cell::Cell;
 use std::cmp::Ordering;
 use std::debug_assert_matches;
 
@@ -2273,8 +2274,8 @@ pub(super) struct CommentPlacementContext<'s> {
     tokens: SmallVec<[Token; 5]>,
     // Minimum indentation of the own-line comments seen so far between these nodes.
     min_indentation: TextSize,
-    last_empty_line: Option<TextSize>,
-    trailing_trivia_start: TextSize,
+    // End of the current block of comment lines and whether a blank line follows it.
+    comment_block: Cell<(TextSize, bool)>,
 }
 
 impl<'s> CommentPlacementContext<'s> {
@@ -2290,8 +2291,7 @@ impl<'s> CommentPlacementContext<'s> {
             parsed_tokens,
             tokens: SmallVec::new(),
             min_indentation: TextSize::new(u32::MAX),
-            last_empty_line: None,
-            trailing_trivia_start: TextSize::default(),
+            comment_block: Cell::default(),
         }
     }
 
@@ -2310,8 +2310,27 @@ impl<'s> CommentPlacementContext<'s> {
             .map_or(enclosing.end().max(comment.end()), |node| node.start());
         let range = TextRange::new(start, end);
         if self.range != range {
-            self.collect_tokens(range);
+            self.range = range;
             self.min_indentation = TextSize::new(u32::MAX);
+            self.comment_block.set((TextSize::ZERO, false));
+            self.tokens.clear();
+
+            // Look up the first token once. Searching the full token list again
+            // for each side of each comment is expensive even for short ranges.
+            for token in self.parsed_tokens.after(start) {
+                if token.start() >= end {
+                    break;
+                }
+                match token.kind() {
+                    TokenKind::Newline
+                    | TokenKind::NonLogicalNewline
+                    | TokenKind::Comment
+                    | TokenKind::Indent
+                    | TokenKind::Dedent
+                    | TokenKind::EndOfFile => {}
+                    _ => self.tokens.push(*token),
+                }
+            }
         }
 
         // Once a comment is outside a branch, a later, more indented comment
@@ -2319,49 +2338,6 @@ impl<'s> CommentPlacementContext<'s> {
         if comment.line_position().is_own_line() {
             let indent = comment.start() - self.source.line_start(comment.start());
             self.min_indentation = self.min_indentation.min(indent);
-        }
-    }
-
-    fn collect_tokens(&mut self, range: TextRange) {
-        let start = range.start();
-        let end = range.end();
-        self.range = range;
-        self.tokens.clear();
-        self.last_empty_line = None;
-        self.trailing_trivia_start = start;
-
-        // Look up the first token once. Searching the full token list again
-        // for each side of each comment is expensive even for short ranges.
-        let mut previous_end = start;
-        let mut newline = false;
-        for token in self
-            .parsed_tokens
-            .after(start)
-            .iter()
-            .take_while(|token| token.start() < end)
-        {
-            // The parser omits explicit line continuations, but the blank-line
-            // search stops at them. Only use the cached result after the last one.
-            if previous_end < token.start()
-                && self.source[TextRange::new(previous_end, token.start())].contains('\\')
-            {
-                self.trailing_trivia_start = token.start();
-            }
-            previous_end = token.end();
-            match token.kind() {
-                TokenKind::Newline | TokenKind::NonLogicalNewline => {
-                    if newline && !token.range().is_empty() {
-                        self.last_empty_line = Some(token.start());
-                    }
-                    newline = true;
-                }
-                TokenKind::Comment => newline = false,
-                TokenKind::Indent | TokenKind::Dedent | TokenKind::EndOfFile => {}
-                _ => {
-                    self.trailing_trivia_start = token.end();
-                    self.tokens.push(*token);
-                }
-            }
         }
     }
 
@@ -2391,94 +2367,30 @@ impl<'s> CommentPlacementContext<'s> {
         &self.tokens[start..]
     }
 
+    /// Returns whether a blank line separates this block of comments from the next statement.
     fn has_empty_line_after(&self, comment: &DecoratedComment) -> bool {
-        // Once only comments and whitespace remain, the last empty line tells
-        // us which comments are adjacent to the following statement. A semicolon
-        // after the previous statement, for example, no longer matters.
-        if comment.end() >= self.trailing_trivia_start {
-            self.last_empty_line
-                .is_some_and(|line| line >= comment.end())
-        } else {
-            max_empty_lines(&self.source[TextRange::new(comment.end(), self.range.end())]) > 0
+        let (block_end, has_empty_line) = self.comment_block.get();
+        if comment.end() <= block_end {
+            return has_empty_line;
         }
-    }
-}
 
-/// Counts the number of empty lines in `contents`.
-fn max_empty_lines(contents: &str) -> u32 {
-    let mut newlines = 0u32;
-    let mut max_new_lines = 0;
+        // Skip the current line and any subsequent comment lines. A line continuation
+        // ends the block too, so a blank line after it doesn't count.
+        let range = TextRange::new(comment.end(), self.range.end());
+        let lines = UniversalNewlineIterator::with_offset(&self.source[range], range.start());
+        let (block_end, has_empty_line) = lines
+            .skip(1)
+            .find_map(|line| {
+                let text = line.trim_whitespace_start();
+                // The range can end with just the indentation of the next statement.
+                (!text.starts_with('#')).then_some((
+                    line.start(),
+                    text.is_empty() && line.line_ending().is_some(),
+                ))
+            })
+            .unwrap_or((range.end(), false));
 
-    for token in SimpleTokenizer::new(contents, TextRange::up_to(contents.text_len())) {
-        match token.kind() {
-            SimpleTokenKind::Newline => {
-                newlines += 1;
-            }
-
-            SimpleTokenKind::Whitespace => {}
-
-            SimpleTokenKind::Comment => {
-                max_new_lines = newlines.max(max_new_lines);
-                newlines = 0;
-            }
-
-            _ => {
-                max_new_lines = newlines.max(max_new_lines);
-                break;
-            }
-        }
-    }
-
-    max_new_lines = newlines.max(max_new_lines);
-    max_new_lines.saturating_sub(1)
-}
-
-#[cfg(test)]
-mod tests {
-    use crate::comments::placement::max_empty_lines;
-
-    #[test]
-    fn count_empty_lines_in_trivia() {
-        assert_eq!(max_empty_lines(""), 0);
-        assert_eq!(max_empty_lines("# trailing comment\n # other comment\n"), 0);
-        assert_eq!(
-            max_empty_lines("# trailing comment\n# own line comment\n"),
-            0
-        );
-        assert_eq!(
-            max_empty_lines("# trailing comment\n\n# own line comment\n"),
-            1
-        );
-
-        assert_eq!(
-            max_empty_lines(
-                "# trailing comment\n\n# own line comment\n\n# an other own line comment"
-            ),
-            1
-        );
-
-        assert_eq!(
-            max_empty_lines(
-                "# trailing comment\n\n# own line comment\n\n# an other own line comment\n# block"
-            ),
-            1
-        );
-
-        assert_eq!(
-            max_empty_lines(
-                "# trailing comment\n\n# own line comment\n\n\n# an other own line comment\n# block"
-            ),
-            2
-        );
-
-        assert_eq!(
-            max_empty_lines(
-                r"# This multiline comments section
-# should be split from the statement
-# above by two lines.
-"
-            ),
-            0
-        );
+        self.comment_block.set((block_end, has_empty_line));
+        has_empty_line
     }
 }
