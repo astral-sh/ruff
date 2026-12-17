@@ -806,8 +806,28 @@ fn handle_parameter_comment<'a>(
 
 /// Attaches comments before `=` as trailing comments on the parameter.
 ///
-/// An own-line comment before `=` would otherwise lead the default and
-/// print after any end-of-line comment on the `=`.
+/// ```python
+/// def f(
+///     x
+///     # trailing 1
+///     =  # trailing 2
+///     # leading
+///     1,
+/// ): ...
+/// ```
+///
+/// In this example, the first two comments trail `x` and the third leads
+/// the default value `1`. The formatter prints:
+///
+/// ```python
+/// def f(
+///     x=
+///     # trailing 1
+///     # trailing 2
+///     # leading
+///     1,
+/// ): ...
+/// ```
 fn handle_parameter_with_default_comment<'a>(
     comment: DecoratedComment<'a>,
     item: &'a ast::ParameterWithDefault,
