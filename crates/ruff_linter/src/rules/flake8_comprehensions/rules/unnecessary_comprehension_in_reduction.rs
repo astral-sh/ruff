@@ -45,7 +45,7 @@ use crate::{FixAvailability, Violation};
 ///
 /// [`unnecessary-comprehension-in-any-or-all`]: https://docs.astral.sh/ruff/rules/unnecessary-comprehension-in-any-or-all/
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "NEXT_RUFF_VERSION", category = Category::Pedantic)]
+#[violation_metadata(preview_since = "0.17.8", category = Category::Pedantic)]
 pub(crate) struct UnnecessaryComprehensionInReduction {
     comprehension_kind: ComprehensionKind,
 }
