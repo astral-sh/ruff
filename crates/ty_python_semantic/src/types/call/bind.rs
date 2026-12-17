@@ -4884,7 +4884,7 @@ impl<'db> CallableBinding<'db> {
                     cases.push(ExpandedCallEvaluation {
                         return_type,
                         selected_overloads: self
-                            .selected_overloads()
+                            .directly_selected_overloads()
                             .map(|(index, _)| index)
                             .collect(),
                         snapshot: snapshotter.take(self),
@@ -5304,24 +5304,19 @@ impl<'db> CallableBinding<'db> {
             .filter(|(_, overload)| !overload.has_errors_affecting_overload_resolution())
     }
 
-    /// Returns the overloads selected for this call without changing the matches
-    /// retained for argument inference. Equivalent return types select the first match;
-    /// ambiguous calls retain every match, and argument expansion combines its selected matches.
-    fn selected_overloads(&self) -> impl Iterator<Item = (usize, &Binding<'db>)> + Clone {
-        let matching = self.matching_overloads();
-        let Some(result) = &self.overload_call_result else {
-            return Either::Left(matching.take(1));
+    /// Returns the overloads selected for a single argument list. Equivalent return types
+    /// select the first match; ambiguous calls retain every match. After argument expansion,
+    /// each [`ExpandedCallEvaluation`] records its own selection instead.
+    fn directly_selected_overloads(&self) -> impl Iterator<Item = (usize, &Binding<'db>)> {
+        let limit = match self.overload_call_result {
+            None => 1,
+            Some(OverloadCallResult::Ambiguous(_)) => self.overloads.len(),
+            Some(
+                OverloadCallResult::ArgumentTypeExpansion(_)
+                | OverloadCallResult::ArgumentTypeExpansionLimitReached(_),
+            ) => 0,
         };
-        Either::Right(matching.filter(move |(index, _)| {
-            match result {
-                OverloadCallResult::ArgumentTypeExpansion(expanded) => expanded
-                    .cases
-                    .iter()
-                    .any(|case| case.selected_overloads.contains(index)),
-                OverloadCallResult::Ambiguous(_) => true,
-                OverloadCallResult::ArgumentTypeExpansionLimitReached(_) => false,
-            }
-        }))
+        self.matching_overloads().take(limit)
     }
 
     fn ignored_declared_constraints(&self) -> bool {
@@ -5340,13 +5335,13 @@ impl<'db> CallableBinding<'db> {
             });
         }
 
-        self.selected_overloads()
+        self.directly_selected_overloads()
             .any(|(_, overload)| overload.ignored_declared_constraints)
     }
 
     /// Returns the deprecated implementation, taking precedence over any deprecated overloads.
-    /// Otherwise, returns deprecated overloads selected by this call, using their original source
-    /// indexes to preserve their identities after receiver compatibility filtering.
+    /// Otherwise, returns the selected overloads for each argument list where every matching
+    /// overload is deprecated.
     fn deprecated_functions(
         &self,
         db: &'db dyn Db,
@@ -5365,18 +5360,41 @@ impl<'db> CallableBinding<'db> {
         };
         let (overloads, implementation) =
             function.map_or_default(|function| function.overloads_and_implementation(db));
-        if let Some(implementation) =
-            implementation.filter(|function| function.deprecated(db).is_some())
-        {
-            return Either::Left(Some(implementation).into_iter());
+        let implementation = implementation.filter(|function| function.deprecated(db).is_some());
+        if implementation.is_some() || overloads.is_empty() {
+            return Either::Left(implementation.into_iter());
         }
 
-        Either::Right(self.selected_overloads().filter_map(move |(_, binding)| {
+        // Receiver compatibility filtering can change the indexes of the remaining overloads.
+        let source_overload = |index: usize| {
             overloads
-                .get(binding.source_overload_index())
+                .get(self.overloads[index].source_overload_index())
                 .copied()
-                .filter(|overload| overload.deprecated(db).is_some())
-        }))
+        };
+        // A gradual argument might match a non-deprecated overload even if equivalent return
+        // types cause step 6 to select a deprecated one. Check all matches before that tie-break.
+        let is_deprecated = |index| {
+            source_overload(index).is_some_and(|overload| overload.deprecated(db).is_some())
+        };
+        let mut selected = SmallVec::<[usize; 2]>::new();
+        if let Some(OverloadCallResult::ArgumentTypeExpansion(expanded)) =
+            &self.overload_call_result
+        {
+            // A non-deprecated match for one union member doesn't help the others.
+            for case in &expanded.cases {
+                if case.matching_overload_indexes().all(is_deprecated) {
+                    selected.extend_from_slice(&case.selected_overloads);
+                }
+            }
+            selected.sort_unstable();
+            selected.dedup();
+        } else if self
+            .matching_overloads()
+            .all(|(index, _)| is_deprecated(index))
+        {
+            selected.extend(self.directly_selected_overloads().map(|(index, _)| index));
+        }
+        Either::Right(selected.into_iter().filter_map(source_overload))
     }
 
     /// Returns the overload which call arguments should be inferred against, if every overload is
@@ -5699,6 +5717,21 @@ struct ExpandedCallEvaluation<'db> {
 }
 
 impl<'db> ExpandedCallEvaluation<'db> {
+    /// Returns the overloads that matched this expanded argument list, including matches
+    /// discarded only because their return types were equivalent.
+    fn matching_overload_indexes(&self) -> impl Iterator<Item = usize> {
+        self.snapshot
+            .matching_overloads
+            .iter()
+            .filter(|(_, binding)| {
+                !binding
+                    .errors
+                    .iter()
+                    .any(BindingError::affects_overload_resolution)
+            })
+            .map(|(index, _)| *index)
+    }
+
     /// A partial stores one of the expanded argument lists. For this list, an overload
     /// that rejected a stored keyword is still available if the caller overrides it.
     fn partial_callable(
