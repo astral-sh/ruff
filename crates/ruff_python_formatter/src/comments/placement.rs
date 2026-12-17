@@ -12,7 +12,6 @@ use std::debug_assert_matches;
 use crate::comments::visitor::{CommentPlacement, DecoratedComment};
 use crate::expression::expr_slice::{ExprSliceCommentSection, assign_comment_in_slice};
 use crate::other::parameters::find_parameter_separators;
-use crate::pattern::pattern_match_sequence::SequenceType;
 
 /// Manually attach comments to nodes that the default placement gets wrong.
 pub(super) fn place_comment<'a>(
@@ -232,12 +231,8 @@ fn handle_enclosed_comment<'a>(
             })
         }
         AnyNodeRef::WithItem(_) => handle_with_item_comment(comment, context),
-        AnyNodeRef::PatternMatchSequence(pattern_match_sequence) => {
-            if SequenceType::from_pattern(pattern_match_sequence, source).is_parenthesized() {
-                handle_bracketed_end_of_line_comment(comment, context)
-            } else {
-                CommentPlacement::Default(comment)
-            }
+        AnyNodeRef::PatternMatchSequence(_) => {
+            handle_bracketed_end_of_line_comment(comment, context)
         }
         AnyNodeRef::PatternMatchClass(class) => handle_pattern_match_class_comment(comment, class),
         AnyNodeRef::PatternMatchAs(_) => handle_pattern_match_as_comment(comment, context),
