@@ -15,7 +15,7 @@ use crate::types::{
     ApplyTypeMappingVisitor, InstanceProjection, LiteralValueType, PromotionKind, PromotionMode,
     RecursiveTypeNormalizer, Type, TypeContext, TypeMapping, TypePair, TypeQualifiers,
 };
-use crate::types::{TypeVarBoundOrConstraints, visitor};
+use crate::types::{SubclassOfType, visitor};
 use crate::{Db, FxOrderSet, Program};
 
 pub(crate) mod builder;
@@ -1779,20 +1779,21 @@ fn expand_intersection_typevars_and_newtypes<'db>(
 ) -> Type<'db> {
     let mut builder = IntersectionBuilder::new(db, env);
     for &element in positive {
-        match element.resolve_type_alias(db) {
-            Type::TypeVar(tvar) => match tvar.require_bound_or_constraints(db, env) {
-                TypeVarBoundOrConstraints::UpperBound(bound) => {
-                    builder.add_positive_in_place(bound);
-                }
-                TypeVarBoundOrConstraints::Constraints(constraints) => {
-                    builder.add_positive_in_place(constraints.as_type(db, env));
-                }
-            },
-            Type::NewTypeInstance(newtype) => {
-                builder.add_positive_in_place(newtype.concrete_base_type(db));
+        let expanded = match element.resolve_type_alias(db) {
+            Type::TypeVar(tvar) => tvar.require_bound_or_constraints(db, env).as_type(db, env),
+            Type::SubclassOf(subclass) if let Some(tvar) = subclass.into_type_var() => {
+                let bound = tvar
+                    .require_bound_or_constraints(db, env)
+                    .as_type(db, env)
+                    .expand_top_level_aliases(db, env);
+                // A protocol's nominal class would exclude its structural implementations.
+                SubclassOfType::try_from_instance(db, env, bound)
+                    .unwrap_or_else(|_| KnownClass::Type.to_instance(db, env))
             }
-            _ => builder.add_positive_in_place(element),
-        }
+            Type::NewTypeInstance(newtype) => newtype.concrete_base_type(db),
+            _ => element,
+        };
+        builder.add_positive_in_place(expanded);
     }
 
     builder.add_exclusions_after_expansion(negative);

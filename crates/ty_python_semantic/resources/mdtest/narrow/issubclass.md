@@ -93,6 +93,28 @@ def _(t: type[object]):
         reveal_type(t)  # revealed: type & ~type[A]
 ```
 
+### Narrowing `type[T]` with a union bound
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+When `issubclass(cls, str)` is false, we can exclude both `str` and its subclasses.
+
+```py
+type EitherStrOrInt = str | int
+
+def _[T: EitherStrOrInt](cls: type[T]):
+    if issubclass(cls, str):
+        return
+    reveal_type(cls)  # revealed: type[T@_] & ~type[str]
+
+    if issubclass(cls, int):
+        return
+    reveal_type(cls)  # revealed: Never
+```
+
 ### Handling of `None`
 
 `types.NoneType` is only available in Python 3.10 and later:

@@ -3759,13 +3759,13 @@ impl<'db> InnerIntersectionBuilder<'db> {
 
         // If any typevars are in `self.positive`, speculatively solve all bounded type variables
         // to their upper bound and all constrained type variables to the union of their constraints.
+        // This also applies to type variables in `type[T]`.
         // If that speculative intersection simplifies to `Never`, this intersection must also simplify
         // to `Never`.
         if self.positive.iter().any(|ty| {
-            matches!(
-                ty.resolve_type_alias(db),
-                Type::TypeVar(_) | Type::NewTypeInstance(_)
-            )
+            let ty = ty.resolve_type_alias(db);
+            matches!(ty, Type::TypeVar(_) | Type::NewTypeInstance(_))
+                || matches!(ty, Type::SubclassOf(subclass) if subclass.is_type_var())
         }) {
             // Expansion can intern another intersection that shares this allocation.
             // Release space for discarded exclusions while we still own it.
