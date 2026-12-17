@@ -6,19 +6,47 @@ Released on 2026-12-17.
 
 ### Preview features
 
-- Enable `E713`, `E714`, `PLE0302`, `PT003`, `PTH201`, `RUF021`, `RUF105`, `RUF201`, `SIM910`, `UP013`, and `UP015` by default in preview ([#31701](https://github.com/astral-sh/ruff/pull/31701), [#31734](https://github.com/astral-sh/ruff/pull/31734), [#31897](https://github.com/astral-sh/ruff/pull/31897))
+- Update categories of 224 rules ([#31689](https://github.com/astral-sh/ruff/pull/31689), [#31690](https://github.com/astral-sh/ruff/pull/31690), [#31694](https://github.com/astral-sh/ruff/pull/31694), [#31695](https://github.com/astral-sh/ruff/pull/31695), [#31697](https://github.com/astral-sh/ruff/pull/31697), [#31698](https://github.com/astral-sh/ruff/pull/31698), [#31700](https://github.com/astral-sh/ruff/pull/31700), [#31701](https://github.com/astral-sh/ruff/pull/31701), [#31734](https://github.com/astral-sh/ruff/pull/31734), [#31735](https://github.com/astral-sh/ruff/pull/31735), [#31756](https://github.com/astral-sh/ruff/pull/31756), [#31758](https://github.com/astral-sh/ruff/pull/31758), [#31760](https://github.com/astral-sh/ruff/pull/31760), [#31831](https://github.com/astral-sh/ruff/pull/31831), [#31832](https://github.com/astral-sh/ruff/pull/31832), [#31839](https://github.com/astral-sh/ruff/pull/31839), [#31894](https://github.com/astral-sh/ruff/pull/31894), [#31897](https://github.com/astral-sh/ruff/pull/31897))
 
-- Enable `PLW1514` by default in preview for targets before Python 3.15 ([#31700](https://github.com/astral-sh/ruff/pull/31700))
+    The following rules are now enabled by default:
 
-- Move `S306`, `S323`, `S401`, `S501`, `S502`, `S503`, `S504`, `S505`, `S506`, `S507`, `S508`, and `S509` from `security` to `suspicious`, enabling them by default in preview ([#31698](https://github.com/astral-sh/ruff/pull/31698))
+    - `not-in-test` (`E713`)
+    - `not-is-test` (`E714`)
+    - `unexpected-special-method-signature` (`PLE0302`)
+    - `unspecified-encoding` (`PLW1514`) for targets before Python 3.15
+    - `pytest-extraneous-scope-function` (`PT003`)
+    - `path-constructor-current-directory` (`PTH201`)
+    - `unclear-boolean-precedence` (`RUF021`)
+    - `noqa-comments` (`RUF105`)
+    - `rule-codes-in-selectors` (`RUF201`)
+    - `suspicious-mktemp-usage` (`S306`)
+    - `suspicious-unverified-context-usage` (`S323`)
+    - `suspicious-telnetlib-import` (`S401`)
+    - `request-with-no-cert-validation` (`S501`)
+    - `ssl-insecure-version` (`S502`)
+    - `ssl-with-bad-defaults` (`S503`)
+    - `ssl-with-no-version` (`S504`)
+    - `weak-cryptographic-key` (`S505`)
+    - `unsafe-yaml-load` (`S506`)
+    - `ssh-no-host-key-verification` (`S507`)
+    - `snmp-insecure-version` (`S508`)
+    - `snmp-weak-cryptography` (`S509`)
+    - `dict-get-with-none-default` (`SIM910`)
+    - `functional-typed-dict` (`UP013`)
+    - `redundant-open-modes` (`UP015`)
 
-- Disable `DJ008`, `PD003`, `PD004`, `PLC0414`, `PT028`, `RUF069`, `SIM118`, and `UP039` by default in preview ([#31690](https://github.com/astral-sh/ruff/pull/31690), [#31697](https://github.com/astral-sh/ruff/pull/31697), [#31831](https://github.com/astral-sh/ruff/pull/31831))
+    The following rules are no longer enabled by default:
 
-- \[`flake8-comprehensions`\] Split `reversed(sorted(...))` out of `C413` into `unnecessary-reversed-call-around-sorted`, enabled by default in preview ([#31727](https://github.com/astral-sh/ruff/pull/31727))
+    - `django-model-without-dunder-str` (`DJ008`)
+    - `pandas-use-of-dot-is-null` (`PD003`)
+    - `pandas-use-of-dot-not-null` (`PD004`)
+    - `useless-import-alias` (`PLC0414`)
+    - `pytest-parameter-with-default-value` (`PT028`)
+    - `float-equality-comparison` (`RUF069`)
+    - `in-dict-keys` (`SIM118`)
+    - `unnecessary-class-parentheses` (`UP039`)
 
-- \[`flake8-comprehensions`\] Split checks for `sum`, `min`, and `max` out of `C419` into `unnecessary-comprehension-in-reduction`, disabled by default in preview ([#31731](https://github.com/astral-sh/ruff/pull/31731))
-
-- Remove the `security` category and reclassify 224 active lint rules ([#31689](https://github.com/astral-sh/ruff/pull/31689), [#31694](https://github.com/astral-sh/ruff/pull/31694), [#31695](https://github.com/astral-sh/ruff/pull/31695), [#31735](https://github.com/astral-sh/ruff/pull/31735), [#31756](https://github.com/astral-sh/ruff/pull/31756), [#31758](https://github.com/astral-sh/ruff/pull/31758), [#31760](https://github.com/astral-sh/ruff/pull/31760), [#31832](https://github.com/astral-sh/ruff/pull/31832), [#31839](https://github.com/astral-sh/ruff/pull/31839), [#31894](https://github.com/astral-sh/ruff/pull/31894))
+    The `security` category has been removed. The full list of category changes is shown below:
 
     <details markdown="1">
     <summary>Rule category changes</summary>
@@ -251,6 +279,10 @@ Released on 2026-12-17.
     | —          | `tarfile-ignore-zeros-true`                         | `security`    | `pedantic`    |
 
     </details>
+
+- \[`flake8-comprehensions`\] Split `reversed(sorted(...))` out of `C413` in preview ([#31727](https://github.com/astral-sh/ruff/pull/31727))
+
+- \[`flake8-comprehensions`\] Split `sum`, `min`, and `max` out of `C419` ([#31731](https://github.com/astral-sh/ruff/pull/31731))
 
 - \[`ruff`\] Restrict `RUF038` to type definitions ([#31665](https://github.com/astral-sh/ruff/pull/31665))
 
