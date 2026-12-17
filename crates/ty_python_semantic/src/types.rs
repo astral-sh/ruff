@@ -105,7 +105,9 @@ use crate::types::newtype::NewType;
 use crate::types::signatures::{CallableSignature, ConcatenateTail, walk_signature};
 pub(crate) use crate::types::signatures::{Parameter, Parameters};
 use crate::types::special_form::TypeQualifier;
-use crate::types::tuple::TupleSpec;
+pub use crate::types::tuple::{
+    FixedLengthTuple, Tuple, TupleSpec, VariableLengthTuple, VariableSegment,
+};
 pub use crate::types::type_alias::TypeAliasType;
 pub use crate::types::type_form::TypeFormType;
 pub(crate) use crate::types::typed_dict::TypedDictType;
@@ -3220,7 +3222,7 @@ impl<'db> Type<'db> {
     ///
     /// I.e., for the type `tuple[int, str]`, this will return the tuple spec `[int, str]`.
     /// For a subclass of `tuple[int, str]`, it will return the same tuple spec.
-    fn tuple_instance_spec(
+    pub fn tuple_instance_spec(
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
