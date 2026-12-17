@@ -30,3 +30,8 @@ class Foo:  # fmt: skip
 @decorator2
 def foo():  # fmt: skip
     pass
+
+
+@deco(a = 1)
+async def f(  x ):  # fmt: skip
+    pass

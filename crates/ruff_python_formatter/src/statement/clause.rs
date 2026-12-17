@@ -1,10 +1,10 @@
 use ruff_formatter::{Argument, Arguments, FormatError, write};
 use ruff_python_ast::AnyNodeRef;
+use ruff_python_ast::token::{Token, TokenKind, Tokens};
 use ruff_python_ast::{
     ElifElseClause, ExceptHandlerExceptHandler, MatchCase, StmtClassDef, StmtFor, StmtFunctionDef,
     StmtIf, StmtMatch, StmtTry, StmtWhile, StmtWith, Suite,
 };
-use ruff_python_trivia::{SimpleToken, SimpleTokenKind, SimpleTokenizer};
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
@@ -37,17 +37,60 @@ pub(crate) enum ClauseHeader<'a> {
     OrElse(ElseClause<'a>),
 }
 
-impl<'a> ClauseHeader<'a> {
-    /// Returns the last child in the clause body immediately following this clause header.
-    ///
-    /// For most clauses, this is the last statement in
-    /// the primary body. For clauses like `try`, it specifically returns the last child
-    /// in the `try` body, not the `except`/`else`/`finally` clauses.
-    ///
-    /// This is similar to [`ruff_python_ast::AnyNodeRef::last_child_in_body`]
-    /// but restricted to the clause.
-    fn last_child_in_clause(self) -> Option<AnyNodeRef<'a>> {
-        match self {
+impl ClauseHeader<'_> {
+    /// Returns the range from the clause keyword through the colon.
+    pub(crate) fn range(self, tokens: &Tokens) -> FormatResult<TextRange> {
+        let colon = self.colon(tokens)?;
+        let start = match self {
+            // The AST includes the decorators in the definition's range. Start at
+            // the first keyword so that decorators can be formatted independently.
+            Self::Class(StmtClassDef {
+                name,
+                decorator_list,
+                ..
+            })
+            | Self::Function(StmtFunctionDef {
+                name,
+                decorator_list,
+                ..
+            }) if !decorator_list.is_empty() => tokens
+                .before(name.start())
+                .iter()
+                .rev()
+                .take_while(|token| {
+                    matches!(
+                        token.kind(),
+                        TokenKind::Class | TokenKind::Def | TokenKind::Async
+                    )
+                })
+                .last()
+                .ok_or(FormatError::syntax_error("Expected a definition keyword"))?
+                .start(),
+            // These clauses share their parent's AST node. Look back from the colon
+            // so any trailing semicolon on the preceding statement is irrelevant.
+            //
+            // ```python
+            // while cond:
+            //     a
+            //     b
+            //     c;
+            // else:
+            //     d
+            // ```
+            Self::OrElse(_) | Self::TryFinally(_) => tokens
+                .before(colon.start())
+                .last()
+                .filter(|token| matches!(token.kind(), TokenKind::Else | TokenKind::Finally))
+                .ok_or(FormatError::syntax_error("Expected `else` or `finally`"))?
+                .start(),
+            _ => AnyNodeRef::from(self).start(),
+        };
+        Ok(TextRange::new(start, colon.end()))
+    }
+
+    /// Returns the colon that ends this clause's header.
+    fn colon(self, tokens: &Tokens) -> FormatResult<&Token> {
+        let body_start = match self {
             ClauseHeader::Class(StmtClassDef { body, .. })
             | ClauseHeader::Function(StmtFunctionDef { body, .. })
             | ClauseHeader::If(StmtIf { body, .. })
@@ -65,43 +108,14 @@ impl<'a> ClauseHeader<'a> {
             )
             | ClauseHeader::TryFinally(StmtTry {
                 finalbody: body, ..
-            }) => body.last().map(AnyNodeRef::from),
-            ClauseHeader::Match(StmtMatch { cases, .. }) => cases
-                .last()
-                .and_then(|case| case.body.last().map(AnyNodeRef::from)),
+            }) => body.first().map(Ranged::start),
+            ClauseHeader::Match(stmt) => stmt.cases.first().map(Ranged::start),
         }
-    }
+        .ok_or(FormatError::syntax_error("Expected a clause body"))?;
 
-    /// The range from the clause keyword up to and including the final colon.
-    pub(crate) fn range(self, source: &str) -> FormatResult<TextRange> {
-        let keyword_range = self.first_keyword_range(source)?;
-
-        let mut last_child_end = None;
-
-        self.visit(&mut |child| last_child_end = Some(child.end()));
-
-        let end = match self {
-            ClauseHeader::Class(class) => Some(last_child_end.unwrap_or(class.name.end())),
-            ClauseHeader::Function(function) => Some(last_child_end.unwrap_or(function.name.end())),
-            ClauseHeader::ElifElse(_)
-            | ClauseHeader::Try(_)
-            | ClauseHeader::If(_)
-            | ClauseHeader::TryFinally(_)
-            | ClauseHeader::Match(_)
-            | ClauseHeader::MatchCase(_)
-            | ClauseHeader::For(_)
-            | ClauseHeader::While(_)
-            | ClauseHeader::With(_)
-            | ClauseHeader::OrElse(_) => last_child_end,
-
-            ClauseHeader::ExceptHandler(handler) => {
-                handler.name.as_ref().map(Ranged::end).or(last_child_end)
-            }
-        };
-
-        let colon = colon_range(end.unwrap_or(keyword_range.end()), source)?;
-
-        Ok(TextRange::new(keyword_range.start(), colon.end()))
+        clause_header_colon(tokens, body_start).ok_or(FormatError::syntax_error(
+            "Expected a colon at the end of the clause header",
+        ))
     }
 
     /// Visits the nodes in the case header.
@@ -242,135 +256,26 @@ impl<'a> ClauseHeader<'a> {
             ClauseHeader::Try(_) | ClauseHeader::TryFinally(_) | ClauseHeader::OrElse(_) => {}
         }
     }
+}
 
-    /// Returns the range of the first keyword that marks the start of the clause header.
-    fn first_keyword_range(self, source: &str) -> FormatResult<TextRange> {
-        match self {
-            ClauseHeader::Class(header) => {
-                let start_position = header
-                    .decorator_list
-                    .last()
-                    .map_or_else(|| header.start(), Ranged::end);
-                find_keyword(
-                    StartPosition::ClauseStart(start_position),
-                    SimpleTokenKind::Class,
-                    source,
-                )
-            }
-            ClauseHeader::Function(header) => {
-                let start_position = header
-                    .decorator_list
-                    .last()
-                    .map_or_else(|| header.start(), Ranged::end);
-                let keyword = if header.is_async {
-                    SimpleTokenKind::Async
-                } else {
-                    SimpleTokenKind::Def
-                };
-                find_keyword(StartPosition::ClauseStart(start_position), keyword, source)
-            }
-            ClauseHeader::If(header) => find_keyword(
-                StartPosition::clause_start(header),
-                SimpleTokenKind::If,
-                source,
-            ),
-            ClauseHeader::ElifElse(ElifElseClause {
-                test: None, range, ..
-            }) => find_keyword(
-                StartPosition::clause_start(range),
-                SimpleTokenKind::Else,
-                source,
-            ),
-            ClauseHeader::ElifElse(ElifElseClause {
-                test: Some(_),
-                range,
-                ..
-            }) => find_keyword(
-                StartPosition::clause_start(range),
-                SimpleTokenKind::Elif,
-                source,
-            ),
-            ClauseHeader::Try(header) => find_keyword(
-                StartPosition::clause_start(header),
-                SimpleTokenKind::Try,
-                source,
-            ),
-            ClauseHeader::ExceptHandler(header) => find_keyword(
-                StartPosition::clause_start(header),
-                SimpleTokenKind::Except,
-                source,
-            ),
-            ClauseHeader::TryFinally(header) => {
-                let last_statement = header
-                    .orelse
-                    .last()
-                    .map(AnyNodeRef::from)
-                    .or_else(|| header.handlers.last().map(AnyNodeRef::from))
-                    .or_else(|| header.body.last().map(AnyNodeRef::from))
-                    .unwrap();
-
-                find_keyword(
-                    StartPosition::LastStatement(last_statement.end()),
-                    SimpleTokenKind::Finally,
-                    source,
-                )
-            }
-            ClauseHeader::Match(header) => find_keyword(
-                StartPosition::clause_start(header),
-                SimpleTokenKind::Match,
-                source,
-            ),
-            ClauseHeader::MatchCase(header) => find_keyword(
-                StartPosition::clause_start(header),
-                SimpleTokenKind::Case,
-                source,
-            ),
-            ClauseHeader::For(header) => {
-                let keyword = if header.is_async {
-                    SimpleTokenKind::Async
-                } else {
-                    SimpleTokenKind::For
-                };
-                find_keyword(StartPosition::clause_start(header), keyword, source)
-            }
-            ClauseHeader::While(header) => find_keyword(
-                StartPosition::clause_start(header),
-                SimpleTokenKind::While,
-                source,
-            ),
-            ClauseHeader::With(header) => {
-                let keyword = if header.is_async {
-                    SimpleTokenKind::Async
-                } else {
-                    SimpleTokenKind::With
-                };
-
-                find_keyword(StartPosition::clause_start(header), keyword, source)
-            }
-            ClauseHeader::OrElse(header) => match header {
-                ElseClause::Try(try_stmt) => {
-                    let last_statement = try_stmt
-                        .handlers
-                        .last()
-                        .map(AnyNodeRef::from)
-                        .or_else(|| try_stmt.body.last().map(AnyNodeRef::from))
-                        .unwrap();
-
-                    find_keyword(
-                        StartPosition::LastStatement(last_statement.end()),
-                        SimpleTokenKind::Else,
-                        source,
-                    )
-                }
-                ElseClause::For(StmtFor { body, .. })
-                | ElseClause::While(StmtWhile { body, .. }) => find_keyword(
-                    StartPosition::LastStatement(body.last().unwrap().end()),
-                    SimpleTokenKind::Else,
-                    source,
-                ),
-            },
-        }
-    }
+/// Returns the colon immediately before a clause body, skipping comments,
+/// newlines and indentation. Looking back from the body avoids picking up
+/// a colon inside the header, as in `if values[1:]:`.
+pub(crate) fn clause_header_colon(tokens: &Tokens, body_start: TextSize) -> Option<&Token> {
+    tokens
+        .before(body_start)
+        .iter()
+        .rfind(|token| {
+            !matches!(
+                token.kind(),
+                TokenKind::Comment
+                    | TokenKind::NonLogicalNewline
+                    | TokenKind::Newline
+                    | TokenKind::Indent
+                    | TokenKind::Dedent
+            )
+        })
+        .filter(|token| token.kind() == TokenKind::Colon)
 }
 
 impl<'a> From<ClauseHeader<'a>> for AnyNodeRef<'a> {
@@ -454,11 +359,11 @@ impl<'ast> Format<PyFormatContext<'ast>> for FormatClauseHeader<'_, 'ast> {
         if has_skip_comment(self.trailing_colon_comment, f.context().source()) {
             write_suppressed_clause_header(self.header, f)?;
         } else {
-            // Write a source map entry for the colon for range formatting to support formatting the clause header without
-            // the clause body. Avoid computing `self.header.range()` otherwise because it's somewhat involved.
+            // Mark the colon in the source map so that range formatting can format
+            // just the header when the selection ends before the body.
             let clause_end = if f.options().source_map_generation().is_enabled() {
                 Some(source_position(
-                    self.header.range(f.context().source())?.end(),
+                    self.header.colon(f.context().tokens())?.end(),
                 ))
             } else {
                 None
@@ -594,141 +499,18 @@ impl<'ast> Format<PyFormatContext<'ast>> for FormatClause<'_, 'ast> {
     }
 }
 
-/// Finds the range of `keyword` starting the search at `start_position`.
-///
-/// If the start position is at the end of the previous statement, the
-/// search will skip the optional semi-colon at the end of that statement.
-/// Other than this, we expect only trivia between the `start_position`
-/// and the keyword.
-fn find_keyword(
-    start_position: StartPosition,
-    keyword: SimpleTokenKind,
-    source: &str,
-) -> FormatResult<TextRange> {
-    let next_token = match start_position {
-        StartPosition::ClauseStart(text_size) => SimpleTokenizer::starts_at(text_size, source)
-            .skip_trivia()
-            .next(),
-        StartPosition::LastStatement(text_size) => {
-            let mut tokenizer = SimpleTokenizer::starts_at(text_size, source).skip_trivia();
-
-            let mut token = tokenizer.next();
-
-            // If the last statement ends with a semi-colon, skip it.
-            if matches!(
-                token,
-                Some(SimpleToken {
-                    kind: SimpleTokenKind::Semi,
-                    ..
-                })
-            ) {
-                token = tokenizer.next();
-            }
-            token
-        }
-    };
-
-    match next_token {
-        Some(token) if token.kind() == keyword => Ok(token.range()),
-        Some(other) => {
-            debug_assert!(
-                false,
-                "Expected the keyword token {keyword:?} but found the token {other:?} instead."
-            );
-            Err(FormatError::syntax_error(
-                "Expected the keyword token but found another token instead.",
-            ))
-        }
-        None => {
-            debug_assert!(
-                false,
-                "Expected the keyword token {keyword:?} but reached the end of the source instead."
-            );
-            Err(FormatError::syntax_error(
-                "Expected the case header keyword token but reached the end of the source instead.",
-            ))
-        }
-    }
-}
-
-/// Offset directly before clause header.
-///
-/// Can either be the beginning of the clause header
-/// or the end of the last statement preceding the clause.
-#[derive(Clone, Copy)]
-enum StartPosition {
-    /// The beginning of a clause header
-    ClauseStart(TextSize),
-    /// The end of the last statement in the suite preceding a clause.
-    ///
-    /// For example:
-    /// ```python
-    /// if cond:
-    ///     a
-    ///     b
-    ///     c;
-    /// # ...^here
-    /// else:
-    ///     d
-    /// ```
-    LastStatement(TextSize),
-}
-
-impl StartPosition {
-    fn clause_start(ranged: impl Ranged) -> Self {
-        Self::ClauseStart(ranged.start())
-    }
-}
-
-/// Returns the range of the `:` ending the clause header or `Err` if the colon can't be found.
-fn colon_range(after_keyword_or_condition: TextSize, source: &str) -> FormatResult<TextRange> {
-    let mut tokenizer = SimpleTokenizer::starts_at(after_keyword_or_condition, source)
-        .skip_trivia()
-        .skip_while(|token| {
-            matches!(
-                token.kind(),
-                SimpleTokenKind::RParen | SimpleTokenKind::Comma
-            )
-        });
-
-    match tokenizer.next() {
-        Some(SimpleToken {
-            kind: SimpleTokenKind::Colon,
-            range,
-        }) => Ok(range),
-        Some(token) => {
-            debug_assert!(
-                false,
-                "Expected the colon marking the end of the case header but found {token:?} instead."
-            );
-            Err(FormatError::syntax_error(
-                "Expected colon marking the end of the case header but found another token instead.",
-            ))
-        }
-        None => {
-            debug_assert!(
-                false,
-                "Expected the colon marking the end of the case header but found the end of the range."
-            );
-            Err(FormatError::syntax_error(
-                "Expected the colon marking the end of the case header but found the end of the range.",
-            ))
-        }
-    }
-}
-
 fn should_suppress_clause<'a>(
     clause: &FormatClause<'a, '_>,
     f: &mut Formatter<PyFormatContext<'_>>,
 ) -> FormatResult<SuppressClauseHeader<'a>> {
     let source = f.context().source();
 
-    let Some(last_child_in_clause) = clause.header.last_child_in_clause() else {
+    let Some(last_child_in_clause) = clause.body.last().map(AnyNodeRef::from) else {
         return Ok(SuppressClauseHeader::No);
     };
 
     // Early return if we don't have a skip comment
-    // to avoid computing header range in the common case
+    // to avoid looking up the colon in the common case.
     if !has_skip_comment(
         f.context().comments().trailing(last_child_in_clause),
         source,
@@ -736,7 +518,7 @@ fn should_suppress_clause<'a>(
         return Ok(SuppressClauseHeader::No);
     }
 
-    let clause_start = clause.header.range(source)?.end();
+    let clause_start = clause.header.colon(f.context().tokens())?.end();
 
     let clause_range = TextRange::new(clause_start, last_child_in_clause.end());
 
@@ -761,7 +543,7 @@ fn write_suppressed_clause(
     }
 
     let header = clause.header;
-    let clause_start = header.first_keyword_range(f.context().source())?.start();
+    let clause_start = header.range(f.context().tokens())?.start();
 
     let comments = f.context().comments().clone();
 

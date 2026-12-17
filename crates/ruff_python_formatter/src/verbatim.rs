@@ -933,7 +933,7 @@ pub(crate) fn write_suppressed_clause_header(
     header: ClauseHeader,
     f: &mut PyFormatter,
 ) -> FormatResult<()> {
-    let range = header.range(f.context().source())?;
+    let range = header.range(f.context().tokens())?;
 
     // Write the outer comments and format the node as verbatim
     write!(

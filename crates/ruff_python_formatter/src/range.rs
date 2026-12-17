@@ -4,7 +4,6 @@ use ruff_formatter::printer::SourceMapGeneration;
 use ruff_formatter::{
     FormatContext, FormatError, FormatOptions, IndentStyle, PrintedRange, SourceCode, format,
 };
-use ruff_python_ast::token::TokenKind;
 use ruff_python_ast::visitor::source_order::{SourceOrderVisitor, TraversalSignal, walk_body};
 use ruff_python_ast::{AnyNodeRef, Stmt, StmtMatch, StmtTry};
 use ruff_python_parser::{ParseOptions, parse};
@@ -14,6 +13,7 @@ use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 use crate::comments::Comments;
 use crate::context::{IndentLevel, NodeLevel};
 use crate::prelude::*;
+use crate::statement::clause::clause_header_colon;
 use crate::statement::suite::{DocstringStmt, skip_range};
 use crate::verbatim::{ends_suppression, starts_suppression};
 use crate::{FormatModuleError, PyFormatOptions, format_module_source};
@@ -500,25 +500,8 @@ impl NarrowRange<'_> {
             // 2|    pass
             // ```
             // We don't want to format the body of the function.
-            if let Some(token) = self
-                .context
-                .tokens()
-                .before(first_child.start())
-                .iter()
-                .rfind(|token| {
-                    // Logical newlines and indentation can separate the header from its body.
-                    !matches!(
-                        token.kind(),
-                        TokenKind::Comment
-                            | TokenKind::NonLogicalNewline
-                            | TokenKind::Newline
-                            | TokenKind::Indent
-                            | TokenKind::Dedent
-                    )
-                })
-                && token.kind() == TokenKind::Colon
-            {
-                self.narrow_offset(token.end());
+            if let Some(colon) = clause_header_colon(self.context.tokens(), first_child.start()) {
+                self.narrow_offset(colon.end());
             }
 
             // It is necessary to format all statements if the statement or any of its parents don't use the configured indentation.
