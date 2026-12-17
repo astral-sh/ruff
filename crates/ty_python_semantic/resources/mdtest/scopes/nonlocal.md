@@ -681,12 +681,14 @@ If the assignment never runs, only the owning function's value is visible. If it
 hides that value:
 
 ```py
-def never_assigned():
+from typing import Literal
+
+def never_assigned(flag: Literal[False]):
     value = "outer"
 
     def inner():
         nonlocal value
-        if False:
+        if flag:
             value = 1
 
         class C:
@@ -703,24 +705,29 @@ def always_assigned():
             reveal_type(value)  # revealed: Literal[1]
 ```
 
-The search continues through further `nonlocal` declarations to the owning function, and narrowing
-in the declaring function applies to the owning function's value:
+The walrus in the outer comprehension also assigns to the `nonlocal` name. When `keep` is true, the
+filter skips that assignment, so the inner comprehension sees either `None` or `"outer"`, depending
+on whether `inner` reset the value:
 
 ```py
-def chained(flag: bool):
+def chained(reset: bool, keep: bool, items: list[int]):
     value = "outer"
 
-    def middle():
+    def inner():
         nonlocal value
+        if reset:
+            value = None
 
-        def inner():
-            nonlocal value
-            if flag:
-                value = 1
+        return [
+            [reveal_type(value) for _ in [0]]  # revealed: int | None | Literal["outer"]
+            for item in items
+            if keep or (value := item)
+        ]
+```
 
-            class C:
-                reveal_type(value)  # revealed: Literal[1, "outer"]
+Narrowing in the declaring function applies to the owning function's value:
 
+```py
 def narrowed(value: int | None, flag: bool):
     def inner():
         nonlocal value
