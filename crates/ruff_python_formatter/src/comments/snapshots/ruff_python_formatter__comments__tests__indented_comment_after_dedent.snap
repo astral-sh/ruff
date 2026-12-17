@@ -1,0 +1,46 @@
+---
+source: crates/ruff_python_formatter/src/comments/mod.rs
+expression: comments.debug(test_case.source_code)
+---
+{
+    Node {
+        kind: StmtExpr,
+        range: 11..14,
+        source: `b()`,
+    }: {
+        "leading": [],
+        "dangling": [],
+        "trailing": [
+            SourceComment {
+                text: "# inline",
+                position: EndOfLine,
+                formatted: false,
+            },
+            SourceComment {
+                text: "# inside",
+                position: OwnLine,
+                formatted: false,
+            },
+        ],
+    },
+    Node {
+        kind: StmtExpr,
+        range: 68..71,
+        source: `c()`,
+    }: {
+        "leading": [
+            SourceComment {
+                text: "# outside",
+                position: OwnLine,
+                formatted: false,
+            },
+            SourceComment {
+                text: "# still outside",
+                position: OwnLine,
+                formatted: false,
+            },
+        ],
+        "dangling": [],
+        "trailing": [],
+    },
+}

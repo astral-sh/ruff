@@ -1,4 +1,3 @@
-use ast::helpers::comment_indentation_after;
 use ruff_python_ast::token::{Token, TokenKind, Tokens};
 use ruff_python_ast::whitespace::indentation;
 use ruff_python_ast::{
@@ -417,7 +416,6 @@ fn handle_own_line_comment_around_body<'a>(
     comment: DecoratedComment<'a>,
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
-    let source = context.source;
     if comment.line_position().is_end_of_line() {
         return CommentPlacement::Default(comment);
     }
@@ -443,11 +441,11 @@ fn handle_own_line_comment_around_body<'a>(
     }
 
     // Check if we're between bodies and should attach to the following body.
-    handle_own_line_comment_between_branches(comment, preceding, source)
+    handle_own_line_comment_between_branches(comment, preceding, context)
         .or_else(|comment| {
             // Otherwise, there's no following branch or the indentation is too deep, so attach to the
             // recursively last statement in the preceding body with the matching indentation.
-            handle_own_line_comment_after_branch(comment, preceding, source)
+            handle_own_line_comment_after_branch(comment, preceding, context)
         })
         .or_else(|comment| handle_own_line_comment_between_statements(comment, context))
 }
@@ -533,7 +531,7 @@ fn handle_own_line_comment_between_statements<'a>(
 fn handle_own_line_comment_between_branches<'a>(
     comment: DecoratedComment<'a>,
     preceding: AnyNodeRef<'a>,
-    source: &str,
+    context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     // The following statement must be the first statement in an alternate body, otherwise check
     // if it's a comment after the final body and handle that case
@@ -546,7 +544,8 @@ fn handle_own_line_comment_between_branches<'a>(
 
     // It depends on the indentation level of the comment if it is a leading comment for the
     // following branch or if it a trailing comment of the previous body's last statement.
-    let comment_indentation = comment_indentation_after(preceding, comment.range(), source);
+    let source = context.source;
+    let comment_indentation = context.min_indentation;
 
     let preceding_indentation = indentation(source, &preceding).map_or_else(
         // If `indentation` returns `None`, then there is leading
@@ -647,7 +646,7 @@ fn handle_own_line_comment_between_branches<'a>(
 fn handle_own_line_comment_after_branch<'a>(
     comment: DecoratedComment<'a>,
     preceding: AnyNodeRef<'a>,
-    source: &str,
+    context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
     // If the preceding node has a body, we want the last child - e.g.
     //
@@ -688,7 +687,8 @@ fn handle_own_line_comment_after_branch<'a>(
 
     // We only care about the length because indentations with mixed spaces and tabs are only valid if
     // the indent-level doesn't depend on the tab width (the indent level must be the same if the tab width is 1 or 8).
-    let comment_indentation = comment_indentation_after(preceding, comment.range(), source);
+    let source = context.source;
+    let comment_indentation = context.min_indentation;
 
     // Keep the comment on the entire statement in case it's a trailing comment
     // ```python
@@ -2271,6 +2271,8 @@ pub(super) struct CommentPlacementContext<'s> {
     ///
     /// If the comment extends past the root node, include the entire comment in the range.
     tokens: SmallVec<[Token; 5]>,
+    // Minimum indentation of the own-line comments seen so far between these nodes.
+    min_indentation: TextSize,
     last_empty_line: Option<TextSize>,
     trailing_trivia_start: TextSize,
 }
@@ -2287,13 +2289,17 @@ impl<'s> CommentPlacementContext<'s> {
             range: TextRange::default(),
             parsed_tokens,
             tokens: SmallVec::new(),
+            min_indentation: TextSize::new(u32::MAX),
             last_empty_line: None,
             trailing_trivia_start: TextSize::default(),
         }
     }
 
     /// Prepares the context for the next comment in source order.
-    /// Reuses the tokens while the preceding and following nodes stay the same.
+    ///
+    /// Call this for every comment, even when the surrounding nodes stay the same.
+    /// The tokens are shared, but each own-line comment can lower the minimum
+    /// indentation used to place later comments.
     pub(super) fn advance(&mut self, comment: &DecoratedComment) {
         let enclosing = comment.enclosing_node();
         let start = comment
@@ -2303,10 +2309,22 @@ impl<'s> CommentPlacementContext<'s> {
             .following_node()
             .map_or(enclosing.end().max(comment.end()), |node| node.start());
         let range = TextRange::new(start, end);
-        if self.range == range {
-            return;
+        if self.range != range {
+            self.collect_tokens(range);
+            self.min_indentation = TextSize::new(u32::MAX);
         }
 
+        // Once a comment is outside a branch, a later, more indented comment
+        // must not move back into it. Ignore comments on the statement's line.
+        if comment.line_position().is_own_line() {
+            let indent = comment.start() - self.source.line_start(comment.start());
+            self.min_indentation = self.min_indentation.min(indent);
+        }
+    }
+
+    fn collect_tokens(&mut self, range: TextRange) {
+        let start = range.start();
+        let end = range.end();
         self.range = range;
         self.tokens.clear();
         self.last_empty_line = None;
