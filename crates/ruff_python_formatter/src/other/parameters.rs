@@ -1,6 +1,7 @@
 use std::assert_matches;
 
 use ruff_formatter::{FormatRuleWithOptions, format_args, write};
+use ruff_python_ast::token::{Token, TokenKind};
 use ruff_python_ast::{AnyNodeRef, Parameters};
 use ruff_python_trivia::{CommentLinePosition, SimpleToken, SimpleTokenKind, SimpleTokenizer};
 use ruff_text_size::{Ranged, TextRange, TextSize};
@@ -59,6 +60,7 @@ impl FormatNodeRule<Parameters> for FormatParameters {
             kwarg,
         } = item;
 
+        let parsed_tokens = f.context().tokens();
         let source = f.context().source();
         let comments = f.context().comments().clone();
         let dangling = comments.dangling(item);
@@ -128,16 +130,19 @@ impl FormatNodeRule<Parameters> for FormatParameters {
             //     y,
             // ): ...
             // ```
-            let slash_comments_end = if posonlyargs.is_empty() {
-                0
-            } else {
+            let slash_comments_end = if let Some(last) = posonlyargs.last() {
                 let end = if !parameters_dangling.is_empty()
                     && vararg.is_none()
-                    && !kwonlyargs.is_empty()
-                    && let (Some(slash), _) = find_parameter_separators(source, item)
+                    && let Some(first_keyword) = kwonlyargs.first()
                 {
+                    let next = args.first().unwrap_or(first_keyword);
+                    let range = TextRange::new(last.end(), next.start());
+                    let tokens = parsed_tokens.in_range(range);
+                    let (slash, _) = find_parameter_separators(tokens, range);
                     parameters_dangling.partition_point(|comment| {
-                        slash.matches_comment(comment.start(), comment.line_position())
+                        slash.as_ref().is_some_and(|slash| {
+                            slash.matches_comment(comment.start(), comment.line_position())
+                        })
                     })
                 } else {
                     parameters_dangling.len()
@@ -147,6 +152,8 @@ impl FormatNodeRule<Parameters> for FormatParameters {
                     comments: &parameters_dangling[..end],
                 });
                 end
+            } else {
+                0
             };
 
             for parameter_with_default in args {
@@ -363,122 +370,61 @@ impl ParameterSeparator {
     }
 }
 
-/// Finds slash and star in `f(a, /, b, *, c)` or `lambda a, /, b, *, c: 1`.
+/// Finds the bare `/` and `*` between two adjacent parameters or at the edge of the list.
 ///
-/// Returns the location of the slash and star separators, if any.
+/// In `def f(a, /, b, *, c): ...` and `lambda a, /, b, *, c: 1`, the range
+/// between `a` and `b` contains the slash, and the range between `b` and `c`
+/// contains the star. A parameter ends after its default, if any.
+///
+/// ```text
+/// def f(a1=1, a2=2, /, a3=3, a4=4): pass
+///                 ^^^^^ between a2 and a3
+/// def f(a1, a2, /, a3, a4): pass
+///             ^^^^^ between a2 and a3
+/// ```
+///
+/// Both separators can occur in the same range. In `def f(a, /, *, b): ...`,
+/// the star ends the range for comments trailing the slash, and the slash
+/// starts the range for comments leading the star.
+///
+/// ```text
+/// def f(a, /, *, b): pass
+///        ^^^^^^^^ between a and b
+/// def f(*, b): pass
+///      ^^^^ before the first parameter
+/// def f(a, /): pass
+///        ^^^^ after the last parameter
+/// ```
+///
+/// Exclude the parameters themselves. In `def f(a, /, *args): ...` and
+/// `def f(a, /, **kwargs): ...`, the stars belong to the following parameter,
+/// so the range contains only the slash and commas.
+/// When the vararg is present the comments attach there and we don't need to do manual
+/// formatting.
 pub(crate) fn find_parameter_separators(
-    contents: &str,
-    parameters: &Parameters,
+    tokens: &[Token],
+    range: TextRange,
 ) -> (Option<ParameterSeparator>, Option<ParameterSeparator>) {
-    // We only compute preceding_end and token location here since following_start depends on the
-    // star location, but the star location depends on slash's position
-    let slash = if let Some(preceding_end) = parameters.posonlyargs.last().map(Ranged::end) {
-        // ```text
-        // def f(a1=1, a2=2, /, a3, a4): pass
-        //                 ^^^^^^^^^^^ the range (defaults)
-        // def f(a1, a2, /, a3, a4): pass
-        //             ^^^^^^^^^^^^ the range (no default)
-        // ```
-        let range = TextRange::new(preceding_end, parameters.end());
-        let mut tokens = SimpleTokenizer::new(contents, range).skip_trivia();
-
-        let comma = tokens
-            .next()
-            .expect("The function definition can't end here");
-        debug_assert!(comma.kind() == SimpleTokenKind::Comma, "{comma:?}");
-        let slash = tokens
-            .next()
-            .expect("The function definition can't end here");
-        debug_assert!(slash.kind() == SimpleTokenKind::Slash, "{slash:?}");
-
-        Some((preceding_end, slash.range))
-    } else {
-        None
-    };
-
-    // If we have a vararg we have a node that the comments attach to
-    let star = if parameters.vararg.is_some() {
-        // When the vararg is present the comments attach there and we don't need to do manual
-        // formatting
-        None
-    } else if let Some(first_keyword_argument) = parameters.kwonlyargs.first() {
-        // Check in that order:
-        // * `f(a, /, b, *, c)` and `f(a=1, /, b=2, *, c)`
-        // * `f(a, /, *, b)`
-        // * `f(*, b)` (else branch)
-        let after_parameters = parameters
-            .args
-            .last()
-            .map(|arg| arg.range.end())
-            .or(slash.map(|(_, slash)| slash.end()));
-        if let Some(preceding_end) = after_parameters {
-            let range = TextRange::new(preceding_end, parameters.end());
-            let mut tokens = SimpleTokenizer::new(contents, range).skip_trivia();
-
-            let comma = tokens
-                .next()
-                .expect("The function definition can't end here");
-            debug_assert!(comma.kind() == SimpleTokenKind::Comma, "{comma:?}");
-            let star = tokens
-                .next()
-                .expect("The function definition can't end here");
-            debug_assert!(star.kind() == SimpleTokenKind::Star, "{star:?}");
-
-            Some(ParameterSeparator {
-                preceding_end,
-                separator: star.range,
-                following_start: first_keyword_argument.start(),
-            })
-        } else {
-            let mut tokens = SimpleTokenizer::new(contents, parameters.range).skip_trivia();
-
-            let lparen_or_star = tokens
-                .next()
-                .expect("The function definition can't end here");
-
-            // In a function definition, the first token should always be a `(`; in a lambda
-            // definition, it _can't_ be a `(`.
-            let star = if lparen_or_star.kind == SimpleTokenKind::LParen {
-                tokens
-                    .next()
-                    .expect("The function definition can't end here")
-            } else {
-                lparen_or_star
-            };
-            debug_assert!(star.kind() == SimpleTokenKind::Star, "{star:?}");
-
-            Some(ParameterSeparator {
-                preceding_end: parameters.start(),
-                separator: star.range,
-                following_start: first_keyword_argument.start(),
-            })
+    let mut slash = None;
+    let mut star = None;
+    for token in tokens {
+        match token.kind() {
+            TokenKind::Slash => slash = Some(token.range()),
+            TokenKind::Star => star = Some(token.range()),
+            _ => {}
         }
-    } else {
-        None
-    };
-
-    // Now that we have star, compute how long slash trailing comments can go
-    // Check in that order:
-    // * `f(a, /, b)`
-    // * `f(a, /, *b)`
-    // * `f(a, /, *, b)`
-    // * `f(a, /, *, **b)`
-    // * `f(a, /)`
-    let slash_following_start = parameters
-        .args
-        .first()
-        .map(Ranged::start)
-        .or(parameters.vararg.as_ref().map(|first| first.start()))
-        .or(star.as_ref().map(|star| star.separator.start()))
-        .or(parameters.kwarg.as_deref().map(Ranged::start))
-        .unwrap_or(parameters.end());
-    let slash = slash.map(|(preceding_end, slash)| ParameterSeparator {
-        preceding_end,
-        separator: slash,
-        following_start: slash_following_start,
+    }
+    let slash_separator = slash.map(|separator| ParameterSeparator {
+        preceding_end: range.start(),
+        separator,
+        following_start: star.map_or(range.end(), TextRange::start),
     });
-
-    (slash, star)
+    let star_separator = star.map(|separator| ParameterSeparator {
+        preceding_end: slash.map_or(range.start(), TextRange::end),
+        separator,
+        following_start: range.end(),
+    });
+    (slash_separator, star_separator)
 }
 
 fn has_trailing_comma(
