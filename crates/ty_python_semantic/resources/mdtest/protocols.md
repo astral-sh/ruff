@@ -2455,6 +2455,12 @@ class ReceiverFiltered[T]:
     def value(self, flag: bool, /) -> str | bytes:
         return ""
 
+class ReturnsBytes(Protocol):
+    def value(self, flag: bool, /) -> bytes: ...
+
+static_assert(not is_disjoint_from(ReturnsBytes, ReceiverFiltered[bytes]))
+static_assert(is_disjoint_from(ReturnsBytes, ReceiverFiltered[str]))
+
 def empty_overloads(receiver: ReceiverFiltered[int]) -> None:
     reveal_type(receiver.value)  # revealed: Overload[]
 
@@ -2575,6 +2581,79 @@ class Pairs(Protocol):
 
 static_assert(is_disjoint_from(FixedValues, Pairs))
 static_assert(is_disjoint_from(Pairs, FixedValues))
+```
+
+## Intersections of protocols with methods returning `list[Self]`
+
+`C().values()` returns `list[C]`, but `Named().values()` returns `list[Named]`. By supplying `name`,
+`Named` satisfies `P` without overriding `values`.
+
+```toml
+[environment]
+python-version = "3.13"
+```
+
+```py
+from typing import Protocol, Self, overload, runtime_checkable
+from ty_extensions import static_assert
+from ty_extensions._internal import is_disjoint_from, is_subtype_of
+
+class C:
+    def values(self) -> list[Self]:
+        return [self]
+
+@runtime_checkable
+class P(Protocol):
+    name: str
+    def values(self) -> list[Self]: ...
+
+class Named(C):
+    name: str = "ok"
+
+static_assert(is_subtype_of(Named, P))
+static_assert(not is_disjoint_from(C, P))
+static_assert(not is_disjoint_from(P, C))
+
+def by_protocol(x: P):
+    if isinstance(x, C):
+        reveal_type(x)  # revealed: P & C
+
+def by_class(x: C):
+    if isinstance(x, P):
+        reveal_type(x)  # revealed: C & P
+```
+
+When one side fixes the list element type, that type must satisfy the other side's bound on `Self`.
+`Named` inherits from `C`, but `Fixed` lacks the `name` required by `P`.
+
+```py
+class RequiresNamed(Protocol):
+    def values(self) -> list[Named]: ...
+
+static_assert(is_subtype_of(Named, RequiresNamed))
+static_assert(not is_disjoint_from(C, RequiresNamed))
+
+class Fixed:
+    def values(self) -> list["Fixed"]:
+        return [self]
+
+static_assert(is_disjoint_from(Fixed, P))
+```
+
+An explicit `self: Self` annotation still accepts any subclass. The first overload can satisfy
+`P.values` on a subclass that supplies `name`.
+
+```py
+class Overloaded:
+    @overload
+    def values(self: Self) -> list[Self]: ...
+    @overload
+    def values(self, index: int) -> int: ...
+    def values(self, index: int | None = None) -> list[Self] | int:
+        return [self] if index is None else index
+
+static_assert(not is_disjoint_from(Overloaded, P))
+static_assert(is_disjoint_from(Overloaded, RequiresNamed))
 ```
 
 ## Intersections of protocols with types that have possibly unbound attributes

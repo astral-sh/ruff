@@ -1,6 +1,6 @@
 use crate::ProgramEnvironment;
 use std::borrow::Cow;
-use std::cell::{LazyCell, RefCell};
+use std::cell::RefCell;
 use std::convert::Infallible;
 use std::hash::BuildHasher;
 
@@ -4766,11 +4766,13 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
             (Type::ProtocolInstance(protocol), other)
             | (other, Type::ProtocolInstance(protocol)) => nontrivial_check(self, || {
                 self.with_recursion_guard(db, left, right, || {
-                    // A subclass can supply missing protocol members. Keep `Self` in inherited
-                    // attributes such as `values: list[Self]` free to specialize to that subclass.
+                    // A subclass can supply missing protocol members. Keep `Self` free to
+                    // specialize to that subclass in fields and method returns like `list[Self]`.
+                    // Use the same receiver for overload selection so that an explicit
+                    // `self: Self` annotation still accepts it.
                     // TODO: We check members independently, so we can miss cases where the only
                     // specialization that matches one member cannot satisfy another.
-                    let attribute_receiver = LazyCell::new(|| match other {
+                    let receiver = match other {
                         Type::NominalInstance(instance) => {
                             Type::TypeVar(BoundTypeVarInstance::synthetic_self(
                                 db,
@@ -4780,7 +4782,7 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
                             ))
                         }
                         _ => other,
-                    });
+                    };
                     protocol
                         .interface(db)
                         .members(db)
@@ -4788,11 +4790,6 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
                             if let Some(context) = self.report_context() {
                                 context.take();
                             }
-                            let receiver = if member.is_method() {
-                                other
-                            } else {
-                                *attribute_receiver
-                            };
                             let result = match receiver.member(db, env, member.name()).place {
                                 Place::Defined(DefinedPlace {
                                     ty: attribute_type, ..
