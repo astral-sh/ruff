@@ -8,8 +8,10 @@ Released on 2026-12-17.
 
 - Update categories of 224 rules ([#31689](https://github.com/astral-sh/ruff/pull/31689), [#31690](https://github.com/astral-sh/ruff/pull/31690), [#31694](https://github.com/astral-sh/ruff/pull/31694), [#31695](https://github.com/astral-sh/ruff/pull/31695), [#31697](https://github.com/astral-sh/ruff/pull/31697), [#31698](https://github.com/astral-sh/ruff/pull/31698), [#31700](https://github.com/astral-sh/ruff/pull/31700), [#31701](https://github.com/astral-sh/ruff/pull/31701), [#31734](https://github.com/astral-sh/ruff/pull/31734), [#31735](https://github.com/astral-sh/ruff/pull/31735), [#31756](https://github.com/astral-sh/ruff/pull/31756), [#31758](https://github.com/astral-sh/ruff/pull/31758), [#31760](https://github.com/astral-sh/ruff/pull/31760), [#31831](https://github.com/astral-sh/ruff/pull/31831), [#31832](https://github.com/astral-sh/ruff/pull/31832), [#31839](https://github.com/astral-sh/ruff/pull/31839), [#31894](https://github.com/astral-sh/ruff/pull/31894), [#31897](https://github.com/astral-sh/ruff/pull/31897))
 
+    The following rules are now enabled by default:
+
     <details markdown="1">
-    <summary>24 rules now enabled by default</summary>
+    <summary>Rules</summary>
 
     - `not-in-test` (`E713`)
     - `not-is-test` (`E714`)
@@ -38,8 +40,10 @@ Released on 2026-12-17.
 
     </details>
 
+    The following rules are no longer enabled by default:
+
     <details markdown="1">
-    <summary>8 rules no longer enabled by default</summary>
+    <summary>Rules</summary>
 
     - `django-model-without-dunder-str` (`DJ008`)
     - `pandas-use-of-dot-is-null` (`PD003`)
@@ -301,7 +305,7 @@ Released on 2026-12-17.
 - Reject parenthesized operands in complex match patterns ([#31844](https://github.com/astral-sh/ruff/pull/31844))
 - \[`pyupgrade`\] Avoid diagnostics for `TypeVar`s with unpacked keywords (`UP040`, `UP046`, `UP047`) ([#31961](https://github.com/astral-sh/ruff/pull/31961))
 - \[`refurb`\] Ignore async functions for `FURB118` ([#31803](https://github.com/astral-sh/ruff/pull/31803))
-- \[`ruff`\] Avoid turning `__all__` tuple into a parenthesized expression (`RUF068`) ([#30274](https://github.com/astral-sh/ruff/pull/30274))
+- \[`ruff`\] Avoid turning a `__all__` tuple into a parenthesized expression (`RUF068`) ([#30274](https://github.com/astral-sh/ruff/pull/30274))
 
 ### Performance
 
