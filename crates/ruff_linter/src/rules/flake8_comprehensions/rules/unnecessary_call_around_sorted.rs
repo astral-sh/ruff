@@ -95,7 +95,7 @@ impl AlwaysFixableViolation for UnnecessaryListCallAroundSorted {
 ///
 /// [`unnecessary-list-call-around-sorted`]: https://docs.astral.sh/ruff/rules/unnecessary-list-call-around-sorted/
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "NEXT_RUFF_VERSION", category = Category::Complexity)]
+#[violation_metadata(preview_since = "0.17.8", category = Category::Complexity)]
 pub(crate) struct UnnecessaryReversedCallAroundSorted;
 
 impl AlwaysFixableViolation for UnnecessaryReversedCallAroundSorted {
