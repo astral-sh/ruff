@@ -242,7 +242,7 @@ impl ParsedModule {
     }
 
     /// Clear the parsed module, dropping the AST once all references to it are dropped.
-    pub fn clear(&self) {
+    fn clear(&self) {
         self.inner.store(None);
     }
 }
