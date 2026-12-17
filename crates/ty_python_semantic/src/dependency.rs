@@ -9,13 +9,29 @@ use ty_module_resolver::{
 };
 use ty_python_core::ProgramFile;
 
-use crate::Db;
+use crate::lint::{Level, LintStatus};
+use crate::{Db, declare_lint};
 
+mod imports;
 mod package_name;
 mod unused;
 
 pub use package_name::PackageName;
 pub use unused::DependencyDeclaration;
+pub(crate) use unused::check_unused_dependencies;
+
+declare_lint! {
+    #[allow(
+        rustdoc::invalid_codeblock_attributes,
+        reason = "`data-mdtest` is an mdtest-specific code-block attribute"
+    )]
+    #[doc = include_str!("../resources/lint_docs/unused-dependency.md")]
+    pub(crate) static UNUSED_DEPENDENCY = {
+        summary: "detects unused dependencies in PEP 723 scripts",
+        status: LintStatus::preview("1.3.1"),
+        default_level: Level::Ignore,
+    }
+}
 
 /// Returns the missing dependency for this import, if one can be identified.
 ///
