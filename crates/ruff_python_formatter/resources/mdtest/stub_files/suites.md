@@ -228,12 +228,14 @@ class ComplexStatements:
 ```
 
 ```snapshot
+--- preview
 class ComplexStatements:
     # didn't match the name in the C implementation,
     # meaning it is only *safe* to pass it as a keyword argument on 3.12+
     if sys.version_info >= (3, 12):
         @classmethod
         def fromtimestamp(cls, timestamp: float, tz: float | None = ...) -> Self: ...
+
     else:
         @classmethod
         def fromtimestamp(cls, __timestamp: float, tz: float | None = ...) -> Self: ...
@@ -243,6 +245,7 @@ class ComplexStatements:
     if sys.version_info >= (3, 8):
         @classmethod
         def now(cls, tz: float | None = None) -> Self: ...
+
     else:
         @classmethod
         def now(cls, tz: None = None) -> Self: ...
@@ -251,25 +254,6 @@ class ComplexStatements:
 
     @classmethod
     def utcnow(cls) -> Self: ...
-
---- Stable
-+++ Preview
-@@ -4,6 +4,7 @@
-     if sys.version_info >= (3, 12):
-         @classmethod
-         def fromtimestamp(cls, timestamp: float, tz: float | None = ...) -> Self: ...
-+
-     else:
-         @classmethod
-         def fromtimestamp(cls, __timestamp: float, tz: float | None = ...) -> Self: ...
-@@ -13,6 +14,7 @@
-     if sys.version_info >= (3, 8):
-         @classmethod
-         def now(cls, tz: float | None = None) -> Self: ...
-+
-     else:
-         @classmethod
-         def now(cls, tz: None = None) -> Self: ...
 ```
 
 ## Returning to an outer suite

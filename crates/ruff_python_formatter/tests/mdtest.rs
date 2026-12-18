@@ -20,7 +20,7 @@ use ruff_source_file::OneIndexed;
 use rustc_hash::FxHashSet;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
-use similar::TextDiff;
+use smallvec::{SmallVec, smallvec};
 
 use crate::shared::format_file;
 
@@ -55,10 +55,10 @@ fn mdtest(path: &Utf8Path, source: String) -> datatest_stable::Result<()> {
                 }
             };
 
-            let options = test.configuration().resolve(source_type);
+            let cases = test.configuration().resolve(source_type);
             for (block, input) in file.blocks() {
                 let snapshot = cx.snapshot(block);
-                if let Err(failure) = check_example(path, input, &options, snapshot) {
+                if let Err(failure) = check_example(path, input, &cases, snapshot) {
                     cx.fail_block(block, &failure);
                 }
             }
@@ -71,15 +71,10 @@ fn mdtest(path: &Utf8Path, source: String) -> datatest_stable::Result<()> {
 fn check_example(
     path: &Utf8Path,
     input: &str,
-    options: &ResolvedTestConfig<'_>,
+    cases: &[ResolvedCase<'_>],
     snapshot: SnapshotEntry<'_>,
 ) -> Result<(), Failure> {
-    let output = match options {
-        ResolvedTestConfig::Single(options) => {
-            catch_unwind(|| format_example(path, input, options)).map_err(Failure::new)?
-        }
-        ResolvedTestConfig::Cases(cases) => format_cases(path, input, cases)?,
-    };
+    let output = format_cases(path, input, cases)?;
     let result = if output == input {
         snapshot.assert_absent()
     } else {
@@ -95,13 +90,34 @@ fn check_example(
 fn format_cases(
     path: &Utf8Path,
     input: &str,
-    cases: &[(&str, ResolvedOptions)],
+    cases: &[ResolvedCase<'_>],
 ) -> Result<String, Failure> {
-    let mut outputs = IndexMap::<String, Vec<&str>>::new();
-    for (name, options) in cases {
-        let output = catch_unwind(|| format_example(path, input, options))
-            .map_err(|error| Failure::new(format_args!("Case `{name}` {error}")))?;
-        outputs.entry(output).or_default().push(name);
+    // mdtest strips exactly one newline before each closing fence.
+    let source = format!("{input}\n");
+    let mut outputs = IndexMap::<String, Vec<Cow<'_, str>>>::new();
+    for case in cases {
+        let output = format_example(path, &source, &case.options, case.name)?;
+        if case.compare_preview {
+            let options = case.options.clone().with_preview(PreviewMode::Enabled);
+            let preview = format_example(path, &source, &options, case.name)?;
+            if output != preview {
+                outputs
+                    .entry(output)
+                    .or_default()
+                    .push(mode_label(case.name, PreviewMode::Disabled));
+                outputs
+                    .entry(preview)
+                    .or_default()
+                    .push(mode_label(case.name, PreviewMode::Enabled));
+                continue;
+            }
+        }
+
+        // The implicit case is the only one when there are no `[[case]]` tables.
+        let Some(name) = case.name else {
+            return Ok(output);
+        };
+        outputs.entry(output).or_default().push(case_label(name));
     }
 
     // When all cases agree, use the same snapshot as a single run.
@@ -114,59 +130,57 @@ fn format_cases(
     outputs.shift_remove(input);
     Ok(outputs
         .into_iter()
-        .map(|(output, names)| {
-            let labels = names.into_iter().map(case_label).join(", ");
-            format!("--- {labels}\n{output}")
-        })
+        .map(|(output, names)| format!("--- {}\n{output}", names.join(", ")))
         .join("\n\n"))
 }
 
-// Keep a case named "single, preserve" distinct from two cases named "single" and "preserve".
+fn mode_label(name: Option<&str>, mode: PreviewMode) -> Cow<'static, str> {
+    let mode = match mode {
+        PreviewMode::Disabled => "stable",
+        PreviewMode::Enabled => "preview",
+    };
+    match name {
+        Some(name) => Cow::Owned(format!("{} ({mode})", case_label(name))),
+        None => Cow::Borrowed(mode),
+    }
+}
+
+// Keep literal names distinct from grouped and mode-qualified labels.
 fn case_label(name: &str) -> Cow<'_, str> {
-    if name.contains([',', '"']) || name.contains(char::is_control) || name.trim() != name {
+    if name.contains([',', '"'])
+        || name.contains(char::is_control)
+        || name.trim() != name
+        || name.ends_with(" (stable)")
+        || name.ends_with(" (preview)")
+    {
         Cow::Owned(format!("{name:?}"))
     } else {
         Cow::Borrowed(name)
     }
 }
 
-fn format_example(path: &Utf8Path, input: &str, options: &ResolvedOptions) -> String {
-    // mdtest strips exactly one newline before each closing fence.
-    let source = format!("{input}\n");
-    let (mut snapshot, errors) = format_file(&source, &options.format, path);
-    let mut diagnostics = render_errors(&errors);
-
-    if options.compare_preview {
-        let preview_options = options.format.clone().with_preview(PreviewMode::Enabled);
-        let (preview, preview_errors) = format_file(&source, &preview_options, path);
-        if snapshot != preview {
-            let diff = TextDiff::from_lines(&snapshot, &preview)
-                .unified_diff()
-                .header("Stable", "Preview")
-                .to_string();
-            snapshot.push('\n');
-            snapshot.push_str(&diff);
-            let preview_diagnostics = render_errors(&preview_errors);
-            if !preview_diagnostics.is_empty() && diagnostics != preview_diagnostics {
-                diagnostics.push_str("\nPreview\n");
-                diagnostics.push_str(&preview_diagnostics);
-            }
-        }
+fn format_example(
+    path: &Utf8Path,
+    source: &str,
+    options: &PyFormatOptions,
+    name: Option<&str>,
+) -> Result<String, Failure> {
+    let (mut output, errors) =
+        catch_unwind(|| format_file(source, options, path)).map_err(|error| {
+            let label = mode_label(name, options.preview());
+            Failure::new(format_args!("Case `{label}` {error}"))
+        })?;
+    if !errors.is_empty() {
+        output.push_str("\nNew unsupported syntax errors\n");
+        output.push_str(&render_errors(&errors));
     }
-    if !diagnostics.is_empty() {
-        snapshot.push_str("\nNew unsupported syntax errors\n");
-        snapshot.push_str(&diagnostics);
+    if output.ends_with('\n') {
+        output.pop();
     }
-    if snapshot.ends_with('\n') {
-        snapshot.pop();
-    }
-    snapshot
+    Ok(output)
 }
 
 fn render_errors(errors: &[Diagnostic]) -> String {
-    if errors.is_empty() {
-        return String::new();
-    }
     FullRenderer::new(&DummyFileResolver, &DisplayDiagnosticConfig::new("ruff"))
         .display(errors)
         .to_string()
@@ -184,25 +198,28 @@ struct TestConfig {
 
 impl TestConfig {
     /// Resolves each case's options, giving a `pyi` fence precedence over any source type in TOML.
-    fn resolve(&self, source_type: Option<PySourceType>) -> ResolvedTestConfig<'_> {
+    fn resolve(&self, source_type: Option<PySourceType>) -> SmallVec<[ResolvedCase<'_>; 1]> {
         if self.cases.is_empty() {
-            return ResolvedTestConfig::Single(self.options.resolve(source_type));
+            return smallvec![ResolvedCase {
+                name: None,
+                options: self.options.resolve(source_type),
+                compare_preview: self.options.preview.is_none(),
+            }];
         }
 
-        let mut cases = Vec::with_capacity(self.cases.len());
+        let mut cases = SmallVec::with_capacity(self.cases.len());
         for case in &self.cases {
             let shared = self
                 .options
                 .resolve(source_type.or(case.options.source_type));
-            cases.push((case.name.as_str(), case.options.apply_to(shared)));
+            cases.push(ResolvedCase {
+                name: Some(&case.name),
+                options: case.options.apply_to(shared),
+                compare_preview: self.options.preview.is_none() && case.options.preview.is_none(),
+            });
         }
-        ResolvedTestConfig::Cases(cases)
+        cases
     }
-}
-
-enum ResolvedTestConfig<'a> {
-    Single(ResolvedOptions),
-    Cases(Vec<(&'a str, ResolvedOptions)>),
 }
 
 #[derive(Clone, Deserialize)]
@@ -233,9 +250,10 @@ fn deserialize_cases<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Vec<C
     Ok(cases)
 }
 
-/// The formatter options for one example and whether to compare its output with preview.
-struct ResolvedOptions {
-    format: PyFormatOptions,
+/// A named case or the section's single implicit case, with shared settings applied.
+struct ResolvedCase<'a> {
+    name: Option<&'a str>,
+    options: PyFormatOptions,
     compare_preview: bool,
 }
 
@@ -259,17 +277,13 @@ struct FormatOptions {
 }
 
 impl FormatOptions {
-    fn resolve(self, source_type: Option<PySourceType>) -> ResolvedOptions {
+    fn resolve(self, source_type: Option<PySourceType>) -> PyFormatOptions {
         let source_type = source_type.or(self.source_type).unwrap_or_default();
-        self.apply_to(ResolvedOptions {
-            format: PyFormatOptions::from_source_type(source_type),
-            compare_preview: true,
-        })
+        self.apply_to(PyFormatOptions::from_source_type(source_type))
     }
 
     /// Applies explicit settings after the source type has been resolved.
-    fn apply_to(self, base: ResolvedOptions) -> ResolvedOptions {
-        let mut options = base.format;
+    fn apply_to(self, mut options: PyFormatOptions) -> PyFormatOptions {
         if let Some(target_version) = self.target_version {
             options = options.with_target_version(target_version);
         }
@@ -306,10 +320,7 @@ impl FormatOptions {
         if let Some(preview) = self.preview {
             options = options.with_preview(preview);
         }
-        ResolvedOptions {
-            format: options,
-            compare_preview: base.compare_preview && self.preview.is_none(),
-        }
+        options
     }
 }
 
