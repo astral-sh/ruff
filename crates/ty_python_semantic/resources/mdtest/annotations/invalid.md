@@ -202,6 +202,17 @@ annotation:
 x: "[[foo]]"
 ```
 
+## Subscript of a name bound to `None`
+
+ty accepts a parameter of type `None` as a bare annotation. In `n[int]`, we diagnose the subscript
+because `None` takes no type arguments.
+
+```py
+def _(n: None):
+    x: n  # ok
+    y: n[int]  # error: [invalid-type-form] "Invalid subscript of object of type `None`"
+```
+
 ## Invalid subscript operands in string annotations
 
 Invalid subscript operands in string annotations must not be evaluated. In particular, lambda
@@ -591,6 +602,39 @@ help: Replace with `datetime.datetime`
 note: This is an unsafe fix and may change runtime behavior
 ```
 
+When a module name is subscripted, we still mention the class but don't offer a fix. Even a generic
+class might not accept the supplied type arguments. Here, `datetime.datetime` takes no type
+arguments and `array.array` takes only one.
+
+`subscripted.py`:
+
+```py
+import array
+import datetime
+
+x: datetime[int]  # snapshot: invalid-type-form
+y: array[int, str]  # snapshot: invalid-type-form
+```
+
+```snapshot
+error[invalid-type-form]: Module `datetime` is not valid in a type expression
+ --> src/subscripted.py:4:4
+  |
+4 | x: datetime[int]  # snapshot: invalid-type-form
+  |    ^^^^^^^^
+info: `datetime.datetime` is valid as a type, but may not be valid in this location
+
+
+error[invalid-type-form]: Module `array` is not valid in a type expression
+ --> src/subscripted.py:5:4
+  |
+5 | y: array[int, str]  # snapshot: invalid-type-form
+  |    ^^^^^
+info: `array.array` is valid as a type, but may not be valid in this location
+```
+
+We also suggest the class when the user annotates with a submodule imported using `from`.
+
 `PIL/Image.py`:
 
 ```py
@@ -618,6 +662,30 @@ help: Replace with `Image.Image`
 3 + def g(x: Image.Image): ...  # snapshot: invalid-type-form
   |
 note: This is an unsafe fix and may change runtime behavior
+```
+
+If `Image` could refer to either the module or the class, we still mention `Image.Image`. Appending
+`.Image` would break the annotation when the class is imported, so we don't offer a fix.
+
+`conditional.py`:
+
+```py
+def _(use_module: bool):
+    if use_module:
+        from PIL import Image
+    else:
+        from PIL.Image import Image
+
+    x: Image  # snapshot: invalid-type-form
+```
+
+```snapshot
+error[invalid-type-form]: Module `PIL.Image` is not valid in a type expression
+ --> src/conditional.py:7:8
+  |
+7 |     x: Image  # snapshot: invalid-type-form
+  |        ^^^^^ Has type `<module 'PIL.Image'> | <class 'Image'>`
+help: `PIL.Image.Image` is available and valid as a type
 ```
 
 ### Collection literals used as type expressions

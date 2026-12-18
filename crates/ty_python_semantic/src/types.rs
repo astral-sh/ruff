@@ -1,6 +1,5 @@
 use compact_str::{CompactString, ToCompactString};
 use itertools::Itertools;
-use ruff_diagnostics::{Edit, Fix};
 use rustc_hash::{FxHashMap, FxHashSet};
 
 use smallvec::SmallVec;
@@ -2826,6 +2825,11 @@ impl<'db> Type<'db> {
     /// Returns `true` if `self` is [`Type::ProtocolInstance`].
     const fn is_protocol_instance(&self) -> bool {
         matches!(self, Type::ProtocolInstance(..))
+    }
+
+    /// Returns `true` if `self` is [`Type::ModuleLiteral`].
+    const fn is_module_literal(&self) -> bool {
+        matches!(self, Type::ModuleLiteral(..))
     }
 
     pub(crate) fn cycle_normalized(
@@ -7385,6 +7389,10 @@ impl<'db> Type<'db> {
         }
     }
 
+    fn is_paramspec_component(self, db: &'db dyn Db) -> bool {
+        matches!(self, Type::TypeVar(typevar) if typevar.paramspec_attr(db).is_some())
+    }
+
     /// Infer the value supplied by `**mapping` for a particular key, or for an unknown key.
     /// Matching a call against overloads can request the same key once per overload.
     #[expect(
@@ -9610,6 +9618,10 @@ impl<'db> Type<'db> {
     /// expression, it names the type `Type::NominalInstance(builtins.int)`, that is, all objects whose
     /// `__class__` is `int`.
     ///
+    /// With [`InferenceFlags::IS_PARAMSPEC_COMPONENT_REFERENCE`], return the component unchanged.
+    /// Set this flag only for attribute accesses whose type is a `ParamSpec` component before
+    /// applying defaults.
+    ///
     /// The `scope_id` and `typevar_binding_context` arguments must always come from the file we are currently inferring, so
     /// as to avoid cross-module AST dependency.
     fn in_type_expression(
@@ -9619,6 +9631,13 @@ impl<'db> Type<'db> {
         typevar_binding_context: Option<Definition<'db>>,
         inference_flags: InferenceFlags,
     ) -> Result<Type<'db>, InvalidTypeExpressionError<'db>> {
+        // In `**kwargs: P.kwargs`, the name `kwargs` has the same inferred type as `P.kwargs`.
+        // Only the attribute access denotes the component in an annotation.
+        if inference_flags.contains(InferenceFlags::IS_PARAMSPEC_COMPONENT_REFERENCE) {
+            debug_assert!(self.is_paramspec_component(db));
+            return Ok(*self);
+        }
+
         self.in_type_expression_impl(db, scope_id, typevar_binding_context, inference_flags)
     }
 
@@ -9685,9 +9704,7 @@ impl<'db> Type<'db> {
             | Type::TypeGuard(_)
             | Type::TypeForm(_)
             | Type::TypedDict(_) => Err(InvalidTypeExpressionError {
-                invalid_expressions: smallvec_inline![InvalidTypeExpression::InvalidType(
-                    *self, scope_id
-                )],
+                invalid_expressions: smallvec_inline![InvalidTypeExpression::InvalidType(*self)],
                 fallback_type: Type::unknown(),
             }),
 
@@ -9790,7 +9807,7 @@ impl<'db> Type<'db> {
                 | KnownInstanceType::MethodWrapper(_)
                 | KnownInstanceType::Range { .. } => Err(InvalidTypeExpressionError {
                     invalid_expressions: smallvec_inline![InvalidTypeExpression::InvalidType(
-                        *self, scope_id
+                        *self
                     )],
                     fallback_type: Type::unknown(),
                 }),
@@ -9863,7 +9880,7 @@ impl<'db> Type<'db> {
                 }
                 _ => Err(InvalidTypeExpressionError {
                     invalid_expressions: smallvec_inline![InvalidTypeExpression::InvalidType(
-                        *self, scope_id
+                        *self
                     )],
                     fallback_type: Type::unknown(),
                 }),
@@ -9879,9 +9896,7 @@ impl<'db> Type<'db> {
             ),
 
             Type::NewTypeInstance(_) => Err(InvalidTypeExpressionError {
-                invalid_expressions: smallvec_inline![InvalidTypeExpression::InvalidType(
-                    *self, scope_id
-                )],
+                invalid_expressions: smallvec_inline![InvalidTypeExpression::InvalidType(*self)],
                 fallback_type: Type::unknown(),
             }),
         }
@@ -11638,7 +11653,14 @@ impl<'db> Type<'db> {
     }
 
     /// Apply defaults to free legacy type variables before converting a referenced value to a type.
+    ///
+    /// Preserve top-level `ParamSpec` components. For a legacy `ParamSpec`, applying defaults
+    /// would replace both `P.args` and `P.kwargs` with the same unknown parameter list (`(...)`).
     fn default_specialize(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+        if self.is_paramspec_component(db) {
+            return self;
+        }
+
         let mut variables = FxOrderSet::default();
         self.find_legacy_typevars(db, env, None, &mut variables);
         let Some(generic_context) = GenericContext::try_from_typevar_instances(db, env, variables)
@@ -12803,7 +12825,7 @@ enum InvalidTypeExpression<'db> {
     /// `typing.Self` cannot be used with an incompatible explicit method receiver.
     TypingSelfWithIncompatibleReceiver(BoundTypeVarInstance<'db>),
     /// Some types are always invalid in type expressions
-    InvalidType(Type<'db>, ScopeId<'db>),
+    InvalidType(Type<'db>),
     InvalidBareParamSpec(TypeVarInstance<'db>),
     InvalidBareTypeVarTuple(TypeVarInstance<'db>),
 }
@@ -12927,19 +12949,19 @@ impl<'db> InvalidTypeExpression<'db> {
                         "`Self` requires `self: Self` \
                         or `cls: type[Self]` for annotated receivers",
                     ),
-                    InvalidTypeExpression::InvalidType(Type::FunctionLiteral(function), _) => {
+                    InvalidTypeExpression::InvalidType(Type::FunctionLiteral(function)) => {
                         write!(
                             f,
                             "Function `{function}` is not valid in a {location}",
                             function = function.name(db)
                         )
                     }
-                    InvalidTypeExpression::InvalidType(Type::ModuleLiteral(module), _) => write!(
+                    InvalidTypeExpression::InvalidType(Type::ModuleLiteral(module)) => write!(
                         f,
                         "Module `{module}` is not valid in a {location}",
                         module = module.module(db).name(db)
                     ),
-                    InvalidTypeExpression::InvalidType(ty, _) => write!(
+                    InvalidTypeExpression::InvalidType(ty) => write!(
                         f,
                         "Variable of type `{ty}` is not allowed in a {location}",
                         ty = ty.display(db, &self.env)
@@ -12979,49 +13001,18 @@ impl<'db> InvalidTypeExpression<'db> {
         env: &ProgramEnvironment<'db>,
         flags: InferenceFlags,
         mut diagnostic: LintDiagnosticGuard,
-        node: &impl Ranged,
     ) {
-        if let InvalidTypeExpression::InvalidType(Type::Never, _) = self {
+        if let InvalidTypeExpression::InvalidType(Type::Never) = self {
             diagnostic.help(
                 "The variable may have been inferred as `Never` because \
                 its definition was inferred as being unreachable",
             );
-        } else if let InvalidTypeExpression::InvalidType(ty @ Type::ModuleLiteral(module), scope) =
-            self
-        {
-            let module = module.module(db);
-            let module_name_final_part = module.name(db).last_component();
-            let Some(module_member_with_same_name) = ty
-                .member(db, env, module_name_final_part)
-                .place
-                .ignore_possibly_undefined()
-            else {
-                return;
-            };
-            if module_member_with_same_name
-                .in_type_expression(db, scope, None, InferenceFlags::empty())
-                .is_err()
-            {
-                return;
-            }
-            diagnostic.set_primary_annotation_message(format_args!(
-                "Did you mean to use the module's member \
-                `{module_name_final_part}.{module_name_final_part}`?"
-            ));
-            diagnostic.help(format_args!(
-                "Replace with `{module_name_final_part}.{module_name_final_part}`"
-            ));
-            diagnostic.set_fix(Fix::unsafe_edit(Edit::insertion(
-                format!(".{module_name_final_part}"),
-                node.end(),
-            )));
         } else if let InvalidTypeExpression::TypedDict = self {
             diagnostic.help(
                 "You might have meant to use a concrete TypedDict \
                 or `collections.abc.Mapping[str, object]`",
             );
-        } else if let InvalidTypeExpression::InvalidType(Type::FunctionLiteral(function), _) = self
-        {
+        } else if let InvalidTypeExpression::InvalidType(Type::FunctionLiteral(function)) = self {
             // It would be nice if we could register `builtins.callable` as a known function,
             // but currently doing this would require reimplementing the signature "manually"
             // in `Type::bindings()`, which isn't worth it given that we have no other special
