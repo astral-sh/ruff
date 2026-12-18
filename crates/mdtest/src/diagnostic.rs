@@ -31,10 +31,11 @@ pub fn validate_inline_snapshot(
     let mut failures = matcher::FailuresByLine::default();
     let mut inline_diagnostics = snapshots.diagnostics.as_slice();
 
-    // Group the inline diagnostics by code block. We do this by using the code blocks
-    // start offsets. All diagnostics between the current's and next code blocks offset belong to the current code block.
-    for (index, code_block) in test_file.code_blocks.iter().enumerate() {
+    // The parser concatenates code blocks from the same file. Use their start
+    // offsets to group the matched diagnostics back into individual snapshots.
+    for (index, code_block) in test_file.source.code_blocks.iter().enumerate() {
         let next_block_start_offset = test_file
+            .source
             .code_blocks
             .get(index + 1)
             .map_or(TextSize::new(u32::MAX), |next_code_block| {
@@ -343,7 +344,7 @@ pub(crate) struct LineDiagnostics<'a> {
     pub(crate) line_number: OneIndexed,
 
     /// Diagnostics starting on this line.
-    pub(crate) diagnostics: &'a [&'a Diagnostic],
+    diagnostics: &'a [&'a Diagnostic],
 }
 
 impl<'a> Deref for LineDiagnostics<'a> {

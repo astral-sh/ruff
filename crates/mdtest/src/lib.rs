@@ -13,7 +13,7 @@ use ruff_text_size::{TextRange, TextSize};
 
 pub use crate::diagnostic::{render_diagnostic, validate_inline_snapshot};
 pub use crate::failure::{Failure, OutputFormat};
-use crate::parser::{BacktickOffsets, EmbeddedFileSourceMap, MarkdownTest};
+use crate::parser::{BacktickOffsets, EmbeddedFile, EmbeddedFileSourceMap, MarkdownTest};
 
 /// Filter which tests to run in mdtest.
 ///
@@ -181,12 +181,10 @@ pub struct FileFailures {
     by_line: matcher::FailuresByLine,
 }
 
-/// File in a test.
+/// An embedded file paired with its handle in the runner's database.
 pub struct TestFile<'a> {
-    pub file: ruff_db::files::File,
-
-    /// Information about the checkable code block(s) that compose this file.
-    pub code_blocks: Vec<parser::CodeBlock<'a>>,
+    pub file: File,
+    pub source: &'a EmbeddedFile<'a>,
 }
 
 impl TestFile<'_> {
@@ -199,6 +197,7 @@ impl TestFile<'_> {
         FileFailures {
             qualifier,
             backtick_offsets: self
+                .source
                 .code_blocks
                 .iter()
                 .map(parser::CodeBlock::backtick_offsets)
