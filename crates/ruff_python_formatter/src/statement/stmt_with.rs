@@ -244,6 +244,16 @@ enum WithItemsLayout<'a> {
     ///    # trailing
     /// ): pass
     /// ```
+    ///
+    /// Or because the single item is a tuple that needs parentheses:
+    ///
+    /// ```python
+    /// with ((a, b)):  # One context manager: the tuple (a, b).
+    ///     pass
+    ///
+    /// with (a, b):  # Two context managers: a and b.
+    ///     pass
+    /// ```
     Parenthesized,
 }
 
