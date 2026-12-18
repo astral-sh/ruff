@@ -1039,7 +1039,8 @@ impl<'a> super::StringLike<'a> {
     pub(super) fn part_nodes(self) -> NodeList<'a, crate::kind::Any> {
         let node: SyntaxNode<'a> = self.into();
         let record = node.row;
-        // SAFETY: All string-like layouts store their validated parts at this offset.
+        // SAFETY: StringLike restricts the row to the four expression kinds
+        // whose builders store a validated parts list at this offset.
         #[expect(unsafe_code)]
         unsafe {
             List::from_validated(node.ast, record.inline_word::<0, 8>())
