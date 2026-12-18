@@ -1,8 +1,6 @@
-use std::borrow::Cow;
 use std::collections::hash_map::Entry;
 use std::fmt::{self, Formatter};
 use std::hash::{DefaultHasher, Hash, Hasher};
-use std::ops::Range;
 
 use datatest_stable::Utf8Path;
 use ruff_db::diagnostic::{
@@ -13,82 +11,16 @@ use ruff_formatter::FormatOptions;
 use ruff_python_ast::Mod;
 use ruff_python_ast::comparable::ComparableMod;
 use ruff_python_ast::visitor::source_order::SourceOrderVisitor;
-use ruff_python_formatter::{PyFormatOptions, format_module_source, format_range};
+use ruff_python_formatter::{PyFormatOptions, format_module_source};
 use ruff_python_parser::{ParseOptions, Parsed, UnsupportedSyntaxError, parse};
 use ruff_source_file::SourceFileBuilder;
-use ruff_text_size::{Ranged, TextRange, TextSize};
+use ruff_text_size::{Ranged, TextRange};
 use rustc_hash::FxHashMap;
 use similar::TextDiff;
 
 use self::normalizer::Normalizer;
 
 mod normalizer;
-
-pub(super) fn format_file(
-    source: &str,
-    options: &PyFormatOptions,
-    input_path: &Utf8Path,
-) -> (String, Vec<Diagnostic>) {
-    let (unformatted, formatted_code) = if source.contains("<RANGE_START>") {
-        let mut content = source.to_string();
-        let without_markers = content
-            .replace("<RANGE_START>", "")
-            .replace("<RANGE_END>", "");
-
-        while let Some(range_start_marker) = content.find("<RANGE_START>") {
-            // Remove the start marker
-            content.replace_range(
-                range_start_marker..range_start_marker + "<RANGE_START>".len(),
-                "",
-            );
-
-            let range_end_marker = content[range_start_marker..]
-                .find("<RANGE_END>")
-                .expect("Matching <RANGE_END> marker for <RANGE_START> to exist")
-                + range_start_marker;
-
-            content.replace_range(range_end_marker..range_end_marker + "<RANGE_END>".len(), "");
-
-            // Replace all other markers to get a valid Python input
-            let format_input = content
-                .replace("<RANGE_START>", "")
-                .replace("<RANGE_END>", "");
-
-            let range = TextRange::new(
-                TextSize::try_from(range_start_marker).unwrap(),
-                TextSize::try_from(range_end_marker).unwrap(),
-            );
-
-            let formatted =
-                format_range(&format_input, range, options.clone()).unwrap_or_else(|err| {
-                    panic!(
-                        "Range-formatting of {input_path} to succeed but encountered error {err}",
-                    )
-                });
-
-            content.replace_range(
-                Range::<usize>::from(formatted.source_range()),
-                formatted.as_code(),
-            );
-        }
-
-        (Cow::Owned(without_markers), content)
-    } else {
-        let printed = format_module_source(source, options.clone()).unwrap_or_else(|err| {
-            panic!("Formatting `{input_path} was expected to succeed but it failed: {err}")
-        });
-        let formatted_code = printed.into_code();
-
-        ensure_stability_when_formatting_twice(&formatted_code, options, input_path);
-
-        (Cow::Borrowed(source), formatted_code)
-    };
-
-    let unsupported_syntax_errors =
-        ensure_unchanged_ast(&unformatted, &formatted_code, options, input_path);
-
-    (formatted_code, unsupported_syntax_errors)
-}
 
 /// Format another time and make sure that there are no changes anymore
 pub(super) fn ensure_stability_when_formatting_twice(
@@ -238,7 +170,7 @@ pub(super) fn ensure_unchanged_ast(
     diagnostics
 }
 
-pub(super) struct DisplayPyOptions<'a>(pub(super) &'a PyFormatOptions);
+struct DisplayPyOptions<'a>(&'a PyFormatOptions);
 
 impl fmt::Display for DisplayPyOptions<'_> {
     fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
