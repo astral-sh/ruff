@@ -141,6 +141,12 @@ enum FormatContext {
 
 /// Returns `true` if the expression should be parenthesized when used in an f-string.
 fn parenthesize(expr: &Expr, text: &str, context: FormatContext) -> bool {
+    // An f-string reads `{{` as an escaped brace, so `{} | {}` can't directly follow the opening
+    // brace of a replacement field. This is a property of the source text rather than of the
+    // expression kind: `{1: 2}.keys()` is a call, but it still starts with `{`.
+    //
+    // A lambda needs parentheses in any position, because its `:` would otherwise be read as the
+    // start of the format specifier.
     if text.starts_with('{') || matches!(expr, Expr::Lambda(_)) {
         return true;
     }
