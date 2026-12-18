@@ -94,6 +94,12 @@ pub(crate) fn settings_diagnostic(db: &dyn Db) -> Option<Diagnostic> {
 
 /// Demotes matched diagnostics to hints and adds a note identifying the baseline.
 pub(crate) fn demote_diagnostics(db: &dyn Db, file: File, diagnostics: &mut [Diagnostic]) {
+    // Avoid making files with no diagnostics depend on the baseline. Otherwise, editing
+    // the baseline invalidates their cached file checks.
+    if diagnostics.is_empty() {
+        return;
+    }
+
     let Some(baseline) = baseline(db, file) else {
         return;
     };
