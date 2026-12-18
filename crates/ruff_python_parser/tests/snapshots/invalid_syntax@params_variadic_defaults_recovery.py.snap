@@ -1,0 +1,120 @@
+---
+source: crates/ruff_python_parser/tests/fixtures.rs
+input_file: crates/ruff_python_parser/resources/inline/err/params_variadic_defaults_recovery.py
+---
+## AST
+
+```
+Module(
+    ModModule {
+        node_index: NodeIndex(None),
+        range: 0..35,
+        body: [
+            Expr(
+                StmtExpr {
+                    node_index: NodeIndex(None),
+                    range: 0..34,
+                    value: Lambda(
+                        ExprLambda {
+                            node_index: NodeIndex(None),
+                            range: 0..34,
+                            parameters: Some(
+                                Parameters {
+                                    range: 7..31,
+                                    node_index: NodeIndex(None),
+                                    items: [
+                                        Parameter {
+                                            range: 7..14,
+                                            node_index: NodeIndex(None),
+                                            kind: Vararg,
+                                            name: Identifier {
+                                                id: Name("args"),
+                                                range: 8..12,
+                                                node_index: NodeIndex(None),
+                                            },
+                                            annotation: None,
+                                            default: Some(
+                                                NumberLiteral(
+                                                    ExprNumberLiteral {
+                                                        node_index: NodeIndex(None),
+                                                        range: 13..14,
+                                                        value: Int(
+                                                            1,
+                                                        ),
+                                                    },
+                                                ),
+                                            ),
+                                        },
+                                        Parameter {
+                                            range: 16..19,
+                                            node_index: NodeIndex(None),
+                                            kind: KeywordOnly,
+                                            name: Identifier {
+                                                id: Name("x"),
+                                                range: 16..17,
+                                                node_index: NodeIndex(None),
+                                            },
+                                            annotation: None,
+                                            default: Some(
+                                                NumberLiteral(
+                                                    ExprNumberLiteral {
+                                                        node_index: NodeIndex(None),
+                                                        range: 18..19,
+                                                        value: Int(
+                                                            2,
+                                                        ),
+                                                    },
+                                                ),
+                                            ),
+                                        },
+                                        Parameter {
+                                            range: 21..31,
+                                            node_index: NodeIndex(None),
+                                            kind: Kwarg,
+                                            name: Identifier {
+                                                id: Name("kwargs"),
+                                                range: 23..29,
+                                                node_index: NodeIndex(None),
+                                            },
+                                            annotation: None,
+                                            default: Some(
+                                                NumberLiteral(
+                                                    ExprNumberLiteral {
+                                                        node_index: NodeIndex(None),
+                                                        range: 30..31,
+                                                        value: Int(
+                                                            3,
+                                                        ),
+                                                    },
+                                                ),
+                                            ),
+                                        },
+                                    ],
+                                },
+                            ),
+                            body: Name(
+                                ExprName {
+                                    node_index: NodeIndex(None),
+                                    range: 33..34,
+                                    id: Name("x"),
+                                    ctx: Load,
+                                },
+                            ),
+                        },
+                    ),
+                },
+            ),
+        ],
+    },
+)
+```
+## Errors
+
+  |
+1 | lambda *args=1, x=2, **kwargs=3: x
+  |             ^ Syntax Error: Parameter with `*` or `**` cannot have default value
+
+
+  |
+1 | lambda *args=1, x=2, **kwargs=3: x
+  |                              ^ Syntax Error: Parameter with `*` or `**` cannot have default value

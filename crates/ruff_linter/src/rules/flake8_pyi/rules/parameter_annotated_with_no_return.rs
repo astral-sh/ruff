@@ -62,10 +62,7 @@ pub(crate) fn parameter_annotated_with_no_return(checker: &Checker, parameters: 
     // Ex) def func(*, arg: NoReturn): ...
     // Ex) def func(*args: NoReturn): ...
     // Ex) def func(**kwargs: NoReturn): ...
-    for annotation in parameters
-        .iter()
-        .filter_map(ast::AnyParameterRef::annotation)
-    {
+    for annotation in parameters.iter_annotations() {
         if is_no_return(annotation, checker) {
             checker.report_diagnostic(
                 ParameterAnnotatedWithNoReturn {

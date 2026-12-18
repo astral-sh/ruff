@@ -44,6 +44,7 @@
 //!   fixture's public name, canonical declaration, and local and source bindings.
 
 use std::borrow::Cow;
+use std::cell::LazyCell;
 use std::cmp::Ordering;
 
 use itertools::Either;
@@ -60,7 +61,7 @@ use ty_module_resolver::{
     resolve_real_module, resolve_real_module_confident, stub_file_to_real_module,
 };
 use ty_python_core::ast_node_ref::AstNodeRef;
-use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinitionNodeKind};
+use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::scope::{FileScopeId, ScopeId, ScopeKind};
 use ty_python_core::{
     EvaluationMode, Program, ProgramFile, global_scope, place_table, semantic_index, use_def_map,
@@ -367,10 +368,9 @@ pub fn fixture_bindings_for_parameter<'db>(
     db: &'db dyn Db,
     parameter: Definition<'db>,
 ) -> &'db [FixtureBinding<'db>] {
-    let DefinitionKind::Parameter(ParameterDefinitionNodeKind::Parameter(_)) = parameter.kind(db)
-    else {
+    if !parameter.kind(db).is_parameter_def() {
         return &[];
-    };
+    }
 
     fixture_bindings_for_parameter_impl(db, parameter)
 }
@@ -1145,12 +1145,13 @@ impl<'db, 'ast> FixtureRequestContext<'db, 'ast> {
             return false;
         }
 
+        let has_explicit_positional_only =
+            LazyCell::new(|| self.function.parameters.has_positional_only());
         let is_source_keyword_parameter = |parameter: &SignatureParameter<'db>| {
             parameter.keyword_name().is_some()
                 // ty applies PEP 484's legacy positional-only convention to leading `__name`
                 // parameters, but Python and pytest still inspect them as positional-or-keyword.
-                || (self.function.parameters.posonlyargs.is_empty()
-                    && parameter.is_positional_only())
+                || (parameter.is_positional_only() && !*has_explicit_positional_only)
         };
         let skips_receiver = self.function_type.has_implicit_receiver(db)
             && parameters
@@ -4885,7 +4886,7 @@ resource = None
             let index = semantic_index(db, file);
             let parameter = function
                 .parameters
-                .iter()
+                .iter_in_binding_order()
                 .find(|candidate| candidate.name().as_str() == parameter_name)
                 .expect("test parameter exists");
             index.expect_single_definition(db, parameter)

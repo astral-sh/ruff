@@ -770,7 +770,20 @@ fn handle_parameter_comment<'a>(
     parameter: &'a Parameter,
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
-    if parameter.annotation().is_some() {
+    // Keep comments around `=` on the parameter. Comments inside parentheses
+    // belong to the annotation or default expression instead.
+    if let Some(default) = parameter.default()
+        && comment.end() <= default.start()
+    {
+        let start = parameter
+            .annotation()
+            .map_or(parameter.name.end(), Ranged::end);
+        if start <= comment.start() && !context.has_open_paren_before(&comment) {
+            return CommentPlacement::dangling(parameter, comment);
+        }
+    }
+
+    if parameter.has_annotation() {
         if context
             .tokens_after(&comment)
             .iter()

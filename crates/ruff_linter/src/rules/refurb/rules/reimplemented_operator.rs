@@ -274,9 +274,7 @@ fn subscript_slice_to_string<'a>(expr: &Expr, locator: &Locator<'a>) -> Cow<'a, 
 
 /// Return the `operator` implemented by given subscript expression.
 fn itemgetter_op(expr: &ExprSubscript, params: &Parameters, locator: &Locator) -> Option<Operator> {
-    let [arg] = params.args.as_slice() else {
-        return None;
-    };
+    let (arg,) = params.iter_positional_or_keyword().collect_tuple()?;
 
     // The argument to the lambda must match the subscripted value, as in: `lambda x: x[1]`.
     if !is_same_expression(arg, &expr.value) {
@@ -300,9 +298,7 @@ fn itemgetter_op_tuple(
     params: &Parameters,
     locator: &Locator,
 ) -> Option<Operator> {
-    let [arg] = params.args.as_slice() else {
-        return None;
-    };
+    let (arg,) = params.iter_positional_or_keyword().collect_tuple()?;
     if expr.len() <= 1 {
         return None;
     }
@@ -386,9 +382,7 @@ impl Display for FunctionLikeKind {
 
 /// Return the name of the `operator` implemented by the given unary expression.
 fn unary_op(expr: &ast::ExprUnaryOp, params: &Parameters) -> Option<&'static str> {
-    let [arg] = params.args.as_slice() else {
-        return None;
-    };
+    let (arg,) = params.iter_positional_or_keyword().collect_tuple()?;
     if !is_same_expression(arg, &expr.operand) {
         return None;
     }
@@ -402,9 +396,7 @@ fn unary_op(expr: &ast::ExprUnaryOp, params: &Parameters) -> Option<&'static str
 
 /// Return the name of the `operator` implemented by the given binary expression.
 fn bin_op(expr: &ast::ExprBinOp, params: &Parameters) -> Option<&'static str> {
-    let [arg1, arg2] = params.args.as_slice() else {
-        return None;
-    };
+    let (arg1, arg2) = params.iter_positional_or_keyword().collect_tuple()?;
     if !is_same_expression(arg1, &expr.left) || !is_same_expression(arg2, &expr.right) {
         return None;
     }
@@ -427,9 +419,7 @@ fn bin_op(expr: &ast::ExprBinOp, params: &Parameters) -> Option<&'static str> {
 
 /// Return the name of the `operator` implemented by the given comparison expression.
 fn cmp_op(expr: &ast::ExprCompare, params: &Parameters) -> Option<&'static str> {
-    let [arg1, arg2] = params.args.as_slice() else {
-        return None;
-    };
+    let (arg1, arg2) = params.iter_positional_or_keyword().collect_tuple()?;
     let (left, op, right) = expr.as_single()?;
 
     match op {
@@ -453,8 +443,8 @@ fn cmp_op(expr: &ast::ExprCompare, params: &Parameters) -> Option<&'static str> 
 
 /// Returns `true` if the given arguments match the expected operands.
 fn match_arguments(
-    arg1: &ast::ParameterWithDefault,
-    arg2: &ast::ParameterWithDefault,
+    arg1: &ast::Parameter,
+    arg2: &ast::Parameter,
     operand1: &Expr,
     operand2: &Expr,
 ) -> bool {
@@ -464,8 +454,8 @@ fn match_arguments(
 /// Returns `true` if the given argument is the "same" as the given expression. For example, if
 /// the argument has a default, it is not considered the same as any expression; if both match the
 /// same name, they are considered the same.
-fn is_same_expression(param: &ast::ParameterWithDefault, expr: &Expr) -> bool {
-    if param.default.is_some() {
+fn is_same_expression(param: &ast::Parameter, expr: &Expr) -> bool {
+    if param.has_default() {
         false
     } else if let Expr::Name(name) = expr {
         name.id == param.name().as_str()

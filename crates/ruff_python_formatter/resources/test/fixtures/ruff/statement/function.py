@@ -418,6 +418,21 @@ def default_arg_comments2(#
 ):
     print(x)
 
+def comments_in_parameter(
+    x=  # before the default
+    1,
+    y: (
+        int  # inside the annotation
+    ) =  # after the annotation
+    (  # inside the default
+        2
+    ),
+    z: int
+    # default value
+    = 3,
+):
+    pass
+
 def function_with_one_argument_and_a_positional_separator(
     argument: str, /
 ) -> ReallyReallyReallyReallyReallyReallyReallyReallyLongName:

@@ -9,7 +9,7 @@ use crate::{
             INVALID_GENERIC_CLASS, INVALID_LEGACY_POSITIONAL_PARAMETER,
             INVALID_TYPE_VARIABLE_DEFAULT, UNBOUND_TYPE_VARIABLE,
         },
-        function::{FunctionDecorators, FunctionType, OverloadLiteral},
+        function::{FunctionDecorators, FunctionType, OverloadLiteral, parameter_at_index},
         generics::GenericContext,
         infer_definition_types,
         list_members::all_end_of_scope_members,
@@ -236,11 +236,12 @@ fn check_method_typevar_variance<'db>(
         let range = signature
             .and_then(|signature| {
                 let parameters = signature.parameters().iter().filter_map(|parameter| {
-                    let annotation = node
-                        .parameters
-                        .iter()
-                        .nth(parameter.source_parameter_index()?)?
-                        .annotation()?;
+                    let annotation = parameter_at_index(
+                        context.module(),
+                        &node.parameters,
+                        parameter.source_parameter_index()?,
+                    )?
+                    .annotation()?;
                     // `P.args` and `P.kwargs` both consume `P`, despite having distinct identities.
                     let parameter_type = match parameter.annotated_type() {
                         Type::TypeVar(typevar) if typevar.paramspec_attr(db).is_some() => {
@@ -371,17 +372,16 @@ fn check_legacy_positional_only_convention<'db>(
 
     // If the function has any PEP-570 positional-only parameters,
     // assume that `__`-prefixed parameters are not meant to be positional-only
-    if !ast_parameters.posonlyargs.is_empty() {
+    if ast_parameters.has_positional_only() {
         return;
     }
     let parsed_parameters = signature.parameters();
-    let mut previous_non_positional_only: Option<&ast::ParameterWithDefault> = None;
+    let mut previous_non_positional_only: Option<&ast::Parameter> = None;
 
-    for (param_node, param) in std::iter::zip(ast_parameters, parsed_parameters) {
-        let ast::AnyParameterRef::NonVariadic(param_node) = param_node else {
-            continue;
-        };
-        if param.is_positional_only() {
+    for (param_node, param) in
+        std::iter::zip(ast_parameters.iter_in_binding_order(), parsed_parameters)
+    {
+        if param_node.is_variadic() || param.is_positional_only() {
             continue;
         }
 
@@ -537,8 +537,8 @@ fn find_typevar_annotation_range<'db>(
     let typevar_id = typevar.identity(db);
 
     node.parameters
-        .iter()
-        .filter_map(ast::AnyParameterRef::annotation)
+        .iter_in_binding_order()
+        .filter_map(ast::Parameter::annotation)
         .chain(node.returns.as_deref())
         .find(|ann| file_expression_type(ann).references_typevar(db, env, typevar_id))
         .map(Ranged::range)

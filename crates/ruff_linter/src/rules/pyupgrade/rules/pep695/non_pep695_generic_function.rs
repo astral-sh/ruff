@@ -144,7 +144,7 @@ pub(crate) fn non_pep695_generic_function(checker: &Checker, function_def: &Stmt
     }
 
     let mut visitor = TypeVarReferenceVisitor::new(checker.semantic());
-    for parameter in parameters {
+    for parameter in parameters.as_ref() {
         if let Some(annotation) = parameter.annotation() {
             visitor.visit_expr(annotation);
         }

@@ -1179,13 +1179,8 @@ impl<'m> ContextCursor<'m> {
             // syntactically invalid. Hence we suppress autocomplete suggestions
             // also in those cases.
             ast::AnyNodeRef::Parameters(params) => {
-                if !params.range.contains_range(self.range) {
-                    return false;
-                }
-                params
-                    .iter()
-                    .map(|param| param.range())
-                    .all(|r| !r.contains_range(self.range))
+                params.range.contains_range(self.range)
+                    && params.item_containing(self.range).is_none()
             }
             _ => false,
         })
@@ -1569,9 +1564,8 @@ impl<'m> ContextCursor<'m> {
             ast::AnyNodeRef::Arguments(args) => {
                 args.args.iter().any(contains) || args.keywords.iter().any(|kw| contains(&kw.value))
             }
-            ast::AnyNodeRef::Parameter(param) => param.annotation.as_deref().is_some_and(contains),
-            ast::AnyNodeRef::ParameterWithDefault(param) => {
-                param.default.as_deref().is_some_and(contains)
+            ast::AnyNodeRef::Parameter(param) => {
+                param.annotation().is_some_and(contains) || param.default().is_some_and(contains)
             }
             _ => false,
         }

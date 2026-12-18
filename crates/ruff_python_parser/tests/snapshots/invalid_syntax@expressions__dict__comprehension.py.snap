@@ -497,27 +497,20 @@ Module(
                                                 Parameters {
                                                     range: 211..212,
                                                     node_index: NodeIndex(None),
-                                                    posonlyargs: [],
-                                                    args: [
-                                                        ParameterWithDefault {
+                                                    items: [
+                                                        Parameter {
                                                             range: 211..212,
                                                             node_index: NodeIndex(None),
-                                                            parameter: Parameter {
+                                                            kind: PositionalOrKeyword,
+                                                            name: Identifier {
+                                                                id: Name("y"),
                                                                 range: 211..212,
                                                                 node_index: NodeIndex(None),
-                                                                name: Identifier {
-                                                                    id: Name("y"),
-                                                                    range: 211..212,
-                                                                    node_index: NodeIndex(None),
-                                                                },
-                                                                annotation: None,
                                                             },
+                                                            annotation: None,
                                                             default: None,
                                                         },
                                                     ],
-                                                    vararg: None,
-                                                    kwonlyargs: [],
-                                                    kwarg: None,
                                                 },
                                             ),
                                             body: Name(
@@ -803,27 +796,20 @@ Module(
                                                     Parameters {
                                                         range: 357..358,
                                                         node_index: NodeIndex(None),
-                                                        posonlyargs: [],
-                                                        args: [
-                                                            ParameterWithDefault {
+                                                        items: [
+                                                            Parameter {
                                                                 range: 357..358,
                                                                 node_index: NodeIndex(None),
-                                                                parameter: Parameter {
+                                                                kind: PositionalOrKeyword,
+                                                                name: Identifier {
+                                                                    id: Name("y"),
                                                                     range: 357..358,
                                                                     node_index: NodeIndex(None),
-                                                                    name: Identifier {
-                                                                        id: Name("y"),
-                                                                        range: 357..358,
-                                                                        node_index: NodeIndex(None),
-                                                                    },
-                                                                    annotation: None,
                                                                 },
+                                                                annotation: None,
                                                                 default: None,
                                                             },
                                                         ],
-                                                        vararg: None,
-                                                        kwonlyargs: [],
-                                                        kwarg: None,
                                                     },
                                                 ),
                                                 body: Name(

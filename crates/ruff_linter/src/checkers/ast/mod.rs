@@ -40,9 +40,9 @@ use ruff_python_ast::token::Tokens;
 use ruff_python_ast::traversal::{self, EnclosingSuite};
 use ruff_python_ast::visitor::{Visitor, walk_except_handler, walk_pattern};
 use ruff_python_ast::{
-    self as ast, AnyParameterRef, ArgOrKeyword, Comprehension, ElifElseClause, ExceptHandler, Expr,
-    ExprContext, ExprFString, ExprTString, InterpolatedStringElement, Keyword, MatchCase,
-    ModModule, Parameter, Parameters, Pattern, PythonVersion, Stmt, Suite, UnaryOp,
+    self as ast, ArgOrKeyword, Comprehension, ElifElseClause, ExceptHandler, Expr, ExprContext,
+    ExprFString, ExprTString, InterpolatedStringElement, Keyword, MatchCase, ModModule, Parameter,
+    Parameters, Pattern, PythonVersion, Stmt, Suite, UnaryOp,
 };
 use ruff_python_ast::{PySourceType, helpers, str, visitor};
 use ruff_python_codegen::{Generator, Stylist};
@@ -1382,12 +1382,9 @@ impl<'a> Visitor<'a> for Checker<'a> {
                         self.semantic(),
                     );
 
-                // The default values of the parameters needs to be evaluated in the enclosing
-                // scope.
-                for parameter in parameters {
-                    if let Some(expr) = parameter.default() {
-                        self.visit_expr(expr);
-                    }
+                // Evaluate parameter defaults in the enclosing scope.
+                for default in parameters.iter_defaults() {
+                    self.visit_expr(default);
                 }
 
                 // Here we add the implicit scope surrounding a method which allows code in the
@@ -1415,7 +1412,9 @@ impl<'a> Visitor<'a> for Checker<'a> {
                     self.visit_type_params(type_params);
                 }
 
-                for parameter in parameters {
+                // The AST checker runs only on syntactically valid modules, so parameters
+                // are already in binding order.
+                for parameter in parameters.as_ref() {
                     if let Some(expr) = parameter.annotation() {
                         if singledispatch && !parameter.is_variadic() {
                             self.visit_runtime_required_annotation(expr);
@@ -1928,10 +1927,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
             ) => {
                 // Visit the default arguments, but avoid the body, which will be deferred.
                 if let Some(parameters) = parameters {
-                    for default in parameters
-                        .iter_non_variadic_params()
-                        .filter_map(|param| param.default.as_deref())
-                    {
+                    for default in parameters.iter_defaults() {
                         self.visit_expr(default);
                     }
                 }
@@ -2469,7 +2465,7 @@ impl<'a> Visitor<'a> for Checker<'a> {
         // Step 1: Binding.
         // Bind, but intentionally avoid walking default expressions, as we handle them
         // upstream.
-        for parameter in parameters.iter().map(AnyParameterRef::as_parameter) {
+        for parameter in parameters {
             self.visit_parameter(parameter);
         }
 

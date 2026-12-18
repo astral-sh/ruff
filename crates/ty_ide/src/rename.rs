@@ -369,6 +369,23 @@ value = 0
     }
 
     #[test]
+    fn cannot_rename_earlier_variadic_keyword_parameter() {
+        let test = cursor_test("def f(**kw<CURSOR>args, **kwargs): return kwargs");
+        assert_eq!(test.rename("options"), "Cannot rename");
+    }
+
+    #[test]
+    fn recovered_lambda_parameter_cannot_rename_global() {
+        let test = cursor_test(
+            "
+            rest = 1
+            f = lambda *args, *re<CURSOR>st: rest
+            ",
+        );
+        assert_eq!(test.rename("items"), "Cannot rename");
+    }
+
+    #[test]
     fn rename_parameter() {
         let test = cursor_test(
             "

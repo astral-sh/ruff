@@ -480,73 +480,41 @@ impl Hash for ComparableParameters<'_> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, Hash)]
-struct ComparableParametersFields<'a> {
-    posonlyargs: ComparableSlice<'a, ast::ParameterWithDefault, ComparableParameterWithDefault<'a>>,
-    args: ComparableSlice<'a, ast::ParameterWithDefault, ComparableParameterWithDefault<'a>>,
-    vararg: Option<ComparableParameter<'a>>,
-    kwonlyargs: ComparableSlice<'a, ast::ParameterWithDefault, ComparableParameterWithDefault<'a>>,
-    kwarg: Option<ComparableParameter<'a>>,
-}
+type ComparableParametersFields<'a> = ComparableSlice<'a, ast::Parameter, ComparableParameter<'a>>;
 
 impl<'a> From<&'a ast::Parameters> for ComparableParametersFields<'a> {
     fn from(parameters: &'a ast::Parameters) -> Self {
         let ast::Parameters {
-            posonlyargs,
-            args,
-            vararg,
-            kwonlyargs,
-            kwarg,
+            items,
             range: _,
             node_index: _,
         } = parameters;
-        Self {
-            posonlyargs: ComparableSlice::new(posonlyargs),
-            args: ComparableSlice::new(args),
-            vararg: vararg.as_deref().map(Into::into),
-            kwonlyargs: ComparableSlice::new(kwonlyargs),
-            kwarg: kwarg.as_deref().map(Into::into),
-        }
+        ComparableSlice::new(items)
     }
 }
 
 #[derive(Debug, PartialEq, Eq, Hash)]
 struct ComparableParameter<'a> {
-    arg: &'a str,
+    kind: ast::ParameterKind,
+    name: &'a str,
     annotation: Option<ComparableExpr<'a>>,
-}
-
-impl<'a> From<&'a ast::Parameter> for ComparableParameter<'a> {
-    fn from(arg: &'a ast::Parameter) -> Self {
-        let ast::Parameter {
-            name,
-            annotation,
-            range: _,
-            node_index: _,
-        } = arg;
-        Self {
-            arg: name.as_str(),
-            annotation: annotation.as_ref().map(Into::into),
-        }
-    }
-}
-
-#[derive(Debug, PartialEq, Eq, Hash)]
-struct ComparableParameterWithDefault<'a> {
-    def: ComparableParameter<'a>,
     default: Option<ComparableExpr<'a>>,
 }
 
-impl<'a> From<&'a ast::ParameterWithDefault> for ComparableParameterWithDefault<'a> {
-    fn from(arg: &'a ast::ParameterWithDefault) -> Self {
-        let ast::ParameterWithDefault {
-            parameter,
+impl<'a> From<&'a ast::Parameter> for ComparableParameter<'a> {
+    fn from(parameter: &'a ast::Parameter) -> Self {
+        let ast::Parameter {
+            kind,
+            name,
+            annotation,
             default,
             range: _,
             node_index: _,
-        } = arg;
+        } = parameter;
         Self {
-            def: parameter.into(),
+            kind: *kind,
+            name: name.as_str(),
+            annotation: annotation.as_ref().map(Into::into),
             default: default.as_ref().map(Into::into),
         }
     }

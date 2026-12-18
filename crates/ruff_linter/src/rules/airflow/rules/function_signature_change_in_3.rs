@@ -4,7 +4,9 @@ use crate::rules::airflow::helpers::{FunctionSignatureChange, is_method_in_subcl
 use crate::{FixAvailability, Violation};
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::name::QualifiedName;
-use ruff_python_ast::{Arguments, Expr, ExprAttribute, ExprCall, Identifier, StmtFunctionDef};
+use ruff_python_ast::{
+    Arguments, Expr, ExprAttribute, ExprCall, Identifier, ParameterKind, StmtFunctionDef,
+};
 use ruff_python_semantic::Modules;
 use ruff_python_semantic::analyze::typing;
 use ruff_text_size::Ranged;
@@ -117,24 +119,26 @@ pub(crate) fn airflow_3_incompatible_method_signature_def(
             )
         },
     ) {
-        let parameters = &function_def.parameters;
-        let positional_count = parameters.posonlyargs.len() + parameters.args.len();
-
-        let is_valid_signature = match positional_count {
-            // check valid signature `def get_link(self, operator, *, ti_key)`
-            2 => parameters
-                .kwonlyargs
-                .iter()
-                .any(|p| p.name().as_str() == "ti_key"),
-            // check valid signature `def get_link(self, operator, ti_key)`
-            3 => parameters
-                .posonlyargs
-                .iter()
-                .chain(parameters.args.iter())
-                .nth(2)
-                .is_some_and(|p| p.name().as_str() == "ti_key"),
-            _ => false,
-        };
+        let mut positional_count = 0;
+        let mut has_ti_key = false;
+        for parameter in function_def.parameters.as_ref() {
+            match parameter.kind {
+                ParameterKind::PositionalOnly | ParameterKind::PositionalOrKeyword => {
+                    positional_count += 1;
+                    if positional_count == 3 {
+                        has_ti_key = parameter.name().as_str() == "ti_key";
+                    } else if positional_count > 3 {
+                        break;
+                    }
+                }
+                ParameterKind::KeywordOnly if positional_count < 3 => {
+                    has_ti_key |= parameter.name().as_str() == "ti_key";
+                }
+                _ => {}
+            }
+        }
+        // Accept `get_link(self, operator, *, ti_key)` and `get_link(self, operator, ti_key)`.
+        let is_valid_signature = matches!(positional_count, 2 | 3) && has_ti_key;
 
         if !is_valid_signature {
             checker.report_diagnostic(
