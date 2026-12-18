@@ -27,20 +27,25 @@ def test ():
     print("nor this" )
 ```
 
-## Class bodies in stubs
+## Selecting an ellipsis in a stub
 
-Selecting only the ellipsis leaves it on its own line. Including the indentation in the
-selection lets Ruff move the ellipsis onto the class header.
+If we select only the ellipsis, it stays on its own line.
 
 ```pyi
-# Don't collapse the ellipsis if only formatting the ellipsis line.
 class Test:
     <RANGE_START>...<RANGE_END>
+```
 
-class Test2: <RANGE_START>pass<RANGE_END>
+```snapshot
+class Test:
+    ...
+```
 
-class Test3:    <RANGE_START>...<RANGE_END>
+Here the first selection leaves the surrounding comments in place. The second includes
+the indentation, so we can move the ellipsis onto the class header. The two blank lines
+between the classes are outside both selections.
 
+```pyi
 class Test4:
     # leading comment
     <RANGE_START>...<RANGE_END>
@@ -52,15 +57,6 @@ class Test4:
 ```
 
 ```snapshot
-# Don't collapse the ellipsis if only formatting the ellipsis line.
-class Test:
-    ...
-
-class Test2:
-    pass
-
-class Test3: ...
-
 class Test4:
     # leading comment
     ...
@@ -68,4 +64,22 @@ class Test4:
 
 
 class Test4: ...
+```
+
+## Single-line class definitions in stubs
+
+When the body is already on the header line, we expand `pass` onto the next line and
+leave an ellipsis on the header line.
+
+```pyi
+class Test2: <RANGE_START>pass<RANGE_END>
+
+class Test3:    <RANGE_START>...<RANGE_END>
+```
+
+```snapshot
+class Test2:
+    pass
+
+class Test3: ...
 ```
