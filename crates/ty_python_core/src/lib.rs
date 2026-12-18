@@ -1712,10 +1712,19 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
 
     #[test_case("test.py")]
     #[test_case("test.pyi")]
-    fn stub_layouts_preserve_type_checking_ranges(path: &str) {
+    fn stub_layouts_preserve_scopes_and_type_checking_ranges(path: &str) {
         let TestCase { db, file } = test_case_with_path(
             path,
-            "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    def f(): 'doc'; pass; ...\n    def g(): ...; pass\ndef h(): 'doc'",
+            "
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    def f(): 'doc'; pass; ...
+    def g(): ...; pass
+
+def h(): 'doc'
+def i(): 'doc'; pass; ...; ...
+",
         );
         let file = program_file(&db, file);
         let index = semantic_index(&db, file);
@@ -1727,6 +1736,7 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
             (&block.body[0], true),
             (&block.body[1], true),
             (&module.suite()[2], false),
+            (&module.suite()[3], false),
         ] {
             let ast::Stmt::FunctionDef(function) = stmt else {
                 panic!("expected a function");
@@ -1734,6 +1744,9 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
             let scope = index.node_scope(NodeWithScopeRef::Function(function));
             let mut reference = Box::new(UseDefMapBuilder::new(ScopeKind::Function));
             for statement in &function.body {
+                if let ast::Stmt::Expr(expr) = statement {
+                    assert_eq!(index.expression_scope_id(expr.value.as_ref()), scope);
+                }
                 reference.record_range_reachability(statement.range(), guarded);
             }
             assert_eq!(

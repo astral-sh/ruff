@@ -346,6 +346,13 @@ pub struct PlaceTableBuilder {
 }
 
 impl PlaceTableBuilder {
+    pub(super) fn with_symbol_capacity(capacity: usize) -> Self {
+        Self {
+            symbols: SymbolTableBuilder::with_capacity(capacity),
+            ..Self::default()
+        }
+    }
+
     /// Looks up a place ID by its expression.
     pub(crate) fn place_id(&self, expression: PlaceExprRef) -> Option<ScopedPlaceId> {
         match expression {
