@@ -8839,6 +8839,10 @@ impl crate::HasNodeIndex for AnyRootNodeRef<'_> {
 
 impl<'a> AnyRootNodeRef<'a> {
     /// Decomposes this reference into its root node kind and a type-erased pointer.
+    ///
+    /// The kind identifies the exact type of the borrowed node. The pointer retains
+    /// the node's address and the provenance of the shared reference. It does not
+    /// extend the lifetime of the borrow.
     #[inline]
     pub fn into_raw_parts(self) -> (RootNodeKind, std::ptr::NonNull<()>) {
         match self {
@@ -8950,13 +8954,15 @@ impl<'a> AnyRootNodeRef<'a> {
     ///   represented by `kind`.
     /// - The pointer's provenance must permit reads of a complete, initialized, and valid
     ///   value of that type.
-    /// - The pointed-to value must not be moved, dropped, or accessed mutably for `'a`.
+    /// - The caller must be able to hold a shared reference to that node for all of
+    ///   `'a`. The node must stay live at the same address. Interior mutation through
+    ///   a shared reference, such as updating its atomic node index, is permitted.
     #[inline]
     #[expect(unsafe_code, reason = "reconstructs a type-erased AST reference")]
     pub unsafe fn from_raw_parts(kind: RootNodeKind, pointer: std::ptr::NonNull<()>) -> Self {
         let pointer = pointer.as_ptr();
-        // SAFETY: The caller guarantees that `pointer` is readable as the exact root node
-        // type selected by `kind` and remains valid and immutable for `'a`.
+        // SAFETY: The caller guarantees that `pointer` is valid for a shared reference
+        // to the exact type selected by `kind` for the lifetime `'a`.
         unsafe {
             match kind {
                 RootNodeKind::Mod => AnyRootNodeRef::Mod(&*pointer.cast::<Mod>()),
