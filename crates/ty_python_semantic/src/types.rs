@@ -74,7 +74,7 @@ use crate::place::{
     DefinedPlace, Definedness, Place, PlaceAndQualifiers, Provenance, TypeOrigin,
     builtins_module_scope, imported_symbol, known_module_symbol, place_from_bindings,
 };
-use crate::suppression::check_suppressions;
+use crate::suppression::FileLintDiagnostics;
 use crate::types::bound_super::BoundSuperType;
 use crate::types::call::bind::ConstructorCallableKind;
 use crate::types::call::{Binding, Bindings, CallArguments, CallableBinding};
@@ -205,6 +205,13 @@ mod property_tests;
 mod subscript;
 
 pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
+    collect_type_diagnostics(db, file).finish()
+}
+
+pub(crate) fn collect_type_diagnostics<'db>(
+    db: &'db dyn Db,
+    file: ProgramFile<'db>,
+) -> FileLintDiagnostics<'db> {
     let source_file = file.file(db);
     let _span = tracing::trace_span!("check_types", ?source_file).entered();
     tracing::debug!("Checking file '{path}'", path = source_file.path(db));
@@ -267,7 +274,7 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
             .map(|error| Diagnostic::invalid_syntax(source_file, error, error)),
     );
 
-    check_suppressions(db, file.python_file(db), diagnostics)
+    FileLintDiagnostics::new(db, file.python_file(db), diagnostics)
 }
 
 /// Infer the type of a binding.

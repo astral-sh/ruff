@@ -180,7 +180,7 @@ where
 /// associated file is equivalent to the file being type checked. As a result,
 /// if either is violated, then the `Drop` impl on `DiagnosticGuard` will
 /// panic.
-pub(super) struct DiagnosticGuard<'sink> {
+pub struct DiagnosticGuard<'sink> {
     /// The file of the primary span (to which file does this diagnostic belong).
     file: File,
 
