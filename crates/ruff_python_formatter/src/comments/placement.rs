@@ -804,28 +804,17 @@ fn handle_parameter_comment<'a>(
     }
 }
 
-/// Attaches comments before `=` as trailing comments on the parameter.
+/// Attaches comments before `=` to the parameter and comments after it to the
+/// `ParameterWithDefault` so the formatter can break on either side of `=`.
 ///
 /// ```python
 /// def f(
 ///     x
-///     # trailing 1
-///     =  # trailing 2
-///     # leading
-///     1,
-/// ): ...
-/// ```
-///
-/// In this example, the first two comments trail `x` and the third leads
-/// the default value `1`. The formatter prints:
-///
-/// ```python
-/// def f(
-///     x=
-///     # trailing 1
-///     # trailing 2
-///     # leading
-///     1,
+///     # trailing on the parameter
+///     =  # dangling on the parameter with default
+///     (  # leading on the default expression
+///         1
+///     ),
 /// ): ...
 /// ```
 fn handle_parameter_with_default_comment<'a>(
@@ -839,6 +828,12 @@ fn handle_parameter_with_default_comment<'a>(
         .is_some_and(|token| token.kind() == TokenKind::Equal)
     {
         CommentPlacement::trailing(&item.parameter, comment)
+    } else if context
+        .tokens_before(&comment)
+        .last()
+        .is_some_and(|token| token.kind() == TokenKind::Equal)
+    {
+        CommentPlacement::dangling(item, comment)
     } else {
         CommentPlacement::Default(comment)
     }

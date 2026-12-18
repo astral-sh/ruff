@@ -1156,19 +1156,20 @@ def default_arg_comments(
 
 
 def comment_before_equals(
-    x=
+    x
     # comment
-    1,
-    y=
+    =1,
+    y
     # before
-    # after
+    =  # after
     2,
 ):
     pass
 
 
 def default_arg_comments2(  #
-    x: int =  # =  #
+    x: int  # =
+    =  #
     #
     123,  #
     #
