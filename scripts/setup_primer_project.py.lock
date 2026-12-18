@@ -18,6 +18,9 @@ dependencies = [
     { name = "tomlkit" },
 ]
 
+[package.metadata]
+requires-dist = [{ name = "tomlkit", specifier = ">=0.13.2" }]
+
 [[package]]
 name = "tomlkit"
 version = "0.15.1"

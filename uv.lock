@@ -1,6 +1,7 @@
 version = 1
 revision = 5
 requires-python = ">=3.7"
+requires-preview-features = ["lock-without-metadata"]
 resolution-markers = [
     "python_full_version >= '3.13'",
     "python_full_version == '3.12.*'",
@@ -516,6 +517,16 @@ dependencies = [
     { name = "uv" },
 ]
 
+[package.metadata]
+requires-dist = [
+    { name = "rich-argparse", specifier = ">=1.7" },
+    { name = "termcolor", specifier = ">=3.1" },
+    { name = "tomli", specifier = ">=2.2.1" },
+    { name = "typeshed-client", git = "https://github.com/JelleZijlstra/typeshed_client?rev=9d4b258bbad66421ee2d9ea8cf02768ffb782a1a" },
+    { name = "typing-extensions", specifier = ">=4.16rc1" },
+    { name = "uv" },
+]
+
 [[package]]
 name = "ecosystem-analyzer"
 version = "0.1.0"
@@ -525,6 +536,14 @@ dependencies = [
     { name = "jinja2" },
     { name = "mypy-primer" },
     { name = "typing-extensions" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "click", specifier = "==8.5" },
+    { name = "jinja2", specifier = "==3.1.6" },
+    { name = "mypy-primer", git = "https://github.com/hauntsaninja/mypy_primer?rev=1abcf34f58c5658e72803cc0bc629ec5fe1d4663" },
+    { name = "typing-extensions", specifier = ">=4.16" },
 ]
 
 [[package]]
@@ -1033,6 +1052,9 @@ source = { git = "https://github.com/hauntsaninja/mypy_primer?rev=1abcf34f58c565
 dependencies = [
     { name = "tomlkit" },
 ]
+
+[package.metadata]
+requires-dist = [{ name = "tomlkit", specifier = ">=0.13.2" }]
 
 [[package]]
 name = "packaging"
@@ -1615,34 +1637,6 @@ ty-ecosystem = ">=3.13"
 typeshed-docstrings = ">=3.10"
 typeshed-formatting = ">=3.10"
 
-[package.metadata]
-
-[package.metadata.requires-dev]
-dev = [
-    { name = "astral-dev-toolchain-cargo-codspeed", marker = "python_full_version >= '3.12'", specifier = ">=6.0.0" },
-    { name = "astral-dev-toolchain-cargo-deny", marker = "python_full_version >= '3.12'", specifier = ">=0.20.2" },
-    { name = "astral-dev-toolchain-cargo-fuzz", marker = "python_full_version >= '3.12'", specifier = ">=0.13.2" },
-    { name = "astral-dev-toolchain-cargo-insta", marker = "python_full_version >= '3.12'", specifier = ">=1.48.0" },
-    { name = "astral-dev-toolchain-cargo-nextest", marker = "python_full_version >= '3.12'", specifier = ">=0.9.143" },
-    { name = "astral-dev-toolchain-cargo-shear", marker = "python_full_version >= '3.12'", specifier = ">=1.13.4" },
-    { name = "astral-dev-toolchain-hyperfine", marker = "python_full_version >= '3.12'", specifier = ">=2.0.0" },
-    { name = "astral-dev-toolchain-jaq", marker = "python_full_version >= '3.12'", specifier = ">=3.1.1" },
-    { name = "prek", marker = "python_full_version >= '3.12'", specifier = "==0.5.10" },
-]
-docs = [
-    { name = "mkdocs", marker = "python_full_version >= '3.12'", specifier = ">=1.6.1" },
-    { name = "mkdocs-github-admonitions-plugin", marker = "python_full_version >= '3.12'", specifier = ">=0.1.1" },
-    { name = "mkdocs-llmstxt", marker = "python_full_version >= '3.12'", specifier = ">=0.2.0" },
-    { name = "mkdocs-material", marker = "python_full_version >= '3.12'", specifier = ">=9.7.7" },
-    { name = "mkdocs-redirects", marker = "python_full_version >= '3.12'", specifier = ">=1.2.3" },
-    { name = "pyyaml", marker = "python_full_version >= '3.12'", specifier = ">=6.0.3" },
-]
-jaq = [{ name = "astral-dev-toolchain-jaq", specifier = ">=3.1.1" }]
-release = [{ name = "rooster", marker = "python_full_version >= '3.12'", specifier = "==0.1.1" }]
-ty-ecosystem = [{ name = "ecosystem-analyzer", marker = "python_full_version >= '3.13'", git = "https://github.com/astral-sh/ecosystem-analyzer" }]
-typeshed-docstrings = [{ name = "docstring-adder", marker = "python_full_version >= '3.10'", git = "https://github.com/astral-sh/docstring-adder.git" }]
-typeshed-formatting = [{ name = "black", marker = "python_full_version >= '3.10'", specifier = ">=26.10.0" }]
-
 [[package]]
 name = "shellingham"
 version = "1.5.4"
@@ -1776,6 +1770,12 @@ source = { git = "https://github.com/JelleZijlstra/typeshed_client?rev=9d4b258bb
 dependencies = [
     { name = "importlib-resources" },
     { name = "typing-extensions" },
+]
+
+[package.metadata]
+requires-dist = [
+    { name = "importlib-resources", specifier = ">=1.4" },
+    { name = "typing-extensions", specifier = ">=4.5" },
 ]
 
 [[package]]

@@ -8,7 +8,6 @@
 #
 # [tool.uv]
 # require-build-hashes = true
-# preview-features = ["build-dependency-hashes", "missing-exclude-newer-package-lock"]
 # ///
 
 """Update script lockfiles.

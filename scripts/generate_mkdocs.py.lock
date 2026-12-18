@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.13"
 
 [options]
@@ -8,8 +8,8 @@ exclude-newer-span = "P7D"
 
 [manifest]
 requirements = [
-    { name = "mdformat", specifier = ">=1.0.0" },
-    { name = "mdformat-mkdocs", specifier = ">=5.3.0" },
+    { name = "mdformat", specifier = ">=1" },
+    { name = "mdformat-mkdocs", specifier = ">=5.3" },
     { name = "pyyaml", specifier = ">=6.0.3" },
 ]
 
