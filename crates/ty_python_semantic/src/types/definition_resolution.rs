@@ -372,13 +372,19 @@ pub(crate) fn definitions_for_attribute<'db>(
             if let Some(Type::ModuleLiteral(submodule)) = module_literal
                 .member_lookup(db)
                 .resolve_submodule(db, name_str)
-                && let Some(submodule_file) = submodule.module(db).file(db)
             {
-                resolved.push(ResolvedDefinition::Module(ProgramFile::new(
-                    db,
-                    submodule_file,
-                    env.program(db),
-                )));
+                if let Some(submodule_file) = submodule.module(db).file(db) {
+                    resolved.push(ResolvedDefinition::Module(ProgramFile::new(
+                        db,
+                        submodule_file,
+                        env.program(db),
+                    )));
+                }
+
+                // Skip the global scope search for namespace packages also (i.e., where the
+                // above file resolution failed because namespace packages don't have an
+                // `__init__.py` file). A namespace package still shadows the parent package's
+                // symbol even though it has no file to navigate to.
                 continue;
             }
 
