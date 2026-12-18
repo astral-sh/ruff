@@ -5,6 +5,7 @@ use std::sync::Arc;
 use ruff_diagnostics::SourceMap;
 use ruff_notebook::Notebook;
 use ruff_python_ast::PySourceType;
+use ruff_python_ast::script::ScriptTag;
 use ruff_source_file::LineIndex;
 
 use crate::Db;
@@ -12,8 +13,16 @@ use crate::files::{File, FilePath};
 use crate::system::System;
 
 /// Reads the source text of a python text file (must be valid UTF8) or notebook.
-#[salsa::tracked(heap_size=ruff_memory_usage::heap_size)]
+#[salsa::tracked(returns(clone), heap_size=ruff_memory_usage::heap_size)]
 pub fn source_text(db: &dyn Db, file: File) -> SourceText {
+    read_source_text(db, file)
+}
+
+/// Reads the source text of a Python file or notebook without caching it in Salsa.
+///
+/// Prefer [`source_text`] unless the caller caches a smaller result and is unlikely
+/// to need the source again.
+pub fn read_source_text(db: &dyn Db, file: File) -> SourceText {
     let path = file.path(db);
     let _span = tracing::trace_span!("source_text", file = %path).entered();
     let mut read_error = None;
@@ -22,7 +31,7 @@ pub fn source_text(db: &dyn Db, file: File) -> SourceText {
         return source.clone();
     }
 
-    let kind = if is_notebook(db.system(), path) {
+    let kind = if is_notebook_path(db.system(), path) {
         file.read_to_notebook(db)
             .unwrap_or_else(|error| {
                 tracing::debug!("Failed to read notebook '{path}': {error}");
@@ -47,7 +56,38 @@ pub fn source_text(db: &dyn Db, file: File) -> SourceText {
     }
 }
 
-fn is_notebook(system: &dyn System, path: &FilePath) -> bool {
+/// Returns the PEP 723 script tag embedded in `file`.
+///
+/// Most files have no script tag. Boxing keeps the cached result compact when it is `None`.
+#[salsa::tracked(returns(as_deref))]
+pub fn script_tag(db: &dyn Db, file: File) -> Option<Box<ScriptTag>> {
+    let path = file.path(db);
+    if path.is_vendored_path() {
+        return None;
+    }
+
+    // Notebook outputs can be large, so skip notebooks before reading their contents.
+    if is_notebook(db, file) {
+        return None;
+    }
+
+    let source = source_text(db, file);
+    ScriptTag::parse(&source).map(Box::new)
+}
+
+/// Returns whether a file is a notebook without reading its contents.
+pub fn is_notebook(db: &dyn Db, file: File) -> bool {
+    if let Some(source) = file.source_text_override(db) {
+        return source.is_notebook();
+    }
+
+    // The editor can change a file's source type without changing its path.
+    let _ = file.revision(db);
+
+    is_notebook_path(db.system(), file.path(db))
+}
+
+fn is_notebook_path(system: &dyn System, path: &FilePath) -> bool {
     let source_type = match path {
         FilePath::System(path) => system.source_type(path),
         FilePath::SystemVirtual(system_virtual) => system.virtual_path_source_type(system_virtual),
@@ -195,14 +235,14 @@ impl From<Notebook> for SourceTextKind {
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq, Clone, get_size2::GetSize)]
 pub enum SourceTextError {
-    #[error("Failed to read notebook: {0}`")]
+    #[error("Failed to read notebook: {0}")]
     FailedToReadNotebook(String),
     #[error("Failed to read file: {0}")]
     FailedToReadFile(String),
 }
 
 /// Computes the [`LineIndex`] for `file`.
-#[salsa::tracked(heap_size=ruff_memory_usage::heap_size)]
+#[salsa::tracked(returns(clone), heap_size=ruff_memory_usage::heap_size)]
 pub fn line_index(db: &dyn Db, file: File) -> LineIndex {
     let _span = tracing::trace_span!("line_index", ?file).entered();
 

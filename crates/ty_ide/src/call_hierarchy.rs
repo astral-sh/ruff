@@ -17,9 +17,10 @@ use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast::find_node::CoveringNode;
 use ruff_python_ast::name::Name;
-use ruff_python_ast::token::Tokens;
 use ruff_python_ast::{self as ast, AnyNodeRef};
 use ruff_text_size::{Ranged, TextRange, TextSize};
+use ty_module_resolver::ResolverFile;
+use ty_python_core::ProgramFile;
 use ty_python_core::definition::DefinitionKind;
 use ty_python_semantic::{ImportAliasResolution, ResolvedDefinition, SemanticModel};
 
@@ -32,10 +33,10 @@ use ty_python_semantic::{ImportAliasResolution, ResolvedDefinition, SemanticMode
 /// cursor on a specific `@overload def` yields just that one.
 pub fn prepare_call_hierarchy(
     db: &dyn Db,
-    file: File,
+    file: ProgramFile<'_>,
     offset: TextSize,
 ) -> Option<Vec<CallHierarchyItem>> {
-    let module = parsed_module(db, file).load(db);
+    let module = parsed_module(db, file.python_file(db)).load(db);
     let model = SemanticModel::new(db, file);
     let goto_target = find_goto_target(&model, &module, offset)?;
     let definitions = goto_target
@@ -48,7 +49,7 @@ pub fn prepare_call_hierarchy(
             continue;
         };
 
-        let module_ref = parsed_module(db, def.file(db)).load(db);
+        let module_ref = parsed_module(db, def.python_file(db)).load(db);
 
         if let Some(item) = CallHierarchyItem::from_definition(db, resolved, &module_ref) {
             items.push(item);
@@ -108,7 +109,7 @@ impl CallHierarchyItem {
         Some(CallHierarchyItem {
             name: Name::new(name),
             kind,
-            detail: module_detail(db, def_file),
+            detail: module_detail(db, def.program_file(db).resolver_file(db)),
             file: def_file,
             full_range: def.full_range(db, module).range(),
             selection_range: def.focus_range(db, module).range(),
@@ -116,7 +117,7 @@ impl CallHierarchyItem {
     }
 }
 
-fn module_detail(db: &dyn Db, file: File) -> Option<String> {
+fn module_detail(db: &dyn Db, file: ResolverFile<'_>) -> Option<String> {
     ty_module_resolver::file_to_module(db, file).map(|module| module.name(db).to_string())
 }
 
@@ -153,19 +154,10 @@ impl<'a> CalleeLeaf<'a> {
         }
     }
 
-    /// Build a `CoveringNode` whose leaf is the callee identifier and run
-    /// `GotoTarget::from_covering_node`. Returns the resolved goto target and the
-    /// callee's range (the range LSP wants for `from_ranges`).
-    fn resolve(
-        self,
-        model: &'a SemanticModel,
-        tokens: &Tokens,
-        ancestors: &[AnyNodeRef<'a>],
-    ) -> Option<(GotoTarget<'a>, TextRange)> {
-        // Construct the leaf stack the way `find_goto_target_impl` does: the leaf
-        // node has to be the identifier/name, with `ExprAttribute` (for attribute
-        // calls) sitting just above it so `from_covering_node`'s `Identifier` arm
-        // walks up to the `ExprCall` grandparent.
+    /// Resolve the callee and return the range to report in `from_ranges`.
+    fn resolve(self, ancestors: &[AnyNodeRef<'a>]) -> Option<(GotoTarget<'a>, TextRange)> {
+        // Include the attribute expression in the ancestor chain so that we can
+        // recognize the call in `obj.method()` when resolving `method`.
         let mut stack: Vec<AnyNodeRef<'_>> = ancestors.to_vec();
         let call_site_range = match self {
             CalleeLeaf::Name(name) => {
@@ -182,8 +174,7 @@ impl<'a> CalleeLeaf<'a> {
             }
         };
         let covering = CoveringNode::from_ancestors(stack);
-        let goto_target =
-            GotoTarget::from_covering_node(model, &covering, call_site_range.start(), tokens)?;
+        let goto_target = GotoTarget::from_name(&covering)?;
         Some((goto_target, call_site_range))
     }
 }
@@ -196,7 +187,11 @@ mod tests {
 
     impl CursorTest {
         pub(super) fn prepare_calls(&self) -> Option<Vec<CallHierarchyItem>> {
-            prepare_call_hierarchy(&self.db, self.cursor.file, self.cursor.offset)
+            prepare_call_hierarchy(
+                &self.db,
+                self.program_file(self.cursor.file),
+                self.cursor.offset,
+            )
         }
 
         fn prepare_call_hierarchy(&self) -> String {
@@ -246,7 +241,6 @@ mod tests {
           |
         2 | def foo():
           |     ^^^
-          |
         ");
     }
 
@@ -264,7 +258,6 @@ mod tests {
           |
         2 | class MyClass:
           |       ^^^^^^^
-          |
         ");
     }
 
@@ -283,7 +276,6 @@ mod tests {
           |
         3 |     def method(self):
           |         ^^^^^^
-          |
         ");
     }
 
@@ -303,7 +295,6 @@ mod tests {
           |
         2 | def foo():
           |     ^^^
-          |
         ");
     }
 
@@ -340,21 +331,18 @@ mod tests {
           |
         5 | def foo(x: int) -> int: ...
           |     ^^^
-          |
 
         info[prepare-call-hierarchy]: Function: `foo` (`main`)
          --> main.py:7:5
           |
         7 | def foo(x: str) -> str: ...
           |     ^^^
-          |
 
         info[prepare-call-hierarchy]: Function: `foo` (`main`)
          --> main.py:8:5
           |
         8 | def foo(x):
           |     ^^^
-          |
         ");
     }
 
@@ -374,7 +362,6 @@ mod tests {
           |
         2 | async def foo():
           |           ^^^
-          |
         ");
     }
 
@@ -394,7 +381,6 @@ mod tests {
           |
         4 |     def method():
           |         ^^^^^^
-          |
         ");
     }
 
@@ -414,7 +400,6 @@ mod tests {
           |
         4 |     def method(cls):
           |         ^^^^^^
-          |
         ");
     }
 }

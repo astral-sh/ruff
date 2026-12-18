@@ -6,11 +6,11 @@ Based on the J. Myers POP3 draft, Jan. 96
 import socket
 import ssl
 import sys
-from _typeshed import StrOrBytesPath
+from _typeshed import FloatInt, StrOrBytesPath
 from builtins import list as _list  # conflicts with a method named "list"
 from re import Pattern
-from typing import Any, BinaryIO, Final, NoReturn, TypeAlias, overload
-from typing_extensions import deprecated
+from typing import Any, BinaryIO, Final, TypeAlias, overload
+from typing_extensions import Never, deprecated
 
 __all__ = ["POP3", "error_proto", "POP3_SSL"]
 
@@ -75,7 +75,7 @@ class POP3:
     sock: socket.socket
     file: BinaryIO
     welcome: bytes
-    def __init__(self, host: str, port: int = 110, timeout: float = ...) -> None: ...
+    def __init__(self, host: str, port: int = 110, timeout: FloatInt = ...) -> None: ...
     def getwelcome(self) -> bytes: ...
     def set_debuglevel(self, level: int) -> None: ...
     def user(self, user: str) -> bytes:
@@ -137,6 +137,7 @@ class POP3:
 
     def rpop(self, user: str) -> bytes:
         """Send RPOP command to access the mailbox with an alternate user."""
+
     timestamp: Pattern[str]
     def apop(self, user: str, password: str) -> bytes:
         """Authorisation
@@ -205,13 +206,14 @@ class POP3_SSL(POP3):
 
     if sys.version_info >= (3, 12):
         def __init__(
-            self, host: str, port: int = 995, *, timeout: float = ..., context: ssl.SSLContext | None = None
+            self, host: str, port: int = 995, *, timeout: FloatInt = ..., context: ssl.SSLContext | None = None
         ) -> None: ...
-        def stls(self, context: Any = None) -> NoReturn:
+        def stls(self, context: Any = None) -> Never:
             """The method unconditionally raises an exception since the
             STLS command doesn't make any sense on an already established
             SSL/TLS session.
             """
+
     else:
         @overload
         def __init__(
@@ -220,7 +222,7 @@ class POP3_SSL(POP3):
             port: int = 995,
             keyfile: None = None,
             certfile: None = None,
-            timeout: float = ...,
+            timeout: FloatInt = ...,
             context: ssl.SSLContext | None = None,
         ) -> None: ...
         @overload
@@ -234,7 +236,7 @@ class POP3_SSL(POP3):
             port: int = 995,
             keyfile: StrOrBytesPath | None = None,
             certfile: StrOrBytesPath | None = None,
-            timeout: float = ...,
+            timeout: FloatInt = ...,
             context: None = None,
         ) -> None: ...
 
@@ -242,7 +244,7 @@ class POP3_SSL(POP3):
         certfile: StrOrBytesPath | None
         # "context" is actually the last argument,
         # but that breaks LSP and it doesn't really matter because all the arguments are ignored
-        def stls(self, context: Any = None, keyfile: Any = None, certfile: Any = None) -> NoReturn:
+        def stls(self, context: Any = None, keyfile: Any = None, certfile: Any = None) -> Never:
             """The method unconditionally raises an exception since the
             STLS command doesn't make any sense on an already established
             SSL/TLS session.

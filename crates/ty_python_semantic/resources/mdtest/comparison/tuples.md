@@ -79,8 +79,6 @@ def _(x: bool, y: int):
 
 #### Comparison Unsupported
 
-<!-- snapshot-diagnostics -->
-
 If two tuples contain types that do not support comparison, the result may be `Unknown`. However,
 `==` and `!=` are exceptions and can still provide definite results.
 
@@ -88,23 +86,90 @@ If two tuples contain types that do not support comparison, the result may be `U
 a = (1, 2)
 b = (1, "hello")
 
-# TODO: should be Literal[False], once we implement (in)equality for mismatched literals
-reveal_type(a == b)  # revealed: bool
+reveal_type(a == b)  # revealed: Literal[False]
 
-# TODO: should be Literal[True], once we implement (in)equality for mismatched literals
-reveal_type(a != b)  # revealed: bool
+reveal_type(a != b)  # revealed: Literal[True]
 
-# error: [unsupported-operator] "Operator `<` is not supported between objects of type `tuple[Literal[1], Literal[2]]` and `tuple[Literal[1], Literal["hello"]]`"
+# snapshot: unsupported-operator
 reveal_type(a < b)  # revealed: Unknown
-# error: [unsupported-operator] "Operator `<=` is not supported between objects of type `tuple[Literal[1], Literal[2]]` and `tuple[Literal[1], Literal["hello"]]`"
+# snapshot: unsupported-operator
 reveal_type(a <= b)  # revealed: Unknown
-# error: [unsupported-operator] "Operator `>` is not supported between objects of type `tuple[Literal[1], Literal[2]]` and `tuple[Literal[1], Literal["hello"]]`"
+# snapshot: unsupported-operator
 reveal_type(a > b)  # revealed: Unknown
-# error: [unsupported-operator] "Operator `>=` is not supported between objects of type `tuple[Literal[1], Literal[2]]` and `tuple[Literal[1], Literal["hello"]]`"
+# snapshot: unsupported-operator
 reveal_type(a >= b)  # revealed: Unknown
-# error: [unsupported-operator]
-# error: [unsupported-operator]
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `<` operation
+ --> src/mdtest_snippet.py:9:13
+  |
+9 | reveal_type(a < b)  # revealed: Unknown
+  |             -^^^-
+  |             |   |
+  |             |   Has type `tuple[Literal[1], Literal["hello"]]`
+  |             Has type `tuple[Literal[1], Literal[2]]`
+info: Operation fails because operator `<` is not supported between the tuple elements at index 2 (of type `Literal[2]` and `Literal["hello"]`)
+
+
+error[unsupported-operator]: Unsupported `<=` operation
+  --> src/mdtest_snippet.py:11:13
+   |
+11 | reveal_type(a <= b)  # revealed: Unknown
+   |             -^^^^-
+   |             |    |
+   |             |    Has type `tuple[Literal[1], Literal["hello"]]`
+   |             Has type `tuple[Literal[1], Literal[2]]`
+info: Operation fails because operator `<=` is not supported between the tuple elements at index 2 (of type `Literal[2]` and `Literal["hello"]`)
+
+
+error[unsupported-operator]: Unsupported `>` operation
+  --> src/mdtest_snippet.py:13:13
+   |
+13 | reveal_type(a > b)  # revealed: Unknown
+   |             -^^^-
+   |             |   |
+   |             |   Has type `tuple[Literal[1], Literal["hello"]]`
+   |             Has type `tuple[Literal[1], Literal[2]]`
+info: Operation fails because operator `>` is not supported between the tuple elements at index 2 (of type `Literal[2]` and `Literal["hello"]`)
+
+
+error[unsupported-operator]: Unsupported `>=` operation
+  --> src/mdtest_snippet.py:15:13
+   |
+15 | reveal_type(a >= b)  # revealed: Unknown
+   |             -^^^^-
+   |             |    |
+   |             |    Has type `tuple[Literal[1], Literal["hello"]]`
+   |             Has type `tuple[Literal[1], Literal[2]]`
+info: Operation fails because operator `>=` is not supported between the tuple elements at index 2 (of type `Literal[2]` and `Literal["hello"]`)
+```
+
+```py
+# snapshot: unsupported-operator
+# snapshot: unsupported-operator
 reveal_type((object(),) < (object(),) < (object(),))  # revealed: Unknown
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `<` operation
+  --> src/mdtest_snippet.py:18:13
+   |
+18 | reveal_type((object(),) < (object(),) < (object(),))  # revealed: Unknown
+   |             -----------^^^-----------
+   |             |
+   |             Both operands have type `tuple[object]`
+info: Operation fails because operator `<` is not supported between the tuple elements at index 1 (both of type `object`)
+
+
+error[unsupported-operator]: Unsupported `<` operation
+  --> src/mdtest_snippet.py:18:27
+   |
+18 | reveal_type((object(),) < (object(),) < (object(),))  # revealed: Unknown
+   |                           -----------^^^-----------
+   |                           |
+   |                           Both operands have type `tuple[object]`
+info: Operation fails because operator `<` is not supported between the tuple elements at index 1 (both of type `object`)
 ```
 
 However, if the lexicographic comparison completes without reaching a point where str and int are
@@ -151,6 +216,7 @@ of the dunder methods.)
 
 ```py
 from __future__ import annotations
+from typing import Literal
 
 class EqReturnType: ...
 class NeReturnType: ...
@@ -160,10 +226,10 @@ class GtReturnType: ...
 class GeReturnType: ...
 
 class A:
-    def __eq__(self, o: object) -> EqReturnType:  # error: [invalid-method-override]
+    def __eq__(self, o: object) -> EqReturnType:  # error: [incompatible-method-override]
         return EqReturnType()
 
-    def __ne__(self, o: object) -> NeReturnType:  # error: [invalid-method-override]
+    def __ne__(self, o: object) -> NeReturnType:  # error: [incompatible-method-override]
         return NeReturnType()
 
     def __lt__(self, o: A) -> LtReturnType:
@@ -205,6 +271,18 @@ class B:
         return LtReturnTypeOnB()
 
 reveal_type((A(), B()) < (A(), B()))  # revealed: LtReturnType | LtReturnTypeOnB | Literal[False]
+
+class LaterLtReturnType: ...
+
+class CustomEq:
+    def __eq__(self, other: object) -> Literal[True]:
+        return True
+
+class Later:
+    def __lt__(self, other: Later) -> LaterLtReturnType:
+        return LaterLtReturnType()
+
+reveal_type((CustomEq(), Later()) < (CustomEq(), Later()))  # revealed: LaterLtReturnType | Literal[False]
 ```
 
 #### Special Handling of Eq and NotEq in Lexicographic Comparisons
@@ -313,6 +391,96 @@ def _(n: int):
     reveal_type(a not in d)  # revealed: bool
 ```
 
+Membership in a fixed-length tuple compares each element with the needle, regardless of whether the
+needle is itself a tuple:
+
+```py
+from typing import Literal
+
+def scalar_membership(value: int, values: tuple[Literal[1], Literal[2]]):
+    reveal_type(1 in values)  # revealed: Literal[True]
+    reveal_type(3 in values)  # revealed: Literal[False]
+    reveal_type(value in values)  # revealed: bool
+
+    reveal_type(1 not in values)  # revealed: Literal[False]
+    reveal_type(3 not in values)  # revealed: Literal[True]
+    reveal_type(value not in values)  # revealed: bool
+
+def empty_tuple(value: object, values: tuple[()]):
+    reveal_type(value in values)  # revealed: Literal[False]
+    reveal_type(value not in values)  # revealed: Literal[True]
+```
+
+A variable-length tuple might be empty, even if all its possible elements would compare equal to the
+needle:
+
+```py
+from typing import Literal
+
+def variable_length(
+    nested: tuple[tuple[()], ...],
+    values: tuple[Literal[1], ...],
+):
+    reveal_type(() in nested)  # revealed: bool
+    reveal_type(() not in nested)  # revealed: bool
+
+    reveal_type(1 in values)  # revealed: bool
+    reveal_type(1 not in values)  # revealed: bool
+```
+
+Tuple membership checks whether the needle is the same object as an element before comparing the
+objects for equality. A non-reflexive equality method therefore cannot establish that membership is
+always false:
+
+```py
+from typing import Literal
+
+class NeverEqual:
+    def __eq__(self, other: object) -> Literal[False]:
+        return False
+
+class AlwaysEqual:
+    def __eq__(self, other: object) -> Literal[True]:
+        return True
+
+def identity_before_equality(value: NeverEqual):
+    reveal_type(value == value)  # revealed: Literal[False]
+    reveal_type(value in (value,))  # revealed: bool
+    reveal_type(value not in (value,))  # revealed: bool
+
+def custom_equality(value: AlwaysEqual):
+    reveal_type(value in (1,))  # revealed: bool
+    reveal_type(value not in (1,))  # revealed: bool
+    reveal_type((value,) == (1,))  # revealed: Literal[True]
+    reveal_type((value,) != (1,))  # revealed: Literal[False]
+
+def custom_equality_union(value: AlwaysEqual | None):
+    reveal_type(value in (1,))  # revealed: bool
+    reveal_type(value not in (1,))  # revealed: bool
+
+def custom_equality_union_member(value: AlwaysEqual | None, member: AlwaysEqual):
+    reveal_type(value.__eq__(member))  # revealed: bool
+    reveal_type(member.__eq__(value))  # revealed: Literal[True]
+    reveal_type(value in (member,))  # revealed: Literal[True]
+    reveal_type(value not in (member,))  # revealed: Literal[False]
+    reveal_type((value,) == (member,))  # revealed: bool
+    reveal_type((value,) != (member,))  # revealed: bool
+
+class Base:
+    def __eq__(self, other: object) -> bool:
+        return False
+
+class AlwaysEqualChild(Base):
+    def __eq__(self, other: object) -> Literal[True]:
+        return True
+
+def reflected_custom_equality(value: Base, child: AlwaysEqualChild):
+    reveal_type(value == child)  # revealed: bool
+    reveal_type(child == value)  # revealed: Literal[True]
+    reveal_type(value in (child,))  # revealed: Literal[True]
+    reveal_type(value not in (child,))  # revealed: Literal[False]
+```
+
 ### Identity Comparisons
 
 "Identity Comparisons" refers to `is` and `is not`.
@@ -325,10 +493,8 @@ c = (1, 2, 3)
 reveal_type(a is (1, 2))  # revealed: bool
 reveal_type(a is not (1, 2))  # revealed: bool
 
-# TODO should be Literal[False] once we implement comparison of mismatched literal types
-reveal_type(a is b)  # revealed: bool
-# TODO should be Literal[True] once we implement comparison of mismatched literal types
-reveal_type(a is not b)  # revealed: bool
+reveal_type(a is b)  # revealed: Literal[False]
+reveal_type(a is not b)  # revealed: Literal[True]
 
 reveal_type(a is c)  # revealed: Literal[False]
 reveal_type(a is not c)  # revealed: Literal[True]
@@ -339,8 +505,6 @@ reveal_type(a is not c)  # revealed: Literal[True]
 For tuples like `tuple[int, ...]`, `tuple[Any, ...]`
 
 ### Unsupported Comparisons
-
-<!-- snapshot-diagnostics -->
 
 Comparisons between homogeneous tuples with incompatible element types should emit diagnostics for
 ordering operators (`<`, `<=`, `>`, `>=`), but not for equality operators (`==`, `!=`).
@@ -356,14 +520,59 @@ def f(
     reveal_type(a != b)  # revealed: bool
 
     # Ordering comparisons between incompatible types should emit errors
-    # error: [unsupported-operator] "Operator `<` is not supported between objects of type `tuple[int, ...]` and `tuple[str, ...]`"
+    # snapshot: unsupported-operator
     a < b
-    # error: [unsupported-operator] "Operator `<` is not supported between objects of type `tuple[str, ...]` and `tuple[int, ...]`"
+    # snapshot: unsupported-operator
     b < a
-    # error: [unsupported-operator] "Operator `<` is not supported between objects of type `tuple[int, ...]` and `tuple[str]`"
+    # snapshot: unsupported-operator
     a < c
-    # error: [unsupported-operator] "Operator `<` is not supported between objects of type `tuple[str]` and `tuple[int, ...]`"
+    # snapshot: unsupported-operator
     c < a
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `<` operation
+  --> src/mdtest_snippet.py:12:5
+   |
+12 |     a < b
+   |     -^^^-
+   |     |   |
+   |     |   Has type `tuple[str, ...]`
+   |     Has type `tuple[int, ...]`
+info: Operation fails because operator `<` is not supported between objects of type `int` and `str`
+
+
+error[unsupported-operator]: Unsupported `<` operation
+  --> src/mdtest_snippet.py:14:5
+   |
+14 |     b < a
+   |     -^^^-
+   |     |   |
+   |     |   Has type `tuple[int, ...]`
+   |     Has type `tuple[str, ...]`
+info: Operation fails because operator `<` is not supported between objects of type `str` and `int`
+
+
+error[unsupported-operator]: Unsupported `<` operation
+  --> src/mdtest_snippet.py:16:5
+   |
+16 |     a < c
+   |     -^^^-
+   |     |   |
+   |     |   Has type `tuple[str]`
+   |     Has type `tuple[int, ...]`
+info: Operation fails because operator `<` is not supported between objects of type `int` and `str`
+
+
+error[unsupported-operator]: Unsupported `<` operation
+  --> src/mdtest_snippet.py:18:5
+   |
+18 |     c < a
+   |     -^^^-
+   |     |   |
+   |     |   Has type `tuple[int, ...]`
+   |     Has type `tuple[str]`
+info: Operation fails because operator `<` is not supported between objects of type `str` and `int`
 ```
 
 When comparing fixed-length tuples with variable-length tuples, all element types that could
@@ -378,19 +587,53 @@ def _(
     # Fixed `tuple[int, str]` vs. variable `tuple[int, ...]`:
     # Position 0: `int` vs. `int` are comparable.
     # Position 1 (if `var_int` has 2+ elements): `str` vs. `int` are not comparable.
-    # error: [unsupported-operator]
+    # snapshot: unsupported-operator
     fixed_int_str < var_int
 
     # Variable `tuple[int, ...]` vs. fixed `tuple[int, str]`:
     # Position 0: `int` vs. `int` are comparable.
     # Position 1 (if `var_int` has 2+ elements): `int` vs. `str` are not comparable.
-    # error: [unsupported-operator]
+    # snapshot: unsupported-operator
     var_int < fixed_int_str
 
     # Variable `tuple[str, ...]` vs. fixed `tuple[int, str]`:
     # Position 0: `str` vs. `int` are not comparable.
-    # error: [unsupported-operator]
+    # snapshot: unsupported-operator
     var_str < fixed_int_str
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `<` operation
+  --> src/mdtest_snippet.py:28:5
+   |
+28 |     fixed_int_str < var_int
+   |     -------------^^^-------
+   |     |               |
+   |     |               Has type `tuple[int, ...]`
+   |     Has type `tuple[int, str]`
+info: Operation fails because operator `<` is not supported between objects of type `str` and `int`
+
+
+error[unsupported-operator]: Unsupported `<` operation
+  --> src/mdtest_snippet.py:34:5
+   |
+34 |     var_int < fixed_int_str
+   |     -------^^^-------------
+   |     |         |
+   |     |         Has type `tuple[int, str]`
+   |     Has type `tuple[int, ...]`
+info: Operation fails because operator `<` is not supported between objects of type `int` and `str`
+
+
+error[unsupported-operator]: Unsupported `<` operation
+  --> src/mdtest_snippet.py:39:5
+   |
+39 |     var_str < fixed_int_str
+   |     -------^^^-------------
+   |     |         |
+   |     |         Has type `tuple[int, str]`
+   |     Has type `tuple[str, ...]`
+info: Operation fails because operator `<` is not supported between objects of type `str` and `int`
 ```
 
 ### Supported Comparisons
@@ -414,8 +657,6 @@ def _(a: tuple[int, ...], b: tuple[int, ...], c: tuple[bool, ...]):
 
 ### Tuples with Prefixes and Suffixes
 
-<!-- snapshot-diagnostics -->
-
 Variable-length tuples with prefixes and suffixes are also checked.
 
 ```toml
@@ -429,8 +670,20 @@ def _(
     prefix_str_var_int: tuple[str, *tuple[int, ...]],
 ):
     # Prefix `int` vs. prefix `str` are not comparable.
-    # error: [unsupported-operator]
+    # snapshot: unsupported-operator
     prefix_int_var_str < prefix_str_var_int
+```
+
+```snapshot
+error[unsupported-operator]: Unsupported `<` operation
+ --> src/mdtest_snippet.py:7:5
+  |
+7 |     prefix_int_var_str < prefix_str_var_int
+  |     ------------------^^^------------------
+  |     |                    |
+  |     |                    Has type `tuple[str, *tuple[int, ...]]`
+  |     Has type `tuple[int, *tuple[str, ...]]`
+info: Operation fails because operator `<` is not supported between objects of type `int` and `str`
 ```
 
 Tuples with compatible prefixes/suffixes are allowed.
@@ -444,9 +697,70 @@ def _(
     reveal_type(prefix_int_var_int < prefix_int_var_bool)  # revealed: bool
 ```
 
-## Chained comparisons with elements that incorrectly implement `__bool__`
+## Equality with sequences
 
-<!-- snapshot-diagnostics -->
+A `Sequence[object]` can be an empty or nonempty tuple. Both equality and inequality comparisons
+therefore have unknown results:
+
+```py
+from collections.abc import Sequence
+
+def _(value: Sequence[object]):
+    reveal_type(value == ())  # revealed: bool
+    reveal_type(() == value)  # revealed: bool
+    reveal_type(value != ())  # revealed: bool
+    reveal_type(() != value)  # revealed: bool
+
+    reveal_type(value == (1,))  # revealed: bool
+```
+
+The operand types can overlap without either being a subtype of the other. For example, `(1,)`
+inhabits both `Sequence[int]` and `tuple[int | str]`, so these comparisons also have unknown
+results:
+
+```py
+def _(value: Sequence[int], other: tuple[int | str]):
+    reveal_type(value == other)  # revealed: bool
+    reveal_type(other == value)  # revealed: bool
+```
+
+## Equality with tuple subclasses
+
+A `Base` value can be a `Child` instance, so comparing them has an unknown result despite their
+different inherited equality methods:
+
+```py
+class Base: ...
+class Child(tuple[int, ...], Base): ...
+
+def _(value: Base, child: Child):
+    reveal_type(value == child)  # revealed: bool
+    reveal_type(child == value)  # revealed: bool
+```
+
+For unrelated operand classes, the default equality semantics still ignore possible subclasses with
+different equality methods:
+
+```py
+def _(value: Base, other: tuple[int, ...]):
+    reveal_type(value == other)  # revealed: Literal[False]
+```
+
+## Comparisons with truthy strings
+
+A nonempty string cannot compare equal to an integer. Truthiness narrowing preserves this result
+when equality is used for tuple comparisons or membership tests:
+
+```py
+def _(text: str):
+    if text:
+        reveal_type((1,) == (text,))  # revealed: Literal[False]
+        reveal_type((text,) == (1,))  # revealed: Literal[False]
+        reveal_type(text in (1,))  # revealed: Literal[False]
+        reveal_type(1 in (text,))  # revealed: Literal[False]
+```
+
+## Chained comparisons with elements that incorrectly implement `__bool__`
 
 For an operation `A() < A()` to succeed at runtime, the `A.__lt__` method does not necessarily need
 to return an object that is convertible to a `bool`. However, the return type _does_ need to be
@@ -476,15 +790,22 @@ class Comparable:
 a = (1, Comparable())
 b = (1, Comparable())
 
-# error: [unsupported-bool-conversion]
+# snapshot: unsupported-bool-conversion
 a < b < b
 
 a < b  # fine
 ```
 
-## Equality with elements that incorrectly implement `__bool__`
+```snapshot
+error[unsupported-bool-conversion]: Boolean conversion is not supported for type `NotBoolable | Literal[False]`
+  --> src/mdtest_snippet.py:15:1
+   |
+15 | a < b < b
+   | ^^^^^
+info: `__bool__` on `NotBoolable | Literal[False]` must be callable
+```
 
-<!-- snapshot-diagnostics -->
+## Equality with elements that incorrectly implement `__bool__`
 
 Python does not generally attempt to coerce the result of `==` and `!=` operations between two
 arbitrary objects to a `bool`, but a comparison of tuples will fail if the result of comparing any
@@ -495,12 +816,100 @@ class NotBoolable:
     __bool__: None = None
 
 class A:
-    # error: [invalid-method-override]
+    # snapshot: incompatible-method-override
     def __eq__(self, other) -> NotBoolable:
         return NotBoolable()
 
-# error: [unsupported-bool-conversion]
-(A(),) == (A(),)
+# snapshot: unsupported-bool-conversion
+reveal_type((A(),) == (A(),))  # revealed: bool
+# snapshot: unsupported-bool-conversion
+reveal_type((A(), "x") == (A(), "y"))  # revealed: Literal[False]
+# snapshot: unsupported-bool-conversion
+reveal_type((A(),) != (A(), 0))  # revealed: Literal[True]
+```
+
+```snapshot
+error[incompatible-method-override]: Invalid override of method `__eq__`
+   --> src/mdtest_snippet.py:6:9
+    |
+  6 |     def __eq__(self, other) -> NotBoolable:
+    |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Definition is incompatible with `object.__eq__`
+    |
+   ::: stdlib/builtins.pyi:150:9
+    |
+150 |     def __eq__(self, value: object, /) -> bool: ...
+    |         -------------------------------------- `object.__eq__` defined here
+info: incompatible return types: `NotBoolable` is not assignable to `bool`
+info: This violates the Liskov Substitution Principle
+help: It is recommended for `__eq__` to work with arbitrary objects, for example:
+help: 
+help:     def __eq__(self, other: object) -> bool:
+help:         if not isinstance(other, A):
+help:             return False
+help:         return <logic to compare two `A` instances>
+help: 
+
+
+error[unsupported-bool-conversion]: Boolean conversion is not supported for type `NotBoolable`
+  --> src/mdtest_snippet.py:10:13
+   |
+10 | reveal_type((A(),) == (A(),))  # revealed: bool
+   |             ^^^^^^^^^^^^^^^^
+info: `__bool__` on `NotBoolable` must be callable
+
+
+error[unsupported-bool-conversion]: Boolean conversion is not supported for type `NotBoolable`
+  --> src/mdtest_snippet.py:12:13
+   |
+12 | reveal_type((A(), "x") == (A(), "y"))  # revealed: Literal[False]
+   |             ^^^^^^^^^^^^^^^^^^^^^^^^
+info: `__bool__` on `NotBoolable` must be callable
+
+
+error[unsupported-bool-conversion]: Boolean conversion is not supported for type `NotBoolable`
+  --> src/mdtest_snippet.py:14:13
+   |
+14 | reveal_type((A(),) != (A(), 0))  # revealed: Literal[True]
+   |             ^^^^^^^^^^^^^^^^^^
+info: `__bool__` on `NotBoolable` must be callable
+```
+
+Tuple identity comparisons do not compare elements and therefore do not coerce their equality
+results to `bool`:
+
+```py
+def tuple_identity(left: tuple[A], right: tuple[A]) -> None:
+    reveal_type(left is right)  # revealed: bool
+    reveal_type(left is not right)  # revealed: bool
+```
+
+## Recursive tuple aliases
+
+Ordering can be determined by the first unequal element, even when a later element is recursive.
+Membership can likewise be established by a known element of the tuple.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from typing import Literal
+
+Implicit = tuple[Literal[1], "Implicit | None"]
+type Explicit = tuple[Literal[1], Explicit | None]
+
+def implicit(value: Implicit):
+    reveal_type(value < (2, None))  # revealed: Literal[True]
+    reveal_type(value > (2, None))  # revealed: Literal[False]
+    reveal_type((2, None) > value)  # revealed: Literal[True]
+    reveal_type(1 in value)  # revealed: Literal[True]
+
+def explicit(value: Explicit):
+    reveal_type(value < (2, None))  # revealed: Literal[True]
+    reveal_type(value > (2, None))  # revealed: Literal[False]
+    reveal_type((2, None) > value)  # revealed: Literal[True]
+    reveal_type(1 in value)  # revealed: Literal[True]
 ```
 
 ## Recursive NamedTuple
@@ -514,4 +923,28 @@ class Node(NamedTuple):
 
 def _(n: Node):
     reveal_type(n.parent is n)  # revealed: bool
+```
+
+While membership compares a `Needle` with `First`, it encounters a recursive comparison with
+`Second`. Comparing `Second` directly establishes that the children differ because `First` and
+`Needle` have different tags.
+
+```py
+from typing import Literal
+
+class Needle(NamedTuple):
+    child: Needle | Literal["needle"]
+    tag: Literal[1]
+
+class First(NamedTuple):
+    child: Second | Literal["candidate"]
+    tag: Literal[0]
+
+class Second(NamedTuple):
+    child: First | Literal["candidate"]
+    tag: Literal[1]
+
+def membership(needle: Needle, first: First, second: Second) -> None:
+    reveal_type(needle in (first, second))  # revealed: Literal[False]
+    reveal_type(needle in (second, first))  # revealed: Literal[False]
 ```

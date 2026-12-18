@@ -3,7 +3,7 @@
 import bz2
 import io
 import sys
-from _typeshed import ReadableBuffer, StrOrBytesPath, StrPath, SupportsRead, WriteableBuffer
+from _typeshed import FileDescriptorOrPath, FloatInt, ReadableBuffer, StrOrBytesPath, StrPath, SupportsRead, WriteableBuffer
 from builtins import list as _list  # aliases to avoid name clashes with fields named "type" or "list"
 from collections.abc import Callable, Iterable, Iterator, Mapping
 from gzip import _ReadableFileobj as _GzipReadableFileobj, _WritableFileobj as _GzipWritableFileobj
@@ -155,8 +155,17 @@ class TarFile:
             errorlevel: Literal[0, 1, 2] | None = None,  # default 1
             copybufsize: int | None = None,  # undocumented
             stream: bool = False,
-            mtime: float | None = None,
-        ) -> None: ...
+            mtime: FloatInt | None = None,
+        ) -> None:
+            """Open an (uncompressed) tar archive 'name'. 'mode' is either 'r' to
+            read from an existing archive, 'a' to append data to an existing
+            file or 'w' to create a new file overwriting an existing one. 'mode'
+            defaults to 'r'.
+            If 'fileobj' is given, it is used for reading or writing data. If it
+            can be determined, 'mode' is overridden by 'fileobj's mode.
+            'fileobj' is not closed, when TarFile is closed.
+            """
+
     elif sys.version_info >= (3, 13):
         def __init__(
             self,
@@ -183,6 +192,7 @@ class TarFile:
             can be determined, 'mode' is overridden by 'fileobj's mode.
             'fileobj' is not closed, when TarFile is closed.
             """
+
     else:
         def __init__(
             self,
@@ -435,7 +445,7 @@ class TarFile:
         pax_headers: Mapping[str, str] | None = ...,
         debug: Literal[0, 1, 2, 3] | None = None,  # default 0
         errorlevel: Literal[0, 1, 2] | None = None,  # default 1
-        preset: Literal[0, 1, 2, 3, 4, 5, 6, 7, 8, 9] | None = ...,
+        preset: int | None = ...,
     ) -> Self: ...
     @overload
     @classmethod
@@ -455,7 +465,7 @@ class TarFile:
         pax_headers: Mapping[str, str] | None = ...,
         debug: Literal[0, 1, 2, 3] | None = None,  # default 0
         errorlevel: Literal[0, 1, 2] | None = None,  # default 1
-        preset: Literal[0, 1, 2, 3, 4, 5, 6, 7, 8, 9] | None = ...,
+        preset: int | None = ...,
     ) -> Self: ...
     if sys.version_info >= (3, 14):
         @overload
@@ -777,6 +787,7 @@ class TarFile:
         """Open lzma compressed tar archive name for reading or writing.
         Appending is not allowed.
         """
+
     if sys.version_info >= (3, 14):
         @overload
         @classmethod
@@ -840,10 +851,11 @@ class TarFile:
         """
 
     def list(self, verbose: bool = True, *, members: Iterable[TarInfo] | None = None) -> None:
-        """Print a table of contents to sys.stdout. If 'verbose' is False, only
-        the names of the members are printed. If it is True, an 'ls -l'-like
-        output is produced. 'members' is optional and must be a subset of the
-        list returned by getmembers().
+        """Print a table of contents to sys.stdout.
+
+        If 'verbose' is False, only the names of the members are printed.
+        If it is True, an 'ls -l'-like output is produced.  'members' is
+        optional and must be a subset of the list returned by getmembers().
         """
 
     def next(self) -> TarInfo | None:
@@ -851,6 +863,7 @@ class TarFile:
         TarFile is opened for reading. Return None if there is no more
         available.
         """
+
     # Calling this method without `filter` is deprecated, but it may be set either on the class or in an
     # individual call, so we can't mark it as @deprecated here.
     def extractall(
@@ -873,6 +886,7 @@ class TarFile:
         It can return a changed TarInfo or None to skip the member.
         String names of common filters are accepted.
         """
+
     # Same situation as for `extractall`.
     def extract(
         self,
@@ -987,10 +1001,12 @@ class TarFile:
         """
 
     def addfile(self, tarinfo: TarInfo, fileobj: SupportsRead[bytes] | None = None) -> None:
-        """Add the TarInfo object 'tarinfo' to the archive. If 'tarinfo' represents
-        a non zero-size regular file, the 'fileobj' argument should be a binary file,
-        and tarinfo.size bytes are read from it and added to the archive.
-        You can create TarInfo objects directly, or by using gettarinfo().
+        """Add the TarInfo object 'tarinfo' to the archive.
+
+        If 'tarinfo' represents a non zero-size regular file, the 'fileobj'
+        argument should be a binary file, and tarinfo.size bytes are read
+        from it and added to the archive. You can create TarInfo objects
+        directly, or by using gettarinfo().
         """
 
     def gettarinfo(
@@ -1052,7 +1068,7 @@ mode:
 'w|zst'      open a zstd compressed stream for writing
 """
 
-def is_tarfile(name: StrOrBytesPath | IO[bytes]) -> bool:
+def is_tarfile(name: FileDescriptorOrPath | IO[bytes]) -> bool:
     """Return True if name points to a tar archive that we
     are able to handle, else return False.
 
@@ -1135,11 +1151,8 @@ class TarInfo:
         "_link_target",
     )
     name: str
-    path: str
-    """In pax headers, "name" is called "path"."""
-
     size: int
-    mtime: int | float
+    mtime: float | int
     chksum: int
     devmajor: int
     devminor: int
@@ -1160,10 +1173,10 @@ class TarInfo:
         """
 
     @property
-    @deprecated("Deprecated since Python 3.13; will be removed in Python 3.16.")
+    @deprecated("Deprecated; will be removed in Python 3.16.")
     def tarfile(self) -> TarFile | None: ...
     @tarfile.setter
-    @deprecated("Deprecated since Python 3.13; will be removed in Python 3.16.")
+    @deprecated("Deprecated; will be removed in Python 3.16.")
     def tarfile(self, tarfile: TarFile | None) -> None: ...
 
     @classmethod
@@ -1181,6 +1194,12 @@ class TarInfo:
         """
 
     @property
+    def path(self) -> str:
+        """In pax headers, "name" is called "path"."""
+    @path.setter
+    def path(self, name: str) -> None: ...
+
+    @property
     def linkpath(self) -> str:
         """In pax headers, "linkname" is called "linkpath"."""
     @linkpath.setter
@@ -1190,7 +1209,7 @@ class TarInfo:
         self,
         *,
         name: str = ...,
-        mtime: float = ...,
+        mtime: FloatInt = ...,
         mode: int = ...,
         linkname: str = ...,
         uid: int = ...,

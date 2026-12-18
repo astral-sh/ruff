@@ -1,6 +1,6 @@
 import ssl
 import sys
-from _typeshed import ReadableBuffer, StrPath
+from _typeshed import FloatInt, ReadableBuffer, StrPath
 from collections.abc import Awaitable, Callable, Iterable, Sequence, Sized
 from types import ModuleType
 from typing import Any, Protocol, SupportsIndex, TypeAlias, type_check_only
@@ -33,7 +33,7 @@ async def open_connection(
     port: int | str | None = None,
     *,
     limit: int = 65536,
-    ssl_handshake_timeout: float | None = None,
+    ssl_handshake_timeout: FloatInt | None = None,
     **kwds: Any,
 ) -> tuple[StreamReader, StreamWriter]:
     """A wrapper for create_connection() returning a (reader, writer) pair.
@@ -60,7 +60,7 @@ async def start_server(
     port: int | str | None = None,
     *,
     limit: int = 65536,
-    ssl_handshake_timeout: float | None = None,
+    ssl_handshake_timeout: FloatInt | None = None,
     **kwds: Any,
 ) -> Server:
     """Start a socket server, call back for each client connected.
@@ -159,21 +159,24 @@ class StreamWriter:
           w.write(data)
           await w.drain()
         """
+
     if sys.version_info >= (3, 12):
         async def start_tls(
             self,
             sslcontext: ssl.SSLContext,
             *,
             server_hostname: str | None = None,
-            ssl_handshake_timeout: float | None = None,
-            ssl_shutdown_timeout: float | None = None,
+            ssl_handshake_timeout: FloatInt | None = None,
+            ssl_shutdown_timeout: FloatInt | None = None,
         ) -> None:
             """Upgrade an existing stream-based connection to TLS."""
+
     elif sys.version_info >= (3, 11):
         async def start_tls(
-            self, sslcontext: ssl.SSLContext, *, server_hostname: str | None = None, ssl_handshake_timeout: float | None = None
+            self, sslcontext: ssl.SSLContext, *, server_hostname: str | None = None, ssl_handshake_timeout: FloatInt | None = None
         ) -> None:
             """Upgrade an existing stream-based connection to TLS."""
+
     if sys.version_info >= (3, 13):
         def __del__(self, warnings: ModuleType = ...) -> None: ...
     elif sys.version_info >= (3, 11):
@@ -190,22 +193,22 @@ class StreamReader:
 
     def feed_data(self, data: Iterable[SupportsIndex]) -> None: ...
     async def readline(self) -> bytes:
-        """Read chunk of data from the stream until newline (b'
-        ') is found.
+        """Read chunk of data from the stream until newline (b'\\n') is found.
 
-                On success, return chunk that ends with newline. If only partial
-                line can be read due to EOF, return incomplete line without
-                terminating newline. When EOF was reached while no bytes read, empty
-                bytes object is returned.
+        On success, return chunk that ends with newline.  If only partial
+        line can be read due to EOF, return incomplete line without
+        terminating newline.  When EOF was reached while no bytes read,
+        empty bytes object is returned.
 
-                If limit is reached, ValueError will be raised. In that case, if
-                newline was found, complete line including newline will be removed
-                from internal buffer. Else, internal buffer will be cleared. Limit is
-                compared against part of the line without newline.
+        If limit is reached, ValueError will be raised.  In that case, if
+        newline was found, complete line including newline will be removed
+        from internal buffer.  Else, internal buffer will be cleared.
+        Limit is compared against part of the line without newline.
 
-                If stream was paused, this function will automatically resume it if
-                needed.
+        If stream was paused, this function will automatically resume it if
+        needed.
         """
+
     if sys.version_info >= (3, 13):
         async def readuntil(self, separator: _ReaduntilBuffer | tuple[_ReaduntilBuffer, ...] = b"\n") -> bytes:
             """Read data from the stream until ``separator`` is found.
@@ -233,6 +236,7 @@ class StreamReader:
             the shortest possible separator is considered to be the one that
             matched.
             """
+
     else:
         async def readuntil(self, separator: _ReaduntilBuffer = b"\n") -> bytes:
             """Read data from the stream until ``separator`` is found.

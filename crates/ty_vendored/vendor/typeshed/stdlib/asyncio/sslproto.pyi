@@ -1,5 +1,6 @@
 import ssl
 import sys
+from _typeshed import FloatInt
 from collections import deque
 from collections.abc import Callable
 from enum import Enum
@@ -184,6 +185,7 @@ class _SSLProtocolTransport(transports._FlowControlMixin, transports.Transport):
 
     def can_write_eof(self) -> Literal[False]:
         """Return True if this transport supports write_eof(), False if not."""
+
     if sys.version_info >= (3, 11):
         def get_write_buffer_limits(self) -> tuple[int, int]: ...
         def get_read_buffer_limits(self) -> tuple[int, int]: ...
@@ -258,7 +260,7 @@ class SSLProtocol(_SSLProtocolBase):
             server_hostname: str | None = None,
             call_connection_made: bool = True,
             ssl_handshake_timeout: int | None = None,
-            ssl_shutdown_timeout: float | None = None,
+            ssl_shutdown_timeout: FloatInt | None = None,
         ) -> None: ...
     else:
         def __init__(

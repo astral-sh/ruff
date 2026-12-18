@@ -1,0 +1,41 @@
+---
+source: crates/ruff_linter/src/rules/pandas_vet/mod.rs
+---
+PD002 [*] `inplace=True` should be avoided; it has inconsistent behavior
+ --> PD002.py:6:5
+  |
+5 | x.drop(
+6 |     inplace=True,
+  |     ^^^^^^^^^^^^
+7 |     columns=["a"],
+8 |     axis=1,
+  |
+help: Assign to variable; remove `inplace` arg
+  |
+4 |
+  - x.drop(
+  -     inplace=True,
+5 + x = x.drop(
+6 |     columns=["a"],
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+PD002 [*] `inplace=True` should be avoided; it has inconsistent behavior
+  --> PD002.py:13:9
+   |
+11 | if True:
+12 |     x.drop(
+13 |         inplace=True,
+   |         ^^^^^^^^^^^^
+14 |         columns=["a"],
+15 |         axis=1,
+   |
+help: Assign to variable; remove `inplace` arg
+   |
+11 | if True:
+   -     x.drop(
+   -         inplace=True,
+12 +     x = x.drop(
+13 |         columns=["a"],
+   |
+note: This is an unsafe fix and may change runtime behavior

@@ -1,13 +1,11 @@
 use std::borrow::Cow;
 
-use lsp_types::request::DocumentSymbolRequest;
-use lsp_types::{DocumentSymbol, DocumentSymbolParams, SymbolInformation, Url};
-use ruff_db::files::File;
+use lsp_types::DocumentSymbolRequest;
+use lsp_types::{DocumentSymbol, DocumentSymbolParams, Uri};
 use ty_ide::{HierarchicalSymbols, SymbolId, SymbolInfo, document_symbols};
-use ty_project::ProjectDatabase;
+use ty_project::{ProjectDatabase, SemanticDb as _};
 
-use crate::Db;
-use crate::document::{PositionEncoding, ToRangeExt};
+use crate::document::{RangeConverter, cell_content_range};
 use crate::server::api::symbols::{convert_symbol_kind, convert_to_lsp_symbol_information};
 use crate::server::api::traits::{
     BackgroundDocumentRequestHandler, RequestHandler, RetriableRequestHandler,
@@ -22,7 +20,7 @@ impl RequestHandler for DocumentSymbolRequestHandler {
 }
 
 impl BackgroundDocumentRequestHandler for DocumentSymbolRequestHandler {
-    fn document_url(params: &DocumentSymbolParams) -> Cow<'_, Url> {
+    fn document_uri(params: &DocumentSymbolParams) -> Cow<'_, Uri> {
         Cow::Borrowed(&params.text_document.uri)
     }
 
@@ -39,47 +37,56 @@ impl BackgroundDocumentRequestHandler for DocumentSymbolRequestHandler {
             return Ok(None);
         }
 
-        let Some(file) = snapshot.to_notebook_or_file(db) else {
+        let Some(file) = snapshot.document().to_notebook_or_file(db) else {
             return Ok(None);
         };
+
+        let cell_range = cell_content_range(db, file, snapshot.document().uri());
+        if snapshot.document().is_cell() && cell_range.is_none() {
+            return Ok(None);
+        }
 
         // Check if the client supports hierarchical document symbols
         let supports_hierarchical = snapshot
             .resolved_client_capabilities()
             .supports_hierarchical_document_symbols();
 
-        let symbols = document_symbols(db, file);
+        let symbols = document_symbols(db, db.program_file(file));
         if symbols.is_empty() {
             return Ok(None);
         }
 
         if supports_hierarchical {
+            let ranges = RangeConverter::new(db, file, snapshot.encoding());
             let symbols = symbols.to_hierarchical();
-            let lsp_symbols: Vec<DocumentSymbol> = symbols
+            let lsp_symbols = symbols
                 .iter()
+                .filter(|(_, symbol)| {
+                    cell_range.is_none_or(|cell| cell.contains_range(symbol.full_range))
+                })
                 .filter_map(|(id, symbol)| {
-                    convert_to_lsp_document_symbol(
-                        db,
-                        file,
-                        &symbols,
-                        id,
-                        symbol,
-                        snapshot.encoding(),
-                    )
+                    convert_to_lsp_document_symbol(&ranges, &symbols, id, symbol)
                 })
                 .collect();
 
-            Ok(Some(lsp_types::DocumentSymbolResponse::Nested(lsp_symbols)))
+            Ok(Some(lsp_types::DocumentSymbolResponse::DocumentSymbolList(
+                lsp_symbols,
+            )))
         } else {
             // Return flattened symbols as SymbolInformation
-            let lsp_symbols: Vec<SymbolInformation> = symbols
+            let lsp_symbols = symbols
                 .iter()
+                .filter(|(_, symbol)| {
+                    cell_range.is_none_or(|cell| cell.contains_range(symbol.full_range))
+                })
                 .filter_map(|(_, symbol)| {
                     convert_to_lsp_symbol_information(db, file, symbol, snapshot.encoding())
                 })
                 .collect();
 
-            Ok(Some(lsp_types::DocumentSymbolResponse::Flat(lsp_symbols)))
+            Ok(Some(
+                lsp_types::DocumentSymbolResponse::SymbolInformationList(lsp_symbols),
+            ))
         }
     }
 }
@@ -87,12 +94,10 @@ impl BackgroundDocumentRequestHandler for DocumentSymbolRequestHandler {
 impl RetriableRequestHandler for DocumentSymbolRequestHandler {}
 
 fn convert_to_lsp_document_symbol(
-    db: &dyn Db,
-    file: File,
+    ranges: &RangeConverter<'_>,
     symbols: &HierarchicalSymbols,
     id: SymbolId,
     symbol: SymbolInfo<'_>,
-    encoding: PositionEncoding,
 ) -> Option<DocumentSymbol> {
     let symbol_kind = convert_symbol_kind(symbol.kind);
 
@@ -103,19 +108,13 @@ fn convert_to_lsp_document_symbol(
         tags: None,
         #[allow(deprecated)]
         deprecated: None,
-        range: symbol
-            .full_range
-            .to_lsp_range(db, file, encoding)?
-            .local_range(),
-        selection_range: symbol
-            .name_range
-            .to_lsp_range(db, file, encoding)?
-            .local_range(),
+        range: ranges.to_local_range(symbol.full_range)?,
+        selection_range: ranges.to_local_range(symbol.name_range)?,
         children: Some(
             symbols
                 .children(id)
                 .filter_map(|(child_id, child)| {
-                    convert_to_lsp_document_symbol(db, file, symbols, child_id, child, encoding)
+                    convert_to_lsp_document_symbol(ranges, symbols, child_id, child)
                 })
                 .collect(),
         ),

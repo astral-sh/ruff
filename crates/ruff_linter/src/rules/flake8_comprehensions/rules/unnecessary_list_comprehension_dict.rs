@@ -3,6 +3,7 @@ use ruff_python_ast::{self as ast, Expr, Keyword};
 use ruff_text_size::Ranged;
 
 use crate::checkers::ast::Checker;
+use crate::codes::Category;
 use crate::rules::flake8_comprehensions::fixes;
 use crate::{AlwaysFixableViolation, Fix};
 
@@ -12,8 +13,9 @@ use crate::rules::flake8_comprehensions::helpers;
 /// Checks for unnecessary list comprehensions.
 ///
 /// ## Why is this bad?
-/// It's unnecessary to use a list comprehension inside a call to `dict()`,
-/// since there is an equivalent comprehension for this type.
+/// Passing a list comprehension to `dict()` builds a temporary list and then
+/// iterates over it to build the dictionary. A dictionary comprehension builds
+/// the dictionary directly, avoiding the extra allocation and iteration.
 ///
 /// ## Example
 /// ```python
@@ -29,7 +31,7 @@ use crate::rules::flake8_comprehensions::helpers;
 /// This rule's fix is marked as unsafe, as it may occasionally drop comments
 /// when rewriting the call. In most cases, though, comments will be preserved.
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.58")]
+#[violation_metadata(stable_since = "v0.0.58", category = Category::Performance)]
 pub(crate) struct UnnecessaryListComprehensionDict;
 
 impl AlwaysFixableViolation for UnnecessaryListComprehensionDict {

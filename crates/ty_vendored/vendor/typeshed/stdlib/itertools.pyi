@@ -38,7 +38,7 @@ from typing_extensions import Self, disjoint_base
 
 _T = TypeVar("_T")
 _S = TypeVar("_S")
-_N = TypeVar("_N", int, float, SupportsFloat, SupportsInt, SupportsIndex, SupportsComplex)
+_N = TypeVar("_N", float, int, SupportsFloat, SupportsInt, SupportsIndex, SupportsComplex)
 _T_co = TypeVar("_T_co", covariant=True)
 _S_co = TypeVar("_S_co", covariant=True)
 _T1 = TypeVar("_T1")
@@ -150,14 +150,16 @@ class chain(Generic[_T]):
         """Alternative chain() constructor taking a single iterable argument that evaluates lazily."""
 
     def __class_getitem__(cls, item: Any, /) -> GenericAlias:
-        """See PEP 585"""
+        """chain is generic over the type of its contents.
+        This is the union of the types of the input iterable contents.
+        """
 
 @disjoint_base
 class compress(Generic[_T]):
     """Return data elements corresponding to true selector elements.
 
-    Forms a shorter iterator from selected data elements using the selectors to
-    choose the data elements.
+    Forms a shorter iterator from selected data elements using the selectors
+    to choose the data elements.
     """
 
     def __new__(cls, data: Iterable[_T], selectors: Iterable[Any]) -> Self: ...

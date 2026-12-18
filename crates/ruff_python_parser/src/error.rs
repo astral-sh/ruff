@@ -30,7 +30,7 @@ impl std::error::Error for ParseError {
 
 impl fmt::Display for ParseError {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "{} at byte range {:?}", &self.error, self.location)
+        write!(f, "{} at byte range {:?}", self.error, self.location)
     }
 }
 
@@ -82,8 +82,8 @@ impl std::fmt::Display for InterpolatedStringErrorType {
             Self::UnclosedLbrace => write!(f, "expecting `}}`"),
             Self::InvalidConversionFlag => write!(f, "invalid conversion character"),
             Self::SingleRbrace => write!(f, "single `}}` is not allowed"),
-            Self::UnterminatedString => write!(f, "unterminated string"),
-            Self::UnterminatedTripleQuotedString => write!(f, "unterminated triple-quoted string"),
+            Self::UnterminatedString => write!(f, "missing closing quote"),
+            Self::UnterminatedTripleQuotedString => write!(f, "missing closing triple quotes"),
             Self::LambdaWithoutParentheses => {
                 write!(f, "lambda expressions are not allowed without parentheses")
             }
@@ -129,15 +129,19 @@ pub enum ParseErrorType {
     UnparenthesizedTupleExpression,
     /// An unparenthesized generator expression was found where it is not allowed.
     UnparenthesizedGeneratorExpression,
+    /// An unparenthesized yield expression was found where it is not allowed.
+    UnparenthesizedYieldExpression,
+    /// An unparenthesized yield expression was used as a generator element.
+    YieldAsGeneratorElement,
 
     /// An invalid usage of a lambda expression was found.
     InvalidLambdaExpressionUsage,
-    /// An invalid usage of a yield expression was found.
-    InvalidYieldExpressionUsage,
     /// An invalid usage of a starred expression was found.
     InvalidStarredExpressionUsage,
     /// A star pattern was found outside a sequence pattern.
     InvalidStarPatternUsage,
+    /// An underscore was used as a binding target in a match pattern.
+    InvalidMatchPatternTarget,
 
     /// A parameter was found after a vararg.
     ParamAfterVarKeywordParam,
@@ -145,9 +149,6 @@ pub enum ParseErrorType {
     NonDefaultParamAfterDefaultParam,
     /// A default value was found for a `*` or `**` parameter.
     VarParameterWithDefault,
-
-    /// A keyword argument was repeated.
-    DuplicateKeywordArgumentError(String),
 
     /// An invalid expression was found in the assignment target.
     InvalidAssignmentTarget,
@@ -176,9 +177,9 @@ pub enum ParseErrorType {
 
     /// Expected one or more keyword parameter after `*` separator.
     ExpectedKeywordParam,
-    /// Expected a real number for a complex literal pattern.
+    /// Expected an unparenthesized real number in a complex literal pattern.
     ExpectedRealNumber,
-    /// Expected an imaginary number for a complex literal pattern.
+    /// Expected an unparenthesized imaginary number in a complex literal pattern.
     ExpectedImaginaryNumber,
     /// Expected an expression at the current parser location.
     ExpectedExpression,
@@ -203,9 +204,6 @@ pub enum ParseErrorType {
     TStringError(InterpolatedStringErrorType),
     /// Parser encountered an error during lexing.
     Lexical(LexicalErrorType),
-
-    /// Parser aborted because [`crate::ParseOptions::max_recursion_depth`] was exceeded.
-    RecursionLimitExceeded,
 }
 
 impl ParseErrorType {
@@ -258,9 +256,12 @@ impl std::fmt::Display for ParseErrorType {
             ParseErrorType::UnparenthesizedGeneratorExpression => {
                 f.write_str("Unparenthesized generator expression cannot be used here")
             }
-            ParseErrorType::InvalidYieldExpressionUsage => {
-                f.write_str("Yield expression cannot be used here")
+            ParseErrorType::UnparenthesizedYieldExpression => {
+                f.write_str("Unparenthesized yield expression cannot be used here")
             }
+            ParseErrorType::YieldAsGeneratorElement => f.write_str(
+                "Unexpected `yield` before the first `for` clause in a generator expression",
+            ),
             ParseErrorType::InvalidLambdaExpressionUsage => {
                 f.write_str("Lambda expression cannot be used here")
             }
@@ -302,12 +303,13 @@ impl std::fmt::Display for ParseErrorType {
             ParseErrorType::InvalidStarPatternUsage => {
                 f.write_str("Star pattern cannot be used here")
             }
+            ParseErrorType::InvalidMatchPatternTarget => f.write_str("cannot use '_' as a target"),
             ParseErrorType::ExpectedRealNumber => {
-                f.write_str("Expected a real number in complex literal pattern")
+                f.write_str("Expected an unparenthesized real number in a complex literal pattern")
             }
-            ParseErrorType::ExpectedImaginaryNumber => {
-                f.write_str("Expected an imaginary number in complex literal pattern")
-            }
+            ParseErrorType::ExpectedImaginaryNumber => f.write_str(
+                "Expected an unparenthesized imaginary number in a complex literal pattern",
+            ),
             ParseErrorType::ExpectedExpression => f.write_str("Expected an expression"),
             ParseErrorType::UnexpectedIndentation => f.write_str("Unexpected indentation"),
             ParseErrorType::InvalidAssignmentTarget => f.write_str("Invalid assignment target"),
@@ -321,9 +323,6 @@ impl std::fmt::Display for ParseErrorType {
                 f.write_str("Invalid augmented assignment target")
             }
             ParseErrorType::InvalidDeleteTarget => f.write_str("Invalid delete target"),
-            ParseErrorType::DuplicateKeywordArgumentError(arg_name) => {
-                write!(f, "Duplicate keyword argument {arg_name:?}")
-            }
             ParseErrorType::UnexpectedIpythonEscapeCommand => {
                 f.write_str("IPython escape commands are only allowed in `Mode::Ipython`")
             }
@@ -336,7 +335,6 @@ impl std::fmt::Display for ParseErrorType {
             ParseErrorType::UnexpectedExpressionToken => {
                 write!(f, "Unexpected token at the end of an expression")
             }
-            ParseErrorType::RecursionLimitExceeded => f.write_str("Source is too deeply nested"),
         }
     }
 }
@@ -955,6 +953,17 @@ pub enum UnsupportedSyntaxErrorKind {
     ///
     /// [PEP 750]: https://peps.python.org/pep-0750/
     TemplateStrings,
+
+    /// Represents the use of a unary plus in a `match` literal pattern before Python 3.15.
+    ///
+    /// Before 3.15, unary minus was allowed but not plus:
+    ///
+    /// ```python
+    /// match foo:
+    ///     case -1: ...  # okay
+    ///     case +1: ...  # error before 3.15
+    /// ```
+    UnaryPlusMatchPattern,
 }
 
 impl Display for UnsupportedSyntaxError {
@@ -1052,6 +1061,9 @@ impl Display for UnsupportedSyntaxError {
                 "Multiple exception types must be parenthesized"
             }
             UnsupportedSyntaxErrorKind::TemplateStrings => "Cannot use t-strings",
+            UnsupportedSyntaxErrorKind::UnaryPlusMatchPattern => {
+                "Unary '+' is not allowed in a literal pattern"
+            }
         };
 
         write!(
@@ -1127,6 +1139,9 @@ impl UnsupportedSyntaxErrorKind {
                 Change::Added(PythonVersion::PY314)
             }
             UnsupportedSyntaxErrorKind::TemplateStrings => Change::Added(PythonVersion::PY314),
+            UnsupportedSyntaxErrorKind::UnaryPlusMatchPattern => {
+                Change::Added(PythonVersion::PY315)
+            }
         }
     }
 

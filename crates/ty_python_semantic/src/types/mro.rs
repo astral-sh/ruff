@@ -1,10 +1,10 @@
-use std::collections::VecDeque;
+use crate::Db;
+use crate::FxIndexMap;
+use crate::ProgramEnvironment;
 use std::ops::Deref;
 
-use indexmap::IndexMap;
-use rustc_hash::{FxBuildHasher, FxHashSet};
+use rustc_hash::FxHashSet;
 
-use crate::Db;
 use crate::types::class::{DynamicClassLiteral, DynamicEnumLiteral};
 use crate::types::class_base::ClassBase;
 use crate::types::generics::Specialization;
@@ -12,7 +12,7 @@ use crate::types::{
     ClassLiteral, ClassType, KnownInstanceType, SpecialFormType, StaticClassLiteral, Type,
 };
 
-use itertools::Itertools;
+use itertools::{Either, Itertools};
 
 /// The inferred method resolution order of a given class.
 ///
@@ -33,11 +33,12 @@ use itertools::Itertools;
 /// ```
 ///
 /// See [`ClassType::iter_mro`] for more details.
-#[derive(PartialEq, Eq, Clone, Debug, salsa::Update, get_size2::GetSize)]
+#[derive(PartialEq, Eq, Clone, Debug, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) struct Mro<'db>(Box<[ClassBase<'db>]>);
 
 impl<'db> Mro<'db> {
-    /// Attempt to resolve the MRO of a given class. Because we derive the MRO from the list of
+    /// Resolve a static class's ancestors in MRO order from the supplied base types. The iterator supplies the
+    /// class itself before requesting these entries. Because we derive the MRO from the list of
     /// base classes in the class definition, this operation is performed on a [class
     /// literal][StaticClassLiteral], not a [class type][ClassType]. (You can _also_ get the MRO of a
     /// class type, but this is done by first getting the MRO of the underlying class literal, and
@@ -46,16 +47,16 @@ impl<'db> Mro<'db> {
     /// In the event that a possible list of bases would (or could) lead to a `TypeError` being
     /// raised at runtime due to an unresolvable MRO, we infer the MRO of the class as being `[<the
     /// class in question>, Unknown, object]`. This seems most likely to reduce the possibility of
-    /// cascading errors elsewhere. (For a generic class, the first entry in this fallback MRO uses
-    /// the default specialization of the class's type variables.)
+    /// cascading errors elsewhere.
     ///
     /// (We emit a diagnostic warning about the runtime `TypeError` in
     /// [`super::infer::infer_scope_types`].)
-    pub(super) fn of_static_class(
+    pub(super) fn ancestors_of_static_class(
         db: &'db dyn Db,
         class_literal: StaticClassLiteral<'db>,
         specialization: Option<Specialization<'db>>,
-    ) -> Result<Self, StaticMroError<'db>> {
+        original_bases: &[Type<'db>],
+    ) -> Result<Box<[ClassBase<'db>]>, StaticMroError<'db>> {
         /// Possibly add `Generic` to the resolved bases list.
         ///
         /// This function is called in two cases:
@@ -87,17 +88,13 @@ impl<'db> Mro<'db> {
             resolved_bases.push(ClassBase::Generic);
         }
 
+        let env = &ProgramEnvironment::from_scope(class_literal.body_scope(db));
         let class = class_literal.apply_optional_specialization(db, specialization);
-
-        let original_bases = class_literal.explicit_bases(db);
 
         match original_bases {
             // `builtins.object` is the special case:
             // the only class in Python that has an MRO with length <2
-            [] if class.is_object(db) => Ok(Self::from([
-                // object is not generic, so the default specialization should be a no-op
-                ClassBase::Class(class),
-            ])),
+            [] if class.is_object(db) => Ok(Box::new([])),
 
             // All other classes in Python have an MRO with length >=2.
             // Even if a class has no explicit base classes,
@@ -115,13 +112,9 @@ impl<'db> Mro<'db> {
             [] => {
                 // e.g. `class Foo[T]: ...` implicitly has `Generic` inserted into its bases
                 if class.has_pep_695_type_params(db) {
-                    Ok(Self::from([
-                        ClassBase::Class(class),
-                        ClassBase::Generic,
-                        ClassBase::object(db),
-                    ]))
+                    Ok(Box::new([ClassBase::Generic, ClassBase::object(db, env)]))
                 } else {
-                    Ok(Self::from([ClassBase::Class(class), ClassBase::object(db)]))
+                    Ok(Box::new([ClassBase::object(db, env)]))
                 }
             }
 
@@ -141,8 +134,9 @@ impl<'db> Mro<'db> {
                             )
                     ) =>
             {
-                ClassBase::try_from_type(
+                ClassBase::try_from_explicit_base(
                     db,
+                    env,
                     *single_base,
                     Some(ClassLiteral::Static(class_literal)),
                 )
@@ -157,13 +151,11 @@ impl<'db> Mro<'db> {
                         if single_base.has_cyclic_mro(db) {
                             Err(StaticMroErrorKind::InheritanceCycle)
                         } else {
-                            Ok(std::iter::once(ClassBase::Class(class))
-                                .chain(single_base.mro(db, specialization))
-                                .collect())
+                            Ok(single_base.mro(db, env, specialization).collect())
                         }
                     },
                 )
-                .map_err(|err| err.into_mro_error(db, class))
+                .map_err(|err| err.into_mro_error(db, env))
             }
 
             // The class has multiple explicit bases.
@@ -187,8 +179,9 @@ impl<'db> Mro<'db> {
                             &original_bases[i + 1..],
                         );
                     } else {
-                        match ClassBase::try_from_type(
+                        match ClassBase::try_from_explicit_base(
                             db,
+                            env,
                             *base,
                             Some(ClassLiteral::Static(class_literal)),
                         ) {
@@ -201,7 +194,7 @@ impl<'db> Mro<'db> {
                 if !invalid_bases.is_empty() {
                     return Err(
                         StaticMroErrorKind::InvalidBases(invalid_bases.into_boxed_slice())
-                            .into_mro_error(db, class),
+                            .into_mro_error(db, env),
                     );
                 }
 
@@ -211,22 +204,38 @@ impl<'db> Mro<'db> {
                     maybe_add_generic(&mut resolved_bases, original_bases, &[]);
                 }
 
-                let mut seqs = vec![VecDeque::from([ClassBase::Class(class)])];
+                let mut seqs = vec![vec![ClassBase::Class(class)]];
                 for base in &resolved_bases {
                     if base.has_cyclic_mro(db) {
-                        return Err(StaticMroErrorKind::InheritanceCycle.into_mro_error(db, class));
+                        return Err(StaticMroErrorKind::InheritanceCycle.into_mro_error(db, env));
                     }
-                    seqs.push(base.mro(db, specialization).collect());
+                    seqs.push(base.mro(db, env, specialization).collect());
                 }
-                seqs.push(
-                    resolved_bases
+                // A single parent's MRO can also supply the implicit Generic and object
+                // at its end. In either case all C3 constraints already hold in that MRO.
+                let one_parent_order = match resolved_bases.as_slice() {
+                    [_] => true,
+                    [base, ClassBase::Generic] if *base != ClassBase::Generic => {
+                        seqs[1].ends_with(&seqs[2])
+                    }
+                    _ => false,
+                };
+                if one_parent_order {
+                    let mut seen = FxHashSet::default();
+                    seen.insert(ClassBase::Class(class).mro_identity(db));
+                    if seqs[1]
                         .iter()
-                        .map(|base| base.apply_optional_specialization(db, specialization))
-                        .collect(),
-                );
+                        .all(|base| seen.insert(base.mro_identity(db)))
+                    {
+                        return Ok(std::mem::take(&mut seqs[1]).into_boxed_slice());
+                    }
+                }
+                // The direct bases constrain their order. The preceding MROs already
+                // supply each base with the specialization used for member lookup.
+                seqs.push(resolved_bases.clone());
 
-                if let Some(mro) = c3_merge(seqs) {
-                    return Ok(mro);
+                if let Some(mro) = c3_merge(db, seqs) {
+                    return Ok(mro.0.into_vec().into_iter().skip(1).collect());
                 }
 
                 // We now know that the MRO is unresolvable through the C3-merge algorithm.
@@ -243,38 +252,42 @@ impl<'db> Mro<'db> {
                     })
                 {
                     return Err(StaticMroErrorKind::Pep695ClassWithGenericInheritance
-                        .into_mro_error(db, class));
+                        .into_mro_error(db, env));
                 }
 
                 let mut duplicate_dynamic_bases = false;
 
                 let duplicate_bases: Vec<DuplicateBaseError<'db>> = {
-                    let mut base_to_indices: IndexMap<ClassBase<'db>, Vec<usize>, FxBuildHasher> =
-                        IndexMap::default();
+                    let mut base_to_indices =
+                        FxIndexMap::<Type<'db>, (ClassBase<'db>, Vec<usize>)>::default();
 
                     // We need to iterate over `original_bases` here rather than `resolved_bases`
                     // so that we get the correct index of the duplicate bases if there were any
                     // (`resolved_bases` may be a longer list than `original_bases`!). However, we
-                    // need to use a `ClassBase` rather than a `Type` as the key type for the
-                    // `base_to_indices` map so that a class such as
+                    // need to use the base's MRO identity rather than its inferred type as the key
+                    // for the `base_to_indices` map so that a class such as
                     // `class Foo(Protocol[T], Protocol): ...` correctly causes us to emit a
                     // `duplicate-base` diagnostic (matching the runtime behaviour) rather than an
                     // `inconsistent-mro` diagnostic (which would be accurate -- but not nearly as
                     // precise!).
                     for (index, base) in original_bases.iter().enumerate() {
-                        let Some(base) = ClassBase::try_from_type(
+                        let Some(base) = ClassBase::try_from_explicit_base(
                             db,
+                            env,
                             *base,
                             Some(ClassLiteral::Static(class_literal)),
                         ) else {
                             continue;
                         };
-                        base_to_indices.entry(base).or_default().push(index);
+                        let (_, indices) = base_to_indices
+                            .entry(base.mro_identity(db))
+                            .or_insert_with(|| (base, Vec::new()));
+                        indices.push(index);
                     }
 
                     let mut errors = vec![];
 
-                    for (base, indices) in base_to_indices {
+                    for (base, indices) in base_to_indices.into_values() {
                         let Some((first_index, later_indices)) = indices.split_first() else {
                             continue;
                         };
@@ -285,14 +298,14 @@ impl<'db> Mro<'db> {
                             ClassBase::Class(_)
                             | ClassBase::Generic
                             | ClassBase::Protocol
-                            | ClassBase::TypedDict => {
+                            | ClassBase::TypedDict(_) => {
                                 errors.push(DuplicateBaseError {
                                     duplicate_base: base,
                                     first_index: *first_index,
                                     later_indices: later_indices.iter().copied().collect(),
                                 });
                             }
-                            ClassBase::Dynamic(_) | ClassBase::Divergent(_) => {
+                            ClassBase::Any | ClassBase::Dynamic(_) | ClassBase::Divergent(_) => {
                                 duplicate_dynamic_bases = true;
                             }
                         }
@@ -303,33 +316,38 @@ impl<'db> Mro<'db> {
 
                 if duplicate_bases.is_empty() {
                     if duplicate_dynamic_bases {
-                        Ok(Mro::from_error(db, class))
+                        Ok(Box::new([ClassBase::unknown(), ClassBase::object(db, env)]))
                     } else {
                         Err(StaticMroErrorKind::UnresolvableMro {
                             bases_list: original_bases.iter().copied().collect(),
                             generic_index: check_generic_reorder_fixes_mro(
                                 db,
+                                env,
                                 resolved_bases.as_slice(),
                                 original_bases,
                             ),
                         }
-                        .into_mro_error(db, class))
+                        .into_mro_error(db, env))
                     }
                 } else {
                     Err(
                         StaticMroErrorKind::DuplicateBases(duplicate_bases.into_boxed_slice())
-                            .into_mro_error(db, class),
+                            .into_mro_error(db, env),
                     )
                 }
             }
         }
     }
 
-    pub(super) fn from_error(db: &'db dyn Db, class: ClassType<'db>) -> Self {
+    pub(super) fn from_error(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        class: ClassType<'db>,
+    ) -> Self {
         Self::from([
             ClassBase::Class(class),
             ClassBase::unknown(),
-            ClassBase::object(db),
+            ClassBase::object(db, env),
         ])
     }
 
@@ -340,6 +358,7 @@ impl<'db> Mro<'db> {
         db: &'db dyn Db,
         dynamic: DynamicClassLiteral<'db>,
     ) -> Result<Self, DynamicMroError<'db>> {
+        let env = &ProgramEnvironment::from_scope(dynamic.scope(db));
         let original_bases = dynamic.explicit_bases(db);
 
         // Convert Types to ClassBases, tracking any that fail conversion.
@@ -347,7 +366,7 @@ impl<'db> Mro<'db> {
         let mut invalid_bases = Vec::new();
 
         for (i, base_type) in original_bases.iter().enumerate() {
-            match ClassBase::try_from_type(db, *base_type, None) {
+            match ClassBase::try_from_explicit_base(db, env, *base_type, None) {
                 Some(class_base) => resolved_bases.push(class_base),
                 None => invalid_bases.push((i, *base_type)),
             }
@@ -357,34 +376,34 @@ impl<'db> Mro<'db> {
         if !invalid_bases.is_empty() {
             return Err(
                 DynamicMroErrorKind::InvalidBases(invalid_bases.into_boxed_slice())
-                    .into_error(db, dynamic),
+                    .into_error(db, env, dynamic),
             );
         }
 
         // Check if any bases are dynamic, like `Unknown` or `Any`.
         let has_dynamic_bases = resolved_bases
             .iter()
-            .any(|base| matches!(base, ClassBase::Dynamic(_)));
+            .any(|base| matches!(base, ClassBase::Any | ClassBase::Dynamic(_)));
 
         let self_base = ClassBase::Class(ClassType::NonGeneric(dynamic.into()));
 
         // Handle empty bases case: MRO is just [self, object].
         if resolved_bases.is_empty() {
-            return Ok(Self::from([self_base, ClassBase::object(db)]));
+            return Ok(Self::from([self_base, ClassBase::object(db, env)]));
         }
 
         // Build MRO sequences and check for inheritance cycles.
-        let mut seqs = vec![VecDeque::from([self_base])];
+        let mut seqs = vec![vec![self_base]];
         for base in &resolved_bases {
             if base.has_cyclic_mro(db) {
-                return Err(DynamicMroErrorKind::InheritanceCycle.into_error(db, dynamic));
+                return Err(DynamicMroErrorKind::InheritanceCycle.into_error(db, env, dynamic));
             }
-            seqs.push(base.mro(db, None).collect());
+            seqs.push(base.mro(db, env, None).collect());
         }
-        seqs.push(resolved_bases.iter().copied().collect());
+        seqs.push(resolved_bases.clone());
 
         // Try C3 merge.
-        if let Some(mro) = c3_merge(seqs) {
+        if let Some(mro) = c3_merge(db, seqs) {
             return Ok(mro);
         }
 
@@ -395,29 +414,27 @@ impl<'db> Mro<'db> {
         let mut duplicates = Vec::new();
         let mut has_duplicate_dynamic_bases = false;
         for base in &resolved_bases {
-            if matches!(base, ClassBase::Dynamic(_)) {
-                if !seen.insert(*base) {
+            if !seen.insert(base.mro_identity(db)) {
+                if matches!(base, ClassBase::Any | ClassBase::Dynamic(_)) {
                     has_duplicate_dynamic_bases = true;
+                } else {
+                    duplicates.push(*base);
                 }
-                continue;
-            }
-            if !seen.insert(*base) {
-                duplicates.push(*base);
             }
         }
 
         if !duplicates.is_empty() {
             return Err(
                 DynamicMroErrorKind::DuplicateBases(duplicates.into_boxed_slice())
-                    .into_error(db, dynamic),
+                    .into_error(db, env, dynamic),
             );
         }
 
         // No duplicate concrete bases. If there are dynamic bases, use fallback MRO.
         if has_dynamic_bases || has_duplicate_dynamic_bases {
-            Ok(Self::dynamic_fallback(db, dynamic))
+            Ok(Self::dynamic_fallback(db, env, dynamic))
         } else {
-            Err(DynamicMroErrorKind::UnresolvableMro.into_error(db, dynamic))
+            Err(DynamicMroErrorKind::UnresolvableMro.into_error(db, env, dynamic))
         }
     }
 
@@ -431,6 +448,7 @@ impl<'db> Mro<'db> {
         db: &'db dyn Db,
         dynamic_enum: DynamicEnumLiteral<'db>,
     ) -> Result<Self, DynamicMroError<'db>> {
+        let env = &ProgramEnvironment::from_scope(dynamic_enum.scope(db));
         let self_base = ClassBase::Class(ClassType::NonGeneric(dynamic_enum.into()));
 
         // Convert the functional enum bases (`type=` mixin first, enum base second)
@@ -439,7 +457,7 @@ impl<'db> Mro<'db> {
         let original_bases = dynamic_enum.explicit_bases(db);
         let mut resolved_bases: Vec<ClassBase<'db>> = Vec::with_capacity(original_bases.len());
         for base_type in original_bases.iter().copied() {
-            if let Some(base) = ClassBase::try_from_type(db, base_type, None) {
+            if let Some(base) = ClassBase::try_from_explicit_base(db, env, base_type, None) {
                 resolved_bases.push(base);
             }
         }
@@ -457,23 +475,18 @@ impl<'db> Mro<'db> {
         //
         // This matches the `dynamic_fallback` approach used by `of_dynamic_class`.
         let fallback_mro = || {
-            let mut result = vec![self_base];
-            let mut seen = FxHashSet::default();
-            seen.insert(self_base);
-            for base in &resolved_bases {
-                for item in base.mro(db, None) {
-                    if seen.insert(item) {
-                        result.push(item);
-                    }
-                }
-            }
-            Self::from(result)
+            Self::fallback_from_bases(
+                db,
+                env,
+                ClassType::NonGeneric(dynamic_enum.into()),
+                resolved_bases.iter().copied(),
+            )
         };
 
         // Standard C3 linearization: build sequences from each base's MRO, plus the
         // bases list itself, then merge. See `of_static_class` and `of_dynamic_class`
         // for the same pattern.
-        let mut seqs = vec![VecDeque::from([self_base])];
+        let mut seqs = vec![vec![self_base]];
         for base in &resolved_bases {
             if base.has_cyclic_mro(db) {
                 return Err(DynamicMroError {
@@ -481,11 +494,11 @@ impl<'db> Mro<'db> {
                     fallback_mro: fallback_mro(),
                 });
             }
-            seqs.push(base.mro(db, None).collect());
+            seqs.push(base.mro(db, env, None).collect());
         }
-        seqs.push(resolved_bases.iter().copied().collect());
+        seqs.push(resolved_bases.clone());
 
-        c3_merge(seqs).ok_or_else(|| DynamicMroError {
+        c3_merge(db, seqs).ok_or_else(|| DynamicMroError {
             kind: DynamicMroErrorKind::UnresolvableMro,
             fallback_mro: fallback_mro(),
         })
@@ -493,25 +506,47 @@ impl<'db> Mro<'db> {
 
     /// Compute a fallback MRO for a dynamic class when `of_dynamic_class` fails.
     ///
-    /// Iterates over base MROs sequentially with deduplication.
-    pub(super) fn dynamic_fallback(db: &'db dyn Db, dynamic: DynamicClassLiteral<'db>) -> Self {
-        let self_base = ClassBase::Class(ClassType::NonGeneric(dynamic.into()));
+    /// Preserves known bases even when an invalid base must be replaced with `Unknown`.
+    fn dynamic_fallback(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        dynamic: DynamicClassLiteral<'db>,
+    ) -> Self {
+        Self::fallback_from_bases(
+            db,
+            env,
+            ClassType::NonGeneric(dynamic.into()),
+            dynamic.explicit_bases(db).iter().map(|base_type| {
+                ClassBase::try_from_explicit_base(db, env, *base_type, None)
+                    .unwrap_or_else(ClassBase::unknown)
+            }),
+        )
+    }
+
+    /// Retain the first specialization of each class when C3 cannot determine a valid MRO.
+    ///
+    /// Visit the bases' MROs in order, but defer `object` until every other base has been added.
+    /// This preserves known members while keeping class identities unique and `object` last,
+    /// including when subclasses inherit this fallback MRO.
+    fn fallback_from_bases(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        class: ClassType<'db>,
+        bases: impl IntoIterator<Item = ClassBase<'db>>,
+    ) -> Self {
+        let self_base = ClassBase::Class(class);
+        let object_base = ClassBase::object(db, env);
         let mut result = vec![self_base];
-        let mut seen = FxHashSet::default();
-        seen.insert(self_base);
-
-        for base_type in dynamic.explicit_bases(db) {
-            // Convert `Type` to `ClassBase`, falling back to `Unknown` if conversion fails.
-            let base =
-                ClassBase::try_from_type(db, *base_type, None).unwrap_or_else(ClassBase::unknown);
-
-            for item in base.mro(db, None) {
-                if seen.insert(item) {
+        let mut seen =
+            FxHashSet::from_iter([self_base.mro_identity(db), object_base.mro_identity(db)]);
+        for base in bases {
+            for item in base.mro(db, env, None) {
+                if seen.insert(item.mro_identity(db)) {
                     result.push(item);
                 }
             }
         }
-
+        result.push(object_base);
         Self::from(result)
     }
 }
@@ -559,7 +594,7 @@ impl<'db> FromIterator<ClassBase<'db>> for Mro<'db> {
 ///
 /// Even for first-party code, where we will have to resolve the MRO for every class we encounter,
 /// loading the cached MRO comes with a certain amount of overhead, so it's best to avoid calling the
-/// Salsa-tracked [`StaticClassLiteral::try_mro`] method unless it's absolutely necessary.
+/// Salsa-tracked [`StaticClassLiteral::try_mro_ancestors`] method unless it's absolutely necessary.
 #[derive(Clone)]
 pub(crate) struct MroIterator<'db> {
     db: &'db dyn Db,
@@ -597,10 +632,11 @@ impl<'db> MroIterator<'db> {
     }
 
     fn first_element(&self) -> ClassBase<'db> {
+        let db = self.db;
         match self.class {
-            ClassLiteral::Static(literal) => ClassBase::Class(
-                literal.apply_optional_specialization(self.db, self.specialization),
-            ),
+            ClassLiteral::Static(literal) => {
+                ClassBase::Class(literal.apply_optional_specialization(db, self.specialization))
+            }
             ClassLiteral::Dynamic(literal) => {
                 ClassBase::Class(ClassType::NonGeneric(literal.into()))
             }
@@ -619,18 +655,20 @@ impl<'db> MroIterator<'db> {
     /// Materialize the full MRO of the class.
     /// Return an iterator over that MRO which skips the first element of the MRO.
     fn full_mro_except_first_element(&mut self) -> &mut std::slice::Iter<'db, ClassBase<'db>> {
+        let db = self.db;
         self.subsequent_elements
             .get_or_insert_with(|| match self.class {
                 ClassLiteral::Static(literal) => {
-                    let mut full_mro_iter = match literal.try_mro(self.db, self.specialization) {
-                        Ok(mro) => mro.iter(),
-                        Err(error) => error.fallback_mro().iter(),
-                    };
-                    full_mro_iter.next();
-                    full_mro_iter
+                    let specialization = self.specialization.map(|specialization| {
+                        specialization.tuple_runtime_element_specialization(db)
+                    });
+                    literal
+                        .try_mro_ancestors(db, specialization)
+                        .unwrap_or_else(StaticMroError::fallback_ancestors)
+                        .iter()
                 }
                 ClassLiteral::Dynamic(literal) => {
-                    let mut full_mro_iter = match literal.try_mro(self.db) {
+                    let mut full_mro_iter = match literal.try_mro(db) {
                         Ok(mro) => mro.iter(),
                         Err(error) => error.fallback_mro().iter(),
                     };
@@ -638,17 +676,17 @@ impl<'db> MroIterator<'db> {
                     full_mro_iter
                 }
                 ClassLiteral::DynamicNamedTuple(literal) => {
-                    let mut full_mro_iter = literal.mro(self.db).iter();
+                    let mut full_mro_iter = literal.mro(db).iter();
                     full_mro_iter.next();
                     full_mro_iter
                 }
                 ClassLiteral::DynamicTypedDict(literal) => {
-                    let mut full_mro_iter = literal.mro(self.db).iter();
+                    let mut full_mro_iter = literal.mro(db).iter();
                     full_mro_iter.next();
                     full_mro_iter
                 }
                 ClassLiteral::DynamicEnum(literal) => {
-                    let mut full_mro_iter = match literal.try_mro(self.db) {
+                    let mut full_mro_iter = match literal.try_mro(db) {
                         Ok(mro) => mro.iter(),
                         Err(error) => error.fallback_mro().iter(),
                     };
@@ -689,16 +727,57 @@ impl DoubleEndedIterator for MroIterator<'_> {
     }
 }
 
-#[derive(Debug, PartialEq, Eq, salsa::Update, get_size2::GetSize)]
+impl<'db> ClassType<'db> {
+    /// Walk the bases that can match a nominal relation to `target`. The lazy first
+    /// entry always has the source's origin, even when a bare class is specialized.
+    pub(super) fn relation_bases(
+        self,
+        db: &'db dyn Db,
+        target: ClassLiteral<'db>,
+    ) -> impl Iterator<Item = ClassBase<'db>> {
+        if self.class_literal(db) == target {
+            return Either::Left(self.iter_mro(db));
+        }
+        let tail = match self {
+            ClassType::NonGeneric(literal) => {
+                literal.iter_mro(db).full_mro_except_first_element().clone()
+            }
+            ClassType::Generic(alias) => {
+                let specialization = alias.specialization(db);
+                // Only an unpacked TypeVarTuple needs a different specialization for its
+                // bases. Otherwise the alias itself already keys the required MRO.
+                let runtime = specialization.tuple_runtime_element_specialization(db);
+                let ancestors = if runtime == specialization {
+                    alias
+                        .try_mro_ancestors(db)
+                        .map(Box::as_ref)
+                        .map_err(Box::as_ref)
+                } else {
+                    alias.origin(db).try_mro_ancestors(db, Some(runtime))
+                };
+                ancestors
+                    .unwrap_or_else(StaticMroError::fallback_ancestors)
+                    .iter()
+            }
+        };
+        Either::Right(tail.copied())
+    }
+}
+
+/// Boxed in cached MRO results so successful MROs do not reserve space for failure details.
+#[derive(Debug, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) struct StaticMroError<'db> {
     kind: StaticMroErrorKind<'db>,
-    fallback_mro: Mro<'db>,
+    // The iterator supplies the class itself. Computing its specialization during cycle
+    // recovery can re-enter this query through a type parameter's default.
+    fallback_ancestors: [ClassBase<'db>; 2],
 }
 
 impl<'db> StaticMroError<'db> {
     /// Construct an MRO error of kind `InheritanceCycle`.
-    pub(super) fn cycle(db: &'db dyn Db, class: ClassType<'db>) -> Self {
-        StaticMroErrorKind::InheritanceCycle.into_mro_error(db, class)
+    pub(super) fn cycle(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> Self {
+        let env = ProgramEnvironment::from_scope(class.body_scope(db));
+        StaticMroErrorKind::InheritanceCycle.into_mro_error(db, &env)
     }
 
     pub(super) fn is_cycle(&self) -> bool {
@@ -710,15 +789,14 @@ impl<'db> StaticMroError<'db> {
         &self.kind
     }
 
-    /// Return the fallback MRO we should infer for this class during type inference
-    /// (since accurate resolution of its "true" MRO was impossible)
-    pub(super) fn fallback_mro(&self) -> &Mro<'db> {
-        &self.fallback_mro
+    /// Return the ancestors used for lookup when this class has an invalid MRO.
+    pub(super) fn fallback_ancestors(&self) -> &[ClassBase<'db>] {
+        &self.fallback_ancestors
     }
 }
 
 /// Possible ways in which attempting to resolve the MRO of a statically-defined class might fail.
-#[derive(Debug, PartialEq, Eq, salsa::Update, get_size2::GetSize)]
+#[derive(Debug, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) enum StaticMroErrorKind<'db> {
     /// The class inherits from one or more invalid bases.
     ///
@@ -757,20 +835,16 @@ pub(super) enum StaticMroErrorKind<'db> {
 }
 
 impl<'db> StaticMroErrorKind<'db> {
-    pub(super) fn into_mro_error(
-        self,
-        db: &'db dyn Db,
-        class: ClassType<'db>,
-    ) -> StaticMroError<'db> {
+    fn into_mro_error(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> StaticMroError<'db> {
         StaticMroError {
             kind: self,
-            fallback_mro: Mro::from_error(db, class),
+            fallback_ancestors: [ClassBase::unknown(), ClassBase::object(db, env)],
         }
     }
 }
 
 /// Error recording the fact that a class definition was found to have duplicate bases.
-#[derive(Debug, PartialEq, Eq, salsa::Update, get_size2::GetSize)]
+#[derive(Debug, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 pub(super) struct DuplicateBaseError<'db> {
     /// The base that is duplicated in the class's bases list.
     pub(super) duplicate_base: ClassBase<'db>,
@@ -785,41 +859,60 @@ pub(super) struct DuplicateBaseError<'db> {
 ///
 /// [C3-merge algorithm]: https://docs.python.org/3/howto/mro.html#python-2-3-mro
 /// [method resolution order]: https://docs.python.org/3/glossary.html#term-method-resolution-order
-fn c3_merge(mut sequences: Vec<VecDeque<ClassBase>>) -> Option<Mro> {
-    // Most MROs aren't that long...
-    let mut mro = Vec::with_capacity(8);
+fn c3_merge<'db>(db: &'db dyn Db, sequences: Vec<Vec<ClassBase<'db>>>) -> Option<Mro<'db>> {
+    // A class can be emitted once it is at the head of every sequence that contains it.
+    // Count the occurrences that are still behind a head, using the runtime identity so
+    // that different specializations of the same class share a count.
+    struct Candidate<'db> {
+        base: ClassBase<'db>,
+        in_tails: usize,
+    }
 
-    loop {
-        sequences.retain(|sequence| !sequence.is_empty());
-
-        if sequences.is_empty() {
-            return Some(Mro::from(mro));
-        }
-
-        // If the candidate exists "deeper down" in the inheritance hierarchy,
-        // we should refrain from adding it to the MRO for now. Add the first candidate
-        // for which this does not hold true. If this holds true for all candidates,
-        // return `None`; it will be impossible to find a consistent MRO for the class
-        // with the given bases.
-        let mro_entry = sequences.iter().find_map(|outer_sequence| {
-            let candidate = outer_sequence[0];
-
-            let not_head = sequences
-                .iter()
-                .all(|sequence| sequence.iter().skip(1).all(|base| base != &candidate));
-
-            not_head.then_some(candidate)
+    let mut entries = FxIndexMap::default();
+    let mut in_order = true;
+    let mut sequences: Vec<_> = sequences
+        .into_iter()
+        .map(|sequence| {
+            let mut next_index = 0;
+            sequence
+                .into_iter()
+                .enumerate()
+                .map(|(position, base)| {
+                    let entry = entries.entry(base.mro_identity(db));
+                    let index = entry.index();
+                    in_order &= index >= next_index;
+                    next_index = index + 1;
+                    let entry = entry.or_insert(Candidate { base, in_tails: 0 });
+                    entry.in_tails += usize::from(position != 0);
+                    index
+                })
+                .collect::<Vec<_>>()
+                .into_iter()
+        })
+        .collect();
+    // If the order of first occurrence already respects every parent, each of its
+    // entries is C3's leftmost eligible head when its turn comes.
+    if in_order {
+        return Some(entries.into_values().map(|entry| entry.base).collect());
+    }
+    let mut mro = Vec::with_capacity(entries.len());
+    while mro.len() < entries.len() {
+        let index = sequences.iter().find_map(|sequence| {
+            let &head = sequence.as_slice().first()?;
+            (entries[head].in_tails == 0).then_some(head)
         })?;
-
-        mro.push(mro_entry);
-
-        // Make sure we don't try to add the candidate to the MRO twice:
+        // If two parents contribute the same class, the leftmost parent's specialization wins.
+        mro.push(entries[index].base);
         for sequence in &mut sequences {
-            if sequence[0] == mro_entry {
-                sequence.pop_front();
+            if sequence.as_slice().first() == Some(&index) {
+                sequence.next();
+                if let Some(&next) = sequence.as_slice().first() {
+                    entries[next].in_tails -= 1;
+                }
             }
         }
     }
+    Some(Mro::from(mro))
 }
 
 /// Determine if an `inconsistent-mro` error could be resolved by moving
@@ -829,6 +922,7 @@ fn c3_merge(mut sequences: Vec<VecDeque<ClassBase>>) -> Option<Mro> {
 /// the `Generic[]` base. If not, this function will return `None`.
 fn check_generic_reorder_fixes_mro<'db>(
     db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
     resolved_bases: &[ClassBase<'db>],
     original_bases: &[Type<'db>],
 ) -> Option<usize> {
@@ -852,25 +946,25 @@ fn check_generic_reorder_fixes_mro<'db>(
         return None;
     }
 
-    let mut reordered: VecDeque<ClassBase<'db>> = resolved_bases.iter().copied().collect();
-    let generic = reordered.remove(single_index)?;
-    reordered.push_back(generic);
-    let mut seqs: Vec<VecDeque<ClassBase<'db>>> = Vec::with_capacity(reordered.len() + 1);
+    let mut reordered = resolved_bases.to_vec();
+    let generic = reordered.remove(single_index);
+    reordered.push(generic);
+    let mut seqs: Vec<Vec<ClassBase<'db>>> = Vec::with_capacity(reordered.len() + 1);
     for base in &reordered {
         if base.has_cyclic_mro(db) {
             return None;
         }
-        seqs.push(base.mro(db, None).collect());
+        seqs.push(base.mro(db, env, None).collect());
     }
     seqs.push(reordered);
-    c3_merge(seqs)?;
+    c3_merge(db, seqs)?;
     Some(single_index)
 }
 
 /// Error for dynamic class MRO computation with fallback MRO.
 ///
 /// Separate from [`StaticMroError`] because dynamic classes can only have a subset of MRO errors.
-#[derive(Debug, Clone, PartialEq, Eq, get_size2::GetSize, salsa::Update)]
+#[derive(Debug, Clone, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) struct DynamicMroError<'db> {
     kind: DynamicMroErrorKind<'db>,
     fallback_mro: Mro<'db>,
@@ -883,7 +977,7 @@ impl<'db> DynamicMroError<'db> {
     }
 
     /// Return the fallback MRO to use for type inference.
-    pub(crate) fn fallback_mro(&self) -> &Mro<'db> {
+    fn fallback_mro(&self) -> &Mro<'db> {
         &self.fallback_mro
     }
 }
@@ -891,7 +985,7 @@ impl<'db> DynamicMroError<'db> {
 /// Error kinds for dynamic class MRO computation.
 ///
 /// These mirror the relevant variants from `MroErrorKind` for static classes.
-#[derive(Debug, Clone, PartialEq, Eq, get_size2::GetSize, salsa::Update)]
+#[derive(Debug, Clone, PartialEq, Eq, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) enum DynamicMroErrorKind<'db> {
     /// The class inherits from one or more invalid bases.
     ///
@@ -913,11 +1007,12 @@ impl<'db> DynamicMroErrorKind<'db> {
     fn into_error(
         self,
         db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
         class_literal: DynamicClassLiteral<'db>,
     ) -> DynamicMroError<'db> {
         DynamicMroError {
             kind: self,
-            fallback_mro: Mro::dynamic_fallback(db, class_literal),
+            fallback_mro: Mro::dynamic_fallback(db, env, class_literal),
         }
     }
 }

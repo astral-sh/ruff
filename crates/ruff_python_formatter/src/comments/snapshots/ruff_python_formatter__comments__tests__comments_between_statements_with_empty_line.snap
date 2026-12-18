@@ -1,0 +1,41 @@
+---
+source: crates/ruff_python_formatter/src/comments/mod.rs
+expression: comments.debug(test_case.source_code)
+---
+{
+    Node {
+        kind: StmtExpr,
+        range: 1..4,
+        source: `a()`,
+    }: {
+        "leading": [],
+        "dangling": [],
+        "trailing": [
+            SourceComment {
+                text: "# first",
+                position: OwnLine,
+                formatted: false,
+            },
+            SourceComment {
+                text: "# still trailing",
+                position: OwnLine,
+                formatted: false,
+            },
+        ],
+    },
+    Node {
+        kind: StmtExpr,
+        range: 41..44,
+        source: `b()`,
+    }: {
+        "leading": [
+            SourceComment {
+                text: "# leading",
+                position: OwnLine,
+                formatted: false,
+            },
+        ],
+        "dangling": [],
+        "trailing": [],
+    },
+}

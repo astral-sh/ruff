@@ -1,5 +1,5 @@
 import sys
-from _typeshed import ReadableBuffer, StrOrBytesPath
+from _typeshed import FloatInt, ReadableBuffer, StrOrBytesPath
 from collections.abc import Callable
 from sqlite3 import (
     Connection as Connection,
@@ -26,7 +26,7 @@ if sys.version_info >= (3, 11):
 
 _T = TypeVar("_T")
 _ConnectionT = TypeVar("_ConnectionT", bound=Connection)
-_SqliteData: TypeAlias = str | ReadableBuffer | int | float | None
+_SqliteData: TypeAlias = str | ReadableBuffer | float | int | None
 _Adapter: TypeAlias = Callable[[_T], _SqliteData]
 _Converter: TypeAlias = Callable[[bytes], Any]
 
@@ -229,7 +229,7 @@ if sys.version_info >= (3, 12):
     @overload
     def connect(
         database: StrOrBytesPath,
-        timeout: float = 5.0,
+        timeout: FloatInt = 5.0,
         detect_types: int = 0,
         isolation_level: _IsolationLevel = "DEFERRED",
         check_same_thread: bool = True,
@@ -242,16 +242,11 @@ if sys.version_info >= (3, 12):
 
         You can use ":memory:" to open a database connection to a database that
         resides in RAM instead of on disk.
-
-        Note: Passing more than 1 positional argument to _sqlite3.connect() is
-        deprecated. Parameters 'timeout', 'detect_types', 'isolation_level',
-        'check_same_thread', 'factory', 'cached_statements' and 'uri' will
-        become keyword-only parameters in Python 3.15.
         """
     @overload
     def connect(
         database: StrOrBytesPath,
-        timeout: float,
+        timeout: FloatInt,
         detect_types: int,
         isolation_level: _IsolationLevel,
         check_same_thread: bool,
@@ -264,7 +259,7 @@ if sys.version_info >= (3, 12):
     @overload
     def connect(
         database: StrOrBytesPath,
-        timeout: float = 5.0,
+        timeout: FloatInt = 5.0,
         detect_types: int = 0,
         isolation_level: _IsolationLevel = "DEFERRED",
         check_same_thread: bool = True,
@@ -278,7 +273,7 @@ else:
     @overload
     def connect(
         database: StrOrBytesPath,
-        timeout: float = 5.0,
+        timeout: FloatInt = 5.0,
         detect_types: int = 0,
         isolation_level: _IsolationLevel = "DEFERRED",
         check_same_thread: bool = True,
@@ -293,7 +288,7 @@ else:
     @overload
     def connect(
         database: StrOrBytesPath,
-        timeout: float,
+        timeout: FloatInt,
         detect_types: int,
         isolation_level: _IsolationLevel,
         check_same_thread: bool,
@@ -304,7 +299,7 @@ else:
     @overload
     def connect(
         database: StrOrBytesPath,
-        timeout: float = 5.0,
+        timeout: FloatInt = 5.0,
         detect_types: int = 0,
         isolation_level: _IsolationLevel = "DEFERRED",
         check_same_thread: bool = True,

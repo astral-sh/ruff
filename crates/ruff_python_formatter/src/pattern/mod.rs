@@ -1,10 +1,7 @@
 use ruff_formatter::{FormatOwnedWithRule, FormatRefWithRule, FormatRule, FormatRuleWithOptions};
 use ruff_python_ast::{AnyNodeRef, Expr, PatternMatchAs};
-use ruff_python_ast::{MatchCase, Pattern};
-use ruff_python_trivia::CommentRanges;
-use ruff_python_trivia::{
-    BackwardsTokenizer, SimpleToken, SimpleTokenKind, first_non_trivia_token,
-};
+use ruff_python_ast::{MappingPatternItem, MatchCase, Pattern};
+use ruff_python_trivia::TriviaRanges;
 use ruff_text_size::Ranged;
 use std::cmp::Ordering;
 
@@ -54,11 +51,7 @@ impl FormatRule<Pattern, PyFormatContext<'_>> for FormatPattern {
         });
 
         let parenthesize = match self.parentheses {
-            Parentheses::Preserve => is_pattern_parenthesized(
-                pattern,
-                f.context().comments().ranges(),
-                f.context().source(),
-            ),
+            Parentheses::Preserve => is_pattern_parenthesized(pattern, f.context().trivia()),
             Parentheses::Always => true,
             Parentheses::Never => false,
         };
@@ -81,9 +74,7 @@ impl FormatRule<Pattern, PyFormatContext<'_>> for FormatPattern {
 
             parenthesized("(", &format_pattern, ")")
                 .with_dangling_comments(
-                    open_parenthesis_comment
-                        .map(std::slice::from_ref)
-                        .unwrap_or_default(),
+                    open_parenthesis_comment.map_or_default(std::slice::from_ref),
                 )
                 .fmt(f)
         } else {
@@ -108,31 +99,8 @@ impl<'ast> IntoFormat<PyFormatContext<'ast>> for Pattern {
     }
 }
 
-fn is_pattern_parenthesized(
-    pattern: &Pattern,
-    comment_ranges: &CommentRanges,
-    contents: &str,
-) -> bool {
-    // First test if there's a closing parentheses because it tends to be cheaper.
-    if matches!(
-        first_non_trivia_token(pattern.end(), contents),
-        Some(SimpleToken {
-            kind: SimpleTokenKind::RParen,
-            ..
-        })
-    ) {
-        matches!(
-            BackwardsTokenizer::up_to(pattern.start(), contents, comment_ranges)
-                .skip_trivia()
-                .next(),
-            Some(SimpleToken {
-                kind: SimpleTokenKind::LParen,
-                ..
-            })
-        )
-    } else {
-        false
-    }
+fn is_pattern_parenthesized(pattern: &Pattern, trivia: &TriviaRanges) -> bool {
+    trivia.parenthesized().contains(pattern.range())
 }
 
 impl NeedsParentheses for Pattern {
@@ -223,10 +191,7 @@ impl Format<PyFormatContext<'_>> for MaybeParenthesizePattern<'_> {
 ///
 /// The layout is only applied when the parenthesized pattern is the first or last item in the pattern.
 /// For example, the layout isn't used for `a | [b, c] | d` because that would look weird.
-pub(crate) fn can_pattern_omit_optional_parentheses(
-    pattern: &Pattern,
-    context: &PyFormatContext,
-) -> bool {
+fn can_pattern_omit_optional_parentheses(pattern: &Pattern, context: &PyFormatContext) -> bool {
     let mut visitor = CanOmitOptionalParenthesesVisitor::default();
     visitor.visit_pattern(pattern, context);
 
@@ -252,16 +217,20 @@ pub(crate) fn can_pattern_omit_optional_parentheses(
                     !sequence.patterns.is_empty() || context.comments().has_dangling(pattern)
                 }
                 Pattern::MatchMapping(mapping) => {
-                    !mapping.patterns.is_empty() || context.comments().has_dangling(pattern)
+                    // A lone `**name` only counts as a place to break if it has comments.
+                    mapping.items.iter().any(|item| match item {
+                        MappingPatternItem::KeyPatternPair { .. } => true,
+                        MappingPatternItem::Rest(name) => context.comments().has(name),
+                    }) || context.comments().has_dangling(pattern)
                 }
-                Pattern::MatchClass(class) => !class.arguments.patterns.is_empty(),
+                Pattern::MatchClass(class) => class.arguments.iter_positionals().next().is_some(),
             };
 
             if has_own_non_empty {
                 true
             } else {
                 // If the pattern has no own parentheses or it is empty (e.g. ([])), check for surrounding parentheses (that should be preserved).
-                is_pattern_parenthesized(pattern, context.comments().ranges(), context.source())
+                is_pattern_parenthesized(pattern, context.trivia())
             }
         }
 
@@ -292,14 +261,18 @@ impl<'a> CanOmitOptionalParenthesesVisitor<'a> {
             }
 
             Pattern::MatchValue(value) => match &*value.value {
-                Expr::StringLiteral(_)  |
-                Expr::BytesLiteral(_) |
-                // F-strings are allowed according to python's grammar but fail with a syntax error at runtime.
-                // That's why we need to support them for formatting.
-                Expr::FString(_)  |
-                Expr::TString(_)|
-                Expr::NumberLiteral(_) | Expr::Attribute(_) | Expr::UnaryOp(_) => {
+                Expr::StringLiteral(_)
+                | Expr::BytesLiteral(_)
+                | Expr::TString(_)
+                | Expr::NumberLiteral(_)
+                | Expr::Attribute(_)
+                | Expr::UnaryOp(_) => {
                     // require no state update other than visit_pattern does.
+                }
+
+                Expr::FString(_) => {
+                    // F-strings are allowed according to python's grammar but fail with a syntax error at runtime.
+                    // That's why we need to support them for formatting.
                 }
 
                 // `case 4+3j:` or `case 4-3j:
@@ -345,7 +318,7 @@ impl<'a> CanOmitOptionalParenthesesVisitor<'a> {
         self.last = Some(pattern);
 
         // Rule only applies for non-parenthesized patterns.
-        if is_pattern_parenthesized(pattern, context.comments().ranges(), context.source()) {
+        if is_pattern_parenthesized(pattern, context.trivia()) {
             self.any_parenthesized_expressions = true;
         } else {
             self.visit_pattern(pattern, context);

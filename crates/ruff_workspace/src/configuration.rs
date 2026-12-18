@@ -13,6 +13,8 @@ use glob::{GlobError, Paths, PatternError, glob};
 use itertools::Itertools;
 use log::debug;
 use regex::Regex;
+use ruff_linter::codes::Category;
+use ruff_linter::preview::is_warn_on_unknown_selectors_enabled;
 use rustc_hash::{FxHashMap, FxHashSet};
 use shellexpand;
 use shellexpand::LookupError;
@@ -22,8 +24,8 @@ use ruff_cache::cache_dir;
 use ruff_formatter::IndentStyle;
 use ruff_graph::{AnalyzeSettings, Direction, StringImports};
 use ruff_linter::line_width::{IndentWidth, LineLength};
-use ruff_linter::registry::{INCOMPATIBLE_CODES, Rule, RuleNamespace, RuleSet};
-use ruff_linter::rule_selector::{PreviewOptions, Specificity};
+use ruff_linter::registry::{INCOMPATIBLE_CODES, Rule, RuleSet};
+use ruff_linter::rule_selector::{PreviewOptions, RuleResolutionError, Specificity};
 use ruff_linter::rules::{flake8_import_conventions, isort, pycodestyle};
 use ruff_linter::settings::fix_safety_table::FixSafetyTable;
 use ruff_linter::settings::rule_table::RuleTable;
@@ -33,11 +35,11 @@ use ruff_linter::settings::types::{
     RequiredVersion, UnsafeFixes,
 };
 use ruff_linter::settings::{
-    DEFAULT_SELECTORS, DUMMY_VARIABLE_RGX, LinterSettings, PREVIEW_DEFAULT_SELECTORS, TASK_TAGS,
-    TargetVersion,
+    DEFAULT_SELECTORS, DUMMY_VARIABLE_RGX, LinterSettings, TASK_TAGS, TargetVersion,
 };
 use ruff_linter::{
-    RuleSelector, fs, warn_user_once, warn_user_once_by_id, warn_user_once_by_message,
+    RuleSelector, UnresolvedRuleSelector, fs, warn_user_once, warn_user_once_by_id,
+    warn_user_once_by_message,
 };
 use ruff_python_ast as ast;
 use ruff_python_formatter::{
@@ -64,12 +66,21 @@ use crate::settings::{
 
 #[derive(Clone, Debug, Default)]
 pub struct RuleSelection {
-    pub select: Option<Vec<RuleSelector>>,
-    pub ignore: Vec<RuleSelector>,
-    pub extend_select: Vec<RuleSelector>,
-    pub fixable: Option<Vec<RuleSelector>>,
-    pub unfixable: Vec<RuleSelector>,
-    pub extend_fixable: Vec<RuleSelector>,
+    pub select: Option<Vec<UnresolvedRuleSelector>>,
+    pub ignore: Vec<UnresolvedRuleSelector>,
+    pub extend_select: Vec<UnresolvedRuleSelector>,
+    pub fixable: Option<Vec<UnresolvedRuleSelector>>,
+    pub unfixable: Vec<UnresolvedRuleSelector>,
+    pub extend_fixable: Vec<UnresolvedRuleSelector>,
+}
+
+struct ResolvedRuleSelection {
+    select: Option<Vec<RuleSelector>>,
+    ignore: Vec<RuleSelector>,
+    extend_select: Vec<RuleSelector>,
+    fixable: Option<Vec<RuleSelector>>,
+    unfixable: Vec<RuleSelector>,
+    extend_fixable: Vec<RuleSelector>,
 }
 
 #[derive(Debug, Eq, PartialEq, is_macro::Is)]
@@ -83,7 +94,50 @@ pub enum RuleSelectorKind {
 }
 
 impl RuleSelection {
-    pub fn selectors_by_kind(&self) -> impl Iterator<Item = (RuleSelectorKind, &RuleSelector)> {
+    fn resolve(&self, preview: PreviewMode) -> Result<ResolvedRuleSelection, RuleResolutionError> {
+        fn resolve(
+            setting: &'static str,
+            selectors: &[UnresolvedRuleSelector],
+            preview: PreviewMode,
+        ) -> Result<Vec<RuleSelector>, RuleResolutionError> {
+            selectors
+                .iter()
+                .filter_map(|selector| match selector.resolve(preview) {
+                    Ok(selector) => Some(Ok(selector)),
+                    Err(mut err) => {
+                        err = err.with_setting(setting);
+                        if is_warn_on_unknown_selectors_enabled(preview) {
+                            err.log_warning();
+                            None
+                        } else {
+                            Some(Err(err))
+                        }
+                    }
+                })
+                .collect()
+        }
+
+        Ok(ResolvedRuleSelection {
+            select: self
+                .select
+                .as_deref()
+                .map(|selectors| resolve("select", selectors, preview))
+                .transpose()?,
+            ignore: resolve("ignore", &self.ignore, preview)?,
+            extend_select: resolve("extend-select", &self.extend_select, preview)?,
+            fixable: self
+                .fixable
+                .as_deref()
+                .map(|selectors| resolve("fixable", selectors, preview))
+                .transpose()?,
+            unfixable: resolve("unfixable", &self.unfixable, preview)?,
+            extend_fixable: resolve("extend-fixable", &self.extend_fixable, preview)?,
+        })
+    }
+}
+
+impl ResolvedRuleSelection {
+    fn selectors_by_kind(&self) -> impl Iterator<Item = (RuleSelectorKind, &RuleSelector)> {
         self.select
             .iter()
             .flatten()
@@ -126,6 +180,7 @@ pub struct Configuration {
     pub fix_only: Option<bool>,
     pub unsafe_fixes: Option<UnsafeFixes>,
     pub output_format: Option<OutputFormat>,
+    pub output_prefer_rule_codes: Option<bool>,
     pub preview: Option<PreviewMode>,
     pub required_version: Option<RequiredVersion>,
     pub extension: Option<ExtensionMapping>,
@@ -157,6 +212,20 @@ pub struct Configuration {
 
 impl Configuration {
     pub fn into_settings(self, project_root: &Path) -> Result<Settings> {
+        self.into_settings_impl(project_root, false)
+    }
+
+    /// Construct settings while allowing mdtests to select exact preview rules.
+    #[cfg(feature = "testing")]
+    pub fn into_settings_for_mdtest(self, project_root: &Path) -> Result<Settings> {
+        self.into_settings_impl(project_root, true)
+    }
+
+    fn into_settings_impl(
+        self,
+        project_root: &Path,
+        allow_preview_rules: bool,
+    ) -> Result<Settings> {
         if let Some(required_version) = &self.required_version {
             validate_required_version(required_version)?;
         }
@@ -242,7 +311,7 @@ impl Configuration {
 
         let line_length = self.line_length.unwrap_or_default();
 
-        let rules = lint.as_rule_table(lint_preview)?;
+        let rules = lint.as_rule_table(lint_preview, allow_preview_rules)?;
 
         // LinterSettings validation
         let isort = lint
@@ -264,6 +333,7 @@ impl Configuration {
         let future_annotations = lint.future_annotations.unwrap_or_default();
 
         Ok(Settings {
+            preview: global_preview,
             cache_dir: self
                 .cache_dir
                 .clone()
@@ -272,6 +342,7 @@ impl Configuration {
             fix_only: self.fix_only.unwrap_or(false),
             unsafe_fixes: self.unsafe_fixes.unwrap_or_default(),
             output_format: self.output_format.unwrap_or_default(),
+            output_prefer_rule_codes: self.output_prefer_rule_codes.unwrap_or_default(),
             show_fixes: self.show_fixes.unwrap_or(false),
 
             file_resolver: FileResolverSettings {
@@ -281,24 +352,20 @@ impl Configuration {
                 extend_exclude: FilePatternSet::try_from_iter(self.extend_exclude)?,
                 extend_include: FilePatternSet::try_from_iter(self.extend_include)?,
                 force_exclude: self.force_exclude.unwrap_or(false),
-                include: match global_preview {
-                    PreviewMode::Disabled => FilePatternSet::try_from_iter(
-                        self.include.unwrap_or_else(|| INCLUDE.to_vec()),
-                    )?,
-                    PreviewMode::Enabled => {
-                        FilePatternSet::try_from_iter(self.include.unwrap_or_else(|| {
-                            let mut patterns = INCLUDE_PREVIEW.to_vec();
-                            if let Some(extension_map) = &self.extension {
-                                patterns.extend(
-                                    extension_map
-                                        .extensions()
-                                        .map(|ext| FilePattern::Config(format!("*.{ext}"))),
-                                );
-                            }
-                            patterns
-                        }))?
+                include: FilePatternSet::try_from_iter(self.include.unwrap_or_else(|| {
+                    let mut patterns = match global_preview {
+                        PreviewMode::Disabled => INCLUDE.to_vec(),
+                        PreviewMode::Enabled => INCLUDE_PREVIEW.to_vec(),
+                    };
+                    if let Some(extension_map) = &self.extension {
+                        patterns.extend(
+                            extension_map
+                                .extensions()
+                                .map(|ext| FilePattern::Config(format!("*.{ext}"))),
+                        );
                     }
-                },
+                    patterns
+                }))?,
                 respect_gitignore: self.respect_gitignore.unwrap_or(true),
                 project_root: project_root.to_path_buf(),
             },
@@ -313,8 +380,7 @@ impl Configuration {
                 project_root: project_root.to_path_buf(),
                 allowed_confusables: lint
                     .allowed_confusables
-                    .map(FxHashSet::from_iter)
-                    .unwrap_or_default(),
+                    .map_or_default(FxHashSet::from_iter),
                 builtins: self.builtins.unwrap_or_default(),
                 dummy_variable_rgx: lint
                     .dummy_variable_rgx
@@ -330,6 +396,7 @@ impl Configuration {
                         .into_iter()
                         .chain(lint.extend_per_file_ignores)
                         .collect(),
+                    lint_preview,
                 )?,
                 fix_safety: FixSafetyTable::from_rule_selectors(
                     &lint.extend_safe_fixes,
@@ -337,8 +404,9 @@ impl Configuration {
                     &PreviewOptions {
                         mode: lint_preview,
                         require_explicit: false,
+                        allow_preview_rules,
                     },
-                ),
+                )?,
                 src: self
                     .src
                     .unwrap_or_else(|| vec![project_root.to_path_buf(), project_root.join("src")]),
@@ -352,28 +420,22 @@ impl Configuration {
                 // Plugins
                 flake8_annotations: lint
                     .flake8_annotations
-                    .map(Flake8AnnotationsOptions::into_settings)
-                    .unwrap_or_default(),
-                flake8_bandit: lint
-                    .flake8_bandit
-                    .map(|flake8_bandit| flake8_bandit.into_settings(lint.ruff.as_ref()))
-                    .unwrap_or_default(),
+                    .map_or_default(Flake8AnnotationsOptions::into_settings),
+                flake8_bandit: lint.flake8_bandit.map_or_default(|flake8_bandit| {
+                    flake8_bandit.into_settings(lint.ruff.as_ref())
+                }),
                 flake8_boolean_trap: lint
                     .flake8_boolean_trap
-                    .map(Flake8BooleanTrapOptions::into_settings)
-                    .unwrap_or_default(),
+                    .map_or_default(Flake8BooleanTrapOptions::into_settings),
                 flake8_bugbear: lint
                     .flake8_bugbear
-                    .map(Flake8BugbearOptions::into_settings)
-                    .unwrap_or_default(),
+                    .map_or_default(Flake8BugbearOptions::into_settings),
                 flake8_builtins: lint
                     .flake8_builtins
-                    .map(Flake8BuiltinsOptions::into_settings)
-                    .unwrap_or_default(),
+                    .map_or_default(Flake8BuiltinsOptions::into_settings),
                 flake8_comprehensions: lint
                     .flake8_comprehensions
-                    .map(Flake8ComprehensionsOptions::into_settings)
-                    .unwrap_or_default(),
+                    .map_or_default(Flake8ComprehensionsOptions::into_settings),
                 flake8_copyright: lint
                     .flake8_copyright
                     .map(Flake8CopyrightOptions::try_into_settings)
@@ -381,12 +443,10 @@ impl Configuration {
                     .unwrap_or_default(),
                 flake8_errmsg: lint
                     .flake8_errmsg
-                    .map(Flake8ErrMsgOptions::into_settings)
-                    .unwrap_or_default(),
+                    .map_or_default(Flake8ErrMsgOptions::into_settings),
                 flake8_implicit_str_concat: lint
                     .flake8_implicit_str_concat
-                    .map(Flake8ImplicitStrConcatOptions::into_settings)
-                    .unwrap_or_default(),
+                    .map_or_default(Flake8ImplicitStrConcatOptions::into_settings),
                 flake8_import_conventions,
                 flake8_pytest_style: lint
                     .flake8_pytest_style
@@ -395,12 +455,10 @@ impl Configuration {
                     .unwrap_or_default(),
                 flake8_quotes: lint
                     .flake8_quotes
-                    .map(Flake8QuotesOptions::into_settings)
-                    .unwrap_or_default(),
+                    .map_or_default(Flake8QuotesOptions::into_settings),
                 flake8_self: lint
                     .flake8_self
-                    .map(Flake8SelfOptions::into_settings)
-                    .unwrap_or_default(),
+                    .map_or_default(Flake8SelfOptions::into_settings),
                 flake8_tidy_imports: lint
                     .flake8_tidy_imports
                     .map(Flake8TidyImportsOptions::try_into_settings)
@@ -408,21 +466,15 @@ impl Configuration {
                     .unwrap_or_default(),
                 flake8_type_checking: lint
                     .flake8_type_checking
-                    .map(Flake8TypeCheckingOptions::into_settings)
-                    .unwrap_or_default(),
+                    .map_or_default(Flake8TypeCheckingOptions::into_settings),
                 flake8_unused_arguments: lint
                     .flake8_unused_arguments
-                    .map(Flake8UnusedArgumentsOptions::into_settings)
-                    .unwrap_or_default(),
+                    .map_or_default(Flake8UnusedArgumentsOptions::into_settings),
                 flake8_gettext: lint
                     .flake8_gettext
-                    .map(Flake8GetTextOptions::into_settings)
-                    .unwrap_or_default(),
+                    .map_or_default(Flake8GetTextOptions::into_settings),
                 isort,
-                mccabe: lint
-                    .mccabe
-                    .map(McCabeOptions::into_settings)
-                    .unwrap_or_default(),
+                mccabe: lint.mccabe.map_or_default(McCabeOptions::into_settings),
                 pep8_naming: lint
                     .pep8_naming
                     .map(Pep8NamingOptions::try_into_settings)
@@ -438,28 +490,16 @@ impl Configuration {
                 },
                 pydoclint: lint
                     .pydoclint
-                    .map(PydoclintOptions::into_settings)
-                    .unwrap_or_default(),
+                    .map_or_default(PydoclintOptions::into_settings),
                 pydocstyle: lint
                     .pydocstyle
-                    .map(PydocstyleOptions::into_settings)
-                    .unwrap_or_default(),
-                pyflakes: lint
-                    .pyflakes
-                    .map(PyflakesOptions::into_settings)
-                    .unwrap_or_default(),
-                pylint: lint
-                    .pylint
-                    .map(PylintOptions::into_settings)
-                    .unwrap_or_default(),
+                    .map_or_default(PydocstyleOptions::into_settings),
+                pyflakes: lint.pyflakes.map_or_default(PyflakesOptions::into_settings),
+                pylint: lint.pylint.map_or_default(PylintOptions::into_settings),
                 pyupgrade: lint
                     .pyupgrade
-                    .map(PyUpgradeOptions::into_settings)
-                    .unwrap_or_default(),
-                ruff: lint
-                    .ruff
-                    .map(RuffOptions::into_settings)
-                    .unwrap_or_default(),
+                    .map_or_default(PyUpgradeOptions::into_settings),
+                ruff: lint.ruff.map_or_default(RuffOptions::into_settings),
                 typing_extensions: lint.typing_extensions.unwrap_or(true),
                 future_annotations,
             },
@@ -517,30 +557,24 @@ impl Configuration {
                 })
                 .transpose()
                 .map_err(|e| anyhow!("Invalid `extend` value: {e}"))?,
-            extend_exclude: options
-                .extend_exclude
-                .map(|paths| {
-                    paths
-                        .into_iter()
-                        .map(|pattern| {
-                            let absolute = GlobPath::normalize(&pattern, project_root);
-                            FilePattern::User(pattern, absolute)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
-            extend_include: options
-                .extend_include
-                .map(|paths| {
-                    paths
-                        .into_iter()
-                        .map(|pattern| {
-                            let absolute = GlobPath::normalize(&pattern, project_root);
-                            FilePattern::User(pattern, absolute)
-                        })
-                        .collect()
-                })
-                .unwrap_or_default(),
+            extend_exclude: options.extend_exclude.map_or_default(|paths| {
+                paths
+                    .into_iter()
+                    .map(|pattern| {
+                        let absolute = GlobPath::normalize(&pattern, project_root);
+                        FilePattern::User(pattern, absolute)
+                    })
+                    .collect()
+            }),
+            extend_include: options.extend_include.map_or_default(|paths| {
+                paths
+                    .into_iter()
+                    .map(|pattern| {
+                        let absolute = GlobPath::normalize(&pattern, project_root);
+                        FilePattern::User(pattern, absolute)
+                    })
+                    .collect()
+            }),
             include: options.include.map(|paths| {
                 paths
                     .into_iter()
@@ -554,6 +588,7 @@ impl Configuration {
             fix_only: options.fix_only,
             unsafe_fixes: options.unsafe_fixes.map(UnsafeFixes::from),
             output_format: options.output_format,
+            output_prefer_rule_codes: options.output_prefer_rule_codes,
             force_exclude: options.force_exclude,
             line_length: options.line_length,
             indent_width: options.indent_width,
@@ -617,6 +652,9 @@ impl Configuration {
             fix_only: self.fix_only.or(config.fix_only),
             unsafe_fixes: self.unsafe_fixes.or(config.unsafe_fixes),
             output_format: self.output_format.or(config.output_format),
+            output_prefer_rule_codes: self
+                .output_prefer_rule_codes
+                .or(config.output_prefer_rule_codes),
             force_exclude: self.force_exclude.or(config.force_exclude),
             line_length: self.line_length.or(config.line_length),
             indent_width: self.indent_width.or(config.indent_width),
@@ -639,29 +677,24 @@ impl Configuration {
     }
 
     #[must_use]
-    pub fn apply_fallbacks(
+    pub(crate) fn apply_fallbacks(
         mut self,
-        origin: ConfigurationOrigin,
+        origin: ConfigurationOrigin<'_>,
         initial_config_path: &Path,
     ) -> Self {
-        if matches!(origin, ConfigurationOrigin::Ancestor) {
-            self.target_version = self.target_version.or_else(|| {
-                let dir = initial_config_path.parent()?;
-                let fallback = pyproject::find_fallback_target_version(dir)?;
-                debug!("Derived `target-version` from `requires-python`: {fallback:?}");
-                Some(fallback.into())
-            });
+        let directory = match origin {
+            ConfigurationOrigin::Ancestor if self.target_version.is_none() => {
+                initial_config_path.parent()
+            }
+            // The `requires-python` constraint from the `pyproject.toml` takes precedence
+            // over the `target-version` from the user configuration.
+            ConfigurationOrigin::UserSettings { fallback_directory } => Some(fallback_directory),
+            _ => None,
+        };
+        if let Some(version) = directory.and_then(pyproject::find_fallback_target_version) {
+            debug!("Derived `target-version` from `requires-python`: {version:?}");
+            self.target_version = Some(version.into());
         }
-        // If the origin is UserSettings, we need more information
-        // to determine where to search for a fallback target version.
-        // - If Ruff is being invoked via the CLI, then we search in
-        // the cwd.
-        // - If Ruff is being invoked via the server, then we search
-        // in the editor's workspace root.
-        //
-        // This logic is implemented manually, at the time of this
-        // writing 2026-01-30, in `ruff::resolve::resolve` and
-        // `ruff_server::session::index::ruff_settings::RuffSettings::fallback`, respectively.
         self
     }
 }
@@ -678,8 +711,8 @@ pub struct LintConfiguration {
     pub explicit_preview_rules: Option<bool>,
 
     // Fix configuration
-    pub extend_unsafe_fixes: Vec<RuleSelector>,
-    pub extend_safe_fixes: Vec<RuleSelector>,
+    pub extend_unsafe_fixes: Vec<UnresolvedRuleSelector>,
+    pub extend_safe_fixes: Vec<UnresolvedRuleSelector>,
 
     // Global lint settings
     pub allowed_confusables: Option<Vec<char>>,
@@ -745,7 +778,11 @@ impl LintConfiguration {
         let ignore_init_module_imports = {
             if options.common.ignore_init_module_imports.is_some() {
                 warn_user_once!(
-                    "The `ignore-init-module-imports` option is deprecated and will be removed in a future release. Ruff's handling of imports in `__init__.py` files has been improved (in preview) and unused imports will always be flagged."
+                    "The `ignore-init-module-imports` option is deprecated \
+                    and will be removed in a future release. \
+                    Ruff's handling of imports in `__init__.py` files \
+                    has been improved (in preview) and unused imports \
+                    will always be flagged."
                 );
             }
             options.common.ignore_init_module_imports
@@ -780,18 +817,16 @@ impl LintConfiguration {
                 .map(|pattern| Regex::new(&pattern))
                 .transpose()
                 .map_err(|e| anyhow!("Invalid `dummy-variable-rgx` value: {e}"))?,
-            extend_per_file_ignores: options
-                .common
-                .extend_per_file_ignores
-                .map(|per_file_ignores| {
+            extend_per_file_ignores: options.common.extend_per_file_ignores.map_or_default(
+                |per_file_ignores| {
                     per_file_ignores
                         .into_iter()
                         .map(|(pattern, prefixes)| {
-                            PerFileIgnore::new(pattern, &prefixes, Some(project_root))
+                            PerFileIgnore::new(pattern, prefixes, Some(project_root))
                         })
                         .collect()
-                })
-                .unwrap_or_default(),
+                },
+            ),
             external: options.common.external,
             ignore_init_module_imports,
             explicit_preview_rules: options.common.explicit_preview_rules,
@@ -799,7 +834,7 @@ impl LintConfiguration {
                 per_file_ignores
                     .into_iter()
                     .map(|(pattern, prefixes)| {
-                        PerFileIgnore::new(pattern, &prefixes, Some(project_root))
+                        PerFileIgnore::new(pattern, prefixes, Some(project_root))
                     })
                     .collect()
             }),
@@ -840,14 +875,30 @@ impl LintConfiguration {
         })
     }
 
-    fn as_rule_table(&self, preview: PreviewMode) -> Result<RuleTable> {
+    fn as_rule_table(&self, preview: PreviewMode, allow_preview_rules: bool) -> Result<RuleTable> {
+        use std::fmt::Write;
+
         let preview = PreviewOptions {
             mode: preview,
             require_explicit: self.explicit_preview_rules.unwrap_or_default(),
+            ..PreviewOptions::default()
+        };
+        let implicit_preview = allow_preview_rules && preview.mode.is_disabled();
+        let select_preview = PreviewOptions {
+            require_explicit: preview.require_explicit || implicit_preview,
+            allow_preview_rules,
+            ..preview
+        };
+        let ignore_preview = PreviewOptions {
+            require_explicit: preview.require_explicit && !implicit_preview,
+            allow_preview_rules,
+            ..preview
         };
 
+        let preview_selectors;
         let selectors = if preview.mode.is_enabled() {
-            PREVIEW_DEFAULT_SELECTORS
+            preview_selectors = Category::default_categories().map(RuleSelector::Category);
+            &preview_selectors
         } else {
             DEFAULT_SELECTORS
         };
@@ -861,6 +912,12 @@ impl LintConfiguration {
         // The fixable set keeps track of which rules are fixable.
         let mut fixable_set: RuleSet = RuleSelector::All.all_rules().collect();
 
+        let rule_selections = self
+            .rule_selections
+            .iter()
+            .map(|selection| selection.resolve(preview.mode))
+            .collect::<std::result::Result<Vec<_>, RuleResolutionError>>()?;
+
         // Ignores normally only subtract from the current set of selected
         // rules.  By that logic the ignore in `select = [], ignore = ["E501"]`
         // would be effectless. Instead we carry over the ignores to the next
@@ -871,7 +928,6 @@ impl LintConfiguration {
         let mut carryover_unfixables: Option<&[RuleSelector]> = None;
 
         // Store selectors for displaying warnings
-        let mut redirects = FxHashMap::default();
         let mut deprecated_selectors = FxHashSet::default();
         let mut removed_selectors = FxHashSet::default();
         let mut removed_ignored_rules = FxHashSet::default();
@@ -881,7 +937,7 @@ impl LintConfiguration {
         // which lets us override the docstring convention ignore-list
         let mut docstring_overrides: FxHashSet<Rule> = FxHashSet::default();
 
-        for selection in &self.rule_selections {
+        for selection in &rule_selections {
             // If a selection only specifies extend-select we cannot directly
             // apply its rule selectors to the select_set because we firstly have
             // to resolve the effectively selected rules within the current rule selection
@@ -906,7 +962,7 @@ impl LintConfiguration {
                     .chain(&selection.extend_select)
                     .filter(|s| s.specificity() == spec)
                 {
-                    for rule in selector.rules(&preview) {
+                    for rule in selector.rules(&select_preview) {
                         select_map_updates.insert(rule, true);
 
                         if spec == Specificity::Rule {
@@ -920,7 +976,7 @@ impl LintConfiguration {
                     .chain(carriedover_ignores.into_iter().flatten())
                     .filter(|s| s.specificity() == spec)
                 {
-                    for rule in selector.rules(&preview) {
+                    for rule in selector.rules(&ignore_preview) {
                         select_map_updates.insert(rule, false);
                     }
                 }
@@ -967,10 +1023,18 @@ impl LintConfiguration {
                 docstring_overrides = docstring_override_updates;
             } else {
                 // Otherwise we apply the updates on top of the existing select_set.
+                #[expect(
+                    clippy::iter_over_hash_type,
+                    reason = "each rule has one independent final enabled state"
+                )]
                 for (rule, enabled) in select_map_updates {
                     select_set.set(rule, enabled);
                 }
 
+                #[expect(
+                    clippy::iter_over_hash_type,
+                    reason = "set insertion is independent of iteration order"
+                )]
                 for rule in docstring_override_updates {
                     docstring_overrides.insert(rule);
                 }
@@ -990,6 +1054,10 @@ impl LintConfiguration {
                     carryover_unfixables = Some(&selection.unfixable);
                 }
             } else {
+                #[expect(
+                    clippy::iter_over_hash_type,
+                    reason = "each rule has one independent final fixable state"
+                )]
                 for (rule, enabled) in fixable_map_updates {
                     fixable_set.set(rule, enabled);
                 }
@@ -1003,11 +1071,12 @@ impl LintConfiguration {
                 // Unstable rules
                 if preview.mode.is_disabled() && kind.is_enable() {
                     // Check if the selector is empty because preview mode is disabled
-                    if selector.rules(&preview).next().is_none()
+                    if selector.rules(&select_preview).next().is_none()
                         && selector
                             .rules(&PreviewOptions {
                                 mode: PreviewMode::Enabled,
                                 require_explicit: preview.require_explicit,
+                                ..PreviewOptions::default()
                             })
                             .next()
                             .is_some()
@@ -1019,7 +1088,7 @@ impl LintConfiguration {
                 // Deprecated rules
                 if kind.is_enable() && selector.is_exact() {
                     if selector.all_rules().all(|rule| rule.is_deprecated()) {
-                        deprecated_selectors.insert(selector.clone());
+                        deprecated_selectors.insert(selector);
                     }
                 }
 
@@ -1033,19 +1102,6 @@ impl LintConfiguration {
                         }
                     }
                 }
-
-                // Redirected rules
-                if let RuleSelector::Prefix {
-                    prefix,
-                    redirected_from: Some(redirect_from),
-                }
-                | RuleSelector::Rule {
-                    prefix,
-                    redirected_from: Some(redirect_from),
-                } = selector
-                {
-                    redirects.insert(redirect_from, prefix);
-                }
             }
         }
 
@@ -1053,19 +1109,16 @@ impl LintConfiguration {
         match removed_selectors.as_slice() {
             [] => (),
             [selection] => {
-                let (prefix, code) = selection.prefix_and_code();
                 return Err(anyhow!(
-                    "Rule `{prefix}{code}` was removed and cannot be selected."
+                    "Rule {:#} was removed and cannot be selected.",
+                    selection.name_and_code()
                 ));
             }
             [..] => {
                 let mut message =
                     "The following rules have been removed and cannot be selected:".to_string();
                 for selection in removed_selectors {
-                    let (prefix, code) = selection.prefix_and_code();
-                    message.push_str("\n    - ");
-                    message.push_str(prefix);
-                    message.push_str(code);
+                    write!(message, "\n    - {:#}", selection.name_and_code()).unwrap();
                 }
                 message.push('\n');
                 return Err(anyhow!(message));
@@ -1075,10 +1128,7 @@ impl LintConfiguration {
         if !removed_ignored_rules.is_empty() {
             let mut rules = String::new();
             for selection in removed_ignored_rules.iter().sorted() {
-                let (prefix, code) = selection.prefix_and_code();
-                rules.push_str("\n    - ");
-                rules.push_str(prefix);
-                rules.push_str(code);
+                write!(rules, "\n    - {:#}", selection.name_and_code()).unwrap();
             }
             rules.push('\n');
             warn_user_once_by_message!(
@@ -1086,21 +1136,11 @@ impl LintConfiguration {
             );
         }
 
-        for (from, target) in redirects.iter().sorted_by_key(|item| item.0) {
-            // TODO(martin): This belongs into the ruff crate.
-            warn_user_once_by_id!(
-                from,
-                "`{from}` has been remapped to `{}{}`.",
-                target.linter().common_prefix(),
-                target.short_code()
-            );
-        }
-
         if preview.mode.is_disabled() {
             for selection in deprecated_selectors.iter().sorted() {
-                let (prefix, code) = selection.prefix_and_code();
                 warn_user_once_by_message!(
-                    "Rule `{prefix}{code}` is deprecated and will be removed in a future release."
+                    "Rule {:#} is deprecated and will be removed in a future release.",
+                    selection.name_and_code()
                 );
             }
         } else {
@@ -1108,18 +1148,19 @@ impl LintConfiguration {
             match deprecated_selectors.as_slice() {
                 [] => (),
                 [selection] => {
-                    let (prefix, code) = selection.prefix_and_code();
                     return Err(anyhow!(
-                        "Selection of deprecated rule `{prefix}{code}` is not allowed when preview is enabled."
+                        "Selection of deprecated rule {:#} is not allowed when \
+                         preview is enabled.",
+                        selection.name_and_code()
                     ));
                 }
                 [..] => {
-                    let mut message = "Selection of deprecated rules is not allowed when preview is enabled. Remove selection of:".to_string();
+                    let mut message = "\
+                        Selection of deprecated rules is not allowed \
+                            when preview is enabled. Remove selection of:"
+                        .to_string();
                     for selection in deprecated_selectors {
-                        let (prefix, code) = selection.prefix_and_code();
-                        message.push_str("\n\t- ");
-                        message.push_str(prefix);
-                        message.push_str(code);
+                        write!(message, "\n    - {:#}", selection.name_and_code()).unwrap();
                     }
                     message.push('\n');
                     return Err(anyhow!(message));
@@ -1128,9 +1169,9 @@ impl LintConfiguration {
         }
 
         for selection in ignored_preview_selectors.iter().sorted() {
-            let (prefix, code) = selection.prefix_and_code();
             warn_user_once_by_message!(
-                "Selection `{prefix}{code}` has no effect because preview is not enabled.",
+                "Selection {:#} has no effect because preview is not enabled.",
+                selection.name_and_code()
             );
         }
 
@@ -1168,7 +1209,7 @@ impl LintConfiguration {
     }
 
     #[must_use]
-    pub fn combine(self, config: Self) -> Self {
+    fn combine(self, config: Self) -> Self {
         let mut rule_selections = config.rule_selections;
         rule_selections.extend(self.rule_selections);
 
@@ -1300,7 +1341,7 @@ impl FormatConfiguration {
     }
 
     #[must_use]
-    pub fn combine(self, config: Self) -> Self {
+    fn combine(self, config: Self) -> Self {
         Self {
             exclude: self.exclude.or(config.exclude),
             preview: self.preview.or(config.preview),
@@ -1361,7 +1402,7 @@ impl AnalyzeConfiguration {
     }
 
     #[must_use]
-    pub fn combine(self, config: Self) -> Self {
+    fn combine(self, config: Self) -> Self {
         Self {
             exclude: self.exclude.or(config.exclude),
             preview: self.preview.or(config.preview),
@@ -1394,7 +1435,7 @@ impl<T: CombinePluginOptions> CombinePluginOptions for Option<T> {
 
 /// Given a list of source paths, which could include glob patterns, resolve the
 /// matching paths.
-pub fn resolve_src(src: &[String], project_root: &Path) -> Result<Vec<PathBuf>> {
+fn resolve_src(src: &[String], project_root: &Path) -> Result<Vec<PathBuf>> {
     let expansions = src
         .iter()
         .map(shellexpand::full)
@@ -1661,8 +1702,10 @@ fn warn_about_deprecated_top_level_lint_options(
     );
 
     warn_user_once_by_message!(
-        "The top-level linter settings are deprecated in favour of their counterparts in the `lint` section. \
-        Please update the following options in {thing_to_update}:\n  {options_mapping}",
+        "The top-level linter settings are deprecated \
+        in favour of their counterparts in the `lint` section. \
+        Please update the following options in {thing_to_update}:\n  \
+        {options_mapping}",
     );
 }
 
@@ -1693,12 +1736,14 @@ fn conflicting_import_settings(
 
     if !err_body.is_empty() {
         return Err(anyhow!(
-            "Required import specified in `lint.isort.required-imports` (I002) \
+            "Required import specified in `lint.isort.required-imports` for {missing_import:#} \
             conflicts with the required import alias specified in either \
             `lint.flake8-import-conventions.aliases` or \
-            `lint.flake8-import-conventions.extend-aliases` (ICN001):\
+            `lint.flake8-import-conventions.extend-aliases` for {import_alias:#}:\
                 \n{err_body}\n\
-            Help: Remove the required import or alias from your configuration."
+            Help: Remove the required import or alias from your configuration.",
+            missing_import = Rule::MissingRequiredImport.name_and_code(),
+            import_alias = Rule::UnconventionalImportAlias.name_and_code()
         ));
     }
 
@@ -1726,12 +1771,14 @@ fn conflicting_required_import_pyi025(
         {
             return Err(anyhow!(
                 "Required import `from collections.abc import Set` specified in \
-                `lint.isort.required-imports` (I002) conflicts with \
-                `unaliased-collections-abc-set-import` (PYI025), which requires \
+                `lint.isort.required-imports` for {missing_import:#} conflicts with \
+                {set_import:#}, which requires \
                 this import to be aliased as `AbstractSet`.\n\n\
                 Help: Either alias the required import \
                 (`from collections.abc import Set as AbstractSet`), \
-                or disable PYI025."
+                or disable {set_import:#}.",
+                missing_import = Rule::MissingRequiredImport.name_and_code(),
+                set_import = Rule::UnaliasedCollectionsAbcSetImport.name_and_code()
             ));
         }
     }
@@ -1741,17 +1788,16 @@ fn conflicting_required_import_pyi025(
 
 #[cfg(test)]
 mod tests {
-    use std::str::FromStr;
-
     use anyhow::Result;
 
-    use ruff_linter::RuleSelector;
-    use ruff_linter::codes::{Flake8Copyright, Pycodestyle, Refurb};
-    use ruff_linter::registry::{Linter, Rule, RuleSet};
+    use ruff_linter::UnresolvedRuleSelector;
+    use ruff_linter::registry::{Rule, RuleSet};
     use ruff_linter::rule_selector::PreviewOptions;
     use ruff_linter::settings::types::PreviewMode;
 
-    use crate::configuration::{LintConfiguration, RuleSelection};
+    use crate::configuration::{
+        Configuration, FormatConfiguration, LintConfiguration, RuleSelection,
+    };
     use crate::options::PydocstyleOptions;
 
     const PREVIEW_RULES: &[Rule] = &[
@@ -1760,14 +1806,14 @@ mod tests {
         Rule::ClassAsDataStructure,
         Rule::TooManyPublicMethods,
         Rule::UnnecessaryEnumerate,
-        Rule::MathConstant,
+        Rule::HardcodedMathConstant,
         Rule::PreviewTestRule,
-        Rule::BlankLineBetweenMethods,
-        Rule::BlankLinesTopLevel,
+        Rule::MissingBlankLineBeforeMethod,
+        Rule::MissingBlankLinesBeforeTopLevelDefinition,
         Rule::TooManyBlankLines,
         Rule::BlankLineAfterDecorator,
-        Rule::BlankLinesAfterFunctionOrClass,
-        Rule::BlankLinesBeforeNestedDefinition,
+        Rule::MissingBlankLinesAfterTopLevelDefinition,
+        Rule::MissingBlankLineBeforeNestedDefinition,
     ];
 
     fn resolve_rules(
@@ -1779,7 +1825,7 @@ mod tests {
             explicit_preview_rules: preview.as_ref().map(|preview| preview.require_explicit),
             ..LintConfiguration::default()
         }
-        .as_rule_table(preview.map(|preview| preview.mode).unwrap_or_default())?
+        .as_rule_table(preview.map_or_default(|preview| preview.mode), false)?
         .iter_enabled()
         .collect())
     }
@@ -1788,7 +1834,10 @@ mod tests {
     fn select_linter() -> Result<()> {
         let actual = resolve_rules(
             [RuleSelection {
-                select: Some(vec![Linter::Pycodestyle.into()]),
+                select: Some(vec![
+                    UnresolvedRuleSelector::cli("E"),
+                    UnresolvedRuleSelector::cli("W"),
+                ]),
                 ..RuleSelection::default()
             }],
             None,
@@ -1829,7 +1878,7 @@ mod tests {
     fn select_one_char_prefix() -> Result<()> {
         let actual = resolve_rules(
             [RuleSelection {
-                select: Some(vec![Pycodestyle::W.into()]),
+                select: Some(vec![UnresolvedRuleSelector::cli("W")]),
                 ..RuleSelection::default()
             }],
             None,
@@ -1851,7 +1900,7 @@ mod tests {
     fn select_two_char_prefix() -> Result<()> {
         let actual = resolve_rules(
             [RuleSelection {
-                select: Some(vec![Pycodestyle::W6.into()]),
+                select: Some(vec![UnresolvedRuleSelector::cli("W6")]),
                 ..RuleSelection::default()
             }],
             None,
@@ -1865,8 +1914,8 @@ mod tests {
     fn select_prefix_ignore_code() -> Result<()> {
         let actual = resolve_rules(
             [RuleSelection {
-                select: Some(vec![Pycodestyle::W.into()]),
-                ignore: vec![Pycodestyle::W292.into()],
+                select: Some(vec![UnresolvedRuleSelector::cli("W")]),
+                ignore: vec![UnresolvedRuleSelector::cli("W292")],
                 ..RuleSelection::default()
             }],
             None,
@@ -1886,8 +1935,8 @@ mod tests {
     fn select_code_ignore_prefix() -> Result<()> {
         let actual = resolve_rules(
             [RuleSelection {
-                select: Some(vec![Pycodestyle::W292.into()]),
-                ignore: vec![Pycodestyle::W.into()],
+                select: Some(vec![UnresolvedRuleSelector::cli("W292")]),
+                ignore: vec![UnresolvedRuleSelector::cli("W")],
                 ..RuleSelection::default()
             }],
             None,
@@ -1901,8 +1950,8 @@ mod tests {
     fn select_code_ignore_code() -> Result<()> {
         let actual = resolve_rules(
             [RuleSelection {
-                select: Some(vec![Pycodestyle::W605.into()]),
-                ignore: vec![Pycodestyle::W605.into()],
+                select: Some(vec![UnresolvedRuleSelector::cli("W605")]),
+                ignore: vec![UnresolvedRuleSelector::cli("W605")],
                 ..RuleSelection::default()
             }],
             None,
@@ -1917,12 +1966,12 @@ mod tests {
         let actual = resolve_rules(
             [
                 RuleSelection {
-                    select: Some(vec![Pycodestyle::W.into()]),
-                    ignore: vec![Pycodestyle::W292.into()],
+                    select: Some(vec![UnresolvedRuleSelector::cli("W")]),
+                    ignore: vec![UnresolvedRuleSelector::cli("W292")],
                     ..RuleSelection::default()
                 },
                 RuleSelection {
-                    extend_select: vec![Pycodestyle::W292.into()],
+                    extend_select: vec![UnresolvedRuleSelector::cli("W292")],
                     ..RuleSelection::default()
                 },
             ],
@@ -1945,13 +1994,13 @@ mod tests {
         let actual = resolve_rules(
             [
                 RuleSelection {
-                    select: Some(vec![Pycodestyle::W.into()]),
-                    ignore: vec![Pycodestyle::W292.into()],
+                    select: Some(vec![UnresolvedRuleSelector::cli("W")]),
+                    ignore: vec![UnresolvedRuleSelector::cli("W292")],
                     ..RuleSelection::default()
                 },
                 RuleSelection {
-                    extend_select: vec![Pycodestyle::W292.into()],
-                    ignore: vec![Pycodestyle::W.into()],
+                    extend_select: vec![UnresolvedRuleSelector::cli("W292")],
+                    ignore: vec![UnresolvedRuleSelector::cli("W")],
                     ..RuleSelection::default()
                 },
             ],
@@ -1968,11 +2017,11 @@ mod tests {
             [
                 RuleSelection {
                     select: Some(vec![]),
-                    ignore: vec![Pycodestyle::W292.into()],
+                    ignore: vec![UnresolvedRuleSelector::cli("W292")],
                     ..RuleSelection::default()
                 },
                 RuleSelection {
-                    select: Some(vec![Pycodestyle::W.into()]),
+                    select: Some(vec![UnresolvedRuleSelector::cli("W")]),
                     ..RuleSelection::default()
                 },
             ],
@@ -1995,12 +2044,12 @@ mod tests {
             [
                 RuleSelection {
                     select: Some(vec![]),
-                    ignore: vec![Pycodestyle::W292.into()],
+                    ignore: vec![UnresolvedRuleSelector::cli("W292")],
                     ..RuleSelection::default()
                 },
                 RuleSelection {
-                    select: Some(vec![Pycodestyle::W.into()]),
-                    ignore: vec![Pycodestyle::W505.into()],
+                    select: Some(vec![UnresolvedRuleSelector::cli("W")]),
+                    ignore: vec![UnresolvedRuleSelector::cli("W505")],
                     ..RuleSelection::default()
                 },
             ],
@@ -2017,10 +2066,32 @@ mod tests {
     }
 
     #[test]
+    fn global_preview_is_independent_of_component_preview() -> Result<()> {
+        let settings = Configuration {
+            preview: Some(PreviewMode::Enabled),
+            lint: LintConfiguration {
+                preview: Some(PreviewMode::Disabled),
+                ..LintConfiguration::default()
+            },
+            format: FormatConfiguration {
+                preview: Some(PreviewMode::Disabled),
+                ..FormatConfiguration::default()
+            },
+            ..Configuration::default()
+        }
+        .into_settings(&std::env::temp_dir())?;
+
+        assert!(settings.preview.is_enabled());
+        assert!(!settings.linter.preview.is_enabled());
+        assert!(!settings.formatter.preview.is_enabled());
+        Ok(())
+    }
+
+    #[test]
     fn select_all_preview() -> Result<()> {
         let actual = resolve_rules(
             [RuleSelection {
-                select: Some(vec![RuleSelector::All]),
+                select: Some(vec![UnresolvedRuleSelector::cli("ALL")]),
                 ..RuleSelection::default()
             }],
             Some(PreviewOptions {
@@ -2032,7 +2103,7 @@ mod tests {
 
         let actual = resolve_rules(
             [RuleSelection {
-                select: Some(vec![RuleSelector::All]),
+                select: Some(vec![UnresolvedRuleSelector::cli("ALL")]),
                 ..RuleSelection::default()
             }],
             Some(PreviewOptions {
@@ -2049,7 +2120,7 @@ mod tests {
     fn select_linter_preview() -> Result<()> {
         let actual = resolve_rules(
             [RuleSelection {
-                select: Some(vec![Linter::Flake8Copyright.into()]),
+                select: Some(vec![UnresolvedRuleSelector::cli("RUF91")]),
                 ..RuleSelection::default()
             }],
             Some(PreviewOptions {
@@ -2062,7 +2133,7 @@ mod tests {
 
         let actual = resolve_rules(
             [RuleSelection {
-                select: Some(vec![Linter::Flake8Copyright.into()]),
+                select: Some(vec![UnresolvedRuleSelector::cli("RUF91")]),
                 ..RuleSelection::default()
             }],
             Some(PreviewOptions {
@@ -2070,7 +2141,7 @@ mod tests {
                 ..PreviewOptions::default()
             }),
         )?;
-        let expected = RuleSet::from_rule(Rule::MissingCopyrightNotice);
+        let expected = RuleSet::from_rule(Rule::PreviewTestRule);
         assert_eq!(actual, expected);
         Ok(())
     }
@@ -2079,7 +2150,7 @@ mod tests {
     fn select_prefix_preview() -> Result<()> {
         let actual = resolve_rules(
             [RuleSelection {
-                select: Some(vec![Flake8Copyright::_0.into()]),
+                select: Some(vec![UnresolvedRuleSelector::cli("RUF91")]),
                 ..RuleSelection::default()
             }],
             Some(PreviewOptions {
@@ -2092,7 +2163,7 @@ mod tests {
 
         let actual = resolve_rules(
             [RuleSelection {
-                select: Some(vec![Flake8Copyright::_0.into()]),
+                select: Some(vec![UnresolvedRuleSelector::cli("RUF91")]),
                 ..RuleSelection::default()
             }],
             Some(PreviewOptions {
@@ -2100,7 +2171,7 @@ mod tests {
                 ..PreviewOptions::default()
             }),
         )?;
-        let expected = RuleSet::from_rule(Rule::MissingCopyrightNotice);
+        let expected = RuleSet::from_rule(Rule::PreviewTestRule);
         assert_eq!(actual, expected);
         Ok(())
     }
@@ -2110,7 +2181,7 @@ mod tests {
         // Test inclusion when toggling preview on and off
         let actual = resolve_rules(
             [RuleSelection {
-                select: Some(vec![Refurb::_145.into()]),
+                select: Some(vec![UnresolvedRuleSelector::cli("FURB145")]),
                 ..RuleSelection::default()
             }],
             Some(PreviewOptions {
@@ -2123,7 +2194,7 @@ mod tests {
 
         let actual = resolve_rules(
             [RuleSelection {
-                select: Some(vec![Refurb::_145.into()]),
+                select: Some(vec![UnresolvedRuleSelector::cli("FURB145")]),
                 ..RuleSelection::default()
             }],
             Some(PreviewOptions {
@@ -2137,12 +2208,13 @@ mod tests {
         // Test inclusion when preview is on but explicit codes are required
         let actual = resolve_rules(
             [RuleSelection {
-                select: Some(vec![Refurb::_145.into()]),
+                select: Some(vec![UnresolvedRuleSelector::cli("FURB145")]),
                 ..RuleSelection::default()
             }],
             Some(PreviewOptions {
                 mode: PreviewMode::Enabled,
                 require_explicit: true,
+                ..PreviewOptions::default()
             }),
         )?;
         let expected = RuleSet::from_rule(Rule::SliceCopy);
@@ -2180,7 +2252,7 @@ mod tests {
             }
             assert_eq!(
                 config
-                    .as_rule_table(PreviewMode::Disabled)?
+                    .as_rule_table(PreviewMode::Disabled, false)?
                     .iter_enabled()
                     .collect::<RuleSet>(),
                 expected,
@@ -2188,8 +2260,8 @@ mod tests {
             Ok(())
         }
 
-        let d41 = RuleSelector::from_str("D41").unwrap();
-        let d417 = RuleSelector::from_str("D417").unwrap();
+        let d41 = UnresolvedRuleSelector::cli("D41");
+        let d417 = UnresolvedRuleSelector::cli("D417");
 
         // D417 does not appear when D41 is provided...
         assert_override(

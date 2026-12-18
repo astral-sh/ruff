@@ -8,9 +8,10 @@ use ruff_python_ast::{
 use ruff_python_semantic::SemanticModel;
 
 use crate::checkers::ast::Checker;
+use crate::codes::Category;
 use crate::fix::edits::{Parentheses, remove_argument};
 use crate::rules::pyupgrade::rules::pep695::{
-    DisplayTypeVars, TypeParamKind, TypeVar, expr_name_to_type_var, find_generic,
+    DisplayTypeVars, TypeParamKind, TypeVar, TypeVarLookup, expr_name_to_type_var, find_generic,
 };
 use crate::{Edit, Fix, FixAvailability, Violation};
 use ruff_python_ast::PythonVersion;
@@ -62,7 +63,7 @@ use ruff_python_ast::PythonVersion;
 /// [PEP 695]: https://peps.python.org/pep-0695/
 /// [type parameter lists]: https://docs.python.org/3/reference/compound_stmts.html#type-params
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "0.12.0")]
+#[violation_metadata(stable_since = "0.12.0", category = Category::Correctness)]
 pub(crate) struct ClassWithMixedTypeVars;
 
 impl Violation for ClassWithMixedTypeVars {
@@ -209,7 +210,9 @@ fn generic_arguments_to_type_vars<'a>(
             continue;
         }
 
-        let type_var = expr_name_to_type_var(semantic, name)?;
+        let TypeVarLookup::Resolved(type_var) = expr_name_to_type_var(semantic, name) else {
+            return None;
+        };
 
         if !type_var_is_valid(&type_var, unpacked) {
             return None;

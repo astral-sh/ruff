@@ -3,14 +3,15 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use lsp_types::{ClientCapabilities, FileEvent, NotebookDocumentCellChange, Url};
+use lsp_types::{ClientCapabilities, FileEvent, NotebookDocumentCellChanges, Uri};
 use settings::ClientSettings;
 
 use crate::edit::{DocumentKey, DocumentVersion, NotebookDocument};
+use crate::format::FormatBackend;
 use crate::session::request_queue::RequestQueue;
 use crate::session::settings::GlobalClientSettings;
 use crate::workspace::Workspaces;
-use crate::{PositionEncoding, TextDocument};
+use crate::{PositionEncoding, TextDocument, WorkspaceTrust};
 
 pub(crate) use self::capabilities::ResolvedClientCapabilities;
 pub(crate) use self::index::DocumentQuery;
@@ -34,6 +35,9 @@ pub(crate) struct Session {
     /// Global settings provided by the client.
     global_settings: GlobalClientSettings,
 
+    /// Set at startup so client settings cannot enable external formatting in an untrusted workspace.
+    workspace_trust: WorkspaceTrust,
+
     /// Tracks what LSP features the client supports and doesn't support.
     resolved_client_capabilities: Arc<ResolvedClientCapabilities>,
 
@@ -51,6 +55,7 @@ pub(crate) struct DocumentSnapshot {
     client_settings: Arc<settings::ClientSettings>,
     document_ref: index::DocumentQuery,
     position_encoding: PositionEncoding,
+    workspace_trust: WorkspaceTrust,
 }
 
 impl Session {
@@ -60,11 +65,13 @@ impl Session {
         global: GlobalClientSettings,
         workspaces: &Workspaces,
         client: &Client,
+        workspace_trust: WorkspaceTrust,
     ) -> crate::Result<Self> {
         Ok(Self {
             position_encoding,
             index: index::Index::new(workspaces, &global, client)?,
             global_settings: global,
+            workspace_trust,
             resolved_client_capabilities: Arc::new(ResolvedClientCapabilities::new(
                 client_capabilities,
             )),
@@ -89,13 +96,13 @@ impl Session {
         self.shutdown_requested = requested;
     }
 
-    pub(crate) fn key_from_url(&self, url: Url) -> DocumentKey {
-        self.index.key_from_url(url)
+    pub(crate) fn key_from_uri(&self, uri: Uri) -> DocumentKey {
+        self.index.key_from_uri(uri)
     }
 
-    /// Creates a document snapshot with the URL referencing the document to snapshot.
-    pub(crate) fn take_snapshot(&self, url: Url) -> Option<DocumentSnapshot> {
-        let key = self.key_from_url(url);
+    /// Creates a document snapshot with the URI referencing the document to snapshot.
+    pub(crate) fn take_snapshot(&self, uri: Uri) -> Option<DocumentSnapshot> {
+        let key = self.key_from_uri(uri);
         Some(DocumentSnapshot {
             resolved_client_capabilities: self.resolved_client_capabilities.clone(),
             client_settings: self
@@ -104,17 +111,18 @@ impl Session {
                 .unwrap_or_else(|| self.global_settings.to_settings_arc()),
             document_ref: self.index.make_document_ref(key, &self.global_settings)?,
             position_encoding: self.position_encoding,
+            workspace_trust: self.workspace_trust,
         })
     }
 
-    /// Iterates over the LSP URLs for all open text documents. These URLs are valid file paths.
-    pub(super) fn text_document_urls(&self) -> impl Iterator<Item = &lsp_types::Url> + '_ {
-        self.index.text_document_urls()
+    /// Iterates over the LSP URIs for all open text documents. These URIs are valid file paths.
+    pub(super) fn text_document_uris(&self) -> impl Iterator<Item = &Uri> + '_ {
+        self.index.text_document_uris()
     }
 
-    /// Iterates over the LSP URLs for all open notebook documents. These URLs are valid file paths.
-    pub(super) fn notebook_document_urls(&self) -> impl Iterator<Item = &lsp_types::Url> + '_ {
-        self.index.notebook_document_urls()
+    /// Iterates over the LSP URIs for all open notebook documents. These URIs are valid file paths.
+    pub(super) fn notebook_document_uris(&self) -> impl Iterator<Item = &Uri> + '_ {
+        self.index.notebook_document_uris()
     }
 
     /// Updates a text document at the associated `key`.
@@ -140,7 +148,7 @@ impl Session {
     pub(crate) fn update_notebook_document(
         &mut self,
         key: &DocumentKey,
-        cells: Option<NotebookDocumentCellChange>,
+        cells: Option<NotebookDocumentCellChanges>,
         metadata: Option<serde_json::Map<String, serde_json::Value>>,
         version: DocumentVersion,
     ) -> crate::Result<()> {
@@ -149,16 +157,16 @@ impl Session {
             .update_notebook_document(key, cells, metadata, version, encoding)
     }
 
-    /// Registers a notebook document at the provided `url`.
+    /// Registers a notebook document at the provided `uri`.
     /// If a document is already open here, it will be overwritten.
-    pub(crate) fn open_notebook_document(&mut self, url: Url, document: NotebookDocument) {
-        self.index.open_notebook_document(url, document);
+    pub(crate) fn open_notebook_document(&mut self, uri: Uri, document: NotebookDocument) {
+        self.index.open_notebook_document(uri, document);
     }
 
-    /// Registers a text document at the provided `url`.
+    /// Registers a text document at the provided `uri`.
     /// If a document is already open here, it will be overwritten.
-    pub(crate) fn open_text_document(&mut self, url: Url, document: TextDocument) {
-        self.index.open_text_document(url, document);
+    pub(crate) fn open_text_document(&mut self, uri: Uri, document: TextDocument) {
+        self.index.open_text_document(uri, document);
     }
 
     /// De-registers a document, specified by its key.
@@ -173,15 +181,15 @@ impl Session {
         self.index.reload_settings(changes, client);
     }
 
-    /// Open a workspace folder at the given `url`.
-    pub(crate) fn open_workspace_folder(&mut self, url: Url, client: &Client) -> crate::Result<()> {
+    /// Open a workspace folder at the given `uri`.
+    pub(crate) fn open_workspace_folder(&mut self, uri: Uri, client: &Client) -> crate::Result<()> {
         self.index
-            .open_workspace_folder(url, &self.global_settings, client)
+            .open_workspace_folder(uri, &self.global_settings, client)
     }
 
-    /// Close a workspace folder at the given `url`.
-    pub(crate) fn close_workspace_folder(&mut self, url: &Url) -> crate::Result<()> {
-        self.index.close_workspace_folder(url)?;
+    /// Close a workspace folder at the given `uri`.
+    pub(crate) fn close_workspace_folder(&mut self, uri: &Uri) -> crate::Result<()> {
+        self.index.close_workspace_folder(uri)?;
         Ok(())
     }
 
@@ -215,6 +223,21 @@ impl Session {
 }
 
 impl DocumentSnapshot {
+    pub(crate) fn format_backend(&self) -> FormatBackend {
+        let backend = self.client_settings.editor_settings().format_backend();
+        match self.workspace_trust {
+            WorkspaceTrust::Trusted => backend,
+            WorkspaceTrust::Untrusted => {
+                if backend == FormatBackend::Uv {
+                    tracing::info!(
+                        "Using the internal formatter because the workspace is untrusted; the uv backend is disabled"
+                    );
+                }
+                FormatBackend::Internal
+            }
+        }
+    }
+
     pub(crate) fn resolved_client_capabilities(&self) -> &ResolvedClientCapabilities {
         &self.resolved_client_capabilities
     }
@@ -236,9 +259,55 @@ impl DocumentSnapshot {
         matches!(
             &self.document_ref,
             index::DocumentQuery::Notebook {
-                cell_url: Some(_),
+                cell_uri: Some(_),
                 ..
             }
         )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use anyhow::{Context, Result};
+    use lsp_types::Uri;
+    use serde_json::json;
+    use test_case::test_case;
+
+    use super::index::Index;
+    use super::options::GlobalOptions;
+    use super::{Client, Session};
+    use crate::format::FormatBackend;
+    use crate::session::request_queue::RequestQueue;
+    use crate::{PositionEncoding, TextDocument, WorkspaceTrust};
+
+    #[test_case(WorkspaceTrust::Untrusted, FormatBackend::Internal)]
+    #[test_case(WorkspaceTrust::Trusted, FormatBackend::Uv)]
+    fn format_backend(workspace_trust: WorkspaceTrust, expected: FormatBackend) -> Result<()> {
+        let (main_loop_sender, _) = crossbeam::channel::unbounded();
+        let (client_sender, _) = crossbeam::channel::unbounded();
+        let client = Client::new(main_loop_sender, client_sender);
+        let options: GlobalOptions = serde_json::from_value(json!({
+            "format": {"backend": "uv"},
+        }))?;
+        let mut session = Session {
+            index: Index::default(),
+            position_encoding: PositionEncoding::default(),
+            global_settings: options.into_settings(client, None),
+            workspace_trust,
+            resolved_client_capabilities: Arc::default(),
+            request_queue: RequestQueue::new(),
+            shutdown_requested: false,
+        };
+        let uri: Uri = "untitled:test.py".parse()?;
+        session.open_text_document(uri.clone(), TextDocument::new(String::new(), 1));
+        let snapshot = session
+            .take_snapshot(uri)
+            .context("missing document snapshot")?;
+
+        assert_eq!(snapshot.format_backend(), expected);
+
+        Ok(())
     }
 }

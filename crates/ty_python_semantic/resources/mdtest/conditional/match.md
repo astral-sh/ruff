@@ -66,7 +66,42 @@ def sequence_prefix_star_pattern_is_not_catch_all(paths: Sequence[str]) -> None:
         case [_first, _second, *_paths]:
             raise ValueError
 
+    # The failed length checks are not retained for a sequence whose length can change.
     reveal_type(paths)  # revealed: Sequence[str]
+
+def normalize_version(
+    version: str | tuple[int, int] | tuple[int, int, int],
+) -> str:
+    match version:
+        case [major, minor, *_rest]:
+            return f"{major}.{minor}"
+
+    reveal_type(version)  # revealed: str
+    return version.strip()
+
+def exact_sequence_pattern_is_exhaustive(value: tuple[int, str]) -> int:
+    match value:
+        case int(), str():
+            return 1
+
+def refutable_exact_sequence_pattern_is_not_exhaustive(value: tuple[int]) -> int:  # error: [invalid-implicit-return]
+    match value:
+        case [int(real=0)]:
+            return 1
+
+def guarded_exact_sequence_pattern_is_not_exhaustive(
+    value: tuple[int, str], flag: bool
+) -> int:  # error: [invalid-implicit-return]
+    match value:
+        case [int(), str()] if flag:
+            return 1
+
+def guarded_then_unguarded_exact_sequence_patterns_are_exhaustive(value: tuple[int, str], flag: bool) -> int:
+    match value:
+        case [int(), str()] if flag:
+            return 1
+        case [int(), str()]:
+            return 2
 ```
 
 ## Basic match
@@ -88,27 +123,39 @@ def _(target: int):
 ## Value match
 
 A value pattern matches based on equality: the first `case` branch here will be taken if `subject`
-is equal to `2`, even if `subject` is not an instance of `int`. We can't know whether `C` here has a
-custom `__eq__` implementation that might cause it to compare equal to `2`, so we have to consider
-the possibility that the `case` branch might be taken even though the type `C` is disjoint from the
-type `Literal[2]`.
+is equal to `2`, even if `subject` is not an instance of `int`. By default, we assume that
+subclasses of `C` do not override equality, so the `case` branch cannot be taken when the type `C`
+is disjoint from the type `Literal[2]`.
 
-This leads us to infer `Literal[1, 3]` as the type of `y` after the `match` statement, rather than
-`Literal[1]`:
+This leads us to infer `Literal[1]` as the type of `y` after the `match` statement:
 
 ```py
-from typing import final
-
-@final
-class C:
-    pass
+class C: ...
 
 def _(subject: C):
     y = 1
     match subject:
         case 2:
             y = 3
-    reveal_type(y)  # revealed: Literal[1, 3]
+    reveal_type(y)  # revealed: Literal[1]
+```
+
+However, in this variant, we can prove that `D` here does not have a custom `__eq__` implementation,
+since it is `@final`. This means that we know it does not compare equal to `2`, allowing us to infer
+`Literal[1]` after the `match` statement
+
+```py
+from typing import final
+
+@final
+class D: ...
+
+def _(subject: D):
+    y = 1
+    match subject:
+        case 2:
+            y = 3
+    reveal_type(y)  # revealed: Literal[1]
 ```
 
 ## Class match
@@ -174,6 +221,136 @@ def _(target: FooSub | str):
     reveal_type(y)  # revealed: Literal[1, 3, 4]
 ```
 
+### Tuple subclasses
+
+Expanding the possible element types of a tuple subclass preserves its class identity. A class
+pattern matching that subclass is exhaustive, including when it appears inside a sequence pattern.
+
+```py
+from typing import NamedTuple, final
+
+class Point(NamedTuple):
+    x: bool
+
+def named_tuple(value: Point) -> int:  # ok
+    match value:
+        case Point():
+            return 42
+
+def nested_named_tuple(value: tuple[Point]) -> int:  # ok
+    match value:
+        case [Point()]:
+            return 42
+
+@final
+class TupleSubclass(tuple[bool]): ...
+
+def tuple_subclass(value: TupleSubclass) -> int:  # ok
+    match value:
+        case TupleSubclass():
+            return 42
+```
+
+A guard or a refutable attribute pattern can still leave values unmatched:
+
+```py
+def guarded(value: Point, flag: bool) -> int:  # error: [invalid-implicit-return] "can implicitly return `None`"
+    match value:
+        case Point() if flag:
+            return 42
+
+def refutable(value: Point) -> int:  # error: [invalid-implicit-return] "can implicitly return `None`"
+    match value:
+        case Point(x=True):
+            return 42
+```
+
+### Dynamic class
+
+A dynamically typed class expression may match any value, but we cannot prove which values it does
+not match. The failed branch therefore keeps the original subject type, and later cases remain
+reachable.
+
+```py
+from typing import Any
+
+DynamicClass: Any = int
+
+def _(target: int | str):
+    match target:
+        case DynamicClass() as whole:
+            reveal_type(target)  # revealed: (int & Any) | (str & Any)
+            reveal_type(whole)  # revealed: (int & Any) | (str & Any)
+            y = 1
+        case _:
+            reveal_type(target)  # revealed: int | str
+            y = 2
+
+    reveal_type(y)  # revealed: Literal[1, 2]
+```
+
+### Subclass-of type
+
+A class pattern whose class expression has type `type[Base]` is not guaranteed to match a `Base`
+subject. `PatternClass` can evaluate to any subclass of `Base`, and a `Base` instance need not be an
+instance of that subclass. The `PatternClass` arm must therefore not be considered guaranteed to
+match, and the fallback arm remains reachable.
+
+```py
+class Base: ...
+class Derived(Base): ...
+
+PatternClass: type[Base] = Derived
+
+def _(target: Base):
+    match target:
+        case PatternClass():
+            reveal_type(target)  # revealed: Base
+            y = 1
+        case _:
+            reveal_type(target)  # revealed: Base
+            y = 2
+
+    reveal_type(y)  # revealed: Literal[1, 2]
+```
+
+### `collections.abc.Callable`
+
+```py
+from collections import abc
+
+def _(subj: abc.Callable[..., str]) -> None:
+    y = 1
+
+    match subj:
+        case abc.Callable():
+            y = 2
+        case _:
+            y = 3
+
+    reveal_type(y)  # revealed: Literal[2]
+
+def _(subj: None) -> None:
+    y = 1
+
+    match subj:
+        case abc.Callable():
+            y = 2
+
+    reveal_type(y)  # revealed: Literal[1]
+
+def _(subj: int | abc.Callable[..., str]) -> None:
+    y = 1
+
+    match subj:
+        case abc.Callable():
+            y = 2
+        case _:
+            y = 3
+
+    reveal_type(y)  # revealed: Literal[2, 3]
+```
+
 ### With arguments
 
 ```py
@@ -217,6 +394,15 @@ def _(target: Point | Other):
             reveal_type(target)  # revealed: Point
         case Other():
             reveal_type(target)  # revealed: Other
+
+def missing_attribute_does_not_make_or_pattern_exhaustive(target: Point):
+    y = 1
+
+    match target:
+        case Point(missing=_) | Other():
+            y = 2
+
+    reveal_type(y)  # revealed: Literal[1, 2]
 ```
 
 ## Singleton match
@@ -420,6 +606,16 @@ def _(target: None | Foo):
 
 ## `as` patterns
 
+An `as` pattern binds the value matched by the pattern on its left. The bound name gets the type of
+the subject after that pattern succeeds.
+
+### Value-pattern aliases
+
+Value patterns use `==`, and `as` binds the original subject rather than the value written in the
+pattern. Broad builtin types are treated as if they use builtin equality, so matching `1` narrows
+`x` to that integer literal without adding the boolean literal that compares equal to it. After that
+pattern fails, matching `"foo"` narrows `x` to that string literal.
+
 ```py
 def _(target: int | str):
     y = 1
@@ -427,14 +623,66 @@ def _(target: int | str):
     match target:
         case 1 as x:
             y = 2
-            reveal_type(x)  # revealed: @Todo(`match` pattern definition types)
+            reveal_type(x)  # revealed: Literal[1]
         case "foo" as x:
             y = 3
-            reveal_type(x)  # revealed: @Todo(`match` pattern definition types)
+            reveal_type(x)  # revealed: Literal["foo"]
         case _:
             y = 4
 
     reveal_type(y)  # revealed: Literal[2, 3, 4]
+```
+
+### Enabling strict equality narrowing
+
+With strict equality narrowing enabled, broad builtin types are preserved both in the capture and
+when narrowing the subject for later cases:
+
+```toml
+[analysis]
+strict-equality-semantics = true
+```
+
+```py
+def _(target: int | str):
+    match target:
+        case 1 as x:
+            reveal_type(x)  # revealed: int | str
+        case "foo" as x:
+            reveal_type(x)  # revealed: (int & ~Literal[1] & ~Literal[True]) | str
+```
+
+### Narrowing a value alias
+
+When every possible value has known equality behavior, the value pattern can narrow the bound name.
+Here, matching `1` narrows `item` to `Literal[1]`.
+
+```py
+from typing import Literal
+
+def value_alias(target: Literal[1, 2]):
+    match target:
+        case 1 as item:
+            reveal_type(item)  # revealed: Literal[1]
+```
+
+### Bindings that always match
+
+A wildcard alias and a capture pattern both match every subject, so they bind the subject's full
+type.
+
+```py
+from typing import Literal
+
+def wildcard_alias(target: Literal[1, 2]):
+    match target:
+        case _ as item:
+            reveal_type(item)  # revealed: Literal[1, 2]
+
+def capture_pattern(target: Literal[1, 2]):
+    match target:
+        case item:
+            reveal_type(item)  # revealed: Literal[1, 2]
 ```
 
 ## Guard with object that implements `__bool__` incorrectly
@@ -453,6 +701,163 @@ def _(target: int, flag: NotBoolable):
             y = 3
 
     reveal_type(y)  # revealed: Literal[1, 2, 3]
+```
+
+## Reachability after guarded patterns
+
+In these examples, an always-true guard makes the later case with the same pattern unreachable. A
+false or ambiguous guard can let the later case match.
+
+```py
+def always_true_guard(value: int | str) -> None:
+    match value:
+        # The guard is statically known to be true, so the second case is unreachable.
+        case str() if True:
+            result = 1
+        case str():
+            result = 2
+        case _:
+            result = 3
+    reveal_type(result)  # revealed: Literal[1, 3]
+
+def always_false_guard(value: int | str) -> None:
+    match value:
+        # The guard is always false, so strings can reach the second case.
+        case str() if False:
+            result = 1
+        case str():
+            result = 2
+        case _:
+            result = 3
+    reveal_type(result)  # revealed: Literal[2, 3]
+
+def ambiguous_guard(value: int | str, flag: bool) -> None:
+    match value:
+        # The guard may be false, so strings can reach the second case.
+        case str() if flag:
+            result = 1
+        case str():
+            result = 2
+        case _:
+            result = 3
+    reveal_type(result)  # revealed: Literal[1, 2, 3]
+```
+
+## Calling an object after several guarded patterns
+
+A value can match several class patterns and fail the guard each time. For example, a `Callback`
+matches both `A` and `Handler`. After the match, the callable alternatives must still include
+`Handler` so we can check its required argument.
+
+```py
+class Ready: ...
+class A: ...
+class B: ...
+class C: ...
+class D: ...
+class E: ...
+class F: ...
+
+class Handler:
+    def __call__(self, data: bytes) -> None: ...
+
+class Callback(A, Handler): ...
+
+def dispatch(x: object):
+    if x is None:
+        return
+    match x:
+        case A() if isinstance(x, Ready):
+            return
+        case B() if isinstance(x, Ready):
+            return
+        case C() if isinstance(x, Ready):
+            return
+        case D() if isinstance(x, Ready):
+            return
+        case E() if isinstance(x, Ready):
+            return
+        case Handler() if isinstance(x, Ready):
+            return
+        case F() if isinstance(x, Ready):
+            return
+
+    if isinstance(x, A) and not isinstance(x, (B, C, D, E, F)) and callable(x):
+        x()  # error: [missing-argument]
+
+dispatch(Callback())
+```
+
+## Reachability after guarded enum patterns
+
+An enum member matched by an always-true guarded case cannot reach the same pattern in a later case.
+A false or ambiguous guard can leave that pattern reachable.
+
+```toml
+[rules]
+# enabled for "educational purposes" in this section
+redundant-condition-strict = "error"
+```
+
+```py
+from enum import Enum
+from typing import Literal
+
+class Color(Enum):
+    RED = 1
+    BLUE = 2
+
+def enum_with_always_true_guard(value: Literal[Color.RED, Color.BLUE]) -> None:
+    match value:
+        # The guard is statically known to be true, so the second case is unreachable.
+        case Color.RED if True:
+            result = 1
+        case Color.RED:
+            result = 2
+        case _:
+            result = 3
+
+    reveal_type(result)  # revealed: Literal[1, 3]
+
+def enum_with_always_false_guard(value: Literal[Color.RED, Color.BLUE]) -> None:
+    match value:
+        # The guard is always false, so `Color.RED` can reach the second case.
+        case Color.RED if False:
+            result = 1
+        case Color.RED:
+            result = 2
+        case _:
+            result = 3
+
+    reveal_type(result)  # revealed: Literal[2, 3]
+
+def enum_with_ambiguous_guard(value: Literal[Color.RED, Color.BLUE], flag: bool) -> None:
+    match value:
+        # The guard may be false, so `Color.RED` can reach the second case.
+        case Color.RED if flag:
+            result = 1
+        case Color.RED:
+            result = 2
+        case _:
+            result = 3
+
+    reveal_type(result)  # revealed: Literal[1, 2, 3]
+```
+
+The type of a name captured by the pattern can make the guard always true:
+
+```py
+def enum_with_capture_dependent_guard(value: Literal[Color.RED, Color.BLUE]) -> None:
+    match value:
+        # `red` is always `Color.RED`, so the guard is true and the second case is unreachable.
+        case Color.RED as red if red is Color.RED:  # error: [redundant-condition-strict] "always true"
+            result = 1
+        case Color.RED:
+            result = 2
+        case _:
+            result = 3
+
+    reveal_type(result)  # revealed: Literal[1, 3]
 ```
 
 ## Matching on enum | None without covering None

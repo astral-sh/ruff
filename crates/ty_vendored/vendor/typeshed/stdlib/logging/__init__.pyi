@@ -9,7 +9,7 @@ To use, simply 'import logging' and log away!
 
 import sys
 import threading
-from _typeshed import StrPath, SupportsWrite
+from _typeshed import FloatInt, StrPath, SupportsWrite
 from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
 from io import TextIOWrapper
 from re import Pattern
@@ -70,7 +70,7 @@ if sys.version_info >= (3, 12):
     __all__ += ["getHandlerByName", "getHandlerNames"]
 
 _SysExcInfoType: TypeAlias = tuple[type[BaseException], BaseException, TracebackType | None] | tuple[None, None, None]
-_ExcInfoType: TypeAlias = None | bool | _SysExcInfoType | BaseException
+_ExcInfoType: TypeAlias = bool | _SysExcInfoType | BaseException | None
 _ArgsType: TypeAlias = tuple[object, ...] | Mapping[str, object]
 _Level: TypeAlias = int | str
 _FormatStyle: TypeAlias = Literal["%", "{", "$"]
@@ -115,6 +115,7 @@ class Filterer:
         """
         Remove the specified filter from this handler.
         """
+
     if sys.version_info >= (3, 12):
         def filter(self, record: LogRecord) -> bool | LogRecord:
             """
@@ -141,6 +142,7 @@ class Filterer:
                Allow filters to return a LogRecord instead of
                modifying it in place.
             """
+
     else:
         def filter(self, record: LogRecord) -> bool:
             """
@@ -257,6 +259,7 @@ class Logger(Filterer):
         It's useful, for example, when the parent logger is named using
         __name__ rather than a literal string.
         """
+
     if sys.version_info >= (3, 12):
         def getChildren(self) -> set[Logger]: ...
 
@@ -406,6 +409,7 @@ class Logger(Filterer):
         Low-level logging routine which creates a LogRecord and then calls
         all the handlers of this logger to handle the record.
         """
+
     fatal = critical
     def addHandler(self, hdlr: Handler) -> None:
         """
@@ -439,7 +443,7 @@ class Logger(Filterer):
         lno: int,
         msg: object,
         args: _ArgsType,
-        exc_info: _SysExcInfoType | None,
+        exc_info: _SysExcInfoType | Literal[False] | None,
         func: str | None = None,
         extra: Mapping[str, object] | None = None,
         sinfo: str | None = None,
@@ -492,7 +496,7 @@ class Handler(Filterer):
 
     level: int  # undocumented
     formatter: Formatter | None  # undocumented
-    lock: threading.Lock | None  # undocumented
+    lock: threading.RLock | None  # undocumented
     name: str | None  # undocumented
     def __init__(self, level: _Level = 0) -> None:
         """
@@ -643,7 +647,7 @@ class Formatter:
                         the record is emitted
     """
 
-    converter: Callable[[float | None], struct_time]
+    converter: Callable[[FloatInt | None], struct_time]
     _fmt: str | None  # undocumented
     datefmt: str | None  # undocumented
     _style: PercentStyle  # undocumented
@@ -783,6 +787,7 @@ class Filter:
         children, will have its events allowed through the filter. If no
         name is specified, allow every event.
         """
+
     if sys.version_info >= (3, 12):
         def filter(self, record: LogRecord) -> bool | LogRecord:
             """
@@ -791,6 +796,7 @@ class Filter:
             Returns True if the record should be logged, or False otherwise.
             If deemed appropriate, the record may be modified in-place.
             """
+
     else:
         def filter(self, record: LogRecord) -> bool:
             """
@@ -813,12 +819,15 @@ class LogRecord:
     information to be logged.
     """
 
-    # args can be set to None by logging.handlers.QueueHandler
-    # (see https://bugs.python.org/issue44473)
+    # args can be set to None by logging.handlers.QueueHandler, which
+    # contradicts the LogRecord documentation, but seems to be intentional,
+    # see https://github.com/python/cpython/issues/88639
     args: _ArgsType | None
     asctime: str
-    created: float
-    exc_info: _SysExcInfoType | None
+    created: FloatInt
+    # Prior to Python 3.16, Logger._log() only normalizes truthy exc_info
+    # values so exc_info=False ends up on the record unchanged.
+    exc_info: _SysExcInfoType | Literal[False] | None
     exc_text: str | None
     filename: str
     funcName: str
@@ -826,7 +835,7 @@ class LogRecord:
     levelno: int
     lineno: int
     module: str
-    msecs: float
+    msecs: FloatInt
     # Only created when logging.Formatter.format is called. See #6132.
     message: str
     msg: str | Any  # The runtime accepts any object, but will be a str in 99% of cases
@@ -834,7 +843,7 @@ class LogRecord:
     pathname: str
     process: int | None
     processName: str | None
-    relativeCreated: float
+    relativeCreated: FloatInt
     stack_info: str | None
     thread: int | None
     threadName: str | None
@@ -848,6 +857,9 @@ class LogRecord:
         pathname: str,
         lineno: int,
         msg: object,
+        # args can be set to None by logging.handlers.QueueHandler, which
+        # contradicts the LogRecord documentation, but seems to be intentional,
+        # see https://github.com/python/cpython/issues/88639
         args: _ArgsType | None,
         exc_info: _SysExcInfoType | None,
         func: str | None = None,
@@ -864,6 +876,7 @@ class LogRecord:
         Return the message for this LogRecord after merging any user-supplied
         arguments with the message.
         """
+
     # Allows setting contextual information on LogRecord objects as per the docs, see #7833
     def __setattr__(self, name: str, value: Any, /) -> None: ...
 
@@ -901,6 +914,7 @@ class LoggerAdapter(Generic[_L]):
             .. versionchanged:: 3.13
                The *merge_extra* argument was added.
             """
+
     else:
         def __init__(self, logger: _L, extra: Mapping[str, object] | None = None) -> None:
             """
@@ -913,6 +927,7 @@ class LoggerAdapter(Generic[_L]):
 
             adapter = LoggerAdapter(someLogger, dict(p1=v1, p2="v2"))
             """
+
     if sys.version_info >= (3, 13):
         merge_extra: bool
 
@@ -1057,6 +1072,7 @@ class LoggerAdapter(Generic[_L]):
         """
         See if the underlying logger has any handlers.
         """
+
     if sys.version_info >= (3, 11):
         def _log(
             self,
@@ -1071,6 +1087,7 @@ class LoggerAdapter(Generic[_L]):
             """
             Low-level log implementation, proxied to allow nested logger adapters.
             """
+
     else:
         def _log(
             self,
@@ -1091,7 +1108,8 @@ class LoggerAdapter(Generic[_L]):
         def __class_getitem__(cls, item: Any, /) -> GenericAlias:
             """Represent a PEP 585 generic type
 
-            E.g. for t = list[int], t.__origin__ is list and t.__args__ is (int,).
+            For example, for t = list[int], t.__origin__ is list and t.__args__
+            is (int,).
             """
 
 def getLogger(name: str | None = None) -> Logger:
@@ -1321,6 +1339,15 @@ def basicConfig(
               created FileHandler, causing it to be used when the file is
               opened in text mode. If not specified, the default value is
               `backslashreplace`.
+    formatter If specified, set this formatter instance for all involved
+              handlers.
+              If not specified, the default is to create and use an instance of
+              `logging.Formatter` based on arguments 'format', 'datefmt' and
+              'style'.
+              When 'formatter' is specified together with any of the three
+              arguments 'format', 'datefmt' and 'style', a `ValueError`
+              is raised to signal that these arguments would lose meaning
+              otherwise.
 
     Note that you could specify a stream created using open(filename, mode)
     rather than passing the filename and mode in. However, it should be
@@ -1343,6 +1370,9 @@ def basicConfig(
 
     .. versionchanged:: 3.9
        Added the ``encoding`` and ``errors`` parameters.
+
+    .. versionchanged:: 3.15
+       Added the ``formatter`` parameter.
     """
 @overload  # handlers is None, filename is passed (but possibly None)
 def basicConfig(
@@ -1432,11 +1462,13 @@ class StreamHandler(Handler, Generic[_StreamT]):
         Returns the old stream, if the stream was changed, or None
         if it wasn't.
         """
+
     if sys.version_info >= (3, 11):
         def __class_getitem__(cls, item: Any, /) -> GenericAlias:
             """Represent a PEP 585 generic type
 
-            E.g. for t = list[int], t.__origin__ is list and t.__args__ is (int,).
+            For example, for t = list[int], t.__origin__ is list and t.__args__
+            is (int,).
             """
 
 class FileHandler(StreamHandler[TextIOWrapper]):

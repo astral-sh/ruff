@@ -1,6 +1,6 @@
 import sys
 from _typeshed import SupportsItems
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from typing import Any, Generic, TypeVar, overload
 
 __all__ = ["TopologicalSorter", "CycleError"]
@@ -81,7 +81,7 @@ class TopologicalSorter(Generic[_T]):
         Raises ValueError if called without calling "prepare" previously.
         """
 
-    def static_order(self) -> Iterable[_T]:
+    def static_order(self) -> Iterator[_T]:
         """Returns an iterable of nodes in a topological order.
 
         The particular order that is returned may depend on the specific
@@ -90,11 +90,13 @@ class TopologicalSorter(Generic[_T]):
         Using this method does not require to call "prepare" or "done". If any
         cycle is detected, :exc:`CycleError` will be raised.
         """
+
     if sys.version_info >= (3, 11):
         def __class_getitem__(cls, item: Any, /) -> GenericAlias:
             """Represent a PEP 585 generic type
 
-            E.g. for t = list[int], t.__origin__ is list and t.__args__ is (int,).
+            For example, for t = list[int], t.__origin__ is list and t.__args__
+            is (int,).
             """
 
 class CycleError(ValueError):

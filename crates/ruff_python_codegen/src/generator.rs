@@ -7,8 +7,8 @@ use ruff_python_ast::str::Quote;
 use ruff_python_ast::{
     self as ast, Alias, AnyStringFlags, ArgOrKeyword, BoolOp, BytesLiteralFlags, CmpOp,
     Comprehension, ConversionFlag, DebugText, ExceptHandler, Expr, Identifier, MatchCase, Operator,
-    Parameter, Parameters, Pattern, Singleton, Stmt, StringFlags, Suite, TypeParam,
-    TypeParamParamSpec, TypeParamTypeVar, TypeParamTypeVarTuple, WithItem,
+    Parameter, Parameters, Pattern, PatternOrKeyword, Singleton, Stmt, StringFlags, Suite,
+    TypeParam, TypeParamParamSpec, TypeParamTypeVar, TypeParamTypeVarTuple, WithItem,
 };
 use ruff_python_ast::{ParameterWithDefault, TypeParams};
 use ruff_python_literal::escape::{AsciiEscape, Escape, UnicodeEscape};
@@ -245,7 +245,7 @@ impl<'a> Generator<'a> {
         }
     }
 
-    pub(crate) fn unparse_stmt(&mut self, ast: &Stmt) {
+    fn unparse_stmt(&mut self, ast: &Stmt) {
         macro_rules! statement {
             ($body:block) => {{
                 self.newline();
@@ -795,29 +795,47 @@ impl<'a> Generator<'a> {
                 }
                 self.p("]");
             }
-            Pattern::MatchMapping(ast::PatternMatchMapping {
-                keys,
-                patterns,
-                rest,
-                range: _,
-                node_index: _,
-            }) => {
+            Pattern::MatchMapping(mapping) => {
                 self.p("{");
                 let mut first = true;
-                for (key, pattern) in keys.iter().zip(patterns) {
+                for item in &mapping.items {
                     self.p_delim(&mut first, ", ");
-                    self.unparse_expr(key, precedence::MAX);
-                    self.p(": ");
-                    self.unparse_pattern(pattern);
-                }
-                if let Some(rest) = rest {
-                    self.p_delim(&mut first, ", ");
-                    self.p("**");
-                    self.p_id(rest);
+                    match item {
+                        ast::MappingPatternItem::KeyPatternPair { key, pattern } => {
+                            self.unparse_expr(key, precedence::MAX);
+                            self.p(": ");
+                            self.unparse_pattern(pattern);
+                        }
+                        ast::MappingPatternItem::Rest(rest) => {
+                            self.p("**");
+                            self.p_id(rest);
+                        }
+                    }
                 }
                 self.p("}");
             }
-            Pattern::MatchClass(_) => {}
+            Pattern::MatchClass(ast::PatternMatchClass {
+                cls,
+                arguments,
+                range: _,
+                node_index: _,
+            }) => {
+                self.unparse_expr(cls, precedence::MAX);
+                self.p("(");
+                let mut first = true;
+                for pattern_or_keyword in &arguments.items {
+                    self.p_delim(&mut first, ", ");
+                    match pattern_or_keyword {
+                        PatternOrKeyword::Pattern(pattern) => self.unparse_pattern(pattern),
+                        PatternOrKeyword::Keyword(keyword) => {
+                            self.p_id(&keyword.attr);
+                            self.p("=");
+                            self.unparse_pattern(&keyword.pattern);
+                        }
+                    }
+                }
+                self.p(")");
+            }
             Pattern::MatchStar(ast::PatternMatchStar {
                 name,
                 range: _,
@@ -881,7 +899,7 @@ impl<'a> Generator<'a> {
         self.p("]");
     }
 
-    pub(crate) fn unparse_type_param(&mut self, ast: &TypeParam) {
+    fn unparse_type_param(&mut self, ast: &TypeParam) {
         match ast {
             TypeParam::TypeVar(TypeParamTypeVar {
                 name,
@@ -918,7 +936,7 @@ impl<'a> Generator<'a> {
         }
     }
 
-    pub(crate) fn unparse_expr(&mut self, ast: &Expr, level: u8) {
+    fn unparse_expr(&mut self, ast: &Expr, level: u8) {
         macro_rules! opprec {
             ($opty:ident, $x:expr, $enu:path, $($var:ident($op:literal, $prec:ident)),*$(,)?) => {
                 match $x {
@@ -1166,17 +1184,11 @@ impl<'a> Generator<'a> {
                     self.unparse_expr(value, precedence::MAX);
                 });
             }
-            Expr::Compare(ast::ExprCompare {
-                left,
-                ops,
-                comparators,
-                range: _,
-                node_index: _,
-            }) => {
+            Expr::Compare(compare) => {
                 group_if!(precedence::CMP, {
                     let new_lvl = precedence::CMP + 1;
-                    self.unparse_expr(left, new_lvl);
-                    for (op, cmp) in ops.iter().zip(comparators) {
+                    self.unparse_expr(compare.first_operand(), new_lvl);
+                    for (_, op, cmp) in compare.iter() {
                         let op = match op {
                             CmpOp::Eq => " == ",
                             CmpOp::NotEq => " != ",
@@ -1197,7 +1209,7 @@ impl<'a> Generator<'a> {
             Expr::Call(ast::ExprCall {
                 func,
                 arguments,
-                range: _,
+                range_start: _,
                 node_index: _,
             }) => {
                 self.unparse_expr(func, precedence::MAX);
@@ -1376,7 +1388,7 @@ impl<'a> Generator<'a> {
         }
     }
 
-    pub(crate) fn unparse_singleton(&mut self, singleton: Singleton) {
+    fn unparse_singleton(&mut self, singleton: Singleton) {
         match singleton {
             Singleton::None => self.p("None"),
             Singleton::True => self.p("True"),
@@ -1465,10 +1477,10 @@ impl<'a> Generator<'a> {
         for f_string_part in value {
             self.p_delim(&mut first, " ");
             match f_string_part {
-                ast::FStringPart::Literal(string_literal) => {
+                ast::FStringPartRef::Literal(string_literal) => {
                     self.unparse_string_literal(string_literal);
                 }
-                ast::FStringPart::FString(f_string) => {
+                ast::FStringPartRef::FString(f_string) => {
                     self.unparse_interpolated_string(&f_string.elements, f_string.flags.into());
                 }
             }
@@ -1842,6 +1854,8 @@ except* Exception as e:
             r"match x:
     case [1, 2, 3]:
         return 2
+    case shape.Point(Empty(), y=other):
+        return other
     case 4 as y:
         return y"
         );

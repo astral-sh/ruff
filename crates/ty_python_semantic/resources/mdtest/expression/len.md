@@ -11,6 +11,9 @@ reveal_type(len(r"conca\t" "ena\tion"))  # revealed: Literal[14]
 reveal_type(len(b"ytes lite" rb"al"))  # revealed: Literal[11]
 reveal_type(len("𝒰𝕹🄸©🕲𝕕ℇ"))  # revealed: Literal[7]
 
+reveal_type("abc".__len__)  # revealed: () -> Literal[3]
+reveal_type(b"abc".__len__)  # revealed: () -> Literal[3]
+
 # fmt: off
 
 reveal_type(len(  # revealed: Literal[7]
@@ -73,16 +76,17 @@ reveal_type(len(Length1TupleSubclass((1,))))  # revealed: Literal[1]
 reveal_type(len(Length2TupleSubclass((1, "foo"))))  # revealed: Literal[2]
 reveal_type(len(UnknownLengthTupleSubclass((1, 2, 3))))  # revealed: int
 
-reveal_type(tuple[int, int].__len__)  # revealed: (self: tuple[int, int], /) -> Literal[2]
-reveal_type(tuple[int, ...].__len__)  # revealed: (self: tuple[int, ...], /) -> int
+reveal_type(tuple[int, int].__len__)  # revealed: (self, /) -> Literal[2]
+reveal_type(tuple[int, ...].__len__)  # revealed: (self, /) -> int
+tuple[int, int].__len__((1,))  # error: [invalid-argument-type]
 
 def f(x: tuple[int, int], y: tuple[int, ...]):
     reveal_type(x.__len__)  # revealed: () -> Literal[2]
     reveal_type(y.__len__)  # revealed: () -> int
 
-reveal_type(EmptyTupleSubclass.__len__)  # revealed: (self: tuple[()], /) -> Literal[0]
+reveal_type(EmptyTupleSubclass.__len__)  # revealed: (self, /) -> Literal[0]
 reveal_type(EmptyTupleSubclass().__len__)  # revealed: () -> Literal[0]
-reveal_type(UnknownLengthTupleSubclass.__len__)  # revealed: (self: tuple[int, ...], /) -> int
+reveal_type(UnknownLengthTupleSubclass.__len__)  # revealed: (self, /) -> int
 reveal_type(UnknownLengthTupleSubclass().__len__)  # revealed: () -> int
 ```
 
@@ -98,7 +102,7 @@ class UnknownLengthSubclassWithDunderLenOverridden(tuple[int, ...]):
 reveal_type(len(UnknownLengthSubclassWithDunderLenOverridden()))  # revealed: Literal[42]
 
 class FixedLengthSubclassWithDunderLenOverridden(tuple[int]):
-    def __len__(self) -> Literal[42]:  # error: [invalid-method-override]
+    def __len__(self) -> Literal[42]:  # error: [incompatible-method-override]
         return 42
 
 reveal_type(len(FixedLengthSubclassWithDunderLenOverridden((1,))))  # revealed: Literal[42]

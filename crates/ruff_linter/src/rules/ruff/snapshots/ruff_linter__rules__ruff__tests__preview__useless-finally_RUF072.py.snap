@@ -1,0 +1,41 @@
+---
+source: crates/ruff_linter/src/rules/ruff/mod.rs
+---
+RUF072 [*] Empty `finally` clause
+ --> RUF072.py:5:1
+  |
+3 |   ␌    1
+4 |       2
+5 | / finally:
+6 | |     pass
+  | |________^
+help: Remove the `finally` clause
+  |
+1 | # Bare try finally with line starting with a formfeed
+  - try:
+  - ␌    1
+  -     2
+  - finally:
+  -     pass
+2 + ␌1
+3 + 2
+4 |
+  |
+
+RUF072 [*] Empty `finally` clause
+  --> RUF072.py:13:1
+   |
+11 |   ␌try:
+12 |       1
+13 | / finally:
+14 | |     pass
+   | |________^
+help: Remove the `finally` clause
+   |
+10 | # (`try` is preceded by a form feed below)
+   - ␌try:
+   -     1
+   - finally:
+   -     pass
+11 + 1
+   |

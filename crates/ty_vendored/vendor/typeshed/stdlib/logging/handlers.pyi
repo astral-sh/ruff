@@ -11,7 +11,7 @@ import datetime
 import http.client
 import ssl
 import sys
-from _typeshed import ReadableBuffer, StrPath
+from _typeshed import FloatInt, ReadableBuffer, StrPath
 from collections.abc import Callable
 from logging import FileHandler, Handler, LogRecord
 from re import Pattern
@@ -239,10 +239,10 @@ class SocketHandler(Handler):
     address: tuple[str, int] | str  # undocumented
     sock: socket | None  # undocumented
     closeOnError: bool  # undocumented
-    retryTime: float | None  # undocumented
-    retryStart: float  # undocumented
-    retryFactor: float  # undocumented
-    retryMax: float  # undocumented
+    retryTime: FloatInt | None  # undocumented
+    retryStart: FloatInt  # undocumented
+    retryFactor: FloatInt  # undocumented
+    retryMax: FloatInt  # undocumented
     def __init__(self, host: str, port: int | None) -> None:
         """
         Initializes the handler with a specific host address and port.
@@ -252,7 +252,7 @@ class SocketHandler(Handler):
         logging call.
         """
 
-    def makeSocket(self, timeout: float = 1) -> socket:  # timeout is undocumented
+    def makeSocket(self, timeout: float | int = 1) -> socket:  # timeout is undocumented
         """
         A factory method which allows subclasses to define the precise
         type of socket they want.
@@ -349,13 +349,13 @@ class SysLogHandler(Handler):
     facility_names: ClassVar[dict[str, int]]  # undocumented
     priority_map: ClassVar[dict[str, str]]  # undocumented
     if sys.version_info >= (3, 14):
-        timeout: float | None
+        timeout: FloatInt | None
         def __init__(
             self,
             address: tuple[str, int] | str = ("localhost", 514),
             facility: str | int = 1,
             socktype: SocketKind | None = None,
-            timeout: float | None = None,
+            timeout: FloatInt | None = None,
         ) -> None:
             """
             Initialize a handler.
@@ -368,6 +368,7 @@ class SysLogHandler(Handler):
             socktype of None, in which case socket.SOCK_DGRAM will be used, falling
             back to socket.SOCK_STREAM.
             """
+
     else:
         def __init__(
             self, address: tuple[str, int] | str = ("localhost", 514), facility: str | int = 1, socktype: SocketKind | None = None
@@ -383,6 +384,7 @@ class SysLogHandler(Handler):
             socktype of None, in which case socket.SOCK_DGRAM will be used, falling
             back to socket.SOCK_STREAM.
             """
+
     if sys.version_info >= (3, 11):
         def createSocket(self) -> None:
             """
@@ -414,7 +416,7 @@ class NTEventLogHandler(Handler):
     """
     A handler class which sends events to the NT Event Log. Adds a
     registry entry for the specified application name. If no dllname is
-    provided, win32service.pyd (which contains some basic message
+    provided and pywin32 installed, win32service.pyd (which contains some basic message
     placeholders) is used. Note that use of these placeholders will make
     your event logs big, as the entire message source is held in the log.
     If you want slimmer logs, you have to pass in the name of your own DLL
@@ -429,6 +431,7 @@ class NTEventLogHandler(Handler):
         Override this if you want to specify your own categories. This version
         returns 0.
         """
+
     # TODO: correct return value?
     def getEventType(self, record: LogRecord) -> int:
         """
@@ -465,7 +468,7 @@ class SMTPHandler(Handler):
     toaddrs: list[str]  # undocumented
     subject: str  # undocumented
     secure: tuple[()] | tuple[str] | tuple[str, str] | None  # undocumented
-    timeout: float  # undocumented
+    timeout: FloatInt  # undocumented
     def __init__(
         self,
         mailhost: str | tuple[str, int],
@@ -474,7 +477,7 @@ class SMTPHandler(Handler):
         subject: str,
         credentials: tuple[str, str] | None = None,
         secure: tuple[()] | tuple[str] | tuple[str, str] | None = None,
-        timeout: float = 5.0,
+        timeout: FloatInt = 5.0,
     ) -> None:
         """
         Initialize the handler.
@@ -641,6 +644,7 @@ class QueueHandler(Handler):
         this method if you want to use blocking, timeouts or custom queue
         implementations.
         """
+
     if sys.version_info >= (3, 12):
         listener: QueueListener | None
 
@@ -711,6 +715,7 @@ class QueueListener:
         This just loops through the handlers offering them the record
         to handle.
         """
+
     if sys.version_info >= (3, 14):
         def __enter__(self) -> Self:
             """

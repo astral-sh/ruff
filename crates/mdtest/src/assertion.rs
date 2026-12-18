@@ -1,4 +1,4 @@
-//! Parse type and type-error assertions in Python comment form.
+//! Parse inline diagnostic assertions from comments.
 //!
 //! Parses comments of the form `# revealed: SomeType` and `# error: 8 [rule-code] "message text"`.
 //! In the latter case, the `8` is a column number, and `"message text"` asserts that the full
@@ -34,13 +34,22 @@
 //! reveal_type(x)
 //! ```
 
-use ruff_db::parsed::ParsedModuleRef;
-use ruff_python_ast::token::Token;
+use ruff_python_ast::script::ScriptTag;
+use ruff_python_ast::token::Tokens;
 use ruff_python_trivia::{CommentRanges, Cursor};
 use ruff_source_file::{LineIndex, OneIndexed};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 use smallvec::SmallVec;
 use std::str::FromStr;
+use toml_parser::lexer::TokenKind;
+
+use crate::RunOptions;
+
+#[derive(Clone, Copy)]
+pub(crate) enum AssertionSource<'a> {
+    Python(&'a Tokens),
+    Toml,
+}
 
 /// Diagnostic assertion comments in a single embedded file.
 #[derive(Debug)]
@@ -51,15 +60,69 @@ pub(crate) struct InlineFileAssertions<'s> {
 impl<'s> InlineFileAssertions<'s> {
     pub(crate) fn from_file(
         source: &'s str,
-        parsed: &ParsedModuleRef,
+        assertion_source: AssertionSource<'_>,
         file_index: &LineIndex,
     ) -> Self {
-        let mut by_line = Vec::new();
-        let mut file_assertions = UnparsedAssertionsIter {
-            tokens: parsed.tokens().iter(),
-            source,
+        match assertion_source {
+            AssertionSource::Python(tokens) => Self::from_comment_ranges(
+                source,
+                tokens
+                    .iter()
+                    .filter(|token| token.kind().is_comment())
+                    .map(Ranged::range),
+                file_index,
+                ScriptTag::parse(source).map(|tag| tag.range()),
+            ),
+            AssertionSource::Toml => Self::from_comment_ranges(
+                source,
+                toml_parser::Source::new(source)
+                    .lex()
+                    .filter(|token| token.kind() == TokenKind::Comment)
+                    .map(|token| {
+                        let span = token.span();
+                        TextRange::new(
+                            TextSize::try_from(span.start()).unwrap(),
+                            TextSize::try_from(span.end()).unwrap(),
+                        )
+                    }),
+                file_index,
+                None,
+            ),
         }
-        .peekable();
+    }
+
+    /// Retain assertions matching the predicate, passing the line each assertion targets.
+    pub(crate) fn retain(
+        &mut self,
+        mut predicate: impl FnMut(OneIndexed, &UnparsedAssertion<'s>) -> bool,
+    ) {
+        self.by_line.retain_mut(|line| {
+            line.assertions
+                .retain(|assertion| predicate(line.line_number, assertion));
+            !line.assertions.is_empty()
+        });
+    }
+
+    fn from_comment_ranges(
+        source: &'s str,
+        comment_ranges: impl Iterator<Item = TextRange>,
+        file_index: &LineIndex,
+        script: Option<TextRange>,
+    ) -> Self {
+        let mut by_line = Vec::new();
+        let mut file_assertions = comment_ranges
+            .filter_map(|range| {
+                let comment_text = &source[range];
+                // Inside PEP 723 metadata, `# # error: ...` is a TOML comment on its own line.
+                let comment_text = if script.is_some_and(|tag| tag.contains_range(range)) {
+                    comment_text.strip_prefix("# ").unwrap_or(comment_text)
+                } else {
+                    comment_text
+                };
+                UnparsedAssertion::from_comment(comment_text)
+                    .map(|assertion| AssertionWithRange(assertion, range))
+            })
+            .peekable();
 
         while let Some(ranged_assertion) = file_assertions.next() {
             let mut collector = AssertionVec::new();
@@ -148,29 +211,6 @@ impl<'s> IntoIterator for InlineFileAssertions<'s> {
     }
 }
 
-struct UnparsedAssertionsIter<'a, 's> {
-    source: &'s str,
-    tokens: std::slice::Iter<'a, Token>,
-}
-
-impl<'s> Iterator for UnparsedAssertionsIter<'_, 's> {
-    type Item = AssertionWithRange<'s>;
-
-    fn next(&mut self) -> Option<Self::Item> {
-        loop {
-            let token = self.tokens.next()?;
-            if !token.kind().is_comment() {
-                continue;
-            }
-
-            let comment_text = &self.source[token.range()];
-            if let Some(assertion) = UnparsedAssertion::from_comment(comment_text) {
-                return Some(AssertionWithRange(assertion, token.range()));
-            }
-        }
-    }
-}
-
 /// An [`UnparsedAssertion`] with the [`TextRange`] of its original inline comment.
 #[derive(Debug)]
 struct AssertionWithRange<'a>(UnparsedAssertion<'a>, TextRange);
@@ -216,9 +256,9 @@ pub(crate) enum UnparsedAssertion<'a> {
     /// A `# revealed:` assertion.
     Revealed(&'a str),
     /// An `# error:` assertion.
-    Error(&'a str),
+    Error(&'a str, Option<&'a str>),
     /// A `# snapshot` assertion
-    Snapshot(&'a str),
+    Snapshot(&'a str, Option<&'a str>),
 }
 
 impl std::fmt::Display for UnparsedAssertion<'_> {
@@ -227,8 +267,8 @@ impl std::fmt::Display for UnparsedAssertion<'_> {
             Self::Revealed(expected_type) => {
                 write!(f, "revealed: {expected_type}")
             }
-            Self::Error(assertion) => write!(f, "error: {assertion}"),
-            Self::Snapshot(assertion) => write!(f, "snapshot: {assertion}"),
+            Self::Error(assertion, _) => write!(f, "error: {assertion}"),
+            Self::Snapshot(assertion, _) => write!(f, "snapshot: {assertion}"),
         }
     }
 }
@@ -252,16 +292,23 @@ impl<'a> UnparsedAssertion<'a> {
         let keyword = keyword.trim();
         let body = body.trim();
 
+        let (keyword, qualifier) = match keyword.strip_suffix(')').and_then(|s| s.split_once('(')) {
+            Some((keyword, qualifier)) => (keyword, Some(qualifier)),
+            None => (keyword, None),
+        };
         match keyword {
-            "revealed" => Some(Self::Revealed(body)),
-            "error" => Some(Self::Error(body)),
-            "snapshot" => Some(Self::Snapshot(body)),
+            "revealed" if qualifier.is_none() => Some(Self::Revealed(body)),
+            "error" => Some(Self::Error(body, qualifier)),
+            "snapshot" => Some(Self::Snapshot(body, qualifier)),
             _ => None,
         }
     }
 
     /// Parse the attempted assertion into a [`ParsedAssertion`] structured representation.
-    pub(crate) fn parse(&self) -> Result<ParsedAssertion<'a>, PragmaParseError<'a>> {
+    pub(crate) fn parse(
+        &self,
+        options: RunOptions,
+    ) -> Result<ParsedAssertion<'_>, PragmaParseError<'_>> {
         match self {
             Self::Revealed(revealed) => {
                 if revealed.is_empty() {
@@ -270,14 +317,29 @@ impl<'a> UnparsedAssertion<'a> {
                     Ok(ParsedAssertion::Revealed(revealed))
                 }
             }
-            Self::Error(error) => ErrorAssertion::from_str(error)
-                .map(ParsedAssertion::Error)
-                .map_err(PragmaParseError::ErrorAssertionParseError),
-            Self::Snapshot(rule) => {
+            Self::Error(error, _) => {
+                let parsed = match (error.is_empty(), options.default_error_rule) {
+                    (true, Some(default_rule)) => Ok(ErrorAssertion {
+                        rule: Some(default_rule),
+                        column: None,
+                        message_contains: None,
+                    }),
+                    _ => ErrorAssertion::from_str(error),
+                };
+
+                parsed
+                    .map(|mut parsed| {
+                        parsed.rule = parsed.rule.or(options.default_error_rule);
+                        parsed
+                    })
+                    .map(ParsedAssertion::Error)
+                    .map_err(PragmaParseError::ErrorAssertionParseError)
+            }
+            Self::Snapshot(rule, _) => {
                 if rule.is_empty() {
                     Ok(ParsedAssertion::Snapshot(None))
                 } else {
-                    Ok(ParsedAssertion::Snapshot(Some(rule)))
+                    Ok(ParsedAssertion::Snapshot(Some(*rule)))
                 }
             }
         }
@@ -498,10 +560,12 @@ pub(crate) enum ErrorAssertionParseError<'a> {
 mod tests {
     use super::*;
     use crate::tests::TestDb;
+    use ruff_db::PythonFile;
     use ruff_db::files::system_path_to_file;
     use ruff_db::parsed::parsed_module;
     use ruff_db::source::line_index;
     use ruff_db::system::DbWithWritableSystem as _;
+    use ruff_python_ast::PythonVersion;
     use ruff_python_trivia::textwrap::dedent;
     use ruff_source_file::OneIndexed;
 
@@ -509,8 +573,20 @@ mod tests {
         let mut db = TestDb::setup();
         db.write_file("/src/test.py", source).unwrap();
         let file = system_path_to_file(&db, "/src/test.py").unwrap();
-        let parsed = parsed_module(&db, file).load(&db);
-        InlineFileAssertions::from_file(source, &parsed, &line_index(&db, file))
+        let parsed =
+            parsed_module(&db, PythonFile::new(&db, file, PythonVersion::latest_ty())).load(&db);
+        InlineFileAssertions::from_file(
+            source,
+            AssertionSource::Python(parsed.tokens(&db)),
+            &line_index(&db, file),
+        )
+    }
+
+    fn get_toml_assertions(source: &str) -> InlineFileAssertions<'_> {
+        let mut db = TestDb::setup();
+        db.write_file("/src/ruff.toml", source).unwrap();
+        let file = system_path_to_file(&db, "/src/ruff.toml").unwrap();
+        InlineFileAssertions::from_file(source, AssertionSource::Toml, &line_index(&db, file))
     }
 
     fn into_vec(assertions: InlineFileAssertions<'_>) -> Vec<LineAssertions<'_>> {
@@ -559,6 +635,27 @@ mod tests {
         };
 
         assert_eq!(format!("{assert}"), "error: ");
+    }
+
+    #[test]
+    fn toml_comments() {
+        let source = dedent(
+            r##"
+            first = "# error: [not-a-comment]"
+            second = "value" # error: [rule-codes-in-selectors]
+            "##,
+        );
+        let assertions = get_toml_assertions(&source);
+
+        let [line] = &into_vec(assertions)[..] else {
+            panic!("expected one line");
+        };
+
+        assert_eq!(line.line_number, OneIndexed::from_zero_indexed(2));
+        let [assertion] = &line.assertions[..] else {
+            panic!("expected one assertion");
+        };
+        assert_eq!(format!("{assertion}"), "error: [rule-codes-in-selectors]");
     }
 
     #[test]
@@ -651,7 +748,7 @@ mod tests {
         assert_eq!(line1.line_number, OneIndexed::from_zero_indexed(2));
         assert_eq!(line2.line_number, OneIndexed::from_zero_indexed(3));
 
-        let [UnparsedAssertion::Error(error1)] = &line1.assertions[..] else {
+        let [UnparsedAssertion::Error(error1, None)] = &line1.assertions[..] else {
             panic!("expected one error assertion");
         };
 
@@ -659,7 +756,7 @@ mod tests {
 
         assert_eq!(error1.rule, Some("invalid-assignment"));
 
-        let [UnparsedAssertion::Error(error2)] = &line2.assertions[..] else {
+        let [UnparsedAssertion::Error(error2, None)] = &line2.assertions[..] else {
             panic!("expected one error assertion");
         };
 
@@ -687,7 +784,7 @@ mod tests {
         assert_eq!(line2.line_number, OneIndexed::from_zero_indexed(3));
 
         let [
-            UnparsedAssertion::Error(error1),
+            UnparsedAssertion::Error(error1, None),
             UnparsedAssertion::Revealed(expected_ty),
         ] = &line1.assertions[..]
         else {
@@ -699,7 +796,7 @@ mod tests {
         assert_eq!(error1.rule, Some("invalid-assignment"));
         assert_eq!(expected_ty.trim(), "str");
 
-        let [UnparsedAssertion::Error(error2)] = &line2.assertions[..] else {
+        let [UnparsedAssertion::Error(error2, None)] = &line2.assertions[..] else {
             panic!("expected one error assertion");
         };
 

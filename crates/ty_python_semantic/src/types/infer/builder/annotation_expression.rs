@@ -1,21 +1,45 @@
 use ruff_python_ast as ast;
 use ruff_python_ast::helpers::is_dotted_name;
+use ty_python_core::definition::Definition;
 
 use super::{DeferredExpressionState, TypeInferenceBuilder};
 use crate::place::TypeOrigin;
 use crate::types::diagnostic::{INVALID_TYPE_FORM, REDUNDANT_FINAL_CLASSVAR};
 use crate::types::infer::builder::InferenceFlags;
-use crate::types::infer::builder::subscript::AnnotatedExprContext;
 use crate::types::infer::nearest_enclosing_class;
 use crate::types::string_annotation::parse_string_annotation;
 use crate::types::{
-    SpecialFormType, Type, TypeAndQualifiers, TypeContext, TypeQualifier, TypeQualifiers, todo_type,
+    DeclaredType, SpecialFormType, Type, TypeContext, TypeQualifier, TypeQualifiers, todo_type,
 };
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub(super) enum PEP613Policy {
+enum PEP613Policy {
     Allowed,
     Disallowed,
+}
+
+/// The semantic result of inferring an annotation and the type stored for its expression node.
+struct AnnotationExpressionInference<'db> {
+    /// The type and qualifiers that the annotation contributes to the declaration.
+    annotation_ty: DeclaredType<'db>,
+    /// The type exposed for the annotation expression itself, including to IDE features.
+    expression_ty: Type<'db>,
+}
+
+impl<'db> AnnotationExpressionInference<'db> {
+    fn new(annotation_ty: DeclaredType<'db>) -> Self {
+        Self {
+            expression_ty: annotation_ty.inner_type_or_unknown(),
+            annotation_ty,
+        }
+    }
+
+    fn with_expression_type(annotation_ty: DeclaredType<'db>, expression_ty: Type<'db>) -> Self {
+        Self {
+            annotation_ty,
+            expression_ty,
+        }
+    }
 }
 
 /// Annotation expressions.
@@ -25,7 +49,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         &mut self,
         annotation: &ast::Expr,
         deferred_state: DeferredExpressionState,
-    ) -> TypeAndQualifiers<'db> {
+    ) -> DeclaredType<'db> {
         self.infer_annotation_expression_inner(annotation, deferred_state, PEP613Policy::Disallowed)
     }
 
@@ -35,7 +59,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         &mut self,
         annotation: &ast::Expr,
         deferred_state: DeferredExpressionState,
-    ) -> TypeAndQualifiers<'db> {
+    ) -> DeclaredType<'db> {
         self.infer_annotation_expression_inner(annotation, deferred_state, PEP613Policy::Allowed)
     }
 
@@ -44,7 +68,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         annotation: &ast::Expr,
         deferred_state: DeferredExpressionState,
         pep_613_policy: PEP613Policy,
-    ) -> TypeAndQualifiers<'db> {
+    ) -> DeclaredType<'db> {
         // `DeferredExpressionState::InStringAnnotation` takes precedence over other deferred states.
         // However, if it's not a stringified annotation, we must still ensure that annotation expressions
         // are always deferred in stub files.
@@ -56,7 +80,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             deferred_state
         };
 
-        let previous_deferred_state = std::mem::replace(&mut self.deferred_state, state);
+        let previous_deferred_state = self.replace_deferred_state(state);
         let previous_check_unbound_typevars = self
             .context
             .inference_flags
@@ -73,21 +97,22 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// Implementation of [`infer_annotation_expression`].
     ///
     /// [`infer_annotation_expression`]: TypeInferenceBuilder::infer_annotation_expression
-    pub(super) fn infer_annotation_expression_impl(
+    fn infer_annotation_expression_impl(
         &mut self,
         annotation: &ast::Expr,
         pep_613_policy: PEP613Policy,
-    ) -> TypeAndQualifiers<'db> {
+    ) -> DeclaredType<'db> {
         fn infer_name_or_attribute<'db>(
-            ty: Type<'db>,
+            reference: (Type<'db>, Option<Definition<'db>>),
             annotation: &ast::Expr,
-            builder: &TypeInferenceBuilder<'db, '_>,
+            builder: &mut TypeInferenceBuilder<'db, '_>,
             pep_613_policy: PEP613Policy,
-        ) -> TypeAndQualifiers<'db> {
+        ) -> AnnotationExpressionInference<'db> {
+            let (ty, definition) = reference;
             let special_case = match ty {
                 Type::SpecialForm(special_form) => match special_form {
                     SpecialFormType::TypeQualifier(qualifier) => {
-                        match qualifier {
+                        let inner = match qualifier {
                             TypeQualifier::InitVar
                             | TypeQualifier::ReadOnly
                             | TypeQualifier::NotRequired
@@ -100,18 +125,19 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                                         qualifier.name(),
                                     ));
                                 }
+                                Some(Type::unknown())
                             }
-                            TypeQualifier::ClassVar | TypeQualifier::Final => {}
-                        }
+                            TypeQualifier::ClassVar | TypeQualifier::Final => None,
+                        };
 
-                        Some(TypeAndQualifiers::new(
-                            Type::unknown(),
+                        Some(DeclaredType::new(
+                            inner,
                             TypeOrigin::Declared,
                             TypeQualifiers::from(qualifier),
                         ))
                     }
                     SpecialFormType::TypeAlias if pep_613_policy == PEP613Policy::Allowed => {
-                        Some(TypeAndQualifiers::declared(ty))
+                        Some(DeclaredType::from_type(ty))
                     }
                     _ => None,
                 },
@@ -126,89 +152,99 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                             )
                         }) =>
                 {
-                    Some(TypeAndQualifiers::declared(Type::SpecialForm(
+                    Some(DeclaredType::from_type(Type::SpecialForm(
                         SpecialFormType::TypeAlias,
                     )))
                 }
                 _ => None,
             };
 
-            special_case.unwrap_or_else(|| {
-                TypeAndQualifiers::declared(
-                    builder.infer_name_or_attribute_type_expression(ty, annotation),
+            let annotation_ty = special_case.unwrap_or_else(|| {
+                DeclaredType::from_type(
+                    builder.infer_name_or_attribute_type_expression(ty, definition, annotation),
                 )
-            })
-        }
+            });
 
+            if matches!(
+                ty,
+                Type::SpecialForm(SpecialFormType::TypeQualifier(TypeQualifier::Final))
+            ) {
+                AnnotationExpressionInference::with_expression_type(annotation_ty, ty)
+            } else {
+                AnnotationExpressionInference::new(annotation_ty)
+            }
+        }
+        let db = self.db();
+
+        let env = self.program_environment();
         // https://typing.python.org/en/latest/spec/annotations.html#grammar-token-expression-grammar-annotation_expression
-        let annotation_ty = match annotation {
+        let inferred = match annotation {
             // String annotations: https://typing.python.org/en/latest/spec/annotations.html#string-annotations
-            ast::Expr::StringLiteral(string) => self.infer_string_annotation_expression(string),
+            ast::Expr::StringLiteral(string) => {
+                AnnotationExpressionInference::new(self.infer_string_annotation_expression(string))
+            }
 
             ast::Expr::Attribute(attribute) => {
                 if !is_dotted_name(annotation) {
-                    return TypeAndQualifiers::declared(self.infer_type_expression(annotation));
+                    return DeclaredType::from_type(self.infer_type_expression(annotation));
                 }
                 match attribute.ctx {
                     ast::ExprContext::Load => infer_name_or_attribute(
-                        self.infer_attribute_expression(attribute),
+                        self.infer_type_expression_reference(annotation),
                         annotation,
                         self,
                         pep_613_policy,
                     ),
-                    ast::ExprContext::Invalid => TypeAndQualifiers::declared(Type::unknown()),
-                    ast::ExprContext::Store | ast::ExprContext::Del => TypeAndQualifiers::declared(
-                        todo_type!("Attribute expression annotation in Store/Del context"),
-                    ),
+                    ast::ExprContext::Invalid => {
+                        AnnotationExpressionInference::new(DeclaredType::from_type(Type::unknown()))
+                    }
+                    ast::ExprContext::Store | ast::ExprContext::Del => {
+                        AnnotationExpressionInference::new(DeclaredType::from_type(todo_type!(
+                            "Attribute expression annotation in Store/Del context"
+                        )))
+                    }
                 }
             }
 
             ast::Expr::Name(name) => match name.ctx {
                 ast::ExprContext::Load => infer_name_or_attribute(
-                    self.infer_name_expression(name),
+                    self.infer_type_expression_reference(annotation),
                     annotation,
                     self,
                     pep_613_policy,
                 ),
-                ast::ExprContext::Invalid => TypeAndQualifiers::declared(Type::unknown()),
-                ast::ExprContext::Store | ast::ExprContext::Del => TypeAndQualifiers::declared(
-                    todo_type!("Name expression annotation in Store/Del context"),
-                ),
+                ast::ExprContext::Invalid => {
+                    AnnotationExpressionInference::new(DeclaredType::from_type(Type::unknown()))
+                }
+                ast::ExprContext::Store | ast::ExprContext::Del => {
+                    AnnotationExpressionInference::new(DeclaredType::from_type(todo_type!(
+                        "Name expression annotation in Store/Del context"
+                    )))
+                }
             },
 
             ast::Expr::Subscript(subscript @ ast::ExprSubscript { value, slice, .. }) => {
                 if !is_dotted_name(value) {
-                    return TypeAndQualifiers::declared(self.infer_type_expression(annotation));
+                    return DeclaredType::from_type(self.infer_type_expression(annotation));
                 }
 
                 let slice = &**slice;
-                let value_ty = self.infer_expression(value, TypeContext::default());
+                let (value_ty, definition) = self.infer_type_expression_reference(value);
+                let value_ty = self.finish_expression_type(value, value_ty, TypeContext::default());
 
-                match value_ty {
+                let annotation_ty = match value_ty {
                     Type::SpecialForm(special_form) => match special_form {
-                        SpecialFormType::Annotated => {
-                            let inferred = self.parse_subscription_of_annotated_special_form(
+                        SpecialFormType::Annotated => self
+                            .parse_subscription_of_annotated_special_form(
                                 subscript,
-                                AnnotatedExprContext::AnnotationExpression,
-                            );
-                            let in_type_expression = inferred
-                                .inner_type()
-                                .in_type_expression(
-                                    self.db(),
-                                    self.scope(),
-                                    None,
-                                    self.inference_flags(),
-                                )
-                                .unwrap_or_else(|err| {
-                                    err.into_fallback_type(
-                                        &self.context,
-                                        subscript,
-                                        self.inference_flags(),
+                                |builder, argument| {
+                                    builder.infer_annotation_expression_impl(
+                                        argument,
+                                        PEP613Policy::Disallowed,
                                     )
-                                });
-                            TypeAndQualifiers::declared(in_type_expression)
-                                .with_qualifier(inferred.qualifiers())
-                        }
+                                },
+                            )
+                            .unwrap_or_else(|| DeclaredType::from_type(Type::unknown())),
                         SpecialFormType::TypeQualifier(qualifier) => {
                             let arguments = if let ast::Expr::Tuple(tuple) = slice {
                                 &*tuple.elts
@@ -221,8 +257,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                                     PEP613Policy::Disallowed,
                                 );
 
-                                // Emit a diagnostic if ClassVar and Final are combined in a class that is
-                                // not a dataclass, since Final already implies the semantics of ClassVar.
+                                // Emit a diagnostic if ClassVar and Final are combined in a class where
+                                // Final already implies the semantics of ClassVar. Dataclasses and
+                                // protocols treat an unqualified Final declaration as an instance
+                                // attribute, so the combination is meaningful in those classes.
                                 let classvar_and_final = match qualifier {
                                     TypeQualifier::Final => type_and_qualifiers
                                         .qualifiers
@@ -234,7 +272,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                                 };
                                 if classvar_and_final
                                     && nearest_enclosing_class(self.db(), self.index, self.scope())
-                                        .is_none_or(|class| !class.is_dataclass_like(self.db()))
+                                        .is_none_or(|class| {
+                                            !class.is_dataclass_like(self.db())
+                                                && !class.is_protocol(self.db())
+                                        })
                                     && let Some(builder) = self
                                         .context
                                         .report_lint(&REDUNDANT_FINAL_CLASSVAR, subscript)
@@ -247,7 +288,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                                 if qualifier == TypeQualifier::ClassVar
                                     && type_and_qualifiers
                                         .inner_type()
-                                        .has_non_self_typevar(self.db())
+                                        .is_some_and(|ty| ty.has_non_self_typevar(db, env))
                                     && let Some(builder) =
                                         self.context.report_lint(&INVALID_TYPE_FORM, subscript)
                                 {
@@ -289,32 +330,41 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                                         argument, got {num_arguments}",
                                     ));
                                 }
-                                TypeAndQualifiers::declared(Type::unknown())
+                                DeclaredType::from_type(Type::unknown())
                             };
                             if slice.is_tuple_expr() {
-                                self.store_expression_type(slice, type_and_qualifiers.inner_type());
+                                self.store_expression_type(
+                                    slice,
+                                    type_and_qualifiers.inner_type_or_unknown(),
+                                );
                             }
                             type_and_qualifiers
                         }
-                        _ => TypeAndQualifiers::declared(
-                            self.infer_subscript_type_expression_no_store(
-                                subscript, slice, value_ty,
-                            ),
-                        ),
+                        _ => {
+                            DeclaredType::from_type(self.infer_subscript_type_expression_no_store(
+                                subscript, slice, value_ty, definition,
+                            ))
+                        }
                     },
-                    _ => TypeAndQualifiers::declared(
-                        self.infer_subscript_type_expression_no_store(subscript, slice, value_ty),
-                    ),
-                }
+                    _ => DeclaredType::from_type(self.infer_subscript_type_expression_no_store(
+                        subscript, slice, value_ty, definition,
+                    )),
+                };
+
+                AnnotationExpressionInference::new(annotation_ty)
             }
 
             // Fallback to `infer_type_expression_no_store` for everything else
-            type_expr => {
-                TypeAndQualifiers::declared(self.infer_type_expression_no_store(type_expr))
-            }
+            type_expr => AnnotationExpressionInference::new(DeclaredType::from_type(
+                self.infer_type_expression_no_store(type_expr),
+            )),
         };
 
-        self.store_expression_type(annotation, annotation_ty.inner_type());
+        let AnnotationExpressionInference {
+            annotation_ty,
+            expression_ty,
+        } = inferred;
+        self.store_expression_type(annotation, expression_ty);
         self.store_qualifiers(annotation, annotation_ty.qualifiers());
 
         annotation_ty
@@ -324,7 +374,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     fn infer_string_annotation_expression(
         &mut self,
         string: &ast::ExprStringLiteral,
-    ) -> TypeAndQualifiers<'db> {
+    ) -> DeclaredType<'db> {
         match parse_string_annotation(&self.context, self.inference_flags(), string) {
             Some(parsed) => {
                 self.string_annotations
@@ -337,7 +387,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     ),
                 )
             }
-            None => TypeAndQualifiers::declared(Type::unknown()),
+            None => DeclaredType::from_type(Type::unknown()),
         }
     }
 }

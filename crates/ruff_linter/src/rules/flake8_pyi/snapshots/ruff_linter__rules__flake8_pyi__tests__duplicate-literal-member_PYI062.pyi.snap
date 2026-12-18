@@ -1,0 +1,25 @@
+---
+source: crates/ruff_linter/src/rules/flake8_pyi/mod.rs
+---
+PYI062 [*] Duplicate literal member `1`
+ --> PYI062.pyi:6:9
+  |
+4 |     1, # comment
+5 |     Literal[ # another comment
+6 |         1
+  |         ^
+7 |     ]
+8 | ]  # once
+  |
+help: Remove duplicates
+  |
+2 |
+  - Literal[
+  -     1, # comment
+  -     Literal[ # another comment
+  -         1
+  -     ]
+  - ]  # once
+3 + Literal[1]  # once
+  |
+note: This is an unsafe fix and may change runtime behavior

@@ -1,3 +1,4 @@
+use std::cell::Cell;
 use std::fmt;
 use std::fmt::{Debug, Formatter};
 use std::num::{NonZeroUsize, ParseIntError};
@@ -79,7 +80,7 @@ impl LineIndex {
     ///
     /// For files starting with a UTF-8 BOM marker, the byte offsets
     /// in the range `0...3` are all mapped to line 0 and column 0.
-    /// Because of this, the conversion isn't losless.
+    /// Because of this, the conversion isn't lossless.
     ///
     /// ## Examples
     ///
@@ -211,20 +212,13 @@ impl LineIndex {
         }
     }
 
-    /// Returns the length of the line in characters, respecting the given encoding
-    pub fn line_len(&self, line: OneIndexed, text: &str, encoding: PositionEncoding) -> usize {
-        let line_range = self.line_range(line, text);
-
-        self.characters_between(line_range, text, encoding)
-    }
-
     /// Return the number of lines in the source code.
     pub fn line_count(&self) -> usize {
         self.line_starts().len()
     }
 
     /// Returns `true` if the text only consists of ASCII characters
-    pub fn is_ascii(&self) -> bool {
+    fn is_ascii(&self) -> bool {
         self.kind().is_ascii()
     }
 
@@ -270,32 +264,29 @@ impl LineIndex {
         }
     }
 
+    fn next_line_start(&self, line: OneIndexed) -> Option<TextSize> {
+        self.line_starts().get(line.get()).copied()
+    }
+
     /// Returns the [byte offset](TextSize) of the `line`'s end.
     /// The offset is the end of the line, up to and including the newline character ending the line (if any).
     pub fn line_end(&self, line: OneIndexed, contents: &str) -> TextSize {
-        let row_index = line.to_zero_indexed();
-        let starts = self.line_starts();
-
-        // If start-of-line position after last line
-        if row_index.saturating_add(1) >= starts.len() {
-            contents.text_len()
-        } else {
-            starts[row_index + 1]
-        }
+        self.next_line_start(line)
+            .unwrap_or_else(|| contents.text_len())
     }
 
     /// Returns the [byte offset](TextSize) of the `line`'s end.
     /// The offset is the end of the line, excluding the newline character ending the line (if any).
-    pub fn line_end_exclusive(&self, line: OneIndexed, contents: &str) -> TextSize {
-        let row_index = line.to_zero_indexed();
-        let starts = self.line_starts();
-
-        // If start-of-line position after last line
-        if row_index.saturating_add(1) >= starts.len() {
-            contents.text_len()
+    pub(crate) fn line_end_exclusive(&self, line: OneIndexed, contents: &str) -> TextSize {
+        let Some(next_line) = self.next_line_start(line) else {
+            return contents.text_len();
+        };
+        let line_ending_len = if contents.as_bytes()[..next_line.to_usize()].ends_with(b"\r\n") {
+            2
         } else {
-            starts[row_index + 1] - TextSize::new(1)
-        }
+            1
+        };
+        next_line - TextSize::new(line_ending_len)
     }
 
     /// Returns the [`TextRange`] of the `line` with the given index.
@@ -541,6 +532,67 @@ impl Debug for LineIndex {
     }
 }
 
+/// Maps byte offsets in one source to locations in a fixed encoding.
+///
+/// Offsets can arrive in any order. For increasing offsets on the same line,
+/// remembering the last column lets us count each UTF-16 or UTF-32 unit only once.
+#[derive(Debug)]
+pub struct SourceLocations<T> {
+    source: T,
+    index: LineIndex,
+    encoding: PositionEncoding,
+    previous: Cell<(TextSize, SourceLocation)>,
+}
+
+impl<T: Deref<Target = str>> SourceLocations<T> {
+    /// The index must have been built from `source`, and the text must stay unchanged.
+    pub fn new(source: T, index: LineIndex, encoding: PositionEncoding) -> Self {
+        Self {
+            source,
+            index,
+            encoding,
+            previous: Cell::new((TextSize::ZERO, SourceLocation::default())),
+        }
+    }
+
+    pub fn source(&self) -> &T {
+        &self.source
+    }
+
+    /// The length of the line, including its line ending, in the selected encoding.
+    pub fn line_len(&self, line: OneIndexed) -> usize {
+        let range = self.index.line_range(line, &self.source);
+        self.index
+            .characters_between(range, &self.source, self.encoding)
+    }
+
+    /// Returns the same location as [`LineIndex::source_location`].
+    pub fn at(&self, offset: TextSize) -> SourceLocation {
+        let (previous_offset, previous) = self.previous.get();
+        let location = if previous_offset <= offset
+            && self
+                .index
+                .next_line_start(previous.line)
+                .is_none_or(|start| offset < start)
+        {
+            let width = self.index.characters_between(
+                TextRange::new(previous_offset, offset),
+                &self.source,
+                self.encoding,
+            );
+            SourceLocation {
+                line: previous.line,
+                character_offset: previous.character_offset.saturating_add(width),
+            }
+        } else {
+            self.index
+                .source_location(offset, &self.source, self.encoding)
+        };
+        self.previous.set((offset, location));
+        location
+    }
+}
+
 #[derive(Debug, Clone, Copy, Eq, PartialEq)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 enum IndexKind {
@@ -572,7 +624,7 @@ impl OneIndexed {
     // SAFETY: These constants are being initialized with non-zero values
     /// The smallest value that can be represented by this integer type.
     pub const MIN: Self = Self::new(1).unwrap();
-    pub const ONE: NonZeroUsize = NonZeroUsize::new(1).unwrap();
+    const ONE: NonZeroUsize = NonZeroUsize::new(1).unwrap();
 
     /// Creates a non-zero if the given value is not zero.
     pub const fn new(value: usize) -> Option<Self> {
@@ -653,7 +705,7 @@ impl OneIndexed {
         // `usize::MAX.ilog10()` << `usize::MAX`, so the result is always safe
         // to cast to a usize, even though it's returned as a u32
         // (u64::MAX.ilog10() is 19).
-        NonZeroUsize::new(1 + self.0.get().ilog10() as usize).unwrap()
+        NonZeroUsize::new(1 + self.0.ilog10() as usize).unwrap()
     }
 }
 
@@ -809,6 +861,42 @@ mod tests {
                 line: OneIndexed::from_zero_indexed(1),
                 column: OneIndexed::from_zero_indexed(1)
             }
+        );
+    }
+
+    #[test]
+    fn line_end_exclusive_handles_different_line_endings() {
+        let lf_contents = "a\nb";
+        let lf_index = LineIndex::from_source_text(lf_contents);
+        assert_eq!(
+            lf_index.line_end_exclusive(OneIndexed::from_zero_indexed(0), lf_contents),
+            TextSize::from(1)
+        );
+        assert_eq!(
+            lf_index.line_end_exclusive(OneIndexed::from_zero_indexed(1), lf_contents),
+            TextSize::from(3)
+        );
+
+        let crlf_contents = "a\r\nb";
+        let crlf_index = LineIndex::from_source_text(crlf_contents);
+        assert_eq!(
+            crlf_index.line_end_exclusive(OneIndexed::from_zero_indexed(0), crlf_contents),
+            TextSize::from(1)
+        );
+        assert_eq!(
+            crlf_index.line_end_exclusive(OneIndexed::from_zero_indexed(1), crlf_contents),
+            TextSize::from(4)
+        );
+
+        let cr_contents = "a\rb";
+        let cr_index = LineIndex::from_source_text(cr_contents);
+        assert_eq!(
+            cr_index.line_end_exclusive(OneIndexed::from_zero_indexed(0), cr_contents),
+            TextSize::from(1)
+        );
+        assert_eq!(
+            cr_index.line_end_exclusive(OneIndexed::from_zero_indexed(1), cr_contents),
+            TextSize::from(3)
         );
     }
 

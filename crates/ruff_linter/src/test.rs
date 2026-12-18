@@ -9,23 +9,22 @@ use anyhow::Result;
 use itertools::Itertools;
 use rustc_hash::FxHashMap;
 
-use ruff_db::diagnostic::{
-    Diagnostic, DiagnosticFormat, DisplayDiagnosticConfig, DisplayDiagnostics, Span,
-};
+use ruff_db::diagnostic::render::{FullRenderer, Renderer};
+use ruff_db::diagnostic::{Diagnostic, DisplayDiagnosticConfig, DummyFileResolver, Span};
 use ruff_notebook::Notebook;
 #[cfg(test)]
 use ruff_notebook::NotebookError;
 use ruff_python_ast::PySourceType;
 use ruff_python_codegen::Stylist;
 use ruff_python_index::Indexer;
-use ruff_python_parser::{ParseError, ParseOptions};
+use ruff_python_parser::ParseError;
 use ruff_python_trivia::textwrap::dedent;
 use ruff_source_file::SourceFileBuilder;
 
 use crate::codes::Rule;
 use crate::fix::{FixResult, fix_file};
 use crate::linter::check_path;
-use crate::message::EmitterContext;
+use crate::message::RenderContext;
 use crate::package::PackageRoot;
 use crate::packaging::detect_package_root;
 use crate::settings::types::UnsafeFixes;
@@ -36,7 +35,7 @@ use crate::{Applicability, FixAvailability};
 use crate::{Locator, directives};
 
 /// Represents the difference between two diagnostic runs.
-#[cfg(any(test, fuzzing))]
+#[cfg(test)]
 #[derive(Debug)]
 pub(crate) struct DiagnosticsDiff {
     /// Diagnostics that were removed (present in 'before' but not in 'after')
@@ -49,7 +48,7 @@ pub(crate) struct DiagnosticsDiff {
     settings_after: LinterSettings,
 }
 
-#[cfg(any(test, fuzzing))]
+#[cfg(test)]
 impl std::fmt::Display for DiagnosticsDiff {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
         writeln!(f, "--- Linter settings ---")?;
@@ -91,7 +90,7 @@ impl std::fmt::Display for DiagnosticsDiff {
 }
 
 /// Compare two sets of diagnostics and return the differences
-#[cfg(any(test, fuzzing))]
+#[cfg(test)]
 fn diff_diagnostics(
     before: Vec<Diagnostic>,
     after: Vec<Diagnostic>,
@@ -231,11 +230,11 @@ pub fn test_contents<'a>(
 ) -> (Vec<Diagnostic>, Cow<'a, SourceKind>) {
     let source_type = PySourceType::from(path);
     let target_version = settings.resolve_target_version(path);
-    let options =
-        ParseOptions::from(source_type).with_target_version(target_version.parser_version());
-    let parsed = ruff_python_parser::parse_unchecked(source_kind.source_code(), options.clone())
-        .try_into_module()
-        .expect("PySourceType always parses into a module");
+    let parsed = crate::linter::parse_unchecked_source(
+        source_kind,
+        source_type,
+        target_version.parser_version(),
+    );
     let locator = Locator::new(source_kind.source_code());
     let stylist = Stylist::from_tokens(parsed.tokens(), locator.contents());
     let indexer = Indexer::from_tokens(parsed.tokens(), locator.contents());
@@ -299,10 +298,11 @@ pub fn test_contents<'a>(
 
             transformed = Cow::Owned(transformed.updated(fixed_contents, &source_map));
 
-            let parsed =
-                ruff_python_parser::parse_unchecked(transformed.source_code(), options.clone())
-                    .try_into_module()
-                    .expect("PySourceType always parses into a module");
+            let parsed = crate::linter::parse_unchecked_source(
+                &transformed,
+                source_type,
+                target_version.parser_version(),
+            );
             let locator = Locator::new(transformed.source_code());
             let stylist = Stylist::from_tokens(parsed.tokens(), locator.contents());
             let indexer = Indexer::from_tokens(parsed.tokens(), locator.contents());
@@ -359,9 +359,12 @@ Source with applied fixes:
 
     let messages = messages
         .into_iter()
-        .filter_map(|msg| Some((msg.secondary_code()?.to_string(), msg)))
-        .map(|(code, mut diagnostic)| {
-            let rule = Rule::from_code(&code).unwrap();
+        .filter_map(|diagnostic| {
+            Rule::from_name(diagnostic.name())
+                .ok()
+                .map(|rule| (rule, diagnostic))
+        })
+        .map(|(rule, mut diagnostic)| {
             let fixable = diagnostic.fix().is_some_and(|fix| {
                 matches!(
                     fix.applicability(),
@@ -424,7 +427,10 @@ Either ensure you always emit a fix or change `Violation::FIX_AVAILABILITY` to e
         .chain(parsed.errors().iter().map(|parse_error| {
             Diagnostic::invalid_syntax(source_code.clone(), &parse_error.error, parse_error)
         }))
-        .sorted_by(Diagnostic::ruff_start_ordering)
+        .sorted_by(|a, b| {
+            a.rendering_sort_key(&DummyFileResolver)
+                .cmp(&b.rendering_sort_key(&DummyFileResolver))
+        })
         .collect();
     (messages, transformed)
 }
@@ -464,37 +470,30 @@ pub(crate) fn print_jupyter_messages(
     notebook: &Notebook,
 ) -> String {
     let config = DisplayDiagnosticConfig::new("ruff")
-        .format(DiagnosticFormat::Full)
         .hide_severity(true)
         .with_show_fix_status(true)
-        .show_fix_diff(true)
         .with_fix_applicability(Applicability::DisplayOnly);
 
-    DisplayDiagnostics::new(
-        &EmitterContext::new(&FxHashMap::from_iter([(
+    FullRenderer::new(
+        &RenderContext::new(&FxHashMap::from_iter([(
             path.file_name().unwrap().to_string_lossy().to_string(),
             notebook.index().clone(),
         )])),
         &config,
-        diagnostics,
     )
+    .display(diagnostics)
     .to_string()
 }
 
 pub(crate) fn print_messages(diagnostics: &[Diagnostic]) -> String {
     let config = DisplayDiagnosticConfig::new("ruff")
-        .format(DiagnosticFormat::Full)
         .hide_severity(true)
         .with_show_fix_status(true)
-        .show_fix_diff(true)
         .with_fix_applicability(Applicability::DisplayOnly);
 
-    DisplayDiagnostics::new(
-        &EmitterContext::new(&FxHashMap::default()),
-        &config,
-        diagnostics,
-    )
-    .to_string()
+    FullRenderer::new(&RenderContext::new(&FxHashMap::default()), &config)
+        .display(diagnostics)
+        .to_string()
 }
 
 #[macro_export]

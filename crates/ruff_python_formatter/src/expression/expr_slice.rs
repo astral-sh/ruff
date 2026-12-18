@@ -153,7 +153,7 @@ impl FormatNodeRule<ExprSlice> for FormatExprSlice {
 /// to find out whether there is a second one, too, e.g. `[1:2]` and `[1:10:2]`.
 ///
 /// Returns the first and optionally the second colon.
-pub(crate) fn find_colons(
+fn find_colons(
     contents: &str,
     range: TextRange,
     lower: Option<&Expr>,
@@ -202,58 +202,6 @@ fn is_simple_expr(expr: &Expr) -> bool {
         is_simple_expr(operand)
     } else {
         expr.is_literal_expr() || expr.is_name_expr()
-    }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum ExprSliceCommentSection {
-    Lower,
-    Upper,
-    Step,
-}
-
-/// Assigns a comment to lower/upper/step in `[lower:upper:step]`.
-///
-/// ```python
-/// "sliceable"[
-///     # lower comment
-///     :
-///     # upper comment
-///     :
-///     # step comment
-/// ]
-/// ```
-pub(crate) fn assign_comment_in_slice(
-    comment: TextRange,
-    contents: &str,
-    expr_slice: &ExprSlice,
-) -> ExprSliceCommentSection {
-    let ExprSlice {
-        lower,
-        upper,
-        step: _,
-        range,
-        node_index: _,
-    } = expr_slice;
-
-    let (first_colon, second_colon) =
-        find_colons(contents, *range, lower.as_deref(), upper.as_deref())
-            .expect("SyntaxError when trying to parse slice");
-
-    if comment.start() < first_colon.start() {
-        ExprSliceCommentSection::Lower
-    } else {
-        // We are to the right of the first colon
-        if let Some(second_colon) = second_colon {
-            if comment.start() < second_colon.start() {
-                ExprSliceCommentSection::Upper
-            } else {
-                ExprSliceCommentSection::Step
-            }
-        } else {
-            // No second colon means there is no step
-            ExprSliceCommentSection::Upper
-        }
     }
 }
 

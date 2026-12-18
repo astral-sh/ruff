@@ -2,7 +2,7 @@
 
 import sys
 import types
-from _typeshed import StrPath
+from _typeshed import FloatInt, StrPath
 from abc import ABCMeta, abstractmethod
 from collections.abc import Callable
 from socket import socket
@@ -322,7 +322,8 @@ if sys.platform != "win32":
     class _UnixSelectorEventLoop(BaseSelectorEventLoop):
         """Unix event loop.
 
-        Adds signal handling and UNIX Domain Socket support to SelectorEventLoop.
+        Adds signal handling and UNIX Domain Socket support to
+        SelectorEventLoop.
         """
 
         if sys.version_info >= (3, 13):
@@ -334,8 +335,8 @@ if sys.platform != "win32":
                 sock: socket | None = None,
                 backlog: int = 100,
                 ssl: _SSLContext = None,
-                ssl_handshake_timeout: float | None = None,
-                ssl_shutdown_timeout: float | None = None,
+                ssl_handshake_timeout: FloatInt | None = None,
+                ssl_shutdown_timeout: FloatInt | None = None,
                 start_serving: bool = True,
                 cleanup_socket: bool = True,
             ) -> Server: ...
@@ -359,6 +360,7 @@ if sys.platform != "win32":
                 @deprecated("Deprecated since Python 3.12; removed in Python 3.14.")
                 def set_child_watcher(self, watcher: AbstractChildWatcher | None) -> None:
                     """Set the watcher for child processes."""
+
             else:
                 def get_child_watcher(self) -> AbstractChildWatcher:
                     """Get the watcher for child processes.

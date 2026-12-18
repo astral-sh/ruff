@@ -1,4 +1,5 @@
 import sys
+from _typeshed import FloatInt
 from types import GenericAlias
 from typing import Any, Generic, NewType, TypeVar
 
@@ -16,8 +17,8 @@ class Queue(Generic[_T]):
     def __init__(self, maxsize: int = 0, *, ctx: Any = ...) -> None: ...
     def __getstate__(self) -> _QueueState: ...
     def __setstate__(self, state: _QueueState) -> None: ...
-    def put(self, obj: _T, block: bool = True, timeout: float | None = None) -> None: ...
-    def get(self, block: bool = True, timeout: float | None = None) -> _T: ...
+    def put(self, obj: _T, block: bool = True, timeout: FloatInt | None = None) -> None: ...
+    def get(self, block: bool = True, timeout: FloatInt | None = None) -> _T: ...
     def qsize(self) -> int: ...
     def empty(self) -> bool: ...
     def full(self) -> bool: ...
@@ -30,7 +31,8 @@ class Queue(Generic[_T]):
         def __class_getitem__(cls, item: Any, /) -> GenericAlias:
             """Represent a PEP 585 generic type
 
-            E.g. for t = list[int], t.__origin__ is list and t.__args__ is (int,).
+            For example, for t = list[int], t.__origin__ is list and t.__args__
+            is (int,).
             """
 
 class JoinableQueue(Queue[_T]):
@@ -50,5 +52,6 @@ class SimpleQueue(Generic[_T]):
     def __class_getitem__(cls, item: Any, /) -> GenericAlias:
         """Represent a PEP 585 generic type
 
-        E.g. for t = list[int], t.__origin__ is list and t.__args__ is (int,).
+        For example, for t = list[int], t.__origin__ is list and t.__args__
+        is (int,).
         """

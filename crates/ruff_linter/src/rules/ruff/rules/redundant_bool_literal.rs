@@ -6,6 +6,7 @@ use ruff_text_size::Ranged;
 use bitflags::bitflags;
 
 use crate::checkers::ast::Checker;
+use crate::codes::Category;
 use crate::{Edit, Fix, FixAvailability, Violation};
 
 /// ## What it does
@@ -55,7 +56,7 @@ use crate::{Edit, Fix, FixAvailability, Violation};
 /// [#14764]: https://github.com/python/mypy/issues/14764
 /// [#5421]: https://github.com/microsoft/pyright/issues/5421
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "0.8.0")]
+#[violation_metadata(preview_since = "0.8.0", category = Category::Complexity)]
 pub(crate) struct RedundantBoolLiteral {
     seen_others: bool,
 }
@@ -83,7 +84,9 @@ impl Violation for RedundantBoolLiteral {
 
 /// RUF038
 pub(crate) fn redundant_bool_literal<'a>(checker: &Checker, literal_expr: &'a Expr) {
-    if !checker.semantic().seen_typing() {
+    let semantic = checker.semantic();
+
+    if !semantic.seen_typing() || !semantic.in_type_definition() {
         return;
     }
 
@@ -103,7 +106,7 @@ pub(crate) fn redundant_bool_literal<'a>(checker: &Checker, literal_expr: &'a Ex
         seen_expr.insert(expr_type);
     };
 
-    traverse_literal(&mut find_bools, checker.semantic(), literal_expr);
+    traverse_literal(&mut find_bools, semantic, literal_expr);
 
     if !seen_expr.contains(BooleanLiteral::TRUE | BooleanLiteral::FALSE) {
         return;
@@ -117,7 +120,7 @@ pub(crate) fn redundant_bool_literal<'a>(checker: &Checker, literal_expr: &'a Ex
     // Provide a [`Fix`] when the complete `Literal` can be replaced. Applying the fix
     // can leave an unused import to be fixed by the `unused-import` rule.
     if !seen_others {
-        if checker.semantic().has_builtin_binding("bool") {
+        if semantic.has_builtin_binding("bool") {
             diagnostic.set_fix(Fix::unsafe_edit(Edit::range_replacement(
                 "bool".to_string(),
                 literal_expr.range(),

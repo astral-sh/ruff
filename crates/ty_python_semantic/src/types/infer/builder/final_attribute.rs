@@ -1,27 +1,36 @@
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
 use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
+use ruff_python_stdlib::identifiers::is_mangled_private;
 use ruff_text_size::Ranged;
 
-use crate::place::place_from_declarations;
+use crate::place::{Place, place_from_declarations};
+use crate::types::annotation_target::{
+    is_final_attribute_initializer, is_instance_attribute_assignment,
+};
 use crate::{
     TypeQualifiers,
-    types::{Type, diagnostic::INVALID_ASSIGNMENT, infer::TypeInferenceBuilder},
+    types::{
+        StaticClassLiteral, Type, attribute_write::assignment_attribute_members,
+        diagnostic::INVALID_ASSIGNMENT, infer::TypeInferenceBuilder,
+    },
 };
 use ty_python_core::definition::{Definition, DefinitionKind};
-use ty_python_core::place::{PlaceExpr, ScopedPlaceId};
-use ty_python_core::semantic_index;
+use ty_python_core::{place_table, use_def_map};
 
 impl<'db> TypeInferenceBuilder<'db, '_> {
-    /// Add a secondary annotation to a diagnostic pointing to the `Final` declaration site.
+    /// Point to the `Final` declaration when its location is known.
     fn annotate_final_declaration(
         &self,
         diagnostic: &mut Diagnostic,
-        declaration: Definition<'db>,
+        declaration: Option<Definition<'db>>,
     ) {
+        let Some(declaration) = declaration else {
+            return;
+        };
         let db = self.db();
         let file = declaration.file(db);
-        let module = parsed_module(db, file).load(db);
+        let module = parsed_module(db, declaration.python_file(db)).load(db);
         let range = match declaration.kind(db) {
             DefinitionKind::AnnotatedAssignment(assignment) => {
                 assignment.annotation(&module).range()
@@ -35,135 +44,50 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         );
     }
 
-    /// Try to find the unique `Final` declaration for `attribute` on `object_ty`.
-    ///
-    /// Returns `None` if the attribute is not `Final`, if there are multiple `Final`
-    /// declarations, or if the owning class cannot be determined.
-    fn precise_final_attribute_declaration(
+    /// Find the class that declares a final attribute, and its declaration site when available.
+    fn final_attribute_declaration(
         &self,
         object_ty: Type<'db>,
         attribute: &str,
-    ) -> Option<Definition<'db>> {
+    ) -> Option<(StaticClassLiteral<'db>, Option<Definition<'db>>)> {
         let db = self.db();
-        let class_ty = object_ty.nominal_class(db)?;
+        let env = self.program_environment();
+        let class_ty = object_ty.nominal_class(db, env)?;
 
         for base in class_ty.iter_mro(db) {
             let Some(class) = base.into_class() else {
                 continue;
             };
-            let Some((class_literal, _)) = class.static_class_literal(db) else {
+            let Some(class_literal) = class.static_class_literal(db) else {
                 continue;
             };
 
             let class_body_scope = class_literal.body_scope(db);
-            let class_scope_id = class_body_scope.file_scope_id(db);
-            let class_index = semantic_index(db, class_body_scope.file(db));
-            let place_table = class_index.place_table(class_scope_id);
-            let Some(symbol_id) = place_table.symbol_id(attribute) else {
-                continue;
-            };
-
-            let use_def = class_index.use_def_map(class_scope_id);
-
-            let place_and_quals_result =
-                place_from_declarations(db, use_def.end_of_scope_symbol_declarations(symbol_id));
-
-            let Some(declaration) = place_and_quals_result.first_declaration else {
-                continue;
-            };
-
-            if !place_and_quals_result
-                .ignore_conflicting_declarations()
-                .qualifiers
-                .contains(TypeQualifiers::FINAL)
-            {
-                continue;
+            if let Some(symbol_id) = place_table(db, class_body_scope).symbol_id(attribute) {
+                let use_def = use_def_map(db, class_body_scope);
+                let declarations = place_from_declarations(
+                    db,
+                    env,
+                    use_def.end_of_scope_symbol_declarations(symbol_id),
+                );
+                if declarations.qualifiers().contains(TypeQualifiers::FINAL) {
+                    return Some((class_literal, declarations.first_declaration));
+                }
             }
 
-            return Some(declaration);
+            let member = class.own_instance_member(db, env, attribute);
+            if member.qualifiers().contains(TypeQualifiers::FINAL)
+                && let Place::Defined(place) = member.inner.place
+            {
+                let declaration = place
+                    .provenance
+                    .definition()
+                    .filter(|def| matches!(def.kind(db), DefinitionKind::AnnotatedAssignment(_)));
+                return Some((class_literal, declaration));
+            }
         }
 
         None
-    }
-
-    /// Check if the target attribute expression (e.g. `self.x`) is an instance attribute
-    /// assignment, i.e. the object is the implicit `self`/`cls` receiver.
-    ///
-    /// The `is_instance_attribute` flag computed during semantic indexing checks that the object
-    /// expression refers to the first parameter of the enclosing method and has not been shadowed
-    /// in intermediate scopes. We additionally check that the enclosing function has an implicit
-    /// receiver, since static methods still have a first parameter.
-    pub(super) fn is_instance_attribute_assignment(&self, target: &ast::ExprAttribute) -> bool {
-        if self
-            .current_function_type()
-            .is_none_or(|function| !function.has_implicit_receiver(self.db()))
-        {
-            return false;
-        }
-
-        let Some(place_expr) = PlaceExpr::try_from_expr(target) else {
-            return false;
-        };
-        let file_scope_id = self.scope().file_scope_id(self.db());
-        let place_table = self.index.place_table(file_scope_id);
-        let Some(ScopedPlaceId::Member(member_id)) = place_table.place_id(&place_expr) else {
-            return false;
-        };
-        place_table.member(member_id).is_instance_attribute()
-    }
-
-    /// Check whether an annotated attribute target uses an implicit receiver.
-    ///
-    /// This includes direct captures from enclosing methods: these are not implicit-attribute
-    /// definition scopes, but their annotations were accepted before non-name target validation.
-    pub(super) fn is_receiver_attribute_annotation_target(
-        &self,
-        target: &ast::ExprAttribute,
-    ) -> bool {
-        if self.is_instance_attribute_assignment(target) {
-            return true;
-        }
-
-        let Some(receiver) = target.value.as_name_expr() else {
-            return false;
-        };
-        let receiver_name = receiver.id.as_str();
-        let current_scope_id = self.scope().file_scope_id(self.db());
-        let Some((receiver_scope_id, receiver_scope, receiver_symbol)) = self
-            .index
-            .visible_ancestor_scopes(current_scope_id)
-            .find_map(|(scope_id, scope)| {
-                self.index
-                    .place_table(scope_id)
-                    .symbol_by_name(receiver_name)
-                    .filter(|symbol| symbol.is_local() || symbol.is_global())
-                    .map(|symbol| (scope_id, scope, symbol))
-            })
-        else {
-            return false;
-        };
-        if receiver_symbol.is_global() || receiver_scope_id == current_scope_id {
-            return false;
-        }
-        let Some(function) = receiver_scope
-            .node()
-            .as_function()
-            .map(|node| node.node(self.module()))
-        else {
-            return false;
-        };
-
-        self.index
-            .class_definition_of_method(receiver_scope_id)
-            .is_some()
-            && function
-                .parameters
-                .iter_non_variadic_params()
-                .next()
-                .is_some_and(|parameter| parameter.name() == receiver_name)
-            && self
-                .function_type(function)
-                .is_some_and(|function| function.has_implicit_receiver(self.db()))
     }
 
     pub(super) fn invalid_assignment_to_final_attribute(
@@ -173,26 +97,27 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         attribute: &str,
         qualifiers: TypeQualifiers,
     ) -> bool {
+        let env = self.program_environment();
+        let db = self.db();
         if !qualifiers.contains(TypeQualifiers::FINAL) {
             return false;
         }
-
-        let db = self.db();
-        let final_declaration = self.precise_final_attribute_declaration(object_ty, attribute);
+        let owner_and_declaration = self.final_attribute_declaration(object_ty, attribute);
+        let final_declaration = owner_and_declaration.and_then(|(_, definition)| definition);
 
         // TODO: Use the full assignment statement range for these diagnostics instead of
         // just the attribute target range.
 
         let is_in_allowed_initializer = self
             .current_function_definition()
-            .is_some_and(|func| func.name.id == "__init__" || func.name.id == "__post_init__");
+            .is_some_and(|method| is_final_attribute_initializer(db, self.index, method));
 
         let report_not_in_init = || {
             let is_dataclass_like = object_ty
-                .nominal_class(db)
+                .nominal_class(db, env)
                 .or_else(|| object_ty.to_class_type(db))
                 .and_then(|cls| cls.static_class_literal(db))
-                .is_some_and(|(class_literal, _)| class_literal.is_dataclass_like(db));
+                .is_some_and(|class_literal| class_literal.is_dataclass_like(db));
             let Some(builder) = self
                 .context
                 .report_lint(&INVALID_ASSIGNMENT, target.range())
@@ -201,16 +126,14 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             };
             let mut diagnostic = builder.into_diagnostic(format_args!(
                 "Cannot assign to final attribute `{attribute}` on type `{}`",
-                object_ty.display(db)
+                object_ty.display(db, env)
             ));
-            diagnostic.set_primary_message(if is_dataclass_like {
+            diagnostic.set_primary_annotation_message(if is_dataclass_like {
                 "`Final` attributes can only be assigned in the class body, `__init__`, or `__post_init__` on dataclass-like classes"
             } else {
                 "`Final` attributes can only be assigned in the class body or `__init__`"
             });
-            if let Some(final_declaration) = final_declaration {
-                self.annotate_final_declaration(&mut diagnostic, final_declaration);
-            }
+            self.annotate_final_declaration(&mut diagnostic, final_declaration);
         };
 
         if !is_in_allowed_initializer {
@@ -226,24 +149,44 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         // Check that the target attribute expression is an instance attribute assignment
         // (i.e. the object is the implicit `self`/`cls` receiver), not just any parameter
         // that happens to have the right type.
-        let is_self_parameter = self.is_instance_attribute_assignment(target);
+        let is_self_parameter =
+            is_instance_attribute_assignment(db, self.index, self.scope(), target);
 
-        let class_instance_ty = Type::instance(db, class_ty).top_materialization(db);
-        let object_instance_ty = object_ty.bind_self_typevars(db, class_instance_ty);
-        let is_current_class_instance =
-            is_self_parameter && object_instance_ty.is_subtype_of(db, class_instance_ty);
+        // Final ownership is nominal: checking structural protocol requirements can
+        // incorrectly reject the declaring class's own receiver.
+        let is_current_class_instance = is_self_parameter
+            && object_ty
+                .nominal_class(db, env)
+                .is_some_and(|object_class| {
+                    object_class.is_subtype_of_class_literal(db, class_ty.class_literal(db))
+                });
         if !is_current_class_instance {
             report_not_in_init();
             return true;
         }
 
-        if let Some((class_literal, _)) = class_ty.static_class_literal(db) {
-            let class_body_scope = class_literal.body_scope(db);
-            let class_scope_id = class_body_scope.file_scope_id(db);
-            let class_index = semantic_index(db, class_body_scope.file(db));
-            let pt = class_index.place_table(class_scope_id);
-
-            if let Some(symbol) = pt.symbol_by_name(attribute)
+        if let Some(class_literal) = class_ty.static_class_literal(db) {
+            if owner_and_declaration.is_some_and(|(owner, _)| owner != class_literal) {
+                // Name mangling gives each class its own attribute for this spelling.
+                if is_mangled_private(attribute) {
+                    return false;
+                }
+                if let Some(builder) = self
+                    .context
+                    .report_lint(&INVALID_ASSIGNMENT, target.range())
+                {
+                    let mut diagnostic = builder.into_diagnostic(format_args!(
+                        "Cannot assign to inherited final attribute `{attribute}`"
+                    ));
+                    diagnostic.set_primary_annotation_message(
+                        "Only the class that declares a final attribute can initialize it",
+                    );
+                    self.annotate_final_declaration(&mut diagnostic, final_declaration);
+                }
+                return true;
+            }
+            let table = place_table(db, class_literal.body_scope(db));
+            if let Some(symbol) = table.symbol_by_name(attribute)
                 && symbol.is_bound()
             {
                 if let Some(diag_builder) = self
@@ -252,12 +195,10 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 {
                     let mut diagnostic =
                         diag_builder.into_diagnostic("Invalid assignment to final attribute");
-                    diagnostic.set_primary_message(format_args!(
+                    diagnostic.set_primary_annotation_message(format_args!(
                         "`{attribute}` already has a value in the class body"
                     ));
-                    if let Some(final_declaration) = final_declaration {
-                        self.annotate_final_declaration(&mut diagnostic, final_declaration);
-                    }
+                    self.annotate_final_declaration(&mut diagnostic, final_declaration);
                 }
 
                 return true;
@@ -275,27 +216,25 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         qualifiers: TypeQualifiers,
         emit_diagnostics: bool,
     ) -> bool {
+        let db = self.db();
         if !qualifiers.contains(TypeQualifiers::FINAL) {
             return false;
         }
 
-        if emit_diagnostics {
-            let db = self.db();
-            let final_declaration = self.precise_final_attribute_declaration(object_ty, attribute);
-
-            if let Some(builder) = self
+        if emit_diagnostics
+            && let Some(builder) = self
                 .context
                 .report_lint(&INVALID_ASSIGNMENT, target.range())
-            {
-                let mut diagnostic = builder.into_diagnostic(format_args!(
-                    "Cannot delete final attribute `{attribute}` on type `{}`",
-                    object_ty.display(db)
-                ));
-                diagnostic.set_primary_message("`Final` attributes cannot be deleted");
-                if let Some(final_declaration) = final_declaration {
-                    self.annotate_final_declaration(&mut diagnostic, final_declaration);
-                }
-            }
+        {
+            let final_declaration = self
+                .final_attribute_declaration(object_ty, attribute)
+                .and_then(|(_, definition)| definition);
+            let mut diagnostic = builder.into_diagnostic(format_args!(
+                "Cannot delete final attribute `{attribute}` on type `{}`",
+                object_ty.display(db, self.program_environment())
+            ));
+            diagnostic.set_primary_annotation_message("`Final` attributes cannot be deleted");
+            self.annotate_final_declaration(&mut diagnostic, final_declaration);
         }
 
         true
@@ -306,27 +245,44 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         target: &ast::ExprAttribute,
         object_ty: Type<'db>,
         attribute: &str,
-    ) {
-        let Some((meta_attr, fallback_attr)) =
-            self.assignment_attribute_members(object_ty, attribute)
+    ) -> bool {
+        let db = self.db();
+        // Check each possible receiver type separately. If one of them makes the
+        // attribute `Final`, another type must not make it writable.
+        match object_ty {
+            Type::TypeAlias(alias) => {
+                return self.validate_final_attribute_assignment(
+                    target,
+                    alias.value_type(db),
+                    attribute,
+                );
+            }
+            Type::Union(union) => {
+                return union.elements(db).iter().any(|element| {
+                    self.validate_final_attribute_assignment(target, *element, attribute)
+                });
+            }
+            Type::Intersection(intersection) => {
+                return intersection.positive(db).iter().any(|element| {
+                    self.validate_final_attribute_assignment(target, *element, attribute)
+                });
+            }
+            _ => {}
+        }
+        let Some(members) =
+            assignment_attribute_members(db, self.program_environment(), object_ty, attribute)
         else {
-            return;
+            return false;
         };
 
-        if !self.invalid_assignment_to_final_attribute(
-            object_ty,
-            target,
-            attribute,
-            meta_attr.qualifiers,
-        ) && let Some(fallback_attr) = fallback_attr
-        {
+        members.effective_members().any(|member| {
             self.invalid_assignment_to_final_attribute(
                 object_ty,
                 target,
                 attribute,
-                fallback_attr.qualifiers,
-            );
-        }
+                member.qualifiers,
+            )
+        })
     }
 
     pub(super) fn validate_final_attribute_deletion(
@@ -336,24 +292,42 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         attribute: &str,
         emit_diagnostics: bool,
     ) -> bool {
-        let Some((meta_attr, fallback_attr)) =
-            self.assignment_attribute_members(object_ty, attribute)
+        let db = self.db();
+        match object_ty {
+            Type::Union(union) => {
+                return union.elements(db).iter().any(|element| {
+                    self.validate_final_attribute_deletion(
+                        target,
+                        *element,
+                        attribute,
+                        emit_diagnostics,
+                    )
+                });
+            }
+            Type::Intersection(intersection) => {
+                return intersection.positive(db).iter().any(|element| {
+                    self.validate_final_attribute_deletion(
+                        target,
+                        *element,
+                        attribute,
+                        emit_diagnostics,
+                    )
+                });
+            }
+            _ => {}
+        }
+        let Some(members) =
+            assignment_attribute_members(db, self.program_environment(), object_ty, attribute)
         else {
             return false;
         };
 
-        self.invalid_deletion_of_final_attribute(
-            object_ty,
-            target,
-            attribute,
-            meta_attr.qualifiers,
-            emit_diagnostics,
-        ) || fallback_attr.is_some_and(|fallback_attr| {
+        members.effective_members().any(|member| {
             self.invalid_deletion_of_final_attribute(
                 object_ty,
                 target,
                 attribute,
-                fallback_attr.qualifiers,
+                member.qualifiers,
                 emit_diagnostics,
             )
         })
