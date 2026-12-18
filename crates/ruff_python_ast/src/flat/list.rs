@@ -915,14 +915,16 @@ impl<'a, E: Element> Iter<'a, E> {
     }
 
     pub fn as_slice(&self) -> List<'a, E> {
-        let words = self.words;
+        // List::words uses unchecked indexing, so even an exhausted iterator
+        // needs an in-bounds start for its empty range.
+        let range = self
+            .ast
+            .extra
+            .subslice_range(self.words)
+            .unwrap_or_else(|| super::invalid_child());
         List {
             ast: self.ast,
-            // `words` always remains a subslice of this arena, including when exhausted.
-            range: Interval::new(
-                (words.as_ptr().addr() - self.ast.extra.as_ptr().addr()) / size_of::<u32>(),
-                self.len(),
-            ),
+            range: Interval::new(range.start, self.words.len()),
             element: PhantomData,
         }
     }
@@ -1135,5 +1137,13 @@ mod tests {
         assert_eq!(exhausted.as_slice().range.start, list.range.start + 3);
         assert_eq!(exhausted.as_slice().range.len, 0);
         assert!(list.slice(0..0).iter().as_slice().is_empty());
+    }
+
+    #[test]
+    fn empty_iterator_without_an_arena_allocation() {
+        let list = crate::NodeList::<kind::Stmt>::default();
+        let mut iter = list.iter();
+        assert!(iter.next_back().is_none());
+        assert!(iter.as_slice().iter().next().is_none());
     }
 }

@@ -5,7 +5,11 @@ use std::iter::FusedIterator;
 
 /// A borrowed string literal, bytes literal, f-string, or t-string expression.
 #[derive(Copy, Clone, Debug, PartialEq)]
-pub struct StringLike<'a>(Expr<'a>);
+pub struct StringLike<'a>(
+    // Safety invariant: The row is an ExprStringLiteral, ExprBytesLiteral, ExprFString
+    // or ExprTString. Only these layouts guarantee the parts list used by `part_nodes`.
+    Expr<'a>,
+);
 
 /// The concrete syntax of a string-like expression.
 #[derive(Copy, Clone, Debug, PartialEq)]
