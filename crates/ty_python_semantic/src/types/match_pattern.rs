@@ -19,7 +19,6 @@ use crate::types::equality::{
 use crate::types::set_theoretic::RecursivelyDefined;
 use crate::types::signatures::CallableSignature;
 use crate::types::tuple::TupleType;
-use crate::types::visitor::any_over_type;
 use crate::types::{
     CallableType, ClassBase, ClassLiteral, CycleDetector, EnumLiteralType, IntersectionBuilder,
     IntersectionType, KnownClass, Parameter, Parameters, Signature, SpecialFormType, Type,
@@ -1239,8 +1238,8 @@ impl ExactTuplePatternExpansionBudget {
 /// Return the part of an exact fixed-length tuple that can remain after a sequence pattern fails.
 ///
 /// A pattern fails if any aligned element pattern fails. Represent that as a union with one tuple
-/// alternative per element. Large expansions and gradual tuples keep the synthesized-protocol
-/// representation used by the general fallthrough path.
+/// alternative per element. Large expansions keep the synthesized-protocol representation used by
+/// the general fallthrough path.
 fn exact_tuple_sequence_pattern_fallthrough_type<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
@@ -1258,13 +1257,6 @@ fn exact_tuple_sequence_pattern_fallthrough_type<'db>(
     let Some(tuple) = tuple.as_fixed_length() else {
         return Ok(None);
     };
-    if tuple
-        .all_elements()
-        .iter()
-        .any(|element| any_over_type(db, env, *element, true, |ty| ty.is_dynamic()))
-    {
-        return Ok(None);
-    }
     if tuple.len() != kind.patterns.len() {
         return Ok(Some(subject_ty));
     }
