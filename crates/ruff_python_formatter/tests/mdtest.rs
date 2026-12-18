@@ -14,6 +14,7 @@ use ruff_python_formatter::{
 };
 use ruff_source_file::OneIndexed;
 use serde::Deserialize;
+use similar::TextDiff;
 
 use crate::shared::format_file;
 
@@ -49,7 +50,7 @@ fn mdtest(path: &Utf8Path, source: String) -> datatest_stable::Result<()> {
                 }
             }
 
-            let options = options.to_py_format_options();
+            let options = options.resolve();
             for (block, input) in file.blocks() {
                 let snapshot = cx.snapshot(block);
                 if let Err(failure) = check_example(path, input, &options, snapshot) {
@@ -65,7 +66,7 @@ fn mdtest(path: &Utf8Path, source: String) -> datatest_stable::Result<()> {
 fn check_example(
     path: &Utf8Path,
     input: &str,
-    options: &PyFormatOptions,
+    options: &ResolvedOptions,
     snapshot: SnapshotEntry<'_>,
 ) -> Result<(), Failure> {
     let output = catch_unwind(|| format_example(path, input, options)).map_err(Failure::new)?;
@@ -81,11 +82,29 @@ fn check_example(
     })
 }
 
-fn format_example(path: &Utf8Path, input: &str, options: &PyFormatOptions) -> String {
+fn format_example(path: &Utf8Path, input: &str, options: &ResolvedOptions) -> String {
     // mdtest strips exactly one newline before each closing fence.
     let source = format!("{input}\n");
-    let (mut snapshot, errors) = format_file(&source, options, path);
-    let diagnostics = render_errors(&errors);
+    let (mut snapshot, errors) = format_file(&source, &options.format, path);
+    let mut diagnostics = render_errors(&errors);
+
+    if options.compare_preview {
+        let preview_options = options.format.clone().with_preview(PreviewMode::Enabled);
+        let (preview, preview_errors) = format_file(&source, &preview_options, path);
+        if snapshot != preview {
+            let diff = TextDiff::from_lines(&snapshot, &preview)
+                .unified_diff()
+                .header("Stable", "Preview")
+                .to_string();
+            snapshot.push('\n');
+            snapshot.push_str(&diff);
+            let preview_diagnostics = render_errors(&preview_errors);
+            if !preview_diagnostics.is_empty() && diagnostics != preview_diagnostics {
+                diagnostics.push_str("\nPreview\n");
+                diagnostics.push_str(&preview_diagnostics);
+            }
+        }
+    }
     if !diagnostics.is_empty() {
         snapshot.push_str("\nNew unsupported syntax errors\n");
         snapshot.push_str(&diagnostics);
@@ -103,6 +122,12 @@ fn render_errors(errors: &[Diagnostic]) -> String {
     FullRenderer::new(&DummyFileResolver, &DisplayDiagnosticConfig::new("ruff"))
         .display(errors)
         .to_string()
+}
+
+/// The formatter options for one example and whether to compare its output with preview.
+struct ResolvedOptions {
+    format: PyFormatOptions,
+    compare_preview: bool,
 }
 
 /// Formatter settings explicitly specified in a Markdown test.
@@ -125,7 +150,7 @@ struct FormatOptions {
 }
 
 impl FormatOptions {
-    fn to_py_format_options(self) -> PyFormatOptions {
+    fn resolve(self) -> ResolvedOptions {
         let mut options = PyFormatOptions::from_source_type(self.source_type.unwrap_or_default());
         if let Some(target_version) = self.target_version {
             options = options.with_target_version(target_version);
@@ -163,7 +188,10 @@ impl FormatOptions {
         if let Some(preview) = self.preview {
             options = options.with_preview(preview);
         }
-        options
+        ResolvedOptions {
+            format: options,
+            compare_preview: self.preview.is_none(),
+        }
     }
 }
 
