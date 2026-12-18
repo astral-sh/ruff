@@ -3101,13 +3101,12 @@ impl<'db> UseDefMapBuilder<'db> {
         }
     }
 
-    /// Selects the exit from a `finally` suite corresponding to one of its entry paths.
+    /// Restricts the current flow state to the alternative where `predicate` has the given `value`.
     ///
-    /// Substitute the known outcome rather than adding another condition: the predicate is
-    /// ambiguous during inference, but on this exit we know exactly which entry was taken.
-    /// This also recovers the original narrowing when the same binding reached `finally`
-    /// with different types along the two paths.
-    pub(super) fn restrict_to_alternative(&mut self, predicate: ScopedPredicateId, value: bool) {
+    /// Substitutes `value` for `predicate` in the reachability and narrowing constraints
+    /// rather than adding another condition. For example, restricting `(P && A) || (!P && B)`
+    /// to `P = true` leaves `A`, not `P && A`.
+    pub(super) fn restrict(&mut self, predicate: ScopedPredicateId, value: bool) {
         let mut restrict_reachability = ConstraintRestriction::new(predicate, value);
         let mut restrict_narrowing = ConstraintRestriction::new(predicate, value);
         let reachability =
@@ -3121,8 +3120,8 @@ impl<'db> UseDefMapBuilder<'db> {
             restrict_reachability.apply(&mut self.reachability_constraints, self.checkpoint_flow);
         self.checkpoint_state.record_binding_change();
 
-        // Start a new pending path with the specialized scope reachability. Other
-        // exits can still refer to the unspecialized state at the end of cleanup.
+        // Start a new pending path with the specialized scope reachability. Saved
+        // snapshots can still refer to the unrestricted state.
         let pending = self.pending_reachability.current;
         self.pending_reachability.push(
             ScopedReachabilityConstraintId::ALWAYS_TRUE,

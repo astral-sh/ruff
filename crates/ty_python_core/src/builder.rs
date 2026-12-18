@@ -2570,15 +2570,17 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                 Jump::Return => self.exception_context_stack_manager.has_finally(),
                 Jump::Break | Jump::Continue => true,
             };
+
+            // The predicate is ambiguous inside `finally`, but each exit fixes its value.
+            // This recovers the narrowing for each path even when the same binding
+            // reached `finally` with different types.
             if observed {
                 let exit = self.flow_snapshot();
-                self.current_use_def_map_mut()
-                    .restrict_to_alternative(predicate, true);
+                self.current_use_def_map_mut().restrict(predicate, true);
                 self.record_jump(jump);
                 self.flow_restore(exit);
             }
-            self.current_use_def_map_mut()
-                .restrict_to_alternative(predicate, false);
+            self.current_use_def_map_mut().restrict(predicate, false);
         }
     }
 
