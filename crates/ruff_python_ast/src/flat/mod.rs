@@ -1380,20 +1380,38 @@ impl Builder {
     where
         I: IntoIterator,
     {
-        let start = self.scratch.len();
+        let list = ListBuilder {
+            start: self.scratch.len(),
+            builder: self,
+        };
         for item in elements {
-            let word = encode(self, item);
-            self.scratch.push(word);
+            let word = encode(list.builder, item);
+            list.builder.scratch.push(word);
         }
-        self.finish_list(start)
+        list.finish()
     }
+}
 
-    fn finish_list<E>(&mut self, start: usize) -> ListId<E> {
-        let items = &self.scratch[start..];
-        let range = Interval::new(self.ast.extra.len(), items.len());
-        self.ast.extra.extend_from_slice(items);
-        self.scratch.truncate(start);
+/// The suffix of the shared scratch buffer reserved for one list under construction.
+struct ListBuilder<'a> {
+    builder: &'a mut Builder,
+    start: usize,
+}
+
+impl ListBuilder<'_> {
+    fn finish<E>(self) -> ListId<E> {
+        let items = &self.builder.scratch[self.start..];
+        let range = Interval::new(self.builder.ast.extra.len(), items.len());
+        self.builder.ast.extra.extend_from_slice(items);
         ListId::new(range)
+    }
+}
+
+impl Drop for ListBuilder<'_> {
+    fn drop(&mut self) {
+        // An outer list's callback can catch a panic while building a nested list.
+        // Discard the nested items even when we never reached `finish`.
+        self.builder.scratch.truncate(self.start);
     }
 }
 
@@ -1612,6 +1630,29 @@ mod tests {
             .as_name_expr()
             .unwrap()
             .id()
+    }
+
+    #[test]
+    fn nested_list_panic_preserves_outer_list() {
+        let mut builder = Builder::default();
+        let range = TextRange::default();
+        let elts = builder.map_list(0..2, |builder, index| {
+            if index == 1 {
+                let result = catch_unwind(AssertUnwindSafe(|| {
+                    builder.map_list(0..2, |builder, inner| {
+                        assert_eq!(inner, 0, "abort the inner list after one statement");
+                        builder.add(build::StmtPass { range })
+                    })
+                }));
+                assert!(result.is_err());
+            }
+            none(builder)
+        });
+
+        let set = builder.add(build::ExprSet { range, elts });
+        let items = builder.get(set).elts();
+        assert_eq!(items.len(), 2);
+        assert!(items.iter().all(crate::Expr::is_none_literal_expr));
     }
 
     #[test]

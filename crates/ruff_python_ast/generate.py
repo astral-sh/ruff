@@ -1329,7 +1329,8 @@ def generate_flat(ast: Ast) -> tuple[str, str]:
         #[inline] pub(super) fn part_nodes(self) -> NodeList<'a, crate::kind::Any> {{
             let node: SyntaxNode<'a> = self.into();
             let record = node.row;
-            // SAFETY: All string-like layouts store their validated parts at this offset.
+            // SAFETY: StringLike restricts the row to the four expression kinds
+            // whose builders store a validated parts list at this offset.
             #[expect(unsafe_code)]
             unsafe {{ List::from_validated(node.ast, {part_list}) }}
         }}
@@ -1366,8 +1367,13 @@ def generate(ast: Ast) -> list[str]:
         if node.doc is not None:
             write_rustdoc(out, node.doc)
         out.append(
-            f"#[repr(transparent)] #[derive(Copy, Clone, PartialEq)] pub struct {node.name}<'ast> {{ syntax: crate::SyntaxNode<'ast> }}"
+            f"#[repr(transparent)] #[derive(Copy, Clone, PartialEq)] pub struct {node.name}<'ast> {{"
         )
+        if isinstance(node, Node):
+            out.append(
+                f"// Safety invariant: The row has kind `NodeKind::{node.name}`."
+            )
+        out.append("syntax: crate::SyntaxNode<'ast> }")
         out.append(f"crate::flat::impl_ast_node!({node.name});")
     return out
 
