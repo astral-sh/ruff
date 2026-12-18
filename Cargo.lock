@@ -1945,7 +1945,6 @@ dependencies = [
  "anyhow",
  "camino",
  "colored",
- "indexmap",
  "insta",
  "memchr",
  "regex",

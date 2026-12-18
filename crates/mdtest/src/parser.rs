@@ -1,13 +1,13 @@
 use std::{
     borrow::Cow,
+    collections::hash_map::Entry,
     fmt::{Formatter, LowerHex, Write},
     hash::Hash,
 };
 
 use anyhow::{Context, bail};
-use indexmap::{IndexMap, map::Entry};
 use ruff_db::system::{SystemPath, SystemPathBuf};
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::FxHashMap;
 
 use ruff_index::{IndexVec, newtype_index};
 use ruff_python_ast::PySourceType;
@@ -508,7 +508,7 @@ struct Parser<'s, C, F> {
     stack: SectionStack,
 
     /// Names of embedded files in current active section.
-    current_section_files: IndexMap<EmbeddedFilePath<'s>, EmbeddedFileId, FxBuildHasher>,
+    current_section_files: FxHashMap<EmbeddedFilePath<'s>, EmbeddedFileId>,
 
     /// Whether or not the current section has a config block.
     current_section_has_config: bool,
@@ -539,7 +539,7 @@ where
             preceding_blank_lines: 0,
             explicit_path: None,
             stack: SectionStack::new(root_section_id),
-            current_section_files: IndexMap::default(),
+            current_section_files: FxHashMap::default(),
             current_section_has_config: false,
             validate_config,
         }
@@ -961,7 +961,10 @@ where
         code: &'s str,
         offsets: BacktickOffsets,
     ) -> anyhow::Result<()> {
-        let Some((_, current_file)) = self.current_section_files.last() else {
+        // Only single-file sections can merge snippets, so the last file in
+        // the current section always owns the preceding code block.
+        let section = self.stack.top();
+        let Some(file) = self.files.last_mut().filter(|file| file.section == section) else {
             let backtick_start = line_number(offsets.start(), self.source);
 
             bail!(
@@ -969,8 +972,6 @@ where
                 must follow a checkable code block, but section has no files."
             );
         };
-
-        let file = &mut self.files[*current_file];
 
         if !file.is_checkable() {
             let backtick_start = line_number(offsets.start(), self.source);
@@ -983,7 +984,7 @@ where
             );
         }
 
-        let code_block = file.code_blocks.last_mut().unwrap();
+        let code_block = file.code_blocks.last_mut().context("Missing code block")?;
 
         if let Some(existing_block) = &code_block.inline_snapshot_block {
             let code_block_start = line_number(code_block.embedded_start_offset(), self.source);
