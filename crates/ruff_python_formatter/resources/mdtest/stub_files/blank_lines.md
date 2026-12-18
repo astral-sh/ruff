@@ -152,8 +152,8 @@ def f():
 
 ## Comments between functions
 
-If a comment immediately follows a function but is separated from the next function, we
-insert a blank line before the comment.
+We insert a blank line before the first comment and reduce the two blank lines after it
+to one. We also keep just one blank line before the final comment.
 
 ```pyi
 def f():
@@ -168,6 +168,9 @@ def f():
 
 def f():
     pass
+
+
+# comment
 ```
 
 ```snapshot
@@ -183,6 +186,8 @@ def f():
 
 def f():
     pass
+
+# comment
 ```
 
 ## Comments between imports
@@ -192,31 +197,12 @@ before the comment to separate it from `import x`.
 
 ```pyi
 def f():
-    pass
-
-
-# comment
-
-###
-# Blank lines around imports.
-###
-
-def f():
     import x
     # comment
     import y
 ```
 
 ```snapshot
-def f():
-    pass
-
-# comment
-
-###
-# Blank lines around imports.
-###
-
 def f():
     import x
 
