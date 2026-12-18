@@ -56,8 +56,9 @@ use ruff_python_trivia::NameMatcher;
 use ruff_text_size::TextRange;
 use rustc_hash::{FxHashMap, FxHashSet};
 use ty_module_resolver::{
-    KnownModule, ModuleName, SearchPath, file_to_module, resolve_module_for_import_from,
-    resolve_real_module, resolve_real_module_confident, stub_file_to_real_module,
+    KnownModule, ModuleName, SearchPath, file_to_module, resolve_module_confident,
+    resolve_module_for_import_from, resolve_real_module, resolve_real_module_confident,
+    stub_file_to_real_module,
 };
 use ty_python_core::ast_node_ref::AstNodeRef;
 use ty_python_core::definition::{Definition, DefinitionKind, ParameterDefinitionNodeKind};
@@ -383,10 +384,37 @@ fn fixture_bindings_for_parameter_impl<'db>(
     resolve_fixture_bindings(db, parameter)
 }
 
+/// Returns whether the program can resolve a known provider of `fixture` or `yield_fixture`.
+#[salsa::tracked(returns(copy))]
+fn may_have_fixture_decorators<'db>(db: &'db dyn Db, program: Program<'db>) -> bool {
+    let environment = program.resolver_environment(db);
+    // These are the only modules recognized by `KnownFunction::check_module`. Desperate
+    // resolution only searches first-party paths, which can't provide known pytest modules.
+    [
+        KnownModule::PytestFixtures,
+        KnownModule::PytestAsyncioPlugin,
+    ]
+    .into_iter()
+    .any(|known| {
+        let name = known.name();
+        // Like `file_to_module`, account for both a stub and its runtime implementation.
+        resolve_module_confident(db, environment, &name)
+            .is_some_and(|module| module.is_known(db, known))
+            || resolve_real_module_confident(db, environment, &name)
+                .is_some_and(|module| module.is_known(db, known))
+    })
+}
+
 fn resolve_fixture_bindings<'db>(
     db: &'db dyn Db,
     parameter: Definition<'db>,
 ) -> Box<[FixtureBinding<'db>]> {
+    // Without a known fixture decorator, following imports through the test module,
+    // conftests and plugins can't yield a fixture declaration.
+    if !may_have_fixture_decorators(db, parameter.program(db)) {
+        return Box::default();
+    }
+
     let Some(request) = fixture_request_for_parameter(db, parameter) else {
         return Box::default();
     };
