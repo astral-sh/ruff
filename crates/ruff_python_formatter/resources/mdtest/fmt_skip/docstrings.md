@@ -1,16 +1,26 @@
----
-source: crates/ruff_python_formatter/tests/fixtures.rs
-input_file: crates/ruff_python_formatter/resources/test/fixtures/ruff/fmt_skip/docstrings.py
----
-## Input
-```python
+# Skipping docstrings
+
+A skip comment after the closing quotes applies to the whole docstring.
+
+```py
 def test():
         # leading comment
     """ This docstring does not
         get formatted
     """ # fmt: skip
         # trailing comment
+```
 
+```snapshot
+def test():
+    # leading comment
+    """ This docstring does not
+        get formatted
+    """  # fmt: skip
+    # trailing comment
+```
+
+```py
 def test():
     # leading comment
     """   This docstring gets formatted
@@ -19,16 +29,7 @@ def test():
     and_this +  gets + formatted + too
 ```
 
-## Output
-```python
-def test():
-    # leading comment
-    """ This docstring does not
-        get formatted
-    """  # fmt: skip
-    # trailing comment
-
-
+```snapshot
 def test():
     # leading comment
     """This docstring gets formatted"""  # trailing comment
