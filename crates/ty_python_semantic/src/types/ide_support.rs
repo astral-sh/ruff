@@ -40,6 +40,45 @@ pub use unused_binding_support::{UnusedBinding, unused_bindings};
 static CLASS_MATCHER: LazyLock<NameMatcher<'static>> =
     LazyLock::new(|| NameMatcher::keyword("class"));
 
+/// Returns the inferred type to show beside a required, unannotated function parameter.
+pub fn inlay_hint_parameter_type<'db>(
+    model: &SemanticModel<'db>,
+    parameter: &ast::ParameterWithDefault,
+) -> Option<Type<'db>> {
+    // We currently show parameter type hints only for pytest fixtures,
+    // and pytest doesn't inject fixtures for parameters with defaults.
+    if parameter.annotation().is_some() || parameter.default().is_some() {
+        return None;
+    }
+
+    let db = model.db();
+    let definition = parameter.definition(model);
+
+    // Skip lambda parameters because Python doesn't allow annotations there.
+    if matches!(definition.kind(db), DefinitionKind::LambdaParameter(_)) {
+        return None;
+    }
+
+    let ty = binding_type(db, definition);
+
+    // Skip inference placeholders like `Unknown`, but preserve explicitly annotated `Any`.
+    if ty.is_dynamic() && ty != Type::any() {
+        return None;
+    }
+
+    // Omit implicit method receivers, whose types are `Self` or `type[Self]`.
+    let typevar = match ty {
+        Type::TypeVar(typevar) => Some(typevar),
+        Type::SubclassOf(subclass) => subclass.into_type_var(),
+        _ => None,
+    };
+    if typevar.is_some_and(|typevar| typevar.typevar(db).is_self(db)) {
+        return None;
+    }
+
+    Some(ty)
+}
+
 /// Returns the inferred return type of an unannotated function.
 pub fn inlay_hint_return_type<'db>(
     model: &SemanticModel<'db>,
