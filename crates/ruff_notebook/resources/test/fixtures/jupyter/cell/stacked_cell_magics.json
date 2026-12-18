@@ -4,5 +4,5 @@
   "id": "1",
   "metadata": {},
   "outputs": [],
-  "source": ["\n", "%%capture out\n  \n%%bash\n", "echo hi"]
+  "source": ["\n", "%%capture ", "out\n  \n%%bash\n", "x=1"]
 }

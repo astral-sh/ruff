@@ -74,6 +74,12 @@ impl Cell {
         // as compared to line magic which acts on a single line.
         !match source {
             SourceValue::String(string) => Self::is_magic_cell(string.lines()),
+            // Only the last chunk can omit its newline without splitting a line.
+            SourceValue::StringArray(chunks)
+                if chunks.array_windows().any(|[s, _]| !s.ends_with('\n')) =>
+            {
+                Self::is_magic_cell(chunks.concat().lines())
+            }
             SourceValue::StringArray(string_array) => {
                 Self::is_magic_cell(string_array.iter().flat_map(|chunk| chunk.lines()))
             }
