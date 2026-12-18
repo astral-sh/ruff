@@ -32,8 +32,12 @@ ty doesn't follow imports into local modules. For example, if a script imports `
 ty skips dependencies without known importable modules and declarations whose alternative versions
 cannot all be checked.
 
-ty doesn't count dynamic imports such as `importlib.import_module("httpx")`. To suppress the warning
-for one dependency, put it on its own line and append `# ty: ignore[unused-dependency]`.
+ty counts calls to `importlib.import_module` and `__import__` with a literal, absolute module name,
+as in `importlib.import_module("httpx")`. It can miss uses through computed names, relative imports
+such as `__import__("foo", globals(), level=1)`, or submodules loaded through `fromlist`.
+
+To suppress the warning for one dependency, put it on its own line and append
+`# ty: ignore[unused-dependency]`.
 
 Some dependencies are used through commands or plugin discovery without being imported. Check for
 these uses before removing a declaration.

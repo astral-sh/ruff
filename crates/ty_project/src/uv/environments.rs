@@ -1080,7 +1080,7 @@ mod tests {
         };
         check_range(&db, source)?;
 
-        db.write_file(&path, format!("{source}\nimport leaf\n"))?;
+        db.write_file(&path, format!("{source}\nmod = __import__('leaf')\n"))?;
         assert!(db.check_file(file).is_empty());
 
         let moved = format!("# café\r\n{source}");
