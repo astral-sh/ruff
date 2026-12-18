@@ -2259,6 +2259,53 @@ def check(value: list[Any] | bytes):
     convert(value)
 ```
 
+### Unpacking a union of TypedDicts
+
+None of the overloads of `f` is deprecated. Unpacking `A` matches the first overload even though
+that overload doesn't accept the `y` key from `B`.
+
+```py
+from typing import TypedDict, overload
+
+class A(TypedDict):
+    x: int
+
+class B(TypedDict):
+    x: str
+    y: int
+
+@overload
+def f(*, x: int) -> None: ...
+@overload
+def f(*, x: str, y: int) -> None: ...
+@overload
+def f(*, x: bytes, y: int) -> None: ...
+def f(*, x: int | str | bytes, y: int = 0) -> None: ...
+def check(kwargs: A | B):
+    f(**kwargs)  # ok
+```
+
+When we unpack `A`, an `Any` argument matches both the `str` and `bytes` overloads of `g`, even
+though only the latter accepts `y`. We warn only when a `bytes` argument rules out the `str`
+overload.
+
+```py
+from typing import Any
+from typing_extensions import deprecated
+
+@overload
+def g(value: str, *, x: int) -> None: ...
+@overload
+@deprecated("use str")
+def g(value: bytes, *, x: int, y: int = 0) -> None: ...
+@overload
+def g(value: object, *, x: str, y: int) -> None: ...
+def g(value: object, *, x: int | str, y: int = 0) -> None: ...
+def check_dynamic(value: Any, kwargs: A | B):
+    g(value, **kwargs)  # ok
+    g(b"", **kwargs)  # error: [deprecated] "use str"
+```
+
 ### Calls that select several deprecated overloads
 
 An `int | str` argument selects a different overload for each member of the union. An `Any` argument
