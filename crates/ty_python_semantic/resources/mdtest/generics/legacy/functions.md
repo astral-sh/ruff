@@ -7179,10 +7179,9 @@ def twice(x: V) -> V:
 
 # Only integers and strings satisfy the constraints on the input to twice.
 doubled = decorate(log, twice, 0)
-# revealed: (object, /) -> object
+# revealed: (int | str, /) -> int | str
 reveal_type(doubled)
-# TODO(#29027): Reject this call. Neither choice for V allows None.
-doubled(None)
+doubled(None)  # error: [invalid-argument-type]
 ```
 
 Restricting the callback's return type can also limit which inputs the wrapper accepts.

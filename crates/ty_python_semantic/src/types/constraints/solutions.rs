@@ -1255,21 +1255,11 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         storage: &mut ConstraintSetStorage<'db>,
-        path: &PathAssignments<'db>,
         constraints: impl Iterator<Item = AtomicConstraintId>,
         bound_typevar: BoundTypeVarInstance<'db>,
     ) -> ControlFlow<B, Option<CandidateTypeVarSolution<'db>>> {
         let mut evidence = CandidateTypeVarSolver::default();
         for constraint in constraints {
-            // A witness is local to its existential body. Like final solution construction,
-            // candidate evidence must use the derived outer constraints instead of retaining
-            // bounds that mention that witness.
-            if path
-                .quantified_typevars
-                .overlaps_with(storage.constraint_support(constraint.into_inner()))
-            {
-                continue;
-            }
             let constraint = storage.atomic_constraint_data(constraint);
             if constraint
                 .subjects()
@@ -1756,7 +1746,6 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             db,
             env,
             storage,
-            path,
             path.positive_constraints()
                 .map(|(constraint, _)| constraint),
             bound_typevar,
@@ -2217,14 +2206,20 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
         // Visit the constraints in source order so that we construct any unions or intersections
         // in our type mappings in a stable order.
         let mut typevars = path.ordered_constraints(&self.source_orders);
-        // Ignore any constraints that reference a quantified-away typevar. Those are local to
-        // the existential's body, and should not leak outside. The sequent map should have
-        // propagated any information about how the quantified-away typevars related to the
-        // inferable typevars.
-        typevars.retain(|(constraint, _, _)| {
-            let constraint_support = storage.constraint_support(constraint.into_inner());
-            !path.quantified_typevars.overlaps_with(constraint_support)
-        });
+        // In ∃T. (P = (x: T) ∧ T ≤ R), the signature captured by P still binds T.
+        // Keep T ≤ R so that choosing T can constrain R, or R can refer to the T
+        // bound by that signature. Other locals have no binder outside the existential.
+        let has_witnesses = path.quantified_typevars.iter().next().is_some();
+        if has_witnesses {
+            let captures = self
+                .requested_typevars
+                .captured_typevars(db, storage, || typevars.iter().map(|(id, _, _)| *id));
+            let captured = Support::from_typevar_set(db, storage, captures);
+            let hidden = &path.quantified_typevars - &captured;
+            typevars.retain(|(id, _, _)| {
+                !hidden.overlaps_with(storage.constraint_support(id.into_inner()))
+            });
+        }
         let source_orders = typevars
             .iter()
             .map(|(_, source_order, _)| *source_order)
@@ -2303,6 +2298,10 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
             else {
                 return ControlFlow::Continue(None);
             };
+            solution.is_witness = has_witnesses
+                && path
+                    .quantified_typevars
+                    .contains(storage.typevar_id(db, bound_typevar));
             solution.declared_constraint = self.declared_constraint(db, bound_typevar);
             let argument = match solution.declared_constraint.individual() {
                 Some(ty) => Some(ty),
@@ -2434,7 +2433,6 @@ impl<'db, 'budget> SolutionWalker<'db, 'budget> {
                 db,
                 env,
                 storage,
-                path,
                 inference_constraints
                     .iter()
                     .map(|(constraint, _)| *constraint),

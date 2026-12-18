@@ -230,8 +230,7 @@ def finite_domain[X: (int, str), Y, Z]() -> None:
 
     # revealed: tuple[Solution[X=int, Y=int, Z=Invariant[int]], Solution[X=str, Y=str, Z=Invariant[str]]]
     reveal_type(body.solutions(inferable=tuple[X, Y, Z]))
-    # TODO: revealed: tuple[Solution[Y=int, Z=Invariant[int]], Solution[Y=str, Z=Invariant[str]]]
-    # revealed: tuple[Solution[Z=Invariant[Y@finite_domain]]]
+    # revealed: tuple[Solution[Y=int, Z=Invariant[int]], Solution[Y=str, Z=Invariant[str]]]
     reveal_type(quantified.solutions(inferable=tuple[Y, Z]))
 
     # (Y = int ∧ Z = Invariant[int]) ∨ (Y = str ∧ Z = Invariant[str])

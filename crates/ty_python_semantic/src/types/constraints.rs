@@ -4575,6 +4575,7 @@ impl<'db> CandidateTypeVarSolver<'db> {
             equivalence,
             has_declared_evidence,
             has_only_non_concrete_evidence,
+            is_witness: false,
             declared_constraint: DeclaredConstraintSolution::Unrestricted,
         }
     }
@@ -4677,6 +4678,8 @@ pub(crate) struct CandidateTypeVarSolution<'db> {
     has_declared_evidence: bool,
     /// Whether all evidence is gradual or from type variables eligible for a family solution.
     has_only_non_concrete_evidence: Option<bool>,
+    /// An existential witness participates in selection but has no binding in the result.
+    is_witness: bool,
     /// How validation handled the declared choices for this typevar.
     declared_constraint: DeclaredConstraintSolution<'db>,
 }
@@ -4698,6 +4701,7 @@ impl<'db> CandidateTypeVarSolution<'db> {
             equivalence: Some((ConstraintProvenance::INFERRED, ty)),
             has_declared_evidence: false,
             has_only_non_concrete_evidence: None,
+            is_witness: false,
             declared_constraint: DeclaredConstraintSolution::Unrestricted,
         }
     }
@@ -5095,8 +5099,27 @@ impl<'db> CandidateSolution<'db> {
             solver.add_upper(provenance, ty);
         }
         let mut bounds = solver.into_range(db, env, original.bound_typevar, original.inferable);
+        bounds.is_witness = original.is_witness;
         bounds.declared_constraint = original.declared_constraint;
         Cow::Owned(bounds)
+    }
+
+    fn independent(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        ty: Type<'db>,
+        variables: TypeVarSet<'db>,
+    ) -> bool {
+        if variables == TypeVarSet::None {
+            return true;
+        }
+        let support = ty.free_typevars(db, env);
+        !support
+            .occurrences
+            .iter(db)
+            .any(|v| v.is_inferable(db, variables))
+            && (!support.occurrences_incomplete
+                || ty.is_independent_of_typevars(db, env, variables))
     }
 
     /// For `T ≤ int ∧ T ≤ R ∧ str ≤ R`, choosing T and R independently can give T = int
@@ -5128,15 +5151,7 @@ impl<'db> CandidateSolution<'db> {
                 continue;
             }
             let bounds = self.bounds_for_choice(db, env, i, selected, true);
-            let independent = |ty: Type<'db>| {
-                let support = ty.free_typevars(db, env);
-                !support
-                    .occurrences
-                    .iter(db)
-                    .any(|v| v.is_inferable(db, bounds.inferable))
-                    && (!support.occurrences_incomplete
-                        || ty.is_independent_of_typevars(db, env, bounds.inferable))
-            };
+            let independent = |ty| Self::independent(db, env, ty, bounds.inferable);
             let has_lower = bounds.has_lower_inference();
             if !(has_lower || bounds.has_upper_inference())
                 || !independent(bounds.effective_lower(db, env, EvidenceSource::All))
@@ -5783,6 +5798,17 @@ impl<'db> CandidateSolutions<'db> {
         {
             return Ok(None);
         }
+        // A captured signature can bind a symbolic witness, but cannot carry a lower
+        // bound imposed by a previous argument. If selection didn't propagate that
+        // choice into a dependent type, leave the latter unsolved.
+        let needs_substitution = TypeVarSet::from_typevars(
+            db,
+            candidate
+                .typevars
+                .iter()
+                .filter(|bounds| bounds.is_witness && bounds.has_lower_inference())
+                .map(|bounds| bounds.bound_typevar),
+        );
         // Return bindings in source order, even when we chose them in dependency order.
         for (index, original) in candidate.typevars.iter().enumerate() {
             if original.declared_constraint == DeclaredConstraintSolution::Preserve {
@@ -5803,7 +5829,10 @@ impl<'db> CandidateSolutions<'db> {
                     fallback
                 }
             };
-            if let Some(ty) = ty {
+            if let Some(ty) = ty
+                && !original.is_witness
+                && CandidateSolution::independent(db, env, ty, needs_substitution)
+            {
                 solved_typevars.push(TypeVarSolution {
                     bound_typevar: original.bound_typevar,
                     solution: ty,
@@ -7692,6 +7721,7 @@ mod tests {
             equivalence: None,
             has_declared_evidence: false,
             has_only_non_concrete_evidence: None,
+            is_witness: false,
             declared_constraint: DeclaredConstraintSolution::Unrestricted,
         };
 
