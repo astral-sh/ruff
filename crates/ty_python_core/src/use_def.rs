@@ -1028,12 +1028,6 @@ pub(super) struct StubParameter<'db> {
     pub(super) annotated: bool,
 }
 
-#[derive(Debug)]
-pub(super) enum StubParameters<'db> {
-    Eager(Vec<StubParameter<'db>>),
-    Deferred,
-}
-
 impl StubParameterLayout {
     /// Returns the annotation pattern in definition order. A repeated symbol shadows an
     /// earlier parameter, so the annotation pattern alone cannot describe that scope.
@@ -1074,7 +1068,7 @@ impl StubParameterLayout {
 }
 
 /// Sibling leaf scopes share one inline builder slot. A scope moves to the heap
-/// when we enter its first child or need its builder after leaving the scope.
+/// when we add its first child or need its builder after leaving the scope.
 #[derive(Default)]
 pub(super) struct UseDefMaps<'db> {
     scopes: IndexVec<FileScopeId, ScopeMap<'db>>,
@@ -1085,16 +1079,28 @@ pub(super) struct UseDefMaps<'db> {
 enum ScopeMap<'db> {
     Leaf,
     Building(Box<UseDefMapBuilder<'db>>),
-    Finished(Option<Arc<UseDefMap<'db>>>),
+    Finished(Arc<UseDefMap<'db>>),
+    /// A stub function whose map will be built from its parameters on first use.
+    Deferred,
 }
 
 impl<'db> UseDefMaps<'db> {
-    pub(super) fn push(&mut self, kind: ScopeKind) {
+    // The inline builder must belong to the last scope, even when adding a deferred child.
+    fn promote_parent(&mut self) {
         if let Some(parent) = self.leaf.take() {
             let scope = self.scopes.last_mut().expect("expected a parent scope");
             debug_assert!(matches!(scope, ScopeMap::Leaf));
             *scope = ScopeMap::Building(Box::new(parent));
         }
+    }
+
+    pub(super) fn push_deferred(&mut self) {
+        self.promote_parent();
+        self.scopes.push(ScopeMap::Deferred);
+    }
+
+    pub(super) fn push(&mut self, kind: ScopeKind) {
+        self.promote_parent();
         self.scopes.push(ScopeMap::Leaf);
         self.leaf = Some(UseDefMapBuilder::new(kind));
     }
@@ -1117,7 +1123,9 @@ impl<'db> UseDefMaps<'db> {
                 ScopeMap::Building(builder)
             }
             ScopeMap::Building(builder) => ScopeMap::Finished(self.interner.finish(*builder)),
-            ScopeMap::Finished(_) => unreachable!("scope has already been finalized"),
+            ScopeMap::Finished(_) | ScopeMap::Deferred => {
+                unreachable!("scope has already been finalized")
+            }
         };
     }
 
@@ -1126,8 +1134,9 @@ impl<'db> UseDefMaps<'db> {
             .into_iter()
             .map(|scope| match scope {
                 ScopeMap::Leaf => unreachable!("all scopes have been popped"),
-                ScopeMap::Building(builder) => self.interner.finish(*builder),
-                ScopeMap::Finished(map) => map,
+                ScopeMap::Building(builder) => Some(self.interner.finish(*builder)),
+                ScopeMap::Finished(map) => Some(map),
+                ScopeMap::Deferred => None,
             })
             .collect()
     }
@@ -1140,7 +1149,9 @@ impl<'db> std::ops::Index<FileScopeId> for UseDefMaps<'db> {
         match &self.scopes[scope] {
             ScopeMap::Leaf => self.leaf.as_ref().expect("expected a leaf scope"),
             ScopeMap::Building(builder) => builder,
-            ScopeMap::Finished(_) => unreachable!("scope has already been finalized"),
+            ScopeMap::Finished(_) | ScopeMap::Deferred => {
+                unreachable!("scope has already been finalized")
+            }
         }
     }
 }
@@ -1150,7 +1161,9 @@ impl std::ops::IndexMut<FileScopeId> for UseDefMaps<'_> {
         match &mut self.scopes[scope] {
             ScopeMap::Leaf => self.leaf.as_mut().expect("expected a leaf scope"),
             ScopeMap::Building(builder) => builder,
-            ScopeMap::Finished(_) => unreachable!("scope has already been finalized"),
+            ScopeMap::Finished(_) | ScopeMap::Deferred => {
+                unreachable!("scope has already been finalized")
+            }
         }
     }
 }
@@ -1159,11 +1172,9 @@ impl UseDefMapInterner {
     /// Reuses the layout of an earlier stub in this file when the same parameter positions
     /// have annotations. The first occurrence and signatures with duplicate names build
     /// their binding and declaration tables from the individual parameters.
-    fn finish<'db>(&mut self, mut builder: UseDefMapBuilder<'db>) -> Option<Arc<UseDefMap<'db>>> {
-        let parameters = match builder.stub_parameters.take() {
-            None => return Some(Arc::new(builder.finish(self))),
-            Some(StubParameters::Deferred) => return None,
-            Some(StubParameters::Eager(parameters)) => parameters,
+    fn finish<'db>(&mut self, mut builder: UseDefMapBuilder<'db>) -> Arc<UseDefMap<'db>> {
+        let Some(parameters) = builder.stub_parameters.take() else {
+            return Arc::new(builder.finish(self));
         };
         let shape = StubParameterLayout::key(&parameters);
         if let Some(layout) = shape
@@ -1172,7 +1183,7 @@ impl UseDefMapInterner {
         {
             let reachability =
                 ScopeReachability::new(builder.range_reachability, builder.reachability);
-            return Some(Arc::new(layout.instantiate(parameters, reachability)));
+            return Arc::new(layout.instantiate(parameters, reachability));
         }
 
         builder.record_stub_parameters(parameters);
@@ -1187,7 +1198,7 @@ impl UseDefMapInterner {
                 },
             );
         }
-        Some(map)
+        map
     }
 
     /// Freeze the table only when it cannot share storage with an earlier scope.
@@ -2820,7 +2831,7 @@ pub(super) struct SingleSymbolSnapshot {
 
 #[derive(Debug)]
 pub(super) struct UseDefMapBuilder<'db> {
-    pub(super) stub_parameters: Option<StubParameters<'db>>,
+    pub(super) stub_parameters: Option<Vec<StubParameter<'db>>>,
     /// Append-only history of declarations and bindings, including their usage state.
     all_definitions: IndexVec<ScopedDefinitionId, DefinitionEntry<'db>>,
 

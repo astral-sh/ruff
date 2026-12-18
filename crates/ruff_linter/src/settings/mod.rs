@@ -1036,6 +1036,8 @@ mod tests {
         	unnecessary-lambda (PLW0108),
         	redefined-slots-in-subclass (PLW0244),
         	unspecified-encoding (PLW1514),
+        	functional-typed-dict (UP013),
+        	redundant-open-modes (UP015),
         	manual-str-enum (UP042),
         	while-one (UP048),
         	deprecated-abc-decorator (UP051),
@@ -1091,6 +1093,7 @@ mod tests {
         	exec (S102),
         	in-dict-keys (SIM118),
         	useless-import-alias (PLC0414),
+        	unnecessary-class-parentheses (UP039),
         ]
         ");
     }

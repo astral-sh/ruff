@@ -1416,7 +1416,7 @@ impl<'db> Specialization<'db> {
         self.fields(db).generic_context
     }
 
-    pub(crate) fn types(self, db: &'db dyn Db) -> &'db [Type<'db>] {
+    pub fn types(self, db: &'db dyn Db) -> &'db [Type<'db>] {
         &self.fields(db).types
     }
 
@@ -1426,6 +1426,32 @@ impl<'db> Specialization<'db> {
 
     fn tuple_inner(self, db: &'db dyn Db) -> Option<TupleType<'db>> {
         self.fields(db).tuple_inner
+    }
+
+    /// Check whether disjoint literal arguments rule out subtyping in both directions.
+    ///
+    /// Every argument must satisfy its variance check. Materialization preserves a
+    /// literal argument even when it changes other arguments, so one disjoint pair
+    /// suffices for covariance, contravariance, or invariance. Inferred bivariance
+    /// defaults to covariance. Tuples compare their elements instead.
+    pub(super) fn has_incomparable_literal_argument(self, db: &'db dyn Db, other: Self) -> bool {
+        let left = self.fields(db);
+        let right = other.fields(db);
+        if left.tuple_inner.is_some()
+            || right.tuple_inner.is_some()
+            || left.materialization_kind.is_some()
+            || right.materialization_kind.is_some()
+        {
+            return false;
+        }
+
+        left.types
+            .iter()
+            .zip(right.types.iter())
+            .any(|(a, b)| match (a, b) {
+                (Type::LiteralValue(a), Type::LiteralValue(b)) => a.is_disjoint_from(db, *b),
+                _ => false,
+            })
     }
 
     /// Merge cycle iterations that differ only by gradual `Unknown` type arguments.
@@ -2252,58 +2278,6 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         target_type: Type<'db>,
         target_materialization: MaterializationKind,
     ) -> ConstraintSet<'db, 'c> {
-        // `tuple[Any, ...]` can materialize to a builtin tuple type of any length. Its top
-        // materialization, `tuple[object, ...]`, is correct. Our bottom materialization is
-        // incorrect: it becomes `tuple[()]`, which is not a subtype of every fixed-length
-        // tuple. The endpoint comparisons below therefore cannot establish
-        // `Box[tuple[int]] <: Top[Box[tuple[Any, ...]]]` for an invariant `Box`.
-        // Handle this unrestricted materialization family directly. Tuple subclasses do not
-        // qualify: `Box[MyTuple]` is not a materialization of `Box[tuple[Any, ...]]`.
-        // TODO: Correct bottom materialization for gradual tuple arity, including required prefixes
-        // and suffixes, and handle these materialization families in the general invariant comparison.
-        // Then remove this entire special-case block.
-        let tuple_spec = |ty: Type<'db>| {
-            // A TypeVarTuple may be stored as a bare type variable in an identity specialization.
-            let ty = if let Type::TypeVar(typevar) = ty
-                && typevar.is_typevartuple(db)
-            {
-                Type::tuple(TupleType::unpacked_typevartuple(db, self.env, typevar))
-            } else {
-                ty
-            };
-
-            ty.exact_tuple_instance_spec(db)
-        };
-
-        if let (Some(source_tuple), Some(target_tuple)) =
-            (tuple_spec(source_type), tuple_spec(target_type))
-        {
-            let is_unrestricted = |tuple: &TupleSpec<'db>| {
-                if let TupleSpec::Variable(tuple) = tuple
-                    && tuple.prefix_elements().is_empty()
-                    && tuple.suffix_elements().is_empty()
-                    && let VariableSegment::Homogeneous(element) = tuple.variable()
-                {
-                    // Follow element aliases, stopping at the first non-alias type. A non-dynamic
-                    // type or an alias cycle rules out this unrestricted materialization family.
-                    !any_over_type_expanding_aliases(db, self.env, element, |ty| {
-                        !matches!(ty, Type::TypeAlias(_) | Type::Dynamic(_))
-                    })
-                } else {
-                    false
-                }
-            };
-            // Top preserves family inclusion, Bottom reverses it, and Bottom-to-Top needs
-            // only an overlap, so either unrestricted family is enough in that case.
-            if (target_materialization == MaterializationKind::Top
-                && is_unrestricted(&target_tuple))
-                || (source_materialization == MaterializationKind::Bottom
-                    && is_unrestricted(&source_tuple))
-            {
-                return self.always();
-            }
-        }
-
         let source_top =
             source_type.materialize(db, MaterializationKind::Top, self.materialization_visitor);
         let source_bottom = source_type.materialize(
@@ -2399,13 +2373,15 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
                     let left_type = left_type.resolve_type_alias(db);
                     let right_type = right_type.resolve_type_alias(db);
 
-                    // Ordinary type variables with upper bounds can both specialize to `Never`,
-                    // even when those upper bounds are disjoint. A constrained variable instead
+                    // Type variables with upper bounds, including `Self`, can both specialize
+                    // to `Never`, even when their bounds are disjoint. A constrained variable
                     // has to select one of its declared alternatives.
                     let can_choose_never = |var: BoundTypeVarInstance<'db>| {
                         matches!(
                             var.kind(db),
-                            TypeVarKind::LegacyTypeVar | TypeVarKind::Pep695TypeVar
+                            TypeVarKind::LegacyTypeVar
+                                | TypeVarKind::Pep695TypeVar
+                                | TypeVarKind::TypingSelf { .. }
                         ) && !var.typevar(db).is_constrained(db)
                     };
                     if let (Type::TypeVar(left_var), Type::TypeVar(right_var)) =
@@ -3888,7 +3864,9 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
                             .union(db, self.env, &new_tuple)
                             .build();
                         *accumulator = UnionAccumulator::new(Type::tuple(TupleType::new(
-                            db, self.env, &unioned,
+                            db,
+                            self.env.program(db),
+                            unioned,
                         )));
                     }
                     _ => {

@@ -40,6 +40,8 @@ Imports guarded by `TYPE_CHECKING` are not reported because they are not execute
 can use development-only dependencies, such as type stub packages, without requiring those packages
 as runtime dependencies.
 
+ty skips imports replaced with `Any` by `analysis.replace-imports-with-any`.
+
 Standard-library imports and imports whose owning package cannot be identified unambiguously are
 also not reported.
 

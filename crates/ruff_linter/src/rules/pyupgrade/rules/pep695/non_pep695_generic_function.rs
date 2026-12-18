@@ -143,21 +143,15 @@ pub(crate) fn non_pep695_generic_function(checker: &Checker, function_def: &Stmt
         return;
     }
 
-    let mut type_vars = Vec::new();
+    let mut visitor = TypeVarReferenceVisitor::new(checker.semantic());
     for parameter in parameters {
         if let Some(annotation) = parameter.annotation() {
-            let vars = {
-                let mut visitor = TypeVarReferenceVisitor {
-                    vars: vec![],
-                    semantic: checker.semantic(),
-                    any_skipped: false,
-                };
-                visitor.visit_expr(annotation);
-                visitor.vars
-            };
-            type_vars.extend(vars);
+            visitor.visit_expr(annotation);
         }
     }
+    let Some(mut type_vars) = visitor.vars else {
+        return;
+    };
 
     // Deduplicate type vars that appear in multiple parameter annotations
     let mut seen = FxHashSet::default();

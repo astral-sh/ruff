@@ -2121,23 +2121,18 @@ fn resolve_enum_method<'db>(
 }
 
 /// Return the enum's canonical member literals when they exhaust its runtime domain.
-pub(crate) fn enum_member_literals<'a, 'db: 'a>(
+pub(crate) fn enum_member_literals<'db>(
     db: &'db dyn Db,
     class: ClassLiteral<'db>,
-    exclude_member: Option<&'a Name>,
-) -> Option<impl Iterator<Item = Type<'a>> + 'a> {
+) -> Option<impl Iterator<Item = Type<'db>>> {
     let enum_class_literal = class.into_enum_class(db)?;
     if !enum_class_literal.members_are_exhaustive(db) {
         return None;
     }
     Some(
-        enum_class_literal
-            .member_names(db)
-            .iter()
-            .filter(move |name| Some(*name) != exclude_member)
-            .map(move |name| {
-                Type::enum_literal(EnumLiteralType::new(db, enum_class_literal, name))
-            }),
+        enum_class_literal.member_names(db).iter().map(move |name| {
+            Type::enum_literal(EnumLiteralType::new(db, enum_class_literal, name))
+        }),
     )
 }
 

@@ -47,7 +47,7 @@ use crate::{
         list_members::all_members,
         relation::TypeRelation,
         signatures::{ReturnCallableTypeVarScope, function_signature_expression_type},
-        tuple::{TupleSpec, TupleSpecBuilder, TupleType},
+        tuple::{TupleSpec, TupleType},
         typed_dict::unpacked_typed_dict_from_kwargs_annotation,
         typevar::TypeVarSet,
         visitor::non_any_dynamic_content,
@@ -731,6 +731,25 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     .with_last_definition_metadata(db, function.literal(db).last_definition),
                 None,
             ));
+        } else if is_decorated_overload {
+            let has_unknown_signature = match inferred_ty {
+                Type::Union(union) => {
+                    // TODO: We might want to infer a union of two overload sets here instead of
+                    // treating the entire signature as unknown.
+                    let elements = union.elements(db);
+                    elements.iter().any(Type::is_unknown)
+                        && elements.iter().all(|ty| match ty {
+                            Type::FunctionLiteral(function) => {
+                                function.literal(db) == function_literal.without_overloads()
+                            }
+                            _ => ty.is_unknown(),
+                        })
+                }
+                _ => inferred_ty.is_unknown(),
+            };
+            if has_unknown_signature {
+                inferred_ty = Type::Callable(CallableType::unknown(db));
+            }
         }
 
         self.add_declaration_with_binding(
@@ -1276,6 +1295,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         definition: Definition<'db>,
     ) {
         let db = self.db();
+        let env = self.program_environment();
 
         if let Some(annotation) = parameter.annotation() {
             let annotated_type =
@@ -1287,17 +1307,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 Type::TypeVar(typevar)
                     if has_unpacked_annotation && typevar.is_typevartuple(db) =>
                 {
-                    Type::tuple(TupleType::new(
-                        db,
-                        self.program_environment(),
-                        &TupleSpecBuilder::with_capacity(0)
-                            .concat_variadic_typevar(db, self.program_environment(), typevar)
-                            .build(),
-                    ))
+                    Type::tuple(TupleType::unpacked_typevartuple(db, env, typevar))
                 }
                 _ if has_unpacked_annotation => annotated_type,
                 Type::TypeVar(typevar) if typevar.is_paramspec(db) => annotated_type,
-                _ => Type::homogeneous_tuple(db, self.program_environment(), annotated_type),
+                _ => Type::homogeneous_tuple(db, env, annotated_type),
             };
 
             self.add_declaration_with_binding(
@@ -1306,8 +1320,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 &DeclaredAndInferredType::are_the_same_type(ty),
             );
         } else {
-            let inferred_ty =
-                Type::homogeneous_tuple(db, self.program_environment(), Type::unknown());
+            let inferred_ty = Type::homogeneous_tuple(db, env, Type::unknown());
             self.add_binding(parameter.into(), definition)
                 .insert(self, inferred_ty);
         }

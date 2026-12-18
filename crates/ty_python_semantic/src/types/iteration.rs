@@ -299,14 +299,11 @@ impl<'db> Type<'db> {
                     }
                     _ => None,
                 },
-                Type::Never => {
-                    // The dunder logic below would have us return `tuple[Never, ...]`, which eagerly
-                    // simplifies to `tuple[()]`. That will will cause us to emit false positives if we
-                    // index into the tuple. Using `tuple[Unknown, ...]` avoids these false positives.
-                    // TODO: Consider removing this special case, and instead hide the indexing
-                    // diagnostic in unreachable code.
-                    Some(Cow::Owned(TupleSpec::homogeneous(Type::unknown())))
-                }
+                // For `xs: Never`, `tuple(xs)` never returns. The fallback below would
+                // turn the `Never` element type into `tuple[()]` and incorrectly flag
+                // `tuple(xs)[0]` as out of bounds. Unlike `tuple[Never, ...]`, the bottom
+                // tuple type is also a subtype of every fixed-length tuple type.
+                Type::Never => Some(Cow::Owned(TupleSpec::bottom())),
                 Type::TypeAlias(alias) => non_async_special_case(db, env, alias.value_type(db)),
                 Type::Recursive(recursive) => {
                     non_async_special_case(db, env, recursive.unfold(db, env).into_unfolded()?)
@@ -526,7 +523,14 @@ impl<'db> Type<'db> {
             Some(element) => element,
             None => self.try_iteration_element_type(db, env)?,
         };
-        Ok(Cow::Owned(TupleSpec::homogeneous(element)))
+        // An iterator whose `__next__` returns `Never` cannot yield any elements. For example,
+        // `tuple(xs)` is empty when `xs` is a `list[Never]`. Tuple inputs already supplied
+        // their own shape above, including any variable-length segment of `Never`.
+        Ok(Cow::Owned(if matches!(element, Type::Never) {
+            TupleSpec::heterogeneous([])
+        } else {
+            TupleSpec::homogeneous(element)
+        }))
     }
 
     /// Resolve synchronous iteration, including the fallback to `__getitem__`.

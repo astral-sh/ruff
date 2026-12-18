@@ -9,7 +9,8 @@ use std::hash::{Hash, Hasher};
 use ruff_db::diagnostic::{
     Annotation, Diagnostic, DiagnosticId, IntoDiagnosticMessage, LintName, Severity, Span,
 };
-use ruff_db::{PythonFile, files::File, parsed::parsed_module, source::source_text};
+use ruff_db::source::{script_tag, source_text};
+use ruff_db::{PythonFile, files::File, parsed::parsed_module};
 use ruff_diagnostics::{Edit, Fix};
 use ruff_python_ast::token::{TokenKind, Tokens};
 use ruff_python_trivia::indentation_at_offset;
@@ -114,10 +115,16 @@ pub(crate) fn suppressions(db: &dyn Db, file: PythonFile<'_>) -> Suppressions {
                             if comment.kind().is_type_ignore() && !respect_type_ignore {
                                 continue;
                             }
+                            // In PEP 723 metadata, the leading `#` introduces TOML. A second
+                            // `#` can start an inline suppression on that TOML line.
+                            let in_script_metadata = comment.range().start() > token.start()
+                                && script_tag(db, source_file)
+                                    .is_some_and(|tag| tag.range().contains_range(token.range()));
                             builder.add_comment(
                                 comment,
                                 TextRange::new(line_start, token.end()),
                                 tokens,
+                                in_script_metadata,
                             );
                         }
                         Err(error) => match error.kind {
@@ -668,19 +675,26 @@ impl<'a> SuppressionsBuilder<'a> {
     }
 
     #[expect(clippy::needless_pass_by_value)]
-    fn add_comment(&mut self, comment: SuppressionComment, line_range: TextRange, tokens: &Tokens) {
+    fn add_comment(
+        &mut self,
+        comment: SuppressionComment,
+        line_range: TextRange,
+        tokens: &Tokens,
+        in_script_metadata: bool,
+    ) {
         // ignore comments at the start of the file apply to the entire range.
         // > A # type: ignore comment on a line by itself at the top of a file, before any docstrings,
         // > imports, or other executable code, silences all errors in the file.
         // > Blank lines and other comments, such as shebang lines and coding cookies,
         // > may precede the # type: ignore comment.
         // > https://typing.python.org/en/latest/spec/directives.html#type-ignore-comments
-        let is_file_suppression = !self.seen_non_trivia_token;
+        let is_file_suppression = !self.seen_non_trivia_token && !in_script_metadata;
         let comment_token_start = tokens.token_range(comment.range().start()).start();
 
         let suppressed_range = if is_file_suppression {
             TextRange::new(0.into(), self.source.text_len())
-        } else if !comment.kind().is_type_ignore()
+        } else if !in_script_metadata
+            && !comment.kind().is_type_ignore()
             && indentation_at_offset(comment_token_start, self.source).is_some()
         {
             own_line_suppression_range(comment.range(), tokens)

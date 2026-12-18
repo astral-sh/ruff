@@ -3759,13 +3759,13 @@ impl<'db> InnerIntersectionBuilder<'db> {
 
         // If any typevars are in `self.positive`, speculatively solve all bounded type variables
         // to their upper bound and all constrained type variables to the union of their constraints.
+        // This also applies to type variables in `type[T]`.
         // If that speculative intersection simplifies to `Never`, this intersection must also simplify
         // to `Never`.
         if self.positive.iter().any(|ty| {
-            matches!(
-                ty.resolve_type_alias(db),
-                Type::TypeVar(_) | Type::NewTypeInstance(_)
-            )
+            let ty = ty.resolve_type_alias(db);
+            matches!(ty, Type::TypeVar(_) | Type::NewTypeInstance(_))
+                || matches!(ty, Type::SubclassOf(subclass) if subclass.is_type_var())
         }) {
             // Expansion can intern another intersection that shares this allocation.
             // Release space for discarded exclusions while we still own it.
@@ -3988,7 +3988,7 @@ mod tests {
             .place
             .expect_type()
             .expect_class_literal();
-        let enum_literal = enum_member_literals(db, safe_uuid_class, None)
+        let enum_literal = enum_member_literals(db, safe_uuid_class)
             .expect("SafeUUID is an enum")
             .next()
             .expect("SafeUUID has members");
@@ -4161,11 +4161,11 @@ mod tests {
         let int = KnownClass::Int.to_instance(&db, &env);
         let first = Type::heterogeneous_tuple(&db, &env, [Type::Never]);
 
-        for (last_element, widened_element) in [(Type::Never, Type::object()), (int, int)] {
+        for last_element in [Type::Never, int] {
             let second = Type::heterogeneous_tuple(&db, &env, [Type::Never, last_element]);
             let result = UnionType::widen_growing_tuples(&db, &env, first, second).unwrap();
 
-            assert_eq!(result, Type::homogeneous_tuple(&db, &env, widened_element));
+            assert_eq!(result, Type::homogeneous_tuple(&db, &env, last_element));
             assert!(first.is_subtype_of(&db, &env, result));
             assert!(second.is_subtype_of(&db, &env, result));
         }
@@ -4628,7 +4628,7 @@ mod tests {
             .ignore_possibly_undefined()
             .unwrap();
 
-        let literals = enum_member_literals(db, safe_uuid_class.expect_class_literal(), None)
+        let literals = enum_member_literals(db, safe_uuid_class.expect_class_literal())
             .unwrap()
             .collect::<Vec<_>>();
         assert_eq!(literals.len(), 3);

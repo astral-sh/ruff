@@ -172,7 +172,7 @@ where
     &'a N: Into<AnyNodeRef<'a>>,
 {
     let source_code = SourceCode::new(source);
-    let comments = Comments::from_ast(syntax, source_code, trivia);
+    let comments = Comments::from_ast(syntax, source_code, trivia, tokens);
 
     let formatted = format!(
         PyFormatContext::new(options, source, comments, trivia, tokens),
@@ -209,9 +209,9 @@ pub fn formatted_file(db: &dyn Db, file: File) -> Result<Option<String>, FormatM
 }
 
 /// Public function for generating a printable string of the debug comments.
-pub fn pretty_comments(module: &Mod, trivia: &TriviaRanges, source: &str) -> String {
+pub fn pretty_comments(parsed: &Parsed<Mod>, trivia: &TriviaRanges, source: &str) -> String {
     let source_code = SourceCode::new(source);
-    let comments = Comments::from_ast(module, source_code, trivia);
+    let comments = Comments::from_ast(parsed.syntax(), source_code, trivia, parsed.tokens());
 
     std::format!("{comments:#?}", comments = comments.debug(source_code))
 }

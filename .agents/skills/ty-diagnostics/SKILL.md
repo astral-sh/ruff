@@ -25,8 +25,8 @@ Diagnostics should usually be tested using mdtests. If you are changing behaviou
 you should usually add your tests to a pre-existing `.md` file; otherwise, it may be appropriate to add a new
 `.md` file for your tests. A new ty diagnostic should normally have at least one snapshot test showing how ty renders
 it. For changes to existing diagnostics, snapshot tests are only usually necessary for diagnostics that use secondary
-annotations or subdiagnostics. If you want to add a snapshot, inline `# snapshot` comments are preferred over the legacy
-`<!-- snapshot-diagnostics -->` directive.
+annotations or subdiagnostics. Use `# snapshot: <rule-name>` to
+[snapshot the diagnostic inline](../../../crates/ty_test/README.md#diagnostic-snapshotting).
 
 Choose snapshot examples that demonstrate distinct aspects of the diagnostic's presentation. Consider differences in
 secondary annotations, suggestions, version-specific notes, and how multiple diagnostics appear together on the same

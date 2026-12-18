@@ -94,7 +94,8 @@ use crate::types::function::{
     FunctionType, KnownFunction, OverloadLiteral,
 };
 pub(crate) use crate::types::generics::GenericContext;
-use crate::types::generics::{ApplySpecialization, Specialization, bind_typevar};
+pub use crate::types::generics::Specialization;
+use crate::types::generics::{ApplySpecialization, bind_typevar};
 use crate::types::infer::{InferenceFlags, MethodCall};
 use crate::types::known_instance::{InternedConstraintSet, InternedType, SentinelInstance};
 pub use crate::types::method::{BoundMethodType, KnownBoundMethodType, WrapperDescriptorKind};
@@ -104,7 +105,9 @@ use crate::types::newtype::NewType;
 use crate::types::signatures::{CallableSignature, ConcatenateTail, walk_signature};
 pub(crate) use crate::types::signatures::{Parameter, Parameters};
 use crate::types::special_form::TypeQualifier;
-use crate::types::tuple::TupleSpec;
+pub use crate::types::tuple::{
+    FixedLengthTuple, Tuple, TupleSpec, VariableLengthTuple, VariableSegment,
+};
 pub use crate::types::type_alias::TypeAliasType;
 pub use crate::types::type_form::TypeFormType;
 pub(crate) use crate::types::typed_dict::TypedDictType;
@@ -745,7 +748,10 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
     ) -> bool {
         self.materialization_equivalence()
             .visit(db, (left, right), || {
-                left.is_equivalent_to_with_materialization_visitor(db, right, self)
+                // Equivalence is symmetric, but empirically it's faster to check the top
+                // materialization (`right`) against the original type (`left`) first, since we
+                // can short-circuit the reverse check, which may walk deeply nested type arguments.
+                right.is_equivalent_to_with_materialization_visitor(db, left, self)
             })
     }
 
@@ -2983,15 +2989,6 @@ impl<'db> Type<'db> {
         self.is_dynamic() && !self.is_divergent()
     }
 
-    /// Wraps `self` in `types.CoroutineType[Any, Any, T]`, where `T` is `self`.
-    fn wrap_in_coroutine(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Self {
-        KnownClass::CoroutineType.to_specialized_instance(
-            db,
-            env,
-            &[Self::any(), Self::any(), self],
-        )
-    }
-
     /// Returns `Some(R)` if `self` is `types.CoroutineType[Y, S, R]`, otherwise `None`.
     ///
     /// This reads the type argument directly. Use [`Self::try_await`] to determine the
@@ -3079,7 +3076,7 @@ impl<'db> Type<'db> {
     }
 
     /// If the type is a specialized instance of the given `KnownClass`, returns the specialization.
-    fn known_specialization(
+    pub fn known_specialization(
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -3225,7 +3222,7 @@ impl<'db> Type<'db> {
     ///
     /// I.e., for the type `tuple[int, str]`, this will return the tuple spec `[int, str]`.
     /// For a subclass of `tuple[int, str]`, it will return the same tuple spec.
-    fn tuple_instance_spec(
+    pub fn tuple_instance_spec(
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
@@ -3595,11 +3592,15 @@ impl<'db> Type<'db> {
         }
     }
 
-    pub(crate) fn as_enum_literal(self) -> Option<EnumLiteralType<'db>> {
+    pub(crate) const fn as_enum_literal(self) -> Option<EnumLiteralType<'db>> {
         match self {
             Type::LiteralValue(literal) => literal.as_enum(),
             _ => None,
         }
+    }
+
+    const fn is_enum_literal(&self) -> bool {
+        self.as_enum_literal().is_some()
     }
 
     #[cfg(test)]
@@ -7450,31 +7451,43 @@ impl<'db> Type<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Option<(Type<'db>, Type<'db>)> {
-        let key_ty = match self
-            .member_lookup_with_policy(db, env, "keys", MemberLookupPolicy::NO_INSTANCE_FALLBACK)
-            .place
-        {
-            Place::Defined(DefinedPlace {
-                ty: keys_method,
-                definedness: Definedness::AlwaysDefined,
-                ..
-            }) => keys_method
-                .try_call(db, env, &CallArguments::none())
-                .ok()
-                .and_then(|bindings| {
-                    Some(
-                        bindings
-                            .return_type(db, env)
-                            .try_iterate(db, env)
-                            .ok()?
-                            .homogeneous_element_type(db, env),
-                    )
-                })?,
+        match self.expand_top_level_aliases(db, env) {
+            // An unknown key can make the `TypedDict.__getitem__` overloads ambiguous,
+            // even when we know all possible value types.
+            Type::TypedDict(td) => Some((td.key_type(db, env), td.value_type(db, env))),
+            Type::Union(union) => {
+                let mut keys = UnionBuilder::new(db, env);
+                let mut values = UnionBuilder::new(db, env);
+                for element in union.elements(db) {
+                    let (key, value) = element.unpack_keys_and_items(db, env)?;
+                    keys.add_in_place(key);
+                    values.add_in_place(value);
+                }
+                Some((keys.build(), values.build()))
+            }
+            _ => {
+                let policy = MemberLookupPolicy::NO_INSTANCE_FALLBACK;
+                let Place::Defined(DefinedPlace {
+                    ty: keys_method,
+                    definedness: Definedness::AlwaysDefined,
+                    ..
+                }) = self
+                    .member_lookup_with_policy(db, env, "keys", policy)
+                    .place
+                else {
+                    return None;
+                };
 
-            _ => return None,
-        };
-
-        Some((key_ty, self.unpacked_value_type(db, env, None)))
+                let key_ty = keys_method
+                    .try_call(db, env, &CallArguments::none())
+                    .ok()?
+                    .return_type(db, env)
+                    .try_iterate(db, env)
+                    .ok()?
+                    .homogeneous_element_type(db, env);
+                Some((key_ty, self.unpacked_value_type(db, env, None)))
+            }
+        }
     }
 
     /// Returns a [`Bindings`] that can be used to analyze a call to this type. You must call

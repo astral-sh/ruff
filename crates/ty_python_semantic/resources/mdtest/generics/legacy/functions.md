@@ -856,6 +856,47 @@ info: Type variable defined here
   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
+## Constrained callback factories
+
+Binding `1` requires the callback returned by `factory` to accept `int`, so at least one argument to
+`factory` must be an `int`.
+
+```pyi
+from typing import Callable, ParamSpec, TypeVar
+
+P = ParamSpec("P")
+T = TypeVar("T", int, str)
+U = TypeVar("U", int, str, bytes)
+
+def factory(x: U, y: T) -> Callable[[U | T], None]: ...
+def bind(f: Callable[P, Callable[[T], None]], item: T) -> Callable[P, None]: ...
+def bind_with_bytes(f: Callable[P, Callable[[U], None]], item: U) -> Callable[P, None]: ...
+
+bind(factory, 1)("a", 1)  # ok
+# TODO: Some constraint orders still allow two strings.
+bind_with_bytes(factory, 1)("a", "b")  # error: [invalid-argument-type]
+```
+
+## Constrained callback results with a literal union
+
+Even when several choices match, the result should be assignable to their union.
+
+```pyi
+from typing import Any, Callable, Literal, ParamSpec, TypeVar
+
+Pair = tuple[int, Literal[0, 1, 2, 3, 4, 5, 6, 7]]
+T = TypeVar("T", str, int, Pair)
+P = ParamSpec("P")
+A = TypeVar("A")
+B = TypeVar("B")
+C = TypeVar("C")
+
+def pick(f: Callable[P, Callable[[T], None]]) -> Callable[P, T]: ...
+def factory(x: A | B | C) -> Callable[[tuple[Any, A | B | C] | str | int], None]: ...
+
+result: str | int | Pair = pick(factory)("x")  # ok
+```
+
 ## Constraint diagnostics across modules
 
 The diagnostic points to the parameter and type variable in the module where they are declared. It

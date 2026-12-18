@@ -132,6 +132,55 @@ reveal_type(airflow_version)  # revealed: Literal["3.2.0"]
 reveal_type(amazon_provider_version)  # revealed: Literal["9.15.0"]
 ```
 
+## A plugin directory before the package initializer
+
+The plugin provides `pkg/extension.py` without a `pkg/__init__.py`. Python runs the host's
+`__init__.py`, and `pkgutil.extend_path` appends the plugin directory to `pkg.__path__`. When both
+directories provide `pkg.shared`, the host's copy wins.
+
+```toml
+[environment]
+extra-paths = ["/plugin", "/host"]
+```
+
+`/plugin/pkg/extension.py`:
+
+```py
+source = "plugin"
+```
+
+`/plugin/pkg/shared.py`:
+
+```py
+source = "plugin"
+```
+
+`/host/pkg/__init__.py`:
+
+```py
+import pkgutil
+
+__path__ = pkgutil.extend_path(__path__, __name__)
+__version__ = "1.0"
+```
+
+`/host/pkg/shared.py`:
+
+```py
+source = "host"
+```
+
+`test.py`:
+
+```py
+import pkg
+from pkg import extension, shared
+
+reveal_type(pkg.__version__)  # revealed: Literal["1.0"]
+reveal_type(extension.source)  # revealed: Literal["plugin"]
+reveal_type(shared.source)  # revealed: Literal["host"]
+```
+
 ## `from pkgutil import extend_path` with and without an alias
 
 ```toml

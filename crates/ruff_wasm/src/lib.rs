@@ -515,9 +515,11 @@ impl Workspace {
 
     pub fn comments(&self, contents: &str) -> Result<String, Error> {
         let parsed = ParsedModule::from_source(contents)?;
-        let trivia_ranges = TriviaRanges::from(parsed.parsed.tokens());
-        let comments = pretty_comments(parsed.parsed.syntax(), &trivia_ranges, contents);
-        Ok(comments)
+        Ok(pretty_comments(
+            &parsed.parsed,
+            &parsed.trivia_ranges,
+            contents,
+        ))
     }
 
     /// Parses the content and returns its AST

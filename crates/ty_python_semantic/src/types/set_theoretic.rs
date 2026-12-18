@@ -13,9 +13,8 @@ use crate::types::class::KnownClass;
 use crate::types::enums::EnumComplement;
 use crate::types::{
     ApplyTypeMappingVisitor, InstanceProjection, LiteralValueType, PromotionKind, PromotionMode,
-    RecursiveTypeNormalizer, Type, TypeContext, TypeMapping, TypePair, TypeQualifiers,
+    RecursiveTypeNormalizer, Type, TypeContext, TypeMapping, TypePair, TypeQualifiers, visitor,
 };
-use crate::types::{TypeVarBoundOrConstraints, visitor};
 use crate::{Db, FxOrderSet, Program};
 
 pub(crate) mod builder;
@@ -444,15 +443,9 @@ impl<'db> UnionType<'db> {
                 }
             }
         }
-        let element_type = match elements.build() {
-            // `tuple[Never, ...]` normalizes to the empty tuple, which does not contain
-            // fixed-length types like `tuple[Never]`. Preserve a static upper bound.
-            Type::Never => Type::object(),
-            element_type => element_type,
-        };
         Some(
             result
-                .add(Type::homogeneous_tuple(db, env, element_type))
+                .add(Type::homogeneous_tuple(db, env, elements.build()))
                 .build(),
         )
     }
@@ -1785,20 +1778,33 @@ fn expand_intersection_typevars_and_newtypes<'db>(
 ) -> Type<'db> {
     let mut builder = IntersectionBuilder::new(db, env);
     for &element in positive {
-        match element.resolve_type_alias(db) {
-            Type::TypeVar(tvar) => match tvar.require_bound_or_constraints(db, env) {
-                TypeVarBoundOrConstraints::UpperBound(bound) => {
-                    builder.add_positive_in_place(bound);
+        let expanded = match element.resolve_type_alias(db) {
+            Type::TypeVar(tvar) => tvar.require_bound_or_constraints(db, env).as_type(db, env),
+            Type::SubclassOf(subclass) if let Some(tvar) = subclass.into_type_var() => {
+                let bound = tvar
+                    .require_bound_or_constraints(db, env)
+                    .as_type(db, env)
+                    .expand_top_level_aliases(db, env);
+                // The expanded intersection must be a supertype of the original.
+                // For `T: str | int`, we can safely widen `type[T]` to `type[str] | type[int]`.
+                // For `T: SupportsIndex`, use the structural meta-type (`type[SupportsIndex]`),
+                // not the nominal class hierarchy (`typing.SupportsIndex` and its subclasses)
+                // returned by `Type::to_meta_type`. The former includes e.g. `int`, which
+                // implements the protocol without inheriting from it.
+                let class_bound = |ty: &Type<'db>| match ty {
+                    Type::NominalInstance(instance) => instance.to_meta_type(db, env),
+                    Type::ProtocolInstance(protocol) => protocol.to_meta_type(db, env),
+                    _ => KnownClass::Type.to_instance(db, env),
+                };
+                match bound {
+                    Type::Union(union) => union.map(db, env, class_bound),
+                    _ => class_bound(&bound),
                 }
-                TypeVarBoundOrConstraints::Constraints(constraints) => {
-                    builder.add_positive_in_place(constraints.as_type(db, env));
-                }
-            },
-            Type::NewTypeInstance(newtype) => {
-                builder.add_positive_in_place(newtype.concrete_base_type(db));
             }
-            _ => builder.add_positive_in_place(element),
-        }
+            Type::NewTypeInstance(newtype) => newtype.concrete_base_type(db),
+            _ => element,
+        };
+        builder.add_positive_in_place(expanded);
     }
 
     builder.add_exclusions_after_expansion(negative);

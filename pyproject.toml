@@ -4,7 +4,7 @@ build-backend = "maturin"
 
 [project]
 name = "ruff"
-version = "0.17.7"
+version = "0.17.8"
 description = "An extremely fast Python linter and code formatter, written in Rust."
 authors = [
     { name = "Astral Software Inc." },
@@ -404,6 +404,7 @@ include = [
 return-type-inference = "always"
 
 [tool.ty.overrides.rules]
+non-exhaustive-match = "warn"
 truthiness-test-of-none-union = "warn"
 blanket-ignore-comment = "warn"
 missing-type-argument = "warn"

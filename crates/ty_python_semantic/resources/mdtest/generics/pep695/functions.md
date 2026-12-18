@@ -2355,6 +2355,38 @@ info: Type variable defined here
   |                 ^^^^^^^^^^^^^
 ```
 
+## Constrained callback factories
+
+Binding `1` requires the callback returned by `factory` to accept `int`, so at least one argument to
+`factory` must be an `int`.
+
+```pyi
+from typing import Callable
+
+def factory[U: (int, str, bytes), V: (int, str)](x: U, y: V) -> Callable[[U | V], None]: ...
+def bind[T: (int, str), **P](f: Callable[P, Callable[[T], None]], item: T) -> Callable[P, None]: ...
+def bind_with_bytes[T: (int, str, bytes), **P](f: Callable[P, Callable[[T], None]], item: T) -> Callable[P, None]: ...
+
+bind(factory, 1)("a", 1)  # ok
+# TODO: Some constraint orders still allow two strings.
+bind_with_bytes(factory, 1)("a", "b")  # error: [invalid-argument-type]
+```
+
+## Constrained callback results with a literal union
+
+Even when several choices match, the result should be assignable to their union.
+
+```pyi
+from typing import Any, Callable, Literal
+
+type Pair = tuple[int, Literal[0, 1, 2, 3, 4, 5, 6, 7]]
+
+def pick[T: (str, int, Pair), **P](f: Callable[P, Callable[[T], None]]) -> Callable[P, T]: ...
+def factory[A, B, C](x: A | B | C) -> Callable[[tuple[Any, A | B | C] | str | int], None]: ...
+
+result: str | int | Pair = pick(factory)("x")  # ok
+```
+
 ## Constraint diagnostics across modules
 
 The diagnostic points to the parameter and type variable in the module where they are declared. It

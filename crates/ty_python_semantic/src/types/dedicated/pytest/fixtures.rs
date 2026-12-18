@@ -45,15 +45,14 @@
 use std::cmp::Ordering;
 
 use itertools::Either;
-use ruff_db::files::FileRange;
-use ruff_db::files::system_path_to_file;
+use ruff_db::files::{FileRange, system_path_to_file};
 use ruff_db::parsed::{ParsedModuleRef, parsed_module};
-use ruff_db::source::source_text;
+use ruff_db::source::read_source_text;
 use ruff_db::system::{SystemPath, SystemPathBuf};
 use ruff_python_ast::{self as ast, name::Name};
 use ruff_python_trivia::NameMatcher;
 use ruff_text_size::TextRange;
-use rustc_hash::FxHashSet;
+use rustc_hash::{FxHashMap, FxHashSet};
 use ty_module_resolver::{
     KnownModule, ModuleName, SearchPath, file_to_module, resolve_module_for_import_from,
     resolve_real_module, resolve_real_module_confident, stub_file_to_real_module,
@@ -228,11 +227,15 @@ pub fn fixture_bindings_for_parameter<'db>(
     }
 
     // Finally, search installed core plugins in reverse registration order.
-    if !is_builtin_fixture_name(&request.name) {
+    if !BUILTIN_FIXTURE_NAMES.contains(&request.name.as_str()) {
         return Box::default();
     }
 
-    for &plugin in pytest_candidate_plugins(db, program, request.name.clone()) {
+    let Some(plugins) = pytest_candidate_plugins(db, program).get(request.name.as_str()) else {
+        return Box::default();
+    };
+
+    for &plugin in plugins {
         let scope = global_scope(db, plugin);
         if let [exposure] = fixture_exposures_for_name_in_scope(db, scope, request.name.clone())
             && request.matches(exposure)
@@ -596,22 +599,34 @@ fn pytest_builtin_plugin_names<'db>(db: &'db dyn Db, program: Program<'db>) -> B
     names.into_iter().collect()
 }
 
-/// Returns default plugins that might provide `name`, in fixture search order.
-#[allow(clippy::needless_pass_by_value, reason = "Salsa owns the query key")]
-#[salsa::tracked(returns(deref), heap_size=ruff_memory_usage::heap_size)]
+/// Maps built-in fixture names mentioned in default plugins to those plugins in search order.
+///
+/// We assume default plugins bind fixtures under their public names. A match still
+/// needs a declaration check.
+#[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
 fn pytest_candidate_plugins<'db>(
     db: &'db dyn Db,
     program: Program<'db>,
-    name: Name,
-) -> Box<[ProgramFile<'db>]> {
-    // We assume that default plugins bind built-in fixtures explicitly under their public names.
-    // This lets us skip parsing and indexing plugins that don't mention the requested name.
-    let matcher = NameMatcher::new(&name);
-    pytest_global_plugin_files(db, program)
+) -> FxHashMap<&'static str, Box<[ProgramFile<'db>]>> {
+    let matchers: Vec<_> = BUILTIN_FIXTURE_NAMES
         .iter()
-        .rev()
-        .copied()
-        .filter(|plugin| matcher.may_match(&source_text(db, plugin.file(db))))
+        .map(|&name| (name, NameMatcher::new(name)))
+        .collect();
+
+    let mut candidates: FxHashMap<_, Vec<_>> = FxHashMap::default();
+    for &plugin in pytest_global_plugin_files(db, program).iter().rev() {
+        let source = read_source_text(db, plugin.file(db));
+
+        for (name, matcher) in &matchers {
+            if matcher.may_match(&source) {
+                candidates.entry(*name).or_default().push(plugin);
+            }
+        }
+    }
+
+    candidates
+        .into_iter()
+        .map(|(name, plugins)| (name, plugins.into_boxed_slice()))
         .collect()
 }
 
@@ -676,37 +691,34 @@ fn pytest_global_plugin_files_from_config<'db>(
     plugins.into_boxed_slice()
 }
 
-/// Returns whether pytest ships a [built-in fixture] with this name.
+/// Names of the [built-in fixtures] shipped by pytest.
 ///
-/// Keep this list up to date when pytest adds fixtures. It lets us skip reading every
-/// default plugin's source for an unresolved parameter.
+/// We skip searching default plugins for names outside this list. Add new fixtures
+/// here when pytest introduces them so lookup can find them.
 ///
-/// [built-in fixture]: https://github.com/pytest-dev/pytest/blob/9.2.0/doc/en/builtin.rst#L17-L280
-fn is_builtin_fixture_name(name: &str) -> bool {
-    matches!(
-        name,
-        "cache"
-            | "capfd"
-            | "capfdbinary"
-            | "caplog"
-            | "capsys"
-            | "capsysbinary"
-            | "capteesys"
-            | "doctest_namespace"
-            | "monkeypatch"
-            | "pytestconfig"
-            | "record_property"
-            | "record_testsuite_property"
-            | "record_xml_attribute"
-            | "recwarn"
-            | "subtests"
-            | "tmp_path"
-            | "tmp_path_factory"
-            // Before pytest 7, these were module-level fixtures in a default plugin.
-            | "tmpdir"
-            | "tmpdir_factory"
-    )
-}
+/// [built-in fixtures]: https://github.com/pytest-dev/pytest/blob/9.2.0/doc/en/builtin.rst#L17-L280
+const BUILTIN_FIXTURE_NAMES: &[&str] = &[
+    "cache",
+    "capfd",
+    "capfdbinary",
+    "caplog",
+    "capsys",
+    "capsysbinary",
+    "capteesys",
+    "doctest_namespace",
+    "monkeypatch",
+    "pytestconfig",
+    "record_property",
+    "record_testsuite_property",
+    "record_xml_attribute",
+    "recwarn",
+    "subtests",
+    "tmp_path",
+    "tmp_path_factory",
+    // Before pytest 7, these were module-level fixtures in a default plugin.
+    "tmpdir",
+    "tmpdir_factory",
+];
 
 /// Returns pytest's dynamically registered legacy temporary-directory plugin class.
 #[salsa::tracked(returns(copy), heap_size=ruff_memory_usage::heap_size)]
@@ -4176,6 +4188,19 @@ def resource(): ...
     }
 
     #[test]
+    fn resolves_multiple_builtin_fixtures_from_one_plugin() {
+        let test = PytestTestCase::new(
+            "/src/test_example.py",
+            "def test_use(tmp_path, tmp_path_factory): ...",
+        );
+        let plugin = "/.venv/lib/python3.13/site-packages/_pytest/tmpdir.py";
+        let test_use = test.function("test_use");
+
+        test_use.assert_fixture("tmp_path", plugin, "tmp_path");
+        test_use.assert_fixture("tmp_path_factory", plugin, "tmp_path_factory");
+    }
+
+    #[test]
     fn updating_core_plugin_registry_updates_fixture_resolution() {
         let mut test = PytestTestCase::new("/src/test_example.py", "def test_use(tmp_path): ...");
         let config = "/.venv/lib/python3.13/site-packages/_pytest/config/__init__.py";
@@ -4716,6 +4741,9 @@ from _pytest.fixtures import fixture
 
 @fixture
 def tmp_path(): ...
+
+@fixture
+def tmp_path_factory(): ...
 "#,
             );
         for (path, source) in &sources {

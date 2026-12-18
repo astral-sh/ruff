@@ -103,6 +103,126 @@ reason = "public cursor documentation links to this end-of-file sentinel"
 [[override]]
 lint = "hawk::unnecessary_public"
 crate = "ty_python_semantic"
+item = "FixedLengthTuple"
+kind = "reexport"
+level = "expect"
+reason = "lets third-party library users name the fixed-length variant's payload"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "Tuple"
+kind = "reexport"
+level = "expect"
+reason = "lets third-party library users match on fixed- and variable-length tuples"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "TupleSpec"
+kind = "reexport"
+level = "expect"
+reason = "lets third-party library users name the tuple spec returned by `Type::tuple_instance_spec`"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "VariableLengthTuple"
+kind = "reexport"
+level = "expect"
+reason = "lets third-party library users name the variable-length variant's payload"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "VariableSegment"
+kind = "reexport"
+level = "expect"
+reason = "lets third-party library users distinguish homogeneous segments from unpacked type variable tuples"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::FixedLengthTuple"
+kind = "reexport"
+level = "expect"
+reason = "the crate root re-exports `FixedLengthTuple` from `types` for third-party library users"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::Tuple"
+kind = "reexport"
+level = "expect"
+reason = "the crate root re-exports `Tuple` from `types` for third-party library users"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::TupleSpec"
+kind = "reexport"
+level = "expect"
+reason = "the crate root re-exports `TupleSpec` from `types` for third-party library users"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::VariableLengthTuple"
+kind = "reexport"
+level = "expect"
+reason = "the crate root re-exports `VariableLengthTuple` from `types` for third-party library users"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::VariableSegment"
+kind = "reexport"
+level = "expect"
+reason = "the crate root re-exports `VariableSegment` from `types` for third-party library users"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::Type::<'db>::tuple_instance_spec"
+kind = "inherent_method"
+level = "expect"
+reason = "lets third-party library users inspect the tuple spec of a type"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::tuple::FixedLengthTuple::<T>::all_elements"
+kind = "inherent_method"
+level = "expect"
+reason = "lets third-party library users read the element types of a fixed-length tuple"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::tuple::VariableLengthTuple::<T, V>::prefix_elements"
+kind = "inherent_method"
+level = "expect"
+reason = "lets third-party library users read the fixed prefix of a variable-length tuple"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::tuple::VariableLengthTuple::<T, V>::variable"
+kind = "inherent_method"
+level = "expect"
+reason = "lets third-party library users inspect the variable segment of a tuple"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::tuple::VariableLengthTuple::<T, V>::suffix_elements"
+kind = "inherent_method"
+level = "expect"
+reason = "lets third-party library users read the fixed suffix of a variable-length tuple"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
 item = "types::list_members::all_members"
 kind = "function"
 level = "expect"
@@ -123,6 +243,22 @@ item = "types::list_members::Member::ty"
 kind = "field"
 level = "expect"
 reason = "third-party library users read the types of members returned by `all_members`"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::Type::<'db>::known_specialization"
+kind = "inherent_method"
+level = "expect"
+reason = "third-party library users look up the specialization of a known generic class"
+
+[[override]]
+lint = "hawk::unnecessary_public"
+crate = "ty_python_semantic"
+item = "types::generics::Specialization::<'db>::types"
+kind = "inherent_method"
+level = "expect"
+reason = "third-party library users read the type arguments of a specialization"
 
 # Keep APIs referenced by public documentation or paired with sibling APIs.
 

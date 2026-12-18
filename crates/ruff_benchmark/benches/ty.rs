@@ -30,7 +30,9 @@ use ty_python_semantic::lint::Level;
 
 mod ty_shared;
 
-use ty_shared::{Case, setup_micro_case, setup_rayon};
+use ty_shared::{
+    Case, MicroCaseOptions, setup_micro_case, setup_micro_case_with_options, setup_rayon,
+};
 
 struct FileCase {
     db: ProjectDatabase,
@@ -3272,6 +3274,186 @@ fn benchmark_enum_or_pattern_exhaustiveness(criterion: &mut Criterion) {
     );
 }
 
+/// Benchmark how ty traverses shared type aliases when narrowing the subject of a
+/// non-exhaustive match, reporting missing values, and suggesting a fix.
+///
+/// Each pair of aliases refers to both aliases at the previous level, so following every path
+/// takes exponential time even though the union only has two distinct alternatives.
+fn benchmark_non_exhaustive_match_shared_aliases(criterion: &mut Criterion) {
+    const DEPTH: usize = 20;
+    const RULE: &str = "non-exhaustive-match";
+
+    let mut aliases = String::new();
+    for level in 1..=DEPTH {
+        let previous = level - 1;
+        write!(
+            aliases,
+            "
+        type Left{level} = Left{previous} | Right{previous}
+        type Right{level} = Left{previous} | Right{previous}"
+        )
+        .ok();
+    }
+
+    let options = MicroCaseOptions {
+        rules: Some(Rules::from_iter([(
+            RangedValue::cli(RULE.to_owned()),
+            RangedValue::cli(Level::Error),
+        )])),
+        ..MicroCaseOptions::default()
+    };
+
+    setup_rayon();
+    let mut benchmark = |name: &str, code: &str, check: fn(&Diagnostic)| {
+        criterion.bench_function(name, |b| {
+            b.iter_batched_ref(
+                || setup_micro_case_with_options(code, &options),
+                |case| {
+                    let diagnostics = case.db.check();
+                    assert_eq!(diagnostics.len(), 1);
+                    let diagnostic = &diagnostics[0];
+                    assert_eq!(diagnostic.id(), DiagnosticId::lint(RULE));
+                    check(diagnostic);
+                },
+                BatchSize::SmallInput,
+            );
+        });
+    };
+
+    // Enumerating the missing values requires expanding the bound of `T`.
+    benchmark(
+        "ty_micro[non_exhaustive_match_shared_aliases]",
+        &format!(
+            "
+        from typing import Literal
+
+        type Left0 = Literal[0]
+        type Right0 = Literal[1]
+        {aliases}
+
+        def f[T: Left{DEPTH}](value: T | None) -> None:
+            match value:
+                case None:
+                    pass"
+        ),
+        |diagnostic| {
+            assert_eq!(
+                diagnostic.headline_message(),
+                "Match is not exhaustive: values `0` and `1` are not covered"
+            );
+        },
+    );
+
+    // The guarded wildcard leaves both `Color` members uncovered when `enabled` is false.
+    // To label their definitions with just `RED` and `BLUE`, ty has to prove that every
+    // alternative belongs to `Color`.
+    benchmark(
+        "ty_micro[non_exhaustive_match_shared_aliases_enum]",
+        &format!(
+            "
+        from enum import Enum
+        from typing import Literal
+
+        class Color(Enum):
+            RED = 1
+            BLUE = 2
+
+        type Left0 = Literal[Color.RED]
+        type Right0 = Literal[Color.BLUE]
+        {aliases}
+
+        def f(value: Left{DEPTH}, enabled: bool) -> None:
+            match value:
+                case _ if enabled:
+                    pass"
+        ),
+        |diagnostic| {
+            for label in [
+                "enum variant `RED` is not covered",
+                "enum variant `BLUE` is not covered",
+            ] {
+                assert!(
+                    diagnostic
+                        .annotations()
+                        .iter()
+                        .any(|annotation| annotation.get_message() == Some(label)),
+                    "Missing annotation: {label}"
+                );
+            }
+        },
+    );
+
+    // The diagnostic lists three missing values, but `case Color.RED` also covers `1`
+    // because `Color` is an `IntEnum`. Before omitting `case 1` from the fix, ty checks
+    // that the two suggested enum patterns narrow `T | Literal[1]` to `Never`.
+    benchmark(
+        "ty_micro[non_exhaustive_match_shared_aliases_int_enum]",
+        &format!(
+            "
+        from enum import IntEnum
+        from typing import Literal
+
+        class Color(IntEnum):
+            RED = 1
+            BLUE = 2
+
+        type Left0 = Literal[Color.RED]
+        type Right0 = Literal[Color.BLUE]
+        {aliases}
+
+        def f[T: Left{DEPTH}](value: T | Literal[1] | None) -> None:
+            match value:
+                case None:
+                    pass"
+        ),
+        |diagnostic| {
+            assert_eq!(
+                diagnostic.headline_message(),
+                "Match is not exhaustive: values `Color.RED`, `Color.BLUE` and `1` are not covered"
+            );
+            let fix = diagnostic
+                .fix()
+                .expect("Expected a fix for the missing cases");
+            let cases = fix
+                .edits()
+                .iter()
+                .filter_map(|edit| edit.content())
+                .flat_map(str::lines)
+                .map(str::trim_start)
+                .filter(|line| line.starts_with("case "));
+            itertools::assert_equal(cases, ["case Color.RED:", "case Color.BLUE:"]);
+        },
+    );
+
+    // To narrow the subject to `None` after `case dict()`, ty has to establish
+    // that every alternative in the bound of `T` is a `TypedDict`.
+    benchmark(
+        "ty_micro[non_exhaustive_match_shared_aliases_typed_dict]",
+        &format!(
+            "
+        from typing import TypedDict
+
+        class Left0(TypedDict):
+            a: int
+
+        class Right0(TypedDict):
+            b: int
+        {aliases}
+
+        def f[T: Left{DEPTH}](value: T | None) -> None:
+            match value:
+                case dict():
+                    pass"
+        ),
+        |diagnostic| {
+            assert_eq!(
+                diagnostic.headline_message(),
+                "Match is not exhaustive: `None` is not covered"
+            );
+        },
+    );
+}
+
 /// Regression benchmark for <https://github.com/astral-sh/ty/issues/4676>.
 ///
 /// Each case matches a pair of class patterns and captures their attributes. Preserving correlations
@@ -4002,6 +4184,7 @@ criterion_group!(
     benchmark_repeated_literal_narrowing,
     benchmark_tuple_literal_pattern_fallthrough,
     benchmark_enum_or_pattern_exhaustiveness,
+    benchmark_non_exhaustive_match_shared_aliases,
     benchmark_tuple_class_pattern_captures,
     benchmark_nested_class_pattern_capture,
     benchmark_nested_class_pattern_exhaustiveness,

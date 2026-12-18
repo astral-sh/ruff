@@ -3144,6 +3144,11 @@ fn add_import_completions_impl<'db>(
 ) {
     let env = ProgramEnvironment::from_file(completions.program_file);
     for semantic in semantic_completions {
+        // Check the name before looking up module information and documentation.
+        if !completions.query.is_match(semantic.name.as_str()) {
+            continue;
+        }
+
         let module_dependency_kind = module_dependency_kind(&semantic);
         let is_from_type_check_only_module = matches!(
             semantic.ty,
@@ -3157,7 +3162,7 @@ fn add_import_completions_impl<'db>(
         if let Some(module_dependency_kind) = module_dependency_kind {
             builder = builder.module_dependency_kind(module_dependency_kind);
         }
-        completions.add(builder);
+        completions.add_skip_query(builder);
     }
 }
 
@@ -3341,10 +3346,7 @@ impl Eq for CompletionRanker<'_> {}
 
 impl PartialEq for CompletionRanker<'_> {
     fn eq(&self, rhs: &CompletionRanker<'_>) -> bool {
-        self.0.relevance == rhs.0.relevance
-            && self.0.name == rhs.0.name
-            && self.0.module_dependency_kind == rhs.0.module_dependency_kind
-            && self.0.module_name == rhs.0.module_name
+        self.cmp(rhs).is_eq()
     }
 }
 
@@ -3362,6 +3364,9 @@ impl Ord for CompletionRanker<'_> {
                 rhs.0.module_dependency_kind,
                 &rhs.0.module_name,
             ))
+            // A module and a member it exports can have the same name. Prefer
+            // the module itself if only one fits, regardless of discovery order.
+            .then_with(|| self.0.qualified.cmp(&rhs.0.qualified))
     }
 }
 
@@ -7019,12 +7024,14 @@ import c<CURSOR>
 
     #[test]
     fn import_without_leading_character() {
-        let builder = completion_test_builder(
-            "\
-import <CURSOR>
-",
-        );
-        builder.build().contains("collections");
+        // Omit the `__pycache__` directory from top-level import completions.
+        CursorTest::builder()
+            .source("main.py", "import <CURSOR>")
+            .source("__pycache__/main.cpython-313.pyc", "")
+            .completion_test_builder()
+            .build()
+            .contains("collections")
+            .not_contains("__pycache__");
     }
 
     #[test]
@@ -7190,6 +7197,21 @@ from os.<CURSOR>
     }
 
     #[test]
+    fn import_statement_skips_pycache() {
+        // Import completions should omit `__pycache__` but keep similarly named namespace packages.
+        CursorTest::builder()
+            .with_site_packages()
+            .source("main.py", "import trio.__py<CURSOR>")
+            .site_packages("trio/__init__.py", "")
+            .site_packages("trio/__pycache__/__init__.cpython-313.pyc", "")
+            .site_packages("trio/__pycache__tools/reader.py", "")
+            .completion_test_builder()
+            .build()
+            .contains("__pycache__tools")
+            .not_contains("__pycache__");
+    }
+
+    #[test]
     fn auto_import_with_submodule() {
         CursorTest::builder()
             .source("main.py", "Abra<CURSOR>")
@@ -7197,6 +7219,24 @@ from os.<CURSOR>
             .completion_test_builder()
             .build()
             .contains("AbraKadabra");
+    }
+
+    #[test]
+    fn auto_import_prefers_module_over_member_with_same_name() {
+        // The dotted name in `__all__` gives `import pkg.mod` and
+        // `from pkg.mod import pkg.mod` the same label. Rank the valid import first.
+        let builder = CursorTest::builder()
+            .source("main.py", "pkgmod<CURSOR>")
+            .source("pkg/__init__.py", "")
+            .source("pkg/mod.py", "import pkg.mod\n__all__ = ['pkg.mod']\n")
+            .completion_test_builder();
+        let test = builder.build();
+        let first = test
+            .completions()
+            .iter()
+            .find(|c| c.name == "pkg.mod")
+            .unwrap();
+        assert_eq!(first.qualified.as_deref(), Some("pkg.mod"));
     }
 
     #[test]

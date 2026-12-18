@@ -719,6 +719,41 @@ x4: tuple[list[Literal[1]], ...] = (*[[1], []],)
 reveal_type(x4)  # revealed: tuple[list[Literal[1]], list[Literal[1]]]
 ```
 
+A collection annotation can also supply context to a tuple expression:
+
+```py
+from collections.abc import Iterable, Sequence
+
+def consume(values: Iterable[list[int]]) -> None: ...
+
+consume(([True],))
+consume((["wrong"],))  # error: [invalid-argument-type]
+
+x5: Sequence[list[int]] = ([True], *[[]])
+reveal_type(x5)  # revealed: tuple[list[int], list[int]]
+
+x6: Iterable[list[int]] | Iterable[list[str]] = ([True],)
+reveal_type(x6)  # revealed: tuple[list[int]]
+```
+
+A user-defined protocol can also partially constrain a tuple expression through structural
+subtyping:
+
+```py
+from typing import Protocol
+
+class HasListIntFirstElement(Protocol):
+    def __getitem__(self, key: Literal[0], /) -> list[int]: ...
+
+def consume_first(values: HasListIntFirstElement) -> None: ...
+
+consume_first((reveal_type([]),))  # revealed: list[int]
+consume_first((reveal_type([0]), "foo", "bar"))  # revealed: list[int]
+consume_first((reveal_type([True]),))  # revealed: list[int]
+# error: [invalid-argument-type]
+consume_first((reveal_type(["baz"]),))  # revealed: list[str]
+```
+
 ## Generator expressions
 
 ```py
@@ -1763,17 +1798,41 @@ If the inferred solution does not satisfy the declared constraints, a narrower o
 be chosen:
 
 ```py
+from collections.abc import Mapping
+
 def takes_callable[T](callback: Callable[[T], None]) -> Covariant[T]:
     raise NotImplementedError
 
 def accepts_object(_: object) -> None: ...
+def _(narrow: Callable[[list[int]], None], wide: Callable[[list[int] | None], None]):
+    # revealed: Covariant[int]
+    x1: Covariant[int] = reveal_type(takes_callable(accepts_object))
 
-# revealed: Covariant[int]
-x1: Covariant[int] = reveal_type(takes_callable(accepts_object))
+    # revealed: Covariant[list[Any]]
+    x2: Covariant[list[Any]] = reveal_type(takes_callable(narrow))
 
-def _(a: int | None):
+    # revealed: Covariant[list[Any]]
+    x3: Covariant[list[Any]] = reveal_type(takes_callable(wide))
+
+def make_mapping[K, V](default: V, factory: Callable[[K], V]) -> Mapping[K, V]:
+    raise NotImplementedError
+
+def _(a: int | None, i: int):
     # revealed: (int | None | str, /) -> bool
     x1: Callable[[str], bool] = reveal_type(make_callable(a))
+
+    # revealed: (Any | None, /) -> bool
+    x2: Callable[[Any | None], bool] = reveal_type(make_callable(i))
+
+    # revealed: list[Any | None]
+    x3: list[Any | None] = reveal_type(f(i))
+
+    # revealed: Mapping[str, int | str]
+    x4: Mapping[str, object] = reveal_type(make_mapping(i, identity))
+
+    x5: list[Any | None]
+    x5 = f(i)
+    reveal_type(x5)  # revealed: list[Any | None]
 ```
 
 ## Declared type preference sees through subtyping
@@ -2156,10 +2215,10 @@ As well as to a union nested behind a type alias.
 type EitherList = list[int | str] | list[int | None]
 
 x1: EitherList = list((None, None))
-reveal_type(x1)  # revealed: list[None | int]
+reveal_type(x1)  # revealed: list[int | None]
 
 x2: EitherList = list(("1", "2", "3"))
-reveal_type(x2)  # revealed: list[str | int]
+reveal_type(x2)  # revealed: list[int | str]
 
 type SelfOp[T] = Mapping[Literal["$eq", "$ne"], T]
 type ListOp[T] = Mapping[Literal["$in", "$nin"], Sequence[T]]

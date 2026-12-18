@@ -4,7 +4,6 @@ use std::fmt::{Display, Write};
 
 use camino::Utf8Path;
 use colored::Colorize;
-use path_slash::PathExt;
 use similar::{ChangeTag, TextDiff};
 
 use ruff_db::Db;
@@ -62,7 +61,7 @@ pub fn run<C>(
         &parser::MarkdownTest<'_, '_, C>,
         &mut String,
         OutputFormat,
-    ) -> Result<(TestOutcome, MarkdownEdits), Failures>,
+    ) -> Result<(TestOutcome, MarkdownEdits), Vec<FileFailures>>,
 ) -> anyhow::Result<()> {
     let output_format = output_format();
 
@@ -92,16 +91,7 @@ pub fn run<C>(
 
         match result {
             Ok((_, edits)) => markdown_edits.extend(edits),
-            Err(Failures::Markdown { offset, failure }) => {
-                output_format.write_error(
-                    &mut assertion,
-                    relative_fixture_path.as_str(),
-                    LineIndex::from_source_text(source).line_index(offset),
-                    None,
-                    &failure,
-                );
-            }
-            Err(Failures::Files(failures)) => {
+            Err(failures) => {
                 let md_index = LineIndex::from_source_text(source);
 
                 for test_failures in failures {
@@ -287,13 +277,6 @@ impl Write for IndentingWriter<'_, '_> {
 
         Ok(())
     }
-}
-
-pub enum Failures {
-    /// A failure at an offset in the Markdown fixture itself.
-    Markdown { offset: TextSize, failure: Failure },
-    /// Failures reported while checking the section's embedded files.
-    Files(Vec<FileFailures>),
 }
 
 /// The failures for a single file in a test by line number.
@@ -654,68 +637,6 @@ struct MarkdownEdit {
     needs_update: bool,
 }
 
-fn create_diagnostic_snapshot<'d, C>(
-    db: &dyn Db,
-    tool_name: &'static str,
-    relative_fixture_path: &Utf8Path,
-    test: &parser::MarkdownTest<'_, '_, C>,
-    diagnostics: impl IntoIterator<Item = &'d Diagnostic>,
-) -> String {
-    let mut snapshot = String::new();
-    writeln!(snapshot).unwrap();
-    writeln!(snapshot, "---").unwrap();
-    writeln!(snapshot, "mdtest name: {}", test.uncontracted_name()).unwrap();
-    writeln!(
-        snapshot,
-        "mdtest path: {}",
-        relative_fixture_path.as_std_path().to_slash_lossy()
-    )
-    .unwrap();
-    writeln!(snapshot, "---").unwrap();
-    writeln!(snapshot).unwrap();
-
-    let source_heading = if test
-        .files()
-        .all(|file| matches!(file.lang, "py" | "python" | "pyi" | "ipynb"))
-    {
-        "Python source files"
-    } else {
-        "Source files"
-    };
-    writeln!(snapshot, "# {source_heading}").unwrap();
-    writeln!(snapshot).unwrap();
-    for file in test.files() {
-        writeln!(snapshot, "## {}", file.relative_path().replace('\\', "/")).unwrap();
-        writeln!(snapshot).unwrap();
-        // Note that we don't use ```py here because the line numbering
-        // we add makes it invalid Python. This sacrifices syntax
-        // highlighting when you look at the snapshot on GitHub,
-        // but the line numbers are extremely useful for analyzing
-        // snapshots. So we keep them.
-        writeln!(snapshot, "```").unwrap();
-
-        let line_number_width = file.code.lines().count().to_string().len();
-        for (i, line) in file.code.lines().enumerate() {
-            let line_number = i + 1;
-            writeln!(snapshot, "{line_number:>line_number_width$} | {line}").unwrap();
-        }
-        writeln!(snapshot, "```").unwrap();
-        writeln!(snapshot).unwrap();
-    }
-
-    writeln!(snapshot, "# Diagnostics").unwrap();
-    writeln!(snapshot).unwrap();
-    for (index, diagnostic) in diagnostics.into_iter().enumerate() {
-        if index > 0 {
-            writeln!(snapshot).unwrap();
-        }
-        writeln!(snapshot, "```").unwrap();
-        write!(snapshot, "{}", render_diagnostic(db, tool_name, diagnostic)).unwrap();
-        writeln!(snapshot, "```").unwrap();
-    }
-    snapshot
-}
-
 /// Run a function over an embedded test file, catching any panics that occur in the process.
 ///
 /// If no panic occurs, the result of the function is returned as an `Ok()` variant.
@@ -824,45 +745,6 @@ pub fn check_panic<C>(test: &MarkdownTest<'_, '_, C>, panic_info: Option<PanicEr
                 panic!("Test `{}` is expected to panic but it didn't.", test.name());
             }
         }
-    }
-}
-
-pub fn snapshot_diagnostics<C>(
-    test: &MarkdownTest<'_, '_, C>,
-    db: &dyn Db,
-    tool_name: &'static str,
-    relative_fixture_path: &Utf8Path,
-    snapshot_path: &Utf8Path,
-    diagnostics: &[Diagnostic],
-    mut snapshot_filter: impl FnMut(&Diagnostic) -> bool,
-) {
-    if test.snapshot_diagnostics_offset().is_some() {
-        assert!(
-            !diagnostics.is_empty(),
-            "Test `{}` requested snapshotting diagnostics but it didn't produce any.",
-            test.name()
-        );
-
-        let snapshot = crate::create_diagnostic_snapshot(
-            db,
-            tool_name,
-            relative_fixture_path,
-            test,
-            diagnostics
-                .iter()
-                .filter(|diagnostic| snapshot_filter(diagnostic)),
-        );
-        let snapshot = apply_snapshot_filters(&snapshot);
-
-        let name = test.name().replace(' ', "_").replace(':', "__");
-        insta::with_settings!(
-            {
-                snapshot_path => snapshot_path,
-                input_file => name.clone(),
-                prepend_module_to_snapshot => false,
-            },
-            { insta::assert_snapshot!(name, snapshot) }
-        );
     }
 }
 

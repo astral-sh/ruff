@@ -13,6 +13,9 @@ installed.
 [environment]
 python = "/.venv"
 
+[analysis]
+replace-imports-with-any = ["indirect.replaced*"]
+
 [rules]
 missing-direct-dependency = "warn"
 
@@ -85,6 +88,43 @@ import indirect  # error: [missing-direct-dependency]
 import indirect as alias  # error: [missing-direct-dependency] "Import of `indirect` requires a direct dependency on `indirect-distribution`"
 import indirect.child  # error: [missing-direct-dependency]
 from indirect.child import value  # error: [missing-direct-dependency]
+from indirect import child  # error: [missing-direct-dependency] "Import of `indirect.child`"
+```
+
+### Imports replaced with `Any`
+
+We skip imports of type `Any` whose fully qualified names match `indirect.replaced*`, whether
+they're re-exported submodules or package attributes.
+
+`/.venv/<path-to-site-packages>/indirect/__init__.py`:
+
+```py
+from typing import Any
+from . import replaced
+
+replaced_attr: Any = 1
+replaced_value = 2
+other: Any = 3
+```
+
+`/.venv/<path-to-site-packages>/indirect/replaced.py`:
+
+```py
+```
+
+`/.venv/<path-to-site-packages>/indirect/replaced_child.py`:
+
+```py
+```
+
+`main.py`:
+
+```py
+from indirect import replaced_child  # ok
+from indirect import replaced  # ok
+from indirect import replaced_attr  # ok
+from indirect import replaced_value  # error: [missing-direct-dependency]
+from indirect import other  # error: [missing-direct-dependency]
 ```
 
 ### From imports and star imports

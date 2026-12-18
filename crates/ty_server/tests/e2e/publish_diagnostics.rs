@@ -1108,12 +1108,12 @@ mod uv_metadata {
         Setting up the Python environment with uv failed
 
         error: TOML parse error at line 1, column 17
-          |
-        1 | dependencies = ['not a valid requirement ???']
-          |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
-        Expected one of `@`, `(`, `<`, `=`, `>`, `~`, `!`, `;`, found `a`
-        not a valid requirement ???
-            ^
+                 |
+               1 | dependencies = ['not a valid requirement ???']
+                 |                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+               Expected one of `@`, `(`, `<`, `=`, `>`, `~`, `!`, `;`, found `a`
+               not a valid requirement ???
+                   ^
         error: `uv workspace metadata` exited with status 2
         ");
         Ok(())

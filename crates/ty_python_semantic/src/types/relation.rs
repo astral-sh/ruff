@@ -1,6 +1,6 @@
 use crate::ProgramEnvironment;
 use std::borrow::Cow;
-use std::cell::RefCell;
+use std::cell::{LazyCell, RefCell};
 use std::convert::Infallible;
 use std::hash::BuildHasher;
 
@@ -22,7 +22,9 @@ use crate::types::set_theoretic::RecursivelyDefined;
 use crate::types::signatures::SignatureRelationVisitor;
 use crate::types::tuple::TupleType;
 use crate::types::typed_dict::TypedDictType;
-use crate::types::typevar::{BoundTypeVarInstance, TypeVarDomain};
+use crate::types::typevar::{
+    BindingContext, BoundTypeVarInstance, SelfTypeVarOrigin, TypeVarDomain,
+};
 use crate::types::visitor::any_over_type_expanding_aliases;
 use crate::types::{
     ApplyTypeMappingVisitor, CallableType, ClassBase, ClassLiteral, ClassType, CycleDetector,
@@ -4477,6 +4479,15 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
                 }
             }),
 
+            // Like `Any`, instances of explicit `Any` subclasses can overlap even final classes
+            // and literals. Handle intersections first: for `class Proxy(Any)`, we still know
+            // that `Proxy` is disjoint from `~Proxy`.
+            (Type::NominalInstance(instance), _) | (_, Type::NominalInstance(instance))
+                if instance.inherits_from_explicit_any() =>
+            {
+                self.never()
+            }
+
             // A NewType's concrete base can be a metaclass: `N = NewType("N", Meta)`, where `Meta`
             // subclasses `type`. Unwrapping it here lets the earlier `to_instance_approximation`
             // arm reduce `type[T]` versus `Meta` to `T` versus `object`.
@@ -4755,6 +4766,21 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
             (Type::ProtocolInstance(protocol), other)
             | (other, Type::ProtocolInstance(protocol)) => nontrivial_check(self, || {
                 self.with_recursion_guard(db, left, right, || {
+                    // A subclass can supply missing protocol members. Keep `Self` in inherited
+                    // attributes such as `values: list[Self]` free to specialize to that subclass.
+                    // TODO: We check members independently, so we can miss cases where the only
+                    // specialization that matches one member cannot satisfy another.
+                    let attribute_receiver = LazyCell::new(|| match other {
+                        Type::NominalInstance(instance) => {
+                            Type::TypeVar(BoundTypeVarInstance::synthetic_self(
+                                db,
+                                SelfTypeVarOrigin::Class(instance.class(db, env).class_literal(db)),
+                                other,
+                                BindingContext::Synthetic(env.program(db)),
+                            ))
+                        }
+                        _ => other,
+                    });
                     protocol
                         .interface(db)
                         .members(db)
@@ -4762,7 +4788,12 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
                             if let Some(context) = self.report_context() {
                                 context.take();
                             }
-                            let result = match other.member(db, env, member.name()).place {
+                            let receiver = if member.is_method() {
+                                other
+                            } else {
+                                *attribute_receiver
+                            };
+                            let result = match receiver.member(db, env, member.name()).place {
                                 Place::Defined(DefinedPlace {
                                     ty: attribute_type, ..
                                 }) => self.protocol_member_has_disjoint_type_from_ty(
