@@ -7155,6 +7155,50 @@ def check_pair(fallback: tuple[object, object]) -> None:
     pair("a")  # error: [invalid-argument-type]
 ```
 
+## Independent constrained callbacks
+
+When we pass in independent callbacks, which use different unrelated typevars, the solution we
+choose for one cannot affect the solution we choose for the others. We should be able to solve them
+independently, and not have to check all combinations of per-callback solutions.
+
+```py
+from typing import Callable, TypeVar
+
+W = TypeVar("W")
+A = TypeVar("A", int, str, bytes, tuple[()])
+B = TypeVar("B", int, str, bytes, tuple[()])
+C = TypeVar("C", int, str, bytes, tuple[()])
+D = TypeVar("D", int, str, bytes, tuple[()])
+E = TypeVar("E", int, str, bytes, tuple[()])
+R = TypeVar("R")
+S = TypeVar("S")
+T = TypeVar("T")
+U = TypeVar("U")
+V = TypeVar("V")
+X = TypeVar("X")
+
+def identity(x: X) -> X:
+    return x
+
+def wrap(
+    x: W,
+    cb0: Callable[[A], R],
+    cb1: Callable[[B], S],
+    cb2: Callable[[C], T],
+    cb3: Callable[[D], U],
+    cb4: Callable[[E], V],
+) -> W:
+    return x
+
+# Each callback has four possible input types. The choice for one callback has no bearing
+# on the others or on the return type of `wrap`, which depends only on `x`.
+#
+# TODO: Infer Literal[42]. Projecting the Cartesian product of the callbacks' choices
+# exhausts the type-term budget and loses the solution for W.
+# revealed: Unknown
+reveal_type(wrap(42, identity, identity, identity, identity, identity))
+```
+
 ## Merging specializations of a constrained type variable
 
 Both arguments to `add` must use the same specialization of `T`. We can add two integers or
