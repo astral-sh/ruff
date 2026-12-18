@@ -12977,6 +12977,7 @@ impl<'db> InvalidTypeExpression<'db> {
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
+        flags: InferenceFlags,
         mut diagnostic: LintDiagnosticGuard,
         node: &impl Ranged,
     ) {
@@ -13019,20 +13020,29 @@ impl<'db> InvalidTypeExpression<'db> {
                 "You might have meant to use a concrete TypedDict \
                 or `collections.abc.Mapping[str, object]`",
             );
-        // It would be nice if we could register `builtins.callable` as a known function,
-        // but currently doing this would require reimplementing the signature "manually"
-        // in `Type::bindings()`, which isn't worth it given that we have no other special
-        // casing for this function.
         } else if let InvalidTypeExpression::InvalidType(Type::FunctionLiteral(function), _) = self
-            && function.name(db) == "callable"
-            && let function_body_scope = function.literal(db).last_definition.body_scope(db)
-            && function_body_scope
-                .scope(db)
-                .parent()
-                .map(|parent| parent.to_scope_id(db, function_body_scope.program_file(db)))
-                == builtins_module_scope(db, env)
         {
-            diagnostic.set_primary_annotation_message("Did you mean `collections.abc.Callable`?");
+            // It would be nice if we could register `builtins.callable` as a known function,
+            // but currently doing this would require reimplementing the signature "manually"
+            // in `Type::bindings()`, which isn't worth it given that we have no other special
+            // casing for this function.
+            if function.name(db) == "callable"
+                && let function_body_scope = function.literal(db).last_definition.body_scope(db)
+                && function_body_scope
+                    .scope(db)
+                    .parent()
+                    .map(|parent| parent.to_scope_id(db, function_body_scope.program_file(db)))
+                    == builtins_module_scope(db, env)
+            {
+                diagnostic
+                    .set_primary_annotation_message("Did you mean `collections.abc.Callable`?");
+            } else {
+                diagnostic.set_concise_message(self.reason(db, env, flags));
+                diagnostic.set_primary_annotation_message("Not valid as a type");
+                diagnostic.annotate(
+                    Annotation::secondary(function.spans(db).name).message("Function defined here"),
+                );
+            }
         } else if matches!(self, InvalidTypeExpression::InvalidBareParamSpec(_)) {
             diagnostic.info("A bare ParamSpec is only valid:");
             diagnostic.info(" - as the first argument to `Callable`");
