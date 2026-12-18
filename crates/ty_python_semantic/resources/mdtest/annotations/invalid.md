@@ -1526,6 +1526,9 @@ class Settings:
 
     # snapshot: invalid-type-form
     def update(self, values: dict): ...
+
+    # snapshot: invalid-type-form
+    def update_subscripted(self, values: dict[str, int]): ...
 ```
 
 ```snapshot
@@ -1538,6 +1541,18 @@ error[invalid-type-form]: Function `dict` is not valid in a parameter annotation
 4 |     # snapshot: invalid-type-form
 5 |     def update(self, values: dict): ...
   |                              ^^^^ Not valid as a type
+
+
+error[invalid-type-form]: Function `dict` is not valid in a parameter annotation
+ --> src/mdtest_snippet.py:8:42
+  |
+8 |     def update_subscripted(self, values: dict[str, int]): ...
+  |                                          ^^^^ Not valid as a type
+  |
+ ::: src/mdtest_snippet.py:2:9
+  |
+2 |     def dict(self): ...
+  |         ---- Function defined here
 ```
 
 ### Special-cased diagnostic for `callable` used in a type expression
@@ -1562,6 +1577,20 @@ error[invalid-type-form]: Function `callable` is not valid in a return type anno
   |
 3 | def decorator(fn: callable) -> callable:
   |                                ^^^^^^^^ Did you mean `collections.abc.Callable`?
+```
+
+The same special case also leads to improved diagnostics when `callable` is subscripted:
+
+```py
+def f(x: callable[[int], str]): ...  # snapshot: invalid-type-form
+```
+
+```snapshot
+error[invalid-type-form]: Function `callable` is not valid in a parameter annotation
+ --> src/mdtest_snippet.py:5:10
+  |
+5 | def f(x: callable[[int], str]): ...  # snapshot: invalid-type-form
+  |          ^^^^^^^^ Did you mean `collections.abc.Callable`?
 ```
 
 ### AST nodes that are only valid inside `Literal`

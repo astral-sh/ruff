@@ -34,10 +34,10 @@ use ty_python_core::scope::ScopeKind;
 
 use crate::types::{
     BindingContext, CallableType, DynamicType, GenericContext, IntersectionBuilder,
-    IntersectionType, InvalidTypeExpression, KnownClass, KnownInstanceType, LintDiagnosticGuard,
-    Parameter, Parameters, SpecialFormType, SubclassOfType, Type, TypeCheckDiagnostics,
-    TypeContext, TypeFormType, TypeGuardType, TypeIsType, TypeMapping, TypeVarKind, UnionBuilder,
-    UnionType, any_over_type, binding_type, todo_type,
+    IntersectionType, InvalidTypeExpression, InvalidTypeExpressionError, KnownClass,
+    KnownInstanceType, LintDiagnosticGuard, Parameter, Parameters, SpecialFormType, SubclassOfType,
+    Type, TypeCheckDiagnostics, TypeContext, TypeFormType, TypeGuardType, TypeIsType, TypeMapping,
+    TypeVarKind, UnionBuilder, UnionType, any_over_type, binding_type, todo_type,
 };
 use crate::{FxOrderSet, SemanticModel, add_inferred_python_version_hint_to_diagnostic};
 
@@ -327,36 +327,49 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         }
         report_missing_type_arguments(&self.context, ty, annotation);
         let result_ty = result.unwrap_or_else(|error| {
-            let causes = self.find_non_alias_diagnostics(ty, definition);
-            for invalid in error.invalid_expressions {
-                if matches!(invalid, InvalidTypeExpression::InvalidBareTypeVarTuple(_)) {
-                    self.store_type_expression_flags(
-                        annotation,
-                        TypeExpressionFlags::INVALID_BARE_TYPE_VAR_TUPLE,
-                    );
-                }
-                let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, annotation) else {
-                    continue;
-                };
-                let flags = self.inference_flags();
-                let reason = invalid.reason(db, env, flags);
-                let diagnostic = if let Some(causes) = causes {
-                    let mut diagnostic = builder
-                        .with_message_override(
-                            Self::invalid_variable_type_expression_message(annotation),
-                            &Self::invalid_type_alias_message(annotation),
-                        )
-                        .into_diagnostic(reason);
-                    Self::add_non_alias_diagnostics(&mut diagnostic, causes);
-                    diagnostic::add_type_expression_reference_link(diagnostic)
-                } else {
-                    builder.into_diagnostic(reason)
-                };
-                invalid.add_subdiagnostics(db, env, flags, diagnostic, annotation);
-            }
-            error.fallback_type
+            self.report_invalid_name_or_attribute(error, ty, definition, annotation)
         });
         self.check_type_variable_scope(annotation, result_ty)
+    }
+
+    fn report_invalid_name_or_attribute(
+        &mut self,
+        error: InvalidTypeExpressionError<'db>,
+        ty: Type<'db>,
+        definition: Option<Definition<'db>>,
+        annotation: &ast::Expr,
+    ) -> Type<'db> {
+        let db = self.db();
+        let env = self.program_environment();
+        let causes = self.find_non_alias_diagnostics(ty, definition);
+
+        for invalid in error.invalid_expressions {
+            if matches!(invalid, InvalidTypeExpression::InvalidBareTypeVarTuple(_)) {
+                self.store_type_expression_flags(
+                    annotation,
+                    TypeExpressionFlags::INVALID_BARE_TYPE_VAR_TUPLE,
+                );
+            }
+            let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, annotation) else {
+                continue;
+            };
+            let flags = self.inference_flags();
+            let reason = invalid.reason(db, env, flags);
+            let diagnostic = if let Some(causes) = causes {
+                let mut diagnostic = builder
+                    .with_message_override(
+                        Self::invalid_variable_type_expression_message(annotation),
+                        &Self::invalid_type_alias_message(annotation),
+                    )
+                    .into_diagnostic(reason);
+                Self::add_non_alias_diagnostics(&mut diagnostic, causes);
+                diagnostic::add_type_expression_reference_link(diagnostic)
+            } else {
+                builder.into_diagnostic(reason)
+            };
+            invalid.add_subdiagnostics(db, env, flags, diagnostic, annotation);
+        }
+        error.fallback_type
     }
 
     fn reject_non_alias_reference(
@@ -1551,7 +1564,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     .unique();
                 self.infer_union_subscript_type_expression(subscript, union, operands)
             }
-            _ => self.infer_subscript_type_expression(subscript, annotation_operand(value_ty)),
+            _ => self.infer_subscript_type_expression(
+                subscript,
+                annotation_operand(value_ty),
+                definition,
+            ),
         }
     }
 
@@ -1947,7 +1964,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     | Type::KnownInstance(_)
                     | Type::GenericAlias(_)
                     | Type::Callable(_)) => {
-                        let slice_ty = self.infer_subscript_type_expression(subscript, value_ty);
+                        let slice_ty =
+                            self.infer_subscript_type_expression(subscript, value_ty, None);
                         subclass_of_type_argument(self, slice, slice_ty)
                     }
                     _ => {
@@ -2026,6 +2044,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         &mut self,
         subscript: &ast::ExprSubscript,
         value_ty: Type<'db>,
+        definition: Option<Definition<'db>>,
     ) -> Type<'db> {
         let db = self.db();
         let env = self.program_environment();
@@ -2293,13 +2312,28 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 if !self.in_string_annotation() {
                     self.infer_expression(slice, TypeContext::default());
                 }
-                if let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, subscript) {
+                if let Err(error) = value_ty.default_specialize(db, env).in_type_expression(
+                    db,
+                    self.scope(),
+                    self.typevar_binding_context,
+                    self.inference_flags(),
+                ) {
+                    self.report_invalid_name_or_attribute(
+                        error,
+                        value_ty,
+                        definition,
+                        &subscript.value,
+                    );
+                } else if let Some(builder) =
+                    self.context.report_lint(&INVALID_TYPE_FORM, subscript)
+                {
                     builder.into_diagnostic(format_args!(
                         "Invalid subscript of object of type `{}` in a {}",
                         value_ty.display(db, env),
                         self.type_expression_context()
                     ));
                 }
+
                 Type::unknown()
             }
         }
@@ -2318,7 +2352,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         for (index, operand) in operands.enumerate() {
             let mut speculative_builder = self.speculate();
             let subscript_ty =
-                speculative_builder.infer_subscript_type_expression(subscript, operand);
+                speculative_builder.infer_subscript_type_expression(subscript, operand, None);
             if index == 0 {
                 self.extend(speculative_builder);
             } else {
@@ -3238,7 +3272,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     return Some(self.infer_concatenate_special_form(subscript));
                 }
 
-                self.infer_subscript_type_expression(subscript, value_ty);
+                self.infer_subscript_type_expression(subscript, value_ty, None);
 
                 // Non-Concatenate subscript (e.g. Unpack): fall back to todo
                 return Some(Parameters::todo());
