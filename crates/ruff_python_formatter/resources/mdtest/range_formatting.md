@@ -1,9 +1,9 @@
----
-source: crates/ruff_python_formatter/tests/fixtures.rs
-input_file: crates/ruff_python_formatter/resources/test/fixtures/ruff/range_formatting/range_narrowing.py
----
-## Input
-```python
+# Range formatting
+
+The selection ends after the first call in the `elif` suite. Ruff formats the two selected
+calls and leaves the function header and the two calls outside the selection untouched.
+
+```py
 def test ():
     <RANGE_START>if True:
         print(  "format")
@@ -14,8 +14,7 @@ def test ():
     print("nor this" )
 ```
 
-## Output
-```python
+```snapshot
 def test ():
     if True:
         print("format")

@@ -79,6 +79,39 @@ cd playground && npm ci --ignore-scripts && npm run dev:wasm && npm run dev
 
 Run`npm run dev:wasm` and reload the page in the browser to refresh.
 
+**Markdown tests** For new examples, prefer a Markdown test in [resources/mdtest](resources/mdtest).
+Give each scenario a heading and explain what determines the layout. If the current output is a
+known limitation, say what should change.
+Keep that explanation outside the Python block so it can't affect comment placement or line breaks.
+
+Ruff formats each `py` or `pyi` block independently, even under the same heading.
+In [comments.md](resources/mdtest/comments.md), the first block has a `snapshot` showing the
+space Ruff inserts after `#`. The second block has no snapshot because Ruff preserves prefixes
+like `#!`. **Only include a snapshot when the output differs from the input.** Updating
+snapshots removes any that repeat the input.
+
+Write the input first, then generate and review the snapshots. From the repository root, run
+
+```shell
+MDTEST_UPDATE_SNAPSHOTS=1 cargo test -p ruff_python_formatter --test mdtest -- comments.md
+```
+
+Omit `MDTEST_UPDATE_SNAPSHOTS=1` to check the expectations. Use `MDTEST_TEST_FILTER` with part
+of a heading to run a single scenario.
+
+- A `toml` block sets formatter options for the section and its subsections. A child section can
+    replace those settings. Write option names in kebab-case, as in `ruff.toml`. For example,
+    [lazy_imports.md](resources/mdtest/statement/lazy_imports.md) sets `target-version = "3.15"`
+    to test lazy imports. Each example supports one configuration.
+    To check two line widths, repeat the example under two headings with separate `toml` blocks.
+- By default, tests run in both stable and preview mode. The snapshot includes a diff only when
+    the styles differ. Set `preview = "disabled"` to run only stable or `preview = "enabled"` to
+    run only preview.
+- Use `<RANGE_START>` and `<RANGE_END>` to mark a [selection](resources/mdtest/range_formatting.md).
+    The snapshot covers the entire example so changes outside the selection are visible.
+- If a docstring contains a Markdown example fenced with three backticks, use four backticks
+    around the Python block. Generated snapshots choose a long enough fence automatically.
+
 **Tests** Running the entire ruff test suite is slow, `cargo test -p ruff_python_formatter` is a
 lot faster. We use [insta](https://insta.rs/) to create snapshots of all tests in
 `crates/ruff_python_formatter/resources/test/fixtures/ruff`. We have copied the majority of tests
