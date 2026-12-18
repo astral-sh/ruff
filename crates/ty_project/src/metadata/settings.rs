@@ -124,7 +124,7 @@ impl Override {
 
         matches!(
             self.files
-                .is_file_included(path, GlobFilterCheckMode::Adhoc),
+                .is_file_included(path, GlobFilterCheckMode::WithAncestors),
             IncludeResult::Included { .. }
         )
     }

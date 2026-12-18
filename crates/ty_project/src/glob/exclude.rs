@@ -50,7 +50,7 @@ impl ExcludeFilter {
                 // No hit or an allow hit means the file or directory is not excluded.
                 false
             }
-            GlobFilterCheckMode::WalkRoot | GlobFilterCheckMode::Adhoc => {
+            GlobFilterCheckMode::WithAncestors => {
                 // If the path is allowlisted or there's no hit, try the parent to ensure we don't return false
                 // for a folder where there's an exclude for a parent.
                 path.ancestors()
@@ -335,8 +335,8 @@ mod tests {
         let workspace = build("/workspace")?;
         let environment = SystemPath::new("/workspace/.venv");
 
-        assert!(!member.match_directory(environment, GlobFilterCheckMode::Adhoc));
-        assert!(workspace.match_directory(environment, GlobFilterCheckMode::Adhoc));
+        assert!(!member.match_directory(environment, GlobFilterCheckMode::WithAncestors));
+        assert!(workspace.match_directory(environment, GlobFilterCheckMode::WithAncestors));
         assert_ne!(member, workspace);
         assert_eq!(workspace, build("/workspace")?);
         Ok(())
