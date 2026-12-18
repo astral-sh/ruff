@@ -315,6 +315,8 @@ pub enum KnownModule {
     PytestMarkStructures,
     #[strum(serialize = "_pytest.outcomes")]
     PytestOutcomes,
+    #[strum(serialize = "rest_framework.serializers")]
+    RestFrameworkSerializers,
     #[strum(serialize = "sqlmodel.main")]
     SqlModelMain,
 }
@@ -375,6 +377,7 @@ impl KnownModule {
             Self::PytestFixtures => "_pytest.fixtures",
             Self::PytestMarkStructures => "_pytest.mark.structures",
             Self::PytestOutcomes => "_pytest.outcomes",
+            Self::RestFrameworkSerializers => "rest_framework.serializers",
             Self::SqlModelMain => "sqlmodel.main",
         }
     }
@@ -419,6 +422,7 @@ impl KnownModule {
             | Self::PytestFixtures
             | Self::PytestMarkStructures
             | Self::PytestOutcomes
+            | Self::RestFrameworkSerializers
             | Self::SqlModelMain => true,
             Self::Builtins
             | Self::Enum

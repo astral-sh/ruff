@@ -19,7 +19,7 @@ use crate::types::{
 use crate::{Db, ProgramEnvironment};
 
 /// Returns whether `class` is a subclass of Django's `Model`.
-pub(in crate::types) fn is_model<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> bool {
+fn is_model<'db>(db: &'db dyn Db, class: StaticClassLiteral<'db>) -> bool {
     class
         .iter_mro(db, None)
         .skip(1)
@@ -27,8 +27,8 @@ pub(in crate::types) fn is_model<'db>(db: &'db dyn Db, class: StaticClassLiteral
         .any(|base| base.is_known(db, KnownClass::DjangoModel))
 }
 
-/// Returns whether `class` is a subclass of Django's `ModelForm`.
-pub(in crate::types) fn is_model_form<'db>(
+/// Returns whether `class` uses a nested `Meta` class for configuration.
+pub(in crate::types) fn uses_meta_options<'db>(
     db: &'db dyn Db,
     class: StaticClassLiteral<'db>,
 ) -> bool {
@@ -36,7 +36,16 @@ pub(in crate::types) fn is_model_form<'db>(
         .iter_mro(db, None)
         .skip(1)
         .filter_map(ClassBase::into_class)
-        .any(|base| base.is_known(db, KnownClass::DjangoModelForm))
+        .any(|base| {
+            matches!(
+                base.known(db),
+                Some(
+                    KnownClass::DjangoModel
+                        | KnownClass::DjangoModelForm
+                        | KnownClass::DjangoModelSerializer
+                )
+            )
+        })
 }
 
 /// The type of a Django model field, and metadata extracted from the field construction.
