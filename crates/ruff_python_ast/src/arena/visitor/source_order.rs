@@ -1,9 +1,9 @@
-use crate::flat::{AstNodeId, List};
 use crate::{
-    Alias, AnyNode, Arguments, BoolOp, BytesLiteral, CmpOp, Comprehension, Decorator,
+    Alias, AnyNode, Arguments, AstNodeId, BoolOp, BytesLiteral, CmpOp, Comprehension, Decorator,
     ElifElseClause, ExceptHandler, Expr, FString, Identifier, InterpolatedStringElement, Keyword,
-    MatchCase, Mod, Operator, Parameter, Parameters, Pattern, PatternArguments, PatternKeyword,
-    Singleton, Stmt, StringLiteral, TString, TypeParam, TypeParams, UnaryOp, WithItem,
+    List, MatchCase, Mod, Operator, Parameter, Parameters, Pattern, PatternArguments,
+    PatternKeyword, Singleton, Stmt, StringLiteral, TString, TypeParam, TypeParams, UnaryOp,
+    WithItem,
 };
 
 #[derive(Copy, Clone, Eq, PartialEq, Debug)]

@@ -1013,9 +1013,7 @@ where
 mod tests {
     use ruff_text_size::TextRange;
 
-    use crate::AstNode;
-    use crate::flat::{Builder, Emit, build};
-    use crate::kind;
+    use crate::{AstNode, Builder, Emit, build, kind};
 
     #[test]
     fn builder_checks_the_selected_list_item() {
@@ -1052,8 +1050,8 @@ mod tests {
         let mut builder = Builder::default();
         let a = build::ExprNoneLiteral { range }.emit(&mut builder);
         let b = build::ExprNoneLiteral { range }.emit(&mut builder);
-        let a: crate::flat::BuildId<kind::Expr> = a.into();
-        let b: crate::flat::BuildId<kind::Expr> = b.into();
+        let a: crate::BuildId<kind::Expr> = a.into();
+        let b: crate::BuildId<kind::Expr> = b.into();
         let keyword_a = build::Keyword {
             range,
             arg: None,

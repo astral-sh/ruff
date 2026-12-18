@@ -1323,7 +1323,7 @@ reason = "generated from crates/ruff_python_ast/ast.toml"
 
 [[exclude]]
 crate = "ruff_python_ast"
-file = "crates/ruff_python_ast/src/flat/generated.rs"
+file = "crates/ruff_python_ast/src/arena/generated.rs"
 reason = "generated from crates/ruff_python_ast/ast.toml"
 
 [[exclude]]
@@ -1338,17 +1338,17 @@ reason = "the comparable AST intentionally mirrors the full AST hierarchy"
 
 [[exclude]]
 crate = "ruff_python_ast"
-file = "crates/ruff_python_ast/src/flat/statement_visitor.rs"
+file = "crates/ruff_python_ast/src/arena/statement_visitor.rs"
 reason = "AST walk functions intentionally provide a consistent interface across node types"
 
 [[exclude]]
 crate = "ruff_python_ast"
-file = "crates/ruff_python_ast/src/flat/visitor.rs"
+file = "crates/ruff_python_ast/src/arena/visitor.rs"
 reason = "AST walk functions intentionally provide a consistent interface across node types"
 
 [[exclude]]
 crate = "ruff_python_ast"
-file = "crates/ruff_python_ast/src/flat/visitor/source_order.rs"
+file = "crates/ruff_python_ast/src/arena/visitor/source_order.rs"
 reason = "AST walk functions intentionally provide a consistent interface across node types"
 
 [[exclude]]

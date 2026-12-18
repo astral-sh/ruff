@@ -544,7 +544,7 @@ impl get_size2::GetSize for StringLiteralFlagsInner {}
 /// ## Notes on usage
 ///
 /// To preserve the prefix and quotes of a parsed string, copy the literal's `flags()`.
-/// For implicit concatenation, [`StringValue::first_literal_flags`](crate::flat::StringValue::first_literal_flags)
+/// For implicit concatenation, [`StringValue::first_literal_flags`](crate::StringValue::first_literal_flags)
 /// returns the flags of the first literal. For a new string, `Checker::default_string_flags`
 /// chooses quotes appropriate to the surrounding syntax. Outside the linter, start with
 /// [`StringLiteralFlags::empty`].

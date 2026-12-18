@@ -288,8 +288,7 @@ mod tests {
     use ruff_text_size::TextRange;
 
     use super::ChildSource;
-    use crate::flat::{AstNode, BuildId, Builder, Emit, build};
-    use crate::{AstNodeId, NodeKind, Operator};
+    use crate::{AstNode, AstNodeId, BuildId, Builder, Emit, NodeKind, Operator, build};
 
     #[test]
     fn children_borrow_inline_operands() {
