@@ -85,7 +85,8 @@ def f():
 
 ## Consecutive comments
 
-We preserve a blank line between comments.
+We preserve an existing blank line between two comments or between the last comment and the
+function. If the comments sit directly above the function, we leave them there.
 
 ```pyi
 x = 1
@@ -97,22 +98,13 @@ def f():
     pass
 
 x = 1
-```
-
-A blank line between a group of comments and the function is optional. We preserve it
-if it's present.
-
-```pyi
-x = 1
 
 # comment
 # comment
 
 def f():
     pass
-```
 
-```pyi
 x = 1
 
 # comment
@@ -121,7 +113,7 @@ def f():
     pass
 ```
 
-We keep at most one blank line before, between, and after the comments.
+Extra blank lines collapse to one in all three positions.
 
 ```pyi
 x = 1
@@ -316,7 +308,8 @@ def f():
 
 ## Function at the end of an `if` branch
 
-In preview, we add a blank line between the nested function and the `else` clause.
+In preview we add a blank line between a nested function and `else`. For a [nested
+class](nested_classes.md#classes-at-the-end-of-a-branch) we already do this in stable mode.
 
 ```pyi
 def f():

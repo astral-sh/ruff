@@ -20,6 +20,16 @@ elif True: ...
 else: ...
 ```
 
+We preserve blank lines between `if` statements, even after an end-of-line comment.
+
+```pyi
+if first: ...
+
+if second: ...  # comment
+
+if third: ...
+```
+
 A comment on its own line before the ellipsis keeps the body on a separate line.
 
 ```pyi
@@ -53,10 +63,16 @@ else: ...  # comment
 
 ## `for` and `while` loops
 
-The same rules apply to the loop body and the optional `else` clause.
+In both `for` and `while` loops, we move a lone `...` onto the header. The `else` clause can
+collapse independently of the loop body.
 
 ```pyi
 for i in []:
+    ...
+else:
+    ...
+
+while True:
     ...
 else:
     ...
@@ -65,21 +81,12 @@ else:
 ```snapshot
 for i in []: ...
 else: ...
-```
 
-```pyi
-while True:
-    ...
-else:
-    ...
-```
-
-```snapshot
 while True: ...
 else: ...
 ```
 
-With a leading comment, the body stays on separate lines.
+A comment on its own line keeps the ellipsis below the header.
 
 ```pyi
 for i in []:
@@ -88,9 +95,7 @@ for i in []:
 else:
     # comment
     ...
-```
 
-```pyi
 while True:
     # comment
     ...
@@ -106,14 +111,7 @@ for i in []:
     ... # comment
 else:
     ... # comment
-```
 
-```snapshot
-for i in []: ...  # comment
-else: ...  # comment
-```
-
-```pyi
 while True:
     ... # comment
 else:
@@ -121,11 +119,16 @@ else:
 ```
 
 ```snapshot
+for i in []: ...  # comment
+else: ...  # comment
+
 while True: ...  # comment
 else: ...  # comment
 ```
 
 ## `with` statements
+
+A `with` body consisting of just `...` also fits on the header line.
 
 ```pyi
 with True:
@@ -136,22 +139,20 @@ with True:
 with True: ...
 ```
 
-A comment before the ellipsis keeps the body on a separate line.
-
-```pyi
-with True:
-    # comment
-    ...
-```
-
-The same applies to an indented comment after the ellipsis. Moving the ellipsis would
-leave the comment as the only indented line in the body
+We keep the ellipsis on its own line if moving it to the header would leave a comment
+as the only indented line in the body
 ([#8905](https://github.com/astral-sh/ruff/issues/8905)).
 
+The first body ends with a comment. We preserve the blank line after it.
+
 ```pyi
 with True:
     ...
     # comment
+
+with True:
+    # comment
+    ...
 ```
 
 A comment on the same line as the ellipsis moves with it.
@@ -208,6 +209,8 @@ except: ...
 finally: ...
 ```
 
+A comment before an ellipsis keeps that clause's body on a separate line.
+
 ```pyi
 try:
     # comment
@@ -219,6 +222,8 @@ finally:
     # comment
     ...
 ```
+
+A comment after the ellipsis can move up with it, even on the `except` and `finally` clauses.
 
 ```pyi
 try:

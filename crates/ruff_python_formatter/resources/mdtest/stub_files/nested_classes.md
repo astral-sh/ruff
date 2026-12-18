@@ -1,9 +1,5 @@
 # Blank lines after nested classes in stubs
 
-```toml
-preview = "enabled"
-```
-
 ## Consecutive classes
 
 At module scope, we insert a blank line between two classes whose bodies consist of `pass`.
@@ -112,6 +108,9 @@ class Top:
         pass
 ```
 
+Here the blank line is already above the comment, so the comment stays directly above
+`LeadingComment`.
+
 ```pyi
 class Top:
     class Nested:
@@ -159,6 +158,9 @@ class Top:
     @decorator
     class Ellipsis: ...
 ```
+
+A body containing `pass` keeps its indentation. We still separate the second decorator from the
+preceding one-line class.
 
 ```pyi
 class Top:
@@ -427,7 +429,8 @@ if top2:
     pass
 ```
 
-An indented comment stays inside the first `if` statement.
+An indented comment stays inside the first `if` statement. We leave a blank line after the class
+without adding a second one between the comment and the next `if`.
 
 ```pyi
 if top1:
