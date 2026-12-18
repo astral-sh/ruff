@@ -600,26 +600,30 @@ pub(crate) mod tests {
     use ruff_source_file::OneIndexed;
 
     #[test]
-    fn snapshot_diff_removes_expected_and_adds_actual() {
+    fn snapshot_diff_removes_expected_and_adds_actual() -> anyhow::Result<()> {
         let failure = Failure::from(SnapshotError::Mismatch {
             expected: "saved output".to_owned(),
-            actual: "current output".to_owned(),
+            actual: "current output\n".to_owned(),
         });
         let mut report = String::new();
         OutputFormat::Cli.write_error(&mut report, "test.md", OneIndexed::MIN, None, &failure);
 
+        let (removed, added) = report
+            .split_once(r"\ No newline at end of file")
+            .context("missing newline marker after the saved output")?;
         assert!(
-            report
+            removed
                 .lines()
                 .any(|line| line.contains('-') && line.contains("saved output")),
             "{report}"
         );
         assert!(
-            report
+            added
                 .lines()
                 .any(|line| line.contains('+') && line.contains("current output")),
             "{report}"
         );
+        Ok(())
     }
 
     /// Database that can be used for testing.
