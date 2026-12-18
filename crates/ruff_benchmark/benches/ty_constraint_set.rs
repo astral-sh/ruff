@@ -562,6 +562,47 @@ fn benchmark_many_upper_bound_callbacks(criterion: &mut Criterion) {
     });
 }
 
+/// Each identity callback relates its input to its output, but the callbacks are independent
+/// of one another and of `W`. Taking the Cartesian product of their declared choices gives
+/// 64, 256, and 1,024 combinations for three, four, and five callbacks respectively.
+fn benchmark_independent_constrained_callbacks(criterion: &mut Criterion) {
+    setup_rayon();
+
+    for callbacks in 3..=5 {
+        let typevars = (0..callbacks)
+            .map(|i| format!("T{i}: (int, str, bytes, tuple[()]), R{i}"))
+            .join(", ");
+        let parameters = (0..callbacks)
+            .map(|i| format!("cb{i}: Callable[[T{i}], R{i}]"))
+            .join(", ");
+        let arguments = std::iter::repeat_n("identity", callbacks).join(", ");
+        let code = format!(
+            "
+            from collections.abc import Callable
+
+            def identity[T](x: T) -> T:
+                return x
+
+            def wrap[W, {typevars}](x: W, {parameters}) -> W:
+                return x
+
+            wrap(42, {arguments})
+            "
+        );
+
+        criterion.bench_function(
+            &format!("ty_micro[independent_constrained_callbacks/{callbacks}]"),
+            |b| {
+                b.iter_batched_ref(
+                    || setup_micro_case(&code),
+                    |Case { db }| assert_eq!(db.check().len(), 0),
+                    BatchSize::SmallInput,
+                );
+            },
+        );
+    }
+}
+
 /// Matching a tuple against `T | tuple[T]` makes either the tuple or its element a lower bound
 /// for `T`. Both violate the declared bound, and each union member doubles the number of paths.
 fn benchmark_incompatible_lower_bound_alternatives(criterion: &mut Criterion) {
@@ -1353,6 +1394,7 @@ criterion_group!(
     benchmark_constructor_union_specialization,
     benchmark_counterexample_behind_implied_bound,
     benchmark_many_upper_bound_callbacks,
+    benchmark_independent_constrained_callbacks,
     benchmark_incompatible_lower_bound_alternatives,
     benchmark_string_or_sequence_inference,
     benchmark_long_valid_bound_prefix,
