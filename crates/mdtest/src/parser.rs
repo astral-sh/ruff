@@ -359,12 +359,6 @@ impl EmbeddedFile<'_> {
     }
 
     fn append_code(&mut self, backtick_offsets: BacktickOffsets, new_code: &str) {
-        // Treat empty code blocks as non-existent, instead of creating
-        // an additional empty line:
-        if new_code.is_empty() {
-            return;
-        }
-
         let existing_code = self.code.to_mut();
         existing_code.push('\n');
         let start_offset = existing_code.text_len();
@@ -482,6 +476,10 @@ struct Parser<'s, C, F> {
 
     grouping: FileGrouping<'s>,
 
+    /// The file containing the preceding snippet in this section. An ignored
+    /// block or a configuration block breaks the link to that snippet.
+    snapshot_target: Option<EmbeddedFileId>,
+
     /// Whether or not the current section has a config block.
     current_section_has_config: bool,
 
@@ -517,6 +515,7 @@ where
             explicit_path: None,
             stack: SectionStack::new(root_section_id),
             grouping,
+            snapshot_target: None,
             current_section_has_config: false,
             validate_config,
         }
@@ -795,6 +794,7 @@ where
         let section_id = self.sections.push(section);
         self.stack.push(section_id);
 
+        self.snapshot_target = None;
         self.current_section_has_config = false;
 
         Ok(())
@@ -811,16 +811,14 @@ where
         let section = self.stack.top();
         let test_name = self.sections[section].title;
 
-        if ignore {
+        if ignore || matches!(lang, "ignore" | "pycon") {
+            self.snapshot_target = None;
             return Ok(());
         }
 
         if lang == "toml" && self.explicit_path.is_none() {
+            self.snapshot_target = None;
             return self.process_config_block(code);
-        }
-
-        if matches!(lang, "ignore" | "pycon") {
-            return Ok(());
         }
 
         if lang == "snapshot" {
@@ -890,7 +888,13 @@ where
                     );
                 }
 
-                self.files[index].append_code(backtick_offsets, code);
+                // Skip empty snippets so they don't add a blank line to the file.
+                if code.is_empty() {
+                    self.snapshot_target = None;
+                } else {
+                    self.files[index].append_code(backtick_offsets, code);
+                    self.snapshot_target = Some(index);
+                }
                 return Ok(());
             }
 
@@ -906,7 +910,7 @@ where
             files.insert(path.clone(), self.files.next_index());
         }
 
-        self.files.push(EmbeddedFile {
+        let index = self.files.push(EmbeddedFile {
             path,
             section,
             lang,
@@ -917,6 +921,7 @@ where
                 inline_snapshot_block: None,
             }],
         });
+        self.snapshot_target = Some(index);
         Ok(())
     }
 
@@ -942,18 +947,16 @@ where
         code: &'s str,
         offsets: BacktickOffsets,
     ) -> anyhow::Result<()> {
-        // Merged snippets are only valid in single-file sections. In both
-        // grouping modes the last file therefore owns the preceding block.
-        let section = self.stack.top();
-        let Some(file) = self.files.last_mut().filter(|file| file.section == section) else {
+        let Some(index) = self.snapshot_target else {
             let backtick_start = line_number(offsets.start(), self.source);
 
             bail!(
                 "`snapshot` code block on line {backtick_start} \
-                must follow a checkable code block, but section has no files."
+                must follow a checkable code block in the same section."
             );
         };
 
+        let file = &mut self.files[index];
         if !file.is_checkable() {
             let backtick_start = line_number(offsets.start(), self.source);
 
@@ -1726,6 +1729,30 @@ mod tests {
             err.to_string(),
             "Cannot auto-generate file name for code block with language `json` \
             in test `JSON test?`"
+        );
+    }
+
+    #[test]
+    fn snapshot_after_ignored_example() {
+        let source = dedent(
+            r#"
+            ```py
+            x=1
+            ```
+
+            ```py {data-mdtest="ignore"}
+            y=2
+            ```
+
+            ```snapshot
+            ```
+            "#,
+        );
+        let error = super::parse_standalone::<TestConfig>("file.md", &source)
+            .expect_err("A snapshot cannot skip an ignored example");
+        assert_eq!(
+            error.to_string(),
+            "`snapshot` code block on line 10 must follow a checkable code block in the same section."
         );
     }
 
