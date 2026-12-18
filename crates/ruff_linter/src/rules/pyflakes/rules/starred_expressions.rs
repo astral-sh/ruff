@@ -12,8 +12,9 @@ use crate::{Violation, checkers::ast::Checker};
 /// ## Why is this bad?
 /// In assignment statements, starred expressions can be used to unpack iterables.
 ///
-/// CPython permits at most 255 targets before a starred expression and
-/// 8,388,606 targets after it.
+/// In CPython, no more than 255 assignments are allowed before a starred
+/// expression, and no more than 8,388,606 expressions are allowed after a starred
+/// expression.
 ///
 /// ## References
 /// - [PEP 3132 – Extended Iterable Unpacking](https://peps.python.org/pep-3132/)
