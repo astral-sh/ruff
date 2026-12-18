@@ -1,5 +1,4 @@
-use crate::flat::ExprKind;
-use crate::{BoolOp, Expr, Operator, UnaryOp};
+use crate::{BoolOp, Expr, ExprKind, Operator, UnaryOp};
 
 /// Represents the precedence levels for Python expressions.
 /// Variants at the top have lower precedence and variants at the bottom have

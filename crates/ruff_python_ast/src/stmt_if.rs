@@ -1,10 +1,9 @@
-use crate::flat;
 use std::iter;
 
 use ruff_python_trivia::{SimpleTokenKind, SimpleTokenizer};
 use ruff_text_size::{Ranged, TextRange};
 
-use crate::{ElifElseClause, Expr, StmtIf};
+use crate::{ElifElseClause, Expr, StmtIf, Suite};
 
 /// Return the `Range` of the first `Elif` or `Else` token in an `If` statement.
 pub fn elif_else_range(clause: ElifElseClause<'_>, contents: &str) -> Option<TextRange> {
@@ -24,7 +23,7 @@ pub enum BranchKind {
 pub struct IfElifBranch<'a> {
     pub kind: BranchKind,
     pub test: Expr<'a>,
-    pub body: flat::Suite<'a>,
+    pub body: Suite<'a>,
     range: TextRange,
 }
 

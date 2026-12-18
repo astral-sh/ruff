@@ -88,7 +88,7 @@ initializes every field byte, and generated setters write individual integers. F
 an assignment turns a name into a store target, the parser updates the name's expression context
 without touching its identifier or kind. Assigning a whole union member could overwrite the
 kind with trailing padding. Compile-time checks verify every field's offset and that it ends
-before the kind. [Row implementation](src/flat/row.rs)
+before the kind. [Row implementation](src/arena/row.rs)
 
 Lists store a starting slot and an element count. A `NodeList<T>` reads a row ID from one
 four-byte word for each element and returns a `T::Borrowed` with the same tree borrow. A `Suite` is
@@ -151,7 +151,7 @@ interned name IDs when storing them. Only optional children and missing dictiona
 can use slot zero. Children precede their parents, and a rewind restores the
 column lengths together. A getter on a borrowed row can therefore follow a stored ID
 without repeating the bounds check. `Ast::view` checks the slot and kind when a caller
-supplies an ID. [Builder invariants](src/flat/mod.rs)
+supplies an ID. [Builder invariants](src/arena/mod.rs)
 
 Nested lists of the same kind share a scratch buffer of four-byte slots. Each
 list records the buffer length on entry. When the list closes, the parser copies that suffix
