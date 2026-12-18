@@ -226,6 +226,24 @@ impl<'db> CallableSignature<'db> {
         }
     }
 
+    /// Replaces each overload's `*args` annotation when `map` returns a type.
+    pub(super) fn map_variadic_types(
+        &self,
+        mut map: impl FnMut(Type<'db>) -> Option<Type<'db>>,
+    ) -> Self {
+        let mut signature = self.clone();
+
+        for overload in &mut signature.overloads {
+            if let Some((index, args)) = overload.parameters.variadic()
+                && let Some(ty) = map(args.annotated_type())
+            {
+                Arc::make_mut(&mut overload.parameters.data).value[index].annotated_type = ty;
+            }
+        }
+
+        signature
+    }
+
     pub(crate) fn with_inherited_generic_context(
         &self,
         db: &'db dyn Db,

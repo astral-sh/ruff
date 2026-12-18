@@ -40,7 +40,7 @@ use crate::{
             typed_dict::{TypedDictFields, synthesize_typed_dict_method, typed_dict_class_member},
         },
         context::InferContext,
-        dedicated::{attrs, django, pydantic},
+        dedicated::{attrs, django, pydantic, pytest},
         definition_expression_type, determine_self_class,
         diagnostic::INVALID_DATACLASS_OVERRIDE,
         enums::{enum_metadata, is_enum_class_by_inheritance, try_unwrap_nonmember_value},
@@ -1813,6 +1813,12 @@ impl<'db> StaticClassLiteral<'db> {
                 ) => Type::FunctionLiteral(
                     function.with_inherited_generic_context(db, generic_context),
                 ),
+                (_, Type::FunctionLiteral(function), _, _)
+                    if self.is_known(db, KnownClass::PytestLocalPath)
+                        && function.name(db) == "join" =>
+                {
+                    Type::FunctionLiteral(pytest::patch_local_path_join(db, self, function))
+                }
                 _ => ty,
             }
         });
