@@ -69,9 +69,9 @@ impl Violation for UnnecessaryComprehensionInReduction {
 /// `unnecessary-comprehension-in-reduction`
 pub(crate) fn unnecessary_comprehension_in_reduction(
     checker: &Checker,
-    expr: &Expr,
-    func: &Expr,
-    arguments: &Arguments,
+    &expr: &Expr<'_>,
+    func: Expr<'_>,
+    arguments: Arguments<'_>,
 ) {
     let mut items = arguments.iter_source_order();
     let Some(ArgOrKeyword::Arg(arg)) = items.next() else {

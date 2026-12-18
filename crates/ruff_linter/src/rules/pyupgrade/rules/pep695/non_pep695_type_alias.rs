@@ -1,9 +1,11 @@
 use itertools::Itertools;
+use ruff_python_ast::ExprKind;
+
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::name::Name;
+
 use ruff_python_ast::token::parenthesized_range;
 use ruff_python_ast::visitor::Visitor;
-use ruff_python_ast::{Expr, ExprCall, ExprName, StmtAnnAssign, StmtAssign, StmtRef};
+use ruff_python_ast::{Stmt, StmtAnnAssign, StmtAssign};
 use ruff_python_edits::unwrapped_call_argument;
 use ruff_text_size::Ranged;
 
@@ -125,70 +127,66 @@ impl Violation for NonPEP695TypeAlias {
 }
 
 /// UP040
-pub(crate) fn non_pep695_type_alias_type(checker: &Checker, stmt: &StmtAssign) {
+pub(crate) fn non_pep695_type_alias_type(checker: &Checker, stmt: StmtAssign<'_>) {
     if checker.target_version() < PythonVersion::PY312 {
         return;
     }
 
-    let StmtAssign { targets, value, .. } = stmt;
+    let targets = stmt.targets();
+    let value = stmt.value();
 
-    let Expr::Call(
-        call @ ExprCall {
-            func, arguments, ..
-        },
-    ) = value.as_ref()
-    else {
+    let ExprKind::Call(call) = value.classify() else {
         return;
     };
+    let func = call.func();
+    let arguments = call.arguments();
 
-    let [Expr::Name(target_name)] = targets.as_slice() else {
+    let Some([ExprKind::Name(target_name)]) = targets
+        .as_array()
+        .map(|items| items.map(ruff_python_ast::Expr::classify))
+    else {
         return;
     };
 
     if !(2..=3).contains(&arguments.len()) {
         return;
     }
-    let mut positional = arguments.args();
+    let mut positional = arguments.args().iter();
     let (Some(name), Some(value)) = (positional.next(), positional.next()) else {
         return;
     };
     let Some(name) = name.as_string_literal_expr() else {
         return;
     };
-    if &name.value != target_name.id.as_str() {
+    if name.value() != target_name.id() {
         return;
     }
 
     let type_params = if arguments.len() == 2 {
-        &[][..]
-    } else if let Some(keyword) = arguments.keywords().next()
-        && keyword
-            .arg
-            .as_ref()
-            .is_some_and(|name| name == "type_params")
-        && let Some(tuple) = keyword.value.as_tuple_expr()
+        None
+    } else if let Some(keyword) = arguments.keywords().first()
+        && keyword.arg().is_some_and(|name| name == "type_params")
+        && let Some(tuple) = keyword.value().as_tuple_expr()
     {
-        tuple.elts.as_slice()
+        Some(tuple.elts())
     } else {
         return;
     };
 
-    if !checker
-        .semantic()
-        .match_typing_expr(func.as_ref(), "TypeAliasType")
-    {
+    if !checker.semantic().match_typing_expr(func, "TypeAliasType") {
         return;
     }
 
     let Some(vars) = type_params
-        .iter()
+        .into_iter()
+        .flatten()
         .map(|expr| {
             let name = expr.as_name_expr()?;
             match expr_name_to_type_var(checker.semantic(), name) {
                 TypeVarLookup::Resolved(var) => Some(var),
                 TypeVarLookup::UnpackedKwargs => None,
                 TypeVarLookup::Unresolved => Some(TypeVar {
-                    name: &name.id,
+                    name: name.id(),
                     restriction: None,
                     kind: TypeParamKind::TypeVar,
                     default: None,
@@ -203,7 +201,7 @@ pub(crate) fn non_pep695_type_alias_type(checker: &Checker, stmt: &StmtAssign) {
     create_diagnostic(
         checker,
         stmt.into(),
-        &target_name.id,
+        target_name.id(),
         &vars,
         TypeAliasKind::TypeAliasType,
         &unwrapped_call_argument(
@@ -217,17 +215,14 @@ pub(crate) fn non_pep695_type_alias_type(checker: &Checker, stmt: &StmtAssign) {
 }
 
 /// UP040
-pub(crate) fn non_pep695_type_alias(checker: &Checker, stmt: &StmtAnnAssign) {
+pub(crate) fn non_pep695_type_alias(checker: &Checker, stmt: StmtAnnAssign<'_>) {
     if checker.target_version() < PythonVersion::PY312 {
         return;
     }
 
-    let StmtAnnAssign {
-        target,
-        annotation,
-        value,
-        ..
-    } = stmt;
+    let target = stmt.target();
+    let annotation = stmt.annotation();
+    let value = stmt.value();
 
     if !checker
         .semantic()
@@ -236,9 +231,10 @@ pub(crate) fn non_pep695_type_alias(checker: &Checker, stmt: &StmtAnnAssign) {
         return;
     }
 
-    let Expr::Name(ExprName { id: name, .. }) = target.as_ref() else {
+    let ExprKind::Name(name_node) = target.classify() else {
         return;
     };
+    let name = name_node.id();
 
     let Some(value) = value else {
         return;
@@ -257,7 +253,7 @@ pub(crate) fn non_pep695_type_alias(checker: &Checker, stmt: &StmtAnnAssign) {
         .collect::<Vec<_>>();
 
     let range_with_parentheses =
-        parenthesized_range(value.into(), stmt.into(), checker.tokens()).unwrap_or(value.range());
+        parenthesized_range(value, stmt.into(), checker.tokens()).unwrap_or(value.range());
 
     create_diagnostic(
         checker,
@@ -272,8 +268,8 @@ pub(crate) fn non_pep695_type_alias(checker: &Checker, stmt: &StmtAnnAssign) {
 /// Generate a [`Diagnostic`] for a non-PEP 695 type alias or type alias type.
 fn create_diagnostic(
     checker: &Checker,
-    stmt: StmtRef,
-    name: &Name,
+    stmt: Stmt<'_>,
+    name: &str,
     type_vars: &[TypeVar],
     type_alias_kind: TypeAliasKind,
     value_source: &str,

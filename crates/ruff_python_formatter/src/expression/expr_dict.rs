@@ -1,5 +1,5 @@
 use ruff_formatter::{format_args, write};
-use ruff_python_ast::{AnyNodeRef, DictItem, Expr, ExprDict};
+use ruff_python_ast::{DictItem, Expr, ExprDict, SyntaxNode};
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::comments::{SourceComment, dangling_comments, leading_comments};
@@ -11,13 +11,9 @@ use crate::prelude::*;
 #[derive(Default)]
 pub struct FormatExprDict;
 
-impl FormatNodeRule<ExprDict> for FormatExprDict {
-    fn fmt_fields(&self, item: &ExprDict, f: &mut PyFormatter) -> FormatResult<()> {
-        let ExprDict {
-            range: _,
-            node_index: _,
-            items,
-        } = item;
+impl FormatNodeRule<ruff_python_ast::kind::ExprDict> for FormatExprDict {
+    fn fmt_fields(&self, item: ExprDict<'_>, f: &mut PyFormatter) -> FormatResult<()> {
+        let items = item.items();
 
         let comments = f.context().comments().clone();
         let dangling = comments.dangling(item);
@@ -63,10 +59,10 @@ impl FormatNodeRule<ExprDict> for FormatExprDict {
     }
 }
 
-impl NeedsParentheses for ExprDict {
+impl NeedsParentheses for ExprDict<'_> {
     fn needs_parentheses(
         &self,
-        _parent: AnyNodeRef,
+        _parent: SyntaxNode,
         _context: &PyFormatContext,
     ) -> OptionalParentheses {
         OptionalParentheses::Never
@@ -75,16 +71,16 @@ impl NeedsParentheses for ExprDict {
 
 #[derive(Debug)]
 struct KeyValuePair<'a> {
-    key: &'a Option<Expr>,
-    value: &'a Expr,
+    key: Option<Expr<'a>>,
+    value: Expr<'a>,
     comments: &'a [SourceComment],
 }
 
 impl<'a> KeyValuePair<'a> {
-    fn new(item: &'a DictItem) -> Self {
+    fn new(item: DictItem<'a>) -> Self {
         Self {
-            key: &item.key,
-            value: &item.value,
+            key: item.key,
+            value: item.value,
             comments: &[],
         }
     }

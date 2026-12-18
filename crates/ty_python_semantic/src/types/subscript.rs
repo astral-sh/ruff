@@ -300,7 +300,7 @@ impl<'db> SubscriptError<'db> {
     pub(crate) fn report_diagnostics(
         &self,
         context: &InferContext<'db, '_>,
-        subscript: &ast::ExprSubscript,
+        subscript: ast::ExprSubscript<'_>,
     ) {
         let mut cached_receiver = None;
         for error in &self.errors {
@@ -328,11 +328,11 @@ impl<'db> SubscriptErrorKind<'db> {
     fn report_diagnostic(
         &self,
         context: &InferContext<'db, '_>,
-        subscript: &ast::ExprSubscript,
+        subscript: ast::ExprSubscript<'_>,
         cached_receiver: &mut Option<SubscriptedType<'db>>,
     ) {
-        let value_node = subscript.value.as_ref();
-        let slice_node = subscript.slice.as_ref();
+        let value_node = subscript.value();
+        let slice_node = subscript.slice();
         let db = context.db();
         let env = context.program_environment();
         match self {
@@ -362,12 +362,10 @@ impl<'db> SubscriptErrorKind<'db> {
                     ));
                     let value_type = alias.raw_value_type(db);
                     if value_type.is_specialized_generic(db) {
-                        diagnostic.annotate(context.secondary(&*subscript.value).message(
-                            format_args!(
-                                "Alias to `{}`, which is already specialized",
-                                value_type.display(db, env)
-                            ),
-                        ));
+                        diagnostic.annotate(context.secondary(value_node).message(format_args!(
+                            "Alias to `{}`, which is already specialized",
+                            value_type.display(db, env)
+                        )));
                     }
                 }
             }

@@ -1,5 +1,6 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
-use ruff_python_ast::{self as ast, Expr};
+use ruff_python_ast::{self as ast, Expr, ExprKind};
+
 use ruff_python_semantic::analyze::logging;
 use ruff_python_stdlib::logging::LoggingLevel;
 use ruff_text_size::Ranged;
@@ -96,7 +97,7 @@ impl Violation for LoggingTooManyArguments {
 
 /// PLE1205
 /// PLE1206
-pub(crate) fn logging_call(checker: &Checker, call: &ast::ExprCall) {
+pub(crate) fn logging_call(checker: &Checker, call: &ast::ExprCallFields<'_>) {
     let mut first = None;
     let mut num_positional = 0;
     for argument in call.arguments.iter_source_order() {
@@ -109,24 +110,23 @@ pub(crate) fn logging_call(checker: &Checker, call: &ast::ExprCall) {
         }
     }
 
-    match call.func.as_ref() {
-        Expr::Attribute(ast::ExprAttribute { attr, .. }) => {
-            if LoggingLevel::from_attribute(attr).is_none() {
+    match call.func.classify() {
+        ExprKind::Attribute(expr_attribute) => {
+            let attr = expr_attribute.attr();
+
+            if LoggingLevel::from_attribute(attr.as_str()).is_none() {
                 return;
             }
             if !logging::is_logger_candidate(
-                &call.func,
+                call.func,
                 checker.semantic(),
                 &checker.settings().logger_objects,
             ) {
                 return;
             }
         }
-        Expr::Name(_) => {
-            let Some(qualified_name) = checker
-                .semantic()
-                .resolve_qualified_name(call.func.as_ref())
-            else {
+        ExprKind::Name(_) => {
+            let Some(qualified_name) = checker.semantic().resolve_qualified_name(call.func) else {
                 return;
             };
             let ["logging", attribute] = qualified_name.segments() else {
@@ -139,7 +139,10 @@ pub(crate) fn logging_call(checker: &Checker, call: &ast::ExprCall) {
         _ => return,
     }
 
-    let Some(Expr::StringLiteral(ast::ExprStringLiteral { value, .. })) = first else {
+    let Some(value) = first
+        .and_then(Expr::as_string_literal_expr)
+        .map(ast::ExprStringLiteral::value)
+    else {
         return;
     };
 

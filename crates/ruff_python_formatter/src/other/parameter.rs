@@ -7,18 +7,12 @@ use crate::prelude::*;
 #[derive(Default)]
 pub struct FormatParameter;
 
-impl FormatNodeRule<Parameter> for FormatParameter {
-    fn fmt_fields(&self, item: &Parameter, f: &mut PyFormatter) -> FormatResult<()> {
-        let Parameter {
-            range: _,
-            node_index: _,
-            kind,
-            name,
-            annotation,
-            default,
-        } = item;
+impl FormatNodeRule<ruff_python_ast::kind::Parameter> for FormatParameter {
+    fn fmt_fields(&self, item: Parameter<'_>, f: &mut PyFormatter) -> FormatResult<()> {
+        let name = item.name();
+        let annotation = item.annotation();
 
-        match kind {
+        match item.kind() {
             ParameterKind::Vararg => token("*").fmt(f)?,
             ParameterKind::Kwarg => token("**").fmt(f)?,
             ParameterKind::PositionalOnly
@@ -28,11 +22,11 @@ impl FormatNodeRule<Parameter> for FormatParameter {
 
         name.format().fmt(f)?;
 
-        if let Some(annotation) = annotation.as_deref() {
+        if let Some(annotation) = annotation {
             token(":").fmt(f)?;
 
             if f.context().comments().has_leading(annotation)
-                && !f.context().is_expression_parenthesized(annotation.into())
+                && !f.context().is_expression_parenthesized(annotation)
             {
                 hard_line_break().fmt(f)?;
             } else {
@@ -42,7 +36,7 @@ impl FormatNodeRule<Parameter> for FormatParameter {
             annotation.format().fmt(f)?;
         }
 
-        if let Some(default) = default {
+        if let Some(default) = item.default() {
             let spacing = annotation.is_some().then_some(space());
             write!(f, [spacing, token("=")])?;
 
