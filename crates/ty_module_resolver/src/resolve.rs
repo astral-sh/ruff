@@ -1729,7 +1729,8 @@ fn is_legacy_namespace_package(
     )
 }
 
-/// Recognizes these top-level legacy namespace declarations.
+/// Recognizes legacy namespace declarations at the top level or nested in `if` and `try` blocks.
+///
 /// ```python
 /// __path__ = pkgutil.extend_path(__path__, __name__)
 /// ```
@@ -1767,10 +1768,33 @@ fn has_legacy_namespace_declaration(db: &dyn Db, init: PythonFile<'_>) -> bool {
     // but hey, this is better than nothing!
     let parsed = ruff_db::parsed::parsed_module(db, init);
     let module = parsed.load(db);
-    let suite = module.suite();
+    suite_declares_namespace(module.suite())
+}
+
+/// Checks for a namespace declaration in any branch without evaluating conditions or
+/// determining which imports will succeed.
+fn suite_declares_namespace(suite: &[ast::Stmt]) -> bool {
     suite.iter().enumerate().any(|(index, stmt)| match stmt {
         ast::Stmt::Assign(assign) => is_pkgutil_extend_path(assign, &suite[..index]),
         ast::Stmt::Expr(stmt) => is_pkg_resources_declare_namespace(&stmt.value),
+        ast::Stmt::If(stmt) => {
+            suite_declares_namespace(&stmt.body)
+                || stmt
+                    .elif_else_clauses
+                    .iter()
+                    .any(|clause| suite_declares_namespace(&clause.body))
+        }
+        ast::Stmt::Try(stmt) => {
+            suite_declares_namespace(&stmt.body)
+                || stmt
+                    .handlers
+                    .iter()
+                    .any(|ast::ExceptHandler::ExceptHandler(handler)| {
+                        suite_declares_namespace(&handler.body)
+                    })
+                || suite_declares_namespace(&stmt.orelse)
+                || suite_declares_namespace(&stmt.finalbody)
+        }
         _ => false,
     })
 }
@@ -1853,7 +1877,7 @@ enum PkgutilImport {
 
 /// Checks whether the most recent import of `local` binds it to `pkgutil` or `pkgutil.extend_path`.
 ///
-/// Scans the preceding top-level statements backwards, matching imports by their local name.
+/// Scans preceding statements in the same suite backwards, matching imports by their local name.
 /// Returns `None` if a compound statement, a wildcard import, or a statement that assigns to
 /// or deletes `local` intervenes.
 fn pkgutil_import(local: &str, preceding: &[ast::Stmt]) -> Option<PkgutilImport> {
@@ -2072,6 +2096,25 @@ mod tests {
     }
 
     #[test]
+    fn nested_namespace_declaration_extends_package_path() {
+        let db = package_with_child_in_site_packages(
+            r#"
+            if enable_plugins:
+                try:
+                    __import__("pkg_resources").declare_namespace(__name__)
+                except ImportError:
+                    pass
+            "#,
+        );
+
+        db.assert_package_directories(
+            "package",
+            Runtime,
+            Some(&["/src/package", "/site-packages/package"]),
+        );
+    }
+
+    #[test]
     fn extend_path_from_another_module_keeps_package_regular() {
         let db = package_with_child_in_site_packages(
             "
@@ -2111,6 +2154,22 @@ mod tests {
                 print(__path__)
 
             __path__ = extend_path(__path__, __name__)
+            ",
+        );
+
+        db.assert_package_directories("package", Runtime, Some(&["/src/package"]));
+    }
+
+    #[test]
+    fn extend_path_lookup_does_not_cross_branches() {
+        let db = package_with_child_in_site_packages(
+            "
+            from other_pkg import extend_path
+
+            if use_pkgutil:
+                from pkgutil import extend_path
+            else:
+                __path__ = extend_path(__path__, __name__)
             ",
         );
 

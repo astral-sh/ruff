@@ -227,6 +227,65 @@ reveal_type(left)  # revealed: Literal[1]
 reveal_type(right)  # revealed: Literal[2]
 ```
 
+## Falling back to `pkgutil` when `pkg_resources` is unavailable
+
+`namespace.left` lives under `/first` and `namespace.right` under `/second`. To resolve both
+imports, ty needs to recognize a namespace declaration in each `__init__.py`.
+
+```toml
+[environment]
+extra-paths = ["/first", "/second"]
+```
+
+`/first/namespace/__init__.py`:
+
+```py
+try:
+    __import__("pkg_resources").declare_namespace(__name__)
+except ImportError:
+    import pkgutil
+
+    __path__ = pkgutil.extend_path(__path__, __name__)
+```
+
+`/first/namespace/left.py`:
+
+```py
+value = 1
+```
+
+ty recognizes the `__import__` form of `declare_namespace` in the first `try` block. In the second
+`__init__.py`, the only declaration ty recognizes is the `extend_path` call in the `except` block.
+
+`/second/namespace/__init__.py`:
+
+```py
+try:
+    import pkg_resources
+
+    pkg_resources.declare_namespace(__name__)
+except ImportError:
+    from pkgutil import extend_path
+
+    __path__ = extend_path(__path__, __name__)
+```
+
+`/second/namespace/right.py`:
+
+```py
+value = 2
+```
+
+`test.py`:
+
+```py
+from namespace.left import value as left
+from namespace.right import value as right
+
+reveal_type(left)  # revealed: Literal[1]
+reveal_type(right)  # revealed: Literal[2]
+```
+
 ## Normalized module identifiers
 
 Python normalizes identifiers with NFKC, so a namespace declaration can refer to `pkgutil` without
