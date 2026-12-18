@@ -1,0 +1,160 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/fmtonoff_in_fstring_expression.py
+---
+## Input
+
+```python
+# `# fmt: off` in the expression of an f-string field with `=` or a t-string field.
+# Python keeps the source there as text, so the comment stays where it is.
+
+x = f"{a
+    # fmt: off
+=}"
+
+x = f"{a + b  # comment
+    # fmt: off
+    =  }"
+
+x = f"{a=
+    # fmt: off
+    !r:>10}"
+
+x = f"{[a,
+        # fmt: off
+        b]=}"
+
+x = f"{f'{b
+    # fmt: off
+    + c}'=}"
+
+
+def f():
+    return f"""{
+        # fmt: off
+        a,  b
+    =}"""
+
+
+x = t"{a
+    # fmt: off
+    + b}"
+
+x = t"{a
+    # fmt: off
+    !r}"
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -29,10 +29,13 @@
+     =}"""
+ 
+ 
+-x = t"{a
++x = t"{
++    a
+     # fmt: off
+-    + b}"
++    + b
++}"
+ 
+-x = t"{a
++x = t"{
++    a!r
+     # fmt: off
+-    !r}"
++}"
+```
+
+## Ruff Output
+
+```python
+# `# fmt: off` in the expression of an f-string field with `=` or a t-string field.
+# Python keeps the source there as text, so the comment stays where it is.
+
+x = f"{a
+    # fmt: off
+=}"
+
+x = f"{a + b  # comment
+    # fmt: off
+    =  }"
+
+x = f"{a=
+    # fmt: off
+    !r:>10}"
+
+x = f"{[a,
+        # fmt: off
+        b]=}"
+
+x = f"{f'{b
+    # fmt: off
+    + c}'=}"
+
+
+def f():
+    return f"""{
+        # fmt: off
+        a,  b
+    =}"""
+
+
+x = t"{
+    a
+    # fmt: off
+    + b
+}"
+
+x = t"{
+    a!r
+    # fmt: off
+}"
+```
+
+## Black Output
+
+```python
+# `# fmt: off` in the expression of an f-string field with `=` or a t-string field.
+# Python keeps the source there as text, so the comment stays where it is.
+
+x = f"{a
+    # fmt: off
+=}"
+
+x = f"{a + b  # comment
+    # fmt: off
+    =  }"
+
+x = f"{a=
+    # fmt: off
+    !r:>10}"
+
+x = f"{[a,
+        # fmt: off
+        b]=}"
+
+x = f"{f'{b
+    # fmt: off
+    + c}'=}"
+
+
+def f():
+    return f"""{
+        # fmt: off
+        a,  b
+    =}"""
+
+
+x = t"{a
+    # fmt: off
+    + b}"
+
+x = t"{a
+    # fmt: off
+    !r}"
+```

@@ -1,0 +1,168 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/miscellaneous/fmtonoff_without_fmt_on_before_single_item.py
+---
+## Input
+
+```python
+x = [
+    # fmt: off
+    1
+]
+
+x: Final[
+    # fmt: off
+    str
+] = "a"
+
+x = f(
+    # fmt: off
+    'a'
+      # comment
+)
+
+assert (
+    # fmt: off
+    a
+), "message"
+
+from a import (
+    # fmt: off
+    b
+)
+
+x = [
+    # fmt: off
+    1
+]
+# fmt: on
+y  =  2
+
+
+def f():
+    if x:
+        return [
+            # fmt: off
+            1
+        ]
+    return  None
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -10,8 +10,8 @@
+ 
+ x = f(
+     # fmt: off
+-    'a'
+-      # comment
++    "a"
++    # comment
+ )
+ 
+ assert (
+@@ -21,7 +21,7 @@
+ 
+ from a import (
+     # fmt: off
+-    b
++    b,
+ )
+ 
+ x = [
+```
+
+## Ruff Output
+
+```python
+x = [
+    # fmt: off
+    1
+]
+
+x: Final[
+    # fmt: off
+    str
+] = "a"
+
+x = f(
+    # fmt: off
+    "a"
+    # comment
+)
+
+assert (
+    # fmt: off
+    a
+), "message"
+
+from a import (
+    # fmt: off
+    b,
+)
+
+x = [
+    # fmt: off
+    1
+]
+# fmt: on
+y = 2
+
+
+def f():
+    if x:
+        return [
+            # fmt: off
+            1
+        ]
+    return None
+```
+
+## Black Output
+
+```python
+x = [
+    # fmt: off
+    1
+]
+
+x: Final[
+    # fmt: off
+    str
+] = "a"
+
+x = f(
+    # fmt: off
+    'a'
+      # comment
+)
+
+assert (
+    # fmt: off
+    a
+), "message"
+
+from a import (
+    # fmt: off
+    b
+)
+
+x = [
+    # fmt: off
+    1
+]
+# fmt: on
+y = 2
+
+
+def f():
+    if x:
+        return [
+            # fmt: off
+            1
+        ]
+    return None
+```

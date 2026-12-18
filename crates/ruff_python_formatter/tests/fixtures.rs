@@ -1,5 +1,5 @@
 use crate::normalizer::Normalizer;
-use anyhow::anyhow;
+use anyhow::{Context, anyhow, ensure};
 use datatest_stable::Utf8Path;
 use insta::assert_snapshot;
 use ruff_db::diagnostic::render::{FullRenderer, Renderer};
@@ -36,6 +36,45 @@ fn snapshot_input_file_for_test(root: &str, test_name: &str) -> String {
     )
 }
 
+/// Parses Black's repeated `--line-ranges=START-END` and `--line-ranges START-END` flags.
+fn black_line_ranges(content: &str) -> anyhow::Result<Vec<TextRange>> {
+    let first_line = content.lines().next().unwrap_or_default();
+    let Some(flags) = first_line.strip_prefix("# flags:") else {
+        return Ok(Vec::new());
+    };
+
+    let line_index = LineIndex::from_source_text(content);
+    let mut ranges = Vec::new();
+    let mut flags = flags.split_ascii_whitespace();
+    while let Some(flag) = flags.next() {
+        let lines = if flag == "--line-ranges" {
+            flags
+                .next()
+                .context("Expected START-END after --line-ranges")?
+        } else if let Some(lines) = flag.strip_prefix("--line-ranges=") {
+            lines
+        } else {
+            continue;
+        };
+
+        let (lower, upper) = lines
+            .split_once('-')
+            .context("Expected START-END for --line-ranges")?;
+        let lower = lower.parse::<OneIndexed>()?;
+        let upper = upper.parse::<OneIndexed>()?;
+        ensure!(lower <= upper, "Reversed line range: {lines}");
+        ensure!(
+            lower.get() <= line_index.line_count(),
+            "Line range starts past the end of the file: {lines}"
+        );
+        ranges.push(TextRange::new(
+            line_index.line_start(lower, content),
+            line_index.line_end(upper, content),
+        ));
+    }
+    Ok(ranges)
+}
+
 #[expect(clippy::needless_pass_by_value)]
 fn black_compatibility(input_path: &Utf8Path, content: String) -> datatest_stable::Result<()> {
     let root = "./resources/test/fixtures/black";
@@ -53,56 +92,30 @@ fn black_compatibility(input_path: &Utf8Path, content: String) -> datatest_stabl
         PyFormatOptions::from_extension(input_path.as_std_path())
     };
 
-    let first_line = content.lines().next().unwrap_or_default();
-    let formatted_code =
-        if first_line.starts_with("# flags:") && first_line.contains("--line-ranges=") {
-            let line_index = LineIndex::from_source_text(&content);
+    let mut ranges = black_line_ranges(&content)?;
+    let formatted_code = if ranges.is_empty() {
+        let printed = format_module_source(&content, options.clone())
+            .map_err(|err| anyhow!("Formatting to succeed but encountered error {err}"))?;
+        let formatted_code = printed.into_code();
+        ensure_stability_when_formatting_twice(&formatted_code, &options, input_path);
+        formatted_code
+    } else {
+        let mut formatted_code = content.clone();
+        // Flags can appear in any order. Apply edits from the end to keep earlier offsets valid.
+        ranges.sort_unstable_by_key(Ranged::start);
+        for range in ranges.into_iter().rev() {
+            let formatted = format_range(&content, range, options.clone()).map_err(|err| {
+                anyhow!("Range-formatting to succeed but encountered error {err}")
+            })?;
+            formatted_code.replace_range(
+                Range::<usize>::from(formatted.source_range()),
+                formatted.as_code(),
+            );
+        }
 
-            let ranges = first_line
-                .split_ascii_whitespace()
-                .filter_map(|chunk| {
-                    let (_, lines) = chunk.split_once("--line-ranges=")?;
-                    let (lower, upper) = lines.split_once('-')?;
-
-                    let lower = lower
-                        .parse::<OneIndexed>()
-                        .expect("Expected a valid line number");
-                    let upper = upper
-                        .parse::<OneIndexed>()
-                        .expect("Expected a valid line number");
-
-                    let range_start = line_index.line_start(lower, &content);
-                    let range_end = line_index.line_end(upper, &content);
-
-                    Some(TextRange::new(range_start, range_end))
-                })
-                .rev();
-
-            let mut formatted_code = content.clone();
-
-            for range in ranges {
-                let formatted = format_range(&content, range, options.clone()).map_err(|err| {
-                    anyhow!("Range-formatting to succeed but encountered error {err}")
-                })?;
-
-                let range = formatted.source_range();
-
-                formatted_code.replace_range(Range::<usize>::from(range), formatted.as_code());
-            }
-
-            // We can't do stability checks for range formatting because we don't know the updated rangs.
-
-            formatted_code
-        } else {
-            let printed = format_module_source(&content, options.clone())
-                .map_err(|err| anyhow!("Formatting to succeed but encountered error {err}"))?;
-
-            let formatted_code = printed.into_code();
-
-            ensure_stability_when_formatting_twice(&formatted_code, &options, input_path);
-
-            formatted_code
-        };
+        // We can't check stability because we don't know the updated ranges.
+        formatted_code
+    };
 
     let extension = input_path
         .extension()
@@ -119,7 +132,8 @@ fn black_compatibility(input_path: &Utf8Path, content: String) -> datatest_stabl
     // The following code mimics insta's logic generating the snapshot name for a test.
     let workspace_path = std::env::var("CARGO_MANIFEST_DIR").unwrap();
 
-    let full_snapshot_name = format!("black_compatibility@{test_name}.snap");
+    let suffix = test_name.replace(['/', '\\'], "__");
+    let full_snapshot_name = format!("black_compatibility@{suffix}.snap");
 
     let snapshot_path = Path::new(&workspace_path)
         .join("tests/snapshots")

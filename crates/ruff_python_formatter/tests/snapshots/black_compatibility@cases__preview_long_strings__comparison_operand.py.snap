@@ -1,0 +1,79 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/preview_long_strings__comparison_operand.py
+---
+## Input
+
+```python
+def check_member():
+    assert (
+        b"RuntimeError: zasnvkdifnb2rnf cannot be abcdefgh with a "
+        b"bjbkjdf dfsdf of asdfasdfs"
+    ) in proc.stderr
+
+
+def check_nonmember():
+    assert (
+        "the process could not open the requested file because "
+        "the parent directory does not exist"
+    ) not in message
+
+
+def check_short():
+    assert ("not " "found") in message
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -13,4 +13,4 @@
+ 
+ 
+ def check_short():
+-    assert "not found" in message
++    assert ("not found") in message
+```
+
+## Ruff Output
+
+```python
+def check_member():
+    assert (
+        b"RuntimeError: zasnvkdifnb2rnf cannot be abcdefgh with a "
+        b"bjbkjdf dfsdf of asdfasdfs"
+    ) in proc.stderr
+
+
+def check_nonmember():
+    assert (
+        "the process could not open the requested file because "
+        "the parent directory does not exist"
+    ) not in message
+
+
+def check_short():
+    assert ("not found") in message
+```
+
+## Black Output
+
+```python
+def check_member():
+    assert (
+        b"RuntimeError: zasnvkdifnb2rnf cannot be abcdefgh with a "
+        b"bjbkjdf dfsdf of asdfasdfs"
+    ) in proc.stderr
+
+
+def check_nonmember():
+    assert (
+        "the process could not open the requested file because "
+        "the parent directory does not exist"
+    ) not in message
+
+
+def check_short():
+    assert "not found" in message
+```
