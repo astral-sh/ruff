@@ -339,6 +339,8 @@ fn check_non_generic_overload_implementation_consistency<'db>(
         })
         .collect();
 
+    // TODO: Remove this temporary non-generic restriction once overload implementation consistency
+    // handles type-variable domains (https://github.com/astral-sh/ty/issues/3511).
     let mut signatures = implementation_signatures
         .iter()
         .flatten()
