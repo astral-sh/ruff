@@ -885,7 +885,7 @@ where
         };
 
         let has_merged_snippets = self.current_section_has_merged_snippets();
-        let has_explicit_file_paths = self.current_section_has_explicit_file_paths();
+        let has_multiple_files = self.current_section_files.len() > 1;
 
         match self.current_section_files.entry(path.clone()) {
             Entry::Vacant(entry) => {
@@ -918,7 +918,7 @@ where
                     );
                 }
 
-                if has_explicit_file_paths {
+                if has_multiple_files {
                     bail!(
                         "Merged snippets in test `{test_name}` are not allowed \
                         in the presence of other files."
@@ -931,12 +931,6 @@ where
         }
 
         Ok(())
-    }
-
-    fn current_section_has_explicit_file_paths(&self) -> bool {
-        self.current_section_files
-            .iter()
-            .any(|(path, _)| path.is_explicit())
     }
 
     fn current_section_has_merged_snippets(&self) -> bool {
@@ -1537,6 +1531,32 @@ mod tests {
 
             ```pyi
             x: int
+            ```
+            ",
+        );
+        let err = parse("file.md", &source).expect_err("Should fail to parse");
+        assert_eq!(
+            err.to_string(),
+            "Merged snippets in test `One` are not allowed in the presence of other files."
+        );
+    }
+
+    #[test]
+    fn disallow_merging_python_snippets_across_a_stub() {
+        let source = dedent(
+            "
+            # One
+
+            ```py
+            x = 1
+            ```
+
+            ```pyi
+            x: int
+            ```
+
+            ```py
+            y = 2
             ```
             ",
         );
