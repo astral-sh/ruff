@@ -18,15 +18,18 @@
 use std::collections::BTreeMap;
 
 use char_str::CharStr;
+use ruff_db::files::File;
 use ruff_db::system::{SystemPath, SystemPathBuf};
 use ruff_python_ast::PythonVersion;
 use ruff_python_ast::script::ScriptTag;
+use ruff_ranged_value::{RangedValue, ValueSource, ValueSourceGuard};
 use serde::{Deserialize, Serialize};
 use ty_module_resolver::ModuleName;
 use ty_python_core::platform::PythonPlatform;
 use ty_python_semantic::ReturnTypeInference;
 use ty_python_semantic::dependency::{
-    DependencyDistribution, DependencyMetadata, DependencyProject, DependencyProjectKind,
+    DependencyDeclaration, DependencyDistribution, DependencyMetadata, DependencyProject,
+    DependencyProjectKind,
 };
 use ty_python_semantic::lint::Level;
 
@@ -95,26 +98,41 @@ pub(crate) struct ScriptOptions {
     pub(crate) dependency_metadata: Option<DependencyMetadataFixture>,
 }
 
-#[derive(Deserialize)]
+#[derive(Default, Deserialize)]
 pub(crate) struct ScriptMetadata {
+    #[serde(default)]
+    dependencies: Vec<RangedValue<String>>,
     tool: Option<ScriptTool>,
 }
 
 impl ScriptMetadata {
-    pub(crate) fn from_source(source: &str) -> Option<Self> {
-        let tag = ScriptTag::parse(source)?;
-        toml::from_str(tag.metadata()).ok()
-    }
+    pub(crate) fn from_tag(
+        file: File,
+        tag: &ScriptTag,
+    ) -> (Option<ScriptOptions>, Box<[DependencyDeclaration]>) {
+        let metadata: Self = {
+            let _guard = ValueSourceGuard::with_source_map(
+                ValueSource::ScriptMetadata(file),
+                tag.source_map().clone(),
+            );
+            toml::from_str(tag.metadata()).unwrap_or_default()
+        };
 
-    pub(crate) fn into_options(self) -> Option<ScriptOptions> {
-        let mut options = self.tool?.ty?;
-        if let Some(fixture) = &mut options.dependency_metadata {
+        let mut options = metadata.tool.and_then(|tool| tool.ty);
+        if let Some(options) = &mut options
+            && let Some(fixture) = &mut options.dependency_metadata
+        {
             for project in &mut fixture.metadata.projects {
                 project.kind = DependencyProjectKind::Script;
             }
         }
 
-        Some(options)
+        let dependencies = metadata
+            .dependencies
+            .into_iter()
+            .filter_map(|req| DependencyDeclaration::from_requirement(&req, req.range()?))
+            .collect();
+        (options, dependencies)
     }
 }
 

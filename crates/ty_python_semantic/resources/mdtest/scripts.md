@@ -70,9 +70,9 @@ value: Missing  # error: [unresolved-reference]
 print(missing)
 ```
 
-# Invalid blocks
+# Invalid delimiters
 
-Invalid blocks do not establish script isolation, so the project configuration continues to apply.
+An invalid opening tag or an unclosed block leaves the file in the enclosing project.
 
 ## Indented opening tag
 
@@ -111,7 +111,10 @@ print(missing)
 print(missing)
 ```
 
-## Invalid TOML
+# Invalid TOML
+
+When the delimiters are valid, ty recognizes the script even if the TOML is invalid. The script
+inherits the enclosing project's rules and analysis settings but keeps its dependencies separate.
 
 ```py
 # /// script
