@@ -37,6 +37,7 @@ def _(target: int):
 
 ```py
 from collections.abc import Sequence
+from typing_extensions import Unpack
 
 def sequence_star_pattern_is_exhaustive(paths: list[int]) -> None:
     match paths:
@@ -68,6 +69,51 @@ def sequence_prefix_star_pattern_is_not_catch_all(paths: Sequence[str]) -> None:
 
     # The failed length checks are not retained for a sequence whose length can change.
     reveal_type(paths)  # revealed: Sequence[str]
+
+def empty_then_nonempty(xs: tuple[int, ...]) -> int:
+    match xs:
+        case []:
+            return 0
+        case [head, *tail]:
+            return head
+
+def nonempty_then_empty(xs: tuple[int, ...]) -> int:
+    match xs:
+        case [*rest, last]:
+            return last
+        case []:
+            return 0
+
+def known_nonempty(xs: tuple[int, Unpack[tuple[int, ...]]]) -> int:
+    match xs:
+        case [head, *_]:
+            return head
+
+def missing_empty(xs: tuple[int, ...]) -> int:  # error: [invalid-implicit-return]
+    match xs:
+        case [head, *_]:
+            return head
+
+def missing_singleton(xs: tuple[int, ...]) -> int:  # error: [invalid-implicit-return]
+    match xs:
+        case []:
+            return 0
+        case [first, *_, last]:
+            return first + last
+
+def refutable_head(xs: tuple[int, ...]) -> int:  # error: [invalid-implicit-return]
+    match xs:
+        case []:
+            return 0
+        case [0, *_]:
+            return 1
+
+def guarded_nonempty(xs: tuple[int, ...]) -> int:  # error: [invalid-implicit-return]
+    match xs:
+        case []:
+            return 0
+        case [head, *_] if head > 0:
+            return head
 
 def normalize_version(
     version: str | tuple[int, int] | tuple[int, int, int],

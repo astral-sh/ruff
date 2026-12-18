@@ -1236,9 +1236,9 @@ impl ExactTuplePatternExpansionBudget {
     }
 }
 
-/// Return the part of an exact fixed-length tuple that can remain after a sequence pattern fails.
+/// Return the part of an exact tuple that can remain after a sequence pattern fails.
 ///
-/// A pattern fails if any aligned element pattern fails. Represent that as a union with one tuple
+/// A fixed-length pattern fails if any aligned element pattern fails. Represent that as a union with one tuple
 /// alternative per element. Large expansions and gradual tuples keep the synthesized-protocol
 /// representation used by the general fallthrough path.
 fn exact_tuple_sequence_pattern_fallthrough_type<'db>(
@@ -1248,13 +1248,28 @@ fn exact_tuple_sequence_pattern_fallthrough_type<'db>(
     subject_ty: Type<'db>,
     budget: &mut ExactTuplePatternExpansionBudget,
 ) -> Result<Option<Type<'db>>, ()> {
-    if kind.split_around_star().is_some() {
-        return Ok(None);
-    }
-
     let Some(tuple) = subject_ty.exact_tuple_instance_spec(db) else {
         return Ok(None);
     };
+
+    if let Some((prefix, suffix)) = kind.split_around_star() {
+        // A capture on either side of the star matches every nonempty tuple.
+        if tuple.len().is_variable()
+            && matches!(
+                (prefix, suffix),
+                ([PatternPredicateKind::As(None, _)], [])
+                    | ([], [PatternPredicateKind::As(None, _)])
+            )
+        {
+            return Ok(Some(if tuple.len().minimum() == 0 {
+                Type::empty_tuple(db, env)
+            } else {
+                Type::Never
+            }));
+        }
+        return Ok(None);
+    }
+
     let Some(tuple) = tuple.as_fixed_length() else {
         return Ok(None);
     };
