@@ -504,7 +504,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::ModModule);
         self.ast.validate_list(body);
         row.set_mod_module_body(body);
-        self.push(row, range)
+        // SAFETY: The row uses the ModModule layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ModModule<'a> {
@@ -545,7 +550,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::ModExpression);
         self.validate_child::<crate::kind::Expr, false>(split_words(body)[0]);
         row.set_mod_expression_body(split_words(body)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ModExpression layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ModExpression<'a> {
@@ -616,7 +626,13 @@ impl Builder {
             split_words(body)[0],
             split_words(body)[1],
         ]);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtFunctionDef layout.
+        // The checks above validate its references in this arena.
+        // The complete record was appended at the stored offset.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtFunctionDef<'a> {
@@ -737,7 +753,13 @@ impl Builder {
             split_words(body)[0],
             split_words(body)[1],
         ]);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtClassDef layout.
+        // The checks above validate its references in this arena.
+        // The complete record was appended at the stored offset.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtClassDef<'a> {
@@ -829,7 +851,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::StmtReturn);
         self.validate_child::<crate::kind::Expr, true>(split_words(value)[0]);
         row.set_stmt_return_value(split_words(value)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtReturn layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtReturn<'a> {
@@ -873,7 +900,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::StmtDelete);
         self.ast.validate_list(targets);
         row.set_stmt_delete_targets(targets);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtDelete layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtDelete<'a> {
@@ -920,7 +952,12 @@ impl Builder {
         row.set_stmt_type_alias_type_params(split_words(type_params)[0]);
         self.validate_child::<crate::kind::Expr, false>(split_words(value)[0]);
         row.set_stmt_type_alias_value(split_words(value)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtTypeAlias layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtTypeAlias<'a> {
@@ -981,7 +1018,12 @@ impl Builder {
         row.set_stmt_assign_targets(targets);
         self.validate_child::<crate::kind::Expr, false>(split_words(value)[0]);
         row.set_stmt_assign_value(split_words(value)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtAssign layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtAssign<'a> {
@@ -1034,7 +1076,12 @@ impl Builder {
         row.set_stmt_aug_assign_op(op.to_le_bytes()[0]);
         self.validate_child::<crate::kind::Expr, false>(split_words(value)[0]);
         row.set_stmt_aug_assign_value(split_words(value)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtAugAssign layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtAugAssign<'a> {
@@ -1095,7 +1142,12 @@ impl Builder {
         self.validate_child::<crate::kind::Expr, true>(split_words(value)[0]);
         row.set_stmt_ann_assign_value(split_words(value)[0]);
         row.set_stmt_ann_assign_simple(simple.to_le_bytes()[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtAnnAssign layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtAnnAssign<'a> {
@@ -1174,7 +1226,13 @@ impl Builder {
             split_words(orelse)[0],
             split_words(orelse)[1],
         ]);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtFor layout.
+        // The checks above validate its references in this arena.
+        // The complete record was appended at the stored offset.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtFor<'a> {
@@ -1273,7 +1331,13 @@ impl Builder {
             split_words(orelse)[0],
             split_words(orelse)[1],
         ]);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtWhile layout.
+        // The checks above validate its references in this arena.
+        // The complete record was appended at the stored offset.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtWhile<'a> {
@@ -1356,7 +1420,13 @@ impl Builder {
             split_words(elif_else_clauses)[0],
             split_words(elif_else_clauses)[1],
         ]);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtIf layout.
+        // The checks above validate its references in this arena.
+        // The complete record was appended at the stored offset.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtIf<'a> {
@@ -1436,7 +1506,13 @@ impl Builder {
         self.ast
             .extra
             .extend([split_words(body)[0], split_words(body)[1]]);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtWith layout.
+        // The checks above validate its references in this arena.
+        // The complete record was appended at the stored offset.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtWith<'a> {
@@ -1506,7 +1582,12 @@ impl Builder {
         row.set_stmt_match_subject(split_words(subject)[0]);
         self.ast.validate_list(cases);
         row.set_stmt_match_cases(cases);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtMatch layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtMatch<'a> {
@@ -1557,7 +1638,12 @@ impl Builder {
         row.set_stmt_raise_exc(split_words(exc)[0]);
         self.validate_child::<crate::kind::Expr, true>(split_words(cause)[0]);
         row.set_stmt_raise_cause(split_words(cause)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtRaise layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtRaise<'a> {
@@ -1626,7 +1712,13 @@ impl Builder {
             split_words(finalbody)[0],
             split_words(finalbody)[1],
         ]);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtTry layout.
+        // The checks above validate its references in this arena.
+        // The complete record was appended at the stored offset.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtTry<'a> {
@@ -1711,7 +1803,12 @@ impl Builder {
         row.set_stmt_assert_test(split_words(test)[0]);
         self.validate_child::<crate::kind::Expr, true>(split_words(msg)[0]);
         row.set_stmt_assert_msg(split_words(msg)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtAssert layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtAssert<'a> {
@@ -1764,7 +1861,12 @@ impl Builder {
         self.ast.validate_list(names);
         row.set_stmt_import_names(names);
         row.set_stmt_import_is_lazy(is_lazy.to_le_bytes()[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtImport layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtImport<'a> {
@@ -1820,7 +1922,13 @@ impl Builder {
         self.ast
             .extra
             .extend([split_words(names)[0], split_words(names)[1]]);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtImportFrom layout.
+        // The checks above validate its references in this arena.
+        // The complete record was appended at the stored offset.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtImportFrom<'a> {
@@ -1895,7 +2003,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::StmtGlobal);
         self.ast.validate_list(names);
         row.set_stmt_global_names(names);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtGlobal layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtGlobal<'a> {
@@ -1936,7 +2049,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::StmtNonlocal);
         self.ast.validate_list(names);
         row.set_stmt_nonlocal_names(names);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtNonlocal layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtNonlocal<'a> {
@@ -1977,7 +2095,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::StmtExpr);
         self.validate_child::<crate::kind::Expr, false>(split_words(value)[0]);
         row.set_stmt_expr_value(split_words(value)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtExpr layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtExpr<'a> {
@@ -2015,7 +2138,11 @@ impl Builder {
         []: [u64; 0],
     ) -> BuildId<crate::kind::StmtPass> {
         let row = Row::new(NodeKind::StmtPass);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtPass layout.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl NodeType for crate::kind::StmtBreak {
@@ -2044,7 +2171,11 @@ impl Builder {
         []: [u64; 0],
     ) -> BuildId<crate::kind::StmtBreak> {
         let row = Row::new(NodeKind::StmtBreak);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtBreak layout.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl NodeType for crate::kind::StmtContinue {
@@ -2073,7 +2204,11 @@ impl Builder {
         []: [u64; 0],
     ) -> BuildId<crate::kind::StmtContinue> {
         let row = Row::new(NodeKind::StmtContinue);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtContinue layout.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl NodeType for crate::kind::StmtIpyEscapeCommand {
@@ -2106,7 +2241,11 @@ impl Builder {
         let mut row = Row::new(NodeKind::StmtIpyEscapeCommand);
         row.set_stmt_ipy_escape_command_kind(kind.to_le_bytes()[0]);
         row.set_stmt_ipy_escape_command_value(value);
-        self.push(row, range)
+        // SAFETY: The row uses the StmtIpyEscapeCommand layout.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StmtIpyEscapeCommand<'a> {
@@ -2152,7 +2291,12 @@ impl Builder {
         row.set_expr_bool_op_op(op.to_le_bytes()[0]);
         self.ast.validate_list(values);
         row.set_expr_bool_op_values(values);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprBoolOp layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprBoolOp<'a> {
@@ -2201,7 +2345,12 @@ impl Builder {
         row.set_expr_named_target(split_words(target)[0]);
         self.validate_child::<crate::kind::Expr, false>(split_words(value)[0]);
         row.set_expr_named_value(split_words(value)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprNamed layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprNamed<'a> {
@@ -2254,7 +2403,12 @@ impl Builder {
         row.set_expr_bin_op_op(op.to_le_bytes()[0]);
         self.validate_child::<crate::kind::Expr, false>(split_words(right)[0]);
         row.set_expr_bin_op_right(split_words(right)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprBinOp layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprBinOp<'a> {
@@ -2309,7 +2463,12 @@ impl Builder {
         row.set_expr_unary_op_op(op.to_le_bytes()[0]);
         self.validate_child::<crate::kind::Expr, false>(split_words(operand)[0]);
         row.set_expr_unary_op_operand(split_words(operand)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprUnaryOp layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprUnaryOp<'a> {
@@ -2358,7 +2517,12 @@ impl Builder {
         row.set_expr_lambda_parameters(split_words(parameters)[0]);
         self.validate_child::<crate::kind::Expr, false>(split_words(body)[0]);
         row.set_expr_lambda_body(split_words(body)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprLambda layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprLambda<'a> {
@@ -2415,7 +2579,12 @@ impl Builder {
         row.set_expr_if_body(split_words(body)[0]);
         self.validate_child::<crate::kind::Expr, false>(split_words(orelse)[0]);
         row.set_expr_if_orelse(split_words(orelse)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprIf layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprIf<'a> {
@@ -2468,9 +2637,14 @@ impl Builder {
         [items]: [u64; 1],
     ) -> BuildId<crate::kind::ExprDict> {
         let mut row = Row::new(NodeKind::ExprDict);
-        self.ast.validate_list(items);
+        self.ast.validate_dict_items(items);
         row.set_expr_dict_items(items);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprDict layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprDict<'a> {
@@ -2511,7 +2685,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::ExprSet);
         self.ast.validate_list(elts);
         row.set_expr_set_elts(elts);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprSet layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprSet<'a> {
@@ -2555,7 +2734,12 @@ impl Builder {
         row.set_expr_list_comp_elt(split_words(elt)[0]);
         self.ast.validate_list(generators);
         row.set_expr_list_comp_generators(generators);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprListComp layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprListComp<'a> {
@@ -2606,7 +2790,12 @@ impl Builder {
         row.set_expr_set_comp_elt(split_words(elt)[0]);
         self.ast.validate_list(generators);
         row.set_expr_set_comp_generators(generators);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprSetComp layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprSetComp<'a> {
@@ -2663,7 +2852,13 @@ impl Builder {
         self.ast
             .extra
             .extend([split_words(generators)[0], split_words(generators)[1]]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprDictComp layout.
+        // The checks above validate its references in this arena.
+        // The complete record was appended at the stored offset.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprDictComp<'a> {
@@ -2740,7 +2935,12 @@ impl Builder {
         self.ast.validate_list(generators);
         row.set_expr_generator_generators(generators);
         row.set_expr_generator_parenthesized(parenthesized.to_le_bytes()[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprGenerator layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprGenerator<'a> {
@@ -2793,7 +2993,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::ExprAwait);
         self.validate_child::<crate::kind::Expr, false>(split_words(value)[0]);
         row.set_expr_await_value(split_words(value)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprAwait layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprAwait<'a> {
@@ -2834,7 +3039,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::ExprYield);
         self.validate_child::<crate::kind::Expr, true>(split_words(value)[0]);
         row.set_expr_yield_value(split_words(value)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprYield layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprYield<'a> {
@@ -2878,7 +3088,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::ExprYieldFrom);
         self.validate_child::<crate::kind::Expr, false>(split_words(value)[0]);
         row.set_expr_yield_from_value(split_words(value)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprYieldFrom layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprYieldFrom<'a> {
@@ -2924,7 +3139,13 @@ impl Builder {
         self.ast
             .extra
             .extend([split_words(operands)[0], split_words(operands)[1]]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprCompare layout.
+        // The checks above validate its references in this arena.
+        // The complete record was appended at the stored offset.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprCompare<'a> {
@@ -2995,7 +3216,12 @@ impl Builder {
         row.set_expr_call_func(split_words(func)[0]);
         self.validate_child::<crate::kind::Arguments, false>(split_words(arguments)[0]);
         row.set_expr_call_arguments(split_words(arguments)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprCall layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprCall<'a> {
@@ -3043,7 +3269,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::ExprFString);
         self.ast.validate_list(value);
         row.set_expr_f_string_value(value);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprFString layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprFString<'a> {
@@ -3086,7 +3317,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::ExprTString);
         self.ast.validate_list(value);
         row.set_expr_t_string_value(value);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprTString layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprTString<'a> {
@@ -3131,7 +3367,12 @@ impl Builder {
         row.set_expr_string_literal_value(value);
         row.set_expr_string_literal_text_offset(start);
         row.set_expr_string_literal_text_len(len);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprStringLiteral layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprStringLiteral<'a> {
@@ -3178,7 +3419,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::ExprBytesLiteral);
         self.ast.validate_list(value);
         row.set_expr_bytes_literal_value(value);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprBytesLiteral layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprBytesLiteral<'a> {
@@ -3220,7 +3466,11 @@ impl Builder {
         let (value, kind) = self.store_number(value);
         row.set_expr_number_literal_number_kind(kind as u8);
         row.set_expr_number_literal_value(value);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprNumberLiteral layout.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprNumberLiteral<'a> {
@@ -3261,7 +3511,11 @@ impl Builder {
     ) -> BuildId<crate::kind::ExprBooleanLiteral> {
         let mut row = Row::new(NodeKind::ExprBooleanLiteral);
         row.set_expr_boolean_literal_value(value.to_le_bytes()[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprBooleanLiteral layout.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl crate::ExprBooleanLiteral<'_> {
@@ -3297,7 +3551,11 @@ impl Builder {
         []: [u64; 0],
     ) -> BuildId<crate::kind::ExprNoneLiteral> {
         let row = Row::new(NodeKind::ExprNoneLiteral);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprNoneLiteral layout.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl NodeType for crate::kind::ExprEllipsisLiteral {
@@ -3326,7 +3584,11 @@ impl Builder {
         []: [u64; 0],
     ) -> BuildId<crate::kind::ExprEllipsisLiteral> {
         let row = Row::new(NodeKind::ExprEllipsisLiteral);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprEllipsisLiteral layout.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl NodeType for crate::kind::ExprAttribute {
@@ -3363,7 +3625,12 @@ impl Builder {
         self.validate_child::<crate::kind::Identifier, false>(split_words(attr)[0]);
         row.set_expr_attribute_attr(split_words(attr)[0]);
         row.set_expr_attribute_ctx(ctx.to_le_bytes()[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprAttribute layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprAttribute<'a> {
@@ -3421,7 +3688,12 @@ impl Builder {
         self.validate_child::<crate::kind::Expr, false>(split_words(slice)[0]);
         row.set_expr_subscript_slice(split_words(slice)[0]);
         row.set_expr_subscript_ctx(ctx.to_le_bytes()[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprSubscript layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprSubscript<'a> {
@@ -3476,7 +3748,12 @@ impl Builder {
         self.validate_child::<crate::kind::Expr, false>(split_words(value)[0]);
         row.set_expr_starred_value(split_words(value)[0]);
         row.set_expr_starred_ctx(ctx.to_le_bytes()[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprStarred layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprStarred<'a> {
@@ -3524,7 +3801,12 @@ impl Builder {
         self.validate_name(split_words(id)[0]);
         row.set_expr_name_id(split_words(id)[0]);
         row.set_expr_name_ctx(ctx.to_le_bytes()[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprName layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprName<'a> {
@@ -3576,7 +3858,12 @@ impl Builder {
         self.ast.validate_list(elts);
         row.set_expr_list_elts(elts);
         row.set_expr_list_ctx(ctx.to_le_bytes()[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprList layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprList<'a> {
@@ -3626,7 +3913,12 @@ impl Builder {
         row.set_expr_tuple_elts(elts);
         row.set_expr_tuple_ctx(ctx.to_le_bytes()[0]);
         row.set_expr_tuple_parenthesized(parenthesized.to_le_bytes()[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprTuple layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprTuple<'a> {
@@ -3683,7 +3975,12 @@ impl Builder {
         row.set_expr_slice_upper(split_words(upper)[0]);
         self.validate_child::<crate::kind::Expr, true>(split_words(step)[0]);
         row.set_expr_slice_step(split_words(step)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprSlice layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprSlice<'a> {
@@ -3748,7 +4045,11 @@ impl Builder {
         let mut row = Row::new(NodeKind::ExprIpyEscapeCommand);
         row.set_expr_ipy_escape_command_kind(kind.to_le_bytes()[0]);
         row.set_expr_ipy_escape_command_value(value);
-        self.push(row, range)
+        // SAFETY: The row uses the ExprIpyEscapeCommand layout.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExprIpyEscapeCommand<'a> {
@@ -3801,7 +4102,12 @@ impl Builder {
             split_words(format_spec)[0],
         );
         row.set_interpolated_element_format_spec(split_words(format_spec)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the InterpolatedElement layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::InterpolatedElement<'a> {
@@ -3862,7 +4168,11 @@ impl Builder {
     ) -> BuildId<crate::kind::InterpolatedStringLiteralElement> {
         let mut row = Row::new(NodeKind::InterpolatedStringLiteralElement);
         row.set_interpolated_string_literal_element_value(value);
-        self.push(row, range)
+        // SAFETY: The row uses the InterpolatedStringLiteralElement layout.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::InterpolatedStringLiteralElement<'a> {
@@ -3904,7 +4214,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::PatternMatchValue);
         self.validate_child::<crate::kind::Expr, false>(split_words(value)[0]);
         row.set_pattern_match_value_value(split_words(value)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the PatternMatchValue layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::PatternMatchValue<'a> {
@@ -3944,7 +4259,11 @@ impl Builder {
     ) -> BuildId<crate::kind::PatternMatchSingleton> {
         let mut row = Row::new(NodeKind::PatternMatchSingleton);
         row.set_pattern_match_singleton_value(value.to_le_bytes()[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the PatternMatchSingleton layout.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl crate::PatternMatchSingleton<'_> {
@@ -3983,7 +4302,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::PatternMatchSequence);
         self.ast.validate_list(patterns);
         row.set_pattern_match_sequence_patterns(patterns);
-        self.push(row, range)
+        // SAFETY: The row uses the PatternMatchSequence layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::PatternMatchSequence<'a> {
@@ -4024,7 +4348,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::PatternMatchMapping);
         self.ast.validate_list(items);
         row.set_pattern_match_mapping_items(items);
-        self.push(row, range)
+        // SAFETY: The row uses the PatternMatchMapping layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::PatternMatchMapping<'a> {
@@ -4068,7 +4397,12 @@ impl Builder {
         row.set_pattern_match_class_cls(split_words(cls)[0]);
         self.validate_child::<crate::kind::PatternArguments, false>(split_words(arguments)[0]);
         row.set_pattern_match_class_arguments(split_words(arguments)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the PatternMatchClass layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::PatternMatchClass<'a> {
@@ -4116,7 +4450,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::PatternMatchStar);
         self.validate_child::<crate::kind::Identifier, true>(split_words(name)[0]);
         row.set_pattern_match_star_name(split_words(name)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the PatternMatchStar layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::PatternMatchStar<'a> {
@@ -4163,7 +4502,12 @@ impl Builder {
         row.set_pattern_match_as_pattern(split_words(pattern)[0]);
         self.validate_child::<crate::kind::Identifier, true>(split_words(name)[0]);
         row.set_pattern_match_as_name(split_words(name)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the PatternMatchAs layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::PatternMatchAs<'a> {
@@ -4217,7 +4561,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::PatternMatchOr);
         self.ast.validate_list(patterns);
         row.set_pattern_match_or_patterns(patterns);
-        self.push(row, range)
+        // SAFETY: The row uses the PatternMatchOr layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::PatternMatchOr<'a> {
@@ -4258,7 +4607,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::InterpolatedStringFormatSpec);
         self.ast.validate_list(elements);
         row.set_interpolated_string_format_spec_elements(elements);
-        self.push(row, range)
+        // SAFETY: The row uses the InterpolatedStringFormatSpec layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::InterpolatedStringFormatSpec<'a> {
@@ -4302,7 +4656,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::PatternArguments);
         self.ast.validate_list(items);
         row.set_pattern_arguments_items(items);
-        self.push(row, range)
+        // SAFETY: The row uses the PatternArguments layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::PatternArguments<'a> {
@@ -4346,7 +4705,12 @@ impl Builder {
         row.set_pattern_keyword_attr(split_words(attr)[0]);
         self.validate_child::<crate::kind::Pattern, false>(split_words(pattern)[0]);
         row.set_pattern_keyword_pattern(split_words(pattern)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the PatternKeyword layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::PatternKeyword<'a> {
@@ -4405,7 +4769,13 @@ impl Builder {
         self.ast
             .extra
             .extend([split_words(ifs)[0], split_words(ifs)[1]]);
-        self.push(row, range)
+        // SAFETY: The row uses the Comprehension layout.
+        // The checks above validate its references in this arena.
+        // The complete record was appended at the stored offset.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::Comprehension<'a> {
@@ -4483,7 +4853,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::Arguments);
         self.ast.validate_list(items);
         row.set_arguments_items(items);
-        self.push(row, range)
+        // SAFETY: The row uses the Arguments layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::Arguments<'a> {
@@ -4524,7 +4899,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::Parameters);
         self.ast.validate_list(items);
         row.set_parameters_items(items);
-        self.push(row, range)
+        // SAFETY: The row uses the Parameters layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::Parameters<'a> {
@@ -4574,7 +4954,12 @@ impl Builder {
         row.set_parameter_annotation(split_words(annotation)[0]);
         self.validate_child::<crate::kind::Expr, true>(split_words(default)[0]);
         row.set_parameter_default(split_words(default)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the Parameter layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::Parameter<'a> {
@@ -4651,7 +5036,12 @@ impl Builder {
         row.set_keyword_arg(split_words(arg)[0]);
         self.validate_child::<crate::kind::Expr, false>(split_words(value)[0]);
         row.set_keyword_value(split_words(value)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the Keyword layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::Keyword<'a> {
@@ -4705,7 +5095,12 @@ impl Builder {
         row.set_alias_name(split_words(name)[0]);
         self.validate_child::<crate::kind::Identifier, true>(split_words(asname)[0]);
         row.set_alias_asname(split_words(asname)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the Alias layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::Alias<'a> {
@@ -4759,7 +5154,12 @@ impl Builder {
         row.set_with_item_context_expr(split_words(context_expr)[0]);
         self.validate_child::<crate::kind::Expr, true>(split_words(optional_vars)[0]);
         row.set_with_item_optional_vars(split_words(optional_vars)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the WithItem layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::WithItem<'a> {
@@ -4819,7 +5219,13 @@ impl Builder {
         self.ast
             .extra
             .extend([split_words(body)[0], split_words(body)[1]]);
-        self.push(row, range)
+        // SAFETY: The row uses the MatchCase layout.
+        // The checks above validate its references in this arena.
+        // The complete record was appended at the stored offset.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::MatchCase<'a> {
@@ -4891,7 +5297,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::Decorator);
         self.validate_child::<crate::kind::Expr, false>(split_words(expression)[0]);
         row.set_decorator_expression(split_words(expression)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the Decorator layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::Decorator<'a> {
@@ -4935,7 +5346,12 @@ impl Builder {
         row.set_elif_else_clause_test(split_words(test)[0]);
         self.ast.validate_list(body);
         row.set_elif_else_clause_body(body);
-        self.push(row, range)
+        // SAFETY: The row uses the ElifElseClause layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ElifElseClause<'a> {
@@ -4997,7 +5413,13 @@ impl Builder {
         self.ast
             .extra
             .extend([split_words(body)[0], split_words(body)[1]]);
-        self.push(row, range)
+        // SAFETY: The row uses the ExceptHandler layout.
+        // The checks above validate its references in this arena.
+        // The complete record was appended at the stored offset.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::ExceptHandler<'a> {
@@ -5085,7 +5507,12 @@ impl Builder {
         row.set_type_param_bound(split_words(bound)[0]);
         self.validate_child::<crate::kind::Expr, true>(split_words(default)[0]);
         row.set_type_param_default(split_words(default)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the TypeParam layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::TypeParam<'a> {
@@ -5160,7 +5587,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::TypeParams);
         self.ast.validate_list(type_params);
         row.set_type_params_type_params(type_params);
-        self.push(row, range)
+        // SAFETY: The row uses the TypeParams layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::TypeParams<'a> {
@@ -5203,7 +5635,12 @@ impl Builder {
         self.ast.validate_list(elements);
         row.set_f_string_elements(elements);
         row.set_f_string_flags(flags.to_le_bytes()[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the FString layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::FString<'a> {
@@ -5251,7 +5688,12 @@ impl Builder {
         self.ast.validate_list(elements);
         row.set_t_string_elements(elements);
         row.set_t_string_flags(flags.to_le_bytes()[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the TString layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::TString<'a> {
@@ -5305,7 +5747,11 @@ impl Builder {
         let mut row = Row::new(NodeKind::StringLiteral);
         row.set_string_literal_value(value);
         row.set_string_literal_flags(flags.to_le_bytes()[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the StringLiteral layout.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::StringLiteral<'a> {
@@ -5353,7 +5799,11 @@ impl Builder {
         let mut row = Row::new(NodeKind::BytesLiteral);
         row.set_bytes_literal_value(value);
         row.set_bytes_literal_flags(flags.to_le_bytes()[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the BytesLiteral layout.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::BytesLiteral<'a> {
@@ -5400,7 +5850,12 @@ impl Builder {
         let mut row = Row::new(NodeKind::Identifier);
         self.validate_name(split_words(id)[0]);
         row.set_identifier_id(split_words(id)[0]);
-        self.push(row, range)
+        // SAFETY: The row uses the Identifier layout.
+        // The checks above validate its references in this arena.
+        #[expect(unsafe_code)]
+        unsafe {
+            self.push(row, range)
+        }
     }
 }
 impl<'a> crate::Identifier<'a> {
@@ -5412,7 +5867,8 @@ impl<'a> crate::Identifier<'a> {
     #[inline]
     pub fn id(self) -> &'a str {
         let word = u64::from(self.syntax_node().row.identifier_id());
-        // SAFETY: `push_identifier` validates `id` before storing it.
+        // SAFETY: `push_identifier` checks the name ID and `take_name` copies
+        // an already validated ID from an ExprName in this arena.
         unsafe { self.syntax_node().stored_name(split_words(word)[0]) }
     }
 }

@@ -20,11 +20,16 @@ struct TaggedBytes {
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 #[repr(C)]
 pub(super) struct Row {
+    // Safety invariant: All 16 bytes are initialized and form a valid
+    // `TaggedBytes`, including a valid `NodeKind` discriminant at byte 15.
     payload: Payload,
 }
 
 impl Row {
     pub(super) const fn new(kind: NodeKind) -> Self {
+        // The repr(C) union starts every member at offset zero. The layout
+        // assertions below show that the 15 bytes and the repr(u8) kind fill
+        // the entire payload without padding.
         Self {
             payload: Payload {
                 raw: TaggedBytes {
@@ -37,8 +42,7 @@ impl Row {
 
     #[inline]
     pub(super) const fn kind(&self) -> NodeKind {
-        // SAFETY: Construction initializes the kind. The generated setters write only
-        // individual integer fields whose ends are checked to precede the kind.
+        // SAFETY: By the payload invariant, `raw.kind` is a valid NodeKind.
         #[expect(unsafe_code)]
         unsafe {
             self.payload.raw.kind
@@ -57,8 +61,9 @@ impl Row {
         &self,
     ) -> &[u32] {
         const { assert!(START + LEN <= 3) };
-        // SAFETY: Row construction initializes every byte of the payload. Each union
-        // setter writes one integer field, and every bit pattern is valid for u32.
+        // SAFETY: The repr(C) union aligns `words` at offset zero. By the payload
+        // invariant the first 12 bytes are initialized, and every bit pattern is
+        // valid for u32. Borrowing `self` keeps the array live and immutable.
         #[expect(unsafe_code)]
         let words = unsafe { &self.payload.words };
         let words = &words[START..START + LEN];
@@ -78,8 +83,8 @@ impl Row {
     #[inline]
     fn inline_word<const OFFSET: usize, const WIDTH: usize>(&self) -> u64 {
         const { assert!(WIDTH <= 8 && OFFSET + WIDTH <= offset_of!(TaggedBytes, kind)) };
-        // SAFETY: Construction initializes every byte and setters only write integers.
-        // No setter replaces a whole union member, which could copy uninitialized padding.
+        // SAFETY: By the payload invariant, `raw` is a valid TaggedBytes. Its
+        // byte array stays live and immutable for the shared borrow of `self`.
         #[expect(unsafe_code)]
         let bytes = unsafe { &self.payload.raw.fields };
         let mut word = [0; 8];
@@ -131,8 +136,10 @@ macro_rules! node_payloads {
                     #[inline]
                     pub(super) fn $get(&self) -> $ty {
                         debug_assert_eq!(self.kind(), NodeKind::$kind);
-                        // SAFETY: Every byte is initialized and all bit patterns are valid
-                        // for the unsigned integer stored at this aligned field offset.
+                        // SAFETY: The repr(C) union and struct align this field.
+                        // By the payload invariant its bytes are initialized, and all
+                        // bit patterns are valid for the generated unsigned integer
+                        // types, regardless of the kind checked in debug builds.
                         #[expect(unsafe_code)]
                         $ty::from_le(unsafe { self.payload.$arm.$field })
                     }
@@ -140,6 +147,9 @@ macro_rules! node_payloads {
                     #[inline]
                     pub(super) fn $set(&mut self, value: $ty) {
                         debug_assert_eq!(self.kind(), NodeKind::$kind);
+                        // The offset checks put this integer entirely before the kind.
+                        // Assign only the field, since copying a whole union member
+                        // could overwrite initialized bytes with uninitialized padding.
                         self.payload.$arm.$field = value.to_le();
                     }
                 )+

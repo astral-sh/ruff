@@ -210,6 +210,8 @@ fn invalid_child() -> ! {
 #[repr(C)]
 #[derive(Clone, Copy)]
 pub struct SyntaxNode<'ast> {
+    // Safety invariant: `row` is a non-sentinel element of `ast.nodes.rows()`.
+    // Its index also selects the corresponding initialized range.
     row: &'ast Row,
     ast: &'ast Ast,
 }
@@ -286,7 +288,9 @@ pub trait AstNode<'ast>: sealed::FromSyntax<'ast> + Copy + fmt::Debug + PartialE
 impl<'ast> SyntaxNode<'ast> {
     #[inline]
     fn from_slot(ast: &'ast Ast, slot: usize) -> Self {
-        debug_assert_ne!(slot, 0);
+        if slot == 0 {
+            invalid_child();
+        }
         Self {
             ast,
             row: ast
@@ -318,7 +322,7 @@ impl<'ast> SyntaxNode<'ast> {
 
     /// # Safety
     ///
-    /// `slot` must index an initialized row of `ast`.
+    /// The caller must ensure `slot` indexes an initialized, non-sentinel row of `ast`.
     #[inline]
     #[expect(unsafe_code)]
     unsafe fn from_slot_unchecked(ast: &'ast Ast, slot: u32) -> Self {
@@ -617,6 +621,9 @@ impl RowKeys {
 // so x86-64 can encode that load with a short displacement from the AST pointer.
 #[repr(C)]
 pub struct Ast {
+    // Safety invariant: every published row has the layout for its kind. Its
+    // children precede it, and its node lists, spilled fields and name IDs refer to
+    // initialized entries in this AST. See `Builder::push` and `Builder::take_name`.
     nodes: NodeStorage,
     extra: Vec<u32>,
     text: String,
@@ -710,11 +717,40 @@ impl Ast {
             .unwrap_or_else(|| invalid_child())
     }
 
+    /// Checks a list of required child slots.
+    ///
+    /// # Safety-usable invariant
+    ///
+    /// On return the interval lies in `extra` and every slot is nonzero and in
+    /// bounds. Decoding a concrete node checks its kind separately.
     #[inline]
     fn validate_list(&self, word: u64) {
         let items = self.list_words(word);
         let len = self.nodes.len();
-        if items.iter().any(|&slot| slot as usize >= len) {
+        if items
+            .iter()
+            .any(|&slot| !(1..len).contains(&(slot as usize)))
+        {
+            invalid_child();
+        }
+    }
+
+    /// Checks dictionary entries before storing their list ID. A rewind can
+    /// reuse the original words for a different list.
+    ///
+    /// # Safety-usable invariant
+    ///
+    /// On return the interval lies in `extra` and contains complete pairs of
+    /// in-bounds slots. Only keys may be absent (slot zero), as in `{**mapping}`.
+    #[inline]
+    fn validate_dict_items(&self, word: u64) {
+        let (pairs, remainder) = self.list_words(word).as_chunks::<2>();
+        let len = self.nodes.len();
+        if !remainder.is_empty()
+            || pairs
+                .iter()
+                .any(|&[key, value]| key as usize >= len || !(1..len).contains(&(value as usize)))
+        {
             invalid_child();
         }
     }
@@ -742,6 +778,8 @@ impl Ast {
 #[derive(Clone, Debug)]
 #[cfg_attr(feature = "get-size", derive(get_size2::GetSize))]
 struct NamePool {
+    // Safety invariant: consecutive offsets are ordered UTF-8 boundaries in
+    // `text`. Each spelling adds its end offset, and rewind removes whole names.
     offsets: Vec<u32>,
     text: String,
 }
@@ -898,15 +936,19 @@ impl Builder {
         name: BuildId<crate::kind::ExprName>,
     ) -> BuildId<crate::kind::Identifier> {
         let slot = name.slot();
-        let mut identifier = Row::new(NodeKind::Identifier);
-        // Replacing the last row keeps its already-validated name in the same pool.
-        // All earlier rows only point backward, so none depends on this row's kind.
-        identifier.set_identifier_id(self.get(name).name_id().0);
+        let id = self.get(name).name_id();
         if slot + 1 == self.ast.nodes.len() {
+            // Replacing the last row keeps its already-validated name in the same pool.
+            // All earlier rows only point backward, so none depends on this row's kind.
+            let mut identifier = Row::new(NodeKind::Identifier);
+            identifier.set_identifier_id(id.0);
             self.ast.nodes.rows_mut()[slot] = identifier;
             name.cast()
         } else {
-            self.push(identifier, self.ast.nodes.ranges()[slot])
+            self.add(build::Identifier {
+                range: self.range(name),
+                id,
+            })
         }
     }
 
@@ -923,10 +965,10 @@ impl Builder {
         pattern: BuildId<crate::kind::Pattern>,
         name: BuildId<crate::kind::Identifier>,
     ) -> build::Identifier {
-        let row = &self.ast.nodes.rows()[name.slot()];
+        let name_node = self.get(name);
         let identifier = build::Identifier {
-            range: self.ast.nodes.ranges()[name.slot()],
-            id: NameId(row.identifier_id()),
+            range: name_node.range(),
+            id: name_node.name_id(),
         };
         self.discard_if_last(pattern);
         self.discard_if_last(name);
@@ -1000,21 +1042,35 @@ impl Builder {
         self.ast.bytes.truncate(lengths.bytes);
     }
 
+    /// Checks a single child before appending its parent.
+    ///
+    /// # Safety-usable invariant
+    ///
+    /// On return the slot identifies an existing child with the expected kind
+    /// for concrete types, or is zero for an absent optional child.
     #[inline]
     fn validate_child<T: NodeType, const OPTIONAL: bool>(&self, slot: u32) {
-        // A child already exists when its parent is appended. Slot zero is the
-        // sentinel used by an absent optional child.
+        if slot == 0 {
+            if OPTIONAL {
+                return;
+            }
+            invalid_child();
+        }
         let Some(row) = self.ast.nodes.rows().get(slot as usize) else {
             invalid_child();
         };
         if let Some(kind) = T::KIND
-            && (!OPTIONAL || slot != 0)
             && row.kind() != kind
         {
             invalid_child();
         }
     }
 
+    /// Checks a name against this builder's pool.
+    ///
+    /// # Safety-usable invariant
+    ///
+    /// On return `id` is less than `self.ast.names.len()`.
     #[inline]
     fn validate_name(&self, id: u32) {
         if id as usize >= self.ast.names.len() {
@@ -1144,25 +1200,36 @@ impl Builder {
         }
     }
 
+    /// Appends a fully initialized row to this arena.
+    ///
+    /// # Safety
+    ///
+    /// The caller must use the layout for `T`, including the order and width of
+    /// all spilled fields in `extra`. Each present child must be an existing
+    /// nonzero slot in this arena. Single concrete child fields also require
+    /// a matching kind. Lists check concrete kinds when decoding each element.
+    /// The caller must validate all node list intervals, their slots and all
+    /// name IDs against this builder before publishing the row.
     #[inline]
-    fn push<T: NodeType>(&mut self, row: Row, range: TextRange) -> BuildId<T> {
+    #[expect(unsafe_code)]
+    unsafe fn push<T: NodeType>(&mut self, row: Row, range: TextRange) -> BuildId<T> {
         let index = offset(self.ast.nodes.len());
         if !self.ast.nodes.try_push(row, range) {
-            self.grow_and_push(row, range);
+            self.grow(range.end());
+            assert!(self.ast.nodes.try_push(row, range));
         }
         BuildId::new(index)
     }
 
     #[cold]
-    fn grow_and_push(&mut self, row: Row, range: TextRange) {
+    fn grow(&mut self, end: TextSize) {
         if self.source.is_empty() {
             self.ast
                 .nodes
                 .reserve_exact(self.ast.nodes.capacity().max(4));
         } else {
-            self.reserve_rows(range.end());
+            self.reserve_rows(end);
         }
-        assert!(self.ast.nodes.try_push(row, range));
     }
 
     fn reserve_rows(&mut self, end: TextSize) {
@@ -1212,7 +1279,10 @@ impl Builder {
     /// Six bytes hold a text offset and a 16-bit length. Longer strings use a full range
     /// in the extra table, with the maximum inline length reserved for that case.
     ///
-    /// Validates `parts` for the generated getter before caching its joined text.
+    /// # Safety-usable invariant
+    ///
+    /// The parts list satisfies the same bounds and slot checks as
+    /// [`Ast::validate_list`] before the generated getter can use it.
     fn string_literal_text(&mut self, parts: u64) -> (u32, u16) {
         let [start, len] = split_words(self.join_string_literals(parts).encode());
         if let Ok(len) = u16::try_from(len)
@@ -1623,6 +1693,44 @@ mod tests {
         assert_ne!(replacement, restored);
         assert_eq!(builder.name(replacement), "x");
         assert_eq!(builder.name(restored), "connection_timeout_seconds");
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid AST child slot")]
+    fn reject_zero_in_reused_node_list() {
+        let mut builder = Builder::default();
+        let value = none(&mut builder);
+        let checkpoint = builder.checkpoint();
+        let elts = builder.list([value]);
+        builder.rewind(checkpoint);
+
+        // The absent key in `{**value}` now occupies the old element's slot.
+        builder.dict_items([build::DictItem { key: None, value }]);
+        assert!(catch_unwind(|| builder.list_item(elts, 0)).is_err());
+        builder.add(build::ExprSet {
+            range: TextRange::default(),
+            elts,
+        });
+    }
+
+    #[test]
+    #[should_panic(expected = "invalid AST child slot")]
+    fn reject_missing_dict_value_after_rewind() {
+        let mut builder = Builder::default();
+        let value = none(&mut builder);
+        let checkpoint = builder.checkpoint();
+        let items = builder.dict_items([build::DictItem { key: None, value }; 2]);
+        builder.rewind(checkpoint);
+
+        // The old pairs now read [value, 0, value, value]. A zero in the
+        // first value slot would end iteration before the second entry.
+        builder.list([value]);
+        builder.dict_items([build::DictItem { key: None, value }]);
+        builder.list([value]);
+        builder.add(build::ExprDict {
+            range: TextRange::default(),
+            items,
+        });
     }
 
     #[test]

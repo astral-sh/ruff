@@ -14,20 +14,35 @@ const _: () = {
     assert!(BYTES_PER_SLOT == 24);
 };
 
-/// Both initialized prefixes have `len` elements. The ranges begin just past the
-/// last reserved row, even when the row column has spare capacity.
+/// The rows and source ranges of an AST, stored in parallel columns.
+/// The ranges begin just past the last reserved row, even when the row column
+/// has spare capacity.
 #[derive(Debug)]
 pub(super) struct NodeStorage {
+    // Safety invariant: Non-null and aligned for Row. Points to the allocation
+    // base when capacity is nonzero and dangles otherwise.
     rows: NonNull<Row>,
+    // Safety invariant: Non-null and aligned for TextRange. Derived from `rows`
+    // at byte offset `capacity * size_of::<Row>()` in the same allocation when
+    // capacity is nonzero and dangling otherwise.
     ranges: NonNull<TextRange>,
+    // Safety invariant: `len <= capacity` and the first `len` elements of each
+    // column are initialized, valid values of its element type.
     len: usize,
+    // Safety invariant: At zero capacity there is no allocation. Otherwise we
+    // exclusively own one live allocation from `alloc(Self::layout(capacity))`.
+    // The two disjoint columns each have `capacity` slots and together occupy
+    // at most `isize::MAX` bytes.
     capacity: usize,
 }
 
-// SAFETY: Storage exclusively owns the allocation. Both element types are Send and Sync.
-// Reads through shared storage are immutable, and every write requires exclusive access.
+// SAFETY: Moving the storage transfers sole ownership of the global allocation.
+// Both Row and TextRange are Send, and the allocation can be freed on any thread.
 #[expect(unsafe_code)]
 unsafe impl Send for NodeStorage {}
+
+// SAFETY: Row and TextRange are Sync. Shared access only reads the columns.
+// Writing to them, replacing the allocation and freeing it all require `&mut self`.
 #[expect(unsafe_code)]
 unsafe impl Sync for NodeStorage {}
 
@@ -46,8 +61,9 @@ impl Clone for NodeStorage {
 impl Drop for NodeStorage {
     fn drop(&mut self) {
         if self.capacity != 0 {
-            // SAFETY: This is the base and exact layout returned by with_capacity.
-            // Row and TextRange are Copy and have no destructors.
+            // SAFETY: For nonzero capacity the storage invariants give us the
+            // original global allocation base and exact layout. No borrows remain,
+            // and Row and TextRange are Copy, so one dealloc releases both columns.
             #[expect(unsafe_code)]
             unsafe {
                 dealloc(self.rows.as_ptr().cast(), Self::layout(self.capacity));
@@ -65,6 +81,7 @@ impl get_size2::GetSize for NodeStorage {
 
 impl NodeStorage {
     pub(super) const fn empty() -> Self {
+        // Each dangling pointer is non-null and aligned for its own empty slice.
         Self {
             rows: NonNull::dangling(),
             ranges: NonNull::dangling(),
@@ -73,6 +90,12 @@ impl NodeStorage {
         }
     }
 
+    /// Computes the layout for both columns.
+    ///
+    /// # Safety-usable invariant
+    ///
+    /// The layout has `Row` alignment and exactly `capacity * BYTES_PER_SLOT`
+    /// bytes. The checked product and `Layout` bound the size by `isize::MAX`.
     fn layout(capacity: usize) -> Layout {
         capacity
             .checked_mul(BYTES_PER_SLOT)
@@ -80,18 +103,28 @@ impl NodeStorage {
             .expect("AST row storage exceeds the supported allocation size")
     }
 
+    /// Creates empty storage with the requested capacity.
+    ///
+    /// # Safety-usable invariant
+    ///
+    /// For nonzero `capacity`, both columns have `capacity` writable slots in
+    /// a fresh allocation.
     pub(super) fn with_capacity(capacity: usize) -> Self {
         if capacity == 0 {
             return Self::default();
         }
         let layout = Self::layout(capacity);
-        // SAFETY: The layout has nonzero size and the maximum alignment of both columns.
+        // SAFETY: By `layout`'s invariant the size is nonzero since capacity
+        // and BYTES_PER_SLOT are positive. After the null check we own storage
+        // aligned for Row and treat all slots as uninitialized.
         #[expect(unsafe_code)]
         let allocation = unsafe { alloc(layout) };
         let rows =
             NonNull::new(allocation.cast::<Row>()).unwrap_or_else(|| handle_alloc_error(layout));
-        // SAFETY: The column starts at capacity * size_of::<Row>() bytes in this allocation.
-        // Row alignment also satisfies TextRange alignment.
+        // SAFETY: By `layout`'s invariant, `capacity * size_of::<Row>()` fits in
+        // isize and stays within this allocation, leaving room for `capacity`
+        // ranges. Row size is a multiple of its alignment, which is at least
+        // TextRange's alignment by the const assertion above.
         #[expect(unsafe_code)]
         let ranges = unsafe { rows.add(capacity).cast::<TextRange>() };
         Self {
@@ -113,7 +146,9 @@ impl NodeStorage {
 
     #[inline]
     pub(super) fn rows(&self) -> &[Row] {
-        // SAFETY: Both columns have len initialized elements.
+        // SAFETY: By the storage invariants, `rows` is non-null and aligned even
+        // when empty, and the first `len` rows are in bounds and initialized.
+        // Borrowing `self` keeps the slice live and read-only.
         #[expect(unsafe_code)]
         unsafe {
             slice::from_raw_parts(self.rows.as_ptr(), self.len)
@@ -122,7 +157,9 @@ impl NodeStorage {
 
     #[inline]
     pub(super) fn rows_mut(&mut self) -> &mut [Row] {
-        // SAFETY: The exclusive borrow covers the initialized prefix of the row column.
+        // SAFETY: By the storage invariants, `rows` is non-null and aligned even
+        // when empty, and the first `len` rows are in bounds and initialized.
+        // The slice has exclusive access for the borrow of `self`.
         #[expect(unsafe_code)]
         unsafe {
             slice::from_raw_parts_mut(self.rows.as_ptr(), self.len)
@@ -131,7 +168,9 @@ impl NodeStorage {
 
     #[inline]
     pub(super) fn ranges(&self) -> &[TextRange] {
-        // SAFETY: Both columns have len initialized elements.
+        // SAFETY: By the storage invariants, `ranges` is non-null and aligned even
+        // when empty, and the first `len` ranges are in bounds and initialized.
+        // Borrowing `self` keeps the slice live and read-only.
         #[expect(unsafe_code)]
         unsafe {
             slice::from_raw_parts(self.ranges.as_ptr(), self.len)
@@ -139,7 +178,11 @@ impl NodeStorage {
     }
 
     pub(super) fn rows_and_ranges_mut(&mut self) -> (&[Row], &mut [TextRange]) {
-        // SAFETY: These initialized prefixes are in disjoint regions of the allocation.
+        // SAFETY: By the storage invariants, both pointers are non-null and
+        // aligned even when empty. Since `len <= capacity`, the initialized
+        // prefixes stay within their disjoint columns. The borrow of `self`
+        // keeps the rows read-only and gives the mutable slice sole access
+        // to the ranges for the lifetime of both slices.
         #[expect(unsafe_code)]
         unsafe {
             (
@@ -153,14 +196,19 @@ impl NodeStorage {
         assert!(capacity >= self.len);
         let mut new = Self::with_capacity(capacity);
         if self.len > 0 {
-            // SAFETY: Both allocations hold len elements of each Copy type. The ranges
-            // are copied separately because growth moves their base relative to the rows.
+            // SAFETY: By the storage invariants, both source columns have `len`
+            // initialized elements. `with_capacity` guarantees a fresh allocation
+            // with at least that many writable slots per column. Both copies
+            // use aligned pointers into distinct allocations, and both element
+            // types are Copy. Copy the ranges separately because growth moves
+            // their base relative to the rows.
             #[expect(unsafe_code)]
             unsafe {
                 ptr::copy_nonoverlapping(self.rows.as_ptr(), new.rows.as_ptr(), self.len);
                 ptr::copy_nonoverlapping(self.ranges.as_ptr(), new.ranges.as_ptr(), self.len);
             }
         }
+        // Both prefixes are now initialized, including the empty case.
         new.len = self.len;
         new
     }
@@ -181,7 +229,10 @@ impl NodeStorage {
         if self.len == self.capacity {
             return false;
         }
-        // SAFETY: There is one spare slot in both columns. Publish the new length
+        // SAFETY: The storage invariants and the check above give `len < capacity`.
+        // Each `add` stays in its column and fits in isize. The two slots are
+        // aligned, disjoint and exclusively writable through `&mut self`.
+        // `write` initializes each without reading it. Publish the new length
         // after both writes so that every visible row has its matching range.
         #[expect(unsafe_code)]
         unsafe {
@@ -193,6 +244,7 @@ impl NodeStorage {
     }
 
     pub(super) fn truncate(&mut self, len: usize) {
+        // A shorter prefix remains initialized and both element types are Copy.
         self.len = self.len.min(len);
     }
 
