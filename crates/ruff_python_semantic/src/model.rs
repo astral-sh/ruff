@@ -13,8 +13,8 @@ use ruff_text_size::{Ranged, TextRange, TextSize};
 use crate::Imported;
 use crate::analyze::visibility;
 use crate::binding::{
-    Binding, BindingFlags, BindingId, BindingKind, Bindings, Exceptions, FromImport, Import,
-    SubmoduleImport,
+    Binding, BindingFlags, BindingId, BindingKind, BindingReferences, Bindings, Exceptions,
+    FromImport, Import, SubmoduleImport,
 };
 use crate::branches::{BranchId, Branches};
 use crate::context::ExecutionContext;
@@ -336,7 +336,7 @@ impl<'a> SemanticModel<'a> {
             range: TextRange::default(),
             kind: BindingKind::Builtin,
             scope: ScopeId::global(),
-            references: Vec::new(),
+            references: BindingReferences::default(),
             flags: BindingFlags::empty(),
             source: None,
             context: ExecutionContext::Runtime,
@@ -358,7 +358,7 @@ impl<'a> SemanticModel<'a> {
             range,
             kind,
             flags,
-            references: Vec::new(),
+            references: BindingReferences::default(),
             scope: self.scope_id,
             source: self.node_id,
             context: self.execution_context(),
@@ -1787,7 +1787,7 @@ impl<'a> SemanticModel<'a> {
                     let id = self.bindings.push(Binding {
                         kind: BindingKind::Assignment,
                         range: *range,
-                        references: Vec::new(),
+                        references: BindingReferences::default(),
                         scope: ScopeId::global(),
                         source: self.node_id,
                         context: self.execution_context(),

@@ -2857,15 +2857,15 @@ impl<'a> Checker<'a> {
             return binding_id;
         }
 
-        // If this binding replaces an existing one, copy its references.
+        // A replacement inherits references up to the point of reassignment.
         if let Some(shadowed_id) = self.semantic.scopes[scope_id].add(name, binding_id) {
             // Avoid shadowing builtins.
-            let shadowed = &self.semantic.bindings[shadowed_id];
+            let shadowed = &mut self.semantic.bindings[shadowed_id];
             if !matches!(
                 shadowed.kind,
                 BindingKind::Builtin | BindingKind::Deletion | BindingKind::UnboundException(_)
             ) {
-                let references = shadowed.references.clone();
+                let references = shadowed.references.snapshot();
                 let is_global = shadowed.is_global();
                 let is_nonlocal = shadowed.is_nonlocal();
 

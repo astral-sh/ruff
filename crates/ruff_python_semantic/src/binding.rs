@@ -1,5 +1,6 @@
 use std::borrow::Cow;
 use std::ops::{Deref, DerefMut};
+use std::sync::{Arc, OnceLock};
 
 use bitflags::bitflags;
 
@@ -16,6 +17,99 @@ use crate::model::SemanticModel;
 use crate::nodes::NodeId;
 use crate::reference::ResolvedReferenceId;
 
+/// The ordered references visible to one binding, including those it inherited.
+#[derive(Clone, Debug)]
+pub struct BindingReferences(Storage);
+
+#[derive(Clone, Debug)]
+enum Storage {
+    Local(Vec<ResolvedReferenceId>),
+    // Each binding sees an immutable prefix of the log. New references can only
+    // occupy unused slots, so extending one binding cannot change another.
+    Shared {
+        #[expect(
+            clippy::rc_buffer,
+            reason = "A slice pointer would grow every binding by eight bytes on 64-bit targets."
+        )]
+        slots: Arc<Vec<OnceLock<ResolvedReferenceId>>>,
+        len: usize,
+    },
+}
+
+impl Default for BindingReferences {
+    fn default() -> Self {
+        Self(Storage::Local(Vec::new()))
+    }
+}
+
+impl BindingReferences {
+    /// Returns a snapshot for a new binding that shadows this one.
+    #[must_use]
+    pub fn snapshot(&mut self) -> Self {
+        // Keep small lists and bindings that are never shadowed on the Vec path.
+        // Doubling the log amortizes growth across chains like `x += 1`.
+        if let Storage::Local(ids) = &self.0
+            && ids.len() >= 16
+        {
+            let len = ids.len();
+            let mut slots = Vec::with_capacity(len * 2);
+            slots.extend(ids.iter().copied().map(OnceLock::from));
+            slots.resize_with(len * 2, OnceLock::new);
+            self.0 = Storage::Shared {
+                slots: Arc::new(slots),
+                len,
+            };
+        }
+        self.clone()
+    }
+
+    pub(crate) fn push(&mut self, id: ResolvedReferenceId) {
+        match &mut self.0 {
+            Storage::Local(ids) => ids.push(id),
+            Storage::Shared { slots, len } => {
+                if let Some(slot) = slots.get(*len)
+                    && slot.set(id).is_ok()
+                {
+                    *len += 1;
+                    return;
+                }
+
+                // The log is full or another binding already extended this
+                // prefix. Keep only our own references when forking the log.
+                let mut ids = Vec::with_capacity(*len + 1);
+                ids.extend(self.iter().copied());
+                ids.push(id);
+                self.0 = Storage::Local(ids);
+            }
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        match &self.0 {
+            Storage::Local(ids) => ids.is_empty(),
+            Storage::Shared { .. } => false,
+        }
+    }
+
+    /// Returns the earliest recorded reference, including inherited references.
+    pub fn first(&self) -> Option<&ResolvedReferenceId> {
+        self.iter().next()
+    }
+
+    /// Iterates over this binding's references in insertion order.
+    pub fn iter(&self) -> impl Iterator<Item = &ResolvedReferenceId> {
+        let (local, shared): (&[_], &[_]) = match &self.0 {
+            Storage::Local(ids) => (ids, &[]),
+            Storage::Shared { slots, len } => (&[], &slots[..*len]),
+        };
+        local.iter().chain(
+            shared
+                .iter()
+                .map(|slot| slot.get().expect("the visible prefix is initialized")),
+        )
+    }
+}
+
 #[derive(Debug, Clone)]
 pub struct Binding<'a> {
     pub kind: BindingKind<'a>,
@@ -27,7 +121,7 @@ pub struct Binding<'a> {
     /// The statement in which the [`Binding`] was defined.
     pub source: Option<NodeId>,
     /// The references to the [`Binding`].
-    pub references: Vec<ResolvedReferenceId>,
+    pub references: BindingReferences,
     /// The exceptions that were handled when the [`Binding`] was defined.
     pub exceptions: Exceptions,
     /// Flags for the [`Binding`].
@@ -855,11 +949,62 @@ impl<'ast> Imported<'ast> for AnyImport<'_, 'ast> {
 
 #[cfg(test)]
 mod tests {
-    use crate::BindingKind;
+    use crate::{BindingKind, BindingReferences, ResolvedReferenceId};
+
+    #[test]
+    fn reference_snapshots_keep_the_original_order_and_length() {
+        let mut current = BindingReferences::default();
+        let mut snapshots = Vec::new();
+        for index in 0..257 {
+            snapshots.push(current.snapshot());
+            current.push(ResolvedReferenceId::from_u32(index));
+        }
+        for (len, snapshot) in (0u32..).zip(snapshots) {
+            assert_eq!(snapshot.is_empty(), len == 0);
+            assert_eq!(
+                snapshot.first().copied(),
+                (len > 0).then(|| ResolvedReferenceId::from_u32(0))
+            );
+            assert!(
+                snapshot
+                    .iter()
+                    .copied()
+                    .eq((0..len).map(ResolvedReferenceId::from_u32))
+            );
+        }
+    }
+
+    #[test]
+    fn extending_an_older_binding_does_not_change_its_successor() {
+        let mut previous = BindingReferences::default();
+        for index in 0..32 {
+            previous.push(ResolvedReferenceId::from_u32(index));
+        }
+        let mut next = previous.snapshot();
+        assert!(std::ptr::eq(
+            previous.first().unwrap(),
+            next.first().unwrap()
+        ));
+        next.push(ResolvedReferenceId::from_u32(32));
+        previous.push(ResolvedReferenceId::from_u32(33));
+        next.push(ResolvedReferenceId::from_u32(34));
+        assert!(
+            previous
+                .iter()
+                .copied()
+                .eq((0..32).chain([33]).map(ResolvedReferenceId::from_u32))
+        );
+        assert!(
+            next.iter()
+                .copied()
+                .eq((0..33).chain([34]).map(ResolvedReferenceId::from_u32))
+        );
+    }
 
     #[test]
     #[cfg(target_pointer_width = "64")]
     fn size() {
         assert!(std::mem::size_of::<BindingKind>() <= 24);
+        assert!(std::mem::size_of::<BindingReferences>() <= 24);
     }
 }
