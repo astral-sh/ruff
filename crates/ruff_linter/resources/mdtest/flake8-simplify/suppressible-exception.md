@@ -637,10 +637,10 @@ help: Replace `try`-`except`-`pass` with `with contextlib.suppress(ValueError): 
 --------------------------------------------------------------------------------
 10 | # snapshot: suppressible-exception
    - try:
+   -     pass
+   - except ValueError:
 11 + with contextlib.suppress(ValueError):
 12 |     pass
-   - except ValueError:
-   -     pass
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

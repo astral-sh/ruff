@@ -388,10 +388,10 @@ help: Combine `if` branches
    |
 9  |     # snapshot: if-with-identical-branches
    -     elif a < b:  # end-of-line
+   -         return 4
+   -     elif b is None:
 10 +     elif a < b or b is None:  # end-of-line
 11 |         return 4
-   -     elif b is None:
-   -         return 4
    |
 ```
 
