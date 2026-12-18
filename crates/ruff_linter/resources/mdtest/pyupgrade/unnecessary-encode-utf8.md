@@ -503,7 +503,6 @@ A parenthesized pair of adjacent ASCII strings becomes a pair of bytes literals.
 ```py
 # snapshot: unnecessary-encode-utf8
 ("a" "b").encode()
-
 ```
 
 ```snapshot

@@ -99,7 +99,6 @@ An empty literal is reported but cannot be changed when doing so would form a tr
 s = ""'Start with empty string' ' and lint docstring safely'
 # snapshot: bad-quotes-inline-string
 s = "Do not"' start with empty string' ' and lint docstring safely'
-
 ```
 
 <!-- fmt:on -->
@@ -264,7 +263,6 @@ s = ''"Start with empty string" ' and lint docstring safely'
 # snapshot: bad-quotes-inline-string
 # snapshot: bad-quotes-inline-string
 s = 'Do not'" start with empty string" ' and lint docstring safely'
-
 ```
 
 <!-- fmt:on -->

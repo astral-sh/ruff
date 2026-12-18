@@ -63,7 +63,6 @@ help: Replace `todo` with `TODO`
 ```py
 # snapshot: invalid-todo-capitalization
 # foo # todo: invalid capitalization
-
 ```
 
 ```snapshot

@@ -525,7 +525,6 @@ if True:
     x = 1; import foo8; x = 1
     # snapshot: unused-import
     x = 1;     import foo9;     x = 1
-
 ```
 
 ```snapshot

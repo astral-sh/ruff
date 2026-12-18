@@ -1291,7 +1291,6 @@ A parenthesized `int` callee is recognized too.
 def parenthesized_callee():
     # snapshot: unnecessary-cast-to-int
     return(int)(1)
-
 ```
 
 ```snapshot

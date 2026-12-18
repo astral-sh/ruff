@@ -138,7 +138,6 @@ help: Use removeprefix instead of ternary expression conditional upon startswith
 def remove_prefix_via_len(filename: str, prefix: str) -> str:
     # snapshot: slice-to-remove-prefix-or-suffix
     return filename[len(prefix):] if filename.startswith(prefix) else filename
-
 ```
 
 <!-- fmt:on -->

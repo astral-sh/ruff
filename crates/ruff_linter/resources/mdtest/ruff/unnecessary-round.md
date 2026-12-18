@@ -435,7 +435,6 @@ A comment within explicit argument parentheses is preserved, but the fix is unsa
 round((  # Keep the argument comment.
     1
 ))
-
 ```
 
 ```snapshot

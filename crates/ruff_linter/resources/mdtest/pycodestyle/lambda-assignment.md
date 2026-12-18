@@ -497,7 +497,6 @@ class TemperatureScales(Enum):
     CELSIUS = (lambda deg_c: deg_c)
     # snapshot: lambda-assignment
     FAHRENHEIT = (lambda deg_c: deg_c * 9 / 5 + 32)
-
 ```
 
 ```snapshot

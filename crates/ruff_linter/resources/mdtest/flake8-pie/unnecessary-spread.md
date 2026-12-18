@@ -83,7 +83,6 @@ A literal dictionary with an expression key can be merged after multiple other s
 
 ```py
 {**foo, **buzz, **{bar: 10}}  # snapshot: unnecessary-spread
-
 ```
 
 ```snapshot

@@ -252,7 +252,6 @@ Parentheses around an unpacked assignment expression are preserved.
 
 ```py
 foo(**{**(options := defaults)})  # snapshot: unnecessary-dict-kwargs
-
 ```
 
 ```snapshot

@@ -236,7 +236,6 @@ Patterns that resemble compound-statement headers or contain an inline body are 
 # except Foo:
 # snapshot:
 # except Exception as e: print(e)
-
 ```
 
 ```snapshot

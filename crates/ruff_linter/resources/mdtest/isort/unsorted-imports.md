@@ -271,7 +271,6 @@ imports.
 import sys
 import os
 from __future__ import annotations
-
 ```
 
 <!-- fmt:on -->
@@ -669,7 +668,6 @@ from d import e  # Do take this comment into account when determining whether th
 from f import g  # 012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ
 # The next import doesn't fit on one line.
 from h import i  # 012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9
-
 ```
 
 <!-- fmt:on -->
@@ -730,7 +728,6 @@ import io
 # EIEIO
 from errno import EIO
 import abc
-
 ```
 
 <!-- fmt:on -->
@@ -780,7 +777,6 @@ from some_other_module import *
 from some_module import some_class  # Aside
 # Above
 from some_module import *  # Aside
-
 ```
 
 <!-- fmt:on -->
@@ -1181,7 +1177,6 @@ A wildcard import remains on one line together with its long type-ignore comment
 ```py
 # snapshot: unsorted-imports
 from .subscription import * # type: ignore  # some very long comment explaining why this needs a type ignore
-
 ```
 
 <!-- fmt:on -->
@@ -1698,7 +1693,6 @@ from ....short import c
 from . import d
 from .mediuuuum import a
 from ......short import b
-
 ```
 
 <!-- fmt:on -->
@@ -1923,7 +1917,6 @@ from E import a  # Comment 1
 
 from F import a  # Comment 1
 from F import b
-
 ```
 
 <!-- fmt:on -->
@@ -2132,7 +2125,6 @@ from aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa import x  # k
 # The next import exceeds the line length even without the trailing pragma
 # (code plus the `# keep this` prefix is 89 columns); it must always be wrapped.
 from bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb import x  # keep this  # noqa: TID251
-
 ```
 
 <!-- fmt:on -->
@@ -2231,7 +2223,6 @@ from mypackage.subpackage import (  # long comment that seems to be a problem
     a_long_variable_name_that_causes_problems,
     items,
 )
-
 ```
 
 <!-- fmt:on -->
@@ -2513,7 +2504,6 @@ from mylib import ( # b
     MyClient # d
     # e
 ) # f
-
 ```
 
 <!-- fmt:on -->
@@ -2726,7 +2716,6 @@ from bar import (
 
 # comment 9
 from baz import *  # comment 10
-
 ```
 
 <!-- fmt:on -->
@@ -2836,7 +2825,6 @@ The `from __future__` statement precedes a direct import of the `__future__` mod
 # snapshot: unsorted-imports
 import __future__
 from __future__ import annotations
-
 ```
 
 ```snapshot
@@ -2871,7 +2859,6 @@ lazy from math import pi
 from math import pi
 lazy import os
 import os
-
 ```
 
 ```snapshot
@@ -2919,7 +2906,6 @@ The future statement remains first when direct and member imports are sorted tog
 # snapshot: unsorted-imports
 import __future__
 from __future__ import annotations
-
 ```
 
 ```snapshot
@@ -2954,7 +2940,6 @@ lazy from math import pi
 from math import pi
 lazy import os
 import os
-
 ```
 
 ```snapshot
@@ -3004,7 +2989,6 @@ lazy from math import pi
 from math import pi
 lazy import os
 import os
-
 ```
 
 ```snapshot
@@ -3251,7 +3235,6 @@ import sys
 
 import requests
 import pandas
-
 ```
 
 ```snapshot
@@ -3387,7 +3370,6 @@ import sys
 
 import requests
 import pandas
-
 ```
 
 ```snapshot
@@ -3504,7 +3486,6 @@ A heading can be configured for a single import section.
 # snapshot: unsorted-imports
 import requests
 import pandas
-
 ```
 
 ```snapshot
@@ -3557,7 +3538,6 @@ from typing import Any
 
 import requests
 import pandas
-
 ```
 
 ```snapshot
@@ -3791,7 +3771,6 @@ def f():
     import sys; import os  # isort:skip  # isort:skip
     # snapshot: unsorted-imports
     import sys; import os
-
 ```
 
 ```snapshot

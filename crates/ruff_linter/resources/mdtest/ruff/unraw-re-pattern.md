@@ -576,7 +576,6 @@ Raw and non-raw parts can also be mixed in its substitution patterns.
 # snapshot: unraw-re-pattern
 # snapshot: unraw-re-pattern
 regex.subn("()"r' am I'"??")
-
 ```
 
 ```snapshot

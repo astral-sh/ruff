@@ -100,7 +100,6 @@ removed ([#7076](https://github.com/astral-sh/ruff/issues/7076)).
 # snapshot: if-expr-with-true-false
 samesld = True if (psl.privatesuffix(urlparse(response.url).netloc) ==
                                    psl.privatesuffix(src.netloc)) else False
-
 ```
 
 <!-- fmt:on -->
