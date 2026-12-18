@@ -1,3 +1,5 @@
+use std::borrow::Cow;
+
 use ruff_db::{
     diagnostic::{Annotation, Span},
     parsed::parsed_module,
@@ -7,7 +9,7 @@ use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
 
 use crate::{
-    Db,
+    Db, ProgramEnvironment,
     place::{DefinedPlace, Definedness, Place, place_from_bindings},
     types::{
         CallableType, KnownClass, Type,
@@ -18,7 +20,7 @@ use crate::{
         },
         function::{FunctionDecorators, FunctionType, KnownFunction, OverloadLiteral},
         infer::original_class_type,
-        signatures::{ParameterConsistency, ReturnTypeConsistency, Signature},
+        signatures::{CallableSignature, ParameterConsistency, ReturnTypeConsistency, Signature},
     },
 };
 use ty_python_core::{
@@ -328,7 +330,7 @@ fn check_non_generic_overload_implementation_consistency<'db>(
 
     let mut implementation_signatures: SmallVec<[_; 1]> = implementation_callables
         .iter()
-        .map(|callable| callable.signatures(db).overloads.clone())
+        .map(|callable| Cow::Borrowed(callable.signatures(db)))
         .collect();
     let mut overload_signatures: SmallVec<[_; 2]> = overloads
         .iter()
@@ -339,36 +341,15 @@ fn check_non_generic_overload_implementation_consistency<'db>(
         })
         .collect();
 
-    // TODO: Remove this temporary non-generic restriction once overload implementation consistency
-    // handles type-variable domains (https://github.com/astral-sh/ty/issues/3511).
-    let mut signatures = implementation_signatures
-        .iter()
-        .flatten()
-        .chain(overload_signatures.iter().map(|(_, signature)| signature));
-    if signatures
-        .clone()
-        .any(|signature| !signature.is_non_generic())
+    if prepare_signatures_for_overload_consistency(
+        db,
+        env,
+        &mut implementation_signatures,
+        &mut overload_signatures,
+    )
+    .is_none()
     {
-        // An explicit receiver can restrict the class specialization for an overload, which
-        // affects the meaning of class type variables in the rest of that signature.
-        if !signatures.all(Signature::has_implicit_positional_receiver_annotation) {
-            return;
-        }
-
-        let signatures = implementation_signatures.iter_mut().flatten().chain(
-            overload_signatures
-                .iter_mut()
-                .map(|(_, signature)| signature),
-        );
-        for signature in signatures.filter(|signature| !signature.is_non_generic()) {
-            // Keep the receiver in the parameter comparison, but avoid generic comparison when
-            // the receiver is the only place that uses the signature's only type variable.
-            // Other generic signatures still need type-variable domain handling.
-            let Some(non_generic) = signature.with_unused_self_upper_bound(db, env) else {
-                return;
-            };
-            *signature = non_generic;
-        }
+        return;
     }
 
     for (overload, overload_signature) in overload_signatures {
@@ -376,7 +357,7 @@ fn check_non_generic_overload_implementation_consistency<'db>(
         let Some((implementation_signature, parameter_consistency, return_type_consistency)) =
             implementation_signatures.iter().find_map(|signatures| {
                 let mut inconsistency = None;
-                for implementation_signature in signatures {
+                for implementation_signature in signatures.iter() {
                     let parameter_consistency = implementation_signature
                         .non_generic_implementation_parameters_consistency_with(
                             db,
@@ -467,6 +448,51 @@ fn check_non_generic_overload_implementation_consistency<'db>(
                 .message(format_args!("Implementation defined here")),
         );
     }
+}
+
+/// Prepares signatures for the non-generic overload consistency check. Returns `None` if any
+/// signature still requires generic comparison.
+fn prepare_signatures_for_overload_consistency<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    implementation_signatures: &mut [Cow<'_, CallableSignature<'db>>],
+    overload_signatures: &mut [(&OverloadLiteral<'db>, Signature<'db>)],
+) -> Option<()> {
+    let mut signatures = implementation_signatures
+        .iter()
+        .flat_map(|callable| callable.iter())
+        .chain(overload_signatures.iter().map(|(_, signature)| signature));
+    if signatures.clone().all(Signature::is_non_generic) {
+        return Some(());
+    }
+
+    // TODO: Remove this temporary non-generic restriction once overload implementation consistency
+    // handles type-variable domains (https://github.com/astral-sh/ty/issues/3511).
+    // An explicit receiver can constrain the specialization of the enclosing class for an overload.
+    if !signatures.all(Signature::has_implicit_positional_receiver_annotation) {
+        return None;
+    }
+
+    let signatures = implementation_signatures
+        .iter_mut()
+        .flat_map(|callable| &mut callable.to_mut().overloads)
+        .chain(
+            overload_signatures
+                .iter_mut()
+                .map(|(_, signature)| signature),
+        );
+    for signature in signatures.filter(|signature| !signature.is_non_generic()) {
+        let normalized = signature.with_unused_self_upper_bound(db, env)?;
+        // Only opt in instance methods on generic classes. This check compares unbound
+        // signatures, which can wrongly treat a classmethod's receiver name as a keyword.
+        normalized
+            .parameters()
+            .get(0)?
+            .annotated_type()
+            .class_specialization(db, env)?;
+        *signature = normalized;
+    }
+    Some(())
 }
 
 /// A decorator that is applied inconsistently across an overload set.

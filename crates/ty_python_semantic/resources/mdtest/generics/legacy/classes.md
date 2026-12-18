@@ -3932,6 +3932,64 @@ class Parser(Generic[T]):
     def parse(self, value: str) -> None: ...
 ```
 
+## Overload implementation consistency with a class type parameter
+
+A class type parameter used in an annotation is fixed by the receiver, not inferred independently
+for each overload.
+
+```py
+from typing import Generic, TypeVar, overload
+
+T = TypeVar("T")
+
+class Box(Generic[T]):
+    @overload
+    def get(self, index: int) -> T: ...
+    @overload
+    def get(self, index: int, default: T) -> T: ...
+    def get(self, index: int, default: T | None = None) -> T | None: ...  # ok
+```
+
+## Overload implementation consistency with `Self` in the return type
+
+When `Self` also appears in the return type, the signature still needs generic comparison.
+
+```py
+from typing import Generic, TypeVar, overload
+from typing_extensions import Self
+
+T = TypeVar("T")
+
+class Builder(Generic[T]):
+    @overload
+    # TODO: The implementation should accept `int` here.
+    def add(self, value: int) -> Self: ...
+    @overload
+    def add(self, value: str) -> Self: ...
+    def add(self, value: str) -> Self:
+        return self
+```
+
+## Overload implementation consistency for classmethods
+
+Changing the name of the receiver does not change how a classmethod is called.
+
+```py
+from typing import Generic, TypeVar, overload
+
+T = TypeVar("T")
+
+class Factory(Generic[T]):
+    @overload
+    @classmethod
+    def create(cls, value: int) -> None: ...  # ok
+    @overload
+    @classmethod
+    def create(cls, value: str) -> None: ...  # ok
+    @classmethod
+    def create(klass, value: int | str) -> None: ...
+```
+
 ## Ambiguous overloads preserve generic return types
 
 Here, a `Series[Any]` receiver matches both `__add__` overloads, whose return types are
