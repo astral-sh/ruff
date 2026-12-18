@@ -3186,7 +3186,18 @@ impl<'db> Type<'db> {
         env: &ProgramEnvironment<'db>,
         materialization_kind: MaterializationKind,
     ) -> Type<'db> {
+        self.materialization_impl(db, env, materialization_kind, true)
+    }
+
+    fn materialization_impl(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        materialization_kind: MaterializationKind,
+        materialize_typevar_bounds_and_defaults: bool,
+    ) -> Type<'db> {
         match self {
+            Type::TypeVar(_) if !materialize_typevar_bounds_and_defaults => self,
             Type::Dynamic(_) => match materialization_kind {
                 MaterializationKind::Top => Type::object(),
                 MaterializationKind::Bottom => Type::Never,
@@ -3206,16 +3217,21 @@ impl<'db> Type<'db> {
             | Type::BoundSuper(_)
             | Type::SpecialForm(_) => self,
             Type::NominalInstance(instance) if !instance.is_definition_generic(db) => self,
-            _ => self.cached_materialization(db, env.program(db), materialization_kind),
+            _ => self.cached_materialization(
+                db,
+                env.program(db),
+                materialization_kind,
+                materialize_typevar_bounds_and_defaults,
+            ),
         }
     }
 
     #[salsa::tracked(
         returns(copy),
-        cycle_initial=|_, id, _, _, _, materialization_kind| {
+        cycle_initial=|_, id, _, _, _, materialization_kind, _| {
             Type::Divergent(DivergentType::new(id).materialized(materialization_kind))
         },
-        cycle_fn=|db, cycle, previous: &Type<'db>, value: Type<'db>, _, program, _| {
+        cycle_fn=|db, cycle, previous: &Type<'db>, value: Type<'db>, _, program, _, _| {
             value.cycle_normalized_impl(db, &ProgramEnvironment::from_program(program), *previous, cycle)
         },
         heap_size=ruff_memory_usage::heap_size
@@ -3225,9 +3241,14 @@ impl<'db> Type<'db> {
         db: &'db dyn Db,
         program: Program<'db>,
         materialization_kind: MaterializationKind,
+        materialize_typevar_bounds_and_defaults: bool,
     ) -> Type<'db> {
         let env = &ProgramEnvironment::from_program(program);
-        self.materialize(db, materialization_kind, &ApplyTypeMappingVisitor::new(env))
+        let visitor = ApplyTypeMappingVisitor {
+            materialize_typevar_bounds_and_defaults,
+            ..ApplyTypeMappingVisitor::new(env)
+        };
+        self.materialize(db, materialization_kind, &visitor)
     }
 
     /// If this type is an instance type where the class has a tuple spec, returns the tuple spec.
