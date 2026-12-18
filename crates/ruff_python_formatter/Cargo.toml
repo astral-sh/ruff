@@ -45,6 +45,8 @@ thiserror = { workspace = true }
 tracing = { workspace = true }
 
 [dev-dependencies]
+mdtest = { workspace = true }
+
 datatest-stable = { workspace = true }
 insta = { workspace = true }
 serde = { workspace = true }
@@ -65,6 +67,11 @@ schemars = ["dep:schemars", "dep:serde_json", "ruff_formatter/schemars"]
 name = "fixtures"
 harness = false
 test = true
+required-features = ["serde"]
+
+[[test]]
+name = "mdtest"
+harness = false
 required-features = ["serde"]
 
 [lints]
