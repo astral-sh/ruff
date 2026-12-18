@@ -1,9 +1,14 @@
----
-source: crates/ruff_python_formatter/tests/fixtures.rs
-input_file: crates/ruff_python_formatter/resources/test/fixtures/ruff/stub_files/suite.pyi
----
-## Input
-```python
+# Blank lines inside stub suites
+
+## Fields, methods, and nested classes
+
+Fields and method stubs can appear on consecutive lines. Ruff separates a nested class
+with a multiline body from the next field or method with a blank line.
+
+In preview, Ruff also inserts a blank line before `else` when the `if` branch ends with
+a method definition.
+
+```pyi
 """Tests for empty line rules in stub files, mostly inspired by typeshed.
 The rules are a list of nested exceptions. See also
 https://github.com/psf/black/blob/c160e4b7ce30c661ac4f2dfa5038becf1b8c5c33/src/black/lines.py#L576-L744
@@ -155,8 +160,7 @@ class ComplexStatements:
     def utcnow(cls) -> Self: ...
 ```
 
-## Output
-```python
+```snapshot
 """Tests for empty line rules in stub files, mostly inspired by typeshed.
 The rules are a list of nested exceptions. See also
 https://github.com/psf/black/blob/c160e4b7ce30c661ac4f2dfa5038becf1b8c5c33/src/black/lines.py#L576-L744
@@ -308,11 +312,7 @@ class ComplexStatements:
 
     @classmethod
     def utcnow(cls) -> Self: ...
-```
 
-
-## Preview changes
-```diff
 --- Stable
 +++ Preview
 @@ -132,6 +132,7 @@
@@ -331,4 +331,76 @@ class ComplexStatements:
      else:
          @classmethod
          def now(cls, tz: None = None) -> Self: ...
+```
+
+## Nested suites
+
+Ruff preserves the blank line before `f1` and `f2` when they follow a nested class or
+conditional, regardless of whether the inner suite ends with a field or a method.
+
+```pyi
+"""Tests specifically for https://github.com/psf/black/issues/3861"""
+
+import sys
+
+
+class OuterClassOrOtherSuite:
+    class Nested11:
+        class Nested12:
+            assignment = 1
+            def function_definition(self): ...
+
+    def f1(self) -> str: ...
+
+    class Nested21:
+        class Nested22:
+            def function_definition(self): ...
+            assignment = 1
+
+    def f2(self) -> str: ...
+
+if sys.version_info > (3, 7):
+    if sys.platform == "win32":
+        assignment = 1
+        def function_definition(self): ...
+
+    def f1(self) -> str: ...
+    if sys.platform != "win32":
+        def function_definition(self): ...
+        assignment = 1
+
+    def f2(self) -> str: ...
+```
+
+```snapshot
+"""Tests specifically for https://github.com/psf/black/issues/3861"""
+
+import sys
+
+class OuterClassOrOtherSuite:
+    class Nested11:
+        class Nested12:
+            assignment = 1
+            def function_definition(self): ...
+
+    def f1(self) -> str: ...
+
+    class Nested21:
+        class Nested22:
+            def function_definition(self): ...
+            assignment = 1
+
+    def f2(self) -> str: ...
+
+if sys.version_info > (3, 7):
+    if sys.platform == "win32":
+        assignment = 1
+        def function_definition(self): ...
+
+    def f1(self) -> str: ...
+    if sys.platform != "win32":
+        def function_definition(self): ...
+        assignment = 1
+
+    def f2(self) -> str: ...
 ```

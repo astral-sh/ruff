@@ -1,9 +1,12 @@
----
-source: crates/ruff_python_formatter/tests/fixtures.rs
-input_file: crates/ruff_python_formatter/resources/test/fixtures/ruff/newlines.pyi
----
-## Input
-```python
+# Blank lines around comments in stubs
+
+Ruff reduces runs of blank lines around functions and imports to at most one. A comment
+immediately above a function stays attached to it.
+
+In preview, Ruff also inserts a blank line before `else` when the preceding branch ends
+with a function definition.
+
+```pyi
 ###
 # Blank lines around functions
 ###
@@ -173,8 +176,7 @@ x = 1
 
 ```
 
-## Output
-```python
+```snapshot
 ###
 # Blank lines around functions
 ###
@@ -317,11 +319,7 @@ else:
 # comment
 
 x = 1
-```
 
-
-## Preview changes
-```diff
 --- Stable
 +++ Preview
 @@ -134,6 +134,7 @@
