@@ -4052,11 +4052,14 @@ impl<'db> CandidateTypeVarSolver<'db> {
 
                 evidence.peek().is_some()
                     && evidence.all(|ty| match ty {
+                        // Check each peer before combining lower bounds into a union or upper
+                        // bounds into an intersection. For X ≤ N and Y ≤ N, choosing X and Y
+                        // later could otherwise give N a type outside its declared choices.
+                        //
                         // A fixed `U: (bool, int)` must promote to `int` for `T: (int, object)`.
-                        // Check each variable before lower bounds combine into a union like `U | V`.
                         Type::TypeVar(peer) => {
-                            peer.is_inferable(db, inferable)
-                                || !peer.typevar(db).is_constrained(db)
+                            (!peer.is_inferable(db, inferable)
+                                && !peer.typevar(db).is_constrained(db))
                                 || peer.can_specialize_typevar(db, env, bound_typevar)
                         }
                         _ => ty.bottom_materialization(db, env) != ty.top_materialization(db, env),

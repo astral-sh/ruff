@@ -7113,6 +7113,48 @@ wrapped = ratio(consume_text, identity)
 wrapped("text")  # error: [invalid-argument-type]
 ```
 
+The same restriction applies when two inputs independently constrain the result of the callback.
+
+```py
+X = TypeVar("X")
+Y = TypeVar("Y")
+
+def first(x: T, y: T) -> T:
+    return x
+
+def consume_pair(x: str, y: str) -> None: ...
+def pair_ratio(sink: Callable[[X, Y], None], fn: Callable[[X, Y], N]) -> Callable[[X, Y], tuple[int, int]]:
+    def wrapped(x: X, y: Y) -> tuple[int, int]:
+        sink(x, y)
+        return fn(x, y).as_integer_ratio()
+    return wrapped
+
+# Passing first requires X ≤ N and Y ≤ N.
+pair = pair_ratio(consume_pair, first)
+# error: [invalid-argument-type]
+# error: [invalid-argument-type]
+pair("a", "b")
+```
+
+Conversely, a callback can constrain both outputs. Widening the outputs to accommodate a fallback
+must still respect the declared choices for the input.
+
+```py
+def duplicate(value: T) -> tuple[T, T]:
+    return value, value
+
+def nonnegative_pair(fn: Callable[[N], tuple[X, Y]], fallback: tuple[X, Y]) -> Callable[[N], tuple[X, Y]]:
+    def wrapped(value: N) -> tuple[X, Y]:
+        return fn(value) if value >= 0 else fallback
+    return wrapped
+
+def check_pair(fallback: tuple[object, object]) -> None:
+    # Passing duplicate requires N ≤ X and N ≤ Y.
+    pair = nonnegative_pair(duplicate, fallback)
+    pair(1)  # ok
+    pair("a")  # error: [invalid-argument-type]
+```
+
 ## Merging specializations of a constrained type variable
 
 Both arguments to `add` must use the same specialization of `T`. We can add two integers or
