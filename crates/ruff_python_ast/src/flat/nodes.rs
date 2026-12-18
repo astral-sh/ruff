@@ -391,7 +391,7 @@ impl Parameter<'_> {
     }
 
     /// Returns whether the parameter accepts a keyword argument, excluding `**kwargs`.
-    pub fn is_keyword(self) -> bool {
+    fn is_keyword(self) -> bool {
         self.is_positional_or_keyword() || self.is_keyword_only()
     }
 
