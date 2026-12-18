@@ -20,6 +20,16 @@ elif True: ...
 else: ...
 ```
 
+We preserve blank lines between `if` statements, even after an end-of-line comment.
+
+```pyi
+if first: ...
+
+if second: ...  # comment
+
+if third: ...
+```
+
 A comment on its own line before the ellipsis keeps the body on a separate line.
 
 ```pyi
@@ -136,22 +146,20 @@ with True:
 with True: ...
 ```
 
-A comment before the ellipsis keeps the body on a separate line.
-
-```pyi
-with True:
-    # comment
-    ...
-```
-
-The same applies to an indented comment after the ellipsis. Moving the ellipsis would
-leave the comment as the only indented line in the body
+We keep the ellipsis on its own line if moving it to the header would leave a comment
+as the only indented line in the body
 ([#8905](https://github.com/astral-sh/ruff/issues/8905)).
 
+The first body ends with a comment. We preserve the blank line after it.
+
 ```pyi
 with True:
     ...
     # comment
+
+with True:
+    # comment
+    ...
 ```
 
 A comment on the same line as the ellipsis moves with it.

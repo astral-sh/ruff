@@ -1,9 +1,5 @@
 # Blank lines after nested classes in stubs
 
-```toml
-preview = "enabled"
-```
-
 ## Consecutive classes
 
 At module scope, we insert a blank line between two classes whose bodies consist of `pass`.
