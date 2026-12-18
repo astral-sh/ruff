@@ -23,3 +23,5 @@ OldT = TypeVar("OldT", ("int"  # TC010 (unsafe fix)
 
 x: """int |
 str""" | None  # TC010 (tricky multiline string case)
+
+x: """\nint # comment\n""" | None  # TC010 (complex string annotation)

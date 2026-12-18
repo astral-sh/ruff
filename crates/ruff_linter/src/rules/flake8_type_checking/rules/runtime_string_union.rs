@@ -121,8 +121,8 @@ pub(crate) fn runtime_string_union(
         return;
     }
 
-    let edit = match strategy {
-        Strategy::ExtendQuotes => quote_annotation(
+    let Some(edit) = (match strategy {
+        Strategy::ExtendQuotes => Some(quote_annotation(
             checker
                 .semantic()
                 .current_expression_id()
@@ -131,8 +131,10 @@ pub(crate) fn runtime_string_union(
             checker.stylist(),
             checker.locator(),
             checker.default_string_flags(),
-        ),
+        )),
         Strategy::RemoveQuotes => unquote_annotation_string(expr, annotation_expr, checker),
+    }) else {
+        return;
     };
 
     let applicability = if checker.comment_ranges().intersects(edit.range()) {
