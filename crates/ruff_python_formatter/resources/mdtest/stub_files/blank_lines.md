@@ -337,6 +337,7 @@ x = 1
 ```
 
 ```snapshot
+--- stable
 def f():
     pass
 
@@ -350,14 +351,18 @@ else:
 
 x = 1
 
---- Stable
-+++ Preview
-@@ -4,6 +4,7 @@
- if True:
-     def a():
-         return 1
-+
- else:
-     pass
- 
+--- preview
+def f():
+    pass
+
+if True:
+    def a():
+        return 1
+
+else:
+    pass
+
+# comment
+
+x = 1
 ```

@@ -103,9 +103,11 @@ of a heading to run a single scenario.
     replace those settings. Write option names in kebab-case, as in `ruff.toml`. For example,
     [lazy_imports.md](resources/mdtest/statement/lazy_imports.md) sets `target-version = "3.15"`
     to test lazy imports.
-- By default, each case runs in both stable and preview mode. The snapshot includes a diff only
-    when the styles differ. Set `preview = "disabled"` to run only stable or `preview = "enabled"`
-    to run only preview. A case can override the section's `preview` setting.
+- Ruff runs each example in both stable and preview mode by default. When they disagree,
+    the snapshot shows each changed output under `--- stable` or `--- preview`. For example,
+    in [conditional method definitions](resources/mdtest/stub_files/suites.md#conditional-method-definitions),
+    only preview inserts a blank line before `else`, so only `--- preview` appears.
+    Set `preview = "disabled"` for stable only or `preview = "enabled"` for preview only.
 - Use `<RANGE_START>` and `<RANGE_END>` to mark a [selection](resources/mdtest/range_formatting.md).
     The snapshot covers the entire example so changes outside the selection are visible.
 - If a docstring contains a Markdown example fenced with three backticks, use four backticks
@@ -132,6 +134,9 @@ Each example still has at most one snapshot. If all cases agree, the usual rules
 When they differ, the snapshot groups identical outputs under their case names and omits
 cases that leave the input unchanged. For example, in [quote_style.md](resources/mdtest/expression/quote_style.md),
 `--- single, preserve` means both cases produce the code that follows.
+
+Each case can override the section's `preview` setting. When stable and preview produce
+different outputs for a case, the labels include the mode, as in `--- narrow (preview)`.
 
 **Tests** Running the entire ruff test suite is slow, `cargo test -p ruff_python_formatter` is a
 lot faster. We use [insta](https://insta.rs/) to create snapshots of all tests in
