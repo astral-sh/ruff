@@ -3232,6 +3232,54 @@ def invalid() -> Root:
     return (1, None, (None, ((("bad", None, None), None),)))  # error: [invalid-explicit-return]
 ```
 
+### Imported mutually recursive generic aliases
+
+Importing one of several mutually recursive generic aliases starts inference at that alias. The
+other aliases still have their initial placeholder types at first. These placeholders are not
+invalid cycles. The importing file comes first here so that it is checked before the aliases have
+been inferred.
+
+`main.py`:
+
+```py
+from json_types import DictOf, SeqOf
+
+def inspect(d: DictOf[int], s: SeqOf[bytes]):
+    reveal_type(d)  # revealed: DictOf[int]
+    reveal_type(d["key"])  # revealed: Value[int]
+    reveal_type(s[0])  # revealed: Value[bytes]
+
+def valid() -> DictOf[int]:
+    return {"a": 1, "b": {"c": [2, 3]}}
+
+def invalid() -> DictOf[int]:
+    return {"a": {"b": [1.5]}}  # error: [invalid-explicit-return]
+```
+
+`json_types.py`:
+
+```py
+from typing import Sequence, TypeVar, Union
+
+T = TypeVar("T")
+Value = Union["DictOf[T]", "SeqOf[T]", T]
+DictOf = dict[str, Value[T]]
+SeqOf = Sequence[Value[T]]
+```
+
+### Invalid cycle next to another recursive alias
+
+`A` includes a specialization of itself as a union member, which is invalid. We report this even
+though `A` also refers to `B`, whose type is not known yet when we first infer `A`.
+
+```py
+from typing import TypeVar, Union
+
+T = TypeVar("T")
+B = type["A"]  # error: [cyclic-type-alias-definition]
+A = Union[T, list[B], "A[list[T]]"]  # error: [cyclic-type-alias-definition]
+```
+
 ### Recursive aliases inside `type[...]`
 
 `type[...]` applies to each member of a union separately. We do not support `type[type[...]]` yet,
@@ -3247,13 +3295,17 @@ def inspect(direct: Direct[int]):
     reveal_type(direct)  # revealed: Direct[int]
 ```
 
-The recursion can also go through another alias.
+The recursion can also go through another alias, defined before or after its use.
 
 ```py
+B = type["A"]
+A = Union[T, B, list["A[T]"]]
+
 C = Union[T, "D", list["C[T]"]]
 D = type[C]
 
-def inspect_mutual(c: C[int]):
+def inspect_mutual(a: A[int], c: C[int]):
+    reveal_type(a)  # revealed: A[int]
     reveal_type(c)  # revealed: C[int]
 ```
 

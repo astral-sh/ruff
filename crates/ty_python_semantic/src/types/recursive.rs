@@ -441,17 +441,35 @@ impl<'db> RecursiveType<'db> {
             TypeContext::default(),
             &ApplyTypeMappingVisitor::new(env),
         );
-        let result = if builder.referenced.get() {
-            let mut nodes = builder.nodes.into_inner();
-            nodes[0].body = body;
-            nodes[0].iteration = iteration;
+        let mut nodes = builder.nodes.into_inner();
+        nodes[0].body = body;
+        nodes[0].iteration = iteration;
+        let close = |nodes: Vec<RecursiveTypeNode<'db>>| {
             let graph = RecursiveTypeGraph::new(db, nodes.into_boxed_slice());
             Type::Recursive(Self::new_internal(db, graph, 0, self.arguments(db), None))
+        };
+        // Another query's seed `μb. b` stands in for a body that has not been inferred yet, so it
+        // is not evidence of an unguarded cycle. Ignore only the seeds themselves: the rest of
+        // the graph can still contain one, such as `A[list[T]]` in `A = T | B | A[list[T]]`.
+        let is_pending_seed =
+            |node: &RecursiveTypeNode<'db>| node.cycle != self.cycle(db) && node.iteration == 0;
+        let without_seeds = nodes.iter().any(is_pending_seed).then(|| {
+            let mut nodes = nodes.clone();
+            for node in nodes.iter_mut().filter(|node| is_pending_seed(node)) {
+                node.body = Type::unknown();
+            }
+            close(nodes)
+        });
+        let result = if builder.referenced.get() {
+            close(nodes)
         } else {
             original
         };
         // An earlier recovery can leave an unguarded cycle even without references to bind.
-        if result.has_unguarded_alias_cycle(db) {
+        if without_seeds
+            .unwrap_or(result)
+            .has_unguarded_alias_cycle(db)
+        {
             Type::divergent_alias(self.cycle(db).0)
         } else {
             result
