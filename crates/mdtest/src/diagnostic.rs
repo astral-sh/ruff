@@ -10,13 +10,10 @@ use ruff_db::diagnostic::{Diagnostic, DisplayDiagnosticConfig};
 use ruff_db::source::line_index;
 use ruff_diagnostics::Applicability;
 use ruff_source_file::OneIndexed;
-use ruff_text_size::{Ranged, TextRange, TextSize};
+use ruff_text_size::{TextRange, TextSize};
 
-use crate::matcher::{self, Failure};
-use crate::{
-    MDTEST_UPDATE_SNAPSHOTS, MarkdownEdit, MarkdownEdits, TestFile,
-    is_update_inline_snapshots_enabled, render_inline_snapshot,
-};
+use crate::matcher;
+use crate::{MarkdownEdits, SnapshotEntry, SnapshotError, TestFile, UPDATE_SNAPSHOTS};
 
 pub fn validate_inline_snapshot(
     db: &dyn Db,
@@ -26,7 +23,6 @@ pub fn validate_inline_snapshot(
     markdown_edits: &mut MarkdownEdits,
     snapshot_filter: impl Fn(&str) -> String,
 ) -> Result<(), matcher::FailuresByLine> {
-    let update_snapshots = is_update_inline_snapshots_enabled();
     let line_index = line_index(db, test_file.file);
     let mut failures = matcher::FailuresByLine::default();
     let mut inline_diagnostics = snapshots.diagnostics.as_slice();
@@ -59,85 +55,40 @@ pub fn validate_inline_snapshot(
         inline_diagnostics = remaining_diagnostics;
 
         let failure_line = line_index.line_index(code_block.embedded_start_offset());
+        let entry = SnapshotEntry {
+            edits: UPDATE_SNAPSHOTS.then_some(&mut *markdown_edits),
+            block: code_block,
+        };
 
         let Some(first_diagnostic) = block_diagnostics.first() else {
-            // If the code block has a diagnostics section but no usages of `# snapshot`,
-            // mark the section as unnecessary or remove it.
-            if let Some(snapshot_code_block) = code_block.inline_snapshot_block() {
-                // A block with only `# snapshot(preview)` assertions has no diagnostics to
-                // snapshot in stable mode. The preview run checks its diagnostics section.
-                let block = code_block.embedded_start_offset()..next_block_start_offset;
-                if snapshots.inactive.range(block).next().is_some() {
-                    continue;
-                }
-
-                if update_snapshots {
-                    let edit = MarkdownEdit {
-                        range: snapshot_code_block.range(),
-                        replacement: String::new(),
-                        needs_update: true,
-                    };
-                    markdown_edits.propose(edit, &mut failures, failure_line);
-                } else {
-                    failures.push(
-                        failure_line,
-                        vec![Failure::new(
-                            "This code block has a `snapshot` code block but no `# snapshot` \
-                            assertions. Remove the `snapshot` code block or add a `# snapshot:` \
-                            assertion.",
-                        )],
-                    );
-                }
+            // A block with only `# snapshot(preview)` assertions has no diagnostics to
+            // snapshot in stable mode. Leave its snapshot for the preview run to check.
+            let block = code_block.embedded_start_offset()..next_block_start_offset;
+            if snapshots.inactive.range(block).next().is_some() {
+                continue;
             }
 
+            if let Err(error) = entry.assert_absent() {
+                failures.push(failure_line, vec![error.into()]);
+            }
             continue;
         };
 
         let rendered = render_diagnostics(db, tool_name, block_diagnostics);
         let actual = snapshot_filter(&apply_snapshot_filters(&rendered));
 
-        let Some(snapshot_code_block) = code_block.inline_snapshot_block() else {
-            if update_snapshots {
-                let edit = MarkdownEdit {
-                    range: TextRange::empty(code_block.backtick_offsets().end()),
-                    replacement: render_inline_snapshot("\n\n", &actual),
-                    needs_update: true,
-                };
-                markdown_edits.propose(edit, &mut failures, failure_line);
+        if let Err(error) = entry.assert_matches(&actual) {
+            // Point a missing snapshot at the first diagnostic that needs it.
+            let line = if matches!(error, SnapshotError::Missing)
+                && let Some(range) = first_diagnostic
+                    .primary_span()
+                    .and_then(|span| span.range())
+            {
+                line_index.line_index(range.start())
             } else {
-                let first_range = first_diagnostic.primary_span().unwrap().range().unwrap();
-                let line = line_index.line_index(first_range.start());
-                failures.push(
-                    line,
-                    vec![Failure::new(format!(
-                        "Add a `snapshot` block for this `# snapshot` assertion, \
-                        or set `{MDTEST_UPDATE_SNAPSHOTS}=1` to insert one automatically",
-                    ))],
-                );
-            }
-            continue;
-        };
-
-        if update_snapshots {
-            // Record matching renderings too: another run may render this shared
-            // snapshot differently and must not be allowed to overwrite it.
-            let edit = MarkdownEdit {
-                range: snapshot_code_block.range(),
-                replacement: render_inline_snapshot("", &actual),
-                needs_update: snapshot_code_block.expected != actual,
+                failure_line
             };
-            markdown_edits.propose(edit, &mut failures, failure_line);
-        } else if snapshot_code_block.expected != actual {
-            failures.push(
-                failure_line,
-                vec![
-                    Failure::new(format_args!(
-                        "inline diagnostics snapshot are out of date; \
-                        set `{MDTEST_UPDATE_SNAPSHOTS}=1` to update the `snapshot` block",
-                    ))
-                    .with_diff(snapshot_code_block.expected.to_string(), actual),
-                ],
-            );
+            failures.push(line, vec![error.into()]);
         }
     }
 
