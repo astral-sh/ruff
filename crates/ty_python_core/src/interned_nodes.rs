@@ -10,7 +10,9 @@ use std::ops::Index;
 use hashbrown::{HashTable, hash_table::Entry};
 use ruff_index::{Idx, IndexVec};
 use rustc_hash::{FxBuildHasher, FxHashMap};
+use smallvec::SmallVec;
 
+use crate::predicate::ScopedPredicateId;
 use crate::rank::{CHUNK_SIZE, Chunk, RankBitBox, RankBitBoxVec};
 
 /// An indexed collection of distinct nodes with a reverse table of their IDs.
@@ -169,6 +171,78 @@ impl<I: ConstraintId> BinaryConstraintCache<I> {
             *slot = (partner, result);
         } else {
             self.overflow.insert((node, partner), result);
+        }
+    }
+}
+
+/// An ordered decision diagram. Each interior node tests a predicate and has three
+/// branches. The meaning of the middle branch differs for reachability and narrowing.
+pub(crate) trait DecisionDiagram {
+    type Id: Idx;
+
+    /// Returns the predicate and outgoing edges of an interior node, or `None` for a terminal.
+    /// Predicate IDs must decrease along every path.
+    fn decision(&self, id: Self::Id) -> Option<(ScopedPredicateId, [Self::Id; 3])>;
+
+    /// Resolves a decision given the outcome of its predicate.
+    fn select(&mut self, id: Self::Id, value: bool) -> Self::Id;
+
+    /// Rebuilds a decision after restricting its branches.
+    fn rebuild(&mut self, atom: ScopedPredicateId, branches: [Self::Id; 3]) -> Self::Id;
+}
+
+/// A substitution of one known predicate outcome in a decision diagram.
+///
+/// Reuse the cache across all roots of the same diagram, e.g. all live bindings on
+/// one exit from a `finally` suite.
+pub(crate) struct ConstraintRestriction<I> {
+    predicate: ScopedPredicateId,
+    value: bool,
+    cache: FxHashMap<I, I>,
+}
+
+impl<I: Idx> ConstraintRestriction<I> {
+    pub(crate) fn new(predicate: ScopedPredicateId, value: bool) -> Self {
+        Self {
+            predicate,
+            value,
+            cache: FxHashMap::default(),
+        }
+    }
+
+    /// Restricts the formula rooted at `root` to the selected path.
+    pub(crate) fn apply(&mut self, graph: &mut impl DecisionDiagram<Id = I>, root: I) -> I {
+        if let Some(&result) = self.cache.get(&root) {
+            return result;
+        }
+
+        // A long sequence of calls can put thousands of gates above the predicate.
+        // Rebuild parents only once all their children have been restricted.
+        let mut parents = SmallVec::<[I; 8]>::new();
+        let mut id = root;
+        'visit: loop {
+            let result = match graph.decision(id) {
+                None => id,
+                // Earlier predicates cannot depend on this one.
+                Some((atom, _)) if atom < self.predicate => id,
+                Some((atom, _)) if atom == self.predicate => graph.select(id, self.value),
+                Some((atom, mut children)) => {
+                    for child in &mut children {
+                        let Some(&restricted) = self.cache.get(child) else {
+                            parents.push(id);
+                            id = *child;
+                            continue 'visit;
+                        };
+                        *child = restricted;
+                    }
+                    graph.rebuild(atom, children)
+                }
+            };
+            self.cache.insert(id, result);
+            let Some(parent) = parents.pop() else {
+                return result;
+            };
+            id = parent;
         }
     }
 }

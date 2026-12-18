@@ -7,7 +7,7 @@ use std::cmp::Ordering;
 use ruff_index::Idx;
 use rustc_hash::FxHashMap;
 
-use crate::interned_nodes::{BinaryConstraintCache, ConstraintId, InternedNodes};
+use crate::interned_nodes::{BinaryConstraintCache, ConstraintId, DecisionDiagram, InternedNodes};
 use crate::narrowing_constraints::{NarrowingConstraintsBuilder, ScopedNarrowingConstraint};
 use crate::predicate::ScopedPredicateId;
 use crate::rank::RankBitBox;
@@ -573,9 +573,56 @@ impl ReachabilityConstraintsBuilder {
     }
 }
 
+impl DecisionDiagram for ReachabilityConstraintsBuilder {
+    type Id = ScopedReachabilityConstraintId;
+
+    fn decision(&self, id: Self::Id) -> Option<(ScopedPredicateId, [Self::Id; 3])> {
+        (!id.is_terminal()).then(|| {
+            let node = self.interiors[id];
+            (node.atom, [node.if_true, node.if_ambiguous, node.if_false])
+        })
+    }
+
+    fn select(&mut self, id: Self::Id, value: bool) -> Self::Id {
+        let node = self.interiors[id];
+        if value { node.if_true } else { node.if_false }
+    }
+
+    fn rebuild(
+        &mut self,
+        atom: ScopedPredicateId,
+        [if_true, if_ambiguous, if_false]: [Self::Id; 3],
+    ) -> Self::Id {
+        if self.is_saturated() {
+            return AMBIGUOUS;
+        }
+        self.add_interior(InteriorNode {
+            atom,
+            if_true,
+            if_ambiguous,
+            if_false,
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::interned_nodes::ConstraintRestriction;
+
+    #[test]
+    fn restriction_selects_only_the_known_branch() {
+        let mut builder = ReachabilityConstraintsBuilder::default();
+        let [a, b, c] = [0, 1, 2].map(|i| builder.add_atom(ScopedPredicateId::new(i)));
+        let a_or_b = builder.add_or_constraint(a, b);
+        let formula = builder.add_and_constraint(a_or_b, c);
+        let a_and_c = builder.add_and_constraint(a, c);
+
+        for (value, expected) in [(true, c), (false, a_and_c)] {
+            let mut restriction = ConstraintRestriction::new(ScopedPredicateId::new(1), value);
+            assert_eq!(restriction.apply(&mut builder, formula), expected);
+        }
+    }
 
     #[test]
     fn compaction_retains_descendants_in_all_three_branches() {

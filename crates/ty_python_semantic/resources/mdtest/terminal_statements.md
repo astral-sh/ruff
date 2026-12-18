@@ -85,9 +85,7 @@ def return_in_try(cond: bool):
     else:
         reveal_type(x)  # revealed: Literal["before"]
     finally:
-        # TODO: should include `Literal["test"]` when the return passes through `finally`
-        # https://github.com/astral-sh/ty/issues/233
-        reveal_type(x)  # revealed: Literal["before"]
+        reveal_type(x)  # revealed: Literal["before", "test"]
     reveal_type(x)  # revealed: Literal["before"]
 
 def return_in_nested_then_branch(cond1: bool, cond2: bool):
@@ -445,13 +443,9 @@ def raise_in_both_nested_branches(cond1: bool, cond2: bool):
 
 ## Terminal in `try` with `finally` clause
 
-We model terminal control flow in a `try`, `except`, or `else` block as jumping to a `finally`
-clause before it terminates the current scope or jumps to its final destination when there are no
-normal paths into the `finally` block.
-
-TODO: we don't yet consider both normal and terminal entry states when checking a `finally` block
-that has a mix of normal and terminal entry paths. See
-[ty#233](https://github.com/astral-sh/ty/issues/233).
+A `finally` suite sees both normal exits and jumps from `try`, `except`, and `else`. Only the normal
+exits reach the next statement. We use `cond is True` to avoid introducing another exception path
+from a call to `__bool__`.
 
 ```py
 def finally_runs_after_return():
@@ -465,7 +459,7 @@ def finally_runs_after_return():
 def finally_runs_after_try_and_except_are_terminal(cond: bool):
     x = "before"
     try:
-        if cond:
+        if cond is True:
             x = "try-return"
             return
         else:
@@ -494,38 +488,39 @@ def finally_runs_after_mixed_except_paths(cond: bool):
     x = "before"
     try:
         raise ValueError
-    except ValueError:
-        if cond:
+    except:
+        if cond is True:
             x = "except-return"
             return
         x = "except-normal"
     finally:
-        # TODO: should also include `Literal["except-return"]`
-        reveal_type(x)  # revealed: Literal["except-normal"]
+        reveal_type(x)  # revealed: Literal["except-return", "except-normal"]
+    reveal_type(x)  # revealed: Literal["except-normal"]
 
 def finally_runs_after_mixed_try_paths(cond: bool):
     x = "before"
     try:
-        if cond:
+        if cond is True:
             x = "try-return"
             return
         x = "try-normal"
     finally:
-        # TODO: should also include `Literal["try-return"]`
-        reveal_type(x)  # revealed: Literal["try-normal"]
+        reveal_type(x)  # revealed: Literal["try-return", "try-normal"]
+    reveal_type(x)  # revealed: Literal["try-normal"]
 
 def finally_runs_after_mixed_break_paths(cond: bool):
     x = "before"
     while True:
         try:
-            if cond:
+            if cond is True:
                 x = "break"
                 break
             x = "normal"
         finally:
-            # TODO: should also include `Literal["break"]`
-            reveal_type(x)  # revealed: Literal["normal"]
-        break
+            reveal_type(x)  # revealed: Literal["break", "normal"]
+        reveal_type(x)  # revealed: Literal["normal"]
+        return
+    reveal_type(x)  # revealed: Literal["break"]
 
 def finally_runs_before_break():
     x = "before"
@@ -574,14 +569,85 @@ def finally_assignment_runs_before_break():
             break
         finally:
             x = 2
-    # TODO: should be Literal[2]
-    reveal_type(x)  # revealed: Literal[1]
+    reveal_type(x)  # revealed: Literal[2]
+```
+
+## Jumps across nested `finally` suites
+
+The inner cleanup runs on both paths. The outer cleanup sees its assignment on the return path, but
+only the normal path reaches the assignment to `"done"`:
+
+```py
+def nested(flag: bool) -> None:
+    try:
+        try:
+            if flag is True:
+                return
+        finally:
+            state = "cleaned"
+        state = "done"
+    finally:
+        reveal_type(state)  # revealed: Literal["cleaned", "done"]
+    reveal_type(state)  # revealed: Literal["done"]
+```
+
+## Loop control and `finally`
+
+A `break` only runs the cleanup suites it exits. The `break` below stays inside the `try`:
+
+```py
+def inner_loop() -> None:
+    state = "before"
+    try:
+        while True:
+            break
+        state = "after"
+    finally:
+        reveal_type(state)  # revealed: Literal["after"]
+```
+
+A `continue` carries the value assigned in cleanup to the next iteration. A `break` carries that
+value out of the loop instead:
+
+```py
+def loop(again: bool) -> None:
+    state = "before"
+    while True:
+        reveal_type(state)  # revealed: Literal["before", "cleaned"]
+        try:
+            if again is True:
+                state = "continue"
+                continue
+            state = "break"
+            break
+        finally:
+            reveal_type(state)  # revealed: Literal["continue", "break"]
+            state = "cleaned"
+    reveal_type(state)  # revealed: Literal["cleaned"]
+```
+
+## Calls that never return inside `try`
+
+A call that never returns can still raise, so cleanup is reachable but the next statement is not:
+
+```py
+from typing import NoReturn
+
+def stop() -> NoReturn:
+    raise ValueError
+
+def run() -> int:
+    try:
+        stop()
+    finally:
+        missing_in_finally  # error: [unresolved-reference]
+    missing_after_finally
 ```
 
 ## Returning from a context manager inside `try`
 
-A context manager cannot prevent a `return` from reaching the enclosing `finally` block. The block
-still sees assignments made before the return.
+A context manager cannot prevent a `return` from reaching the enclosing `finally` block. Cleanup
+sees the assignment before the return, but also the old value if entering the manager fails.
 
 ```py
 from contextlib import suppress
@@ -593,13 +659,13 @@ def returns_through_finally() -> None:
             value = "returned"
             return
     finally:
-        reveal_type(value)  # revealed: Literal["returned"]
+        reveal_type(value)  # revealed: Literal["before", "returned"]
 ```
 
 ## Continuing after a suppressing context manager inside `try`
 
-When a context manager suppresses an exception, a later assignment determines the value observed by
-the `finally` block:
+The assignment after the manager runs if it suppresses the exception. Cleanup also runs if entering
+or exiting the manager raises:
 
 ```py
 from contextlib import suppress
@@ -610,7 +676,9 @@ try:
         raise ValueError
     value = "continuing"
 finally:
-    reveal_type(value)  # revealed: Literal["continuing"]
+    reveal_type(value)  # revealed: Literal["before", "continuing"]
+
+reveal_type(value)  # revealed: Literal["continuing"]
 ```
 
 ## Continuing after a suppressing context manager and `finally`
@@ -825,7 +893,8 @@ def multiple_handlers() -> None:
 
 ## `except` branches without terminal statements after a context manager
 
-An `except` branch with no terminal statements determines the value observed by `finally`:
+The handler's assignment reaches `finally`, as does the earlier value if an exception escapes the
+handler:
 
 ```py
 from contextlib import nullcontext
@@ -837,7 +906,9 @@ try:
 except ValueError:
     value = "continuing"
 finally:
-    reveal_type(value)  # revealed: Literal["continuing"]
+    reveal_type(value)  # revealed: Literal["before", "continuing"]
+
+reveal_type(value)  # revealed: Literal["continuing"]
 ```
 
 ## Unreachable assignments after a context manager inside `except`

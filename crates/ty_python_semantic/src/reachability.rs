@@ -630,8 +630,7 @@ fn predicate_scope<'db>(db: &'db dyn Db, predicate: &Predicate<'db>) -> ScopeId<
         | PredicateNode::ContextManagerSuppresses { expression, .. } => expression.scope(db),
         PredicateNode::IsNonTerminalCall(call) => call.callable(db).scope(db),
         PredicateNode::Pattern(pattern) => pattern.scope(db),
-        PredicateNode::FinallyNormalPathImpossible { scope, .. } => scope,
-        PredicateNode::OrPatternAlternative(scope) => scope,
+        PredicateNode::FlowAlternative(scope) => scope,
         PredicateNode::SubjectElementPattern(subject_element) => subject_element.pattern.scope(db),
         PredicateNode::IsNonEmptyIterable(expression) => expression.scope(db),
         PredicateNode::StarImportPlaceholder(star_import) => star_import.import.scope(db),
@@ -813,30 +812,6 @@ fn evaluate_reachability_constraint<'db>(
         INITIAL_CHECKPOINT_MASK,
     )
     .resolve(db, scope, mode)
-}
-
-/// Evaluates the normal continuation captured by a deferred `finally` predicate.
-///
-/// Unlike other reachability predicates, a deferred `finally` predicate recursively evaluates
-/// another reachability constraint, which may contain earlier deferred `finally` predicates.
-/// Caching these continuations prevents a sequence of `finally` suites from repeatedly evaluating
-/// all preceding continuations, which would otherwise take exponential time.
-///
-/// Other expensive predicates already use tracked queries, while ordinary reachability
-/// constraints are cached within each inference region and at sparse checkpoints. Tracking
-/// [`evaluate_reachability_constraint`] itself would instead retain a Salsa query key and memo for
-/// every constraint.
-#[salsa::tracked(
-    returns(copy),
-    cycle_initial = |_, _, _, _, _| Truthiness::Ambiguous,
-    heap_size = get_size2::GetSize::get_heap_size
-)]
-fn evaluate_finally_continuation<'db>(
-    db: &'db dyn Db,
-    scope: ScopeId<'db>,
-    continuation: ScopedReachabilityConstraintId,
-) -> Truthiness {
-    evaluate_reachability(db, use_def_map(db, scope), continuation)
 }
 
 fn terminal_reachability(id: ScopedReachabilityConstraintId) -> Option<Truthiness> {
@@ -1675,7 +1650,6 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                             || matches!(
                                 predicate.node,
                                 PredicateNode::ContextManagerSuppresses { .. }
-                                    | PredicateNode::FinallyNormalPathImpossible { .. }
                             ))
                     {
                         let checkpoint = evaluate_projected_narrowing_checkpoint(
@@ -1733,7 +1707,6 @@ impl<'a, 'db> NarrowingProjector<'a, 'db> {
                         predicate.node,
                         PredicateNode::IsNonTerminalCall(_)
                             | PredicateNode::ContextManagerSuppresses { .. }
-                            | PredicateNode::FinallyNormalPathImpossible { .. }
                     ) {
                         actions.push(Action::FinishPredicate(id, node));
                         actions.push(Action::Visit(node.if_false));
@@ -2216,18 +2189,11 @@ fn analyze_single(db: &dyn Db, env: &ProgramEnvironment<'_>, predicate: &Predica
             sync_context_manager_suppresses(db, expression)
         })
         .negate_if(!predicate.is_positive),
-        PredicateNode::FinallyNormalPathImpossible {
-            scope,
-            continuation,
-        } => Truthiness::from(
-            evaluate_finally_continuation(db, scope, continuation).is_always_false(),
-        )
-        .negate_if(!predicate.is_positive),
         PredicateNode::IsNonTerminalCall(call) => {
             analyze_non_terminal_call(db, call).negate_if(!predicate.is_positive)
         }
         PredicateNode::Pattern(inner) => analyze_pattern_predicate(db, inner),
-        PredicateNode::OrPatternAlternative(_) => Truthiness::Ambiguous,
+        PredicateNode::FlowAlternative(_) => Truthiness::Ambiguous,
         PredicateNode::SubjectElementPattern(subject_element) => {
             analyze_pattern_predicate(db, subject_element.pattern)
         }
