@@ -30,6 +30,10 @@
 //! # Supported request locations
 //!
 //! - A method or data attribute use, such as `animal.speak()` or `animal.sound`.
+//! - A member read through `super()`, such as `super().speak()`. This returns the definition
+//!   `super()` selects: the first one in the MRO after the class passed to `super()` (the
+//!   containing class for a bare `super()`). Subclasses are not searched, because overriding the
+//!   member in a subclass doesn't change what `super()` calls.
 //! - The name in a method declaration, such as `speak` in the definition of `Animal` above. The
 //!   containing class becomes the starting point.
 //! - The name in a class declaration. The result includes that class and its known subclasses.
@@ -54,6 +58,9 @@
 //! - Properties created with Python's built-in `property` are recognized. Other objects that
 //!   customize what happens when an attribute is read, assigned, or deleted (descriptors) are not
 //!   interpreted as properties.
+//! - A `super()` request follows the MRO of the class the request is written in. If a subclass
+//!   adds another base class, an object of that subclass may resolve `super()` to a different
+//!   class at runtime; that class is not returned.
 
 use crate::goto::{Definitions, GotoTarget, find_goto_target};
 use crate::{Db, NavigationTarget, NavigationTargets, RangedValue};
@@ -83,17 +90,18 @@ pub fn goto_implementation(
     let source_file = file.file(db);
     let program = file.program(db);
 
-    let mut candidate_files: Vec<File> = Vec::new();
-
-    if finder.searches_subclasses() {
-        candidate_files = db
+    let candidate_files: Vec<File> = if finder.searches_subclasses() {
+        let mut files: Vec<File> = db
             .project()
             .files(db)
             .iter()
             .filter(|candidate| *candidate != source_file)
             .collect();
-        candidate_files.push(source_file);
-    }
+        files.push(source_file);
+        files
+    } else {
+        Vec::new()
+    };
 
     let batches = candidate_files
         .into_par_iter()

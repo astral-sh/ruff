@@ -219,17 +219,10 @@ impl<'a> ImplementationsFinder<'a> {
         }
     }
 
-    /// Returns whether project files need to be scanned for subclasses that override the member.
-    ///
-    /// A `super()` receiver names one exact member, so a finder built only from `super()` has no
-    /// roots and nothing to scan for.
-    pub fn searches_subclasses(&self) -> bool {
-        !self.roots.is_empty()
-    }
-
     /// Creates a member-family finder for roots that resolve the member through their MRO.
     ///
-    /// `resolved_definitions` are already-resolved members, such as one found through `super()`, that don't need a subclass search.
+    /// `resolved_definitions` are already-resolved members, such as one found through `super()`,
+    /// that don't need a subclass search.
     fn for_member_roots(
         db: &'a dyn Db,
         roots: Vec<ClassLiteral<'a>>,
@@ -319,6 +312,14 @@ impl<'a> ImplementationsFinder<'a> {
         self.initial_definitions
     }
 
+    /// Returns whether project files need to be scanned for subclasses that override the member.
+    ///
+    /// A `super()` receiver names one exact member, so a finder built only from `super()` has no
+    /// roots and nothing to scan for.
+    pub fn searches_subclasses(&self) -> bool {
+        !self.roots.is_empty()
+    }
+
     /// Creates an `ImplementationsFinder` for an attribute expression `x.y`.
     ///
     /// ```py
@@ -364,6 +365,8 @@ impl<'a> ImplementationsFinder<'a> {
         let mut super_definitions = Vec::new();
         let member_name = attribute.attr.as_str();
 
+        // `super()` only forwards attribute reads: `super().x = 1` and `del super().x` raise
+        // `AttributeError` at runtime, so there is nothing to navigate to.
         if attribute.ctx.is_load() {
             for bound_super in bound_supers {
                 if let Some(mro) = bound_super.mro_after_pivot(db, &env)
@@ -379,7 +382,7 @@ impl<'a> ImplementationsFinder<'a> {
             db,
             roots,
             super_definitions,
-            attribute.attr.as_str(),
+            member_name,
             accessor_role,
         )
     }
@@ -828,6 +831,8 @@ fn collect_implementation_root_classes<'db>(
             }
             None => {}
         },
+        // `super().run()` names one exact member, so it doesn't become a root for a subclass
+        // search. `for_attribute` resolves its definitions directly.
         Type::BoundSuper(bound_super) => bound_supers.push(bound_super),
         Type::SubclassOf(subclass_of) if subclass_of.is_type_var() => {
             // Both `type[T]` and the implicit `cls` parameter of a classmethod are represented as
