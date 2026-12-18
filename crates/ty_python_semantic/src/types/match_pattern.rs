@@ -1019,7 +1019,12 @@ fn enum_members_for_subject_type<'db>(
         env: &ProgramEnvironment<'db>,
         ty: Type<'db>,
         active: &mut FxHashSet<Type<'db>>,
+        completed: &mut FxHashMap<Type<'db>, FxOrderSet<Type<'db>>>,
     ) -> Option<FxOrderSet<Type<'db>>> {
+        if let Some(members) = completed.get(&ty) {
+            return Some(members.clone());
+        }
+
         if !active.insert(ty) {
             return None;
         }
@@ -1028,18 +1033,18 @@ fn enum_members_for_subject_type<'db>(
             Type::TypeVar(typevar) => typevar
                 .typevar(db)
                 .bound_or_constraints(db, env)
-                .and_then(|bounds| visit(db, env, bounds.as_type(db, env), active)),
+                .and_then(|bounds| visit(db, env, bounds.as_type(db, env), active, completed)),
             Type::Union(union) => {
                 let mut members = FxOrderSet::default();
                 for element in union.elements(db) {
-                    members.extend(visit(db, env, *element, active)?);
+                    members.extend(visit(db, env, *element, active, completed)?);
                 }
                 Some(members)
             }
             Type::Intersection(intersection) => intersection
                 .positive(db)
                 .iter()
-                .find_map(|positive| visit(db, env, *positive, active)),
+                .find_map(|positive| visit(db, env, *positive, active, completed)),
             Type::NominalInstance(instance) => {
                 enum_member_literals(db, instance.class_literal(db, env)).map(Iterator::collect)
             }
@@ -1048,10 +1053,19 @@ fn enum_members_for_subject_type<'db>(
         };
 
         active.remove(&ty);
+        if let Some(members) = &result {
+            completed.insert(ty, members.clone());
+        }
         result
     }
 
-    visit(db, env, ty, &mut FxHashSet::default())
+    visit(
+        db,
+        env,
+        ty,
+        &mut FxHashSet::default(),
+        &mut FxHashMap::default(),
+    )
 }
 
 /// Return the exact set of values matched within the subject's enum by an OR of member patterns.
