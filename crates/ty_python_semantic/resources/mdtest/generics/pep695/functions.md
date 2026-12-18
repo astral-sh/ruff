@@ -7426,7 +7426,7 @@ def check(default: int) -> None:
     # revealed: (int | str, int | str, /) -> int | str
     reveal_type(add)
     add(1, 2)  # ok
-    # TODO: Reject this call. No specialization of T accepts both arguments.
+    # TODO(ty#4903): Reject this call. No specialization of T accepts both arguments.
     add(1, "x")
 ```
 
@@ -7447,7 +7447,7 @@ def check_closure(default: int) -> None:
     # revealed: (int | str, /) -> int | str
     reveal_type(add)
     add(1)  # ok
-    # TODO: Reject this call. The closure saved 1 on the first call, so this
+    # TODO(ty#4903): Reject this call. The closure saved 1 on the first call, so this
     # call tries to evaluate 1 + "b".
     add("b")
 ```
