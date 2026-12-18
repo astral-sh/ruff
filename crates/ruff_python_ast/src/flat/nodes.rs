@@ -378,7 +378,7 @@ impl Parameter<'_> {
     }
 
     /// Returns whether the parameter accepts a keyword argument, excluding `**kwargs`.
-    pub fn is_keyword(self) -> bool {
+    fn is_keyword(self) -> bool {
         self.is_positional_or_keyword() || self.is_keyword_only()
     }
 
@@ -542,11 +542,6 @@ impl<'a> crate::Parameters<'a> {
     pub fn find(self, name: &str) -> Option<Parameter<'a>> {
         self.iter_non_variadic_params()
             .find(|p| p.name().as_str() == name)
-    }
-
-    pub fn index(self, name: &str) -> Option<usize> {
-        self.iter_non_variadic_params()
-            .position(|p| p.name().as_str() == name)
     }
 
     /// Iterates parameters in argument-binding order.
