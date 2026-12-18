@@ -17,6 +17,9 @@ crates/ruff_python_formatter/resources/mdtest/stub_files/blank_lines.md whitespa
 # These examples contain blank lines with intentional spaces.
 crates/ruff_python_formatter/resources/mdtest/range_formatting/docstring_code_examples.md whitespace=-blank-at-eol
 
+# These inputs mix spaces and tabs in the indentation.
+crates/ruff_python_formatter/resources/mdtest/fmt_on_off/mixed_space_and_tab.md whitespace=-space-before-tab
+
 crates/ruff_python_parser/resources/invalid/re_lexing/line_continuation_windows_eol.py text eol=crlf
 crates/ruff_python_parser/resources/invalid/re_lex_logical_token_windows_eol.py text eol=crlf
 crates/ruff_python_parser/resources/invalid/re_lex_logical_token_mac_eol.py text eol=cr
