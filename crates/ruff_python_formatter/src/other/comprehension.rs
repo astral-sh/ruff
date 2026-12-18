@@ -1,4 +1,5 @@
 use ruff_formatter::{Buffer, FormatResult, format_args, write};
+use ruff_python_ast::token::parentheses_iterator;
 use ruff_python_ast::{Comprehension, Expr};
 use ruff_text_size::Ranged;
 
@@ -18,29 +19,29 @@ impl FormatNodeRule<Comprehension> for FormatComprehension {
 
         impl Format<PyFormatContext<'_>> for Spacer<'_> {
             fn fmt(&self, f: &mut PyFormatter) -> FormatResult<()> {
-                let has_leading_comments = f.context().comments().has_leading(self.expression);
+                let Some(first) = f.context().comments().leading(self.expression).first() else {
+                    return space().fmt(f);
+                };
 
-                // Don't add a soft line break for parenthesized expressions with a leading comment.
-                // The comments are rendered **inside** the parentheses and adding a softline break
-                // unnecessarily forces the parentheses to be on their own line.
+                // Break before a leading comment unless it will be rendered inside
+                // the parentheses. In that case, keep the `(` next to the keyword:
                 // ```python
-                // y = [
-                //    ...
-                //    if
-                //    (
-                //          # See how the `(` gets forced on its own line? We don't want that.
-                //         ...
+                // [
+                //     x for x in (
+                //         # comment
+                //         items
                 //     )
                 // ]
                 // ```
-                let will_be_parenthesized = self.preserve_parentheses
-                    && f.context()
-                        .is_expression_parenthesized(self.expression.into());
+                let inside_parentheses = self.preserve_parentheses
+                    && parentheses_iterator(self.expression.into(), None, f.context().tokens())
+                        .last()
+                        .is_some_and(|range| range.start() < first.start());
 
-                if has_leading_comments && !will_be_parenthesized {
-                    soft_line_break_or_space().fmt(f)
-                } else {
+                if inside_parentheses {
                     space().fmt(f)
+                } else {
+                    soft_line_break_or_space().fmt(f)
                 }
             }
         }
