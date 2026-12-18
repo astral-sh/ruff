@@ -103,11 +103,7 @@ pub(crate) fn sliced_integer_base_conversion(checker: &Checker, subscript: &ast:
         return;
     };
 
-    if !arguments.keywords.is_empty() {
-        return;
-    }
-
-    let [arg] = &*arguments.args else {
+    let Some(arg) = arguments.as_single_positional() else {
         return;
     };
 

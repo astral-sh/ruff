@@ -1,6 +1,6 @@
 use ruff_macros::{ViolationMetadata, derive_message_formats};
 use ruff_python_ast::helpers::any_over_expr;
-use ruff_python_ast::{Expr, Keyword};
+use ruff_python_ast::{ArgOrKeyword, Arguments, Expr};
 use ruff_text_size::{Ranged, TextSize};
 
 use crate::checkers::ast::Checker;
@@ -86,15 +86,15 @@ pub(crate) fn unnecessary_comprehension_in_any_or_all(
     checker: &Checker,
     expr: &Expr,
     func: &Expr,
-    args: &[Expr],
-    keywords: &[Keyword],
+    arguments: &Arguments,
 ) {
-    if !keywords.is_empty() {
-        return;
-    }
-    let Some((arg, rest)) = args.split_first() else {
+    let mut items = arguments.iter_source_order();
+    let Some(ArgOrKeyword::Arg(arg)) = items.next() else {
         return;
     };
+    if items.any(|item| matches!(item, ArgOrKeyword::Keyword(_))) {
+        return;
+    }
     let Some(comprehension_kind) = ComprehensionKind::from_expr(arg) else {
         return;
     };
@@ -110,7 +110,7 @@ pub(crate) fn unnecessary_comprehension_in_any_or_all(
             UnnecessaryComprehensionInAnyOrAll { comprehension_kind },
             arg.range(),
         )
-        .try_set_fix(|| fix_comprehension(checker, expr, arg, rest));
+        .try_set_fix(|| fix_comprehension(checker, expr, arg, arguments));
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
@@ -140,9 +140,9 @@ pub(super) fn fix_comprehension(
     checker: &Checker,
     expr: &Expr,
     arg: &Expr,
-    rest: &[Expr],
+    arguments: &Arguments,
 ) -> anyhow::Result<Fix> {
-    if rest.is_empty() {
+    if arguments.len() == 1 {
         // If there's only one argument, remove the list or set brackets.
         fixes::fix_unnecessary_comprehension_in_call(expr, checker.locator(), checker.stylist())
     } else {
