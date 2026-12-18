@@ -51,10 +51,12 @@ impl Cell {
         }
     }
 
-    /// Returns whether to include this cell in the notebook's Python source.
+    /// Return `true` if it's a valid code cell.
     ///
-    /// We skip non-code cells, cells marked as another language by VS Code, and
-    /// cells that start with an unsupported magic.
+    /// A valid code cell is a cell where:
+    /// 1. The cell type is [`Cell::Code`]
+    /// 2. All leading cell magics, if any, are supported
+    /// 3. If the language id is set, it should be `python`
     pub(crate) fn is_valid_python_code_cell(&self) -> bool {
         let source = match self {
             Cell::Code(cell)
@@ -68,6 +70,8 @@ impl Cell {
             }
             _ => return false,
         };
+        // Ignore cells containing cell magic as they act on the entire cell
+        // as compared to line magic which acts on a single line.
         !match source {
             SourceValue::String(string) => Self::is_magic_cell(string.lines()),
             SourceValue::StringArray(string_array) => {
@@ -76,7 +80,7 @@ impl Cell {
         }
     }
 
-    /// Returns whether an automagic or cell magic prevents analyzing the cell as Python.
+    /// Returns `true` if a cell should be ignored due to the use of cell magics.
     fn is_magic_cell<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
         let mut lines = lines.peekable();
 
