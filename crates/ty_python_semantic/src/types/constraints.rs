@@ -3139,7 +3139,12 @@ impl<'db> UpperBound<'db> {
         }
         if !saw_variable
             || fixed_members.iter().any(|&element| {
-                may_contain_typevar_matching(db, env, element, is_unbounded_variable)
+                // A protocol method can bind the same typevar we're trying to specialize.
+                // Only free occurrences make the proposed witness depend on our choice.
+                let support = element.free_typevars(db, env);
+                support.free.iter(db).any(is_unbounded_variable)
+                    || (support.free_incomplete
+                        && may_contain_typevar_matching(db, env, element, is_unbounded_variable))
             })
         {
             return Ok(false);
