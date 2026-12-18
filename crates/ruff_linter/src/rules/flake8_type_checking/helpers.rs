@@ -656,11 +656,75 @@ pub(crate) fn quotes_are_unremovable(
             false
         }
         Expr::Name(name) => {
-            semantic.resolve_name(name).is_some()
-                && semantic
-                    .simulate_runtime_load(name, semantic.in_type_checking_block().into())
-                    .is_none()
+            semantic.resolve_name(name).is_some() && !is_available_at_runtime(semantic, name)
         }
         _ => false,
     }
+}
+
+/// Returns `true` if `name` is guaranteed to be bound at runtime at the current statement.
+fn is_available_at_runtime(semantic: &SemanticModel, name: &ast::ExprName) -> bool {
+    let allow_typing_only = semantic.in_type_checking_block();
+    let Some(binding_id) = semantic.simulate_runtime_load(name, allow_typing_only.into()) else {
+        return false;
+    };
+    let Some(current_statement) = semantic.current_statement_id() else {
+        return true;
+    };
+    let scope = &semantic.scopes[semantic.binding(binding_id).scope];
+    for shadowed_id in scope.shadowed_bindings(binding_id) {
+        let binding = semantic.binding(shadowed_id);
+        if !allow_typing_only && binding.context.is_typing() {
+            continue;
+        }
+        match binding.kind {
+            BindingKind::Annotation => continue,
+            BindingKind::Deletion | BindingKind::UnboundException(..) => return false,
+            _ => {}
+        }
+        let Some(binding_source) = binding.source else {
+            return true;
+        };
+        let dominator = effective_dominator(semantic, binding_source, allow_typing_only);
+        if semantic.dominates(dominator, current_statement) {
+            return true;
+        }
+    }
+    false
+}
+
+/// Returns the effective dominance anchor for `node_id`, unwrapping `if TYPE_CHECKING:` blocks
+/// whose branches execute unconditionally in the corresponding evaluation context.
+fn effective_dominator(
+    semantic: &SemanticModel,
+    mut node_id: NodeId,
+    in_type_checking_block: bool,
+) -> NodeId {
+    while let Some(parent_id) = semantic.parent_statement_id(node_id) {
+        if let ast::Stmt::If(stmt_if) = semantic.statement(parent_id)
+            && analyze::typing::is_type_checking_block(stmt_if, semantic)
+        {
+            let stmt_range = semantic.statement(node_id).range();
+            let in_unconditional_else = !in_type_checking_block
+                && matches!(
+                    stmt_if.elif_else_clauses.as_slice(),
+                    [else_clause]
+                        if else_clause.test.is_none()
+                            && else_clause.range().contains_range(stmt_range)
+                );
+            let in_tc_body =
+                in_type_checking_block
+                    && stmt_if.body.first().zip(stmt_if.body.last()).is_some_and(
+                        |(first, last)| {
+                            TextRange::new(first.start(), last.end()).contains_range(stmt_range)
+                        },
+                    );
+            if in_unconditional_else || in_tc_body {
+                node_id = parent_id;
+                continue;
+            }
+        }
+        break;
+    }
+    node_id
 }

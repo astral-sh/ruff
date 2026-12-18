@@ -700,3 +700,44 @@ help: Remove quotes
 14 |     f: TypeAlias = "dict[str, int | None]"  # OK
    |
 ```
+
+## Conditional and recursive definitions
+
+Quotes must not be removed when the referenced binding does not dominate the type alias statement (for example, recursive type aliases defined in mutually exclusive `if`/`else` branches or conditional imports).
+
+```toml
+lint.select = ["TC008"]
+```
+
+```py
+import sys
+from typing import TypeAlias, Union
+
+if sys.version_info >= (3, 10):
+    from types import UnionType
+
+    _ClassInfo: TypeAlias = type | UnionType | tuple["_ClassInfo", ...]  # OK
+else:
+    UnionType = object()
+    _ClassInfo: TypeAlias = Union[type, tuple["_ClassInfo", ...]]  # OK
+
+if sys.platform == "linux":
+    from foo import ConditionalModel
+
+    SameBranch: TypeAlias = type["ConditionalModel"]  # error: [quoted-type-alias]
+
+AfterConditional: TypeAlias = type["ConditionalModel"]  # OK
+
+Unconditional = int
+if sys.platform == "linux":
+    Unconditional = str
+
+ShadowedAfterUnconditional: TypeAlias = "Unconditional"  # error: [quoted-type-alias]
+
+DeletedThenConditional = int
+del DeletedThenConditional
+if sys.platform == "linux":
+    DeletedThenConditional = str
+
+AfterDeletedThenConditional: TypeAlias = "DeletedThenConditional"  # OK
+```
