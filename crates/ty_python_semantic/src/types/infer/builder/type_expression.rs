@@ -338,7 +338,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 let Some(builder) = self.context.report_lint(&INVALID_TYPE_FORM, annotation) else {
                     continue;
                 };
-                let reason = invalid.reason(db, env, self.inference_flags());
+                let flags = self.inference_flags();
+                let reason = invalid.reason(db, env, flags);
                 let diagnostic = if let Some(causes) = causes {
                     let mut diagnostic = builder
                         .with_message_override(
@@ -351,7 +352,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 } else {
                     builder.into_diagnostic(reason)
                 };
-                invalid.add_subdiagnostics(db, env, diagnostic, annotation);
+                invalid.add_subdiagnostics(db, env, flags, diagnostic, annotation);
             }
             error.fallback_type
         });

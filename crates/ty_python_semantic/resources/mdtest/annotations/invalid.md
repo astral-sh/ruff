@@ -1314,7 +1314,7 @@ info: See the following page for a reference on valid type expressions:
 info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
 ```
 
-#### Class attributes do not shadow collection builtins in methods
+#### Class attributes do not shadow collection builtins in method bodies
 
 A class attribute named `set` is not visible when resolving names in a method body, so it does not
 prevent an annotation from being rewritten with the builtin `set`.
@@ -1513,6 +1513,31 @@ error[invalid-type-form]: Set literals are not allowed in parameter annotations
   |             ^^^^^^^^^^^^^ Did you mean `set[Tree | None]`?
 info: See the following page for a reference on valid type expressions:
 info: https://typing.python.org/en/latest/spec/annotations.html#type-and-annotation-expressions
+```
+
+### A method shadows a builtin type in a parameter annotation
+
+The annotation on `values` can see names defined earlier in the class body, so `dict` refers to the
+`Settings.dict` method.
+
+```py
+class Settings:
+    def dict(self): ...
+
+    # snapshot: invalid-type-form
+    def update(self, values: dict): ...
+```
+
+```snapshot
+error[invalid-type-form]: Function `dict` is not valid in a parameter annotation
+ --> src/mdtest_snippet.py:5:30
+  |
+2 |     def dict(self): ...
+  |         ---- Function defined here
+3 |
+4 |     # snapshot: invalid-type-form
+5 |     def update(self, values: dict): ...
+  |                              ^^^^ Not valid as a type
 ```
 
 ### Special-cased diagnostic for `callable` used in a type expression
