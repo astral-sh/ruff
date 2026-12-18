@@ -3632,8 +3632,9 @@ reveal_type(pair("x", 2.5))  # revealed: tuple[Literal["x"], float*]
 
 ### Preserving a constrained type variable
 
-The decorator adds `None` to the return type. Passing an `int` to the decorated function should
-therefore give `int | None`.
+When a decorator preserves a generic function's parameters, callers should still be able to
+specialize the function's constrained typevar. That choice should carry through to the return type,
+even if the decorator changes it.
 
 ```py
 from typing import Callable
@@ -3647,14 +3648,16 @@ def identity[T: (int, str)](value: T) -> T:
 
 # revealed: [T](value: T) -> T | None
 reveal_type(identity)
+# The argument selects int for T, and the decorator adds None to the return type.
 # revealed: int | None
 reveal_type(identity(1))
 ```
 
 ### Only some choices of a captured type variable are valid
 
-The callback returned by `make` must accept `True`. Both `int` and `float` work, but `str` does not.
-Without a default argument, we choose `int`, the narrower of the two remaining choices.
+When we forward arguments to a generic factory and call the resulting callback, both calls can
+constrain the same typevar. We need to consider the forwarded arguments before choosing among the
+specializations that work for the callback.
 
 ```py
 from typing import Callable
@@ -3665,6 +3668,8 @@ def make[T: (int, float, str)](default: T | None = None) -> Callable[[T], T]:
 def invoke[**P, R](factory: Callable[P, Callable[[bool], R]], *args: P.args, **kwargs: P.kwargs) -> R:
     return factory(*args, **kwargs)(True)
 
+# The callback must accept True. This rules out str. With no default to
+# consider, we choose int, the narrower of the two remaining choices.
 # revealed: int
 reveal_type(invoke(make))
 
@@ -3677,13 +3682,9 @@ invoke(make, 1.5).bit_length()
 
 ### A parameter list captured in one union member
 
-`as_callback` passes callables through and wraps constants in zero-argument functions. When
-`Registry` uses it to adapt an `Echo`, the resulting callback can return both `str` and `bytes`. We
-should be able to record either result.
-
-Matching `Callable[P, str]` lets `P` capture the parameter list that binds `T`. The other union
-member, `Callable[..., R]`, has no such binder. Both choices of `T` must contribute to `R` on that
-path. Otherwise, `record` expects a type variable local to `Echo.__call__`.
+When we match a generic callable against a union, a `ParamSpec` in one union member can capture the
+parameter list that binds a typevar. We still need to specialize that typevar when matching against
+a union member that doesn't capture it.
 
 ```py
 from typing import Callable, overload
@@ -3703,6 +3704,9 @@ class Registry[**P, R]:
     def __init__(self, adapt: Callable[[Echo], Callable[P, str] | Callable[..., R]]) -> None: ...
     def record(self, value: R) -> None: ...
 
+# as_callback passes the Echo instance through unchanged. In Callable[P, str],
+# P captures the parameter list that binds T. In Callable[..., R], we need
+# R to include both str and bytes so we can record either result of __call__.
 registry = Registry(as_callback)
 registry.record("text")  # ok
 registry.record(b"data")  # ok
@@ -3711,12 +3715,8 @@ registry.record(42)  # error: [invalid-argument-type]
 
 ### Calling and registering the same generic function
 
-`Task.run` calls the wrapped function and returns its result along with a callback for registering
-an item later. Here the item is the wrapped function itself.
-
-Matching `task.fn` against the callable accepted by `Registry` lets `Q` capture the parameter list
-that binds `T`. We still need to specialize `T` for the call to `task.fn(1)`. Both `int` and `float`
-are valid choices, and we should infer the narrower `int`.
+Passing a generic function to another function can let a `ParamSpec` capture its parameter list.
+When we also call the generic function, we still need to specialize its typevars for that call.
 
 ```py
 from typing import Callable
@@ -3745,6 +3745,9 @@ def identity[T: (int, float)](value: T) -> T:
     return value
 
 task = Task(identity)
+# We pass task.fn itself as the item to register. Registry's Q captures the
+# parameter list that binds T, but task.run also calls task.fn(1). Both int
+# and float accept 1, so we should infer the narrower int for that call.
 result, register = task.run(task.fn, Registry, 1)
 # revealed: int
 reveal_type(result)
