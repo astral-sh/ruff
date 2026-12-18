@@ -74,7 +74,9 @@ impl Cell {
         // as compared to line magic which acts on a single line.
         !match source {
             SourceValue::String(string) => Self::is_magic_cell(string.lines()),
-            // Only the last chunk can omit its newline without splitting a line.
+            // Jupyter joins chunks without separators. In `["%%capture ", "out\n", "%%bash\n"]`,
+            // treating `out` as a separate line would stop the scan before `%%bash`.
+            // We can skip concatenation if every chunk except the last ends in a newline.
             SourceValue::StringArray(chunks)
                 if chunks.array_windows().any(|[s, _]| !s.ends_with('\n')) =>
             {
