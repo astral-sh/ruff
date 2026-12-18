@@ -12,7 +12,7 @@ use ruff_db::files::File;
 use ruff_db::panic::{PanicError, catch_unwind};
 use ruff_db::source::line_index;
 use ruff_diagnostics::Applicability;
-use ruff_source_file::{LineIndex, OneIndexed};
+use ruff_source_file::{LineIndex, OneIndexed, UniversalNewlines};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::matcher::Failure;
@@ -493,7 +493,7 @@ pub fn validate_inline_snapshot(
             if update_snapshots {
                 let edit = MarkdownEdit {
                     range: TextRange::empty(code_block.backtick_offsets().end()),
-                    replacement: format!("\n\n```snapshot\n{actual}\n```"),
+                    replacement: render_inline_snapshot("\n\n", &actual),
                     needs_update: true,
                 };
                 markdown_edits.propose(edit, &mut failures, failure_line);
@@ -516,7 +516,7 @@ pub fn validate_inline_snapshot(
             // snapshot differently and must not be allowed to overwrite it.
             let edit = MarkdownEdit {
                 range: snapshot_code_block.range(),
-                replacement: format!("```snapshot\n{actual}\n```"),
+                replacement: render_inline_snapshot("", &actual),
                 needs_update: snapshot_code_block.expected != actual,
             };
             markdown_edits.propose(edit, &mut failures, failure_line);
@@ -535,6 +535,17 @@ pub fn validate_inline_snapshot(
     }
 
     failures.is_empty().ok_or(failures)
+}
+
+fn render_inline_snapshot(prefix: &str, content: &str) -> String {
+    // A snapshot can itself contain Markdown, for example in a docstring.
+    let longest = content
+        .universal_newlines()
+        .map(|line| parser::closing_fence_len(&line))
+        .max()
+        .unwrap_or(0);
+    let fence = "`".repeat(3.max(longest + 1));
+    format!("{prefix}{fence}snapshot\n{content}\n{fence}")
 }
 
 fn render_diff(f: &mut dyn std::fmt::Write, expected: &str, actual: &str) -> std::fmt::Result {
