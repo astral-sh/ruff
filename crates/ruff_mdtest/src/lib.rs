@@ -174,8 +174,8 @@ fn run_test(
                 .parser_version();
 
             if let Err(by_line) =
-                matcher::match_file(db, test_file.file, python_version, &diagnostics, options)
-                    .and_then(|inline_diagnostics| {
+                matcher::match_file(db, test_file, python_version, &diagnostics, options).and_then(
+                    |inline_diagnostics| {
                         mdtest::validate_inline_snapshot(
                             db,
                             "ruff",
@@ -184,7 +184,8 @@ fn run_test(
                             &mut markdown_edits,
                             str::to_owned,
                         )
-                    })
+                    },
+                )
             {
                 failures.push(test_file.failures(by_line, options.qualifier));
             }

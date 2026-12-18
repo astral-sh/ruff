@@ -334,26 +334,21 @@ fn run_test(
                 }
             };
 
-            let failure = match matcher::match_file(
-                db,
-                test_file.file,
-                python_version,
-                &diagnostics,
-                options,
-            )
-            .and_then(|inline_diagnostics| {
-                mdtest::validate_inline_snapshot(
-                    db,
-                    "ty",
-                    test_file,
-                    &inline_diagnostics,
-                    &mut markdown_edits,
-                    |rendered| normalize_site_packages_paths(rendered, python_version),
-                )
-            }) {
-                Ok(()) => None,
-                Err(by_line) => Some(test_file.failures(by_line, options.qualifier)),
-            };
+            let failure =
+                match matcher::match_file(db, test_file, python_version, &diagnostics, options)
+                    .and_then(|inline_diagnostics| {
+                        mdtest::validate_inline_snapshot(
+                            db,
+                            "ty",
+                            test_file,
+                            &inline_diagnostics,
+                            &mut markdown_edits,
+                            |rendered| normalize_site_packages_paths(rendered, python_version),
+                        )
+                    }) {
+                    Ok(()) => None,
+                    Err(by_line) => Some(test_file.failures(by_line, options.qualifier)),
+                };
 
             all_diagnostics.extend(diagnostics);
 

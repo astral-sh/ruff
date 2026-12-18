@@ -10,84 +10,47 @@ use ruff_db::diagnostic::{Diagnostic, DisplayDiagnosticConfig};
 use ruff_db::source::line_index;
 use ruff_diagnostics::Applicability;
 use ruff_source_file::OneIndexed;
-use ruff_text_size::{TextRange, TextSize};
+use ruff_text_size::TextRange;
 
-use crate::matcher;
+use crate::matcher::{self, DiagnosticSnapshot};
 use crate::{MarkdownEdits, SnapshotEntry, SnapshotError, TestFile, UPDATE_SNAPSHOTS};
 
 pub fn validate_inline_snapshot(
     db: &dyn Db,
     tool_name: &'static str,
     test_file: &TestFile<'_>,
-    snapshots: &matcher::InlineSnapshots,
+    snapshots: &[DiagnosticSnapshot],
     markdown_edits: &mut MarkdownEdits,
     snapshot_filter: impl Fn(&str) -> String,
 ) -> Result<(), matcher::FailuresByLine> {
     let line_index = line_index(db, test_file.file);
     let mut failures = matcher::FailuresByLine::default();
-    let mut inline_diagnostics = snapshots.diagnostics.as_slice();
+    let blocks = &test_file.source.code_blocks;
 
-    // The parser concatenates code blocks from the same file. Use their start
-    // offsets to group the matched diagnostics back into individual snapshots.
-    for (index, code_block) in test_file.source.code_blocks.iter().enumerate() {
-        let next_block_start_offset = test_file
-            .source
-            .code_blocks
-            .get(index + 1)
-            .map_or(TextSize::new(u32::MAX), |next_code_block| {
-                next_code_block.embedded_start_offset()
-            });
-
-        // Find the offset of the first diagnostic that belongs to the next code block.
-        let diagnostics_end = inline_diagnostics
-            .iter()
-            .position(|diagnostic| {
-                diagnostic
-                    .primary_span()
-                    .and_then(|span| span.range())
-                    .map(TextRange::start)
-                    .is_some_and(|offset| offset >= next_block_start_offset)
-            })
-            .unwrap_or(inline_diagnostics.len());
-
-        let (block_diagnostics, remaining_diagnostics) =
-            inline_diagnostics.split_at(diagnostics_end);
-        inline_diagnostics = remaining_diagnostics;
-
-        let failure_line = line_index.line_index(code_block.embedded_start_offset());
+    for (block, snapshot) in blocks.iter().zip(snapshots) {
         let entry = SnapshotEntry {
             edits: UPDATE_SNAPSHOTS.then_some(&mut *markdown_edits),
-            block: code_block,
+            block,
         };
-
-        let Some(first_diagnostic) = block_diagnostics.first() else {
-            // A block with only `# snapshot(preview)` assertions has no diagnostics to
-            // snapshot in stable mode. Leave its snapshot for the preview run to check.
-            let block = code_block.embedded_start_offset()..next_block_start_offset;
-            if snapshots.inactive.range(block).next().is_some() {
-                continue;
+        let mut line = line_index.line_index(block.embedded_start_offset());
+        let result = match snapshot {
+            DiagnosticSnapshot::Inactive => continue,
+            DiagnosticSnapshot::Absent => entry.assert_absent(),
+            DiagnosticSnapshot::Diagnostics {
+                first_line,
+                diagnostics,
+            } => {
+                let rendered = render_diagnostics(db, tool_name, diagnostics);
+                let actual = snapshot_filter(&apply_snapshot_filters(&rendered));
+                let result = entry.assert_matches(&actual);
+                // Point a missing snapshot at the first assertion that needs it.
+                if matches!(result, Err(SnapshotError::Missing)) {
+                    line = *first_line;
+                }
+                result
             }
-
-            if let Err(error) = entry.assert_absent() {
-                failures.push(failure_line, vec![error.into()]);
-            }
-            continue;
         };
-
-        let rendered = render_diagnostics(db, tool_name, block_diagnostics);
-        let actual = snapshot_filter(&apply_snapshot_filters(&rendered));
-
-        if let Err(error) = entry.assert_matches(&actual) {
-            // Point a missing snapshot at the first diagnostic that needs it.
-            let line = if matches!(error, SnapshotError::Missing)
-                && let Some(range) = first_diagnostic
-                    .primary_span()
-                    .and_then(|span| span.range())
-            {
-                line_index.line_index(range.start())
-            } else {
-                failure_line
-            };
+        if let Err(error) = result {
             failures.push(line, vec![error.into()]);
         }
     }
