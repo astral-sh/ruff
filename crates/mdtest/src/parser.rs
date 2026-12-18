@@ -1,18 +1,18 @@
 use std::{
     borrow::Cow,
+    collections::hash_map::Entry,
     fmt::{Formatter, LowerHex, Write},
     hash::Hash,
 };
 
 use anyhow::{Context, bail};
-use indexmap::{IndexMap, map::Entry};
 use ruff_db::system::{SystemPath, SystemPathBuf};
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::FxHashMap;
 
 use ruff_index::{IndexVec, newtype_index};
 use ruff_python_ast::PySourceType;
 use ruff_python_trivia::Cursor;
-use ruff_source_file::{LineIndex, LineRanges, OneIndexed};
+use ruff_source_file::{LineIndex, LineRanges, OneIndexed, UniversalNewlines};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 use rustc_stable_hash::{FromStableHash, SipHasher128Hash, StableSipHasher128};
 use serde::Deserialize;
@@ -223,8 +223,8 @@ struct EmbeddedFileId;
 
 /// Holds information about the start and the end of a code block in a Markdown file.
 ///
-/// The start is the offset of the first triple-backtick in the code block, and the end is the
-/// offset immediately after the closing triple-backtick.
+/// The range starts at the first opening backtick and ends after the closing
+/// fence, excluding its newline.
 #[derive(Debug, Copy, Clone)]
 pub struct BacktickOffsets(TextRange);
 
@@ -508,7 +508,7 @@ struct Parser<'s, C, F> {
     stack: SectionStack,
 
     /// Names of embedded files in current active section.
-    current_section_files: IndexMap<EmbeddedFilePath<'s>, EmbeddedFileId, FxBuildHasher>,
+    current_section_files: FxHashMap<EmbeddedFilePath<'s>, EmbeddedFileId>,
 
     /// Whether or not the current section has a config block.
     current_section_has_config: bool,
@@ -539,7 +539,7 @@ where
             preceding_blank_lines: 0,
             explicit_path: None,
             stack: SectionStack::new(root_section_id),
-            current_section_files: IndexMap::default(),
+            current_section_files: FxHashMap::default(),
             current_section_has_config: false,
             validate_config,
         }
@@ -590,7 +590,6 @@ where
         const SECTION_CONFIG_PULLTYPES: &str = "pull-types:skip";
         const SECTION_CONFIG_EXPECT_PANIC: &str = "expect-panic";
         const HTML_COMMENT_ALLOWLIST: &[&str] = &["fmt:on", "fmt:off"];
-        const CODE_BLOCK_END: &[u8] = b"```";
         const HTML_COMMENT_END: &[u8] = b"-->";
 
         while let Some(first) = self.cursor.bump() {
@@ -666,9 +665,9 @@ where
                 }
                 '`' => {
                     if self.cursor.eat_char2('`', '`') {
-                        // We saw the triple-backtick beginning of a code block.
-
                         let backtick_offset_start = self.cursor.offset() - "```".text_len();
+                        self.cursor.eat_while(|c| c == '`');
+                        let fence_len = (self.cursor.offset() - backtick_offset_start).to_usize();
 
                         if self.preceding_blank_lines < 1 && self.explicit_path.is_none() {
                             bail!(
@@ -708,32 +707,19 @@ where
                             );
                         };
 
-                        if let Some(position) =
-                            memchr::memmem::find(self.cursor.as_bytes(), CODE_BLOCK_END)
-                        {
-                            let mut code = &self.cursor.as_str()[..position];
-                            self.cursor.skip_bytes(position + CODE_BLOCK_END.len());
-
-                            if code.ends_with('\n') {
-                                code = &code[..code.len() - '\n'.len_utf8()];
-                            }
-
-                            let backtick_offset_end = self.cursor.offset();
-
-                            self.process_code_block(
-                                lang,
-                                code,
-                                ignore,
-                                BacktickOffsets(TextRange::new(
-                                    backtick_offset_start,
-                                    backtick_offset_end,
-                                )),
-                            )?;
-                        } else {
-                            let code_block_start = self.cursor.token_len();
-                            let line = self.source.count_lines(TextRange::up_to(code_block_start));
+                        let Some(code) = self.consume_code_block(fence_len) else {
+                            let line = self.line_number(backtick_offset_start);
                             bail!("Unterminated code block on line {line}.");
-                        }
+                        };
+                        self.process_code_block(
+                            lang,
+                            code,
+                            ignore,
+                            BacktickOffsets(TextRange::new(
+                                backtick_offset_start,
+                                self.cursor.offset(),
+                            )),
+                        )?;
 
                         self.explicit_path = None;
                     } else if self.preceding_blank_lines > 0 {
@@ -778,6 +764,33 @@ where
         }
 
         Ok(())
+    }
+
+    /// Returns the block contents and advances past the closing fence.
+    fn consume_code_block(&mut self, fence_len: usize) -> Option<&'s str> {
+        const CODE_BLOCK_END: &[u8] = b"```";
+
+        let source = self.cursor.as_str();
+        let position = memchr::memmem::find(self.cursor.as_bytes(), CODE_BLOCK_END)?;
+        let end = position + CODE_BLOCK_END.len();
+
+        // Most blocks end with exactly three backticks on their own line.
+        // Only scan line by line for embedded backticks or nonstandard fences.
+        let (start, end) = if fence_len == CODE_BLOCK_END.len()
+            && (position == 0 || source[..position].ends_with('\n'))
+            && matches!(source.as_bytes().get(end), None | Some(b'\n' | b'\r'))
+        {
+            (position, end)
+        } else {
+            let closing = source
+                .universal_newlines()
+                .find(|line| closing_fence_len(line) >= fence_len)?;
+            (closing.start().to_usize(), closing.end().to_usize())
+        };
+
+        self.cursor.skip_bytes(end);
+        let code = &source[..start];
+        Some(code.strip_suffix('\n').unwrap_or(code))
     }
 
     fn process_header(&mut self, header_level: usize, title: &'s str) -> anyhow::Result<()> {
@@ -885,7 +898,7 @@ where
         };
 
         let has_merged_snippets = self.current_section_has_merged_snippets();
-        let has_explicit_file_paths = self.current_section_has_explicit_file_paths();
+        let has_multiple_files = self.current_section_files.len() > 1;
 
         match self.current_section_files.entry(path.clone()) {
             Entry::Vacant(entry) => {
@@ -918,7 +931,7 @@ where
                     );
                 }
 
-                if has_explicit_file_paths {
+                if has_multiple_files {
                     bail!(
                         "Merged snippets in test `{test_name}` are not allowed \
                         in the presence of other files."
@@ -931,12 +944,6 @@ where
         }
 
         Ok(())
-    }
-
-    fn current_section_has_explicit_file_paths(&self) -> bool {
-        self.current_section_files
-            .iter()
-            .any(|(path, _)| path.is_explicit())
     }
 
     fn current_section_has_merged_snippets(&self) -> bool {
@@ -967,7 +974,10 @@ where
         code: &'s str,
         offsets: BacktickOffsets,
     ) -> anyhow::Result<()> {
-        let Some((_, current_file)) = self.current_section_files.last() else {
+        // Only single-file sections can merge snippets, so the last file in
+        // the current section always owns the preceding code block.
+        let section = self.stack.top();
+        let Some(file) = self.files.last_mut().filter(|file| file.section == section) else {
             let backtick_start = line_number(offsets.start(), self.source);
 
             bail!(
@@ -975,8 +985,6 @@ where
                 must follow a checkable code block, but section has no files."
             );
         };
-
-        let file = &mut self.files[*current_file];
 
         if !file.is_checkable() {
             let backtick_start = line_number(offsets.start(), self.source);
@@ -989,7 +997,7 @@ where
             );
         }
 
-        let code_block = file.code_blocks.last_mut().unwrap();
+        let code_block = file.code_blocks.last_mut().context("Missing code block")?;
 
         if let Some(existing_block) = &code_block.inline_snapshot_block {
             let code_block_start = line_number(code_block.embedded_start_offset(), self.source);
@@ -1056,6 +1064,22 @@ where
 
 fn line_number(char_index: TextSize, source: &str) -> u32 {
     source.count_lines(TextRange::up_to(char_index)) + 1
+}
+
+/// Returns the number of backticks on a potential closing fence line, or zero
+/// for ordinary content. Markdown allows up to three spaces before the fence
+/// and only spaces or tabs after it.
+pub(super) fn closing_fence_len(line: &str) -> usize {
+    let unindented = line.trim_start_matches(' ');
+    if line.len() - unindented.len() > 3 || !unindented.starts_with("```") {
+        return 0;
+    }
+    let fence = unindented.trim_end_matches([' ', '\t']);
+    if fence.bytes().all(|byte| byte == b'`') {
+        fence.len()
+    } else {
+        0
+    }
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
@@ -1537,6 +1561,32 @@ mod tests {
 
             ```pyi
             x: int
+            ```
+            ",
+        );
+        let err = parse("file.md", &source).expect_err("Should fail to parse");
+        assert_eq!(
+            err.to_string(),
+            "Merged snippets in test `One` are not allowed in the presence of other files."
+        );
+    }
+
+    #[test]
+    fn disallow_merging_python_snippets_across_a_stub() {
+        let source = dedent(
+            "
+            # One
+
+            ```py
+            x = 1
+            ```
+
+            ```pyi
+            x: int
+            ```
+
+            ```py
+            y = 2
             ```
             ",
         );

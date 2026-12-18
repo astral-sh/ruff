@@ -37,9 +37,7 @@ mod external_dependencies;
 /// If set to a value other than "0", runs tests that include external dependencies.
 const MDTEST_EXTERNAL: &str = "MDTEST_EXTERNAL";
 
-/// Run `path` as a markdown test suite with given `title`.
-///
-/// Panic on test failure, and print failure details.
+/// Runs the selected Markdown sections and returns a report of any failures.
 pub fn run(
     absolute_fixture_path: &Utf8Path,
     relative_fixture_path: &Utf8Path,
@@ -444,7 +442,7 @@ fn run_test(
 
     if let Err(inconsistencies) = &inconsistencies {
         for inconsistency in inconsistencies {
-            output_format.write_inconsistency(assertion, relative_fixture_path, &inconsistency);
+            output_format.write_failure(assertion, relative_fixture_path, inconsistency);
         }
     }
 
