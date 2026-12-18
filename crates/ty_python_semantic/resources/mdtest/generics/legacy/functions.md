@@ -7064,6 +7064,21 @@ def check(default: str):
     reveal_type(wrapped)
 ```
 
+Using a type alias for the input should give us the same return type.
+
+```py
+from typing_extensions import TypeAliasType
+
+Number = TypeAliasType("Number", int)
+
+def consume_number(x: Number) -> None: ...
+def check_alias(default: str):
+    wrapped = decorate(consume_number, identity, default)
+    # revealed: int | str
+    reveal_type(wrapped(1))
+    wrapped(1).upper()  # error: [missing-union-attribute]
+```
+
 When the wrapper passes the same argument to two callbacks, the argument must satisfy both
 callbacks' parameter types. This includes any upper bound on a callback's typevar.
 

@@ -4642,7 +4642,10 @@ impl<'db> CandidateSolution<'db> {
             let bounds = self.bounds_for_choice(db, env, i, selected, true);
             let independent = |ty: Type<'db>| {
                 let (free, skipped) = ty.free_typevars(db, env);
-                !skipped && !free.iter(db).any(|v| v.is_inferable(db, bounds.inferable))
+                // The cached free typevars omit alias bodies. If we haven't already found a
+                // dependency, look through those aliases before deferring the choice.
+                !free.iter(db).any(|v| v.is_inferable(db, bounds.inferable))
+                    && (!skipped || ty.is_independent_of_typevars(db, env, bounds.inferable))
             };
             let has_lower = bounds.has_lower_inference();
             if !(has_lower || bounds.has_upper_inference())
