@@ -155,11 +155,24 @@ pub struct TestContext<'a> {
 impl TestContext<'_> {
     /// Reports a failure on the first line of a code block.
     pub fn fail_block(&mut self, block: &CodeBlock<'_>, failure: &Failure) {
-        let line = self
-            .line_index()
-            .line_index(block.backtick_offsets().start())
-            .saturating_add(1);
-        self.write_error(line, None, failure);
+        self.write_error(self.block_line(block), None, failure);
+    }
+
+    fn fail_snapshot(
+        &mut self,
+        block: &CodeBlock<'_>,
+        qualifier: Option<&str>,
+        error: SnapshotError,
+    ) {
+        // An empty block shares its embedded offset with the next block. Use the
+        // Markdown fences directly so the report points to the snapshot to remove.
+        let line = match &error {
+            SnapshotError::Unexpected(_) if let Some(snapshot) = block.inline_snapshot_block() => {
+                self.line_index().line_index(snapshot.start())
+            }
+            _ => self.block_line(block),
+        };
+        self.write_error(line, qualifier, &error.into());
     }
 
     /// Reports a failure on a line in the concatenated source of `file`.
@@ -211,6 +224,12 @@ impl TestContext<'_> {
             edits: UPDATE_SNAPSHOTS.then_some(&mut self.edits),
             block,
         }
+    }
+
+    fn block_line(&self, block: &CodeBlock<'_>) -> OneIndexed {
+        self.line_index()
+            .line_index(block.backtick_offsets().start())
+            .saturating_add(1)
     }
 
     fn line_index(&self) -> &LineIndex {
@@ -684,6 +703,12 @@ pub(crate) mod tests {
             ```
 
             ```py
+            ```
+
+            ```snapshot
+            ```
+
+            ```py
             y
             ```
 
@@ -707,10 +732,15 @@ pub(crate) mod tests {
             if file.code == "z\n" {
                 anyhow::bail!("setup failed");
             }
-            let [x, y] = file.code_blocks.as_slice() else {
-                anyhow::bail!("expected two blocks in the first section");
+            let [x, empty, y] = file.code_blocks.as_slice() else {
+                anyhow::bail!("expected three blocks in the first section");
             };
             cx.fail_block(x, &Failure::new("unexpected x"));
+            let error = snapshot(empty, None)
+                .assert_absent()
+                .err()
+                .context("expected a stale snapshot on the empty block")?;
+            cx.fail_snapshot(empty, Some("stable"), error);
             cx.fail_block(y, &Failure::new("unexpected y"));
             Ok(())
         });
@@ -720,7 +750,9 @@ pub(crate) mod tests {
             .to_string();
         assert!(report.contains("fixtures/test.md:5"));
         assert!(report.contains("unexpected x"));
-        assert!(report.contains("fixtures/test.md:9"));
+        assert!(report.contains("fixtures/test.md:11"));
+        assert!(report.contains("[stable] Unexpected `snapshot` block"));
+        assert!(report.contains("fixtures/test.md:15"));
         assert!(report.contains("unexpected y"));
         assert!(report.contains("setup failed"));
         Ok(())
