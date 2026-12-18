@@ -45,8 +45,14 @@ fn literal_dunder_all_assignment(stmt: &ast::Stmt) -> Option<&[ast::Expr]> {
 #[derive(Debug, PartialEq, Eq, get_size2::GetSize)]
 pub struct StaticDunderAll {
     pub names: Box<[Name]>,
-    /// False if the token scan ruled out a module-level `__getattr__`.
-    pub may_define_getattr: bool,
+    pub getattr: ModuleGetAttr,
+}
+
+/// What the scan for `__all__` tells us about a module-level `__getattr__`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, get_size2::GetSize)]
+pub enum ModuleGetAttr {
+    Absent,
+    Unknown,
 }
 
 /// Returns a literal `__all__` without resolving imports or indexing the file.
@@ -71,7 +77,7 @@ pub fn static_dunder_all(db: &dyn Db, file: ProgramFile<'_>) -> Option<StaticDun
     let module = parsed_module(db, file.python_file(db)).load(db);
     Some(StaticDunderAll {
         names: literal_exports(module.suite())?,
-        may_define_getattr: true,
+        getattr: ModuleGetAttr::Unknown,
     })
 }
 
@@ -87,7 +93,7 @@ fn isolated_dunder_all(source: &str) -> Option<StaticDunderAll> {
     let mut indent = 0;
     let mut start = None;
     let mut end = None;
-    let mut may_define_getattr = false;
+    let mut getattr = ModuleGetAttr::Absent;
     let mut in_from_import = false;
 
     loop {
@@ -115,7 +121,7 @@ fn isolated_dunder_all(source: &str) -> Option<StaticDunderAll> {
                 let range = lexer.current_range();
                 let name = &source[range];
                 if name == "__getattr__" {
-                    may_define_getattr = true;
+                    getattr = ModuleGetAttr::Unknown;
                 } else if name == "__all__" {
                     if start.is_some() || indent != 0 || previous != TokenKind::Newline {
                         return None;
@@ -138,7 +144,7 @@ fn isolated_dunder_all(source: &str) -> Option<StaticDunderAll> {
                 if start.is_some() {
                     return None;
                 }
-                may_define_getattr = true;
+                getattr = ModuleGetAttr::Unknown;
             }
             _ => {}
         }
@@ -148,7 +154,7 @@ fn isolated_dunder_all(source: &str) -> Option<StaticDunderAll> {
     let line = parse_module(&source[start?..end?]).ok()?;
     Some(StaticDunderAll {
         names: literal_exports(line.suite())?,
-        may_define_getattr,
+        getattr,
     })
 }
 
