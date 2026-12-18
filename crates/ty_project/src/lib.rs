@@ -383,16 +383,13 @@ impl Project {
     /// This means, that this method is an over-approximation of `Self::files` and may return `true` for paths
     /// that won't be included when checking the project because they're ignored in a `.gitignore` file.
     pub fn is_file_included(self, db: &dyn Db, path: &SystemPath) -> IncludeResult {
-        ProjectFilesFilter::from_project(db, self)
-            .is_file_included(path, GlobFilterCheckMode::Adhoc)
+        ProjectFilesFilter::from_project(db, self).is_file_included(path)
     }
 
     fn is_directory_included(self, db: &dyn Db, path: &SystemPath) -> bool {
-        matches!(
-            ProjectFilesFilter::from_project(db, self)
-                .is_directory_included(path, GlobFilterCheckMode::Adhoc),
-            IncludeResult::Included { .. }
-        )
+        ProjectFilesFilter::from_project(db, self)
+            .is_directory_included(path)
+            .is_included()
     }
 
     /// Rediscovers this project from `path` and applies its metadata and settings.
@@ -1357,11 +1354,13 @@ mod tests {
         db.write_file(&path, "")?;
         let file = system_path_to_file(&db, &path).unwrap();
 
-        project.set_included_paths(&mut db, vec![root, path]);
+        project.set_included_paths(&mut db, vec![path.clone(), root]);
+        assert!(project.is_file_included(&db, &path).is_included());
         assert!(project.files(&db).contains(file));
 
         project.set_force_exclude(&mut db, true);
         project.reload_files(&mut db);
+        assert!(!project.is_file_included(&db, &path).is_included());
         assert!(!project.files(&db).contains(file));
         Ok(())
     }

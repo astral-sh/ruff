@@ -680,7 +680,7 @@ fn affects_uv_metadata(db: &dyn Db, change: &ChangeEvent) -> bool {
                     .settings(db)
                     .src()
                     .files
-                    .is_directory_maybe_included(path, GlobFilterCheckMode::Adhoc)
+                    .is_directory_maybe_included(path, GlobFilterCheckMode::WithAncestors)
                     .is_included();
             let environment = project.program(db).resolver_environment(db);
             let contains_search_path = system_module_search_paths(db, environment)

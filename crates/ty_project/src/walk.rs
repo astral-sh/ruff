@@ -40,36 +40,31 @@ impl<'a> ProjectFilesFilter<'a> {
         }
     }
 
-    fn force_exclude(&self) -> bool {
-        self.force_exclude
+    /// Paths passed on the command line bypass the filters unless `--force-exclude` is set.
+    fn bypasses_filters(&self, entry: &DirectoryEntry) -> bool {
+        entry.depth() == 0 && !self.force_exclude
     }
 
-    fn match_included_paths(
-        &self,
-        path: &SystemPath,
-        mode: GlobFilterCheckMode,
-    ) -> Option<CheckPathMatch> {
-        match mode {
-            GlobFilterCheckMode::TopDown | GlobFilterCheckMode::WalkRoot => {
-                Some(CheckPathMatch::Partial)
-            }
-            GlobFilterCheckMode::Adhoc => {
-                self.included_paths
-                    .iter()
-                    .filter_map(|included_path| {
-                        if let Ok(relative_path) = path.strip_prefix(included_path) {
-                            // Exact matches are always included, unless forced to exclude
-                            if relative_path.as_str().is_empty() && !self.force_exclude {
-                                Some(CheckPathMatch::Full)
-                            } else {
-                                Some(CheckPathMatch::Partial)
-                            }
-                        } else {
-                            None
-                        }
-                    })
-                    .max()
-            }
+    /// The walk starts at the check paths, so we don't need to search them here.
+    fn is_walk_entry_included(&self, entry: &DirectoryEntry) -> IncludeResult {
+        if self.bypasses_filters(entry) {
+            return IncludeResult::Included {
+                literal_match: Some(true),
+            };
+        }
+
+        let mode = if entry.depth() == 0 {
+            // The walk hasn't visited the root's ancestors.
+            GlobFilterCheckMode::WithAncestors
+        } else {
+            GlobFilterCheckMode::TopDown
+        };
+
+        if entry.file_type().is_directory() {
+            self.src_filter
+                .is_directory_maybe_included(entry.path(), mode)
+        } else {
+            self.src_filter.is_file_included(entry.path(), mode)
         }
     }
 
@@ -86,44 +81,57 @@ impl<'a> ProjectFilesFilter<'a> {
     /// This method may return `true` for files that don't end up being included when walking the
     /// project tree because it doesn't consider `.gitignore` and other ignore files when deciding
     /// if a file's included.
-    pub(crate) fn is_file_included(
+    pub(crate) fn is_file_included(&self, path: &SystemPath) -> IncludeResult {
+        self.check_inclusion(path, || {
+            self.src_filter
+                .is_file_included(path, GlobFilterCheckMode::WithAncestors)
+        })
+    }
+
+    pub(crate) fn is_directory_included(&self, path: &SystemPath) -> IncludeResult {
+        self.check_inclusion(path, || {
+            self.src_filter
+                .is_directory_maybe_included(path, GlobFilterCheckMode::WithAncestors)
+        })
+    }
+
+    fn check_inclusion(
         &self,
         path: &SystemPath,
-        mode: GlobFilterCheckMode,
+        apply_filters: impl FnOnce() -> IncludeResult,
     ) -> IncludeResult {
-        match self.match_included_paths(path, mode) {
+        match self.match_included_paths(path) {
             None => IncludeResult::NotIncluded,
-            Some(CheckPathMatch::Partial) => self.src_filter.is_file_included(path, mode),
-            Some(CheckPathMatch::Full) => IncludeResult::Included {
+            // Exact matches are always included, unless forced to exclude
+            Some(CheckPathMatch::Exact) if !self.force_exclude => IncludeResult::Included {
                 literal_match: Some(true),
             },
+            Some(_) => apply_filters(),
         }
     }
 
-    pub(crate) fn is_directory_included(
-        &self,
-        path: &SystemPath,
-        mode: GlobFilterCheckMode,
-    ) -> IncludeResult {
-        match self.match_included_paths(path, mode) {
-            None => IncludeResult::NotIncluded,
-            Some(CheckPathMatch::Partial) => {
-                self.src_filter.is_directory_maybe_included(path, mode)
-            }
-            Some(CheckPathMatch::Full) => IncludeResult::Included {
-                literal_match: Some(true),
-            },
-        }
+    fn match_included_paths(&self, path: &SystemPath) -> Option<CheckPathMatch> {
+        self.included_paths
+            .iter()
+            .filter_map(|root| {
+                let relative = path.strip_prefix(root).ok()?;
+                Some(if relative.as_str().is_empty() {
+                    CheckPathMatch::Exact
+                } else {
+                    CheckPathMatch::Descendant
+                })
+            })
+            .max_by_key(|matched| *matched == CheckPathMatch::Exact)
     }
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum CheckPathMatch {
-    /// The path is under a check path or is a check path subject to `--force-exclude`.
-    Partial,
-
     /// The path matches a check path exactly.
-    Full,
+    Exact,
+
+    /// The path is under a check path.
+    Descendant,
 }
 
 pub(crate) struct ProjectFilesWalker {
@@ -193,7 +201,6 @@ impl ProjectFilesWalker {
             let files = &files;
             let diagnostics = &diagnostics;
             let cancellation = &cancellation;
-            let force_exclude = filter.force_exclude();
 
             // The memory walker runs on the caller's thread, where a different database may
             // already be attached. The caller tracks the file-set input, not this visitor's reads.
@@ -209,85 +216,53 @@ impl ProjectFilesWalker {
                                 return WalkState::Skip;
                             }
 
-                            let match_mode = if entry.depth() == 0 && force_exclude {
-                                GlobFilterCheckMode::WalkRoot
-                            } else {
-                                GlobFilterCheckMode::TopDown
-                            };
-
-                            // Paths passed on the command line bypass the filters unless `--force-exclude` is set.
-                            let apply_filters = entry.depth() > 0 || force_exclude;
-                            if entry.file_type().is_directory() {
-                                if apply_filters {
-                                    let directory_included =
-                                        filter.is_directory_included(entry.path(), match_mode);
-                                    return match directory_included {
-                                        IncludeResult::Included { .. } => WalkState::Continue,
-                                        IncludeResult::Excluded => {
-                                            tracing::debug!(
-                                                "Skipping directory '{path}' because it is excluded by \
-                                                a default or `src.exclude` pattern",
-                                                path = entry.path()
-                                            );
-                                            WalkState::Skip
-                                        }
-                                        IncludeResult::NotIncluded => {
-                                            tracing::debug!(
-                                                "Skipping directory `{path}` because it doesn't match \
-                                                any `src.include` pattern or path specified on the CLI",
-                                                path = entry.path()
-                                            );
-                                            WalkState::Skip
-                                        }
-                                    };
+                            let is_directory = entry.file_type().is_directory();
+                            let kind = if is_directory { "directory" } else { "file" };
+                            let path = entry.path();
+                            let inclusion = filter.is_walk_entry_included(&entry);
+                            match inclusion {
+                                IncludeResult::Included { .. } => {}
+                                IncludeResult::Excluded => {
+                                    tracing::debug!(
+                                        "Skipping {kind} `{path}` because it is excluded by \
+                                         a default or `src.exclude` pattern"
+                                    );
+                                    return WalkState::Skip;
                                 }
-                            } else {
-                                if apply_filters {
-                                    match filter.is_file_included(entry.path(), match_mode) {
-                                        include_result @ IncludeResult::Included { .. } => {
-                                            // Ignore any non python files to avoid creating too many entries in `Files`.
-                                            // Unless the file is explicitly passed on the CLI or a literal match in the `include`, we then always assume it's a file ty can analyze
-                                            if entry.depth() > 0
-                                                && !include_result
-                                                    .should_index_file(db.system(), entry.path())
-                                            {
-                                                return WalkState::Skip;
-                                            }
-                                        }
-                                        IncludeResult::Excluded => {
-                                            tracing::debug!(
-                                                "Ignoring file `{path}` because it is excluded by \
-                                                a default or `src.exclude` pattern.",
-                                                path = entry.path()
-                                            );
-                                            return WalkState::Skip;
-                                        }
-                                        IncludeResult::NotIncluded => {
-                                            tracing::debug!(
-                                                "Ignoring file `{path}` because it doesn't match any \
-                                                `src.include` pattern or path specified on the CLI.",
-                                                path = entry.path()
-                                            );
-                                            return WalkState::Skip;
-                                        }
-                                    }
+                                IncludeResult::NotIncluded => {
+                                    tracing::debug!(
+                                        "Skipping {kind} `{path}` because it doesn't match \
+                                         any `src.include` pattern or path specified on the CLI"
+                                    );
+                                    return WalkState::Skip;
+                                }
+                            }
+
+                            if is_directory {
+                                return WalkState::Continue;
+                            }
+
+                            // Ignore any non python files to avoid creating too many entries in `Files`.
+                            // Unless the file is explicitly passed on the CLI or a literal match in the `include`, we then always assume it's a file ty can analyze
+                            if entry.depth() > 0 && !inclusion.should_index_file(db.system(), path)
+                            {
+                                return WalkState::Skip;
+                            }
+
+                            // If this returns `Err`, then the file was deleted between now and when the walk callback was called.
+                            // We can ignore this.
+                            if let Ok(file) = system_path_to_file(&*db, path) {
+                                let is_script = script_tag(&*db, file).is_some();
+                                if is_script && exclude_scripts && !filter.bypasses_filters(&entry)
+                                {
+                                    tracing::debug!(
+                                        "Ignoring PEP 723 script `{path}` \
+                                         because `exclude-scripts` is enabled."
+                                    );
+                                    return WalkState::Skip;
                                 }
 
-                                // If this returns `Err`, then the file was deleted between now and when the walk callback was called.
-                                // We can ignore this.
-                                if let Ok(file) = system_path_to_file(&*db, entry.path()) {
-                                    let is_script = script_tag(&*db, file).is_some();
-                                    if apply_filters && exclude_scripts && is_script {
-                                        tracing::debug!(
-                                            "Ignoring PEP 723 script `{path}` \
-                                            because `exclude-scripts` is enabled.",
-                                            path = entry.path()
-                                        );
-                                        return WalkState::Skip;
-                                    }
-
-                                    files.lock().unwrap().push(IndexedFile { file, is_script });
-                                }
+                                files.lock().unwrap().push(IndexedFile { file, is_script });
                             }
                         }
                         Err(error) => {
@@ -323,11 +298,13 @@ impl ProjectFilesWalker {
             };
             // The OS walker joins its workers with unwrap(), losing the Salsa cancellation
             // payload if it unwinds across a worker thread. Propagate it on the caller instead.
-            Box::new(move |entry| match salsa::Cancelled::catch(AssertUnwindSafe(|| visit(entry))) {
-                Ok(state) => state,
-                Err(reason) => {
-                    let _ = cancellation.set(reason);
-                    WalkState::Quit
+            Box::new(move |entry| {
+                match salsa::Cancelled::catch(AssertUnwindSafe(|| visit(entry))) {
+                    Ok(state) => state,
+                    Err(reason) => {
+                        let _ = cancellation.set(reason);
+                        WalkState::Quit
+                    }
                 }
             })
         });
