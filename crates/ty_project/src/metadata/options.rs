@@ -1467,7 +1467,10 @@ fn build_include_filter(
     use crate::glob::{IncludeFilterBuilder, PortableGlobPattern};
 
     let system = db.system();
-    let mut includes = IncludeFilterBuilder::new();
+    let mut includes = match context {
+        GlobFilterContext::SrcRoot => IncludeFilterBuilder::new(),
+        GlobFilterContext::Overrides => IncludeFilterBuilder::files_only(),
+    };
 
     if let Some(include_patterns) = include_patterns {
         if include_patterns.is_empty() {
