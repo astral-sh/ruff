@@ -24,6 +24,7 @@ use crate::assertion::{
     AssertionSource, InlineFileAssertions, LineAssertions, ParsedAssertion, UnparsedAssertion,
 };
 use crate::diagnostic::SortedDiagnostics;
+pub use crate::failure::Failure;
 
 #[derive(Debug, Default)]
 pub struct FailuresByLine {
@@ -52,38 +53,6 @@ impl FailuresByLine {
 
     pub(super) fn is_empty(&self) -> bool {
         self.lines.is_empty()
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct Failure {
-    message: String,
-    /// Optional diff that is shown alongside the error message.
-    /// The tuple represents the (expected, actual) values for the diff.
-    diff: Option<(String, String)>,
-}
-
-impl Failure {
-    pub fn new(message: impl std::fmt::Display) -> Self {
-        Self {
-            message: message.to_string(),
-            diff: None,
-        }
-    }
-
-    pub(super) fn message(&self) -> &str {
-        &self.message
-    }
-
-    pub(super) fn diff(&self) -> Option<(&str, &str)> {
-        self.diff
-            .as_ref()
-            .map(|(expected, actual)| (expected.as_str(), actual.as_str()))
-    }
-
-    pub(super) fn with_diff(mut self, expected: String, actual: String) -> Self {
-        self.diff = Some((expected, actual));
-        self
     }
 }
 
