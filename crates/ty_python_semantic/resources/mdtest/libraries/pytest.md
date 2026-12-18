@@ -13,7 +13,7 @@ extra-paths = ["/packages"]
 `/packages/pytest_asyncio/plugin.pyi`:
 
 ```pyi
-def fixture(f): ...
+def fixture[T](f: T) -> T: ...
 ```
 
 `/packages/pytest_asyncio/__init__.pyi`:
