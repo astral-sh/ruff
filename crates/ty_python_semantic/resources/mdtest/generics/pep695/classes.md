@@ -2522,6 +2522,23 @@ class WithOverloadedMethod[T]:
 reveal_type(WithOverloadedMethod[int].method)
 ```
 
+## Overload implementation consistency with an implicit receiver
+
+An unused class type parameter does not exempt a method from overload implementation consistency
+checks.
+
+```py
+from typing import overload
+
+class Parser[T]:
+    @overload
+    # error: [inconsistent-overload-implementation] "Implementation does not accept all arguments of this overload"
+    def parse(self, value: int) -> None: ...
+    @overload
+    def parse(self, value: str) -> None: ...
+    def parse(self, value: str) -> None: ...
+```
+
 ## Ambiguous overloads preserve generic return types
 
 Here, a `Series[Any]` receiver matches both `__add__` overloads, whose return types are
