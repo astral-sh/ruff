@@ -3183,17 +3183,26 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
                 Type::NominalInstance(_) | Type::SubclassOf(_) | Type::Callable(_),
             ) if source.is_object() => self.never(),
 
-            // `object` and `NewType`s based on it can hold instances of any class, so they
-            // aren't subtypes of non-universal protocols. For assignability, still inspect
-            // the actual members because `object()` is commonly used as a `Hashable` sentinel.
-            (Type::NominalInstance(source), Type::ProtocolInstance(_))
-                if source.is_object() && !self.relation.is_assignability() =>
-            {
-                self.never()
-            }
-            (Type::NewTypeInstance(newtype), Type::ProtocolInstance(_))
-                if !self.relation.is_assignability()
-                    && newtype.concrete_base_type(db).is_object() =>
+            // `object` can represent instances of any class, so it isn't a subtype of any
+            // non-universal protocol. For assignability, still inspect the actual members
+            // because `object()` is commonly used as a `Hashable` sentinel.
+            //
+            // Any non-final class can have an unhashable subclass. For now, the only other
+            // classes we special-case for `Hashable` are `Sequence` and `MutableSequence`.
+            // Both inherit `object.__hash__` but share a very common unhashable subtype:
+            // `list`. We can extend this exception as we encounter similar cases.
+            (
+                Type::NominalInstance(_) | Type::NewTypeInstance(_),
+                Type::ProtocolInstance(target),
+            ) if !self.relation.is_assignability()
+                && let Some(class) = source.nominal_class(db, env)
+                && match class.known(db) {
+                    Some(KnownClass::Object) => true,
+                    Some(KnownClass::Sequence | KnownClass::MutableSequence) => {
+                        target.is_hashable(db)
+                    }
+                    _ => false,
+                } =>
             {
                 self.never()
             }

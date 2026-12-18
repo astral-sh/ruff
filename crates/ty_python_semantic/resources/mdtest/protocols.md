@@ -1653,6 +1653,90 @@ static_assert(is_subtype_of(list[Hashable], Sequence[Hashable]))
 static_assert(is_subtype_of(list[str], Sequence[Hashable]))
 ```
 
+`Sequence` and `MutableSequence` inherit `object.__hash__`, so ty allows assigning them to
+`Hashable`. Neither is a subtype of `Hashable`, though: both include unhashable lists.
+
+```py
+from collections.abc import MutableSequence
+
+static_assert(is_assignable_to(Sequence[int], Hashable))
+static_assert(not is_subtype_of(Sequence[int], Hashable))
+static_assert(not is_equivalent_to(Sequence[int] | Hashable, Hashable))
+
+static_assert(is_assignable_to(MutableSequence[int], Hashable))
+static_assert(not is_subtype_of(MutableSequence[int], Hashable))
+static_assert(not is_equivalent_to(MutableSequence[int] | Hashable, Hashable))
+```
+
+This exception doesn't extend to concrete sequence types or other non-final classes:
+
+```py
+static_assert(is_subtype_of(tuple[int], Hashable))
+static_assert(is_subtype_of(int, Hashable))
+```
+
+A `NewType` based on either sequence ABC can still wrap a list, even through another `NewType`:
+
+```py
+Ids = NewType("Ids", Sequence[int])
+MutableIds = NewType("MutableIds", MutableSequence[int])
+PendingIds = NewType("PendingIds", MutableIds)
+
+static_assert(is_assignable_to(Ids, Hashable))
+static_assert(not is_subtype_of(Ids, Hashable))
+static_assert(is_assignable_to(MutableIds, Hashable))
+static_assert(not is_subtype_of(MutableIds, Hashable))
+
+def check_ids(x: Ids | Hashable):
+    reveal_type(x)  # revealed: Ids | Hashable
+
+pending = PendingIds(MutableIds([]))
+if not isinstance(pending, Hashable):
+    reveal_type(pending)  # revealed: PendingIds & ~Hashable
+```
+
+Checking for `Hashable` narrows a sequence in both branches:
+
+```py
+from ty_extensions import Not
+
+static_assert(not is_disjoint_from(Sequence[int], Not[Hashable]))
+
+def check_sequence(x: Sequence[int]):
+    if isinstance(x, Hashable):
+        reveal_type(x)  # revealed: Sequence[int] & Hashable
+    else:
+        reveal_type(x)  # revealed: Sequence[int] & ~Hashable
+
+def check_mutable_sequence(x: MutableSequence[int]):
+    if isinstance(x, Hashable):
+        reveal_type(x)  # revealed: MutableSequence[int] & Hashable
+    else:
+        reveal_type(x)  # revealed: MutableSequence[int] & ~Hashable
+```
+
+Conversely, ruling out `Hashable` doesn't rule out `Sequence`:
+
+```py
+def check_unhashable(x: object):
+    if isinstance(x, AbcHashable):
+        return
+    if isinstance(x, Sequence):
+        reveal_type(x)  # revealed: Sequence[Unknown] & ~Hashable
+    else:
+        reveal_type(x)  # revealed: ~Hashable & ~Sequence[object]
+```
+
+Excluding tuples from both arms of the union still leaves lists in the `Sequence` arm:
+
+```py
+def exclude_tuple(x: Hashable | Sequence[int], y: Sequence[int] | Hashable):
+    if not isinstance(x, tuple):
+        reveal_type(x)  # revealed: (Hashable & ~tuple[object, ...]) | (Sequence[int] & ~tuple[object, ...])
+    if not isinstance(y, tuple):
+        reveal_type(y)  # revealed: (Sequence[int] & ~tuple[object, ...]) | (Hashable & ~tuple[object, ...])
+```
+
 A final hashable class is redundant in a union with `Hashable` because it cannot have an unhashable
 subclass. A final class with `__hash__ = None` remains in the union. Python sets `__hash__ = None`
 when a class defines `__eq__` and omits `__hash__`, and subclasses inherit that value.
