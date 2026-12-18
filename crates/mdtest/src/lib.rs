@@ -206,7 +206,7 @@ impl OutputFormat {
             message = Indented(failure.message()),
         );
         if let Some((expected, actual)) = failure.diff() {
-            let _ = render_diff(assertion_buf, actual, expected);
+            let _ = render_diff(assertion_buf, expected, actual);
         }
         if matches!(self, Self::GitHub) {
             println!(
@@ -763,6 +763,33 @@ pub(crate) mod tests {
     use ruff_db::system::{DbWithTestSystem, System, TestSystem};
     use ruff_db::vendored::VendoredFileSystem;
     use ruff_python_trivia::textwrap::dedent;
+    use ruff_source_file::OneIndexed;
+
+    #[test]
+    fn snapshot_diff_removes_expected_and_adds_actual() {
+        let failure = super::Failure::new("snapshot mismatch")
+            .with_diff("saved output".to_owned(), "current output".to_owned());
+        let mut report = String::new();
+        super::OutputFormat::Cli.write_error(
+            &mut report,
+            "test.md",
+            OneIndexed::MIN,
+            None,
+            &failure,
+        );
+
+        let mut changes = report.lines().filter(|line| line.contains("output"));
+        assert!(
+            changes
+                .next()
+                .is_some_and(|line| line.contains('-') && line.contains("saved output"))
+        );
+        assert!(
+            changes
+                .next()
+                .is_some_and(|line| line.contains('+') && line.contains("current output"))
+        );
+    }
 
     /// Database that can be used for testing.
     ///
