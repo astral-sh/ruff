@@ -306,7 +306,7 @@ impl std::ops::Deref for ParsedModuleRef {
     type Target = ParsedSyntax<ModModule>;
 
     fn deref(&self) -> &Self::Target {
-        &self.indexed.parsed
+        self.indexed.parsed()
     }
 }
 
@@ -346,7 +346,9 @@ mod indexed {
     #[derive(Debug, get_size2::GetSize)]
     pub struct IndexedModule {
         index: IndexedNodes,
-        pub parsed: ParsedSyntax<ModModule>,
+        // Keep this private so even a unique Arc cannot be used by callers to
+        // replace the tree while the index holds addresses into it.
+        parsed: ParsedSyntax<ModModule>,
         pub(super) tokens: OnceLock<Tokens>,
     }
 
@@ -716,6 +718,10 @@ mod indexed {
                 .index = index;
 
             inner
+        }
+
+        pub(super) fn parsed(&self) -> &ParsedSyntax<ModModule> {
+            &self.parsed
         }
 
         pub(super) fn node_count(&self) -> usize {
