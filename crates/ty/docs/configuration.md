@@ -122,8 +122,8 @@ any module where the first component contains the substring `test`, use `*test*.
 Whether ty should infer types for function parameters that request a pytest fixture.
 
 This applies to both test functions and fixtures that request other fixtures.
-Disabling this setting does not affect explicit annotations or fixture navigation
-support in the language server.
+Disabling this setting also skips the `pytest-fixture-type-mismatch` check.
+It does not affect explicit annotations or fixture navigation support in the language server.
 
 **Default value**: `true`
 
@@ -854,8 +854,8 @@ any module where the first component contains the substring `test`, use `*test*.
 Whether ty should infer types for function parameters that request a pytest fixture.
 
 This applies to both test functions and fixtures that request other fixtures.
-Disabling this setting does not affect explicit annotations or fixture navigation
-support in the language server.
+Disabling this setting also skips the `pytest-fixture-type-mismatch` check.
+It does not affect explicit annotations or fixture navigation support in the language server.
 
 **Default value**: `true`
 
