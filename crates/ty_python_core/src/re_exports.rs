@@ -39,8 +39,8 @@ use crate::{Db, ProgramFile};
     heap_size=ruff_memory_usage::heap_size)
 ]
 pub(super) fn exported_names(db: &dyn Db, file: ProgramFile<'_>) -> Box<[Name]> {
-    if let Some(names) = static_dunder_all(db, file) {
-        return names.into();
+    if let Some(exports) = static_dunder_all(db, file) {
+        return exports.names.clone();
     }
 
     let module = parsed_module(db, file.python_file(db)).load(db);
