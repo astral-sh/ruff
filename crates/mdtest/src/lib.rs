@@ -554,6 +554,7 @@ pub(crate) mod tests {
 
     use anyhow::Context;
     use camino::Utf8Path;
+    use insta::assert_snapshot;
 
     use super::{
         Failure, Fixture, MarkdownEdits, OutputFormat, SnapshotEntry, SnapshotError, parser,
@@ -566,26 +567,40 @@ pub(crate) mod tests {
     use ruff_source_file::OneIndexed;
 
     #[test]
-    fn snapshot_diff_removes_expected_and_adds_actual() {
+    fn snapshot_diff_missing_newline_in_expected() {
+        assert_snapshot!(render_mismatch("saved output", "current output\n"), @r"
+        test.md:1 Unexpected output. Set `MDTEST_UPDATE_SNAPSHOTS=1` to update the snapshot.
+        --- expected
+        +++ actual
+        @@ -1 +1 @@
+        -saved output
+        \ No newline at end of file
+        +current output
+        ");
+    }
+
+    #[test]
+    fn snapshot_diff_missing_newline_in_actual() {
+        assert_snapshot!(render_mismatch("x = 1\n", "x = 1"), @r"
+        test.md:1 Unexpected output. Set `MDTEST_UPDATE_SNAPSHOTS=1` to update the snapshot.
+        --- expected
+        +++ actual
+        @@ -1 +1 @@
+        -x = 1
+        +x = 1
+        \ No newline at end of file
+        ");
+    }
+
+    fn render_mismatch(expected: &str, actual: &str) -> String {
+        colored::control::set_override(false);
         let failure = Failure::from(SnapshotError::Mismatch {
-            expected: "saved output".to_owned(),
-            actual: "current output".to_owned(),
+            expected: expected.to_owned(),
+            actual: actual.to_owned(),
         });
         let mut report = String::new();
         OutputFormat::Cli.write_error(&mut report, "test.md", OneIndexed::MIN, None, &failure);
-
-        assert!(
-            report
-                .lines()
-                .any(|line| line.contains('-') && line.contains("saved output")),
-            "{report}"
-        );
-        assert!(
-            report
-                .lines()
-                .any(|line| line.contains('+') && line.contains("current output")),
-            "{report}"
-        );
+        report
     }
 
     /// Database that can be used for testing.

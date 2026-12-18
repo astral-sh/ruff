@@ -176,16 +176,12 @@ fn render_diff(f: &mut dyn std::fmt::Write, expected: &str, actual: &str) -> std
             let value = change.value();
             match change.tag() {
                 ChangeTag::Equal => write!(f, " {value}")?,
-                ChangeTag::Delete => {
-                    write!(f, "{}{}", "-".red(), value.red())?;
-                }
-                ChangeTag::Insert => {
-                    write!(f, "{}{}", "+".green(), value.green()).unwrap();
-                }
+                ChangeTag::Delete => write!(f, "{}{}", "-".red(), value.red())?,
+                ChangeTag::Insert => write!(f, "{}{}", "+".green(), value.green())?,
             }
 
-            if !diff.newline_terminated() || change.missing_newline() {
-                writeln!(f)?;
+            if change.missing_newline() {
+                writeln!(f, "\n{}", r"\ No newline at end of file".red())?;
             }
         }
     }
