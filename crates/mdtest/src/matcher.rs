@@ -3,7 +3,6 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::ops::Range;
 use std::sync::LazyLock;
 
 use colored::Colorize;
@@ -20,11 +19,10 @@ use crate::assertion::{
     AssertionSource, InlineFileAssertions, LineAssertions, ParsedAssertion, UnparsedAssertion,
 };
 use crate::diagnostic::SortedDiagnostics;
-pub use crate::failure::Failure;
 use crate::parser::CodeBlock;
-use crate::{RunOptions, TestFile};
+use crate::{Failure, RunOptions, TestFile};
 
-pub fn match_file(
+pub(super) fn match_file(
     db: &dyn Db,
     test_file: &TestFile<'_>,
     python_version: PythonVersion,
@@ -63,10 +61,10 @@ pub fn match_file(
     };
 
     let mut matcher = Matcher::new(&source, &line_index, &test_file.source.code_blocks, options);
+    let mut failures = FailuresByLine::default();
 
     // Group stacked comments before filtering so a `# error(stable)` above
     // `# snapshot(preview)` still targets the statement below both comments.
-    let mut failures = FailuresByLine::default();
     let qualifiers = options.qualifiers.unwrap_or(options.qualifier.as_slice());
     assertions.retain(|line_number, assertion| {
         let (UnparsedAssertion::Error(_, Some(qualifier))
@@ -129,9 +127,19 @@ pub fn match_file(
                 }
             }
             (Some(assertions), None) => {
-                // We've exhausted diagnostics but still have assertions; report these assertions
-                // as unmatched and advance the assertions iterator.
-                failures.push(assertions.line_number, unmatched(&assertions.assertions));
+                let line = assertions.line_number;
+                if line.get() > line_index.line_count() {
+                    // Own-line assertions target the line after the last comment in the stack.
+                    // At the end of the file, point to that comment instead.
+                    let trailing = Failure::new(
+                        "Found a trailing assertion comment \
+                         (e.g., `# revealed:` or `# error:`) \
+                         not followed by any statement.",
+                    );
+                    failures.push(line.saturating_sub(1), vec![trailing]);
+                } else {
+                    failures.push(line, unmatched(&assertions.assertions));
+                }
                 current_assertions = line_assertions.next();
             }
             (None, Some(diagnostics)) => {
@@ -154,7 +162,7 @@ pub fn match_file(
 
 /// The snapshot expected for one block after matching the entire embedded file.
 #[derive(Debug)]
-pub enum DiagnosticSnapshot {
+pub(super) enum DiagnosticSnapshot {
     /// Only another run has snapshot assertions for this block.
     Inactive,
     /// A snapshot here would be redundant.
@@ -166,40 +174,35 @@ pub enum DiagnosticSnapshot {
     },
 }
 
+/// Failures for one embedded file, grouped by source line.
 #[derive(Debug, Default)]
-pub struct FailuresByLine {
-    failures: Vec<Failure>,
-    lines: Vec<LineFailures>,
-}
+pub(super) struct FailuresByLine(Vec<LineFailures>);
 
 impl FailuresByLine {
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (OneIndexed, &[Failure])> {
-        self.lines.iter().map(|line_failures| {
-            (
-                line_failures.line_number,
-                &self.failures[line_failures.range.clone()],
-            )
-        })
-    }
-
-    pub fn push(&mut self, line_number: OneIndexed, messages: Vec<Failure>) {
-        let start = self.failures.len();
-        self.failures.extend(messages);
-        self.lines.push(LineFailures {
+    fn push(&mut self, line_number: OneIndexed, messages: Vec<Failure>) {
+        self.0.push(LineFailures {
             line_number,
-            range: start..self.failures.len(),
+            messages,
         });
     }
 
-    pub(super) fn is_empty(&self) -> bool {
-        self.lines.is_empty()
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Yields each group of failures in the order it was recorded.
+    pub(super) fn iter(&self) -> impl Iterator<Item = (OneIndexed, &[Failure])> {
+        self.0
+            .iter()
+            .map(|line| (line.line_number, line.messages.as_slice()))
     }
 }
 
+/// Failures that refer to the same line in the embedded file.
 #[derive(Debug)]
 struct LineFailures {
     line_number: OneIndexed,
-    range: Range<usize>,
+    messages: Vec<Failure>,
 }
 
 trait Unmatched {
@@ -952,6 +955,27 @@ mod tests {
         let result = get_result("x # error: [rule]", vec![]);
 
         assert_fail(result, &[(0, &["unmatched assertion: error: [rule]"])]);
+    }
+
+    #[test]
+    fn trailing_assertions_point_to_the_last_comment() -> anyhow::Result<()> {
+        let source = dedent(
+            "
+            # error: [first]
+            # error: [second]
+            ",
+        );
+        let failures = get_result(source.trim(), vec![])
+            .err()
+            .context("expected a trailing assertion failure")?;
+
+        let mut lines = failures.iter();
+        let (line, messages) = lines.next().context("missing failure")?;
+        assert_eq!(line.get(), 2);
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0].message().contains("trailing assertion"));
+        assert!(lines.next().is_none());
+        Ok(())
     }
 
     #[test]

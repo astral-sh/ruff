@@ -9,53 +9,107 @@ use ruff_db::Db;
 use ruff_db::diagnostic::{Diagnostic, DisplayDiagnosticConfig};
 use ruff_db::source::line_index;
 use ruff_diagnostics::Applicability;
+use ruff_python_ast::PythonVersion;
 use ruff_source_file::OneIndexed;
 use ruff_text_size::TextRange;
 
 use crate::matcher::{self, DiagnosticSnapshot};
-use crate::{MarkdownEdits, SnapshotEntry, SnapshotError, TestFile, UPDATE_SNAPSHOTS};
+use crate::{RunOptions, SnapshotError, TestContext, TestFile};
 
-pub fn validate_inline_snapshot(
-    db: &dyn Db,
+/// The diagnostic assertions for one run of a Markdown section.
+///
+/// Files are checked as a whole so earlier blocks can provide context for
+/// later ones. Each block has its own inline snapshot.
+pub struct DiagnosticAssertions<'db> {
+    db: &'db dyn Db,
     tool_name: &'static str,
-    test_file: &TestFile<'_>,
-    snapshots: &[DiagnosticSnapshot],
-    markdown_edits: &mut MarkdownEdits,
-    snapshot_filter: impl Fn(&str) -> String,
-) -> Result<(), matcher::FailuresByLine> {
-    let line_index = line_index(db, test_file.file);
-    let mut failures = matcher::FailuresByLine::default();
-    let blocks = &test_file.source.code_blocks;
+    options: RunOptions,
+    snapshot_filter: Option<fn(&str, PythonVersion) -> String>,
+}
 
-    for (block, snapshot) in blocks.iter().zip(snapshots) {
-        let entry = SnapshotEntry {
-            edits: UPDATE_SNAPSHOTS.then_some(&mut *markdown_edits),
-            block,
-        };
-        let mut line = line_index.line_index(block.embedded_start_offset());
-        let result = match snapshot {
-            DiagnosticSnapshot::Inactive => continue,
-            DiagnosticSnapshot::Absent => entry.assert_absent(),
-            DiagnosticSnapshot::Diagnostics {
-                first_line,
-                diagnostics,
-            } => {
-                let rendered = render_diagnostics(db, tool_name, diagnostics);
-                let actual = snapshot_filter(&apply_snapshot_filters(&rendered));
-                let result = entry.assert_matches(&actual);
-                // Point a missing snapshot at the first assertion that needs it.
-                if matches!(result, Err(SnapshotError::Missing)) {
-                    line = *first_line;
-                }
-                result
-            }
-        };
-        if let Err(error) = result {
-            failures.push(line, vec![error.into()]);
+impl<'db> DiagnosticAssertions<'db> {
+    /// Configures assertion matching and the tool name used in rendered diagnostics.
+    pub fn new(db: &'db dyn Db, tool_name: &'static str, options: RunOptions) -> Self {
+        Self {
+            db,
+            tool_name,
+            options,
+            snapshot_filter: None,
         }
     }
 
-    failures.is_empty().ok_or(failures)
+    /// Applies a tool-specific filter after normalizing platform-dependent paths.
+    #[must_use]
+    pub fn with_snapshot_filter(mut self, filter: fn(&str, PythonVersion) -> String) -> Self {
+        self.snapshot_filter = Some(filter);
+        self
+    }
+
+    /// Checks inline assertions and snapshots, reporting all failures on `cx`.
+    /// A failed match prevents snapshot updates for this file.
+    pub fn check_file(
+        &self,
+        cx: &mut TestContext<'_>,
+        test_file: &TestFile<'_>,
+        python_version: PythonVersion,
+        diagnostics: &[Diagnostic],
+    ) {
+        let actual_snapshots = match matcher::match_file(
+            self.db,
+            test_file,
+            python_version,
+            diagnostics,
+            self.options,
+        ) {
+            Ok(actual_snapshots) => actual_snapshots,
+            Err(failures) => {
+                for (line, messages) in failures.iter() {
+                    cx.failures_at(test_file.source, line, self.options.qualifier, messages);
+                }
+                return;
+            }
+        };
+
+        let blocks = &test_file.source.code_blocks;
+        let line_index = line_index(self.db, test_file.file);
+        for (block, actual_snapshot) in blocks.iter().zip(actual_snapshots) {
+            let expected_snapshot = cx.snapshot(block);
+            let mut line = line_index.line_index(block.embedded_start_offset());
+            let result = match actual_snapshot {
+                DiagnosticSnapshot::Inactive => continue,
+                DiagnosticSnapshot::Absent => expected_snapshot.assert_absent(),
+                DiagnosticSnapshot::Diagnostics {
+                    first_line,
+                    diagnostics,
+                } => {
+                    let result = expected_snapshot
+                        .assert_matches(&self.render(&diagnostics, python_version));
+                    // Point a missing snapshot at the first assertion that needs it.
+                    if matches!(result, Err(SnapshotError::Missing)) {
+                        line = first_line;
+                    }
+                    result
+                }
+            };
+            if let Err(error) = result {
+                cx.fail_at(
+                    test_file.source,
+                    line,
+                    self.options.qualifier,
+                    &error.into(),
+                );
+            }
+        }
+    }
+
+    fn render(&self, diagnostics: &[Diagnostic], python_version: PythonVersion) -> String {
+        let rendered = render_diagnostics(self.db, self.tool_name, diagnostics);
+        let normalized = apply_snapshot_filters(&rendered);
+        match self.snapshot_filter {
+            Some(filter) => filter(&normalized, python_version),
+            None => normalized.into_owned(),
+        }
+    }
 }
 
 fn render_diagnostics(db: &dyn Db, tool_name: &'static str, diagnostics: &[Diagnostic]) -> String {

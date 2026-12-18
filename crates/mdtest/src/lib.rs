@@ -1,4 +1,5 @@
 use std::backtrace::BacktraceStatus;
+use std::cell::OnceCell;
 use std::collections::{BTreeMap, btree_map::Entry};
 use std::fmt::Write;
 use std::sync::LazyLock;
@@ -12,11 +13,10 @@ use ruff_db::panic::{PanicError, catch_unwind};
 use ruff_source_file::{LineIndex, OneIndexed, UniversalNewlines};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
-pub use crate::diagnostic::{render_diagnostic, validate_inline_snapshot};
-pub use crate::failure::{Failure, OutputFormat};
-use crate::parser::{
-    BacktickOffsets, CodeBlock, EmbeddedFile, EmbeddedFileSourceMap, MarkdownTest,
-};
+pub use crate::diagnostic::{DiagnosticAssertions, render_diagnostic};
+pub use crate::failure::Failure;
+use crate::failure::OutputFormat;
+use crate::parser::{CodeBlock, EmbeddedFile, MarkdownTest, MarkdownTestSuite};
 
 /// Filter which tests to run in mdtest.
 ///
@@ -26,9 +26,6 @@ const MDTEST_TEST_FILTER: &str = "MDTEST_TEST_FILTER";
 /// If set to a value other than "0", updates the content of inline snapshots.
 const MDTEST_UPDATE_SNAPSHOTS: &str = "MDTEST_UPDATE_SNAPSHOTS";
 
-static UPDATE_SNAPSHOTS: LazyLock<bool> =
-    LazyLock::new(|| std::env::var_os(MDTEST_UPDATE_SNAPSHOTS).is_some_and(|v| v != "0"));
-
 /// Add GitHub Actions annotations to mdtest failure output.
 ///
 /// If set (to any value), mdtest also emits errors as GitHub Actions workflow commands.
@@ -37,7 +34,7 @@ const MDTEST_GITHUB_ANNOTATIONS_FORMAT: &str = "MDTEST_GITHUB_ANNOTATIONS_FORMAT
 mod assertion;
 mod diagnostic;
 mod failure;
-pub mod matcher;
+mod matcher;
 pub mod parser;
 
 /// Options that customize how an mdtest suite is run.
@@ -51,94 +48,70 @@ pub struct RunOptions {
     pub qualifiers: Option<&'static [&'static str]>,
 }
 
-/// Runs the selected Markdown sections and reports assertion failures and
-/// snapshot write errors together.
-pub fn run<C>(
-    absolute_fixture_path: &Utf8Path,
-    relative_fixture_path: &Utf8Path,
-    source: &str,
-    test_name: &str,
-    crate_name: &str,
-    suite: &parser::MarkdownTestSuite<'_, C>,
-    mut run_test: impl FnMut(
-        &parser::MarkdownTest<'_, '_, C>,
-        &mut String,
-        OutputFormat,
-    ) -> Result<(TestOutcome, MarkdownEdits), Vec<FileFailures>>,
-) -> anyhow::Result<()> {
-    let output_format = output_format();
+/// The location of a Markdown fixture and the names needed to rerun it.
+pub struct Fixture<'a> {
+    /// Path used when writing updated snapshots.
+    pub path: &'a Utf8Path,
+    /// Path relative to the workspace root for failure reports and GitHub annotations.
+    pub relative_path: &'a Utf8Path,
+    /// Test filter to pass to the mdtest binary when rerunning the fixture.
+    pub test_name: &'a str,
+    /// Cargo package that owns the mdtest binary.
+    pub crate_name: &'a str,
+}
 
-    let mut markdown_edits = MarkdownEdits::default();
+impl<C> MarkdownTestSuite<'_, C> {
+    /// Runs each selected section with its own assertion context.
+    ///
+    /// Returning an error fails the section. Failures recorded on the context
+    /// count even if the runner returns `Ok(())`. Only passing sections
+    /// contribute snapshot updates. If writing those updates fails, the suite
+    /// reports the write error alongside any section failures.
+    pub fn run(
+        &self,
+        fixture: &Fixture<'_>,
+        run_test: impl FnMut(&MarkdownTest<'_, '_, C>, &mut TestContext<'_>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let filter = std::env::var(MDTEST_TEST_FILTER).ok();
+        self.run_filtered(fixture, filter.as_deref(), run_test)
+    }
 
-    let filter = std::env::var(MDTEST_TEST_FILTER).ok();
-    let mut assertion = String::new();
-    for test in suite.tests() {
-        if filter
-            .as_ref()
-            .is_some_and(|f| !(test.uncontracted_name().contains(f) || test.name() == *f))
-        {
-            continue;
-        }
+    fn run_filtered(
+        &self,
+        fixture: &Fixture<'_>,
+        filter: Option<&str>,
+        mut run_test: impl FnMut(&MarkdownTest<'_, '_, C>, &mut TestContext<'_>) -> anyhow::Result<()>,
+    ) -> anyhow::Result<()> {
+        let output_format = output_format();
+        let mut markdown_edits = MarkdownEdits::default();
+        let mut assertion = String::new();
+        let line_index = OnceCell::new();
 
-        // Buffer any immediate output from the test to emit after the header has been printed.
-        let mut test_assertion = String::new();
-        let result = run_test(&test, &mut test_assertion, output_format);
-
-        let this_test_failed = result.is_err();
-        if this_test_failed {
-            let _ = writeln!(assertion, "\n\n{}\n", test.name().bold().underline());
-        }
-
-        match result {
-            Ok((_, edits)) => markdown_edits.extend(edits),
-            Err(failures) => {
-                let md_index = LineIndex::from_source_text(source);
-
-                for test_failures in failures {
-                    let source_map =
-                        EmbeddedFileSourceMap::new(&md_index, test_failures.backtick_offsets);
-
-                    for (relative_line_number, failures) in test_failures.by_line.iter() {
-                        let file = relative_fixture_path.as_str();
-
-                        let absolute_line_number =
-                            match source_map.to_absolute_line_number(relative_line_number) {
-                                Ok(line_number) => line_number,
-                                Err(last_line_number) => {
-                                    output_format.write_error(
-                                        &mut assertion,
-                                        file,
-                                        last_line_number,
-                                        test_failures.qualifier,
-                                        &Failure::new(
-                                            "Found a trailing assertion comment \
-                                            (e.g., `# revealed:` or `# error:`) \
-                                            not followed by any statement.",
-                                        ),
-                                    );
-
-                                    continue;
-                                }
-                            };
-
-                        for failure in failures {
-                            output_format.write_error(
-                                &mut assertion,
-                                file,
-                                absolute_line_number,
-                                test_failures.qualifier,
-                                failure,
-                            );
-                        }
-                    }
-                }
+        for test in self.tests() {
+            if filter.is_some_and(|f| !(test.uncontracted_name().contains(f) || test.name() == f)) {
+                continue;
             }
-        }
 
-        if this_test_failed {
-            assertion.push_str(&test_assertion);
+            let mut cx = TestContext {
+                name: test.name(),
+                path: fixture.relative_path,
+                source: self.source,
+                line_index: &line_index,
+                output_format,
+                failures: String::new(),
+                edits: MarkdownEdits::default(),
+            };
+            if let Err(error) = run_test(&test, &mut cx) {
+                cx.fail(format_args!("{error:#}"));
+            }
+            if cx.failures.is_empty() {
+                markdown_edits.extend(cx.edits);
+                continue;
+            }
 
-            let escaped_test_name = test.name().replace('\'', "\\'");
+            let _ = writeln!(assertion, "\n\n{}\n", cx.name.bold().underline());
+            assertion.push_str(&cx.failures);
+            let escaped_test_name = cx.name.replace('\'', "\\'");
             let _ = writeln!(
                 assertion,
                 "\nTo rerun this specific test, \
@@ -146,24 +119,105 @@ pub fn run<C>(
             );
             let _ = writeln!(
                 assertion,
-                "{MDTEST_TEST_FILTER}='{escaped_test_name}' cargo test -p {crate_name} \
-                --test mdtest -- {test_name}",
+                "{MDTEST_TEST_FILTER}='{escaped_test_name}' cargo test -p {} \
+                --test mdtest -- {}",
+                fixture.crate_name, fixture.test_name,
             );
-
             let _ = writeln!(assertion, "\n{}", "-".repeat(50));
+        }
+
+        if let Err(error) = markdown_edits.apply(fixture.path, self.source) {
+            output_format.write_failure(
+                &mut assertion,
+                fixture.relative_path,
+                format_args!("Failed to write updated inline snapshots: {error}"),
+            );
+        }
+        anyhow::ensure!(assertion.is_empty(), "{assertion}");
+        Ok(())
+    }
+}
+
+/// The failures and pending snapshot updates for one Markdown section.
+///
+/// Share the context across all runs of a section so conflicting snapshot
+/// assertions are reported together.
+pub struct TestContext<'a> {
+    name: String,
+    path: &'a Utf8Path,
+    source: &'a str,
+    line_index: &'a OnceCell<LineIndex>,
+    output_format: OutputFormat,
+    failures: String,
+    edits: MarkdownEdits,
+}
+
+impl TestContext<'_> {
+    /// Reports a failure on a line in the concatenated source of `file`.
+    /// The optional qualifier identifies the run that failed.
+    pub fn fail_at(
+        &mut self,
+        file: &EmbeddedFile<'_>,
+        line: OneIndexed,
+        qualifier: Option<&str>,
+        failure: &Failure,
+    ) {
+        self.failures_at(file, line, qualifier, std::slice::from_ref(failure));
+    }
+
+    /// Reports a failure that applies to the whole section.
+    pub fn fail(&mut self, message: impl std::fmt::Display) {
+        self.output_format
+            .write_failure(&mut self.failures, self.path, message);
+    }
+
+    /// Logs why this section is skipped. Use `return cx.skip(reason)` before
+    /// running any checks.
+    pub fn skip(&self, reason: &str) -> anyhow::Result<()> {
+        tracing::debug!(test = %self.name, reason, "Skipping mdtest section");
+        Ok(())
+    }
+
+    /// Maps the source line to Markdown once and reports each failure separately.
+    fn failures_at(
+        &mut self,
+        file: &EmbeddedFile<'_>,
+        line: OneIndexed,
+        qualifier: Option<&str>,
+        failures: &[Failure],
+    ) {
+        let line = file.markdown_line(self.line_index(), line);
+        for failure in failures {
+            self.write_error(line, qualifier, failure);
         }
     }
 
-    if let Err(error) = markdown_edits.apply(absolute_fixture_path, source) {
-        output_format.write_failure(
-            &mut assertion,
-            relative_fixture_path,
-            format_args!("Failed to write updated inline snapshots: {error}"),
-        );
+    /// Returns the snapshot entry for a block. Leave it untouched when another
+    /// run is responsible for the snapshot.
+    fn snapshot<'a>(&'a mut self, block: &'a CodeBlock<'_>) -> SnapshotEntry<'a> {
+        static UPDATE_SNAPSHOTS: LazyLock<bool> =
+            LazyLock::new(|| std::env::var_os(MDTEST_UPDATE_SNAPSHOTS).is_some_and(|v| v != "0"));
+
+        SnapshotEntry {
+            edits: UPDATE_SNAPSHOTS.then_some(&mut self.edits),
+            block,
+        }
     }
 
-    anyhow::ensure!(assertion.is_empty(), "{assertion}");
-    Ok(())
+    fn line_index(&self) -> &LineIndex {
+        self.line_index
+            .get_or_init(|| LineIndex::from_source_text(self.source))
+    }
+
+    fn write_error(&mut self, line: OneIndexed, qualifier: Option<&str>, failure: &Failure) {
+        self.output_format.write_error(
+            &mut self.failures,
+            self.path.as_str(),
+            line,
+            qualifier,
+            failure,
+        );
+    }
 }
 
 /// Determine the output format from the `MDTEST_GITHUB_ANNOTATIONS_FORMAT` environment variable.
@@ -175,42 +229,10 @@ fn output_format() -> OutputFormat {
     }
 }
 
-/// The failures for a single file in a test by line number.
-pub struct FileFailures {
-    /// Qualifier of the run that produced these failures.
-    qualifier: Option<&'static str>,
-
-    /// Positional information about the code block(s) to reconstruct absolute line numbers.
-    backtick_offsets: Vec<BacktickOffsets>,
-
-    /// The failures by lines in the file.
-    by_line: matcher::FailuresByLine,
-}
-
 /// An embedded file paired with its handle in the runner's database.
 pub struct TestFile<'a> {
     pub file: File,
     pub source: &'a EmbeddedFile<'a>,
-}
-
-impl TestFile<'_> {
-    /// Associate failures in this run with the file's code blocks for reporting in Markdown.
-    pub fn failures(
-        &self,
-        by_line: matcher::FailuresByLine,
-        qualifier: Option<&'static str>,
-    ) -> FileFailures {
-        FileFailures {
-            qualifier,
-            backtick_offsets: self
-                .source
-                .code_blocks
-                .iter()
-                .map(parser::CodeBlock::backtick_offsets)
-                .collect(),
-            by_line,
-        }
-    }
 }
 
 /// The inline snapshot associated with one code block, which may be absent.
@@ -283,7 +305,7 @@ impl From<SnapshotError> for Failure {
 
 /// Proposed inline snapshot updates, ordered by their position in the Markdown fixture.
 #[derive(Debug, Default)]
-pub struct MarkdownEdits {
+struct MarkdownEdits {
     by_start: BTreeMap<TextSize, MarkdownEdit>,
 }
 
@@ -374,8 +396,7 @@ struct MarkdownEdit {
 ///
 /// If no panic occurs, the result of the function is returned as an `Ok()` variant.
 ///
-/// If a panic occurs, a nicely formatted [`FileFailures`] is returned as an `Err()` variant to
-/// be formatted into a diagnostic message by callers.
+/// Call [`AttemptTestError::report`] to report an unexpected panic.
 pub fn attempt_test<'a, T, F>(
     test_fn: F,
     test_file: &'a TestFile<'a>,
@@ -392,16 +413,17 @@ pub struct AttemptTestError<'a> {
 }
 
 impl AttemptTestError<'_> {
-    pub fn into_file_failures(
+    /// Reports the panic at the start of the embedded file.
+    pub fn report(
         self,
         db: &dyn Db,
+        cx: &mut TestContext<'_>,
         action: &str,
         clarification: Option<&str>,
-        qualifier: Option<&'static str>,
-    ) -> FileFailures {
+        qualifier: Option<&str>,
+    ) {
         let info = self.info;
 
-        let mut by_line = matcher::FailuresByLine::default();
         let mut messages = vec![];
         match info.location {
             Some(location) => messages.push(Failure::new(format_args!(
@@ -438,16 +460,10 @@ impl AttemptTestError<'_> {
             });
         }
 
-        by_line.push(OneIndexed::from_zero_indexed(0), messages);
-
-        self.test_file.failures(by_line, qualifier)
+        for message in messages {
+            cx.fail_at(self.test_file.source, OneIndexed::MIN, qualifier, &message);
+        }
     }
-}
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TestOutcome {
-    Success,
-    Skipped,
 }
 
 pub fn check_panic<C>(test: &MarkdownTest<'_, '_, C>, panic_info: Option<PanicError>) {

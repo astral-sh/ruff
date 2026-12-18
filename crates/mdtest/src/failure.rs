@@ -6,6 +6,7 @@ use similar::{ChangeTag, TextDiff};
 
 use ruff_source_file::OneIndexed;
 
+/// An assertion failure with an optional diff between expected and actual output.
 #[derive(Debug, Clone)]
 pub struct Failure {
     message: String,
@@ -15,6 +16,7 @@ pub struct Failure {
 }
 
 impl Failure {
+    /// Creates a failure with the given message.
     pub fn new(message: impl std::fmt::Display) -> Self {
         Self {
             message: message.to_string(),
@@ -26,7 +28,7 @@ impl Failure {
         &self.message
     }
 
-    pub(super) fn diff(&self) -> Option<(&str, &str)> {
+    fn diff(&self) -> Option<(&str, &str)> {
         self.diff
             .as_ref()
             .map(|(expected, actual)| (expected.as_str(), actual.as_str()))
@@ -40,7 +42,7 @@ impl Failure {
 
 /// Defines the format in which mdtest should print an error to the terminal
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum OutputFormat {
+pub(super) enum OutputFormat {
     /// The format `cargo test` should use by default.
     Cli,
     /// CLI failure details with GitHub Actions annotations.
@@ -86,7 +88,7 @@ impl OutputFormat {
     /// Adds a section or fixture failure to the report and emits a GitHub
     /// annotation when requested.
     #[expect(clippy::print_stdout)]
-    pub fn write_failure(
+    pub(super) fn write_failure(
         self,
         assertion_buf: &mut String,
         fixture_path: &Utf8Path,
