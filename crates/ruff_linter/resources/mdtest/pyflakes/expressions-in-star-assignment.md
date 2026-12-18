@@ -6,7 +6,8 @@ lint.select = ["F621"]
 
 ## Targets before the starred target
 
-CPython permits up to 255 targets before a starred target.
+CPython permits up to 255 targets before a starred target. The first two assignments each have 257
+targets, but only the first has 255 targets before `*rest`.
 
 ```py
 (
@@ -25,7 +26,7 @@ CPython permits up to 255 targets before a starred target.
     a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a,
     a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a,
     a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a,
-    a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, *rest,
+    a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, *rest, a,
 ) = ()
 
 # error: [expressions-in-star-assignment]
@@ -91,6 +92,7 @@ CPython permits up to 255 targets before a starred target.
     a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a,
     a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a,
     a, a, a, a, a, a, a, a, a, a, a, a, a, a, a, a,
+    a,
 ) = ()
 
 *rest, a = ()

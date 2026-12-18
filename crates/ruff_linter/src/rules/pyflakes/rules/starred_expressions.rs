@@ -13,7 +13,7 @@ use crate::{Violation, checkers::ast::Checker};
 /// In assignment statements, starred expressions can be used to unpack iterables.
 ///
 /// CPython permits at most 255 targets before a starred expression and
-/// 16,777,215 targets after it.
+/// 8,388,606 targets after it.
 ///
 /// ## References
 /// - [PEP 3132 – Extended Iterable Unpacking](https://peps.python.org/pep-3132/)
@@ -57,11 +57,22 @@ impl Violation for MultipleStarredExpressions {
 
 /// F621
 pub(crate) fn starred_expressions(checker: &Checker, elts: &[Expr], location: TextRange) {
-    if let Some(starred_index) = elts
-        .iter()
-        .position(|expr| matches!(expr, Expr::Starred(_)))
-        && (starred_index >= 1 << 8 || elts.len() - starred_index > 1 << 24)
-    {
+    const BEFORE_LIMIT: usize = 1 << 8;
+
+    // Exceeding either limit requires at least 256 targets plus the starred target.
+    if elts.len() <= BEFORE_LIMIT {
+        return;
+    }
+
+    let Some(before) = elts.iter().position(Expr::is_starred_expr) else {
+        return;
+    };
+    let after = elts.len() - before - 1;
+
+    // CPython packs both counts into the signed argument of UNPACK_EX, with
+    // the low eight bits reserved for the targets before the star.
+    // https://github.com/python/cpython/blob/v3.15.0/Python/codegen.c#L3495-L3502
+    if before >= BEFORE_LIMIT || after >= (i32::MAX >> 8) as usize {
         checker.report_diagnostic(ExpressionsInStarAssignment, location);
     }
 }
