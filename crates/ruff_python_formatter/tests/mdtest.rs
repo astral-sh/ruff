@@ -1,4 +1,5 @@
 use std::borrow::Cow;
+use std::ops::Range;
 
 use anyhow::Context;
 use datatest_stable::Utf8Path;
@@ -14,15 +15,16 @@ use ruff_formatter::{IndentStyle, IndentWidth, LineWidth};
 use ruff_python_ast::{PySourceType, PythonVersion};
 use ruff_python_formatter::{
     DocstringCode, DocstringCodeLineWidth, MagicTrailingComma, NestedStringQuoteStyle, PreviewMode,
-    PyFormatOptions, QuoteStyle,
+    PyFormatOptions, QuoteStyle, format_module_source, format_range,
 };
 use ruff_source_file::OneIndexed;
+use ruff_text_size::{TextRange, TextSize};
 use rustc_hash::FxHashSet;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use smallvec::{SmallVec, smallvec};
 
-use crate::shared::format_file;
+use crate::shared::{ensure_stability_when_formatting_twice, ensure_unchanged_ast};
 
 mod shared;
 
@@ -173,6 +175,72 @@ fn format_example(
         output.push_str(&render_errors(&errors));
     }
     Ok(output)
+}
+
+fn format_file(
+    source: &str,
+    options: &PyFormatOptions,
+    input_path: &Utf8Path,
+) -> (String, Vec<Diagnostic>) {
+    let (unformatted, formatted_code) = if source.contains("<RANGE_START>") {
+        let mut content = source.to_string();
+        let without_markers = content
+            .replace("<RANGE_START>", "")
+            .replace("<RANGE_END>", "");
+
+        while let Some(range_start_marker) = content.find("<RANGE_START>") {
+            // Remove the start marker
+            content.replace_range(
+                range_start_marker..range_start_marker + "<RANGE_START>".len(),
+                "",
+            );
+
+            let range_end_marker = content[range_start_marker..]
+                .find("<RANGE_END>")
+                .expect("Matching <RANGE_END> marker for <RANGE_START> to exist")
+                + range_start_marker;
+
+            content.replace_range(range_end_marker..range_end_marker + "<RANGE_END>".len(), "");
+
+            // Replace all other markers to get a valid Python input
+            let format_input = content
+                .replace("<RANGE_START>", "")
+                .replace("<RANGE_END>", "");
+
+            let range = TextRange::new(
+                TextSize::try_from(range_start_marker).unwrap(),
+                TextSize::try_from(range_end_marker).unwrap(),
+            );
+
+            let formatted =
+                format_range(&format_input, range, options.clone()).unwrap_or_else(|err| {
+                    panic!(
+                        "Range-formatting of {input_path} to succeed but encountered error {err}",
+                    )
+                });
+
+            content.replace_range(
+                Range::<usize>::from(formatted.source_range()),
+                formatted.as_code(),
+            );
+        }
+
+        (Cow::Owned(without_markers), content)
+    } else {
+        let printed = format_module_source(source, options.clone()).unwrap_or_else(|err| {
+            panic!("Formatting `{input_path} was expected to succeed but it failed: {err}")
+        });
+        let formatted_code = printed.into_code();
+
+        ensure_stability_when_formatting_twice(&formatted_code, options, input_path);
+
+        (Cow::Borrowed(source), formatted_code)
+    };
+
+    let unsupported_syntax_errors =
+        ensure_unchanged_ast(&unformatted, &formatted_code, options, input_path);
+
+    (formatted_code, unsupported_syntax_errors)
 }
 
 fn render_errors(errors: &[Diagnostic]) -> String {
