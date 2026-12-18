@@ -134,7 +134,7 @@ pub enum ProjectIndexing {
     #[default]
     ProjectRoot,
     /// Discover files from explicit paths, applying the project's file filters.
-    Paths(Box<[SystemPathBuf]>),
+    Paths(ExplicitCheckPaths),
     /// Keep indexed membership empty, including when files are opened or created.
     Disabled,
 }
@@ -634,7 +634,7 @@ impl Project {
             if paths.is_empty() {
                 ProjectIndexing::ProjectRoot
             } else {
-                ProjectIndexing::Paths(paths.into_boxed_slice())
+                ProjectIndexing::Paths(ExplicitCheckPaths::new(paths))
             },
         );
     }
@@ -665,7 +665,7 @@ impl Project {
         self.force_exclude_flag(db)
     }
 
-    /// Returns the paths that should be checked.
+    /// Returns the paths that should be checked, sorted by path component.
     ///
     /// The default is to check the entire project in which case this method returns
     /// the project root. However, users can specify to only check specific sub-folders or
@@ -678,7 +678,7 @@ impl Project {
     fn included_paths_or_root(self, db: &dyn Db) -> &[SystemPathBuf] {
         match self.indexing_mode(db) {
             ProjectIndexing::ProjectRoot => std::slice::from_ref(&self.metadata(db).root),
-            ProjectIndexing::Paths(paths) => paths,
+            ProjectIndexing::Paths(paths) => &paths.0,
             ProjectIndexing::Disabled => &[],
         }
     }
@@ -817,8 +817,8 @@ impl Project {
     /// Including a parent directory does not count as explicitly including the file.
     fn is_file_explicitly_included(self, db: &dyn Db, path: &SystemPath) -> bool {
         self.included_paths_or_root(db)
-            .iter()
-            .any(|included| included.as_path() == path)
+            .binary_search_by(|root| root.as_path().cmp(path))
+            .is_ok()
     }
 
     /// Returns the files belonging to this project.
@@ -900,6 +900,17 @@ impl Project {
             .chain(uv_diagnostic)
             .chain(baseline::settings_diagnostic(db))
             .collect()
+    }
+}
+
+/// The paths passed to `ty check`, sorted by path component.
+#[derive(Debug, Clone, PartialEq, Eq, get_size2::GetSize)]
+pub struct ExplicitCheckPaths(Box<[SystemPathBuf]>);
+
+impl ExplicitCheckPaths {
+    fn new(mut paths: Vec<SystemPathBuf>) -> Self {
+        paths.sort_unstable();
+        Self(paths.into_boxed_slice())
     }
 }
 
@@ -1357,11 +1368,13 @@ mod tests {
         db.write_file(&path, "")?;
         let file = system_path_to_file(&db, &path).unwrap();
 
-        project.set_included_paths(&mut db, vec![root, path]);
+        project.set_included_paths(&mut db, vec![path.clone(), root]);
+        assert!(project.is_file_included(&db, &path).is_included());
         assert!(project.files(&db).contains(file));
 
         project.set_force_exclude(&mut db, true);
         project.reload_files(&mut db);
+        assert!(!project.is_file_included(&db, &path).is_included());
         assert!(!project.files(&db).contains(file));
         Ok(())
     }
@@ -1400,11 +1413,13 @@ mod tests {
     fn explicit_nested_included_file_is_a_literal_match() {
         let root = SystemPathBuf::from("/project");
         let explicit_file = root.join("build/keep.txt");
+        let sibling = root.join("other.py");
         let project = ProjectMetadata::new("test", root.clone());
         let mut db = TestDb::new(project);
         let project = db.project();
 
         project.set_included_paths(&mut db, vec![root, explicit_file.clone()]);
+        assert!(project.is_file_included(&db, &sibling).is_included());
 
         assert_eq!(
             project.is_file_included(&db, &explicit_file),
