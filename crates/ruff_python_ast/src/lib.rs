@@ -1,8 +1,8 @@
 use std::ffi::OsStr;
 use std::path::Path;
 
-pub use flat::fields::*;
-pub use flat::{
+pub use arena::fields::*;
+pub use arena::{
     AnyNode, ArgOrKeyword, ArgumentId, ArgumentsSourceOrder, Ast, AstNode, AstNodeId, BuildId,
     Builder, BytesValue, Checkpoint, Children, DebugText, Descendants, DictItem, DictItems,
     DictItemsId, Emit, ExceptHandlerKind, ExprKind, FStringPartId, FStringPartView, FStringValue,
@@ -20,9 +20,9 @@ pub use nodes::*;
 pub use operator_precedence::*;
 pub use python_version::*;
 
+mod arena;
 pub mod comparable;
 pub mod docstrings;
-mod flat;
 mod generated;
 pub mod helpers;
 pub mod identifier;

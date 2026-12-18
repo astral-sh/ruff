@@ -308,48 +308,48 @@ pub mod kind {
 pub struct Mod<'ast> {
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(Mod);
+crate::arena::impl_ast_node!(Mod);
 /// See also [stmt](https://docs.python.org/3/library/ast.html#ast.stmt)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
 pub struct Stmt<'ast> {
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(Stmt);
+crate::arena::impl_ast_node!(Stmt);
 /// See also [expr](https://docs.python.org/3/library/ast.html#ast.expr)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
 pub struct Expr<'ast> {
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(Expr);
+crate::arena::impl_ast_node!(Expr);
 /// See also [excepthandler](https://docs.python.org/3/library/ast.html#ast.excepthandler)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
 pub struct ExceptHandler<'ast> {
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExceptHandler);
+crate::arena::impl_ast_node!(ExceptHandler);
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
 pub struct InterpolatedStringElement<'ast> {
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(InterpolatedStringElement);
+crate::arena::impl_ast_node!(InterpolatedStringElement);
 /// See also [pattern](https://docs.python.org/3/library/ast.html#ast.pattern)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
 pub struct Pattern<'ast> {
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(Pattern);
+crate::arena::impl_ast_node!(Pattern);
 /// See also [type_param](https://docs.python.org/3/library/ast.html#ast.type_param)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
 pub struct TypeParam<'ast> {
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(TypeParam);
+crate::arena::impl_ast_node!(TypeParam);
 /// See also [Module](https://docs.python.org/3/library/ast.html#ast.Module)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -357,7 +357,7 @@ pub struct ModModule<'ast> {
     // Safety invariant: The row has kind `NodeKind::ModModule`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ModModule);
+crate::arena::impl_ast_node!(ModModule);
 /// See also [Module](https://docs.python.org/3/library/ast.html#ast.Module)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -365,7 +365,7 @@ pub struct ModExpression<'ast> {
     // Safety invariant: The row has kind `NodeKind::ModExpression`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ModExpression);
+crate::arena::impl_ast_node!(ModExpression);
 /// See also [FunctionDef](https://docs.python.org/3/library/ast.html#ast.FunctionDef)
 /// and [AsyncFunctionDef](https://docs.python.org/3/library/ast.html#ast.AsyncFunctionDef).
 ///
@@ -376,7 +376,7 @@ pub struct StmtFunctionDef<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtFunctionDef`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtFunctionDef);
+crate::arena::impl_ast_node!(StmtFunctionDef);
 /// See also [ClassDef](https://docs.python.org/3/library/ast.html#ast.ClassDef)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -384,7 +384,7 @@ pub struct StmtClassDef<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtClassDef`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtClassDef);
+crate::arena::impl_ast_node!(StmtClassDef);
 /// See also [Return](https://docs.python.org/3/library/ast.html#ast.Return)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -392,7 +392,7 @@ pub struct StmtReturn<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtReturn`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtReturn);
+crate::arena::impl_ast_node!(StmtReturn);
 /// See also [Delete](https://docs.python.org/3/library/ast.html#ast.Delete)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -400,7 +400,7 @@ pub struct StmtDelete<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtDelete`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtDelete);
+crate::arena::impl_ast_node!(StmtDelete);
 /// See also [TypeAlias](https://docs.python.org/3/library/ast.html#ast.TypeAlias)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -408,7 +408,7 @@ pub struct StmtTypeAlias<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtTypeAlias`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtTypeAlias);
+crate::arena::impl_ast_node!(StmtTypeAlias);
 /// See also [Assign](https://docs.python.org/3/library/ast.html#ast.Assign)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -416,7 +416,7 @@ pub struct StmtAssign<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtAssign`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtAssign);
+crate::arena::impl_ast_node!(StmtAssign);
 /// See also [AugAssign](https://docs.python.org/3/library/ast.html#ast.AugAssign)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -424,7 +424,7 @@ pub struct StmtAugAssign<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtAugAssign`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtAugAssign);
+crate::arena::impl_ast_node!(StmtAugAssign);
 /// See also [AnnAssign](https://docs.python.org/3/library/ast.html#ast.AnnAssign)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -432,7 +432,7 @@ pub struct StmtAnnAssign<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtAnnAssign`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtAnnAssign);
+crate::arena::impl_ast_node!(StmtAnnAssign);
 /// See also [For](https://docs.python.org/3/library/ast.html#ast.For)
 /// and [AsyncFor](https://docs.python.org/3/library/ast.html#ast.AsyncFor).
 ///
@@ -443,7 +443,7 @@ pub struct StmtFor<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtFor`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtFor);
+crate::arena::impl_ast_node!(StmtFor);
 /// See also [While](https://docs.python.org/3/library/ast.html#ast.While)
 /// and [AsyncWhile](https://docs.python.org/3/library/ast.html#ast.AsyncWhile).
 #[repr(transparent)]
@@ -452,7 +452,7 @@ pub struct StmtWhile<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtWhile`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtWhile);
+crate::arena::impl_ast_node!(StmtWhile);
 /// See also [If](https://docs.python.org/3/library/ast.html#ast.If)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -460,7 +460,7 @@ pub struct StmtIf<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtIf`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtIf);
+crate::arena::impl_ast_node!(StmtIf);
 /// See also [With](https://docs.python.org/3/library/ast.html#ast.With)
 /// and [AsyncWith](https://docs.python.org/3/library/ast.html#ast.AsyncWith).
 ///
@@ -471,7 +471,7 @@ pub struct StmtWith<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtWith`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtWith);
+crate::arena::impl_ast_node!(StmtWith);
 /// See also [Match](https://docs.python.org/3/library/ast.html#ast.Match)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -479,7 +479,7 @@ pub struct StmtMatch<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtMatch`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtMatch);
+crate::arena::impl_ast_node!(StmtMatch);
 /// See also [Raise](https://docs.python.org/3/library/ast.html#ast.Raise)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -487,7 +487,7 @@ pub struct StmtRaise<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtRaise`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtRaise);
+crate::arena::impl_ast_node!(StmtRaise);
 /// See also [Try](https://docs.python.org/3/library/ast.html#ast.Try)
 /// and [TryStar](https://docs.python.org/3/library/ast.html#ast.TryStar)
 #[repr(transparent)]
@@ -496,7 +496,7 @@ pub struct StmtTry<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtTry`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtTry);
+crate::arena::impl_ast_node!(StmtTry);
 /// See also [Assert](https://docs.python.org/3/library/ast.html#ast.Assert)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -504,7 +504,7 @@ pub struct StmtAssert<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtAssert`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtAssert);
+crate::arena::impl_ast_node!(StmtAssert);
 /// See also [Import](https://docs.python.org/3/library/ast.html#ast.Import)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -512,7 +512,7 @@ pub struct StmtImport<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtImport`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtImport);
+crate::arena::impl_ast_node!(StmtImport);
 /// See also [ImportFrom](https://docs.python.org/3/library/ast.html#ast.ImportFrom)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -520,7 +520,7 @@ pub struct StmtImportFrom<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtImportFrom`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtImportFrom);
+crate::arena::impl_ast_node!(StmtImportFrom);
 /// See also [Global](https://docs.python.org/3/library/ast.html#ast.Global)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -528,7 +528,7 @@ pub struct StmtGlobal<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtGlobal`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtGlobal);
+crate::arena::impl_ast_node!(StmtGlobal);
 /// See also [Nonlocal](https://docs.python.org/3/library/ast.html#ast.Nonlocal)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -536,7 +536,7 @@ pub struct StmtNonlocal<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtNonlocal`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtNonlocal);
+crate::arena::impl_ast_node!(StmtNonlocal);
 /// See also [Expr](https://docs.python.org/3/library/ast.html#ast.Expr)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -544,7 +544,7 @@ pub struct StmtExpr<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtExpr`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtExpr);
+crate::arena::impl_ast_node!(StmtExpr);
 /// See also [Pass](https://docs.python.org/3/library/ast.html#ast.Pass)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -552,7 +552,7 @@ pub struct StmtPass<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtPass`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtPass);
+crate::arena::impl_ast_node!(StmtPass);
 /// See also [Break](https://docs.python.org/3/library/ast.html#ast.Break)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -560,7 +560,7 @@ pub struct StmtBreak<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtBreak`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtBreak);
+crate::arena::impl_ast_node!(StmtBreak);
 /// See also [Continue](https://docs.python.org/3/library/ast.html#ast.Continue)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -568,7 +568,7 @@ pub struct StmtContinue<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtContinue`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtContinue);
+crate::arena::impl_ast_node!(StmtContinue);
 /// An AST node used to represent a IPython escape command at the statement level.
 ///
 /// For example,
@@ -629,7 +629,7 @@ pub struct StmtIpyEscapeCommand<'ast> {
     // Safety invariant: The row has kind `NodeKind::StmtIpyEscapeCommand`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StmtIpyEscapeCommand);
+crate::arena::impl_ast_node!(StmtIpyEscapeCommand);
 /// See also [BoolOp](https://docs.python.org/3/library/ast.html#ast.BoolOp)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -637,7 +637,7 @@ pub struct ExprBoolOp<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprBoolOp`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprBoolOp);
+crate::arena::impl_ast_node!(ExprBoolOp);
 /// See also [NamedExpr](https://docs.python.org/3/library/ast.html#ast.NamedExpr)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -645,7 +645,7 @@ pub struct ExprNamed<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprNamed`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprNamed);
+crate::arena::impl_ast_node!(ExprNamed);
 /// See also [BinOp](https://docs.python.org/3/library/ast.html#ast.BinOp)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -653,7 +653,7 @@ pub struct ExprBinOp<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprBinOp`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprBinOp);
+crate::arena::impl_ast_node!(ExprBinOp);
 /// See also [UnaryOp](https://docs.python.org/3/library/ast.html#ast.UnaryOp)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -661,7 +661,7 @@ pub struct ExprUnaryOp<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprUnaryOp`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprUnaryOp);
+crate::arena::impl_ast_node!(ExprUnaryOp);
 /// See also [Lambda](https://docs.python.org/3/library/ast.html#ast.Lambda)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -669,7 +669,7 @@ pub struct ExprLambda<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprLambda`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprLambda);
+crate::arena::impl_ast_node!(ExprLambda);
 /// See also [IfExp](https://docs.python.org/3/library/ast.html#ast.IfExp)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -677,7 +677,7 @@ pub struct ExprIf<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprIf`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprIf);
+crate::arena::impl_ast_node!(ExprIf);
 /// See also [Dict](https://docs.python.org/3/library/ast.html#ast.Dict)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -685,7 +685,7 @@ pub struct ExprDict<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprDict`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprDict);
+crate::arena::impl_ast_node!(ExprDict);
 /// See also [Set](https://docs.python.org/3/library/ast.html#ast.Set)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -693,7 +693,7 @@ pub struct ExprSet<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprSet`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprSet);
+crate::arena::impl_ast_node!(ExprSet);
 /// See also [ListComp](https://docs.python.org/3/library/ast.html#ast.ListComp)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -701,7 +701,7 @@ pub struct ExprListComp<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprListComp`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprListComp);
+crate::arena::impl_ast_node!(ExprListComp);
 /// See also [SetComp](https://docs.python.org/3/library/ast.html#ast.SetComp)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -709,7 +709,7 @@ pub struct ExprSetComp<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprSetComp`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprSetComp);
+crate::arena::impl_ast_node!(ExprSetComp);
 /// See also [DictComp](https://docs.python.org/3/library/ast.html#ast.DictComp)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -717,7 +717,7 @@ pub struct ExprDictComp<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprDictComp`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprDictComp);
+crate::arena::impl_ast_node!(ExprDictComp);
 /// See also [GeneratorExp](https://docs.python.org/3/library/ast.html#ast.GeneratorExp)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -725,7 +725,7 @@ pub struct ExprGenerator<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprGenerator`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprGenerator);
+crate::arena::impl_ast_node!(ExprGenerator);
 /// See also [Await](https://docs.python.org/3/library/ast.html#ast.Await)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -733,7 +733,7 @@ pub struct ExprAwait<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprAwait`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprAwait);
+crate::arena::impl_ast_node!(ExprAwait);
 /// See also [Yield](https://docs.python.org/3/library/ast.html#ast.Yield)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -741,7 +741,7 @@ pub struct ExprYield<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprYield`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprYield);
+crate::arena::impl_ast_node!(ExprYield);
 /// See also [YieldFrom](https://docs.python.org/3/library/ast.html#ast.YieldFrom)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -749,7 +749,7 @@ pub struct ExprYieldFrom<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprYieldFrom`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprYieldFrom);
+crate::arena::impl_ast_node!(ExprYieldFrom);
 /// A comparison or chain of comparisons.
 ///
 /// `operands` contains all operands in source order, including the leftmost operand.
@@ -763,7 +763,7 @@ pub struct ExprCompare<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprCompare`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprCompare);
+crate::arena::impl_ast_node!(ExprCompare);
 /// A call expression whose end offset is derived from its arguments.
 ///
 /// The parser and error-recovery code must ensure that the call and its arguments
@@ -776,7 +776,7 @@ pub struct ExprCall<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprCall`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprCall);
+crate::arena::impl_ast_node!(ExprCall);
 /// An AST node that represents either a single-part f-string literal
 /// or an implicitly concatenated f-string literal.
 ///
@@ -791,7 +791,7 @@ pub struct ExprFString<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprFString`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprFString);
+crate::arena::impl_ast_node!(ExprFString);
 /// An AST node that represents either a single-part t-string literal
 /// or an implicitly concatenated t-string literal.
 ///
@@ -806,7 +806,7 @@ pub struct ExprTString<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprTString`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprTString);
+crate::arena::impl_ast_node!(ExprTString);
 /// An AST node that represents either a single-part string literal
 /// or an implicitly concatenated string literal.
 #[repr(transparent)]
@@ -815,7 +815,7 @@ pub struct ExprStringLiteral<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprStringLiteral`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprStringLiteral);
+crate::arena::impl_ast_node!(ExprStringLiteral);
 /// An AST node that represents either a single-part bytestring literal
 /// or an implicitly concatenated bytestring literal.
 #[repr(transparent)]
@@ -824,35 +824,35 @@ pub struct ExprBytesLiteral<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprBytesLiteral`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprBytesLiteral);
+crate::arena::impl_ast_node!(ExprBytesLiteral);
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
 pub struct ExprNumberLiteral<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprNumberLiteral`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprNumberLiteral);
+crate::arena::impl_ast_node!(ExprNumberLiteral);
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
 pub struct ExprBooleanLiteral<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprBooleanLiteral`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprBooleanLiteral);
+crate::arena::impl_ast_node!(ExprBooleanLiteral);
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
 pub struct ExprNoneLiteral<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprNoneLiteral`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprNoneLiteral);
+crate::arena::impl_ast_node!(ExprNoneLiteral);
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
 pub struct ExprEllipsisLiteral<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprEllipsisLiteral`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprEllipsisLiteral);
+crate::arena::impl_ast_node!(ExprEllipsisLiteral);
 /// See also [Attribute](https://docs.python.org/3/library/ast.html#ast.Attribute)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -860,7 +860,7 @@ pub struct ExprAttribute<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprAttribute`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprAttribute);
+crate::arena::impl_ast_node!(ExprAttribute);
 /// See also [Subscript](https://docs.python.org/3/library/ast.html#ast.Subscript)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -868,7 +868,7 @@ pub struct ExprSubscript<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprSubscript`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprSubscript);
+crate::arena::impl_ast_node!(ExprSubscript);
 /// See also [Starred](https://docs.python.org/3/library/ast.html#ast.Starred)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -876,7 +876,7 @@ pub struct ExprStarred<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprStarred`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprStarred);
+crate::arena::impl_ast_node!(ExprStarred);
 /// See also [Name](https://docs.python.org/3/library/ast.html#ast.Name)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -884,7 +884,7 @@ pub struct ExprName<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprName`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprName);
+crate::arena::impl_ast_node!(ExprName);
 /// See also [List](https://docs.python.org/3/library/ast.html#ast.List)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -892,7 +892,7 @@ pub struct ExprList<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprList`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprList);
+crate::arena::impl_ast_node!(ExprList);
 /// See also [Tuple](https://docs.python.org/3/library/ast.html#ast.Tuple)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -900,7 +900,7 @@ pub struct ExprTuple<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprTuple`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprTuple);
+crate::arena::impl_ast_node!(ExprTuple);
 /// See also [Slice](https://docs.python.org/3/library/ast.html#ast.Slice)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -908,7 +908,7 @@ pub struct ExprSlice<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprSlice`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprSlice);
+crate::arena::impl_ast_node!(ExprSlice);
 /// An AST node used to represent a IPython escape command at the expression level.
 ///
 /// For example,
@@ -926,7 +926,7 @@ pub struct ExprIpyEscapeCommand<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExprIpyEscapeCommand`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExprIpyEscapeCommand);
+crate::arena::impl_ast_node!(ExprIpyEscapeCommand);
 /// See also [ExceptHandler](https://docs.python.org/3/library/ast.html#ast.ExceptHandler)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -934,7 +934,7 @@ pub struct ExceptHandlerExceptHandler<'ast> {
     // Safety invariant: The row has kind `NodeKind::ExceptHandlerExceptHandler`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ExceptHandlerExceptHandler);
+crate::arena::impl_ast_node!(ExceptHandlerExceptHandler);
 /// See also [FormattedValue](https://docs.python.org/3/library/ast.html#ast.FormattedValue)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -942,7 +942,7 @@ pub struct InterpolatedElement<'ast> {
     // Safety invariant: The row has kind `NodeKind::InterpolatedElement`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(InterpolatedElement);
+crate::arena::impl_ast_node!(InterpolatedElement);
 /// An `FStringLiteralElement` with an empty `value` is an invalid f-string element.
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -950,7 +950,7 @@ pub struct InterpolatedStringLiteralElement<'ast> {
     // Safety invariant: The row has kind `NodeKind::InterpolatedStringLiteralElement`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(InterpolatedStringLiteralElement);
+crate::arena::impl_ast_node!(InterpolatedStringLiteralElement);
 /// See also [MatchValue](https://docs.python.org/3/library/ast.html#ast.MatchValue)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -958,7 +958,7 @@ pub struct PatternMatchValue<'ast> {
     // Safety invariant: The row has kind `NodeKind::PatternMatchValue`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(PatternMatchValue);
+crate::arena::impl_ast_node!(PatternMatchValue);
 /// See also [MatchSingleton](https://docs.python.org/3/library/ast.html#ast.MatchSingleton)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -966,7 +966,7 @@ pub struct PatternMatchSingleton<'ast> {
     // Safety invariant: The row has kind `NodeKind::PatternMatchSingleton`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(PatternMatchSingleton);
+crate::arena::impl_ast_node!(PatternMatchSingleton);
 /// See also [MatchSequence](https://docs.python.org/3/library/ast.html#ast.MatchSequence)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -974,7 +974,7 @@ pub struct PatternMatchSequence<'ast> {
     // Safety invariant: The row has kind `NodeKind::PatternMatchSequence`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(PatternMatchSequence);
+crate::arena::impl_ast_node!(PatternMatchSequence);
 /// See also [MatchMapping](https://docs.python.org/3/library/ast.html#ast.MatchMapping)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -982,7 +982,7 @@ pub struct PatternMatchMapping<'ast> {
     // Safety invariant: The row has kind `NodeKind::PatternMatchMapping`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(PatternMatchMapping);
+crate::arena::impl_ast_node!(PatternMatchMapping);
 /// See also [MatchClass](https://docs.python.org/3/library/ast.html#ast.MatchClass)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -990,7 +990,7 @@ pub struct PatternMatchClass<'ast> {
     // Safety invariant: The row has kind `NodeKind::PatternMatchClass`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(PatternMatchClass);
+crate::arena::impl_ast_node!(PatternMatchClass);
 /// See also [MatchStar](https://docs.python.org/3/library/ast.html#ast.MatchStar)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -998,7 +998,7 @@ pub struct PatternMatchStar<'ast> {
     // Safety invariant: The row has kind `NodeKind::PatternMatchStar`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(PatternMatchStar);
+crate::arena::impl_ast_node!(PatternMatchStar);
 /// See also [MatchAs](https://docs.python.org/3/library/ast.html#ast.MatchAs)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -1006,7 +1006,7 @@ pub struct PatternMatchAs<'ast> {
     // Safety invariant: The row has kind `NodeKind::PatternMatchAs`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(PatternMatchAs);
+crate::arena::impl_ast_node!(PatternMatchAs);
 /// See also [MatchOr](https://docs.python.org/3/library/ast.html#ast.MatchOr)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -1014,7 +1014,7 @@ pub struct PatternMatchOr<'ast> {
     // Safety invariant: The row has kind `NodeKind::PatternMatchOr`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(PatternMatchOr);
+crate::arena::impl_ast_node!(PatternMatchOr);
 /// See also [TypeVar](https://docs.python.org/3/library/ast.html#ast.TypeVar)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -1022,7 +1022,7 @@ pub struct TypeParamTypeVar<'ast> {
     // Safety invariant: The row has kind `NodeKind::TypeParamTypeVar`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(TypeParamTypeVar);
+crate::arena::impl_ast_node!(TypeParamTypeVar);
 /// See also [TypeVarTuple](https://docs.python.org/3/library/ast.html#ast.TypeVarTuple)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -1030,7 +1030,7 @@ pub struct TypeParamTypeVarTuple<'ast> {
     // Safety invariant: The row has kind `NodeKind::TypeParamTypeVarTuple`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(TypeParamTypeVarTuple);
+crate::arena::impl_ast_node!(TypeParamTypeVarTuple);
 /// See also [ParamSpec](https://docs.python.org/3/library/ast.html#ast.ParamSpec)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -1038,14 +1038,14 @@ pub struct TypeParamParamSpec<'ast> {
     // Safety invariant: The row has kind `NodeKind::TypeParamParamSpec`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(TypeParamParamSpec);
+crate::arena::impl_ast_node!(TypeParamParamSpec);
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
 pub struct InterpolatedStringFormatSpec<'ast> {
     // Safety invariant: The row has kind `NodeKind::InterpolatedStringFormatSpec`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(InterpolatedStringFormatSpec);
+crate::arena::impl_ast_node!(InterpolatedStringFormatSpec);
 /// The parenthesized arguments of a class pattern, as in `case Point(1, x=0, y=0)`.
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -1053,7 +1053,7 @@ pub struct PatternArguments<'ast> {
     // Safety invariant: The row has kind `NodeKind::PatternArguments`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(PatternArguments);
+crate::arena::impl_ast_node!(PatternArguments);
 /// An AST node to represent the keyword arguments to a [`crate::PatternMatchClass`], i.e., the
 /// `x=0` and `y=0` in `case Point(x=0, y=0)`.
 ///
@@ -1065,7 +1065,7 @@ pub struct PatternKeyword<'ast> {
     // Safety invariant: The row has kind `NodeKind::PatternKeyword`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(PatternKeyword);
+crate::arena::impl_ast_node!(PatternKeyword);
 /// See also [comprehension](https://docs.python.org/3/library/ast.html#ast.comprehension)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -1073,21 +1073,21 @@ pub struct Comprehension<'ast> {
     // Safety invariant: The row has kind `NodeKind::Comprehension`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(Comprehension);
+crate::arena::impl_ast_node!(Comprehension);
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
 pub struct Arguments<'ast> {
     // Safety invariant: The row has kind `NodeKind::Arguments`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(Arguments);
+crate::arena::impl_ast_node!(Arguments);
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
 pub struct Parameters<'ast> {
     // Safety invariant: The row has kind `NodeKind::Parameters`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(Parameters);
+crate::arena::impl_ast_node!(Parameters);
 /// One function or lambda parameter, including its annotation and default if present.
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -1095,7 +1095,7 @@ pub struct Parameter<'ast> {
     // Safety invariant: The row has kind `NodeKind::Parameter`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(Parameter);
+crate::arena::impl_ast_node!(Parameter);
 /// See also [keyword](https://docs.python.org/3/library/ast.html#ast.keyword)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -1103,7 +1103,7 @@ pub struct Keyword<'ast> {
     // Safety invariant: The row has kind `NodeKind::Keyword`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(Keyword);
+crate::arena::impl_ast_node!(Keyword);
 /// See also [alias](https://docs.python.org/3/library/ast.html#ast.alias)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -1111,7 +1111,7 @@ pub struct Alias<'ast> {
     // Safety invariant: The row has kind `NodeKind::Alias`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(Alias);
+crate::arena::impl_ast_node!(Alias);
 /// See also [withitem](https://docs.python.org/3/library/ast.html#ast.withitem)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -1119,7 +1119,7 @@ pub struct WithItem<'ast> {
     // Safety invariant: The row has kind `NodeKind::WithItem`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(WithItem);
+crate::arena::impl_ast_node!(WithItem);
 /// See also [match_case](https://docs.python.org/3/library/ast.html#ast.match_case)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -1127,7 +1127,7 @@ pub struct MatchCase<'ast> {
     // Safety invariant: The row has kind `NodeKind::MatchCase`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(MatchCase);
+crate::arena::impl_ast_node!(MatchCase);
 /// See also [decorator](https://docs.python.org/3/library/ast.html#ast.decorator)
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -1135,21 +1135,21 @@ pub struct Decorator<'ast> {
     // Safety invariant: The row has kind `NodeKind::Decorator`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(Decorator);
+crate::arena::impl_ast_node!(Decorator);
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
 pub struct ElifElseClause<'ast> {
     // Safety invariant: The row has kind `NodeKind::ElifElseClause`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(ElifElseClause);
+crate::arena::impl_ast_node!(ElifElseClause);
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
 pub struct TypeParams<'ast> {
     // Safety invariant: The row has kind `NodeKind::TypeParams`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(TypeParams);
+crate::arena::impl_ast_node!(TypeParams);
 /// An AST node that represents a single f-string which is part of an [`ExprFString`].
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -1157,7 +1157,7 @@ pub struct FString<'ast> {
     // Safety invariant: The row has kind `NodeKind::FString`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(FString);
+crate::arena::impl_ast_node!(FString);
 /// An AST node that represents a single t-string which is part of an [`ExprTString`].
 #[repr(transparent)]
 #[derive(Copy, Clone, PartialEq)]
@@ -1165,7 +1165,7 @@ pub struct TString<'ast> {
     // Safety invariant: The row has kind `NodeKind::TString`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(TString);
+crate::arena::impl_ast_node!(TString);
 /// An AST node that represents a single string literal which is part of an
 /// [`ExprStringLiteral`].
 ///
@@ -1175,7 +1175,7 @@ pub struct StringLiteral<'ast> {
     // Safety invariant: The row has kind `NodeKind::StringLiteral`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(StringLiteral);
+crate::arena::impl_ast_node!(StringLiteral);
 /// An AST node that represents a single bytes literal which is part of an
 /// [`ExprBytesLiteral`].
 ///
@@ -1185,7 +1185,7 @@ pub struct BytesLiteral<'ast> {
     // Safety invariant: The row has kind `NodeKind::BytesLiteral`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(BytesLiteral);
+crate::arena::impl_ast_node!(BytesLiteral);
 /// Parser recovery represents an invalid name with an empty `id`. For example,
 /// the function name in the following definition has an empty identifier.
 ///
@@ -1200,4 +1200,4 @@ pub struct Identifier<'ast> {
     // Safety invariant: The row has kind `NodeKind::Identifier`.
     syntax: crate::SyntaxNode<'ast>,
 }
-crate::flat::impl_ast_node!(Identifier);
+crate::arena::impl_ast_node!(Identifier);

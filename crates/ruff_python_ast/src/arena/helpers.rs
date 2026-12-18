@@ -1,8 +1,7 @@
+use super::children::Pending;
 use crate as ast;
-use crate::flat::children::Pending;
-use crate::flat::{self, AstNode};
 use crate::helpers::{Truthiness, is_iterable_initializer};
-use crate::{Expr, ExprFString, InterpolatedStringElement};
+use crate::{AstNode, Expr, ExprFString, InterpolatedStringElement};
 
 /// Tests expressions in the subtree, stopping at the first match.
 pub fn any_over_expr<'a>(expr: Expr<'a>, predicate: impl FnMut(Expr<'a>) -> bool) -> bool {
@@ -109,13 +108,13 @@ impl Truthiness {
                             // result in empty iterables (t-strings and generators) or will
                             // raise a type error (non-iterable types like numbers, booleans,
                             // None, etc.).
-                            flat::ExprKind::NumberLiteral(_)
-                            | flat::ExprKind::BooleanLiteral(_)
-                            | flat::ExprKind::NoneLiteral(_)
-                            | flat::ExprKind::EllipsisLiteral(_)
-                            | flat::ExprKind::TString(_)
-                            | flat::ExprKind::Lambda(_)
-                            | flat::ExprKind::Generator(_) => Self::Unknown,
+                            ast::ExprKind::NumberLiteral(_)
+                            | ast::ExprKind::BooleanLiteral(_)
+                            | ast::ExprKind::NoneLiteral(_)
+                            | ast::ExprKind::EllipsisLiteral(_)
+                            | ast::ExprKind::TString(_)
+                            | ast::ExprKind::Lambda(_)
+                            | ast::ExprKind::Generator(_) => Self::Unknown,
                             // Recurse for all other types - collections, comprehensions, variables, etc.
                             // StringLiteral, FString, and BytesLiteral recurse because Self::from_expr
                             // correctly handles their truthiness (checking if empty or not).
@@ -175,8 +174,8 @@ pub fn is_empty_f_string(expr: ExprFString<'_>) -> bool {
     }
 
     expr.value().iter().all(|part| match part {
-        flat::FStringPartView::Literal(string_literal) => string_literal.value().is_empty(),
-        flat::FStringPartView::FString(f_string) => {
+        ast::FStringPartView::Literal(string_literal) => string_literal.value().is_empty(),
+        ast::FStringPartView::FString(f_string) => {
             is_empty_interpolated_elements(f_string.elements().iter())
         }
     })
@@ -233,17 +232,17 @@ fn is_non_empty_f_string(expr: ExprFString<'_>) -> bool {
     }
 
     expr.value().iter().any(|part| match part {
-        flat::FStringPartView::Literal(string_literal) => !string_literal.value().is_empty(),
-        flat::FStringPartView::FString(f_string) => {
+        ast::FStringPartView::Literal(string_literal) => !string_literal.value().is_empty(),
+        ast::FStringPartView::FString(f_string) => {
             // The part is a concatenation of elements, so it's guaranteed non-empty if any element is
             f_string
                 .elements()
                 .iter()
                 .any(|element| match element.classify() {
-                    flat::InterpolatedStringElementKind::Literal(string_literal) => {
+                    ast::InterpolatedStringElementKind::Literal(string_literal) => {
                         !string_literal.value().is_empty()
                     }
-                    flat::InterpolatedStringElementKind::Interpolation(f_string) => {
+                    ast::InterpolatedStringElementKind::Interpolation(f_string) => {
                         f_string.debug_text().is_some()
                             || (f_string.format_spec().is_none() && inner(f_string.expression()))
                     }
@@ -291,11 +290,11 @@ pub fn map_subscript(expr: Expr<'_>) -> Expr<'_> {
 }
 
 pub fn extract_handled_exceptions(
-    handlers: flat::NodeList<'_, crate::kind::ExceptHandler>,
+    handlers: ast::NodeList<'_, crate::kind::ExceptHandler>,
 ) -> Vec<Expr<'_>> {
     let mut handled_exceptions = Vec::new();
     for handler in handlers {
-        let flat::ExceptHandlerKind::ExceptHandler(handler) = handler.classify();
+        let ast::ExceptHandlerKind::ExceptHandler(handler) = handler.classify();
         if let Some(type_) = handler.type_() {
             if let Some(tuple) = type_.as_tuple_expr() {
                 handled_exceptions.extend(tuple.elts());

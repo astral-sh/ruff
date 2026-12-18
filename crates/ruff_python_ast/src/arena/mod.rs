@@ -482,7 +482,7 @@ macro_rules! impl_ast_node {
             }
         }
 
-        impl<'ast> crate::flat::sealed::FromSyntax<'ast> for $name<'ast> {
+        impl<'ast> crate::arena::sealed::FromSyntax<'ast> for $name<'ast> {
             #[inline]
             #[expect(unsafe_code)]
             unsafe fn from_syntax(syntax: crate::SyntaxNode<'ast>) -> Self {

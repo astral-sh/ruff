@@ -1,4 +1,3 @@
-use crate::flat;
 use std::borrow::{Borrow, Cow};
 use std::fmt::{Debug, Display, Formatter, Write};
 use std::hash::{Hash, Hasher};
@@ -7,7 +6,7 @@ use std::ops::Deref;
 use arrayvec::ArrayVec;
 use char_str::{CharStr, CharString};
 
-use crate::Expr;
+use crate::{Expr, ExprKind};
 
 /// An owned, immutable name.
 ///
@@ -500,25 +499,25 @@ impl<'a> UnqualifiedName<'a> {
         // Unroll the loop up to eight times, to match the maximum number of expected attributes.
         // In practice, unrolling appears to give about a 4x speed-up on this hot path.
         let attr1 = match expr.classify() {
-            flat::ExprKind::Attribute(attr1) => attr1,
+            ExprKind::Attribute(attr1) => attr1,
             // Ex) `foo`
-            flat::ExprKind::Name(name) => return Some(Self::from_slice(&[name.id()])),
+            ExprKind::Name(name) => return Some(Self::from_slice(&[name.id()])),
             _ => return None,
         };
 
         let attr2 = match attr1.value().classify() {
-            flat::ExprKind::Attribute(attr2) => attr2,
+            ExprKind::Attribute(attr2) => attr2,
             // Ex) `foo.bar`
-            flat::ExprKind::Name(name) => {
+            ExprKind::Name(name) => {
                 return Some(Self::from_slice(&[name.id(), attr1.attr().as_str()]));
             }
             _ => return None,
         };
 
         let attr3 = match attr2.value().classify() {
-            flat::ExprKind::Attribute(attr3) => attr3,
+            ExprKind::Attribute(attr3) => attr3,
             // Ex) `foo.bar.baz`
-            flat::ExprKind::Name(name) => {
+            ExprKind::Name(name) => {
                 return Some(Self::from_slice(&[
                     name.id(),
                     attr2.attr().as_str(),
@@ -529,9 +528,9 @@ impl<'a> UnqualifiedName<'a> {
         };
 
         let attr4 = match attr3.value().classify() {
-            flat::ExprKind::Attribute(attr4) => attr4,
+            ExprKind::Attribute(attr4) => attr4,
             // Ex) `foo.bar.baz.bop`
-            flat::ExprKind::Name(name) => {
+            ExprKind::Name(name) => {
                 return Some(Self::from_slice(&[
                     name.id(),
                     attr3.attr().as_str(),
@@ -543,9 +542,9 @@ impl<'a> UnqualifiedName<'a> {
         };
 
         let attr5 = match attr4.value().classify() {
-            flat::ExprKind::Attribute(attr5) => attr5,
+            ExprKind::Attribute(attr5) => attr5,
             // Ex) `foo.bar.baz.bop.bap`
-            flat::ExprKind::Name(name) => {
+            ExprKind::Name(name) => {
                 return Some(Self::from_slice(&[
                     name.id(),
                     attr4.attr().as_str(),
@@ -558,9 +557,9 @@ impl<'a> UnqualifiedName<'a> {
         };
 
         let attr6 = match attr5.value().classify() {
-            flat::ExprKind::Attribute(attr6) => attr6,
+            ExprKind::Attribute(attr6) => attr6,
             // Ex) `foo.bar.baz.bop.bap.bab`
-            flat::ExprKind::Name(name) => {
+            ExprKind::Name(name) => {
                 return Some(Self::from_slice(&[
                     name.id(),
                     attr5.attr().as_str(),
@@ -574,9 +573,9 @@ impl<'a> UnqualifiedName<'a> {
         };
 
         let attr7 = match attr6.value().classify() {
-            flat::ExprKind::Attribute(attr7) => attr7,
+            ExprKind::Attribute(attr7) => attr7,
             // Ex) `foo.bar.baz.bop.bap.bab.bob`
-            flat::ExprKind::Name(name) => {
+            ExprKind::Name(name) => {
                 return Some(Self::from_slice(&[
                     name.id(),
                     attr6.attr().as_str(),
@@ -591,9 +590,9 @@ impl<'a> UnqualifiedName<'a> {
         };
 
         let attr8 = match attr7.value().classify() {
-            flat::ExprKind::Attribute(attr8) => attr8,
+            ExprKind::Attribute(attr8) => attr8,
             // Ex) `foo.bar.baz.bop.bap.bab.bob.bib`
-            flat::ExprKind::Name(name) => {
+            ExprKind::Name(name) => {
                 return Some(Self(SegmentsVec::from([
                     name.id(),
                     attr7.attr().as_str(),
@@ -614,11 +613,11 @@ impl<'a> UnqualifiedName<'a> {
 
         loop {
             current = match current.classify() {
-                flat::ExprKind::Attribute(attr) => {
+                ExprKind::Attribute(attr) => {
                     segments.push(attr.attr().as_str());
                     attr.value()
                 }
-                flat::ExprKind::Name(name) => {
+                ExprKind::Name(name) => {
                     segments.push(name.id());
                     break;
                 }

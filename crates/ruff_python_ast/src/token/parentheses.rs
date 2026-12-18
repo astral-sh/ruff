@@ -1,8 +1,7 @@
 use ruff_text_size::{Ranged, TextRange};
 
 use super::{TokenKind, Tokens};
-use crate::Expr;
-use crate::flat::SyntaxNode;
+use crate::{Expr, SyntaxNode};
 
 /// Returns an iterator over the ranges of the optional parentheses surrounding an expression.
 ///

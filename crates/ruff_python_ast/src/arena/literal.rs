@@ -74,8 +74,9 @@ impl Ast {
 mod tests {
     use std::borrow::Cow;
 
-    use crate::flat::{BytesValue, Emit, build};
-    use crate::{Builder, BytesLiteralFlags, Int, Number, StringLiteralFlags};
+    use crate::{
+        Builder, BytesLiteralFlags, BytesValue, Emit, Int, Number, StringLiteralFlags, build,
+    };
     use ruff_text_size::TextRange;
 
     #[test]

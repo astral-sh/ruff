@@ -1,5 +1,3 @@
-use crate::AstNode as _;
-use crate::flat::{self};
 use std::borrow::Cow;
 use std::path::Path;
 
@@ -9,25 +7,24 @@ use ruff_python_trivia::{SimpleTokenKind, SimpleTokenizer, indentation_at_offset
 use ruff_source_file::LineRanges;
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
-use crate::flat::SyntaxNode;
-use crate::flat::statement_visitor::StatementVisitor;
-use crate::flat::visitor::Visitor;
 use crate::name::{QualifiedName, QualifiedNameBuilder};
+use crate::statement_visitor::StatementVisitor;
 use crate::token::{Tokens, parenthesized_range};
-use crate::{self as ast, CmpOp, Expr, InterpolatedStringElement, Stmt};
+use crate::visitor::Visitor;
+use crate::{self as ast, AstNode as _, CmpOp, Expr, InterpolatedStringElement, Stmt, SyntaxNode};
 
 /// Return `true` if the `Stmt` is a compound statement (as opposed to a simple statement).
 pub fn is_compound_statement(stmt: Stmt<'_>) -> bool {
     matches!(
         stmt.classify(),
-        flat::StmtKind::FunctionDef(_)
-            | flat::StmtKind::ClassDef(_)
-            | flat::StmtKind::While(_)
-            | flat::StmtKind::For(_)
-            | flat::StmtKind::Match(_)
-            | flat::StmtKind::With(_)
-            | flat::StmtKind::If(_)
-            | flat::StmtKind::Try(_)
+        ast::StmtKind::FunctionDef(_)
+            | ast::StmtKind::ClassDef(_)
+            | ast::StmtKind::While(_)
+            | ast::StmtKind::For(_)
+            | ast::StmtKind::Match(_)
+            | ast::StmtKind::With(_)
+            | ast::StmtKind::If(_)
+            | ast::StmtKind::Try(_)
     )
 }
 
@@ -152,59 +149,59 @@ impl SideEffect {
 
 fn is_known_safe_binop_operand(expr: Expr<'_>) -> bool {
     match expr.classify() {
-        flat::ExprKind::StringLiteral(_)
-        | flat::ExprKind::BytesLiteral(_)
-        | flat::ExprKind::NumberLiteral(_)
-        | flat::ExprKind::BooleanLiteral(_)
-        | flat::ExprKind::NoneLiteral(_)
-        | flat::ExprKind::EllipsisLiteral(_)
-        | flat::ExprKind::FString(_)
-        | flat::ExprKind::List(_)
-        | flat::ExprKind::Tuple(_)
-        | flat::ExprKind::Set(_)
-        | flat::ExprKind::Dict(_)
-        | flat::ExprKind::ListComp(_)
-        | flat::ExprKind::SetComp(_)
-        | flat::ExprKind::DictComp(_) => true,
+        ast::ExprKind::StringLiteral(_)
+        | ast::ExprKind::BytesLiteral(_)
+        | ast::ExprKind::NumberLiteral(_)
+        | ast::ExprKind::BooleanLiteral(_)
+        | ast::ExprKind::NoneLiteral(_)
+        | ast::ExprKind::EllipsisLiteral(_)
+        | ast::ExprKind::FString(_)
+        | ast::ExprKind::List(_)
+        | ast::ExprKind::Tuple(_)
+        | ast::ExprKind::Set(_)
+        | ast::ExprKind::Dict(_)
+        | ast::ExprKind::ListComp(_)
+        | ast::ExprKind::SetComp(_)
+        | ast::ExprKind::DictComp(_) => true,
 
-        flat::ExprKind::BoolOp(_)
-        | flat::ExprKind::Named(_)
-        | flat::ExprKind::BinOp(_)
-        | flat::ExprKind::UnaryOp(_)
-        | flat::ExprKind::Lambda(_)
-        | flat::ExprKind::If(_)
-        | flat::ExprKind::Compare(_)
-        | flat::ExprKind::Call(_)
-        | flat::ExprKind::Generator(_)
-        | flat::ExprKind::Await(_)
-        | flat::ExprKind::Yield(_)
-        | flat::ExprKind::YieldFrom(_)
-        | flat::ExprKind::Attribute(_)
-        | flat::ExprKind::Subscript(_)
-        | flat::ExprKind::Starred(_)
-        | flat::ExprKind::Name(_)
-        | flat::ExprKind::Slice(_)
-        | flat::ExprKind::IpyEscapeCommand(_)
-        | flat::ExprKind::TString(_) => false,
+        ast::ExprKind::BoolOp(_)
+        | ast::ExprKind::Named(_)
+        | ast::ExprKind::BinOp(_)
+        | ast::ExprKind::UnaryOp(_)
+        | ast::ExprKind::Lambda(_)
+        | ast::ExprKind::If(_)
+        | ast::ExprKind::Compare(_)
+        | ast::ExprKind::Call(_)
+        | ast::ExprKind::Generator(_)
+        | ast::ExprKind::Await(_)
+        | ast::ExprKind::Yield(_)
+        | ast::ExprKind::YieldFrom(_)
+        | ast::ExprKind::Attribute(_)
+        | ast::ExprKind::Subscript(_)
+        | ast::ExprKind::Starred(_)
+        | ast::ExprKind::Name(_)
+        | ast::ExprKind::Slice(_)
+        | ast::ExprKind::IpyEscapeCommand(_)
+        | ast::ExprKind::TString(_) => false,
     }
 }
 
 fn is_definitely_side_effect_free_interpolation_expr(expr: Expr<'_>) -> bool {
     matches!(
         expr.classify(),
-        flat::ExprKind::NumberLiteral(_)
-            | flat::ExprKind::BooleanLiteral(_)
-            | flat::ExprKind::NoneLiteral(_)
-            | flat::ExprKind::EllipsisLiteral(_)
-            | flat::ExprKind::StringLiteral(_)
-            | flat::ExprKind::BytesLiteral(_)
+        ast::ExprKind::NumberLiteral(_)
+            | ast::ExprKind::BooleanLiteral(_)
+            | ast::ExprKind::NoneLiteral(_)
+            | ast::ExprKind::EllipsisLiteral(_)
+            | ast::ExprKind::StringLiteral(_)
+            | ast::ExprKind::BytesLiteral(_)
     )
 }
 
 fn has_uncertain_interpolation(element: InterpolatedStringElement<'_>) -> bool {
     match element.classify() {
-        flat::InterpolatedStringElementKind::Literal(_) => false,
-        flat::InterpolatedStringElementKind::Interpolation(interp) => {
+        ast::InterpolatedStringElementKind::Literal(_) => false,
+        ast::InterpolatedStringElementKind::Interpolation(interp) => {
             !is_definitely_side_effect_free_interpolation_expr(interp.expression())
                 || interp
                     .format_spec()
@@ -253,15 +250,15 @@ where
     effect
 }
 
-pub use crate::flat::helpers::any_over_expr;
+pub use crate::arena::helpers::any_over_expr;
 
 /// Returns whether any expression in `stmt`, including in nested statements, satisfies `predicate`.
 pub fn any_over_stmt<'a>(stmt: Stmt<'a>, predicate: impl FnMut(Expr<'a>) -> bool) -> bool {
-    crate::flat::helpers::any_expression(stmt.syntax_node(), predicate)
+    crate::arena::helpers::any_expression(stmt.syntax_node(), predicate)
 }
 
 pub fn any_over_body<'a>(
-    body: flat::Suite<'a>,
+    body: ast::Suite<'a>,
     mut predicate: impl FnMut(Expr<'a>) -> bool,
 ) -> bool {
     body.iter().any(|stmt| any_over_stmt(stmt, &mut predicate))
@@ -283,13 +280,13 @@ pub fn is_assignment_to_a_dunder(stmt: Stmt<'_>) -> bool {
     // Check whether it's an assignment to a dunder, with or without a type
     // annotation. This is what pycodestyle (as of 2.9.1) does.
     let target = match stmt.classify() {
-        flat::StmtKind::Assign(assign) => {
+        ast::StmtKind::Assign(assign) => {
             let Some([target]) = assign.targets().as_array() else {
                 return false;
             };
             target
         }
-        flat::StmtKind::AnnAssign(assign) => assign.target(),
+        ast::StmtKind::AnnAssign(assign) => assign.target(),
         _ => return false,
     };
     target
@@ -302,15 +299,15 @@ pub fn is_assignment_to_a_dunder(stmt: Stmt<'_>) -> bool {
 fn is_singleton(expr: Expr<'_>) -> bool {
     matches!(
         expr.classify(),
-        flat::ExprKind::NoneLiteral(_)
-            | flat::ExprKind::BooleanLiteral(_)
-            | flat::ExprKind::EllipsisLiteral(_)
+        ast::ExprKind::NoneLiteral(_)
+            | ast::ExprKind::BooleanLiteral(_)
+            | ast::ExprKind::EllipsisLiteral(_)
     )
 }
 
 /// Return `true` if the [`Expr`] is a literal or tuple of literals.
 pub fn is_constant(expr: Expr<'_>) -> bool {
-    if let flat::ExprKind::Tuple(tuple) = expr.classify() {
+    if let ast::ExprKind::Tuple(tuple) = expr.classify() {
         tuple.iter().all(is_constant)
     } else {
         expr.is_literal_expr()
@@ -323,35 +320,35 @@ pub fn is_constant_non_singleton(expr: Expr<'_>) -> bool {
 }
 
 /// Return `true` if an [`Expr`] is a literal `True`.
-pub use crate::flat::helpers::is_const_true;
+pub use crate::arena::helpers::is_const_true;
 
 /// Return `true` if an [`Expr`] is a literal `False`.
-pub use crate::flat::helpers::is_const_false;
+pub use crate::arena::helpers::is_const_false;
 
 /// Return `true` if the [`Expr`] is a mutable iterable initializer, like `{}` or `[]`.
 pub fn is_mutable_iterable_initializer(expr: Expr<'_>) -> bool {
     matches!(
         expr.classify(),
-        flat::ExprKind::Set(_)
-            | flat::ExprKind::SetComp(_)
-            | flat::ExprKind::List(_)
-            | flat::ExprKind::ListComp(_)
-            | flat::ExprKind::Dict(_)
-            | flat::ExprKind::DictComp(_)
+        ast::ExprKind::Set(_)
+            | ast::ExprKind::SetComp(_)
+            | ast::ExprKind::List(_)
+            | ast::ExprKind::ListComp(_)
+            | ast::ExprKind::Dict(_)
+            | ast::ExprKind::DictComp(_)
     )
 }
 
 /// Extract the names of all handled exceptions.
-pub use crate::flat::helpers::extract_handled_exceptions;
+pub use crate::arena::helpers::extract_handled_exceptions;
 
 /// Given an [`Expr`] that can be callable or not (like a decorator, which could
 /// be used with or without explicit call syntax), return the underlying
 /// callable.
-pub use crate::flat::helpers::map_callable;
+pub use crate::arena::helpers::map_callable;
 
 /// Given an [`Expr`] that can be a [`ExprSubscript`][ast::ExprSubscript] or not
 /// (like an annotation that may be generic or not), return the underlying expr.
-pub use crate::flat::helpers::map_subscript;
+pub use crate::arena::helpers::map_subscript;
 
 /// Given an [`Expr`] that can be starred, return the underlying starred expression.
 pub fn map_starred(expr: Expr<'_>) -> Expr<'_> {
@@ -361,7 +358,7 @@ pub fn map_starred(expr: Expr<'_>) -> Expr<'_> {
 /// Return `true` if the body uses `locals()`, `globals()`, `vars()`, `eval()`.
 ///
 /// Accepts a closure that determines whether a given name (e.g., `"list"`) is a Python builtin.
-pub fn uses_magic_variable_access<F>(body: flat::Suite<'_>, is_builtin: F) -> bool
+pub fn uses_magic_variable_access<F>(body: ast::Suite<'_>, is_builtin: F) -> bool
 where
     F: Fn(&str) -> bool,
 {
@@ -555,10 +552,10 @@ pub struct NameFinder<'a> {
 impl<'a> Visitor<'a> for NameFinder<'a> {
     fn visit_expr(&mut self, expr: Expr<'a>) {
         let kind = expr.classify();
-        if let flat::ExprKind::Name(name) = kind {
+        if let ast::ExprKind::Name(name) = kind {
             self.names.insert(name.id(), name);
         }
-        crate::flat::visitor::walk_expr(self, kind);
+        crate::visitor::walk_expr(self, kind);
     }
 }
 
@@ -572,12 +569,12 @@ pub struct StoredNameFinder<'a> {
 impl<'a> Visitor<'a> for StoredNameFinder<'a> {
     fn visit_expr(&mut self, expr: Expr<'a>) {
         let kind = expr.classify();
-        if let flat::ExprKind::Name(name) = kind {
+        if let ast::ExprKind::Name(name) = kind {
             if name.ctx().is_store() {
                 self.names.insert(name.id(), name);
             }
         }
-        crate::flat::visitor::walk_expr(self, kind);
+        crate::visitor::walk_expr(self, kind);
     }
 }
 
@@ -599,11 +596,11 @@ impl<'a> ReturnStatementVisitor<'a> {
 impl<'a> StatementVisitor<'a> for ReturnStatementVisitor<'a> {
     fn visit_stmt(&mut self, stmt: Stmt<'a>) {
         match stmt.classify() {
-            flat::StmtKind::FunctionDef(_) | flat::StmtKind::ClassDef(_) => {
+            ast::StmtKind::FunctionDef(_) | ast::StmtKind::ClassDef(_) => {
                 // Don't recurse.
             }
-            flat::StmtKind::Return(stmt) => self.returns.push(stmt),
-            kind => crate::flat::statement_visitor::walk_stmt(self, kind),
+            ast::StmtKind::Return(stmt) => self.returns.push(stmt),
+            kind => crate::statement_visitor::walk_stmt(self, kind),
         }
     }
 }
@@ -617,12 +614,12 @@ pub struct RaiseStatementVisitor<'a> {
 impl<'a> StatementVisitor<'a> for RaiseStatementVisitor<'a> {
     fn visit_stmt(&mut self, stmt: Stmt<'a>) {
         match stmt.classify() {
-            flat::StmtKind::Raise(raise) => self.raises.push(raise),
+            ast::StmtKind::Raise(raise) => self.raises.push(raise),
             // Visit the main suite of a loop, excluding its else suite.
-            flat::StmtKind::While(stmt) => self.visit_body(stmt.body()),
-            flat::StmtKind::For(stmt) => self.visit_body(stmt.body()),
-            kind @ (flat::StmtKind::If(_) | flat::StmtKind::With(_) | flat::StmtKind::Match(_)) => {
-                crate::flat::statement_visitor::walk_stmt(self, kind);
+            ast::StmtKind::While(stmt) => self.visit_body(stmt.body()),
+            ast::StmtKind::For(stmt) => self.visit_body(stmt.body()),
+            kind @ (ast::StmtKind::If(_) | ast::StmtKind::With(_) | ast::StmtKind::Match(_)) => {
+                crate::statement_visitor::walk_stmt(self, kind);
             }
             _ => {}
         }
@@ -638,17 +635,17 @@ pub struct AwaitVisitor {
 impl Visitor<'_> for AwaitVisitor {
     fn visit_stmt(&mut self, stmt: Stmt<'_>) {
         match stmt.classify() {
-            flat::StmtKind::FunctionDef(_) | flat::StmtKind::ClassDef(_) => {}
-            flat::StmtKind::With(with) if with.is_async() => self.seen_await = true,
-            flat::StmtKind::For(for_stmt) if for_stmt.is_async() => self.seen_await = true,
-            kind => crate::flat::visitor::walk_stmt(self, kind),
+            ast::StmtKind::FunctionDef(_) | ast::StmtKind::ClassDef(_) => {}
+            ast::StmtKind::With(with) if with.is_async() => self.seen_await = true,
+            ast::StmtKind::For(for_stmt) if for_stmt.is_async() => self.seen_await = true,
+            kind => crate::visitor::walk_stmt(self, kind),
         }
     }
 
     fn visit_expr(&mut self, expr: Expr<'_>) {
         match expr.classify() {
-            flat::ExprKind::Await(_) => self.seen_await = true,
-            kind => crate::flat::visitor::walk_expr(self, kind),
+            ast::ExprKind::Await(_) => self.seen_await = true,
+            kind => crate::visitor::walk_expr(self, kind),
         }
     }
 
@@ -656,7 +653,7 @@ impl Visitor<'_> for AwaitVisitor {
         if comprehension.is_async() {
             self.seen_await = true;
         } else {
-            crate::flat::visitor::walk_comprehension(self, comprehension);
+            crate::visitor::walk_comprehension(self, comprehension);
         }
     }
 }
@@ -670,17 +667,17 @@ pub fn is_docstring_stmt(stmt: Stmt<'_>) -> bool {
 /// Returns `true` if all statements in `body` are `pass` or `...` (ellipsis)
 ///
 /// An empty body (`[]`) returns `false`
-pub fn is_stub_body(body: flat::Suite<'_>) -> bool {
+pub fn is_stub_body(body: ast::Suite<'_>) -> bool {
     !body.is_empty()
         && body.iter().all(|stmt| match stmt.classify() {
-            flat::StmtKind::Pass(_) => true,
-            flat::StmtKind::Expr(stmt) => stmt.value().is_ellipsis_literal_expr(),
+            ast::StmtKind::Pass(_) => true,
+            ast::StmtKind::Expr(stmt) => stmt.value().is_ellipsis_literal_expr(),
             _ => false,
         })
 }
 
 /// Returns `body` without its leading docstring statement, if present.
-pub fn body_without_leading_docstring(body: flat::Suite<'_>) -> flat::Suite<'_> {
+pub fn body_without_leading_docstring(body: ast::Suite<'_>) -> ast::Suite<'_> {
     match body.split_first() {
         Some((first, rest)) if is_docstring_stmt(first) => rest,
         _ => body,
@@ -690,8 +687,8 @@ pub fn body_without_leading_docstring(body: flat::Suite<'_>) -> flat::Suite<'_> 
 /// Check if a node is part of a conditional branch.
 pub fn on_conditional_branch<'a>(parents: &mut impl Iterator<Item = Stmt<'a>>) -> bool {
     parents.any(|parent| match parent.classify() {
-        flat::StmtKind::If(_) | flat::StmtKind::While(_) | flat::StmtKind::Match(_) => true,
-        flat::StmtKind::Expr(stmt) => stmt.value().is_if_expr(),
+        ast::StmtKind::If(_) | ast::StmtKind::While(_) | ast::StmtKind::Match(_) => true,
+        ast::StmtKind::Expr(stmt) => stmt.value().is_if_expr(),
         _ => false,
     })
 }
@@ -701,10 +698,10 @@ pub fn in_nested_block<'a>(mut parents: impl Iterator<Item = Stmt<'a>>) -> bool 
     parents.any(|parent| {
         matches!(
             parent.classify(),
-            flat::StmtKind::Try(_)
-                | flat::StmtKind::If(_)
-                | flat::StmtKind::With(_)
-                | flat::StmtKind::Match(_)
+            ast::StmtKind::Try(_)
+                | ast::StmtKind::If(_)
+                | ast::StmtKind::With(_)
+                | ast::StmtKind::Match(_)
         )
     })
 }
@@ -712,18 +709,18 @@ pub fn in_nested_block<'a>(mut parents: impl Iterator<Item = Stmt<'a>>) -> bool 
 /// Check if a node represents an unpacking assignment.
 pub fn is_unpacking_assignment(parent: Stmt<'_>, child: Expr<'_>) -> bool {
     match parent.classify() {
-        flat::StmtKind::With(with_stmt) => with_stmt.items().iter().any(|item| {
+        ast::StmtKind::With(with_stmt) => with_stmt.items().iter().any(|item| {
             item.optional_vars().is_some_and(|target| {
                 target.is_tuple_expr() && any_over_expr(target, |expr| expr == child)
             })
         }),
-        flat::StmtKind::Assign(assign) => {
+        ast::StmtKind::Assign(assign) => {
             let targets = assign.targets();
             let value = assign.value();
             // In `(a, b) = (1, 2)`, `(1, 2)` is the target, and it is a tuple.
             let value_is_tuple = matches!(
                 value.classify(),
-                flat::ExprKind::Set(_) | flat::ExprKind::List(_) | flat::ExprKind::Tuple(_)
+                ast::ExprKind::Set(_) | ast::ExprKind::List(_) | ast::ExprKind::Tuple(_)
             );
             // In `(a, b) = coords = (1, 2)`, `(a, b)` and `coords` are the targets, and
             // `(a, b)` is a tuple. (We use "tuple" as a placeholder for any
@@ -731,7 +728,7 @@ pub fn is_unpacking_assignment(parent: Stmt<'_>, child: Expr<'_>) -> bool {
             let targets_are_tuples = targets.iter().all(|item| {
                 matches!(
                     item.classify(),
-                    flat::ExprKind::Set(_) | flat::ExprKind::List(_) | flat::ExprKind::Tuple(_)
+                    ast::ExprKind::Set(_) | ast::ExprKind::List(_) | ast::ExprKind::Tuple(_)
                 )
             });
             // If we're looking at `a` in `(a, b) = coords = (1, 2)`, then we should
@@ -740,7 +737,7 @@ pub fn is_unpacking_assignment(parent: Stmt<'_>, child: Expr<'_>) -> bool {
                 || targets.iter().any(|item| {
                     matches!(
                         item.classify(),
-                        flat::ExprKind::Set(_) | flat::ExprKind::List(_) | flat::ExprKind::Tuple(_)
+                        ast::ExprKind::Set(_) | ast::ExprKind::List(_) | ast::ExprKind::Tuple(_)
                     ) && any_over_expr(item, |expr| expr == child)
                 });
 
@@ -799,7 +796,7 @@ impl Truthiness {
     }
 }
 
-pub use crate::flat::helpers::is_empty_f_string;
+pub use crate::arena::helpers::is_empty_f_string;
 
 pub fn generate_comparison<'a>(
     left: Expr<'_>,
@@ -918,7 +915,7 @@ pub fn comment_indentation_after(
         .unwrap_or_default()
 }
 
-pub use crate::flat::helpers::is_dotted_name;
+pub use crate::arena::helpers::is_dotted_name;
 
 #[cfg(test)]
 mod tests {

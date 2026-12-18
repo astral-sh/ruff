@@ -2731,7 +2731,7 @@ impl Builder {
 impl<'a> crate::ExprDict<'a> {
     #[expect(unsafe_code)]
     #[inline]
-    pub fn items(self) -> crate::flat::DictItems<'a> {
+    pub fn items(self) -> crate::DictItems<'a> {
         let word = self.syntax_node().row.expr_dict_items();
         // SAFETY: `push_expr_dict` validates `items` before storing it.
         unsafe { super::DictItems(List::from_validated(self.syntax_node().ast, word)) }
@@ -3361,12 +3361,10 @@ impl Builder {
 impl<'a> crate::ExprFString<'a> {
     #[expect(unsafe_code)]
     #[inline]
-    pub fn value(self) -> crate::flat::FStringValue<'a> {
+    pub fn value(self) -> crate::FStringValue<'a> {
         let word = self.syntax_node().row.expr_f_string_value();
         // SAFETY: `push_expr_f_string` validates `value` before storing it.
-        unsafe {
-            crate::flat::FStringValue::new(List::from_validated(self.syntax_node().ast, word))
-        }
+        unsafe { crate::FStringValue::new(List::from_validated(self.syntax_node().ast, word)) }
     }
 }
 impl NodeType for crate::kind::ExprTString {
@@ -3409,12 +3407,10 @@ impl Builder {
 impl<'a> crate::ExprTString<'a> {
     #[expect(unsafe_code)]
     #[inline]
-    pub fn value(self) -> crate::flat::TStringValue<'a> {
+    pub fn value(self) -> crate::TStringValue<'a> {
         let word = self.syntax_node().row.expr_t_string_value();
         // SAFETY: `push_expr_t_string` validates `value` before storing it.
-        unsafe {
-            crate::flat::TStringValue::new(List::from_validated(self.syntax_node().ast, word))
-        }
+        unsafe { crate::TStringValue::new(List::from_validated(self.syntax_node().ast, word)) }
     }
 }
 impl NodeType for crate::kind::ExprStringLiteral {
@@ -3459,11 +3455,11 @@ impl Builder {
 impl<'a> crate::ExprStringLiteral<'a> {
     #[expect(unsafe_code)]
     #[inline]
-    pub fn value(self) -> crate::flat::StringValue<'a> {
+    pub fn value(self) -> crate::StringValue<'a> {
         let word = self.syntax_node().row.expr_string_literal_value();
         // SAFETY: `push_expr_string_literal` validates `value` before storing it.
         unsafe {
-            crate::flat::StringValue::new(
+            crate::StringValue::new(
                 List::from_validated(self.syntax_node().ast, word),
                 u64::from(self.syntax_node().row.expr_string_literal_text_offset())
                     | (u64::from(self.syntax_node().row.expr_string_literal_text_len()) << 32),
@@ -3511,10 +3507,10 @@ impl Builder {
 impl<'a> crate::ExprBytesLiteral<'a> {
     #[expect(unsafe_code)]
     #[inline]
-    pub fn value(self) -> crate::flat::BytesValue<'a> {
+    pub fn value(self) -> crate::BytesValue<'a> {
         let word = self.syntax_node().row.expr_bytes_literal_value();
         // SAFETY: `push_expr_bytes_literal` validates `value` before storing it.
-        unsafe { crate::flat::BytesValue::new(List::from_validated(self.syntax_node().ast, word)) }
+        unsafe { crate::BytesValue::new(List::from_validated(self.syntax_node().ast, word)) }
     }
 }
 impl NodeType for crate::kind::ExprNumberLiteral {
@@ -4530,7 +4526,7 @@ impl Builder {
 impl<'a> crate::PatternMatchMapping<'a> {
     #[expect(unsafe_code)]
     #[inline]
-    pub fn items(self) -> crate::flat::MappingPatternItems<'a> {
+    pub fn items(self) -> crate::MappingPatternItems<'a> {
         let word = self.syntax_node().row.pattern_match_mapping_items();
         // SAFETY: `push_pattern_match_mapping` validates `items` before storing it.
         unsafe { super::MappingPatternItems(List::from_validated(self.syntax_node().ast, word)) }
@@ -10938,7 +10934,7 @@ pub(crate) mod fields {
     #[derive(Clone, Copy)]
     pub struct ExprDictFields<'a> {
         pub node: crate::ExprDict<'a>,
-        pub items: crate::flat::DictItems<'a>,
+        pub items: crate::DictItems<'a>,
     }
     impl Ranged for ExprDictFields<'_> {
         #[inline]
@@ -11174,7 +11170,7 @@ pub(crate) mod fields {
     #[derive(Clone, Copy)]
     pub struct ExprFStringFields<'a> {
         pub node: crate::ExprFString<'a>,
-        pub value: crate::flat::FStringValue<'a>,
+        pub value: crate::FStringValue<'a>,
     }
     impl Ranged for ExprFStringFields<'_> {
         #[inline]
@@ -11194,7 +11190,7 @@ pub(crate) mod fields {
     #[derive(Clone, Copy)]
     pub struct ExprTStringFields<'a> {
         pub node: crate::ExprTString<'a>,
-        pub value: crate::flat::TStringValue<'a>,
+        pub value: crate::TStringValue<'a>,
     }
     impl Ranged for ExprTStringFields<'_> {
         #[inline]
@@ -11214,7 +11210,7 @@ pub(crate) mod fields {
     #[derive(Clone, Copy)]
     pub struct ExprStringLiteralFields<'a> {
         pub node: crate::ExprStringLiteral<'a>,
-        pub value: crate::flat::StringValue<'a>,
+        pub value: crate::StringValue<'a>,
     }
     impl Ranged for ExprStringLiteralFields<'_> {
         #[inline]
@@ -11234,7 +11230,7 @@ pub(crate) mod fields {
     #[derive(Clone, Copy)]
     pub struct ExprBytesLiteralFields<'a> {
         pub node: crate::ExprBytesLiteral<'a>,
-        pub value: crate::flat::BytesValue<'a>,
+        pub value: crate::BytesValue<'a>,
     }
     impl Ranged for ExprBytesLiteralFields<'_> {
         #[inline]
@@ -11640,7 +11636,7 @@ pub(crate) mod fields {
     #[derive(Clone, Copy)]
     pub struct PatternMatchMappingFields<'a> {
         pub node: crate::PatternMatchMapping<'a>,
-        pub items: crate::flat::MappingPatternItems<'a>,
+        pub items: crate::MappingPatternItems<'a>,
     }
     impl Ranged for PatternMatchMappingFields<'_> {
         #[inline]

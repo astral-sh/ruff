@@ -235,7 +235,7 @@ def field_codec(field: Field, nodes: set[str]) -> WireField:
         validator = "validate_dict_items" if inner == "DictItems" else "validate_list"
         return codec(
             8,
-            f"crate::flat::{inner}<'a>",
+            f"crate::{inner}<'a>",
             f"{value}.word()",
             f"super::{inner}(List::from_validated(self.syntax_node().ast, word))",
             build_type=f"super::super::{inner}Id",
@@ -255,9 +255,9 @@ def field_codec(field: Field, nodes: set[str]) -> WireField:
         if inner == "StringValue":
             # Resolving the decoded text validates the entire parts list.
             validate = f"let (start, len) = self.string_literal_text({name});"
-            result = "crate::flat::StringValue<'a>"
+            result = "crate::StringValue<'a>"
             read = (
-                f"crate::flat::StringValue::new({read}, "
+                f"crate::StringValue::new({read}, "
                 "u64::from(self.syntax_node().row.expr_string_literal_text_offset()) | "
                 "(u64::from(self.syntax_node().row.expr_string_literal_text_len()) << 32))"
             )
@@ -267,8 +267,8 @@ def field_codec(field: Field, nodes: set[str]) -> WireField:
                 "TStringValue": "TStringValue",
                 "BytesValue": "BytesValue",
             }[inner]
-            result = f"crate::flat::{wrapper}<'a>"
-            read = f"crate::flat::{wrapper}::new({read})"
+            result = f"crate::{wrapper}<'a>"
+            read = f"crate::{wrapper}::new({read})"
         else:
             result = (
                 f"NodeList<'a, crate::kind::{item}>"
@@ -365,7 +365,7 @@ def field_codec(field: Field, nodes: set[str]) -> WireField:
             "(split_words(word)[0] != ABSENT).then(|| crate::DebugText::new(self.syntax_node().ast, split_words(word)[0]))",
             build_type="Option<DebugText<'a>>",
         )
-    raise ValueError(f"Missing flat field codec for {field.name}: {field.ty}")
+    raise ValueError(f"Missing arena field codec for {field.name}: {field.ty}")
 
 
 @dataclass(frozen=True)
@@ -753,7 +753,7 @@ def replacement_hook(ty: str) -> str:
 """
 
 
-def generate_flat_patterns(ast: Ast, nodes: set[str]) -> list[str]:
+def generate_arena_patterns(ast: Ast, nodes: set[str]) -> list[str]:
     """Generate field projections for destructuring a node in a match."""
     groups = ", ".join(f"{group.name}Kind" for group in ast.groups)
     out = [
@@ -844,7 +844,7 @@ def generate_flat_patterns(ast: Ast, nodes: set[str]) -> list[str]:
     return out
 
 
-def generate_flat_any(ast: Ast) -> list[str]:
+def generate_arena_any(ast: Ast) -> list[str]:
     """Classify an untyped view without decoding its payload."""
     out = ["#[derive(Clone, Copy, Debug)] pub enum AnyNode<'a> {"]
     for node in ast.nodes_in_tag_order:
@@ -956,7 +956,7 @@ def generate_row_fields(schemas: dict[str, list[InlineField]]) -> str:
     return "\n".join([*out, "}", ""])
 
 
-def generate_flat(ast: Ast) -> tuple[str, str]:
+def generate_arena(ast: Ast) -> tuple[str, str]:
     groups = {group.name for group in ast.groups}
     nodes = groups | {node.name for node in ast.all_nodes}
     schemas: dict[str, list[InlineField]] = {}
@@ -1337,8 +1337,8 @@ def generate_flat(ast: Ast) -> tuple[str, str]:
     }}""")
     initializers.append("}")
     out.extend(initializers)
-    out.extend(generate_flat_patterns(ast, nodes))
-    out.extend(generate_flat_any(ast))
+    out.extend(generate_arena_patterns(ast, nodes))
+    out.extend(generate_arena_any(ast))
     return "\n".join(out), "\n".join(row_code)
 
 
@@ -1374,7 +1374,7 @@ def generate(ast: Ast) -> list[str]:
                 f"// Safety invariant: The row has kind `NodeKind::{node.name}`."
             )
         out.append("syntax: crate::SyntaxNode<'ast> }")
-        out.append(f"crate::flat::impl_ast_node!({node.name});")
+        out.append(f"crate::arena::impl_ast_node!({node.name});")
     return out
 
 
@@ -1394,10 +1394,10 @@ def main() -> None:
     ast = load_ast(root)
     out = generate(ast)
     write_output(root, out)
-    flat = root / "crates" / "ruff_python_ast" / "src" / "flat" / "generated.rs"
-    views, rows = generate_flat(ast)
-    flat.write_text(rustfmt(views))
-    flat.with_name("row").joinpath("generated.rs").write_text(rustfmt(rows))
+    arena = root / "crates" / "ruff_python_ast" / "src" / "arena" / "generated.rs"
+    views, rows = generate_arena(ast)
+    arena.write_text(rustfmt(views))
+    arena.with_name("row").joinpath("generated.rs").write_text(rustfmt(rows))
 
 
 if __name__ == "__main__":

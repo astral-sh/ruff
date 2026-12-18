@@ -1,18 +1,20 @@
 //! Specialized AST visitor trait and walk functions that only visit statements.
 
-use crate::flat;
-use crate::{ElifElseClause, ExceptHandler, ExceptHandlerExceptHandler, MatchCase, Stmt};
+use crate::{
+    ElifElseClause, ExceptHandler, ExceptHandlerExceptHandler, ExceptHandlerKind, MatchCase, Stmt,
+    StmtKind, Suite,
+};
 
 /// A trait for AST visitors that only need to visit statements.
 pub trait StatementVisitor<'a> {
-    fn visit_body(&mut self, body: flat::Suite<'a>) {
+    fn visit_body(&mut self, body: Suite<'a>) {
         walk_body(self, body);
     }
     fn visit_stmt(&mut self, stmt: Stmt<'a>) {
         walk_stmt(self, stmt.classify());
     }
     fn visit_except_handler(&mut self, except_handler: ExceptHandler<'a>) {
-        let flat::ExceptHandlerKind::ExceptHandler(handler) = except_handler.classify();
+        let ExceptHandlerKind::ExceptHandler(handler) = except_handler.classify();
         walk_except_handler(self, handler);
     }
     fn visit_elif_else_clause(&mut self, elif_else_clause: ElifElseClause<'a>) {
@@ -23,39 +25,39 @@ pub trait StatementVisitor<'a> {
     }
 }
 
-pub fn walk_body<'a, V: StatementVisitor<'a> + ?Sized>(visitor: &mut V, body: flat::Suite<'a>) {
+pub fn walk_body<'a, V: StatementVisitor<'a> + ?Sized>(visitor: &mut V, body: Suite<'a>) {
     for stmt in body {
         visitor.visit_stmt(stmt);
     }
 }
 
-pub fn walk_stmt<'a, V: StatementVisitor<'a> + ?Sized>(visitor: &mut V, stmt: flat::StmtKind<'a>) {
+pub fn walk_stmt<'a, V: StatementVisitor<'a> + ?Sized>(visitor: &mut V, stmt: StmtKind<'a>) {
     match stmt {
-        flat::StmtKind::FunctionDef(stmt_function_def) => {
+        StmtKind::FunctionDef(stmt_function_def) => {
             let body = stmt_function_def.body();
 
             visitor.visit_body(body);
         }
-        flat::StmtKind::For(stmt_for) => {
+        StmtKind::For(stmt_for) => {
             let body = stmt_for.body();
             let orelse = stmt_for.orelse();
 
             visitor.visit_body(body);
             visitor.visit_body(orelse);
         }
-        flat::StmtKind::ClassDef(stmt_class_def) => {
+        StmtKind::ClassDef(stmt_class_def) => {
             let body = stmt_class_def.body();
 
             visitor.visit_body(body);
         }
-        flat::StmtKind::While(stmt_while) => {
+        StmtKind::While(stmt_while) => {
             let body = stmt_while.body();
             let orelse = stmt_while.orelse();
 
             visitor.visit_body(body);
             visitor.visit_body(orelse);
         }
-        flat::StmtKind::If(stmt_if) => {
+        StmtKind::If(stmt_if) => {
             let body = stmt_if.body();
             let elif_else_clauses = stmt_if.elif_else_clauses();
 
@@ -64,19 +66,19 @@ pub fn walk_stmt<'a, V: StatementVisitor<'a> + ?Sized>(visitor: &mut V, stmt: fl
                 visitor.visit_elif_else_clause(clause);
             }
         }
-        flat::StmtKind::With(stmt_with) => {
+        StmtKind::With(stmt_with) => {
             let body = stmt_with.body();
 
             visitor.visit_body(body);
         }
-        flat::StmtKind::Match(stmt_match) => {
+        StmtKind::Match(stmt_match) => {
             let cases = stmt_match.cases();
 
             for match_case in cases {
                 visitor.visit_match_case(match_case);
             }
         }
-        flat::StmtKind::Try(stmt_try) => {
+        StmtKind::Try(stmt_try) => {
             let body = stmt_try.body();
             let handlers = stmt_try.handlers();
             let orelse = stmt_try.orelse();

@@ -11,7 +11,6 @@
 //! This module can be used to identify the [`TextRange`] of the `except` token.
 
 use crate as ast;
-use crate::flat;
 use crate::{Alias, Parameter, Stmt, StmtClassDef, StmtFunctionDef};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 
@@ -58,8 +57,8 @@ impl Identifier for Stmt<'_> {
     /// ```
     fn identifier(&self) -> TextRange {
         match self.classify() {
-            flat::StmtKind::ClassDef(class) => class.identifier(),
-            flat::StmtKind::FunctionDef(function) => function.identifier(),
+            ast::StmtKind::ClassDef(class) => class.identifier(),
+            ast::StmtKind::FunctionDef(function) => function.identifier(),
             _ => self.range(),
         }
     }
