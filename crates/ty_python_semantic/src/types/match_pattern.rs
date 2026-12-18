@@ -645,8 +645,9 @@ fn mapping_pattern_is_exhaustive<'pattern, 'db>(
     })
 }
 
-/// Return whether an exact tuple subject is fully consumed by a sequence pattern.
+/// Return whether a tuple subject is fully consumed by a sequence pattern.
 ///
+/// Instances of tuple subclasses, such as named tuples, use the tuple spec of their `tuple` base.
 /// Each aligned element is checked with the subject-aware matcher so nested class patterns use the
 /// tuple element's actual static type.
 fn sequence_pattern_is_exhaustive_for_subject<'pattern, 'db>(
@@ -664,7 +665,7 @@ fn sequence_pattern_is_exhaustive_for_subject<'pattern, 'db>(
         return true;
     }
 
-    let Some(tuple) = subject_ty.exact_tuple_instance_spec(db) else {
+    let Some(tuple) = subject_ty.tuple_instance_spec(db, env) else {
         return false;
     };
     let Some(tuple) = tuple.as_fixed_length() else {

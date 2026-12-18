@@ -3299,7 +3299,7 @@ A sequence pattern that matches every value of a named tuple or another tuple su
 the `match` exhaustive:
 
 ```py
-from typing import Generic, TypeVar
+from typing import Generic, Literal, TypeVar
 
 T = TypeVar("T")
 
@@ -3312,6 +3312,10 @@ class GenericPoint(NamedTuple, Generic[T]):
     y: T
 
 class TuplePoint(tuple[int, int]): ...
+
+class Tagged(NamedTuple):
+    tag: Literal["a"]
+    value: int
 
 def named_tuple_sequence_is_exhaustive(point: Point) -> int:
     match point:
@@ -3350,6 +3354,11 @@ def nested_named_tuple_sequence_is_exhaustive(value: tuple[Point, int]) -> int:
     match value:
         case (x, y), z:
             return x + y + z
+
+def named_tuple_value_pattern_is_exhaustive(tagged: Tagged) -> int:
+    match tagged:
+        case "a", value:
+            return value
 
 def named_tuple_starred_pattern_is_exhaustive(point: Point) -> int:
     match point:
