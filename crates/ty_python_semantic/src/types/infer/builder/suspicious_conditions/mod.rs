@@ -100,9 +100,10 @@ enum ConditionKind<'db> {
     /// ```
     Boolean,
 
-    /// A condition whose outcome is fixed by short-circuit evaluation, despite the fact that its
-    /// inferred value type does not have fixed truthiness. These conditions are only flagged by
-    /// the opt-in `redundant-condition-strict` rule.
+    /// A condition whose outcome is fixed by short-circuit evaluation or the values of numeric
+    /// literals within it, despite the fact that its inferred value type does not have fixed
+    /// truthiness. These conditions are only flagged by the opt-in `redundant-condition-strict`
+    /// rule.
     ///
     /// ```python
     /// def check(value: object):
@@ -660,7 +661,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// We return `Some` if the condition is always truthy, always falsy, or otherwise suspicious
     /// in a boolean context due to it being a `Callable` or `Iterable` type, or a union containing
     /// both `None` and other potentially falsy values. Exemptions are made for literal boolean,
-    /// integer, and `None` expressions: although these can always be determined to be either always
+    /// numeric, and `None` expressions: although these can always be determined to be either always
     /// truthy or always falsy, a condition written as `True`, `False`, `1`, `0`, or `None` is almost
     /// certainly deliberate. A variable with an inferred literal type is still classified, however,
     /// because its truthiness may be less obvious to the author:
@@ -712,12 +713,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
         if matches!(
             expression,
-            ast::Expr::BooleanLiteral(_)
-                | ast::Expr::NoneLiteral(_)
-                | ast::Expr::NumberLiteral(ast::ExprNumberLiteral {
-                    value: ast::Number::Int(_),
-                    ..
-                })
+            ast::Expr::BooleanLiteral(_) | ast::Expr::NoneLiteral(_) | ast::Expr::NumberLiteral(_)
         ) {
             // Literal flags such as `if False` and `while 1` are almost certainly deliberate.
             // `assert None` also comes up a weird amount in certain ecosystem projects, too!

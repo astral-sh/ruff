@@ -96,6 +96,12 @@ where
         };
 
         match expression {
+            ast::Expr::NumberLiteral(literal) if context == ExpressionContext::Condition => {
+                // Literals with the same inferred type can differ in truthiness.
+                // For example, `0.0` and `0.5` both have type `float`.
+                let truthiness = Truthiness::from(!literal.value.is_equal_to_zero());
+                Some(EvaluationOutcome::Condition(truthiness))
+            }
             ast::Expr::BoolOp(ast::ExprBoolOp { op, values, .. }) => {
                 if context == ExpressionContext::Condition {
                     let truthiness = values.iter().fold(
