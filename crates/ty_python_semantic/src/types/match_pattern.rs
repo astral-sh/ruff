@@ -1196,6 +1196,19 @@ fn try_sequence_pattern_binding_fallthrough_type<'db>(
                     )
                 })
         }
+        // A tuple subclass keeps its class rather than being rebuilt from the element patterns, so
+        // it is removed only when the pattern matches every value.
+        _ if resolved.tuple_instance_spec(db, env).is_some()
+            && pattern_fallthrough_type(
+                db,
+                env,
+                &PatternPredicateKind::Sequence(kind.clone()),
+                resolved,
+            )
+            .is_never() =>
+        {
+            Type::Never
+        }
         // An irrefutable sequence pattern can only fail if the subject is not eligible for sequence
         // matching. Unlike length and indexed-element facts, eligibility is unaffected by mutation.
         _ if kind.is_irrefutable() => IntersectionBuilder::new(db, env)

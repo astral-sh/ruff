@@ -3295,6 +3295,83 @@ def test_match_exact_tuple_sequence_subclass(value: Pair) -> None:
             reveal_type(value)  # revealed: Pair
 ```
 
+A sequence pattern that matches every value of a named tuple or another tuple subclass still makes
+the `match` exhaustive:
+
+```py
+from typing import Generic, TypeVar
+
+T = TypeVar("T")
+
+class Point(NamedTuple):
+    x: int
+    y: int
+
+class GenericPoint(NamedTuple, Generic[T]):
+    x: T
+    y: T
+
+class TuplePoint(tuple[int, int]): ...
+
+def named_tuple_sequence_is_exhaustive(point: Point) -> int:
+    match point:
+        case x, y:
+            reveal_type(x)  # revealed: int
+            reveal_type(y)  # revealed: int
+            return x + y
+
+def named_tuple_list_pattern_is_exhaustive(point: Point) -> int:
+    match point:
+        case [x, y]:
+            return x + y
+
+def generic_named_tuple_sequence_is_exhaustive(point: GenericPoint[str]) -> str:
+    match point:
+        case x, y:
+            reveal_type(x)  # revealed: str
+            reveal_type(y)  # revealed: str
+            return x + y
+
+def tuple_subclass_sequence_is_exhaustive(point: TuplePoint) -> int:
+    match point:
+        case x, y:
+            reveal_type(x)  # revealed: int
+            reveal_type(y)  # revealed: int
+            return x + y
+
+def optional_named_tuple_sequence_is_exhaustive(point: Point | None) -> int:
+    match point:
+        case None:
+            return 0
+        case x, y:
+            return x + y
+
+def nested_named_tuple_sequence_is_exhaustive(value: tuple[Point, int]) -> int:
+    match value:
+        case (x, y), z:
+            return x + y + z
+
+def named_tuple_starred_pattern_is_exhaustive(point: Point) -> int:
+    match point:
+        case x, *rest:
+            reveal_type(x)  # revealed: int
+            reveal_type(rest)  # revealed: list[int]
+            return x
+
+def named_tuple_sequence_fallthrough(point: Point) -> None:
+    match point:
+        case x, y:
+            pass
+        case _:
+            reveal_type(point)  # revealed: Never
+
+# A three-element pattern cannot match a two-field named tuple.
+def named_tuple_length_is_still_checked(point: Point) -> int:  # error: [invalid-implicit-return]
+    match point:
+        case x, y, z:
+            return x
+```
+
 ## Nested sequence patterns
 
 Nested patterns narrow values captured from the positions they inspect. For subjects without a known
