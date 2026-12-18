@@ -25,11 +25,11 @@ use crate::{
     types::{
         ApplyTypeMappingVisitor, BindingContext, BoundTypeVarInstance, CallableType, ClassBase,
         ClassLiteral, ClassType, ErrorContext, FindLegacyTypeVarsVisitor, GenericAlias,
-        GenericContext, InstanceFallbackShadowsNonDataDescriptor, KnownFunction, KnownInstanceType,
-        MaterializationKind, MemberLookupErrorKind, MemberLookupKey, MemberLookupPolicy,
-        MemberLookupResult, Parameter, ProtocolInstanceType, SelfBinding, Signature,
-        StaticClassLiteral, Type, TypeMapping, TypeQualifiers, TypeVarVariance, UnionType,
-        VarianceContext, VarianceInferable, VarianceTerm,
+        GenericContext, KnownFunction, KnownInstanceType, MaterializationKind,
+        MemberLookupErrorKind, MemberLookupKey, MemberLookupPolicy, MemberLookupResult, Parameter,
+        ProtocolInstanceType, SelfBinding, Signature, StaticClassLiteral, Type, TypeMapping,
+        TypeQualifiers, TypeVarVariance, UnionType, VarianceContext, VarianceInferable,
+        VarianceTerm,
         constraints::{ConstraintSet, IteratorConstraintsExtension, OptionConstraintsExtension},
         context::InferContext,
         diagnostic::{INVALID_PROTOCOL, report_undeclared_protocol_member},
@@ -2205,6 +2205,46 @@ impl<'a, 'db> ProtocolMember<'a, 'db> {
         matches!(self.data.kind, ProtocolMemberKind::Method(..))
     }
 
+    /// Returns the callable whose signature implements this protocol method.
+    fn method_signature_source(
+        &self,
+        receiver: Type<'db>,
+        attribute: Type<'db>,
+        access: ProtocolMemberAccessMode,
+    ) -> Type<'db> {
+        // A callback protocol describes call syntax. For a class object, calling the
+        // class uses its constructor, not the `__call__` method on its instances.
+        if access == ProtocolMemberAccessMode::Instance && self.name == "__call__" {
+            receiver
+        } else {
+            attribute
+        }
+    }
+
+    /// Looks up this member on a candidate without requiring it to be definitely defined.
+    pub(super) fn instance_read_place(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        receiver: Type<'db>,
+    ) -> Place<'db> {
+        // Module-level functions and ordinary methods on class objects use direct access.
+        // Special instance methods still use special-method lookup on the meta-type.
+        let policy = if self.is_instance_method()
+            && !matches!(receiver, Type::ModuleLiteral(_))
+            && (!is_class_object_type(receiver) || self.uses_special_method_lookup())
+        {
+            // Keep synthesized members such as `Callable.__call__`, but don't let an instance
+            // attribute or `__getattr__` supply a missing method.
+            MemberLookupPolicy::NO_INSTANCE_FALLBACK
+        } else {
+            MemberLookupPolicy::default()
+        };
+        let lookup =
+            receiver.member_lookup_with_policy_and_receiver(db, env, self.name, policy, None);
+        protocol_implementation_read_place(db, self, lookup)
+    }
+
     /// Returns whether this member has a form supported by
     /// `protocol_materialization_is_noop_with_type_parameters`.
     ///
@@ -2662,48 +2702,19 @@ fn protocol_implementation_read_place<'db>(
 fn protocol_member_read_type<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    ty: Type<'db>,
     receiver_ty: Type<'db>,
     member: &ProtocolMember<'_, 'db>,
     access: ProtocolMemberAccessMode,
 ) -> Option<Type<'db>> {
-    // A callback protocol describes call syntax. Use the candidate's callable type instead of an
-    // explicitly resolved `__call__` attribute, which can differ for class objects.
-    if access == ProtocolMemberAccessMode::Instance
-        && member.is_method()
-        && member.name == "__call__"
-    {
-        return Some(ty);
-    }
-
-    // Module-level functions and ordinary methods on class objects are matched through direct
-    // member access. Special instance methods still use special-method lookup on the meta-type.
-    let lookup = if access == ProtocolMemberAccessMode::Instance
-        && member.is_instance_method()
-        && !matches!(ty, Type::ModuleLiteral(_))
-        && (!is_class_object_type(ty) || member.uses_special_method_lookup())
-    {
-        Type::invoke_descriptor_protocol(
+    let place = match access {
+        ProtocolMemberAccessMode::Instance => member.instance_read_place(db, env, receiver_ty),
+        ProtocolMemberAccessMode::Class => protocol_implementation_read_place(
             db,
-            env,
-            MemberLookupKey::new(
-                db,
-                env.program(db),
-                ty,
-                member.name,
-                // The undefined fallback excludes instance members. Keep the class
-                // member lookup from reintroducing dynamic instance fallbacks.
-                MemberLookupPolicy::NO_INSTANCE_FALLBACK,
-            ),
-            ty,
-            Place::Undefined.into(),
-            InstanceFallbackShadowsNonDataDescriptor::No,
-        )
-    } else {
-        receiver_ty.try_member_lookup(db, env, member.name)
+            member,
+            receiver_ty.try_member_lookup(db, env, member.name),
+        ),
     };
-
-    match protocol_implementation_read_place(db, member, lookup) {
+    match place {
         Place::Defined(DefinedPlace {
             ty: attribute_type,
             definedness: Definedness::AlwaysDefined,
@@ -2786,7 +2797,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             return self.always();
         }
         let Some(attribute_type) =
-            protocol_member_read_type(db, env, ty, receiver_ty, member, required.mode)
+            protocol_member_read_type(db, env, receiver_ty, member, required.mode)
         else {
             return self.never();
         };
@@ -2814,6 +2825,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 });
         }
 
+        let method_type = member.method_signature_source(ty, attribute_type, required.mode);
         let implementation_self_binding_ty = ty
             .to_instance_approximation(db, env)
             .or_else(|| ty.literal_fallback_instance(db, env))
@@ -2829,7 +2841,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             };
 
         if let Some(target) = required.unbound_instance_method(db)
-            && let Type::BoundMethod(method) = attribute_type
+            && let Type::BoundMethod(method) = method_type
             && method.signature_receiver(db) == protocol_receiver_binding_ty
             && let Some(source) = method.unbound_signatures(db)
         {
@@ -2865,7 +2877,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             return self.never();
         };
         if required.mode == ProtocolMemberAccessMode::Instance {
-            attribute_type
+            method_type
                 .try_upcast_to_callable_with_policy(db, env, UpcastPolicy::from(self.relation))
                 .when_some_and(db, self.constraints, |callables| {
                     self.check_callables_vs_callable(
@@ -2889,7 +2901,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     )
                 })
         } else if member.is_instance_method() {
-            attribute_type
+            method_type
                 .try_upcast_to_callable_with_policy(db, env, UpcastPolicy::from(self.relation))
                 .when_some_and(db, self.constraints, |callables| {
                     callables.iter().when_all(db, self.constraints, |callable| {
@@ -2934,7 +2946,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         } else {
             self.check_type_pair(
                 db,
-                attribute_type,
+                method_type,
                 Type::Callable(protocol_apply_self_with_receiver(
                     db,
                     env.program(db),
@@ -2986,7 +2998,6 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     || protocol_member_read_type(
                         db,
                         self.env,
-                        ty,
                         receiver_ty,
                         member,
                         ProtocolMemberAccessMode::Class,
@@ -3060,15 +3071,9 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
             let instance_read_missing = instance_access
                 .is_some_and(|access| access.requires_read(db, env, ty))
-                && protocol_member_read_type(
-                    db,
-                    env,
-                    ty,
-                    ty,
-                    member,
-                    ProtocolMemberAccessMode::Instance,
-                )
-                .is_none();
+                && !member
+                    .instance_read_place(db, env, ty)
+                    .is_definitely_bound();
             let class_access = member.implementation_access(ty, ProtocolMemberAccessMode::Class);
             let class_read_missing = class_access
                 .is_some_and(|access| access.requires_read(db, env, ty))
@@ -3076,7 +3081,6 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 && protocol_member_read_type(
                     db,
                     env,
-                    ty,
                     ty.to_meta_type(db, env),
                     member,
                     ProtocolMemberAccessMode::Class,
@@ -3419,8 +3423,9 @@ impl<'c, 'db> DisjointnessChecker<'_, 'c, 'db> {
                 return self.never();
             }
 
-            let Some(callables) =
-                ty.try_upcast_to_callable_with_policy(db, env, UpcastPolicy::Sound)
+            let Some(callables) = member
+                .method_signature_source(receiver, ty, access.mode)
+                .try_upcast_to_callable_with_policy(db, env, UpcastPolicy::Sound)
             else {
                 return self.never();
             };
@@ -3882,7 +3887,7 @@ pub(super) fn has_all_protocol_members_defined<'db>(
                 })
         }
         _ => target_interface.members(db).all(|member| {
-            // For an ordinary instance method, `protocol_member_read_type` binds the class
+            // For an ordinary instance method, `instance_read_place` binds the class
             // descriptor with an undefined instance fallback. Descriptor binding preserves
             // definedness, so we can check the raw class member here. Neither an instance
             // attribute nor `__getattr__` can supply a missing method. Keep the general lookup

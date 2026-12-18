@@ -4117,9 +4117,8 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
                 if let Some(context) = self.report_context() {
                     context.take();
                 }
-                let attribute = other
-                    .member(db, env, member.name())
-                    .place
+                let attribute = member
+                    .instance_read_place(db, env, other)
                     .ignore_possibly_undefined();
                 let Some(attribute_type) = attribute else {
                     if let Some(context) = self.report_context() {
@@ -4793,7 +4792,7 @@ impl<'a, 'c, 'db> DisjointnessChecker<'a, 'c, 'db> {
                             } else {
                                 *attribute_receiver
                             };
-                            let result = match receiver.member(db, env, member.name()).place {
+                            let result = match member.instance_read_place(db, env, receiver) {
                                 Place::Defined(DefinedPlace {
                                     ty: attribute_type, ..
                                 }) => self.protocol_member_has_disjoint_type_from_ty(

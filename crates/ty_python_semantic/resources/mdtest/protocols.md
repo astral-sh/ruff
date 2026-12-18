@@ -6658,6 +6658,32 @@ class Custom:
 static_assert(is_assignable_to(TypeOf[Custom], CustomProtocol))
 ```
 
+## Class objects and special-method protocol disjointness
+
+`Table[0]` uses the metaclass's `__getitem__` and returns a string. `Table()[0]` returns an integer.
+
+```py
+from typing import Protocol
+from ty_extensions import static_assert
+from ty_extensions._internal import TypeOf, is_disjoint_from, is_subtype_of
+
+class Meta(type):
+    def __getitem__(cls, key: int) -> str:
+        return "name"
+
+class Table(metaclass=Meta):
+    def __getitem__(self, key: int) -> int:
+        return 42
+
+class StringIndex(Protocol):
+    def __getitem__(self, key: int) -> str: ...
+
+static_assert(is_subtype_of(TypeOf[Table], StringIndex))
+static_assert(not is_disjoint_from(TypeOf[Table], StringIndex))
+static_assert(not is_disjoint_from(type[Table], StringIndex))
+static_assert(is_disjoint_from(Table, StringIndex))
+```
+
 ## Class objects with explicitly typed special-method receivers
 
 A special method defined on a metaclass receives the class object, not an instance of that class. An
@@ -7812,6 +7838,35 @@ class NoArgs(Protocol):
 
 def _(source: NoArgs):
     target: Variadic[Any] = source  # error: [invalid-assignment]
+```
+
+## Class constructors and callback protocol disjointness
+
+Calling `Task` creates a task. Calling a task returns `None`.
+
+```py
+from typing import Protocol
+from ty_extensions import static_assert
+from ty_extensions._internal import TypeOf, is_disjoint_from, is_subtype_of
+
+class Task:
+    def __call__(self) -> None: ...
+
+class TaskFactory(Protocol):
+    def __call__(self) -> Task: ...
+
+static_assert(is_subtype_of(TypeOf[Task], TaskFactory))
+static_assert(not is_disjoint_from(TypeOf[Task], TaskFactory))
+static_assert(not is_disjoint_from(type[Task], TaskFactory))
+static_assert(is_disjoint_from(Task, TaskFactory))
+static_assert(is_disjoint_from(None, TaskFactory))
+
+def _(factory: TaskFactory):
+    reveal_type(factory is Task)  # revealed: bool
+
+def _(factories: list[TaskFactory]):
+    (task_class,) = (factory for factory in factories if factory is Task)
+    reveal_type(task_class)  # revealed: <class 'Task'>
 ```
 
 ## Class constructors and static callback protocols
