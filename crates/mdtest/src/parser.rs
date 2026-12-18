@@ -1,6 +1,5 @@
 use std::{
     borrow::Cow,
-    collections::hash_map::Entry,
     fmt::{Formatter, LowerHex, Write},
     hash::Hash,
 };
@@ -17,7 +16,7 @@ use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 use rustc_stable_hash::{FromStableHash, SipHasher128Hash, StableSipHasher128};
 use serde::Deserialize;
 
-/// Parse the Markdown `source` as a test suite with given `title`.
+/// Parses a Markdown test suite, concatenating snippets for the same file in each section.
 ///
 /// `validate_config` is invoked once for every literally-declared `toml` config block
 /// (after deserialization, before it replaces the section's inherited config) so callers
@@ -30,8 +29,26 @@ pub fn parse<'s, C>(
 where
     C: Clone + Default + for<'de> Deserialize<'de>,
 {
-    let parser = Parser::new(title, source, validate_config);
-    parser.parse()
+    Parser::new(
+        title,
+        source,
+        FileGrouping::ByPath(FxHashMap::default()),
+        validate_config,
+    )
+    .parse()
+}
+
+/// Parses each example as a separate file in Markdown order, even when several
+/// examples in a section use the same language or path. Section configuration
+/// and inline snapshots work as in [`parse`].
+pub fn parse_standalone<'s, C>(
+    title: &'s str,
+    source: &'s str,
+) -> anyhow::Result<MarkdownTestSuite<'s, C>>
+where
+    C: Clone + Default + for<'de> Deserialize<'de>,
+{
+    Parser::new(title, source, FileGrouping::Standalone, |_| Ok(())).parse()
 }
 
 /// A parsed markdown file containing tests.
@@ -305,6 +322,21 @@ pub struct EmbeddedFile<'s> {
 }
 
 impl EmbeddedFile<'_> {
+    /// Returns each code block with its original contents, without the newline
+    /// that separates adjacent blocks in the concatenated file.
+    pub fn blocks(&self) -> impl Iterator<Item = (&CodeBlock<'_>, &str)> {
+        self.code_blocks.iter().enumerate().map(|(index, block)| {
+            let start = block.embedded_start_offset().to_usize();
+            let end = self
+                .code_blocks
+                .get(index + 1)
+                .map_or(self.code.len(), |next| {
+                    next.embedded_start_offset().to_usize() - 1
+                });
+            (block, &self.code[start..end])
+        })
+    }
+
     /// Maps a line in the concatenated file to its line in the Markdown source.
     /// Lines past the end of the file map to the line before the final closing fence.
     ///
@@ -367,7 +399,7 @@ impl EmbeddedFile<'_> {
 }
 
 #[derive(Debug, Clone)]
-pub(crate) struct CodeBlock<'s> {
+pub struct CodeBlock<'s> {
     /// The offsets of the code block's code fences in the markdown source.
     backticks: BacktickOffsets,
     /// The offset in the concatenated file source at which this code block starts.
@@ -412,12 +444,18 @@ impl SectionStack {
         popped
     }
 
-    fn top(&mut self) -> SectionId {
+    fn top(&self) -> SectionId {
         *self
             .0
             .last()
             .expect("Should never pop the implicit root section")
     }
+}
+
+/// How code blocks in the current section map to embedded files.
+enum FileGrouping<'s> {
+    ByPath(FxHashMap<EmbeddedFilePath<'s>, EmbeddedFileId>),
+    Standalone,
 }
 
 /// Parse the source of a Markdown file into a [`MarkdownTestSuite`].
@@ -442,8 +480,7 @@ struct Parser<'s, C, F> {
     /// Stack of ancestor sections.
     stack: SectionStack,
 
-    /// Names of embedded files in current active section.
-    current_section_files: FxHashMap<EmbeddedFilePath<'s>, EmbeddedFileId>,
+    grouping: FileGrouping<'s>,
 
     /// Whether or not the current section has a config block.
     current_section_has_config: bool,
@@ -457,7 +494,12 @@ where
     C: Clone + Default + for<'de> Deserialize<'de>,
     F: FnMut(&C) -> anyhow::Result<()>,
 {
-    fn new(title: &'s str, source: &'s str, validate_config: F) -> Self {
+    fn new(
+        title: &'s str,
+        source: &'s str,
+        grouping: FileGrouping<'s>,
+        validate_config: F,
+    ) -> Self {
         let mut sections = IndexVec::default();
         let root_section_id = sections.push(Section {
             title,
@@ -474,7 +516,7 @@ where
             preceding_blank_lines: 0,
             explicit_path: None,
             stack: SectionStack::new(root_section_id),
-            current_section_files: FxHashMap::default(),
+            grouping,
             current_section_has_config: false,
             validate_config,
         }
@@ -742,7 +784,7 @@ where
             directives: self.sections[parent].directives.clone(),
         };
 
-        if !self.current_section_files.is_empty() {
+        if self.current_section_has_files() {
             bail!(
                 "Header '{}' not valid inside a test case; parent '{}' has code files.",
                 section.title,
@@ -753,7 +795,6 @@ where
         let section_id = self.sections.push(section);
         self.stack.push(section_id);
 
-        self.current_section_files.clear();
         self.current_section_has_config = false;
 
         Ok(())
@@ -833,33 +874,8 @@ where
             },
         };
 
-        let has_merged_snippets = self.current_section_has_merged_snippets();
-        let has_multiple_files = self.current_section_files.len() > 1;
-
-        match self.current_section_files.entry(path.clone()) {
-            Entry::Vacant(entry) => {
-                if has_merged_snippets {
-                    bail!(
-                        "Merged snippets in test `{test_name}` are not allowed \
-                        in the presence of other files."
-                    );
-                }
-
-                let index = self.files.push(EmbeddedFile {
-                    path: path.clone(),
-                    section,
-                    lang,
-                    code: Cow::Borrowed(code),
-                    code_blocks: vec![CodeBlock {
-                        backticks: backtick_offsets,
-                        embedded_start_offset: TextSize::new(0),
-                        inline_snapshot_block: None,
-                    }],
-                });
-
-                entry.insert(index);
-            }
-            Entry::Occupied(entry) => {
+        if let FileGrouping::ByPath(files) = &mut self.grouping {
+            if let Some(&index) = files.get(&path) {
                 if path.is_explicit() {
                     bail!(
                         "Test `{test_name}` has duplicate files named `{}`.",
@@ -867,25 +883,41 @@ where
                     );
                 }
 
-                if has_multiple_files {
+                if files.len() > 1 {
                     bail!(
                         "Merged snippets in test `{test_name}` are not allowed \
                         in the presence of other files."
                     );
                 }
 
-                let index = *entry.get();
                 self.files[index].append_code(backtick_offsets, code);
+                return Ok(());
             }
+
+            if files
+                .values()
+                .any(|id| self.files[*id].code_blocks.len() > 1)
+            {
+                bail!(
+                    "Merged snippets in test `{test_name}` are not allowed \
+                    in the presence of other files."
+                );
+            }
+            files.insert(path.clone(), self.files.next_index());
         }
 
+        self.files.push(EmbeddedFile {
+            path,
+            section,
+            lang,
+            code: Cow::Borrowed(code),
+            code_blocks: vec![CodeBlock {
+                backticks: backtick_offsets,
+                embedded_start_offset: TextSize::ZERO,
+                inline_snapshot_block: None,
+            }],
+        });
         Ok(())
-    }
-
-    fn current_section_has_merged_snippets(&self) -> bool {
-        self.current_section_files
-            .values()
-            .any(|id| self.files[*id].code_blocks.len() > 1)
     }
 
     fn process_config_block(&mut self, code: &str) -> anyhow::Result<()> {
@@ -910,8 +942,8 @@ where
         code: &'s str,
         offsets: BacktickOffsets,
     ) -> anyhow::Result<()> {
-        // Only single-file sections can merge snippets, so the last file in
-        // the current section always owns the preceding code block.
+        // Merged snippets are only valid in single-file sections. In both
+        // grouping modes the last file therefore owns the preceding block.
         let section = self.stack.top();
         let Some(file) = self.files.last_mut().filter(|file| file.section == section) else {
             let backtick_start = line_number(offsets.start(), self.source);
@@ -936,7 +968,7 @@ where
         let code_block = file.code_blocks.last_mut().context("Missing code block")?;
 
         if let Some(existing_block) = &code_block.inline_snapshot_block {
-            let code_block_start = line_number(code_block.embedded_start_offset(), self.source);
+            let code_block_start = line_number(code_block.backtick_offsets().start(), self.source);
             let backtick_start = line_number(offsets.start(), self.source);
             let existing_start = line_number(existing_block.range.start(), self.source);
 
@@ -966,7 +998,7 @@ where
                  everything else (including TOML configuration blocks).",
             );
         }
-        if !self.current_section_files.is_empty() {
+        if self.current_section_has_files() {
             bail!(
                 "Section config to enable {directive} must come before \
                  everything else (including embedded files).",
@@ -984,12 +1016,20 @@ where
         Ok(())
     }
 
+    fn current_section_has_files(&self) -> bool {
+        self.files
+            .last()
+            .is_some_and(|file| file.section == self.stack.top())
+    }
+
     fn pop_sections_to_level(&mut self, level: usize) {
         while level <= self.sections[self.stack.top()].level.into() {
             self.stack.pop();
             // We would have errored before pushing a child section if there were files, so we know
             // no parent section can have files.
-            self.current_section_files.clear();
+            if let FileGrouping::ByPath(files) = &mut self.grouping {
+                files.clear();
+            }
         }
     }
 
@@ -1415,6 +1455,45 @@ mod tests {
         );
         assert_eq!(file.lang, "py");
         assert_eq!(file.code, "x = 1\ny = 2\nz = 3");
+    }
+
+    #[test]
+    fn snapshots_follow_the_preceding_block_when_languages_alternate() -> anyhow::Result<()> {
+        let source = dedent(
+            "
+            # Mixed
+
+            ```py
+            x = 1
+            ```
+
+            ```pyi
+            y:int
+            ```
+
+            ```py
+            y: int
+            ```
+
+            ```snapshot
+            y: int
+            ```
+            ",
+        );
+
+        let standalone = super::parse_standalone::<TestConfig>("file.md", &source)?;
+        let blocks: Vec<_> = standalone
+            .files
+            .iter()
+            .flat_map(super::EmbeddedFile::blocks)
+            .map(|(block, input)| (input, block.inline_snapshot_block().map(|s| s.expected)))
+            .collect();
+        assert_eq!(standalone.files.len(), 3);
+        assert_eq!(
+            blocks,
+            [("x = 1", None), ("y:int", None), ("y: int", Some("y: int"))]
+        );
+        Ok(())
     }
 
     #[test]

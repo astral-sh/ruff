@@ -153,6 +153,15 @@ pub struct TestContext<'a> {
 }
 
 impl TestContext<'_> {
+    /// Reports a failure on the first line of a code block.
+    pub fn fail_block(&mut self, block: &CodeBlock<'_>, failure: &Failure) {
+        let line = self
+            .line_index()
+            .line_index(block.backtick_offsets().start())
+            .saturating_add(1);
+        self.write_error(line, None, failure);
+    }
+
     /// Reports a failure on a line in the concatenated source of `file`.
     /// The optional qualifier identifies the run that failed.
     pub fn fail_at(
@@ -194,7 +203,7 @@ impl TestContext<'_> {
 
     /// Returns the snapshot entry for a block. Leave it untouched when another
     /// run is responsible for the snapshot.
-    fn snapshot<'a>(&'a mut self, block: &'a CodeBlock<'_>) -> SnapshotEntry<'a> {
+    pub fn snapshot<'a>(&'a mut self, block: &'a CodeBlock<'_>) -> SnapshotEntry<'a> {
         static UPDATE_SNAPSHOTS: LazyLock<bool> =
             LazyLock::new(|| std::env::var_os(MDTEST_UPDATE_SNAPSHOTS).is_some_and(|v| v != "0"));
 
@@ -237,14 +246,14 @@ pub struct TestFile<'a> {
 
 /// The inline snapshot associated with one code block, which may be absent.
 #[must_use = "call assert_matches or assert_absent to check the snapshot"]
-struct SnapshotEntry<'a> {
+pub struct SnapshotEntry<'a> {
     edits: Option<&'a mut MarkdownEdits>,
     block: &'a CodeBlock<'a>,
 }
 
 impl SnapshotEntry<'_> {
     /// Requires a snapshot containing exactly `actual`, inserting or replacing it in update mode.
-    fn assert_matches(self, actual: &str) -> Result<(), SnapshotError> {
+    pub fn assert_matches(self, actual: &str) -> Result<(), SnapshotError> {
         if let Some(edits) = self.edits {
             return edits.update(self.block, Some(actual));
         }
@@ -262,7 +271,7 @@ impl SnapshotEntry<'_> {
     }
 
     /// Requires the block to have no snapshot, removing an existing one in update mode.
-    fn assert_absent(self) -> Result<(), SnapshotError> {
+    pub fn assert_absent(self) -> Result<(), SnapshotError> {
         if let Some(edits) = self.edits {
             return edits.update(self.block, None);
         }
@@ -275,7 +284,7 @@ impl SnapshotEntry<'_> {
 
 /// A failed inline snapshot assertion. Convert it to a [`Failure`] for the default report.
 #[derive(Debug, thiserror::Error)]
-enum SnapshotError {
+pub enum SnapshotError {
     #[error(
         "Add a `snapshot` block after this code block or set \
          `{MDTEST_UPDATE_SNAPSHOTS}=1` to insert one automatically."
@@ -502,8 +511,11 @@ pub(crate) mod tests {
     use std::sync::Arc;
 
     use anyhow::Context;
+    use camino::Utf8Path;
 
-    use super::{Failure, MarkdownEdits, OutputFormat, SnapshotEntry, SnapshotError, parser};
+    use super::{
+        Failure, Fixture, MarkdownEdits, OutputFormat, SnapshotEntry, SnapshotError, parser,
+    };
     use ruff_db::Db;
     use ruff_db::files::Files;
     use ruff_db::system::{DbWithTestSystem, System, TestSystem};
@@ -580,6 +592,59 @@ pub(crate) mod tests {
 
     #[salsa::db]
     impl salsa::Database for TestDb {}
+
+    #[test]
+    fn runner_collects_failures_across_blocks_and_sections() -> anyhow::Result<()> {
+        let source = dedent(
+            "
+            # First
+
+            ```py
+            x
+            ```
+
+            ```py
+            y
+            ```
+
+            # Second
+
+            ```py
+            z
+            ```
+            ",
+        );
+        let suite = parser::parse::<()>("test.md", &source, |()| Ok(()))?;
+        let fixture = Fixture {
+            path: Utf8Path::new("test.md"),
+            relative_path: Utf8Path::new("fixtures/test.md"),
+            test_name: "test.md",
+            crate_name: "mdtest",
+        };
+
+        let result = suite.run_filtered(&fixture, None, |test, cx| {
+            let file = test.files().next().context("missing file")?;
+            if file.code == "z" {
+                anyhow::bail!("setup failed");
+            }
+            let [x, y] = file.code_blocks.as_slice() else {
+                anyhow::bail!("expected two blocks in the first section");
+            };
+            cx.fail_block(x, &Failure::new("unexpected x"));
+            cx.fail_block(y, &Failure::new("unexpected y"));
+            Ok(())
+        });
+        let report = result
+            .err()
+            .context("expected an assertion report")?
+            .to_string();
+        assert!(report.contains("fixtures/test.md:5"));
+        assert!(report.contains("unexpected x"));
+        assert!(report.contains("fixtures/test.md:9"));
+        assert!(report.contains("unexpected y"));
+        assert!(report.contains("setup failed"));
+        Ok(())
+    }
 
     #[test]
     fn snapshot_absence_is_an_explicit_expectation() -> anyhow::Result<()> {
