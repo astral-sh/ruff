@@ -2112,15 +2112,12 @@ impl<'db> FunctionType<'db> {
                     ast::Expr::Yield(ast::ExprYield {
                         value: Some(value), ..
                     }) => Some(inference.expression_type(value)),
-                    ast::Expr::YieldFrom(delegate) => {
-                        let operand = inference.expression_type(delegate.value.as_ref());
-                        // `iterate` treats `Never` as yielding `Unknown`, but here the
-                        // operand never finishes evaluating, so iteration never starts.
-                        if operand.is_never() {
-                            return None;
-                        }
-                        Some(operand.iterate(db, &env).homogeneous_element_type(db, &env))
-                    }
+                    ast::Expr::YieldFrom(delegate) => Some(
+                        inference
+                            .expression_type(delegate.value.as_ref())
+                            .iterate(db, &env)
+                            .homogeneous_element_type(db, &env),
+                    ),
                     _ => None,
                 }
             });
