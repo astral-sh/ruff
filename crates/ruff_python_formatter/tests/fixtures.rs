@@ -102,7 +102,7 @@ fn black_compatibility(input_path: &Utf8Path, content: String) -> datatest_stabl
     } else {
         let mut formatted_code = content.clone();
         // Flags can appear in any order. Apply edits from the end to keep earlier offsets valid.
-        ranges.sort_unstable_by_key(|range| range.start());
+        ranges.sort_unstable_by_key(Ranged::start);
         for range in ranges.into_iter().rev() {
             let formatted = format_range(&content, range, options.clone()).map_err(|err| {
                 anyhow!("Range-formatting to succeed but encountered error {err}")
