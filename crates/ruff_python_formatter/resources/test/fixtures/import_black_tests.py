@@ -31,7 +31,9 @@ def import_fixture(fixture: Path, fixture_set: str):
     output_directory.mkdir(parents=True, exist_ok=True)
 
     with fixture.open("r") as black_file:
-        lines = iter(black_file)
+        # Black uses this marker to preserve the spaces on otherwise empty lines.
+        marker = "# EMPTY LINE WITH WHITESPACE (this comment will be removed)"
+        lines = (line.replace(marker, "") for line in black_file)
         expected = []
         input = []
         flags = None
