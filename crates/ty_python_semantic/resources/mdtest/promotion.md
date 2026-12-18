@@ -305,14 +305,14 @@ segments: Sequence[tuple[int, int] | tuple[int, int, int]] = [(1, 2), (3, 4, 5)]
 reveal_type(segments)  # revealed: list[tuple[int, int] | tuple[int, int, int]]
 ```
 
-Promotion still occurs when a covariant collection type context provides a gradual element type.
+For `Mapping[str, Any]`, we prefer the declared value type over the inferred tuple type:
 
 ```py
 from typing import Any
 from collections.abc import Mapping
 
 segments: Mapping[str, Any] = {"start": (1, 2), "end": (3, 4, 5)}
-reveal_type(segments)  # revealed: dict[str, tuple[int, ...]]
+reveal_type(segments)  # revealed: dict[str, Any]
 ```
 
 ## A non-literal tuple blocks promotion even after a literal with the same type
@@ -767,6 +767,75 @@ reveal_type(x23)  # revealed: (Literal[1], /) -> bool
 
 x24: Callable[[Literal[1]], bool] | None = maybe_make_callable(1)
 reveal_type(x24)  # revealed: ((Literal[1], /) -> bool) | None
+```
+
+## Promotion of collection elements with type context
+
+An upper bound can require one literal to stay narrow while allowing another to widen, even when
+both come from the same expression:
+
+```py
+from typing import Any, Literal, Protocol, Sequence
+
+def _(flag: bool):
+    tag = "yes" if flag else "no"
+    xs: Sequence[Literal["yes", "no"] | int] = [tag, 1]
+    reveal_type(xs)  # revealed: list[Literal["yes", "no"] | int]
+
+    value = "yes" if flag else 1
+    ys: Sequence[Literal["yes"] | int] = [value]
+    reveal_type(ys)  # revealed: list[Literal["yes"] | int]
+```
+
+An annotated literal does not prevent promotion of a fresh literal with the same value:
+
+```py
+def _(option: Literal["full", "simple"]):
+    options = sorted([option, "full"])
+    reveal_type(options)  # revealed: list[str]
+```
+
+The declared type is preferred when it is mutually assignable with the promoted element type:
+
+```py
+rows: Sequence[tuple[int, Any]] = [(1, "x")]
+reveal_type(rows)  # revealed: list[tuple[int, Any]]
+```
+
+One alternative restricts the keys and the other restricts the values, so neither is promoted:
+
+```py
+class Items(Protocol):
+    def popitem(self) -> tuple[Literal["x", "y"], int] | tuple[str, Literal[0, 1]]: ...
+
+keys: Items = {"x": 2, "y": 3}
+reveal_type(keys)  # revealed: dict[Literal["x", "y"], Literal[2, 3]]
+values: Items = {"a": 0, "b": 1}
+reveal_type(values)  # revealed: dict[Literal["a", "b"], Literal[0, 1]]
+```
+
+Both alternatives allow the fresh string literal to promote to `str`:
+
+```py
+class Entries(Protocol):
+    def popitem(self) -> tuple[str, int | str] | tuple[str | bytes, int]: ...
+
+def _(key: Literal["x", "y"]):
+    entries: Entries = {key: 1, "x": 2}
+    reveal_type(entries)  # revealed: dict[str, int]
+```
+
+A lower bound from `append` does not prevent promotion to the upper bound from `pop`:
+
+```py
+class Buffer(Protocol):
+    def append(self, value: Literal[1, 2], /) -> None: ...
+    def pop(self) -> int: ...
+
+def _(flag: bool):
+    x = 1 if flag else 2
+    buf: Buffer = [x, 1]
+    reveal_type(buf)  # revealed: list[int]
 ```
 
 ## Literal annotations see through subtyping

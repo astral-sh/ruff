@@ -498,7 +498,7 @@ reveal_type(x3)  # revealed: dict[str, int]
 
 def dynamic_mapping() -> Any: ...
 
-x4: dict[str, int] = reveal_type({**dynamic_mapping()})  # revealed: dict[str | Any, int | Any]
+x4: dict[str, int] = reveal_type({**dynamic_mapping()})  # revealed: dict[str, int]
 
 # error: [invalid-argument-type] "Argument expression after ** must be a mapping type"
 x5: dict[str, int] = {**42}
@@ -605,7 +605,7 @@ reveal_type(x3)  # revealed: list[A]
 ```
 
 If no specialization fits, removing `None` can still leave a single list type to guide element
-inference. With two list types, neither supplies a preferred type for `default()`.
+inference. With two list types, we use the union of their element types as context for `default()`.
 
 ```py
 def default[T]() -> T:
@@ -615,7 +615,7 @@ def default[T]() -> T:
 single: list[int] | None = [1, "x", reveal_type(default())]  # revealed: int
 
 # error: [invalid-assignment]
-mixed: list[int] | list[str] | None = [1, "x", reveal_type(default())]  # revealed: Unknown
+mixed: list[int] | list[str] | None = [1, "x", reveal_type(default())]  # revealed: int | str
 ```
 
 Even if multiple dictionary specializations remain, an unpacked mapping receives the union with
@@ -1846,19 +1846,16 @@ from collections import defaultdict
 from collections.abc import Mapping
 from typing import Any, Callable, Iterable, Literal, MutableSequence, overload, Protocol, Sequence
 
-# TODO: This should be `list[Any]`.
-# revealed: list[int]
+# revealed: list[Any]
 x1: Sequence[Any] = reveal_type([1, 2, 3])
 
 # revealed: list[Any]
 x2: MutableSequence[Any] = reveal_type([1, 2, 3])
 
-# TODO: This should be `list[Any]`.
-# revealed: list[int]
+# revealed: list[Any]
 x3: Iterable[Any] = reveal_type([1, 2, 3])
 
-# TODO: This should be `list[list[Any]]`.
-# revealed: list[list[int]]
+# revealed: list[list[Any]]
 x4: Iterable[Iterable[Any]] = reveal_type([[1, 2, 3]])
 
 # revealed: list[Iterable[Any]]
@@ -1867,19 +1864,16 @@ x5: list[Iterable[Any]] = reveal_type([[1, 2, 3]])
 # revealed: list[list[Any]]
 x6: Iterable[list[Any]] = reveal_type([[1, 2, 3]])
 
-# TODO: This should be `list[Any]`.
-# revealed: list[int]
+# revealed: list[Any]
 x7: Sequence[Any] = reveal_type([i for i in [1, 2, 3]])
 
 # revealed: list[Any]
 x8: MutableSequence[Any] = reveal_type([i for i in [1, 2, 3]])
 
-# TODO: This should be `list[Any]`.
-# revealed: list[int]
+# revealed: list[Any]
 x9: Iterable[Any] = reveal_type([i for i in [1, 2, 3]])
 
-# TODO: This should be `list[list[Any]]`.
-# revealed: list[list[int]]
+# revealed: list[list[Any]]
 x10: Iterable[Iterable[Any]] = reveal_type([[i] for i in [1, 2, 3]])
 
 # revealed: list[Iterable[Any]]
@@ -1895,19 +1889,16 @@ class Sink[T](Protocol):
 x13: Sink[int] = reveal_type(["x"])
 
 def _(dynamic: Any):
-    # TODO: This should be `list[int]`.
-    # revealed: list[Any]
+    # revealed: list[int]
     x1: Sequence[int] = reveal_type([dynamic])
 
     # revealed: list[int]
     x2: MutableSequence[int] = reveal_type([dynamic])
 
-    # TODO: This should be `list[int]`.
-    # revealed: list[Any]
+    # revealed: list[int]
     x3: Iterable[int] = reveal_type([dynamic])
 
-    # TODO: This should be `list[list[int]]`.
-    # revealed: list[list[Any]]
+    # revealed: list[list[int]]
     x4: Iterable[Iterable[int]] = reveal_type([[dynamic]])
 
     # revealed: list[Iterable[int]]
@@ -3198,9 +3189,9 @@ the other operand can provide type context for the literal. The fresh collection
 additional element types without widening the type of an existing collection.
 
 ```py
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
-from typing import Literal, TypedDict, reveal_type
+from typing import Any, Literal, TypedDict, reveal_type
 
 type Key = Literal["foo", "bar"]
 
@@ -3234,11 +3225,26 @@ def from_conditional(values: set[str], allowed: set[str] | None) -> None:
 def collection_literal_first(values: list[str], flag: bool) -> None:
     reveal_type([] if flag else values)  # revealed: list[str]
 
+def normalize(options: Mapping[str, Any] | Iterable[tuple[str, Any]] | None) -> dict[str, Any]:
+    options = {} if options is None else dict(options)
+    reveal_type(options)  # revealed: dict[str, Any]
+    return options
+
+def nested_fallback(rows: list[list[int]]) -> None:
+    result: list[list[int]] | list[list[str]] = rows or [[]]
+    reveal_type(result)  # revealed: list[list[int]]
+
+def distinct_branches(values: list[int], flag: bool) -> list[int] | list[str]:
+    return values if flag else ["x"]
+
+def gradual_peer(values: list[Any], flag: bool) -> list[int] | None:
+    return values if flag else ["x"]  # error: [invalid-explicit-return]
+
 def non_empty_dict_fallback(values: dict[Key, int] | None) -> None:
-    reveal_type(values or {"foo": 0})  # revealed: dict[Literal["foo", "bar"], int]
+    reveal_type(values or {"foo": 0})  # revealed: dict[Key, int]
 
 def non_empty_set_fallback(values: set[Key] | None) -> None:
-    reveal_type(values or {"foo"})  # revealed: set[Literal["foo", "bar"]]
+    reveal_type(values or {"foo"})  # revealed: set[Key]
 
 class TextContent: ...
 class TagContent: ...
@@ -3265,6 +3271,13 @@ def widened_non_empty_fallback(values: list[int] | None) -> None:
     reveal_type(result)  # revealed: (list[int] & ~AlwaysFalsy) | list[int | None]
     result.append(1)  # ok
     result.append(None)  # error: [invalid-argument-type]
+
+def sequence_fallback(values: Sequence[int] | None) -> None:
+    reveal_type(values or ["x"])  # revealed: (Sequence[int] & ~AlwaysFalsy) | list[str]
+
+def mapping_fallback(values: Mapping[Key, int], flag: bool) -> None:
+    result = values if flag else {"foo": "x"}
+    reveal_type(result)  # revealed: Mapping[Key, int] | dict[Literal["foo", "bar"], str]
 
 def nested_dict_fallback(rows: list[dict[Key, int]] | None) -> None:
     for row in rows or [{"foo": "missing"}]:
@@ -3567,6 +3580,8 @@ def list_pair[T](x: list[T], y: list[T]) -> T:
 
 def pair[T](x: T, y: T) -> T:
     return x
+
+pair_with_list("x", reveal_type([1]))  # revealed: list[str | int]
 
 def _(a: A, b: list[A]):
     x1: A = pair_with_list(a, [{"a": 1, "b": 2}])

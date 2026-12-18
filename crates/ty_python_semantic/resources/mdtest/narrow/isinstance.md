@@ -1021,6 +1021,16 @@ def _(x: object):
         x.push(42)
 ```
 
+A narrowed dictionary provides no key or value type for an empty dictionary in the other branch:
+
+```py
+def _(data: Any):
+    backup = data if isinstance(data, dict) else {}
+    reveal_type(backup)  # revealed: (Any & Top[dict[Unknown, Unknown]]) | dict[Unknown, Unknown]
+    if "key" in backup:
+        backup["key"]  # ok
+```
+
 When reading attributes from a top-materialized generic, only type parameters should be
 materialized. Unrelated gradual attribute types should be preserved.
 

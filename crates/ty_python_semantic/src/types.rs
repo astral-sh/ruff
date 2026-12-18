@@ -4009,34 +4009,49 @@ impl<'db> Type<'db> {
         )
     }
 
-    /// Finalizes the element type of a mutable collection after combining its element evidence.
-    /// Literal types supplied by explicit annotations remain unpromotable. Without contextual
-    /// constraints, singleton types also widen: `[None]` permits later mutation, as does the list
-    /// created by `*rest, = (None,)`.
-    /// Evidence from later collection uses also passes through this helper, since those types
-    /// have not necessarily undergone the promotion applied to literal elements during inference.
+    /// Promotes a collection element type. With upper bounds, each union member can widen
+    /// independently as long as it remains assignable to every bound.
+    ///
+    /// Tuple lengths and singletons are widened only after combining the element types.
+    /// The caller must validate the resulting specialization against the full constraints.
     fn promote_collection_element_type(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
+        upper_bounds: Option<impl Iterator<Item = Type<'db>> + Clone>,
         allow_tuple_size_promotion: bool,
-        unconstrained: bool,
+        allow_singleton_promotion: bool,
     ) -> Type<'db> {
-        let ty = if unconstrained {
+        let mut promoted = if let Some(upper_bounds) = upper_bounds {
+            let promote = |&member: &Type<'db>| {
+                let promoted = member.promote(db, env);
+                if member != promoted
+                    && member.is_assignable_to(db, env, promoted)
+                    && upper_bounds
+                        .clone()
+                        .all(|upper| promoted.is_assignable_to(db, env, upper))
+                {
+                    promoted
+                } else {
+                    member
+                }
+            };
+
+            match self {
+                Type::Union(union) => union.map_leave_aliases(db, env, promote),
+                _ => promote(&self),
+            }
+        } else {
             self.promote(db, env)
-        } else {
-            self
         };
-        let ty = if allow_tuple_size_promotion {
-            ty.promote_tuple_size_in_union(db, env)
-        } else {
-            ty
-        };
-        if unconstrained {
-            ty.promote_singletons_recursively(db, env)
-        } else {
-            ty
+
+        if allow_tuple_size_promotion {
+            promoted = promoted.promote_tuple_size_in_union(db, env);
         }
+        if allow_singleton_promotion {
+            promoted = promoted.promote_singletons_recursively(db, env);
+        }
+        promoted
     }
 
     /// Promote a top-level singleton type (like `None`, `EllipsisType`) to `T | Unknown`.

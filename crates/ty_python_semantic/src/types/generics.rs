@@ -20,7 +20,7 @@ use crate::types::constraints::{
     SolutionViolation, SolutionViolationKind, Solutions, TypeVarSolution,
 };
 use crate::types::cyclic::{ActiveRecursionDetector, CycleDetector, HasIdentity, TypeIdentity};
-use crate::types::infer::original_class_type;
+use crate::types::infer::{TypeContextKind, original_class_type};
 use crate::types::relation::{
     DisjointnessChecker, TypeRelation, TypeRelationChecker, TypeVarEvaluation, try_constraint,
 };
@@ -2278,6 +2278,16 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         target_type: Type<'db>,
         target_materialization: MaterializationKind,
     ) -> ConstraintSet<'db, 'c> {
+        // An unrestricted materialization admits every type argument. Its endpoints
+        // (`Never` and `object`) should not become inference evidence.
+        if (target_materialization == MaterializationKind::Top
+            && matches!(target_type, Type::Dynamic(_)))
+            || (source_materialization == MaterializationKind::Bottom
+                && matches!(source_type, Type::Dynamic(_)))
+        {
+            return self.always();
+        }
+
         let source_top =
             source_type.materialize(db, MaterializationKind::Top, self.materialization_visitor);
         let source_bottom = source_type.materialize(
@@ -4055,8 +4065,14 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
         &mut self,
         return_ty: Type<'db>,
         expected: Type<'db>,
-        provenance: ConstraintProvenance,
+        kind: TypeContextKind,
     ) {
+        let provenance = if kind == TypeContextKind::Validity {
+            ConstraintProvenance::VALIDITY
+        } else {
+            ConstraintProvenance::DECLARED
+        };
+
         if !self.pending.is_budget_exceeded()
             && let Some(when) = self.build_constraints(|builder, constraints| {
                 builder
@@ -4072,7 +4088,7 @@ impl<'db, 'c> SpecializationBuilder<'db, 'c> {
     ///
     /// Generic unsatisfiability is retained in `pending` rather than reported as a misleading
     /// type-variable declaration error.
-    fn record_constraint_set(&mut self, when: ConstraintSet<'db, 'c>) {
+    pub(super) fn record_constraint_set(&mut self, when: ConstraintSet<'db, 'c>) {
         let budget = ConstructionBudget::default();
         self.pending
             .intersect(self.db, self.constraints.with_budget(&budget), when);

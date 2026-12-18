@@ -4262,8 +4262,7 @@ impl<'db> CandidateTypeVarSolution<'db> {
             .then(|| self.effective_lower(db, env, EvidenceSource::All))
             .map(|bound| (specialize(bound), candidate));
         let uppers = self
-            .upper
-            .iter_clauses(EvidenceSource::All)
+            .upper_bounds()
             .map(move |bound| (candidate, specialize(bound)));
         lower.into_iter().chain(uppers)
     }
@@ -4307,6 +4306,10 @@ impl<'db> CandidateTypeVarSolution<'db> {
                 Polarity::Positive,
                 SolutionContext::unbounded(builder.budget, cache),
             )?)
+    }
+
+    pub(super) fn upper_bounds(&self) -> impl Iterator<Item = Type<'db>> + Clone {
+        self.upper.iter_clauses(EvidenceSource::All)
     }
 
     /// Returns one effective upper bound without expanding factored intersections.
@@ -4948,16 +4951,49 @@ impl<'db> CandidateSolutions<'db> {
         &self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
-    ) -> Solutions<'db> {
+    ) -> FxHashMap<BoundTypeVarIdentity<'db>, Type<'db>> {
         let preliminary_solver = Self::preliminary_solver(db, env);
-        self.solve_with(
-            |_variance, path_bound| match preliminary_solver(path_bound) {
-                PathBoundSolution::Solved(ty) if ty.is_provisional_marker() => {
-                    PathBoundSolution::Unsolved
+        let solutions =
+            self.solve_with(
+                |_variance, path_bound| match preliminary_solver(path_bound) {
+                    PathBoundSolution::Solved(ty) if ty.is_provisional_marker() => {
+                        PathBoundSolution::Unsolved
+                    }
+                    solution => solution,
+                },
+            );
+        let mut hints = FxHashMap::default();
+        if let Solutions::Constrained(solutions) = solutions {
+            for solution in solutions.into_vec() {
+                for binding in solution.solved_typevars {
+                    hints
+                        .entry(binding.bound_typevar.identity(db))
+                        .and_modify(|existing| {
+                            *existing =
+                                UnionType::from_two_elements(db, env, *existing, binding.solution);
+                        })
+                        .or_insert(binding.solution);
                 }
-                solution => solution,
-            },
-        )
+            }
+        }
+        hints
+    }
+
+    /// Returns the bounds on a type variable across all viable paths.
+    pub(super) fn bounds_for(
+        &self,
+        db: &'db dyn Db,
+        typevar: BoundTypeVarInstance<'db>,
+    ) -> impl Iterator<Item = &CandidateTypeVarSolution<'db>> + Clone {
+        let paths = match self {
+            Self::Constrained(paths) => paths.as_ref(),
+            Self::Unconstrained | Self::Unsatisfiable => &[],
+        };
+        paths
+            .iter()
+            .filter(|path| matches!(path.validity, SolutionValidity::Valid))
+            .flat_map(|path| path.typevars.iter())
+            .filter(move |bounds| bounds.bound_typevar.is_same_typevar_as(db, typevar))
     }
 
     /// Widen the inferred arguments for the next pass only when one viable path permits

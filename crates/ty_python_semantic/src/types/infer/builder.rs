@@ -7217,20 +7217,29 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     ) -> Type<'db> {
         let db = self.db();
         let env = self.program_environment();
-        let peer_tcx = if is_collection_literal(expression)
-            && let Some(peer_ty) = peer_ty
-            && prefer_collection_literal_peer_context(db, env, tcx)
-        {
-            TypeContext::new(Some(peer_ty), TypeContextKind::CollectionPeer)
-        } else {
+        let Some(peer_ty) = peer_ty.filter(|_| is_collection_literal(expression)) else {
             return infer_expression(self, tcx);
         };
 
-        self.infer_with_type_context_fallback(peer_tcx, tcx, infer_expression)
+        // A peer may narrow the expected type, but must not replace concrete type
+        // arguments with gradual ones merely because they're assignable.
+        let expected = collection_literal_expected_type(db, env, tcx);
+        if expected.is_some_and(|ty| peer_ty == ty || !peer_ty.is_redundant_with(db, env, ty)) {
+            return infer_expression(self, tcx);
+        }
+
+        let peer_tcx = TypeContext::new(Some(peer_ty), TypeContextKind::CollectionPeer);
+        self.infer_with_type_context_fallback(peer_tcx, tcx, infer_expression, |ty| {
+            // Without an expected type, the literal can widen to include the peer's elements.
+            // Otherwise, a literal that doesn't fit the peer may fit a different union member.
+            expected.is_none_or(|expected| {
+                ty.is_assignable_to(db, env, peer_ty) && ty.is_redundant_with(db, env, expected)
+            })
+        })
     }
 
-    /// Tries `tcx`, retrying with `fallback_tcx` if inference reports diagnostics other than
-    /// `allowed_lint`. Only the chosen attempt's types and diagnostics are retained.
+    /// Tries `tcx`, retrying with `fallback_tcx` if inference reports diagnostics or
+    /// `accept` rejects its result. Only the chosen attempt's types and diagnostics are retained.
     ///
     /// For a cast's value, the outer context can introduce errors by supplying parameter types to
     /// an unannotated lambda:
@@ -7255,6 +7264,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         tcx: TypeContext<'db>,
         fallback_tcx: TypeContext<'db>,
         mut infer_expression: impl FnMut(&mut Self, TypeContext<'db>) -> Type<'db>,
+        accept: impl FnOnce(Type<'db>) -> bool,
     ) -> Type<'db> {
         if tcx == fallback_tcx {
             return infer_expression(self, tcx);
@@ -7265,9 +7275,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let mut speculative_builder = self.speculate();
         let ty = infer_expression(&mut speculative_builder, tcx);
 
-        // This context is only an inference hint. Discard it if inference reports a diagnostic
-        // other than the explicitly allowed lint, then infer with the original context.
-        let ty = if speculative_builder.context.has_diagnostics() {
+        let ty = if speculative_builder.context.has_diagnostics() || !accept(ty) {
             infer_expression(self, fallback_tcx)
         } else {
             self.extend(speculative_builder);
@@ -8883,7 +8891,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         let test_ty = self.infer_maybe_standalone_expression(test, TypeContext::default());
         let (body_ty, orelse_ty) = if is_collection_literal(body)
-            && prefer_collection_literal_peer_context(db, env, tcx)
             && !is_nonempty_collection_literal_with_empty_peer(body, orelse)
         {
             // Infer the peer branch first so the body can use its type as context.
@@ -9933,6 +9940,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         value_tcx,
                         TypeContext::default(),
                         |builder, tcx| builder.infer_expression(value, tcx),
+                        |_| true,
                     );
                 }
 
@@ -11729,8 +11737,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         } = bool_op;
         // The first operand has no peers. If no later operand is a collection literal,
         // accumulating prior types cannot affect inference.
-        let track_peer_types = values.iter().skip(1).any(is_collection_literal)
-            && prefer_collection_literal_peer_context(self.db(), self.program_environment(), tcx);
+        let track_peer_types = values.iter().skip(1).any(is_collection_literal);
         self.infer_chained_boolean_types(
             *op,
             track_peer_types,
@@ -13039,23 +13046,22 @@ fn is_nonempty_collection_literal_with_empty_peer(
     }
 }
 
-fn prefer_collection_literal_peer_context<'db>(
+fn collection_literal_expected_type<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     tcx: TypeContext<'db>,
-) -> bool {
-    tcx.expected_type().is_none()
-        // Peer type context should be preferred over `list[UnspecializedTypeVar]`, which
-        // provides no useful element type.
-        || tcx
-            .expected_type()
-            .and_then(|annotation| annotation.class_specialization(db, env))
-            .is_some_and(|(_, specialization)| {
-                specialization
-                    .types(db)
-                    .iter()
-                    .all(|ty| *ty == Type::Dynamic(DynamicType::UnspecializedTypeVar))
-            })
+) -> Option<Type<'db>> {
+    let expected = tcx.expected_type()?;
+    // A context such as `list[UnspecializedTypeVar]` provides no useful element type.
+    if let Some((_, specialization)) = expected.class_specialization(db, env)
+        && specialization
+            .types(db)
+            .iter()
+            .all(|ty| *ty == Type::Dynamic(DynamicType::UnspecializedTypeVar))
+    {
+        return None;
+    }
+    Some(expected)
 }
 
 /// An iterator over arguments to a functional call.
