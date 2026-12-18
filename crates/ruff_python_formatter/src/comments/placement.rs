@@ -1936,18 +1936,22 @@ fn handle_comprehension_comment<'a>(
     comment: DecoratedComment<'a>,
     context: &CommentPlacementContext,
 ) -> CommentPlacement<'a> {
-    // Before the target, end-of-line comments belong to `async for` or `for`.
-    // Own-line comments already lead the target by default.
+    // End-of-line comments after `async` or `for` belong to the comprehension.
+    // After an opening parenthesis, they lead the target just like own-line comments.
     // ```python
     // [
     //     a
     //     for  # attach as dangling on the comprehension
     //     # leading on b
-    //     b in c
+    //     (  # also leading on b
+    //         b
+    //     ) in c
     // ]
     // ```
     if comment.preceding_node().is_none() {
-        return if comment.line_position().is_end_of_line() {
+        return if comment.line_position().is_end_of_line()
+            && !context.has_open_paren_before(&comment)
+        {
             CommentPlacement::dangling(comment.enclosing_node(), comment)
         } else {
             CommentPlacement::Default(comment)

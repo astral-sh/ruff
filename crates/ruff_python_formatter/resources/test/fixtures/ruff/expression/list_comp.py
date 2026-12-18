@@ -142,6 +142,15 @@ y = [
     (condition)
 ]
 
+[
+    x
+    for
+    # outside
+    (  # inside
+        x
+    ) in items
+]
+
 # Tuple target:
 y = [
     a
