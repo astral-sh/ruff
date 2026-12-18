@@ -7175,6 +7175,31 @@ def check_pair(fallback: tuple[object, object]) -> None:
     pair("a")  # error: [invalid-argument-type]
 ```
 
+## Chaining generic callbacks
+
+When we pass the result of each callback to the next, we need a specialization of each callback that
+works for both its input and its output.
+
+```py
+from typing import Callable, TypeVar
+
+A = TypeVar("A", str, object)
+B = TypeVar("B", bound=str | bytes)
+C = TypeVar("C")
+T = TypeVar("T")
+
+def identity(x: T) -> T:
+    return x
+
+def pipe(x: A, f: Callable[[A], B], g: Callable[[B], C], h: Callable[[C], bytes]) -> bytes:
+    return h(g(f(x)))
+
+pipe("ok", identity, identity, str.encode)  # ok
+# TODO: Reject this call. Both identity calls pass the bytes through unchanged,
+# so str.encode receives bytes. No specialization satisfies bytes ≤ A ≤ B ≤ C ≤ str.
+pipe(b"no", identity, identity, str.encode)
+```
+
 ## Independent constrained callbacks
 
 When we pass in independent callbacks, which use different unrelated typevars, the solution we
