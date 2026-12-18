@@ -3408,6 +3408,7 @@ dependencies = [
  "clap",
  "countme",
  "datatest-stable",
+ "indexmap",
  "insta",
  "itertools 0.15.0",
  "mdtest",

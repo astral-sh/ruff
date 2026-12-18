@@ -102,15 +102,36 @@ of a heading to run a single scenario.
 - A `toml` block sets formatter options for the section and its subsections. A child section can
     replace those settings. Write option names in kebab-case, as in `ruff.toml`. For example,
     [lazy_imports.md](resources/mdtest/statement/lazy_imports.md) sets `target-version = "3.15"`
-    to test lazy imports. Each example supports one configuration.
-    To check two line widths, repeat the example under two headings with separate `toml` blocks.
-- By default, tests run in both stable and preview mode. The snapshot includes a diff only when
-    the styles differ. Set `preview = "disabled"` to run only stable or `preview = "enabled"` to
-    run only preview.
+    to test lazy imports.
+- By default, each case runs in both stable and preview mode. The snapshot includes a diff only
+    when the styles differ. Set `preview = "disabled"` to run only stable or `preview = "enabled"`
+    to run only preview. A case can override the section's `preview` setting.
 - Use `<RANGE_START>` and `<RANGE_END>` to mark a [selection](resources/mdtest/range_formatting.md).
     The snapshot covers the entire example so changes outside the selection are visible.
 - If a docstring contains a Markdown example fenced with three backticks, use four backticks
     around the Python block. Generated snapshots choose a long enough fence automatically.
+
+**Multiple cases** To check the same example with different options, give each `[[case]]` in
+the `toml` block a unique name. Options before the first `[[case]]` apply to every case unless
+overridden. Ruff runs only the listed cases. Here, both cases prefer single quotes, and each
+sets its own line width.
+
+```toml
+quote-style = "single"
+
+[[case]]
+name = "narrow"
+line-width = 60
+
+[[case]]
+name = "wide"
+line-width = 88
+```
+
+Each example still has at most one snapshot. If all cases agree, the usual rules apply.
+When they differ, the snapshot groups identical outputs under their case names and omits
+cases that leave the input unchanged. For example, in [quote_style.md](resources/mdtest/expression/quote_style.md),
+`--- single, preserve` means both cases produce the code that follows.
 
 **Tests** Running the entire ruff test suite is slow, `cargo test -p ruff_python_formatter` is a
 lot faster. We use [insta](https://insta.rs/) to create snapshots of all tests in
