@@ -739,7 +739,8 @@ mod indexed {
 
             // SAFETY: By the `IndexedNodes` safety invariant, this is the exact exposed address and
             // root-node kind recorded from the same node after `parsed` reached its stable address.
-            // `self` keeps the AST alive and immutable for the returned reference's lifetime.
+            // Borrowing `self` keeps the node alive at that address for the lifetime of the
+            // shared reference. Updating its atomic node index changes neither address nor kind.
             unsafe {
                 AnyRootNodeRef::from_raw_parts(
                     kind,
