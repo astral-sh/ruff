@@ -1,9 +1,16 @@
----
-source: crates/ruff_python_formatter/tests/fixtures.rs
-input_file: crates/ruff_python_formatter/resources/test/fixtures/ruff/stub_files/blank_line_after_nested_stub_class.pyi
----
-## Input
-```python
+# Blank lines after nested classes in stubs
+
+```toml
+preview = "enabled"
+```
+
+## Following definitions and clauses
+
+Two undecorated classes with ellipsis bodies can occupy consecutive lines. After a
+multiline nested class, Ruff inserts a blank line even when the next line starts a
+new clause, such as `else` or `except`.
+
+```pyi
 class Top1:
     pass
 class Top2:
@@ -189,24 +196,7 @@ class Eof:
         pass
 ```
 
-## Outputs
-### Output 1
-```
-indent-style               = space
-line-width                 = 88
-indent-width               = 4
-quote-style                = Double
-line-ending                = LineFeed
-magic-trailing-comma       = Respect
-docstring-code             = Disabled
-docstring-code-line-width  = "dynamic"
-preview                    = Enabled
-target_version             = 3.11
-source_type                = Stub
-nested-string-quote-style  = alternating
-```
-
-```python
+```snapshot
 class Top1:
     pass
 
@@ -414,4 +404,46 @@ foo = 1
 class Eof:
     class Nested:
         pass
+```
+
+## Trailing comments at the end of the file
+
+Ruff keeps one blank line between the last class and the module-level comment and
+removes the blank lines after the comment.
+
+```pyi
+# A separate file to test out the behavior when there are a mix of blank lines
+# and comments at EOF just after a nested stub class.
+
+class Top:
+    class Nested1:
+        class Nested12:
+            pass
+        # comment
+    class Nested2:
+        pass
+
+
+
+# comment
+
+
+
+```
+
+```snapshot
+# A separate file to test out the behavior when there are a mix of blank lines
+# and comments at EOF just after a nested stub class.
+
+class Top:
+    class Nested1:
+        class Nested12:
+            pass
+
+        # comment
+
+    class Nested2:
+        pass
+
+# comment
 ```

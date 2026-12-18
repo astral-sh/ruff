@@ -1,9 +1,9 @@
----
-source: crates/ruff_python_formatter/tests/fixtures.rs
-input_file: crates/ruff_python_formatter/resources/test/fixtures/ruff/statement/ellipsis.pyi
----
-## Input
-```python
+# Ellipsis bodies in stubs
+
+Ruff puts a lone ellipsis on the same line as the clause header. A trailing comment can
+move with the ellipsis, but a comment on its own line keeps the body on separate lines.
+
+```pyi
 """Compound statements with no body should be written on one line."""
 
 if True:
@@ -112,8 +112,7 @@ finally:
     ...  # comment
 ```
 
-## Output
-```python
+```snapshot
 """Compound statements with no body should be written on one line."""
 
 if True: ...
