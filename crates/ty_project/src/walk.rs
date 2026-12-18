@@ -56,7 +56,7 @@ impl<'a> ProjectFilesFilter<'a> {
             GlobFilterCheckMode::Adhoc => {}
         }
 
-        let mut roots = self.included_paths;
+        let roots = self.included_paths;
         if let [root] = roots {
             let relative = path.strip_prefix(root).ok()?;
             return Some(if relative.as_str().is_empty() && !self.force_exclude {
@@ -66,20 +66,28 @@ impl<'a> ProjectFilesFilter<'a> {
             });
         }
 
-        match roots.binary_search_by(|root| root.as_path().cmp(path)) {
+        // An exact match takes precedence over an included parent directory.
+        let earlier = match roots.binary_search_by(|root| root.as_path().cmp(path)) {
             Ok(_) if !self.force_exclude => return Some(CheckPathMatch::Full),
             Ok(_) => return Some(CheckPathMatch::Partial),
-            Err(0) => return None,
-            Err(i) if path.starts_with(&roots[i - 1]) => return Some(CheckPathMatch::Partial),
-            Err(i) => roots = &roots[..i],
+            Err(i) => &roots[..i],
+        };
+
+        // A directory sorts before all its descendants. For non-overlapping roots,
+        // only the root immediately before `path` can contain it.
+        let (previous, mut candidates) = earlier.split_last()?;
+        if path.starts_with(previous) {
+            return Some(CheckPathMatch::Partial);
         }
 
         // With roots `a` and `a/b`, the predecessor of `a/c` is `a/b`, but `a` covers both.
+        // Each successive ancestor sorts before the last, so we can narrow the search
+        // to the roots before the last insertion point.
         for ancestor in path.ancestors().skip(1) {
-            match roots.binary_search_by(|root| root.as_path().cmp(ancestor)) {
+            match candidates.binary_search_by(|root| root.as_path().cmp(ancestor)) {
                 Ok(_) => return Some(CheckPathMatch::Partial),
                 Err(0) => break,
-                Err(i) => roots = &roots[..i],
+                Err(i) => candidates = &candidates[..i],
             }
         }
         None

@@ -139,10 +139,6 @@ pub enum ProjectIndexing {
     Disabled,
 }
 
-/// The paths passed to `ty check`, sorted by path component.
-#[derive(Debug, Clone, PartialEq, Eq, get_size2::GetSize)]
-pub struct ExplicitCheckPaths(Box<[SystemPathBuf]>);
-
 /// A progress reporter.
 pub trait ProgressReporter: Send + Sync {
     /// Initialize the reporter with the number of files.
@@ -630,7 +626,7 @@ impl Project {
         removed
     }
 
-    pub fn set_included_paths(self, db: &mut dyn Db, mut paths: Vec<SystemPathBuf>) {
+    pub fn set_included_paths(self, db: &mut dyn Db, paths: Vec<SystemPathBuf>) {
         tracing::debug!("Setting included paths: {paths}", paths = paths.len());
 
         self.set_indexing(
@@ -638,8 +634,7 @@ impl Project {
             if paths.is_empty() {
                 ProjectIndexing::ProjectRoot
             } else {
-                paths.sort_unstable();
-                ProjectIndexing::Paths(ExplicitCheckPaths(paths.into_boxed_slice()))
+                ProjectIndexing::Paths(ExplicitCheckPaths::new(paths))
             },
         );
     }
@@ -670,7 +665,7 @@ impl Project {
         self.force_exclude_flag(db)
     }
 
-    /// Returns the paths that should be checked.
+    /// Returns the paths that should be checked, sorted by path component.
     ///
     /// The default is to check the entire project in which case this method returns
     /// the project root. However, users can specify to only check specific sub-folders or
@@ -905,6 +900,17 @@ impl Project {
             .chain(uv_diagnostic)
             .chain(baseline::settings_diagnostic(db))
             .collect()
+    }
+}
+
+/// The paths passed to `ty check`, sorted by path component.
+#[derive(Debug, Clone, PartialEq, Eq, get_size2::GetSize)]
+pub struct ExplicitCheckPaths(Box<[SystemPathBuf]>);
+
+impl ExplicitCheckPaths {
+    fn new(mut paths: Vec<SystemPathBuf>) -> Self {
+        paths.sort_unstable();
+        Self(paths.into_boxed_slice())
     }
 }
 
@@ -1421,6 +1427,30 @@ mod tests {
                 literal_match: Some(true)
             }
         );
+    }
+
+    #[test]
+    fn explicit_check_paths_match_by_component() {
+        let root = SystemPathBuf::from("/project");
+        let mut db = TestDb::new(ProjectMetadata::new("test", root.clone()));
+        let project = db.project();
+        project.set_included_paths(
+            &mut db,
+            vec![root.join("a-b"), root.join("a/b"), root.join("a")],
+        );
+
+        assert_eq!(
+            project.included_paths_or_root(&db),
+            [root.join("a"), root.join("a/b"), root.join("a-b")]
+        );
+        let included = |path: &str| {
+            project
+                .is_file_included(&db, &root.join(path))
+                .is_included()
+        };
+        assert!(included("a/c.py"));
+        assert!(included("a-b/c.py"));
+        assert!(!included("a-bc/c.py"));
     }
 
     #[test]
