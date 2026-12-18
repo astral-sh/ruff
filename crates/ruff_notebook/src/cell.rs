@@ -51,12 +51,10 @@ impl Cell {
         }
     }
 
-    /// Return `true` if it's a valid code cell.
+    /// Returns whether to include this cell in the notebook's Python source.
     ///
-    /// A valid code cell is a cell where:
-    /// 1. The cell type is [`Cell::Code`]
-    /// 2. The source doesn't contain a cell magic
-    /// 3. If the language id is set, it should be `python`
+    /// We skip non-code cells, cells marked as another language by VS Code, and
+    /// cells that start with an unsupported magic.
     pub(crate) fn is_valid_python_code_cell(&self) -> bool {
         let source = match self {
             Cell::Code(cell)
@@ -70,17 +68,15 @@ impl Cell {
             }
             _ => return false,
         };
-        // Ignore cells containing cell magic as they act on the entire cell
-        // as compared to line magic which acts on a single line.
         !match source {
             SourceValue::String(string) => Self::is_magic_cell(string.lines()),
             SourceValue::StringArray(string_array) => {
-                Self::is_magic_cell(string_array.iter().map(String::as_str))
+                Self::is_magic_cell(string_array.iter().flat_map(|chunk| chunk.lines()))
             }
         }
     }
 
-    /// Returns `true` if a cell should be ignored due to the use of cell magics.
+    /// Returns whether an automagic or cell magic prevents analyzing the cell as Python.
     fn is_magic_cell<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
         let mut lines = lines.peekable();
 
@@ -201,17 +197,13 @@ impl Cell {
             }
         }
 
-        // Detect cell magics (which operate on multiple lines).
-        lines.any(|line| {
-            let Some(first) = line.split_whitespace().next() else {
-                return false;
-            };
-            if first.len() < 2 {
-                return false;
-            }
-            let Some(command) = first.strip_prefix("%%") else {
-                return false;
-            };
+        // A cell magic like `%%time` can wrap another magic like `%%bash`. Once the
+        // Python body starts, a line beginning with `%%` can be part of a multiline string.
+        let mut cell_magics = lines
+            .filter_map(|line| line.split_whitespace().next())
+            .map_while(|first| first.strip_prefix("%%"));
+
+        cell_magics.any(|command| {
             // These cell magics are special in that the lines following them are valid
             // Python code and the variables defined in that scope are available to the
             // rest of the notebook.
