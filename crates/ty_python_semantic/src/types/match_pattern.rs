@@ -19,6 +19,7 @@ use crate::types::equality::{
 use crate::types::set_theoretic::RecursivelyDefined;
 use crate::types::signatures::CallableSignature;
 use crate::types::tuple::TupleType;
+use crate::types::visitor::any_over_type;
 use crate::types::{
     CallableType, ClassBase, ClassLiteral, CycleDetector, EnumLiteralType, IntersectionBuilder,
     IntersectionType, KnownClass, Parameter, Parameters, Signature, SpecialFormType, Type,
@@ -1257,6 +1258,16 @@ fn exact_tuple_sequence_pattern_fallthrough_type<'db>(
     let Some(tuple) = tuple.as_fixed_length() else {
         return Ok(None);
     };
+    // Expanding gradual elements that contain unresolved type variables or inference
+    // `Unknown` can create a combinatorial set of tuple alternatives. Explicit `Any`
+    // elements are safe to expand because they retain the existing wildcard behavior.
+    if tuple.all_elements().iter().any(|element| {
+        any_over_type(db, env, *element, true, |ty| {
+            ty.is_unknown() || ty.as_typevar().is_some()
+        })
+    }) {
+        return Ok(None);
+    }
     if tuple.len() != kind.patterns.len() {
         return Ok(Some(subject_ty));
     }
