@@ -409,6 +409,17 @@ def default_arg_comments(
 ):
     print(a, b, c, d)
 
+def comment_before_equals(
+    x
+    # comment
+    = 1,
+    y
+    # before
+    =  # after
+    2,
+):
+    pass
+
 def default_arg_comments2(#
         x: int#=
         = #
