@@ -110,6 +110,8 @@ of a heading to run a single scenario.
     Set `preview = "disabled"` for stable only or `preview = "enabled"` for preview only.
 - Use `<RANGE_START>` and `<RANGE_END>` to mark a [selection](resources/mdtest/range_formatting.md).
     The snapshot covers the entire example so changes outside the selection are visible.
+    You can mark several selections in one example. If two selections expand to the same edit,
+    the runner applies it once. Put selections with different, overlapping edits in separate blocks.
 - The newline before the closing fence is part of the input. To test a file
     [without a trailing newline](resources/mdtest/trailing_newline.md), add
     `{data-mdtest-trailing-newline="false"}` after the language on the opening fence and leave

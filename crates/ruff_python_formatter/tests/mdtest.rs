@@ -1,5 +1,4 @@
 use std::borrow::Cow;
-use std::ops::Range;
 
 use anyhow::Context;
 use datatest_stable::Utf8Path;
@@ -18,7 +17,7 @@ use ruff_python_formatter::{
     PyFormatOptions, QuoteStyle, format_module_source, format_range,
 };
 use ruff_source_file::OneIndexed;
-use ruff_text_size::{TextRange, TextSize};
+use ruff_text_size::{TextLen, TextRange, TextSize};
 use rustc_hash::FxHashSet;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
@@ -165,10 +164,12 @@ fn format_example(
     options: &PyFormatOptions,
     name: Option<&str>,
 ) -> Result<String, Failure> {
-    let (mut output, errors) =
-        catch_unwind(|| format_file(source, options, path)).map_err(|error| {
+    let (mut output, errors) = catch_unwind(|| format_file(source, options, path))
+        .map_err(|panic| anyhow::anyhow!("{panic}"))
+        .flatten()
+        .map_err(|error| {
             let label = mode_label(name, options.preview());
-            Failure::new(format_args!("Case `{label}` {error}"))
+            Failure::new(format_args!("Case `{label}`: {error}"))
         })?;
     if !errors.is_empty() {
         output.push_str("\nNew unsupported syntax errors\n");
@@ -181,66 +182,74 @@ fn format_file(
     source: &str,
     options: &PyFormatOptions,
     input_path: &Utf8Path,
-) -> (String, Vec<Diagnostic>) {
+) -> anyhow::Result<(String, Vec<Diagnostic>)> {
     let (unformatted, formatted_code) = if source.contains("<RANGE_START>") {
-        let mut content = source.to_string();
-        let without_markers = content
-            .replace("<RANGE_START>", "")
-            .replace("<RANGE_END>", "");
-
-        while let Some(range_start_marker) = content.find("<RANGE_START>") {
-            // Remove the start marker
-            content.replace_range(
-                range_start_marker..range_start_marker + "<RANGE_START>".len(),
-                "",
-            );
-
-            let range_end_marker = content[range_start_marker..]
-                .find("<RANGE_END>")
-                .expect("Matching <RANGE_END> marker for <RANGE_START> to exist")
-                + range_start_marker;
-
-            content.replace_range(range_end_marker..range_end_marker + "<RANGE_END>".len(), "");
-
-            // Replace all other markers to get a valid Python input
-            let format_input = content
-                .replace("<RANGE_START>", "")
-                .replace("<RANGE_END>", "");
-
-            let range = TextRange::new(
-                TextSize::try_from(range_start_marker).unwrap(),
-                TextSize::try_from(range_end_marker).unwrap(),
-            );
-
-            let formatted =
-                format_range(&format_input, range, options.clone()).unwrap_or_else(|err| {
-                    panic!(
-                        "Range-formatting of {input_path} to succeed but encountered error {err}",
-                    )
-                });
-
-            content.replace_range(
-                Range::<usize>::from(formatted.source_range()),
-                formatted.as_code(),
-            );
-        }
-
-        (Cow::Owned(without_markers), content)
+        let (input, ranges) = extract_ranges(source)?;
+        let output = format_ranges(&input, &ranges, options)?;
+        (Cow::Owned(input), output)
     } else {
-        let printed = format_module_source(source, options.clone()).unwrap_or_else(|err| {
-            panic!("Formatting `{input_path} was expected to succeed but it failed: {err}")
-        });
-        let formatted_code = printed.into_code();
-
+        let formatted_code = format_module_source(source, options.clone())?.into_code();
         ensure_stability_when_formatting_twice(&formatted_code, options, input_path);
-
         (Cow::Borrowed(source), formatted_code)
     };
 
     let unsupported_syntax_errors =
         ensure_unchanged_ast(&unformatted, &formatted_code, options, input_path);
 
-    (formatted_code, unsupported_syntax_errors)
+    Ok((formatted_code, unsupported_syntax_errors))
+}
+
+/// Removes the markers and records each selection's offsets in the resulting Python source.
+fn extract_ranges(mut source: &str) -> anyhow::Result<(String, Vec<TextRange>)> {
+    let mut input = String::with_capacity(source.len());
+    let mut ranges = Vec::new();
+    while let Some((before, rest)) = source.split_once("<RANGE_START>") {
+        let (selection, after) = rest
+            .split_once("<RANGE_END>")
+            .context("Missing <RANGE_END> after <RANGE_START>")?;
+        anyhow::ensure!(
+            !selection.contains("<RANGE_START>"),
+            "Selections cannot be nested"
+        );
+        input.push_str(before);
+        ranges.push(TextRange::at(input.text_len(), selection.text_len()));
+        input.push_str(selection);
+        source = after;
+    }
+    input.push_str(source);
+    Ok((input, ranges))
+}
+
+fn format_ranges(
+    source: &str,
+    ranges: &[TextRange],
+    options: &PyFormatOptions,
+) -> anyhow::Result<String> {
+    // All edits refer to the same marker-free source, even if an earlier edit changes its length.
+    let mut edits = Vec::new();
+    for &range in ranges {
+        let edit = format_range(source, range, options.clone())?;
+        if !edit.source_range().is_empty() || !edit.as_code().is_empty() {
+            edits.push(edit);
+        }
+    }
+
+    // Selections in the same statement can expand to exactly the same edit.
+    edits.dedup();
+    let mut output = String::with_capacity(source.len());
+    let mut offset = TextSize::ZERO;
+    for edit in edits {
+        let range = edit.source_range();
+        anyhow::ensure!(
+            range.start() >= offset,
+            "Selections expand to overlapping edits. Put them in separate code blocks."
+        );
+        output.push_str(&source[TextRange::new(offset, range.start())]);
+        output.push_str(edit.as_code());
+        offset = range.end();
+    }
+    output.push_str(&source[offset.to_usize()..]);
+    Ok(output)
 }
 
 fn render_errors(errors: &[Diagnostic]) -> String {
