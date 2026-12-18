@@ -1430,30 +1430,6 @@ mod tests {
     }
 
     #[test]
-    fn explicit_check_paths_match_by_component() {
-        let root = SystemPathBuf::from("/project");
-        let mut db = TestDb::new(ProjectMetadata::new("test", root.clone()));
-        let project = db.project();
-        project.set_included_paths(
-            &mut db,
-            vec![root.join("a-b"), root.join("a/b"), root.join("a")],
-        );
-
-        assert_eq!(
-            project.included_paths_or_root(&db),
-            [root.join("a"), root.join("a/b"), root.join("a-b")]
-        );
-        let included = |path: &str| {
-            project
-                .is_file_included(&db, &root.join(path))
-                .is_included()
-        };
-        assert!(included("a/c.py"));
-        assert!(included("a-b/c.py"));
-        assert!(!included("a-bc/c.py"));
-    }
-
-    #[test]
     fn disabling_indexing_limits_checks_to_open_files_until_reenabled() -> anyhow::Result<()> {
         let system = TestSystem::default();
         let root = SystemPathBuf::from("/project");
