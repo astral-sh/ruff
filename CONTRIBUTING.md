@@ -335,6 +335,17 @@ max-line-length = 100
 
 Mdtests are run as part of a normal `cargo test` invocation as part of the `ruff_mdtest` crate.
 
+#### Testing trailing newlines
+
+Mdtest keeps the newline before the closing fence. An empty block represents an empty file.
+One blank line between the fences represents a file containing just `\n`.
+
+To test a file without a trailing newline, add `{data-mdtest-trailing-newline="false"}` to the
+opening fence of its last block, as in the
+[W292 tests](https://github.com/astral-sh/ruff/blob/main/crates/ruff_linter/resources/mdtest/pycodestyle/missing-newline-at-end-of-file.md).
+Write the attribute without spaces around `=` and put the closing fence immediately after the
+last nonempty line.
+
 #### Testing preview behavior
 
 Ruff runs each mdtest in both stable and preview mode unless its TOML configuration sets

@@ -92,14 +92,12 @@ fn format_cases(
     input: &str,
     cases: &[ResolvedCase<'_>],
 ) -> Result<String, Failure> {
-    // mdtest strips exactly one newline before each closing fence.
-    let source = format!("{input}\n");
     let mut outputs = IndexMap::<String, Vec<Cow<'_, str>>>::new();
     for case in cases {
-        let output = format_example(path, &source, &case.options, case.name)?;
+        let output = format_example(path, input, &case.options, case.name)?;
         if case.compare_preview {
             let options = case.options.clone().with_preview(PreviewMode::Enabled);
-            let preview = format_example(path, &source, &options, case.name)?;
+            let preview = format_example(path, input, &options, case.name)?;
             if output != preview {
                 outputs
                     .entry(output)
@@ -131,7 +129,7 @@ fn format_cases(
     Ok(outputs
         .into_iter()
         .map(|(output, names)| format!("--- {}\n{output}", names.join(", ")))
-        .join("\n\n"))
+        .join("\n"))
 }
 
 fn mode_label(name: Option<&str>, mode: PreviewMode) -> Cow<'static, str> {
@@ -173,9 +171,6 @@ fn format_example(
     if !errors.is_empty() {
         output.push_str("\nNew unsupported syntax errors\n");
         output.push_str(&render_errors(&errors));
-    }
-    if output.ends_with('\n') {
-        output.pop();
     }
     Ok(output)
 }
