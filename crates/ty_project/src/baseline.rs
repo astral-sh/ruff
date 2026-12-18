@@ -68,6 +68,7 @@
 use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ops::Range;
+use std::sync::Arc;
 
 use anyhow::Context;
 use compact_str::CompactString;
@@ -195,14 +196,21 @@ fn baseline(db: &dyn Db, file: File) -> Option<FileBaseline<'_>> {
     let project = db.project();
     let path = project.settings(db).baseline()?;
 
-    let Ok(Some(baseline)) = baselines(db) else {
-        return None;
-    };
-    let entries = baseline.for_file(db, file)?;
+    let entries = baseline_entries(db, file)?;
     Some(FileBaseline {
         display_path: path.strip_prefix(project.root(db)).unwrap_or(path),
         entries,
     })
+}
+
+/// Let Salsa reuse a file's diagnostics when only other files' baseline entries changed.
+#[salsa::tracked(returns(as_deref), heap_size = ruff_memory_usage::heap_size)]
+fn baseline_entries(db: &dyn Db, file: File) -> Option<Arc<[BaselineEntry]>> {
+    let Ok(Some(baseline)) = baselines(db) else {
+        return None;
+    };
+    let path = project_relative_path(db, file)?;
+    baseline.files.get(path).cloned()
 }
 
 /// Loads and validates the configured baseline.
@@ -245,7 +253,7 @@ fn baselines(db: &dyn Db) -> Result<Option<BaselineFile>, Error> {
     Ok(Some(baseline))
 }
 
-type BaselineFiles = BTreeMap<SystemPathBuf, Box<[BaselineEntry]>>;
+type BaselineFiles = BTreeMap<SystemPathBuf, Arc<[BaselineEntry]>>;
 
 /// The project-wide diagnostic baseline as stored in JSON.
 #[derive(Debug, Clone, Eq, PartialEq, Serialize, Deserialize, get_size2::GetSize)]
@@ -295,11 +303,6 @@ fn deserialize_files<'de, D: Deserializer<'de>>(
 }
 
 impl BaselineFile {
-    fn for_file(&self, db: &dyn Db, file: File) -> Option<&[BaselineEntry]> {
-        let path = project_relative_path(db, file)?;
-        self.files.get(path).map(Box::as_ref)
-    }
-
     /// Builds a baseline and returns the diagnostics it cannot record.
     fn from_diagnostics(db: &dyn Db, mut diagnostics: Vec<Diagnostic>) -> (Self, Vec<Diagnostic>) {
         let mut by_file = FxHashMap::default();
