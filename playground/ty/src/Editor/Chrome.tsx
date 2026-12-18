@@ -8,12 +8,13 @@ import {
   useState,
 } from "react";
 import {
+  type DiagnosticDetailLocation,
   ErrorMessage,
   HorizontalResizeHandle,
   Theme,
   VerticalResizeHandle,
 } from "shared";
-import { FileHandle, Hint, Workspace } from "ty_wasm";
+import { type DiagnosticTag, FileHandle, Hint, Workspace } from "ty_wasm";
 import {
   Panel,
   Group as PanelGroup,
@@ -25,10 +26,7 @@ import SecondaryPanel, {
   SecondaryPanelResult,
   SecondaryTool,
 } from "./SecondaryPanel";
-import Diagnostics, {
-  type Diagnostic,
-  type DiagnosticLocation,
-} from "./Diagnostics";
+import Diagnostics, { type Diagnostic } from "./Diagnostics";
 import VendoredFileBanner from "./VendoredFileBanner";
 import type { FileId, PlaygroundSession, ReadonlyFiles } from "../Playground";
 import type { EditorHandle } from "./Editor";
@@ -128,7 +126,7 @@ export default function Chrome({
     editorRef.current = handle;
   }, []);
 
-  const handleGoTo = useCallback((location: DiagnosticLocation) => {
+  const handleGoTo = useCallback((location: DiagnosticDetailLocation) => {
     editorRef.current?.goToLocation(location);
   }, []);
 
@@ -173,7 +171,7 @@ export default function Chrome({
           <PanelGroup
             id="main-group"
             orientation="horizontal"
-            className="h-full"
+            className="grow min-h-0"
           >
             <Panel id="main" minSize={100}>
               <PanelGroup
@@ -194,6 +192,18 @@ export default function Chrome({
                       onBackToUserFile={handleBackToUserFile}
                     />
                   )}
+                  {files.currentVendoredFile == null &&
+                    selectedFileName === "ty.json" &&
+                    session.hasConfigurationFile() && (
+                      <div
+                        role="status"
+                        className="bg-amber-50 dark:bg-amber-900 px-3 py-2 border-b border-amber-200 dark:border-amber-700 text-sm text-amber-900 dark:text-amber-100"
+                      >
+                        <code>ty.json</code> is ignored while{" "}
+                        <code>ty.toml</code> or <code>pyproject.toml</code>{" "}
+                        exists.
+                      </div>
+                    )}
                   <Editor
                     theme={theme}
                     visible={true}
@@ -332,8 +342,10 @@ function useCheckResult(
       const serializedDiagnostics = diagnostics.map((diagnostic) => ({
         id: diagnostic.id(),
         message: diagnostic.message(),
+        annotations: diagnostic.annotations(workspace),
         subDiagnostics: diagnostic.subDiagnostics(workspace),
         severity: diagnostic.severity(),
+        tags: diagnostic.tags() as DiagnosticTag[],
         range: diagnostic.toRange(workspace) ?? null,
         textRange: diagnostic.textRange() ?? null,
         raw: diagnostic,
@@ -355,7 +367,7 @@ function useCheckResult(
     }
     // Monaco document edits mutate the workspace in place. The deferred
     // revision is an invalidation token for this memoized check.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
+    // oxlint-disable-next-line react/exhaustive-deps
   }, [
     files,
     workspace,

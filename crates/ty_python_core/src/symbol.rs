@@ -3,6 +3,7 @@ use hashbrown::hash_table::Entry;
 use ruff_index::{IndexVec, newtype_index};
 use ruff_python_ast::name::Name;
 use rustc_hash::FxHasher;
+use std::borrow::Cow;
 use std::hash::{Hash as _, Hasher as _};
 use std::ops::{Deref, DerefMut};
 
@@ -12,7 +13,7 @@ use std::ops::{Deref, DerefMut};
 pub struct ScopedSymbolId;
 
 /// A symbol in a given scope.
-#[derive(Debug, Clone, PartialEq, Eq, get_size2::GetSize, salsa::Update)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, get_size2::GetSize)]
 pub struct Symbol {
     name: Name,
     flags: SymbolFlags,
@@ -29,7 +30,7 @@ bitflags! {
     ///
     /// See the doc-comment at the top of [`super::use_def`] for explanations of what it
     /// means for a symbol to be *bound* as opposed to *declared*.
-    #[derive(Copy, Clone, Debug, Eq, PartialEq)]
+    #[derive(Copy, Clone, Debug, Eq, PartialEq, Hash)]
     struct SymbolFlags: u8 {
         const IS_USED               = 1 << 0;
         const IS_BOUND              = 1 << 1;
@@ -39,13 +40,14 @@ bitflags! {
         /// true if the symbol is assigned more than once, or if it is assigned even though it is already in use
         const IS_REASSIGNED         = 1 << 5;
         const IS_PARAMETER          = 1 << 6;
+        const HAS_SCOPE_DECLARATION = 1 << 7;
     }
 }
 
 impl get_size2::GetSize for SymbolFlags {}
 
 impl Symbol {
-    pub const fn new(name: Name) -> Self {
+    pub(crate) const fn new(name: Name) -> Self {
         Self {
             name,
             flags: SymbolFlags::empty(),
@@ -79,6 +81,11 @@ impl Symbol {
     /// Is the symbol `nonlocal` its containing scope?
     pub fn is_nonlocal(&self) -> bool {
         self.flags.contains(SymbolFlags::MARKED_NONLOCAL)
+    }
+
+    /// Returns whether a `global` or `nonlocal` statement makes this symbol refer to another scope.
+    pub fn has_scope_declaration(&self) -> bool {
+        self.flags.contains(SymbolFlags::HAS_SCOPE_DECLARATION)
     }
 
     /// Is the symbol defined in this scope, vs referring to some enclosing scope?
@@ -117,7 +124,7 @@ impl Symbol {
         self.flags.contains(SymbolFlags::IS_REASSIGNED)
     }
 
-    pub fn is_parameter(&self) -> bool {
+    pub(crate) fn is_parameter(&self) -> bool {
         self.flags.contains(SymbolFlags::IS_PARAMETER)
     }
 
@@ -127,6 +134,10 @@ impl Symbol {
 
     pub(super) fn mark_nonlocal(&mut self) {
         self.insert_flags(SymbolFlags::MARKED_NONLOCAL);
+    }
+
+    pub(super) fn mark_scope_declaration(&mut self) {
+        self.insert_flags(SymbolFlags::HAS_SCOPE_DECLARATION);
     }
 
     pub(super) fn mark_bound(&mut self) {
@@ -154,17 +165,94 @@ impl Symbol {
     }
 }
 
+/// Map from symbol name to its ID.
+///
+/// Uses a hash table to avoid storing the name twice.
+#[derive(Debug, Default, get_size2::GetSize)]
+struct SymbolReverseTable(hashbrown::HashTable<ScopedSymbolId>);
+
+impl SymbolReverseTable {
+    fn symbol_id(
+        &self,
+        symbols: &IndexVec<ScopedSymbolId, Symbol>,
+        name: &str,
+    ) -> Option<ScopedSymbolId> {
+        self.0
+            .find(Self::hash_name(name), |id| symbols[*id].name == name)
+            .copied()
+    }
+
+    fn entry<'a>(
+        &'a mut self,
+        symbols: &IndexVec<ScopedSymbolId, Symbol>,
+        name: &Name,
+    ) -> Entry<'a, ScopedSymbolId> {
+        self.0.entry(
+            Self::hash_name(name),
+            |id| &symbols[*id].name == name,
+            |id| Self::hash_name(&symbols[*id].name),
+        )
+    }
+
+    fn shrink_to_fit(&mut self, symbols: &IndexVec<ScopedSymbolId, Symbol>) {
+        self.0
+            .shrink_to_fit(|id| Self::hash_name(&symbols[*id].name));
+    }
+
+    fn hash_name(name: &str) -> u64 {
+        let mut h = FxHasher::default();
+        name.hash(&mut h);
+        h.finish()
+    }
+}
+
+/// Small scopes need no hash table. Each bucket holds a bitmap of the IDs
+/// that might match, so a collision only costs an extra name comparison.
+#[derive(Debug, Default, get_size2::GetSize)]
+struct SmallSymbolIndex([u16; 8]);
+
+impl SmallSymbolIndex {
+    fn bucket(name: &str) -> usize {
+        (SymbolReverseTable::hash_name(name) % 8) as usize
+    }
+
+    fn symbol_id(
+        &self,
+        symbols: &IndexVec<ScopedSymbolId, Symbol>,
+        name: &str,
+        bucket: usize,
+    ) -> Option<ScopedSymbolId> {
+        let mut candidates = self.0[bucket];
+        while candidates != 0 {
+            let id = ScopedSymbolId::from_u32(candidates.trailing_zeros());
+            if symbols[id].name == name {
+                return Some(id);
+            }
+            candidates &= candidates - 1;
+        }
+        None
+    }
+}
+
+#[derive(Debug, get_size2::GetSize)]
+enum SymbolIndex {
+    Small(SmallSymbolIndex),
+    Large(Box<SymbolReverseTable>),
+}
+
+impl Default for SymbolIndex {
+    fn default() -> Self {
+        Self::Small(SmallSymbolIndex::default())
+    }
+}
+
 /// The symbols of a given scope.
 ///
 /// Allows lookup by name and a symbol's ID.
 #[derive(Default, get_size2::GetSize)]
 pub(super) struct SymbolTable {
     symbols: IndexVec<ScopedSymbolId, Symbol>,
-
-    /// Map from symbol name to its ID.
-    ///
-    /// Uses a hash table to avoid storing the name twice.
-    map: hashbrown::HashTable<ScopedSymbolId>,
+    reverse: SymbolIndex,
 }
 
 impl SymbolTable {
@@ -188,20 +276,17 @@ impl SymbolTable {
 
     /// Look up the ID of a symbol by its name.
     pub(crate) fn symbol_id(&self, name: &str) -> Option<ScopedSymbolId> {
-        self.map
-            .find(Self::hash_name(name), |id| self.symbols[*id].name == name)
-            .copied()
+        match &self.reverse {
+            SymbolIndex::Small(index) => {
+                index.symbol_id(&self.symbols, name, SmallSymbolIndex::bucket(name))
+            }
+            SymbolIndex::Large(index) => index.symbol_id(&self.symbols, name),
+        }
     }
 
     /// Iterate over the symbols in this symbol table.
     pub(crate) fn iter(&self) -> std::slice::Iter<'_, Symbol> {
         self.symbols.iter()
-    }
-
-    fn hash_name(name: &str) -> u64 {
-        let mut h = FxHasher::default();
-        name.hash(&mut h);
-        h.finish()
     }
 }
 
@@ -226,28 +311,66 @@ pub(super) struct SymbolTableBuilder {
 }
 
 impl SymbolTableBuilder {
-    /// Add a new symbol to this scope or update the flags if a symbol with the same name already exists.
-    pub(super) fn add(&mut self, mut symbol: Symbol) -> (ScopedSymbolId, bool) {
-        let hash = SymbolTable::hash_name(symbol.name());
-        let entry = self.table.map.entry(
-            hash,
-            |id| &self.table.symbols[*id].name == symbol.name(),
-            |id| SymbolTable::hash_name(&self.table.symbols[*id].name),
-        );
+    pub(super) fn with_capacity(capacity: usize) -> Self {
+        Self {
+            table: SymbolTable {
+                symbols: IndexVec::with_capacity(capacity),
+                ..SymbolTable::default()
+            },
+        }
+    }
 
-        match entry {
-            Entry::Occupied(entry) => {
-                let id = *entry.get();
+    /// Reuse an existing symbol without allocating or copying its name.
+    pub(super) fn add_name(&mut self, name: &Name) -> (ScopedSymbolId, bool) {
+        self.insert(Cow::Borrowed(name), SymbolFlags::empty())
+    }
 
-                if !symbol.flags.is_empty() {
-                    self.symbols[id].flags.insert(symbol.flags);
+    /// Add a new symbol to this scope or update the flags of an existing symbol.
+    pub(super) fn add(&mut self, symbol: Symbol) -> (ScopedSymbolId, bool) {
+        self.insert(Cow::Owned(symbol.name), symbol.flags)
+    }
+
+    fn insert(&mut self, name: Cow<'_, Name>, flags: SymbolFlags) -> (ScopedSymbolId, bool) {
+        let SymbolTable { symbols, reverse } = &mut self.table;
+        let table = match reverse {
+            SymbolIndex::Small(index) => {
+                let bucket = SmallSymbolIndex::bucket(name.as_str());
+                if let Some(id) = index.symbol_id(symbols, name.as_str(), bucket) {
+                    symbols[id].flags.insert(flags);
+                    return (id, false);
                 }
 
+                if symbols.len() < u16::BITS as usize {
+                    let id = symbols.push(Symbol {
+                        name: name.into_owned(),
+                        flags,
+                    });
+                    index.0[bucket] |= 1 << id.as_u32();
+                    return (id, true);
+                }
+
+                let mut table = hashbrown::HashTable::with_capacity(symbols.len() + 1);
+                let hash = |id: &ScopedSymbolId| SymbolReverseTable::hash_name(&symbols[*id].name);
+                for (id, _) in symbols.iter_enumerated() {
+                    table.insert_unique(hash(&id), id, hash);
+                }
+                *reverse = SymbolIndex::Large(Box::new(SymbolReverseTable(table)));
+                return self.insert(name, flags);
+            }
+            SymbolIndex::Large(table) => table,
+        };
+
+        match table.entry(symbols, &name) {
+            Entry::Occupied(entry) => {
+                let id = *entry.get();
+                symbols[id].flags.insert(flags);
                 (id, false)
             }
             Entry::Vacant(entry) => {
-                symbol.name.shrink_to_fit();
-                let id = self.table.symbols.push(symbol);
+                let id = symbols.push(Symbol {
+                    name: name.into_owned(),
+                    flags,
+                });
                 entry.insert(id);
                 (id, true)
             }
@@ -257,9 +380,9 @@ impl SymbolTableBuilder {
     pub(super) fn build(self) -> SymbolTable {
         let mut table = self.table;
         table.symbols.shrink_to_fit();
-        table
-            .map
-            .shrink_to_fit(|id| SymbolTable::hash_name(&table.symbols[*id].name));
+        if let SymbolIndex::Large(reverse) = &mut table.reverse {
+            reverse.shrink_to_fit(&table.symbols);
+        }
         table
     }
 }
@@ -275,5 +398,42 @@ impl Deref for SymbolTableBuilder {
 impl DerefMut for SymbolTableBuilder {
     fn deref_mut(&mut self) -> &mut Self::Target {
         &mut self.table
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Name, Symbol, SymbolFlags, SymbolTableBuilder};
+
+    #[test]
+    fn symbol_ids_survive_collisions_and_growth() {
+        for count in [16, 17] {
+            let mut table = SymbolTableBuilder::default();
+            // Both sets exceed eight buckets, so at least two names collide.
+            let names: Vec<_> = (0..count)
+                .map(|n| Name::from(format!("α{n:02}").as_str()))
+                .collect();
+            let ids: Vec<_> = names
+                .iter()
+                .map(|name| {
+                    let (id, added) = table.add_name(name);
+                    assert!(added);
+                    id
+                })
+                .collect();
+
+            for (name, &id) in names.iter().zip(&ids) {
+                let mut symbol = Symbol::new(name.clone());
+                symbol.mark_parameter();
+                assert_eq!(table.add(symbol), (id, false));
+            }
+
+            let table = table.build();
+            assert_eq!(table.symbol_id("α99"), None);
+            for (name, id) in names.iter().zip(ids) {
+                assert_eq!(table.symbol_id(name), Some(id));
+                assert!(table.symbol(id).flags.contains(SymbolFlags::IS_PARAMETER));
+            }
+        }
     }
 }

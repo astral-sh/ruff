@@ -1,3 +1,4 @@
+use ruff_db::PythonFile;
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId, Severity};
 use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
@@ -8,9 +9,10 @@ use tracing::Level;
 pub use range::format_range;
 use ruff_formatter::prelude::*;
 use ruff_formatter::{FormatError, Formatted, PrintError, Printed, SourceCode, format, write};
+use ruff_python_ast::token::Tokens;
 use ruff_python_ast::{AnyNodeRef, Mod};
 use ruff_python_parser::{ParseError, ParseOptions, Parsed, parse};
-use ruff_python_trivia::CommentRanges;
+use ruff_python_trivia::TriviaRanges;
 use ruff_text_size::{Ranged, TextRange};
 
 use crate::comments::{
@@ -46,7 +48,7 @@ pub(crate) mod type_param;
 mod verbatim;
 
 /// 'ast is the lifetime of the source code (input), 'buf is the lifetime of the buffer (output)
-pub(crate) type PyFormatter<'ast, 'buf> = Formatter<'buf, PyFormatContext<'ast>>;
+pub(crate) type PyFormatter<'ast, 'buf, 'state> = Formatter<'buf, 'state, PyFormatContext<'ast>>;
 
 /// Rule for formatting a Python AST node.
 pub(crate) trait FormatNodeRule<N>
@@ -55,9 +57,14 @@ where
     for<'a> AnyNodeRef<'a>: From<&'a N>,
 {
     fn fmt(&self, node: &N, f: &mut PyFormatter) -> FormatResult<()> {
-        let comments = f.context().comments().clone();
-
         let node_ref = AnyNodeRef::from(node);
+        let comments = f.context().comments();
+        if !f.options().source_map_generation().is_enabled() && !comments.may_have_comment(node_ref)
+        {
+            return self.fmt_fields(node, f);
+        }
+
+        let comments = comments.clone();
         let node_comments = comments.leading_dangling_trailing(node_ref);
 
         leading_comments(node_comments.leading).fmt(f)?;
@@ -95,7 +102,7 @@ where
     fn fmt_fields(&self, item: &N, f: &mut PyFormatter) -> FormatResult<()>;
 }
 
-#[derive(Error, Debug, salsa::Update, PartialEq, Eq)]
+#[derive(Error, Debug, PartialEq, Eq)]
 pub enum FormatModuleError {
     #[error(transparent)]
     ParseError(#[from] ParseError),
@@ -139,23 +146,24 @@ pub fn format_module_source(
 ) -> Result<Printed, FormatModuleError> {
     let source_type = options.source_type();
     let parsed = parse(source, ParseOptions::from(source_type))?;
-    let comment_ranges = CommentRanges::from(parsed.tokens());
-    let formatted = format_module_ast(&parsed, &comment_ranges, source, options)?;
+    let trivia = TriviaRanges::from(parsed.tokens());
+    let formatted = format_module_ast(&parsed, &trivia, source, options)?;
     Ok(formatted.print()?)
 }
 
 pub fn format_module_ast<'a>(
     parsed: &'a Parsed<Mod>,
-    comment_ranges: &'a CommentRanges,
+    trivia: &'a TriviaRanges,
     source: &'a str,
     options: PyFormatOptions,
 ) -> FormatResult<Formatted<PyFormatContext<'a>>> {
-    format_node(parsed, comment_ranges, source, options)
+    format_node(parsed.syntax(), parsed.tokens(), trivia, source, options)
 }
 
 fn format_node<'a, N>(
-    parsed: &'a Parsed<N>,
-    comment_ranges: &'a CommentRanges,
+    syntax: &'a N,
+    tokens: &'a Tokens,
+    trivia: &'a TriviaRanges,
     source: &'a str,
     options: PyFormatOptions,
 ) -> FormatResult<Formatted<PyFormatContext<'a>>>
@@ -164,11 +172,11 @@ where
     &'a N: Into<AnyNodeRef<'a>>,
 {
     let source_code = SourceCode::new(source);
-    let comments = Comments::from_ast(parsed.syntax(), source_code, comment_ranges);
+    let comments = Comments::from_ast(syntax, source_code, trivia, tokens);
 
     let formatted = format!(
-        PyFormatContext::new(options, source, comments, parsed.tokens()),
-        [parsed.syntax().format()]
+        PyFormatContext::new(options, source, comments, trivia, tokens),
+        [syntax.format()]
     )?;
     formatted
         .context()
@@ -180,16 +188,17 @@ where
 pub fn formatted_file(db: &dyn Db, file: File) -> Result<Option<String>, FormatModuleError> {
     let options = db.format_options(file);
 
-    let parsed = parsed_module(db, file).load(db);
+    let parsed = parsed_module(db, PythonFile::new(db, file, options.target_version())).load(db);
 
     if let Some(first) = parsed.errors().first() {
         return Err(FormatModuleError::ParseError(first.clone()));
     }
 
-    let comment_ranges = CommentRanges::from(parsed.tokens());
+    let tokens = parsed.tokens(db);
+    let trivia = TriviaRanges::from(tokens);
     let source = source_text(db, file);
 
-    let formatted = format_node(&parsed, &comment_ranges, &source, options)?;
+    let formatted = format_node(parsed.syntax(), tokens, &trivia, &source, options)?;
     let printed = formatted.print()?;
 
     if printed.as_code() == &*source {
@@ -200,9 +209,9 @@ pub fn formatted_file(db: &dyn Db, file: File) -> Result<Option<String>, FormatM
 }
 
 /// Public function for generating a printable string of the debug comments.
-pub fn pretty_comments(module: &Mod, comment_ranges: &CommentRanges, source: &str) -> String {
+pub fn pretty_comments(parsed: &Parsed<Mod>, trivia: &TriviaRanges, source: &str) -> String {
     let source_code = SourceCode::new(source);
-    let comments = Comments::from_ast(module, source_code, comment_ranges);
+    let comments = Comments::from_ast(parsed.syntax(), source_code, trivia, parsed.tokens());
 
     std::format!("{comments:#?}", comments = comments.debug(source_code))
 }
@@ -216,7 +225,7 @@ mod tests {
 
     use ruff_python_ast::PySourceType;
     use ruff_python_parser::{ParseOptions, parse};
-    use ruff_python_trivia::CommentRanges;
+    use ruff_python_trivia::TriviaRanges;
     use ruff_text_size::{TextRange, TextSize};
 
     use crate::{PyFormatOptions, format_module_ast, format_module_source, format_range};
@@ -257,9 +266,9 @@ class A: ...
         // Parse the AST.
         let source_path = "code_inline.py";
         let parsed = parse(source, ParseOptions::from(source_type)).unwrap();
-        let comment_ranges = CommentRanges::from(parsed.tokens());
+        let trivia = TriviaRanges::from(parsed.tokens());
         let options = PyFormatOptions::from_extension(Path::new(source_path));
-        let formatted = format_module_ast(&parsed, &comment_ranges, source, options).unwrap();
+        let formatted = format_module_ast(&parsed, &trivia, source, options).unwrap();
 
         // Uncomment the `dbg` to print the IR.
         // Use `dbg_write!(f, []) instead of `write!(f, [])` in your formatting code to print some IR

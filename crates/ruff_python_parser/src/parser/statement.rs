@@ -1,4 +1,3 @@
-use compact_str::CompactString;
 use std::fmt::{Display, Write};
 
 use ruff_python_ast::name::Name;
@@ -10,12 +9,12 @@ use ruff_python_ast::{
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::error::StarTupleKind;
-use crate::parser::expression::{EXPR_SET, ParsedExpr};
+use crate::parser::expression::{ArgumentsContext, EXPR_SET, ParsedExpr};
 use crate::parser::progress::ParserProgress;
 use crate::parser::{
-    FunctionKind, Parser, RecoveryContext, RecoveryContextKind, WithItemKind, helpers,
+    FunctionKind, IpyEscapeContext, Parser, RecoveryContext, RecoveryContextKind, WithItemKind,
+    helpers,
 };
-use crate::token::TokenValue;
 use crate::token_set::TokenSet;
 use crate::{Mode, ParseErrorType, UnsupportedSyntaxErrorKind};
 
@@ -101,7 +100,7 @@ impl<'src> Parser<'src> {
         let token = self.current_token_kind();
         matches!(
             token,
-            TokenKind::Star | TokenKind::DoubleStar | TokenKind::Name
+            TokenKind::Star | TokenKind::DoubleStar | TokenKind::Identifier
         ) || token.is_keyword()
     }
 
@@ -172,7 +171,9 @@ impl<'src> Parser<'src> {
                     ParseErrorType::SimpleStatementsOnSameLine,
                     self.current_token_range(),
                 );
-            } else if self.at_compound_stmt() {
+            } else if self.at_compound_stmt() && !self.at(TokenKind::Match) {
+                // `match` can also be an identifier. Report this error when parsing it as a keyword.
+
                 // test_err simple_and_compound_stmt_on_same_line
                 // a; if b: pass; b
                 self.add_error(
@@ -195,13 +196,14 @@ impl<'src> Parser<'src> {
     ///
     /// [Python grammar]: https://docs.python.org/3/reference/grammar.html
     fn parse_simple_statements(&mut self) -> Suite {
-        let mut stmts = Suite::with_capacity(1);
+        let stmts_snapshot = self.stmt_scratch.snapshot();
         let mut progress = ParserProgress::default();
 
         loop {
             progress.assert_progressing(self);
 
-            stmts.push(self.parse_simple_statement());
+            let stmt = self.parse_simple_statement();
+            self.stmt_scratch.push(stmt);
 
             if !self.eat(TokenKind::Semi) {
                 if self.at_simple_stmt() {
@@ -258,8 +260,7 @@ impl<'src> Parser<'src> {
 
         // test_ok simple_stmts_with_semicolons
         // return; import a; from x import y; z; type T = int
-        stmts.shrink_to_fit();
-        stmts
+        self.stmt_scratch.take_thin_vec(stmts_snapshot)
     }
 
     /// Parses a simple statement.
@@ -346,7 +347,7 @@ impl<'src> Parser<'src> {
                     // it's followed by an unexpected token.
                     let (first, second) = self.peek2();
 
-                    if (first == TokenKind::Name || first.is_soft_keyword())
+                    if (first == TokenKind::Identifier || first.is_soft_keyword())
                         && matches!(second, TokenKind::Lsqb | TokenKind::Equal)
                     {
                         return Stmt::TypeAlias(self.parse_type_alias_statement());
@@ -355,9 +356,14 @@ impl<'src> Parser<'src> {
 
                 let start = self.node_start();
 
+                // test_err yield_after_comma
+                // def f(): 1, yield 1
+
+                // test_ok yield_after_comma_parenthesized
+                // def f(): 1, (yield 1)
+
                 // simple_stmt: `... | yield_stmt | star_expressions | ...`
-                let parsed_expr =
-                    self.parse_expression_list(ExpressionContext::yield_or_starred_bitwise_or());
+                let parsed_expr = self.parse_yield_or_star_expressions();
 
                 if self.at(TokenKind::Equal) {
                     Stmt::Assign(self.parse_assign_statement(parsed_expr, start))
@@ -371,7 +377,10 @@ impl<'src> Parser<'src> {
                     ))
                 } else if self.options.mode == Mode::Ipython && self.at(TokenKind::Question) {
                     Stmt::IpyEscapeCommand(
-                        self.parse_ipython_help_end_escape_command_statement(&parsed_expr),
+                        self.parse_ipython_help_end_escape_command_statement(
+                            &parsed_expr.expr,
+                            token,
+                        ),
                     )
                 } else {
                     Stmt::Expr(ast::StmtExpr {
@@ -527,7 +536,10 @@ impl<'src> Parser<'src> {
         self.bump(TokenKind::Raise);
 
         let exc = match self.current_token_kind() {
-            TokenKind::Newline => None,
+            // test_ok bare_raise_before_semicolon
+            // try: work()
+            // except ValueError: raise; report()
+            TokenKind::Newline | TokenKind::Semi => None,
             TokenKind::From => {
                 // test_err raise_stmt_from_without_exc
                 // raise from exc
@@ -614,19 +626,18 @@ impl<'src> Parser<'src> {
         // import ,
         // import x, y,
 
-        let mut names = self.parse_comma_separated_list_into_vec_with_capacity(
-            RecoveryContextKind::ImportNames,
-            |p| p.parse_alias(ImportStyle::Import),
-            1,
-        );
+        let names_snapshot = self.alias_scratch.snapshot();
+        self.parse_comma_separated_list(RecoveryContextKind::ImportNames, |parser| {
+            let alias = parser.parse_alias(ImportStyle::Import);
+            parser.alias_scratch.push(alias);
+        });
+        let names: Vec<_> = self.alias_scratch.take(names_snapshot);
 
         if names.is_empty() {
             // test_err import_stmt_empty
             // import
             self.add_error(ParseErrorType::EmptyImportNames, self.current_token_range());
         }
-
-        names.shrink_to_fit();
 
         ast::StmtImport {
             names,
@@ -665,7 +676,7 @@ impl<'src> Parser<'src> {
             }
         }
 
-        let module = if self.at_name_or_soft_keyword() {
+        let module = if self.at_identifier_or_soft_keyword() {
             // test_ok from_import_soft_keyword_module_name
             // from match import pattern
             // from type import bar
@@ -692,7 +703,7 @@ impl<'src> Parser<'src> {
         self.expect(TokenKind::Import);
 
         let names_start = self.node_start();
-        let mut names = Vec::new();
+        let names_snapshot = self.alias_scratch.snapshot();
         let mut seen_star_import = false;
 
         let parenthesized = Parenthesized::from(self.eat(TokenKind::Lpar));
@@ -710,9 +721,10 @@ impl<'src> Parser<'src> {
                 // from x import a, b.c, d, e.f, g
                 let alias = parser.parse_alias(ImportStyle::ImportFrom);
                 seen_star_import |= alias.name.id == "*";
-                names.push(alias);
+                parser.alias_scratch.push(alias);
             },
         );
+        let names: Vec<_> = self.alias_scratch.take(names_snapshot);
 
         if names.is_empty() {
             // test_err from_import_empty_names
@@ -720,6 +732,15 @@ impl<'src> Parser<'src> {
             // from x import ()
             // from x import ,,
             self.add_error(ParseErrorType::EmptyImportNames, self.current_token_range());
+        }
+
+        if seen_star_import && parenthesized.is_yes() {
+            // test_err from_import_parenthesized_star
+            // from x import (*)
+            self.add_error(
+                ParseErrorType::OtherError("Star import cannot be parenthesized".to_string()),
+                self.node_range(names_start),
+            );
         }
 
         if seen_star_import && names.len() > 1 {
@@ -742,8 +763,6 @@ impl<'src> Parser<'src> {
             // 2 + 2
             self.expect(TokenKind::Rpar);
         }
-
-        names.shrink_to_fit();
 
         ast::StmtImportFrom {
             module,
@@ -782,7 +801,7 @@ impl<'src> Parser<'src> {
         };
 
         let asname = if self.eat(TokenKind::As) {
-            if self.at_name_or_soft_keyword() {
+            if self.at_identifier_or_soft_keyword() {
                 // test_ok import_as_name_soft_keyword
                 // import foo as match
                 // import bar as case
@@ -816,7 +835,13 @@ impl<'src> Parser<'src> {
     fn parse_dotted_name(&mut self) -> ast::Identifier {
         let start = self.node_start();
 
-        let mut dotted_name: CompactString = self.parse_identifier().id.into();
+        let first = self.parse_identifier();
+        if !self.at(TokenKind::Dot) {
+            return first;
+        }
+
+        let snapshot = self.name_buffer.len();
+        self.name_buffer.push_str(&first.id);
         let mut progress = ParserProgress::default();
 
         while self.eat(TokenKind::Dot) {
@@ -825,15 +850,19 @@ impl<'src> Parser<'src> {
             // test_err dotted_name_multiple_dots
             // import a..b
             // import a...b
-            dotted_name.push('.');
-            dotted_name.push_str(&self.parse_identifier());
+            self.name_buffer.push('.');
+            let identifier = self.parse_identifier();
+            self.name_buffer.push_str(&identifier.id);
         }
+
+        let id = self.name_interner.intern(&self.name_buffer[snapshot..]);
+        self.name_buffer.truncate(snapshot);
 
         // test_ok dotted_name_normalized_spaces
         // import a.b.c
         // import a .  b  . c
         ast::Identifier {
-            id: Name::from(dotted_name),
+            id,
             range: self.node_range(start),
             node_index: AtomicNodeIndex::NONE,
         }
@@ -1083,11 +1112,7 @@ impl<'src> Parser<'src> {
     fn parse_ipython_escape_command_statement(&mut self) -> ast::StmtIpyEscapeCommand {
         let start = self.node_start();
 
-        let TokenValue::IpyEscapeCommand { value, kind } =
-            self.bump_value(TokenKind::IpyEscapeCommand)
-        else {
-            unreachable!()
-        };
+        let (value, kind) = self.bump_ipython_escape_command(IpyEscapeContext::LogicalLineStart);
 
         let range = self.node_range(start);
         if self.options.mode != Mode::Ipython {
@@ -1109,7 +1134,8 @@ impl<'src> Parser<'src> {
     /// If the parser isn't positioned at a `?` token.
     fn parse_ipython_help_end_escape_command_statement(
         &mut self,
-        parsed_expr: &ParsedExpr,
+        expr: &Expr,
+        first_token: TokenKind,
     ) -> ast::StmtIpyEscapeCommand {
         // We are permissive than the original implementation because we would allow whitespace
         // between the expression and the suffix while the IPython implementation doesn't allow it.
@@ -1132,8 +1158,9 @@ impl<'src> Parser<'src> {
                     } else {
                         parser.add_error(
                             ParseErrorType::OtherError(
-                                "Only integer literals are allowed in subscript expressions in help end escape command"
-                                    .to_string()
+                                "Only integer literals are allowed in subscript expressions \
+                                    in help end escape command"
+                                    .to_string(),
                             ),
                             slice.range(),
                         );
@@ -1150,8 +1177,9 @@ impl<'src> Parser<'src> {
                 _ => {
                     parser.add_error(
                         ParseErrorType::OtherError(
-                            "Expected name, subscript or attribute expression in help end escape command"
-                                .to_string()
+                            "Expected name, subscript or attribute expression \
+                                in help end escape command"
+                                .to_string(),
                         ),
                         expr,
                     );
@@ -1168,7 +1196,13 @@ impl<'src> Parser<'src> {
             IpyEscapeKind::Help
         };
 
-        if parsed_expr.is_parenthesized {
+        // test_err ipython_help_parenthesized_name
+        // # parse_options: {"mode": "ipython"}
+        // (x)?
+        // (x)[0]?
+        // (x).attr??
+
+        if first_token == TokenKind::Lpar {
             let token_range = self.node_range(start);
             self.add_error(
                 ParseErrorType::OtherError(
@@ -1189,12 +1223,12 @@ impl<'src> Parser<'src> {
         }
 
         let mut value = String::new();
-        unparse_expr(self, &parsed_expr.expr, &mut value);
+        unparse_expr(self, expr, &mut value);
 
         ast::StmtIpyEscapeCommand {
             value: value.into_boxed_str(),
             kind,
-            range: self.node_range(parsed_expr.start()),
+            range: self.node_range(expr.start()),
             node_index: AtomicNodeIndex::NONE,
         }
     }
@@ -1232,16 +1266,14 @@ impl<'src> Parser<'src> {
         // x = (*lambda x: x,)
         // x = x := 1
 
-        let mut value =
-            self.parse_expression_list(ExpressionContext::yield_or_starred_bitwise_or());
+        let mut value = self.parse_yield_or_star_expressions();
 
         if self.at(TokenKind::Equal) {
             // This path is only taken when there are more than one assignment targets.
             self.parse_list(RecoveryContextKind::AssignmentTargets, |parser| {
                 parser.bump(TokenKind::Equal);
 
-                let mut parsed_expr =
-                    parser.parse_expression_list(ExpressionContext::yield_or_starred_bitwise_or());
+                let mut parsed_expr = parser.parse_yield_or_star_expressions();
 
                 std::mem::swap(&mut value, &mut parsed_expr);
 
@@ -1320,10 +1352,7 @@ impl<'src> Parser<'src> {
                 // x: Any = *a and b
                 // x: Any = x := 1
                 // x: list = [x, *a | b, *a or b]
-                Some(Box::new(
-                    self.parse_expression_list(ExpressionContext::yield_or_starred_bitwise_or())
-                        .expr,
-                ))
+                Some(Box::new(self.parse_yield_or_star_expressions().expr))
             } else {
                 // test_err ann_assign_stmt_missing_rhs
                 // x: int =
@@ -1391,7 +1420,7 @@ impl<'src> Parser<'src> {
         // x += *yield from x
         // x += *lambda x: x
         // x += y := 1
-        let value = self.parse_expression_list(ExpressionContext::yield_or_starred_bitwise_or());
+        let value = self.parse_yield_or_star_expressions();
 
         ast::StmtAugAssign {
             target: Box::new(target.expr),
@@ -1441,23 +1470,21 @@ impl<'src> Parser<'src> {
         //     pass
         // else:
         //     pass
-        let mut elif_else_clauses = self.parse_clauses(Clause::ElIf, |p| {
-            p.parse_elif_or_else_clause(ElifOrElse::Elif)
+        let elif_else_snapshot = self.elif_else_scratch.snapshot();
+        self.parse_clauses(Clause::ElIf, |parser| {
+            let clause = parser.parse_elif_or_else_clause(ElifOrElse::Elif);
+            parser.elif_else_scratch.push(clause);
         });
 
         if self.at(TokenKind::Else) {
-            if elif_else_clauses.is_empty() {
-                elif_else_clauses.reserve_exact(1);
-            }
-            elif_else_clauses.push(self.parse_elif_or_else_clause(ElifOrElse::Else));
+            let clause = self.parse_elif_or_else_clause(ElifOrElse::Else);
+            self.elif_else_scratch.push(clause);
         }
-
-        elif_else_clauses.shrink_to_fit();
 
         ast::StmtIf {
             test: Box::new(test.expr),
             body,
-            elif_else_clauses,
+            elif_else_clauses: self.elif_else_scratch.take(elif_else_snapshot),
             range: self.node_range(start),
             node_index: AtomicNodeIndex::NONE,
         }
@@ -1549,7 +1576,8 @@ impl<'src> Parser<'src> {
         // except* ExceptionGroup:
         //     pass
         let mut mixed_except_ranges = Vec::new();
-        let mut handlers = self.parse_clauses(Clause::Except, |p| {
+        let mut handlers = Vec::new();
+        self.parse_clauses(Clause::Except, |p| {
             let (handler, kind) = p.parse_except_clause();
             if let ExceptClauseKind::Star(range) = kind {
                 p.add_unsupported_syntax_error(UnsupportedSyntaxErrorKind::ExceptStar, range);
@@ -1559,7 +1587,10 @@ impl<'src> Parser<'src> {
             } else if is_star != Some(kind.is_star()) {
                 mixed_except_ranges.push(handler.range());
             }
-            handler
+            if handlers.is_empty() {
+                handlers.reserve_exact(1);
+            }
+            handlers.push(handler);
         });
         handlers.shrink_to_fit();
 
@@ -1764,7 +1795,7 @@ impl<'src> Parser<'src> {
         };
 
         let name = if self.eat(TokenKind::As) {
-            if self.at_name_or_soft_keyword() {
+            if self.at_identifier_or_soft_keyword() {
                 // test_ok except_stmt_as_name_soft_keyword
                 // try: ...
                 // except Exception as match: ...
@@ -2146,9 +2177,14 @@ impl<'src> Parser<'src> {
         // test_ok class_def_arguments
         // class Foo: ...
         // class Foo(): ...
+        // class Foo((base for base in bases)): ...
+        // class Foo(*(base for base in bases)): ...
+
+        // test_err class_def_unparenthesized_generator_argument
+        // class Foo(base for base in bases): ...
         let arguments = self
             .at(TokenKind::Lpar)
-            .then(|| Box::new(self.parse_arguments()));
+            .then(|| Box::new(self.parse_arguments(ArgumentsContext::ClassDefinition)));
 
         self.expect(TokenKind::Colon);
 
@@ -2364,18 +2400,20 @@ impl<'src> Parser<'src> {
                     Expr::Named(_) => ParseErrorType::UnparenthesizedNamedExpression,
                     Expr::Starred(_) => ParseErrorType::InvalidStarredExpressionUsage,
                     Expr::Yield(_) | Expr::YieldFrom(_) => {
-                        ParseErrorType::InvalidYieldExpressionUsage
+                        ParseErrorType::UnparenthesizedYieldExpression
                     }
                     _ => continue,
                 };
                 self.add_error(error, &parsed_with_item.item.context_expr);
             }
         } else if self.at(TokenKind::Rpar)
-            // test_err with_items_parenthesized_missing_colon
-            // # `)` followed by a newline
-            // with (item1, item2)
-            //     pass
-            && matches!(self.peek(), TokenKind::Colon | TokenKind::Newline)
+            && (
+                // test_err with_items_parenthesized_missing_colon
+                // # `)` followed by a newline
+                // with (item1, item2)
+                //     pass
+                matches!(self.peek(), TokenKind::Colon | TokenKind::Newline)
+            )
         {
             if parsed_with_items.is_empty() {
                 // No with items, treat it as a parenthesized expression to create an empty
@@ -2458,8 +2496,9 @@ impl<'src> Parser<'src> {
                 //
                 // Thus, we can conclude that the grammar used should be:
                 //      (yield_expr | star_named_expression)
-                self.parse_named_expression_or_higher(
-                    ExpressionContext::yield_or_starred_bitwise_or(),
+                self.parse_yield_or(
+                    ExpressionContext::starred_bitwise_or(),
+                    Self::parse_named_expression_or_higher,
                 )
             }
             WithItemParsingState::Regular => self.parse_conditional_expression_or_higher(),
@@ -2499,6 +2538,31 @@ impl<'src> Parser<'src> {
         target
     }
 
+    /// Consume `match` as a keyword and report an error if the compound statement follows
+    /// a semicolon. If `match` turns out to be an identifier, rewinding discards the error.
+    fn bump_match_statement_keyword(&mut self) {
+        // test_ok semicolon_before_match_identifier
+        // first(); match = value
+        // first(); match(value)
+        // first(); match[0]: int
+        // first();
+        // match (value):
+        //     case _: pass
+
+        // test_err semicolon_before_match_statement
+        // first(); match value:
+        //     case _: pass
+        // first(); match (value):
+        //     case _: pass
+        if self.tokens.previous_kind() == Some(TokenKind::Semi) {
+            self.add_error(
+                ParseErrorType::SimpleAndCompoundStatementOnSameLine,
+                self.current_token_range(),
+            );
+        }
+        self.bump(TokenKind::Match);
+    }
+
     /// Try parsing a `match` statement.
     ///
     /// This uses speculative parsing to remove the ambiguity of whether the `match` token is used
@@ -2529,7 +2593,7 @@ impl<'src> Parser<'src> {
         let checkpoint = self.checkpoint();
 
         let start = self.node_start();
-        self.bump(TokenKind::Match);
+        self.bump_match_statement_keyword();
 
         let subject = self.parse_match_subject_expression();
 
@@ -2593,7 +2657,7 @@ impl<'src> Parser<'src> {
     /// See: <https://docs.python.org/3/reference/compound_stmts.html#the-match-statement>
     fn parse_match_statement(&mut self) -> ast::StmtMatch {
         let start = self.node_start();
-        self.bump(TokenKind::Match);
+        self.bump_match_statement_keyword();
 
         let match_range = self.node_range(start);
 
@@ -2854,22 +2918,7 @@ impl<'src> Parser<'src> {
                 // Although this statement is not a valid `async` statement,
                 // we still parse it. Guard the recursive recovery path so
                 // `async async async ...` cannot overflow the parser stack.
-                if let Some(stmt) = self.with_recursion(Self::parse_statement) {
-                    stmt
-                } else {
-                    let range = self.node_range(async_start);
-                    self.add_error(ParseErrorType::RecursionLimitExceeded, range);
-                    Stmt::Expr(ast::StmtExpr {
-                        range,
-                        value: Box::new(Expr::Name(ast::ExprName {
-                            range,
-                            id: Name::new_static("async"),
-                            ctx: ExprContext::Invalid,
-                            node_index: AtomicNodeIndex::NONE,
-                        })),
-                        node_index: AtomicNodeIndex::NONE,
-                    })
-                }
+                self.with_recursion(Self::parse_statement)
             }
         }
     }
@@ -3025,7 +3074,9 @@ impl<'src> Parser<'src> {
                 // x = 1
                 self.add_error(
                     ParseErrorType::OtherError(
-                        "Expected class, function definition or async function definition after decorator".to_string(),
+                        "Expected class, function definition or async function definition \
+                            after decorator"
+                            .to_string(),
                     ),
                     self.current_token_range(),
                 );
@@ -3108,17 +3159,15 @@ impl<'src> Parser<'src> {
     fn parse_block(&mut self) -> Suite {
         self.bump(TokenKind::Indent);
 
-        let statements = if let Some(statements) = self.with_recursion(|parser| {
-            parser.parse_list_into_thin_vec(
-                RecoveryContextKind::BlockStatements,
-                Parser::parse_statement,
-            )
-        }) {
-            statements
-        } else {
-            self.report_recursion_limit_exceeded(self.current_token_range());
-            Suite::new()
-        };
+        let statements = self.with_recursion(|parser| {
+            let snapshot = parser.stmt_scratch.snapshot();
+            parser.parse_list(RecoveryContextKind::BlockStatements, |parser| {
+                let statement = parser.parse_statement();
+                parser.stmt_scratch.push(statement);
+            });
+
+            parser.stmt_scratch.take_thin_vec(snapshot)
+        });
 
         self.expect(TokenKind::Dedent);
 
@@ -3292,6 +3341,9 @@ impl<'src> Parser<'src> {
         // uses `Parameter` (not `ParameterWithDefault`) which means that the parser cannot
         // recover well from `*args=(1, 2)`.
         let mut parameters = ast::Parameters::default();
+        let parameters_snapshot = self.parameter_scratch.snapshot();
+        let mut args_snapshot = None;
+        let mut kwonlyargs_snapshot = None;
 
         let mut seen_default_param = false; // `a=10`
         let mut seen_positional_only_separator = false; // `/`
@@ -3318,8 +3370,14 @@ impl<'src> Parser<'src> {
                     let star_range = parser.current_token_range();
                     parser.bump(TokenKind::Star);
 
-                    if parser.at_name_or_soft_keyword() {
-                        let param = parser.parse_parameter(param_start, function_kind, AllowStarAnnotation::Yes);
+                    kwonlyargs_snapshot.get_or_insert_with(|| parser.parameter_scratch.snapshot());
+
+                    if parser.at_identifier_or_soft_keyword() {
+                        let param = parser.parse_parameter(
+                            param_start,
+                            function_kind,
+                            AllowStarAnnotation::Yes,
+                        );
                         let param_star_range = parser.node_range(star_range.start());
 
                         if parser.at(TokenKind::Equal) {
@@ -3371,7 +3429,8 @@ impl<'src> Parser<'src> {
                             // def foo(a, *args, b, c, *): ...
                             parser.add_error(
                                 ParseErrorType::OtherError(
-                                    "Keyword-only parameter separator not allowed after '*' parameter"
+                                    "Keyword-only parameter separator not allowed \
+                                        after '*' parameter"
                                         .to_string(),
                                 ),
                                 star_range,
@@ -3386,7 +3445,8 @@ impl<'src> Parser<'src> {
                     let double_star_range = parser.current_token_range();
                     parser.bump(TokenKind::DoubleStar);
 
-                    let param = parser.parse_parameter(param_start, function_kind, AllowStarAnnotation::No);
+                    let param =
+                        parser.parse_parameter(param_start, function_kind, AllowStarAnnotation::No);
                     let param_double_star_range = parser.node_range(double_star_range.start());
 
                     if parameters.kwarg.is_some() {
@@ -3429,7 +3489,10 @@ impl<'src> Parser<'src> {
                     let slash_range = parser.current_token_range();
                     parser.bump(TokenKind::Slash);
 
-                    if parameters.is_empty() {
+                    if parser.parameter_scratch.is_empty(&parameters_snapshot)
+                        && parameters.vararg.is_none()
+                        && parameters.kwarg.is_none()
+                    {
                         // test_err params_no_arg_before_slash
                         // def foo(/): ...
                         // def foo(/, a): ...
@@ -3469,9 +3532,11 @@ impl<'src> Parser<'src> {
                     }
 
                     if !seen_positional_only_separator {
-                        // We should only swap if we're seeing the separator for the
+                        // We should only split if we're seeing the separator for the
                         // first time, otherwise it's a user error.
-                        std::mem::swap(&mut parameters.args, &mut parameters.posonlyargs);
+                        if kwonlyargs_snapshot.is_none() {
+                            args_snapshot = Some(parser.parameter_scratch.snapshot());
+                        }
                         seen_positional_only_separator = true;
 
                         // test_ok pos_only_py38
@@ -3492,7 +3557,7 @@ impl<'src> Parser<'src> {
 
                     last_keyword_only_separator_range = None;
                 }
-                _ if parser.at_name_or_soft_keyword() => {
+                _ if parser.at_identifier_or_soft_keyword() => {
                     let param = parser.parse_parameter_with_default(param_start, function_kind);
 
                     // TODO(dhruvmanila): Pyright seems to only highlight the first non-default argument
@@ -3508,8 +3573,7 @@ impl<'src> Parser<'src> {
 
                         // test_err params_non_default_after_default
                         // def foo(a=10, b, c: int): ...
-                        parser
-                            .add_error(ParseErrorType::NonDefaultParamAfterDefaultParam, &param);
+                        parser.add_error(ParseErrorType::NonDefaultParamAfterDefaultParam, &param);
                     }
 
                     seen_default_param |= param.default.is_some();
@@ -3518,16 +3582,12 @@ impl<'src> Parser<'src> {
                         seen_keyword_only_param_after_separator = true;
                     }
 
-                    if seen_keyword_only_separator || parameters.vararg.is_some() {
-                        parameters.kwonlyargs.push(param);
-                    } else {
-                        parameters.args.push(param);
-                    }
+                    parser.parameter_scratch.push(param);
                     last_keyword_only_separator_range = None;
                 }
                 _ => {
                     // This corresponds to the expected token kinds for `is_list_element`.
-                    unreachable!("Expected Name, '*', '**', or '/'");
+                    unreachable!("Expected identifier, '*', '**', or '/'");
                 }
             }
         });
@@ -3546,9 +3606,17 @@ impl<'src> Parser<'src> {
             self.expect(TokenKind::Rpar);
         }
 
-        parameters.args.shrink_to_fit();
-        parameters.kwonlyargs.shrink_to_fit();
-        parameters.posonlyargs.shrink_to_fit();
+        if let Some(kwonlyargs_snapshot) = kwonlyargs_snapshot {
+            parameters.kwonlyargs = self.parameter_scratch.take_thin_vec(kwonlyargs_snapshot);
+        }
+        if let Some(args_snapshot) = args_snapshot {
+            parameters.args = self.parameter_scratch.take_thin_vec(args_snapshot);
+            parameters.posonlyargs = self.parameter_scratch.take_thin_vec(parameters_snapshot);
+        } else if seen_positional_only_separator {
+            parameters.posonlyargs = self.parameter_scratch.take_thin_vec(parameters_snapshot);
+        } else {
+            parameters.args = self.parameter_scratch.take_thin_vec(parameters_snapshot);
+        }
 
         parameters.range = self.node_range(start);
 
@@ -3887,7 +3955,7 @@ impl<'src> Parser<'src> {
             // test_err match_classify_as_keyword
             // match yield foo:
             //     case _: ...
-            TokenKind::Name
+            TokenKind::Identifier
             | TokenKind::Int
             | TokenKind::Float
             | TokenKind::Complex
@@ -3984,12 +4052,7 @@ impl<'src> Parser<'src> {
     /// For now, don't recover when parsing clause headers, but add the terminator tokens (e.g.
     /// `Else`) to the recovery context so that expression recovery stops when it encounters an
     /// `else` token.
-    fn parse_clauses<T>(
-        &mut self,
-        clause: Clause,
-        mut parse_clause: impl FnMut(&mut Parser<'src>) -> T,
-    ) -> Vec<T> {
-        let mut clauses = Vec::new();
+    fn parse_clauses(&mut self, clause: Clause, mut parse_clause: impl FnMut(&mut Parser<'src>)) {
         let mut progress = ParserProgress::default();
 
         let recovery_kind = match clause {
@@ -4006,15 +4069,10 @@ impl<'src> Parser<'src> {
         while recovery_kind.is_list_element(self) {
             progress.assert_progressing(self);
 
-            if clauses.is_empty() {
-                clauses.reserve_exact(1);
-            }
-            clauses.push(parse_clause(self));
+            parse_clause(self);
         }
 
         self.recovery_context = saved_context;
-
-        clauses
     }
 }
 

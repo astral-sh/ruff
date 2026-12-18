@@ -2,6 +2,7 @@
 
 import queue
 import sys
+from _typeshed import FloatInt
 from typing import Final, SupportsIndex
 from typing_extensions import Self
 
@@ -79,7 +80,7 @@ if sys.version_info >= (3, 14):  # needed to satisfy pyright checks for Python <
                 timeout: SupportsIndex | None = None,
                 *,
                 unbounditems: _AnyUnbound | None = None,
-                _delay: float = 0.01,
+                _delay: FloatInt = 0.01,
             ) -> None:
                 """Add the object to the queue.
 
@@ -92,7 +93,8 @@ if sys.version_info >= (3, 14):  # needed to satisfy pyright checks for Python <
                 underlying data is actually shared.  Furthermore, some types
                 can be sent through a queue more efficiently than others.  This
                 group includes various immutable types like int, str, bytes, and
-                tuple (if the items are likewise efficiently shareable).  See interpreters.is_shareable().
+                tuple (if the items are likewise efficiently shareable).
+                See interpreters.is_shareable().
 
                 "unbounditems" controls the behavior of Queue.get() for the given
                 object if the current interpreter (calling put()) is later
@@ -116,6 +118,7 @@ if sys.version_info >= (3, 14):  # needed to satisfy pyright checks for Python <
                 If "unbounditems" is UNBOUND then it is returned by get() in place
                 of the unbound item.
                 """
+
         else:
             def put(
                 self,
@@ -123,12 +126,12 @@ if sys.version_info >= (3, 14):  # needed to satisfy pyright checks for Python <
                 timeout: SupportsIndex | None = None,
                 *,
                 unbounditems: _AnyUnbound | None = None,
-                _delay: float = 0.01,
+                _delay: FloatInt = 0.01,
             ) -> None: ...
 
         def put_nowait(self, obj: object, *, unbounditems: _AnyUnbound | None = None) -> None: ...
         if sys.version_info >= (3, 14):
-            def get(self, block: bool = True, timeout: SupportsIndex | None = None, *, _delay: float = 0.01) -> object:
+            def get(self, block: bool = True, timeout: SupportsIndex | None = None, *, _delay: FloatInt = 0.01) -> object:
                 """Return the next object from the queue.
 
                 If "block" is true, this blocks while the queue is empty.
@@ -137,8 +140,9 @@ if sys.version_info >= (3, 14):  # needed to satisfy pyright checks for Python <
                 then the "next object" is determined by the value of the
                 "unbounditems" argument to put().
                 """
+
         else:
-            def get(self, timeout: SupportsIndex | None = None, *, _delay: float = 0.01) -> object: ...
+            def get(self, timeout: SupportsIndex | None = None, *, _delay: FloatInt = 0.01) -> object: ...
 
         def get_nowait(self) -> object:
             """Return the next object from the channel.

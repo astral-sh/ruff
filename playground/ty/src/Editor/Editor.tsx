@@ -17,18 +17,24 @@ import {
   Uri,
 } from "monaco-editor";
 import { useCallback, useEffect, useRef } from "react";
-import { Theme } from "shared";
+import {
+  type DiagnosticDetailLocation,
+  secondaryAnnotationsWithMessages,
+  Theme,
+} from "shared";
 import {
   Hint,
   Position as TyPosition,
   Range as TyRange,
   SemanticToken,
   Severity,
+  type DiagnosticAnnotation,
   type Workspace,
   CompletionKind,
   type FileHandle,
   DocumentHighlight,
   DocumentHighlightKind,
+  DiagnosticTag,
   InlayHintKind,
   LocationLink,
   TextEdit,
@@ -42,6 +48,11 @@ import {
 } from "./Diagnostics";
 import IStandaloneCodeEditor = editor.IStandaloneCodeEditor;
 import CompletionItemKind = languages.CompletionItemKind;
+
+const markerTagByDiagnosticTag = {
+  [DiagnosticTag.Unnecessary]: MarkerTag.Unnecessary,
+  [DiagnosticTag.Deprecated]: MarkerTag.Deprecated,
+} satisfies Record<DiagnosticTag, MarkerTag>;
 
 type Props = {
   visible: boolean;
@@ -61,7 +72,7 @@ type Props = {
 export type EditorHandle = {
   editor: IStandaloneCodeEditor;
   monaco: Monaco;
-  goToLocation(location: DiagnosticLocation): void;
+  goToLocation(location: DiagnosticDetailLocation): void;
 };
 
 export default function Editor({
@@ -154,6 +165,7 @@ export default function Editor({
   return (
     <Moncao
       key={files.playgroundRevision}
+      className="monaco-component"
       onMount={handleMount}
       options={{
         fixedOverflowWidgets: true,
@@ -162,6 +174,7 @@ export default function Editor({
         fontSize: 14,
         roundedSelection: false,
         scrollBeyondLastLine: false,
+        quickSuggestions: { strings: "on" },
         contextmenu: true,
         "semanticHighlighting.enabled": true,
       }}
@@ -218,6 +231,18 @@ class PlaygroundServer
     private props: PlaygroundServerProps,
   ) {
     this.providerDisposables = [
+      editor.addAction({
+        id: "toggle-inlay-hints",
+        label: "Toggle Inlay Hints",
+        run(editor) {
+          const enabled =
+            editor.getOption(monaco.editor.EditorOption.inlayHints).enabled !==
+            "on";
+          editor.updateOptions({
+            inlayHints: { enabled: enabled ? "on" : "off" },
+          });
+        },
+      }),
       monaco.languages.registerTypeDefinitionProvider("python", this),
       monaco.languages.registerDeclarationProvider("python", this),
       monaco.languages.registerDefinitionProvider("python", this),
@@ -356,9 +381,9 @@ class PlaygroundServer
   provideSignatureHelp(
     model: editor.ITextModel,
     position: Position,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // oxlint-disable-next-line no-unused-vars
     _token: CancellationToken,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // oxlint-disable-next-line no-unused-vars
     _context: languages.SignatureHelpContext,
   ): languages.ProviderResult<languages.SignatureHelpResult> {
     const fileHandle = this.getFileHandleForModel(model);
@@ -381,7 +406,7 @@ class PlaygroundServer
   provideDocumentHighlights(
     model: editor.ITextModel,
     position: Position,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // oxlint-disable-next-line no-unused-vars
     _token: CancellationToken,
   ): languages.ProviderResult<languages.DocumentHighlight[]> {
     const fileHandle = this.getFileHandleForModel(model);
@@ -403,7 +428,7 @@ class PlaygroundServer
   provideInlayHints(
     model: editor.ITextModel,
     range: Range,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // oxlint-disable-next-line no-unused-vars
     _token: CancellationToken,
   ): languages.ProviderResult<languages.InlayHintList> {
     const fileHandle = this.getFileHandleForModel(model);
@@ -462,9 +487,9 @@ class PlaygroundServer
   }
 
   resolveInlayHint(
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // oxlint-disable-next-line no-unused-vars
     _hint: languages.InlayHint,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // oxlint-disable-next-line no-unused-vars
     _token: CancellationToken,
   ): languages.ProviderResult<languages.InlayHint> {
     return undefined;
@@ -598,7 +623,7 @@ class PlaygroundServer
           message: diagnosticDisplayMessage(diagnostic),
           relatedInformation: this.diagnosticRelatedInformation(diagnostic),
           severity: mapSeverity(diagnostic.severity),
-          tags: [],
+          tags: diagnostic.tags.map((tag) => markerTagByDiagnosticTag[tag]),
         };
       }),
       ...hints.map((hint) => ({
@@ -616,9 +641,9 @@ class PlaygroundServer
   provideCodeActions(
     model: editor.ITextModel,
     range: Range,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // oxlint-disable-next-line no-unused-vars
     _context: languages.CodeActionContext,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // oxlint-disable-next-line no-unused-vars
     _token: CancellationToken,
   ): languages.ProviderResult<languages.CodeActionList> {
     const actions: languages.CodeAction[] = [];
@@ -678,9 +703,9 @@ class PlaygroundServer
   provideHover(
     model: editor.ITextModel,
     position: Position,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // oxlint-disable-next-line no-unused-vars
     _token: CancellationToken,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // oxlint-disable-next-line no-unused-vars
     context?: languages.HoverContext<languages.Hover> | undefined,
   ): languages.ProviderResult<languages.Hover> {
     const fileHandle = this.getFileHandleForModel(model);
@@ -706,7 +731,7 @@ class PlaygroundServer
   provideTypeDefinition(
     model: editor.ITextModel,
     position: Position,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // oxlint-disable-next-line no-unused-vars
     _: CancellationToken,
   ): languages.ProviderResult<languages.Definition | languages.LocationLink[]> {
     const fileHandle = this.getFileHandleForModel(model);
@@ -725,7 +750,7 @@ class PlaygroundServer
   provideDeclaration(
     model: editor.ITextModel,
     position: Position,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // oxlint-disable-next-line no-unused-vars
     _: CancellationToken,
   ): languages.ProviderResult<languages.Definition | languages.LocationLink[]> {
     const fileHandle = this.getFileHandleForModel(model);
@@ -744,7 +769,7 @@ class PlaygroundServer
   provideDefinition(
     model: editor.ITextModel,
     position: Position,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // oxlint-disable-next-line no-unused-vars
     _: CancellationToken,
   ): languages.ProviderResult<languages.Definition | languages.LocationLink[]> {
     const fileHandle = this.getFileHandleForModel(model);
@@ -763,9 +788,9 @@ class PlaygroundServer
   provideReferences(
     model: editor.ITextModel,
     position: Position,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // oxlint-disable-next-line no-unused-vars
     context: languages.ReferenceContext,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // oxlint-disable-next-line no-unused-vars
     _: CancellationToken,
   ): languages.ProviderResult<languages.Location[]> {
     const fileHandle = this.getFileHandleForModel(model);
@@ -856,7 +881,7 @@ class PlaygroundServer
   resolveRenameLocation(
     model: editor.ITextModel,
     position: Position,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // oxlint-disable-next-line no-unused-vars
     _token: CancellationToken,
   ): languages.ProviderResult<languages.RenameLocation & languages.Rejection> {
     const fileHandle = this.getFileHandleForModel(model);
@@ -885,7 +910,7 @@ class PlaygroundServer
     model: editor.ITextModel,
     position: Position,
     newName: string,
-    // eslint-disable-next-line @typescript-eslint/no-unused-vars
+    // oxlint-disable-next-line no-unused-vars
     _token: CancellationToken,
   ): languages.ProviderResult<languages.WorkspaceEdit & languages.Rejection> {
     const fileHandle = this.getFileHandleForModel(model);
@@ -925,12 +950,8 @@ class PlaygroundServer
     return { edits };
   }
 
-  goToLocation(location: DiagnosticLocation): void {
-    this.openCodeEditor(
-      this.editor,
-      this.uriForPath(location.path),
-      tyRangeToMonacoRange(location.range),
-    );
+  goToLocation(location: DiagnosticDetailLocation): void {
+    this.openCodeEditor(this.editor, this.uriForPath(location.path), location);
   }
 
   private mapNavigationTarget(link: LocationLink): languages.LocationLink {
@@ -983,22 +1004,38 @@ class PlaygroundServer
   private diagnosticRelatedInformation(
     diagnostic: Diagnostic,
   ): editor.IRelatedInformation[] {
-    return diagnostic.subDiagnostics.flatMap((subDiagnostic) => {
-      return subDiagnostic.annotations.flatMap((annotation) => {
-        const location = annotation.location;
+    const secondaryAnnotations = secondaryAnnotationsWithMessages(
+      diagnostic.annotations,
+    ).flatMap((annotation) =>
+      this.diagnosticAnnotationRelatedInformation(
+        annotation,
+        annotation.message,
+      ),
+    );
 
-        if (location == null) {
-          return [];
-        }
+    const subDiagnosticAnnotations = diagnostic.subDiagnostics.flatMap(
+      (subDiagnostic) =>
+        subDiagnostic.annotations.flatMap((annotation) =>
+          this.diagnosticAnnotationRelatedInformation(
+            annotation,
+            formatSubDiagnosticAnnotation(subDiagnostic, annotation),
+          ),
+        ),
+    );
 
-        return [
-          {
-            message: formatSubDiagnosticAnnotation(subDiagnostic, annotation),
-            ...this.mapLocation(location),
-          },
-        ];
-      });
-    });
+    return secondaryAnnotations.concat(subDiagnosticAnnotations);
+  }
+
+  private diagnosticAnnotationRelatedInformation(
+    annotation: DiagnosticAnnotation,
+    message: string,
+  ): editor.IRelatedInformation[] {
+    const location = annotation.location;
+    if (location == null || message.length === 0) {
+      return [];
+    }
+
+    return [{ message, ...this.mapLocation(location) }];
   }
 
   private mapNavigationTargets(

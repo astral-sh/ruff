@@ -1,11 +1,11 @@
 use std::borrow::Cow;
 
-use lsp_types::request::DocumentHighlightRequest;
-use lsp_types::{DocumentHighlight, DocumentHighlightKind, DocumentHighlightParams, Url};
+use lsp_types::DocumentHighlightRequest;
+use lsp_types::{DocumentHighlight, DocumentHighlightKind, DocumentHighlightParams, Uri};
 use ty_ide::{ReferenceKind, document_highlights};
-use ty_project::ProjectDatabase;
+use ty_project::{ProjectDatabase, SemanticDb as _};
 
-use crate::document::{PositionExt, ToRangeExt};
+use crate::document::{PositionExt, RangeConverter, cell_content_range};
 use crate::server::api::traits::{
     BackgroundDocumentRequestHandler, RequestHandler, RetriableRequestHandler,
 };
@@ -19,7 +19,7 @@ impl RequestHandler for DocumentHighlightRequestHandler {
 }
 
 impl BackgroundDocumentRequestHandler for DocumentHighlightRequestHandler {
-    fn document_url(params: &DocumentHighlightParams) -> Cow<'_, Url> {
+    fn document_uri(params: &DocumentHighlightParams) -> Cow<'_, Uri> {
         Cow::Borrowed(&params.text_document_position_params.text_document.uri)
     }
 
@@ -36,35 +36,35 @@ impl BackgroundDocumentRequestHandler for DocumentHighlightRequestHandler {
             return Ok(None);
         }
 
-        let Some(file) = snapshot.to_notebook_or_file(db) else {
+        let Some(file) = snapshot.document().to_notebook_or_file(db) else {
             return Ok(None);
         };
 
         let Some(offset) = params.text_document_position_params.position.to_text_size(
             db,
             file,
-            snapshot.url(),
+            snapshot.document().uri(),
             snapshot.encoding(),
         ) else {
             return Ok(None);
         };
 
-        let Some(highlights_result) = document_highlights(db, file, offset) else {
+        let Some(highlights_result) = document_highlights(db, db.program_file(file), offset) else {
             return Ok(None);
         };
 
+        let ranges = RangeConverter::new(db, file, snapshot.encoding());
+        let cell_range = cell_content_range(db, file, snapshot.document().uri());
         let highlights: Vec<_> = highlights_result
             .into_iter()
+            .filter(|target| cell_range.is_none_or(|cell| cell.contains_range(target.range())))
             .filter_map(|target| {
-                let range = target
-                    .range()
-                    .to_lsp_range(db, file, snapshot.encoding())?
-                    .local_range();
+                let range = ranges.to_local_range(target.range())?;
 
                 let kind = match target.kind() {
-                    ReferenceKind::Read => Some(DocumentHighlightKind::READ),
-                    ReferenceKind::Write => Some(DocumentHighlightKind::WRITE),
-                    ReferenceKind::Other => Some(DocumentHighlightKind::TEXT),
+                    ReferenceKind::Read => Some(DocumentHighlightKind::Read),
+                    ReferenceKind::Write => Some(DocumentHighlightKind::Write),
+                    ReferenceKind::Other => Some(DocumentHighlightKind::Text),
                 };
 
                 Some(DocumentHighlight { range, kind })

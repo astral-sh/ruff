@@ -1,6 +1,7 @@
 import ctypes
 import sys
 from _ctypes import _CData
+from _typeshed import FloatInt
 from collections.abc import Callable, Iterable, Sequence
 from ctypes import _SimpleCData, c_char
 from logging import Logger, _Level as _LoggingLevel
@@ -8,7 +9,7 @@ from multiprocessing import popen_fork, popen_forkserver, popen_spawn_posix, pop
 from multiprocessing.managers import SyncManager
 from multiprocessing.pool import Pool as _Pool
 from multiprocessing.process import BaseProcess
-from multiprocessing.sharedctypes import Synchronized, SynchronizedArray, SynchronizedString
+from multiprocessing.sharedctypes import Synchronized, SynchronizedArray, SynchronizedBase, SynchronizedString
 from typing import Any, ClassVar, Literal, TypeAlias, TypeVar, overload
 
 if sys.platform != "win32":
@@ -62,6 +63,7 @@ class BaseContext:
         The managers methods such as `Lock()`, `Condition()` and `Queue()`
         can be used to create shared objects.
         """
+
     # N.B. Keep this in sync with multiprocessing.connection.Pipe.
     # _ConnectionBase is the common base class of Connection and PipeConnection
     # and can be used in cross-platform code.
@@ -71,12 +73,13 @@ class BaseContext:
     if sys.platform != "win32":
         def Pipe(self, duplex: bool = True) -> tuple[Connection[Any, Any], Connection[Any, Any]]:
             """Returns two connection object connected by a pipe"""
+
     else:
         def Pipe(self, duplex: bool = True) -> tuple[PipeConnection[Any, Any], PipeConnection[Any, Any]]:
             """Returns two connection object connected by a pipe"""
 
     def Barrier(
-        self, parties: int, action: Callable[..., object] | None = None, timeout: float | None = None
+        self, parties: int, action: Callable[..., object] | None = None, timeout: FloatInt | None = None
     ) -> synchronize.Barrier:
         """Returns a barrier object"""
 
@@ -134,9 +137,9 @@ class BaseContext:
     ) -> Synchronized[_T]:
         """Returns a synchronized shared object"""
     @overload
-    def Value(self, typecode_or_type: type[_CT], *args: Any, lock: Literal[False]) -> Synchronized[_CT]: ...
+    def Value(self, typecode_or_type: type[_CT], *args: Any, lock: Literal[False]) -> _CT: ...
     @overload
-    def Value(self, typecode_or_type: type[_CT], *args: Any, lock: Literal[True] | _LockLike = True) -> Synchronized[_CT]: ...
+    def Value(self, typecode_or_type: type[_CT], *args: Any, lock: Literal[True] | _LockLike = True) -> SynchronizedBase[_CT]: ...
     @overload
     def Value(self, typecode_or_type: str, *args: Any, lock: Literal[True] | _LockLike = True) -> Synchronized[Any]: ...
     @overload
@@ -144,8 +147,8 @@ class BaseContext:
 
     @overload
     def Array(
-        self, typecode_or_type: type[_SimpleCData[_T]], size_or_initializer: int | Sequence[Any], *, lock: Literal[False]
-    ) -> SynchronizedArray[_T]:
+        self, typecode_or_type: type[_CT], size_or_initializer: int | Sequence[Any], *, lock: Literal[False]
+    ) -> ctypes.Array[_CT]:
         """Returns a synchronized shared array"""
     @overload
     def Array(
@@ -191,10 +194,18 @@ class BaseContext:
         child processes instead of sys.executable when using the 'spawn'
         start method.  Useful for people embedding Python.
         """
+
     if sys.version_info >= (3, 15):
         def set_forkserver_preload(
             self, module_names: list[str], *, on_error: Literal["ignore", "warn", "fail"] = "ignore"
-        ) -> None: ...
+        ) -> None:
+            """Set list of module names to try to load in forkserver process.
+
+            The on_error parameter controls how import failures are handled:
+            "ignore" (default) silently ignores failures, "warn" emits warnings,
+            and "fail" raises exceptions breaking the forkserver context.
+            """
+
     else:
         def set_forkserver_preload(self, module_names: list[str]) -> None:
             """Set list of module names to try to load in forkserver process.
@@ -238,8 +249,17 @@ class Process(BaseProcess):
 
 class DefaultContext(BaseContext):
     Process: ClassVar[type[Process]]
-    def __init__(self, context: BaseContext) -> None: ...
-    def get_start_method(self, allow_none: bool = False) -> str: ...
+    if sys.version_info >= (3, 14):
+        # The context parameter became optional in Python 3.14.9 and 3.15.1.
+        def __init__(self, context: BaseContext | None = None) -> None: ...
+    else:
+        def __init__(self, context: BaseContext) -> None: ...
+
+    @overload
+    def get_start_method(self, allow_none: Literal[False] = False) -> str: ...
+    @overload
+    def get_start_method(self, allow_none: bool) -> str | None: ...
+
     def get_all_start_methods(self) -> list[str]:
         """Returns a list of the supported start methods, default first."""
 

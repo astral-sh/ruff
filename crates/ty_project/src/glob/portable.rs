@@ -13,7 +13,7 @@ use std::ops::Deref;
 use std::{fmt::Write, path::MAIN_SEPARATOR};
 use thiserror::Error;
 
-/// Pattern that only uses cross-language glob syntax based on [PEP 639](https://packaging.python.org/en/latest/specifications/glob-patterns/):
+/// A glob pattern using ty's extended [PEP 639](https://packaging.python.org/en/latest/specifications/glob-patterns/) syntax.
 ///
 /// - Alphanumeric characters, underscores (`_`), hyphens (`-`) and dots (`.`) are matched verbatim.
 /// - The special glob characters are:
@@ -24,8 +24,7 @@ use thiserror::Error;
 ///     `[...]`, the hyphen indicates a locale-agnostic range (e.g. `a-z`, order based on Unicode code points). Hyphens at
 ///     the start or end are matched literally.
 ///   - `\`: It escapes the following character to be matched verbatim (extension to PEP 639).
-/// - The path separator is the forward slash character (`/`). Patterns are relative to the given directory, a leading slash
-///   character for absolute paths is not supported.
+/// - The path separator is `/`. As an extension to PEP 639, ty accepts absolute paths starting with `/`.
 /// - Parent directory indicators (`..`) are not allowed.
 ///
 /// These rules mean that matching the backslash (`\`) is forbidden, which avoid collisions with the windows path separator.
@@ -148,7 +147,7 @@ impl<'a> PortableGlobPattern<'a> {
 
         if pattern.starts_with('/') {
             return AbsolutePortableGlobPattern {
-                absolute: pattern.to_string(),
+                absolute: self.pattern.to_string(),
                 relative: self.pattern.to_string(),
             };
         }
@@ -169,10 +168,13 @@ impl<'a> PortableGlobPattern<'a> {
 
         let mut output = String::with_capacity(prefix.as_str().len() + rest.len());
 
+        // The directory is a literal path; only `rest` contains glob syntax.
         for component in prefix.components() {
             match component {
                 camino::Utf8Component::Prefix(utf8_prefix_component) => {
-                    output.push_str(&utf8_prefix_component.as_str().replace(MAIN_SEPARATOR, "/"));
+                    output.push_str(&escape_glob_path_component(
+                        &utf8_prefix_component.as_str().replace(MAIN_SEPARATOR, "/"),
+                    ));
                 }
 
                 camino::Utf8Component::RootDir => {
@@ -182,7 +184,7 @@ impl<'a> PortableGlobPattern<'a> {
                 camino::Utf8Component::CurDir => {}
                 camino::Utf8Component::ParentDir => output.push_str("../"),
                 camino::Utf8Component::Normal(component) => {
-                    output.push_str(component);
+                    output.push_str(&escape_glob_path_component(component));
                     output.push('/');
                 }
             }
@@ -202,6 +204,12 @@ impl<'a> PortableGlobPattern<'a> {
             }
         }
     }
+}
+
+fn escape_glob_path_component(component: &str) -> String {
+    // The matchers treat `\` as an escape. A literal `\` in the path therefore needs
+    // `\\` in the glob; `globset::escape` does not make that substitution.
+    globset::escape(&component.replace('\\', r"\\"))
 }
 
 impl Deref for PortableGlobPattern<'_> {
@@ -390,7 +398,28 @@ mod tests {
     #[test]
     fn absolute_pattern() {
         assert_absolute_path("/src", "/root", "/src");
+        assert_absolute_path("!/src", "/root", "!/src");
         assert_absolute_path("./src", "/root", "/root/src");
+        assert_absolute_path("!./src", "/root", "!/root/src");
+    }
+
+    #[test]
+    fn absolute_pattern_escapes_cwd() {
+        assert_absolute_path(
+            "src/*.py",
+            "/root/dir[1]/package{v2}",
+            r"/root/dir[[]1[]]/package[{]v2[}]/src/*.py",
+        );
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn absolute_pattern_escapes_cwd_unix() {
+        assert_absolute_path(
+            "src/*.py",
+            r"/root/dir*?\name",
+            r"/root/dir[*][?]\\name/src/*.py",
+        );
     }
 
     #[test]
@@ -398,5 +427,6 @@ mod tests {
     fn absolute_pattern_windows() {
         assert_absolute_path("./src", r"C:\root", "C:/root/src");
         assert_absolute_path("./src", r"\\server\test", "//server/test/src");
+        assert_absolute_path("./src", r"C:\root\dir[1]", r"C:/root/dir[[]1[]]/src");
     }
 }

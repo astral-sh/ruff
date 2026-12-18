@@ -5,6 +5,7 @@ use std::ops::{Deref, DerefMut};
 
 /// A structurally immutable sequence of `T` indexed by `I`.
 #[derive(Clone, PartialEq, Eq, Hash, get_size2::GetSize)]
+#[cfg_attr(feature = "salsa", derive(salsa::SalsaValue))]
 pub struct FrozenIndexVec<I, T> {
     raw: Box<[T]>,
     index: PhantomData<I>,
@@ -12,7 +13,7 @@ pub struct FrozenIndexVec<I, T> {
 
 impl<I: Idx, T> FrozenIndexVec<I, T> {
     #[inline]
-    pub fn from_raw(raw: Box<[T]>) -> Self {
+    fn from_raw(raw: Box<[T]>) -> Self {
         Self {
             raw,
             index: PhantomData,
@@ -20,12 +21,12 @@ impl<I: Idx, T> FrozenIndexVec<I, T> {
     }
 
     #[inline]
-    pub fn as_slice(&self) -> &IndexSlice<I, T> {
+    fn as_slice(&self) -> &IndexSlice<I, T> {
         IndexSlice::from_raw(&self.raw)
     }
 
     #[inline]
-    pub fn as_mut_slice(&mut self) -> &mut IndexSlice<I, T> {
+    fn as_mut_slice(&mut self) -> &mut IndexSlice<I, T> {
         IndexSlice::from_raw_mut(&mut self.raw)
     }
 }
@@ -73,16 +74,3 @@ impl<I: Idx, T> FromIterator<T> for FrozenIndexVec<I, T> {
 // not the phantom data.
 #[expect(unsafe_code)]
 unsafe impl<I: Idx, T> Send for FrozenIndexVec<I, T> where T: Send {}
-
-#[expect(unsafe_code)]
-#[cfg(feature = "salsa")]
-unsafe impl<I, T> salsa::Update for FrozenIndexVec<I, T>
-where
-    T: salsa::Update,
-{
-    #[expect(unsafe_code)]
-    unsafe fn maybe_update(old_pointer: *mut Self, new_value: Self) -> bool {
-        let old_box: &mut FrozenIndexVec<I, T> = unsafe { &mut *old_pointer };
-        unsafe { salsa::Update::maybe_update(&raw mut old_box.raw, new_value.raw) }
-    }
-}

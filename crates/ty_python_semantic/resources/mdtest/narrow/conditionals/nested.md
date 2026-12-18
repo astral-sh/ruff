@@ -7,7 +7,7 @@ def _(x: int):
     if x != 1:
         if x != 2:
             if x != 3:
-                reveal_type(x)  # revealed: int & ~Literal[1] & ~Literal[2] & ~Literal[3]
+                reveal_type(x)  # revealed: int & ~Literal[1] & ~Literal[True] & ~Literal[2] & ~Literal[3]
 ```
 
 ## Multiple negative contributions with simplification
@@ -52,7 +52,8 @@ def _(xs: list[int | None], ys: list[str | bytes], list_of_optional_lists: list[
 
     [_ for x in xs if x is not None if reveal_type(x) // 3 != 0]  # revealed: int
 
-    [reveal_type(x) for x in xs if x is not None if x != 0 if x != 1]  # revealed: int & ~Literal[0] & ~Literal[1]
+    # revealed: int & ~Literal[0] & ~Literal[False] & ~Literal[1] & ~Literal[True]
+    [reveal_type(x) for x in xs if x is not None if x != 0 if x != 1]
 
     [reveal_type((x, y)) for x in xs if x is not None for y in ys if isinstance(y, str)]  # revealed: tuple[int, str]
     [reveal_type((x, y)) for y in ys if isinstance(y, str) for x in xs if x is not None]  # revealed: tuple[int, str]
@@ -146,7 +147,7 @@ class _:
 
     class _:
         a = 1
-        # error: [unresolved-attribute]
+        # error: [missing-attribute]
         a.b.c1.d = D()
 
         class _3:
@@ -160,7 +161,7 @@ class _:
     a.b = B()
 
     class _:
-        # error: [unresolved-attribute]
+        # error: [missing-union-attribute]
         reveal_type(a.b.c1.d)  # revealed: D | None
         reveal_type(a.b.c1)  # revealed: C | None
 ```
@@ -364,6 +365,39 @@ def f(non_local: str | None):
             reveal_type(non_local)  # revealed: str | None
 ```
 
+Nonlocal writes do not invalidate snapshots for other names. Eager scopes retain their narrowing
+even when a lazy scope can write the same name.
+
+```py
+def f(value: str | None, other: str | None):
+    if value is not None and other is not None:
+        class Eager:
+            reveal_type(value)  # revealed: str
+
+        def read():
+            reveal_type(value)  # revealed: str | None
+            reveal_type(other)  # revealed: str
+
+        def write():
+            nonlocal value
+            value = None
+```
+
+A nonlocal write in an earlier, unrelated scope does not invalidate a later snapshot of the same
+name.
+
+```py
+def earlier(value: str | None):
+    def write():
+        nonlocal value
+        value = None
+
+def later(value: str | None):
+    if value is not None:
+        def read():
+            reveal_type(value)  # revealed: str
+```
+
 The same goes for public variables, attributes, and subscripts, because it is difficult to track all
 of their changes.
 
@@ -519,4 +553,108 @@ def f(flag: bool):
             if g is None:
                 class E:
                     reveal_type(g)  # revealed: str | Literal[1]
+```
+
+### Class binding in a loop
+
+On the first iteration, the assertion tests the module's `x`. If we reach the comprehension on any
+iteration, that assertion succeeded before the class first bound `x`.
+
+```py
+def maybe() -> int | None: ...
+
+x = maybe()
+
+class C:
+    for i in (1, 2):
+        assert x is not None
+        x = i
+        ys = [reveal_type(x) for _ in (1,)]  # revealed: int
+```
+
+If the first iteration binds the class attribute before the assertion, the assertion tells us
+nothing about the module's `x`:
+
+```py
+class Conditional:
+    for i in (1, 2):
+        if i == 1:
+            x = 1
+        assert x is not None
+        ys = [reveal_type(x) for _ in (1,)]  # revealed: int | None
+```
+
+### Class bindings across `finally`
+
+The comprehension reads the module's `x`, not the class attribute. An assertion before the
+assignment narrows the module's `x`. An assertion after `finally` only tests the class attribute,
+since we can't reach it if the assignment failed.
+
+```py
+def maybe() -> int | None: ...
+
+x = maybe()
+
+class Before:
+    assert x is not None
+    try:
+        x = int(input())
+    finally:
+        pass
+    ys = [reveal_type(x) for _ in (1,)]  # revealed: int
+
+class After:
+    try:
+        x = int(input())
+    finally:
+        pass
+    assert x is not None
+    ys = [reveal_type(x) for _ in (1,)]  # revealed: int | None
+```
+
+If `int()` raises, the class has no `x` yet. The assertion in the handler narrows the module's `x`:
+
+```py
+class Failed:
+    try:
+        try:
+            x = int(input())
+        finally:
+            pass
+    except ValueError:
+        assert x is not None
+        ys = [reveal_type(x) for _ in (1,)]  # revealed: int
+```
+
+Only the path that raises binds `x` before the loop. On the path that reaches the comprehension, the
+first iteration's assertion tests the module's `x` before the assignment shadows it.
+
+```py
+class LoopInFinally:
+    flag = bool(input())
+    try:
+        if flag is True:
+            x = 1
+            raise ValueError
+    finally:
+        for i in (1, 2):
+            assert x is not None
+            x = i
+    ys = [reveal_type(x) for _ in (1,)]  # revealed: int
+```
+
+### Rebinding a class attribute in `finally`
+
+The assignment in `finally` shadows the module's `x` only if the call failed. On success it replaces
+the class attribute, leaving the module's `x` unchanged.
+
+```py
+x = None
+
+class C:
+    try:
+        x = int(input())
+    finally:
+        x = 1
+    ys = [reveal_type(x) for _ in (1,)]  # revealed: None
 ```

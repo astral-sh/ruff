@@ -4,11 +4,13 @@ use ruff_text_size::TextRange;
 
 use crate::Violation;
 use crate::checkers::ast::LintContext;
+use crate::codes::Category;
 
 use super::LogicalLine;
 
 /// ## What it does
-/// Checks for indentation with a non-multiple of 4 spaces.
+/// Checks for indentation with a non-multiple of the [`indent-width`] setting
+/// (4 by default).
 ///
 /// ## Why is this bad?
 /// According to [PEP 8], 4 spaces per indentation level should be preferred.
@@ -29,16 +31,13 @@ use super::LogicalLine;
 /// We recommend against using this rule alongside the [formatter]. The
 /// formatter enforces consistent indentation, making the rule redundant.
 ///
-/// The rule is also incompatible with the [formatter] when using
-/// `indent-width` with a value other than `4`.
-///
 /// ## Options
 /// - `indent-width`
 ///
 /// [PEP 8]: https://peps.python.org/pep-0008/#indentation
 /// [formatter]:https://docs.astral.sh/ruff/formatter/
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "v0.0.269")]
+#[violation_metadata(preview_since = "v0.0.269", category = Category::Formatting)]
 pub(crate) struct IndentationWithInvalidMultiple {
     indent_width: usize,
 }
@@ -52,7 +51,8 @@ impl Violation for IndentationWithInvalidMultiple {
 }
 
 /// ## What it does
-/// Checks for indentation of comments with a non-multiple of 4 spaces.
+/// Checks for indentation of comments with a non-multiple of the
+/// [`indent-width`] setting (4 by default).
 ///
 /// ## Why is this bad?
 /// According to [PEP 8], 4 spaces per indentation level should be preferred.
@@ -75,16 +75,13 @@ impl Violation for IndentationWithInvalidMultiple {
 /// We recommend against using this rule alongside the [formatter]. The
 /// formatter enforces consistent indentation, making the rule redundant.
 ///
-/// The rule is also incompatible with the [formatter] when using
-/// `indent-width` with a value other than `4`.
-///
 /// ## Options
 /// - `indent-width`
 ///
 /// [PEP 8]: https://peps.python.org/pep-0008/#indentation
 /// [formatter]:https://docs.astral.sh/ruff/formatter/
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "v0.0.269")]
+#[violation_metadata(preview_since = "v0.0.269", category = Category::Formatting)]
 pub(crate) struct IndentationWithInvalidMultipleComment {
     indent_width: usize,
 }
@@ -118,7 +115,7 @@ impl Violation for IndentationWithInvalidMultipleComment {
 ///
 /// [PEP 8]: https://peps.python.org/pep-0008/#indentation
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "v0.0.269")]
+#[violation_metadata(preview_since = "v0.0.269", category = Category::Pedantic)]
 pub(crate) struct NoIndentedBlock;
 
 impl Violation for NoIndentedBlock {
@@ -151,7 +148,7 @@ impl Violation for NoIndentedBlock {
 ///
 /// [PEP 8]: https://peps.python.org/pep-0008/#indentation
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "v0.0.269")]
+#[violation_metadata(preview_since = "v0.0.269", category = Category::Formatting)]
 pub(crate) struct NoIndentedBlockComment;
 
 impl Violation for NoIndentedBlockComment {
@@ -181,7 +178,7 @@ impl Violation for NoIndentedBlockComment {
 ///
 /// [PEP 8]: https://peps.python.org/pep-0008/#indentation
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "v0.0.269")]
+#[violation_metadata(preview_since = "v0.0.269", category = Category::Pedantic)]
 pub(crate) struct UnexpectedIndentation;
 
 impl Violation for UnexpectedIndentation {
@@ -211,7 +208,7 @@ impl Violation for UnexpectedIndentation {
 ///
 /// [PEP 8]: https://peps.python.org/pep-0008/#indentation
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "v0.0.269")]
+#[violation_metadata(preview_since = "v0.0.269", category = Category::Formatting)]
 pub(crate) struct UnexpectedIndentationComment;
 
 impl Violation for UnexpectedIndentationComment {
@@ -248,7 +245,7 @@ impl Violation for UnexpectedIndentationComment {
 /// [PEP 8]: https://peps.python.org/pep-0008/#indentation
 /// [formatter]:https://docs.astral.sh/ruff/formatter/
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "v0.0.269")]
+#[violation_metadata(preview_since = "v0.0.269", category = Category::Formatting)]
 pub(crate) struct OverIndented {
     is_comment: bool,
 }
@@ -272,23 +269,19 @@ pub(crate) fn indentation(
     indent_char: char,
     indent_level: usize,
     prev_indent_level: Option<usize>,
-    indent_size: usize,
+    indent_width: usize,
     range: TextRange,
     context: &LintContext,
 ) {
-    if !indent_level.is_multiple_of(indent_size) {
+    if !indent_level.is_multiple_of(indent_width) {
         if logical_line.is_comment_only() {
             context.report_diagnostic_if_enabled(
-                IndentationWithInvalidMultipleComment {
-                    indent_width: indent_size,
-                },
+                IndentationWithInvalidMultipleComment { indent_width },
                 range,
             );
         } else {
             context.report_diagnostic_if_enabled(
-                IndentationWithInvalidMultiple {
-                    indent_width: indent_size,
-                },
+                IndentationWithInvalidMultiple { indent_width },
                 range,
             );
         }

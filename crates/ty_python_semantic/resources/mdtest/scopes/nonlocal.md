@@ -495,7 +495,7 @@ def _(maybe_float: float | None, certain_int: int, flag: bool) -> None:
         if flag:
             x = certain_int
         assert x is not None
-        reveal_type(x)  # revealed: int | float
+        reveal_type(x)  # revealed: float
         +x
 ```
 
@@ -524,7 +524,7 @@ def f():
 The example above (hopefully) feels natural, but if we look at it closely, the reveals there are
 making some beefy assumptions. For one, we assume `g` might be called before the final reveal, even
 though in this case we can actually see that it's never called. A "sufficiently smart compiler"
-could've narrowed that to `Literal[1]`, but we don't/can't track what functions are caled when, so
+could've narrowed that to `Literal[1]`, but we don't/can't track what functions are called when, so
 we're being conservative. On the other hand, the reveal of `Literal[2]` after the binding in `g` is
 the opposite, an aggressive assumption that's not generally sound. Consider this counterexample
 where `g` and `h` are siblings that both assign to `x`:
@@ -638,7 +638,9 @@ Normal branching and merging rules apply to the shadowing behavior described in 
 section:
 
 ```py
-def flag(): ...
+def flag() -> bool:
+    return True
+
 def foo():
     x = 2
 
@@ -654,12 +656,95 @@ def foo():
         reveal_type(x)  # revealed: Literal[3, 2]
 ```
 
+## Eager nested scopes after a conditional `nonlocal` assignment
+
+A class body or comprehension runs immediately, so it sees the value of a `nonlocal` name at that
+point. If the assignment in the enclosing function might not have run, the value from the function
+that owns the name is still visible:
+
+```py
+def outer(flag: bool):
+    value = "outer"
+
+    def inner():
+        nonlocal value
+        if flag:
+            value = 1
+
+        class C:
+            reveal_type(value)  # revealed: Literal[1, "outer"]
+
+        [reveal_type(value) for _ in range(1)]  # revealed: Literal[1, "outer"]
+```
+
+If the assignment never runs, only the owning function's value is visible. If it always runs, it
+hides that value:
+
+```py
+from typing import Literal
+
+def never_assigned(flag: Literal[False]):
+    value = "outer"
+
+    def inner():
+        nonlocal value
+        if flag:
+            value = 1
+
+        class C:
+            reveal_type(value)  # revealed: Literal["outer"]
+
+def always_assigned():
+    value = "outer"
+
+    def inner():
+        nonlocal value
+        value = 1
+
+        class C:
+            reveal_type(value)  # revealed: Literal[1]
+```
+
+The walrus in the outer comprehension also assigns to the `nonlocal` name. When `keep` is true, the
+filter skips that assignment, so the inner comprehension sees either `None` or `"outer"`, depending
+on whether `inner` reset the value:
+
+```py
+def chained(reset: bool, keep: bool, items: list[int]):
+    value = "outer"
+
+    def inner():
+        nonlocal value
+        if reset:
+            value = None
+
+        return [
+            [reveal_type(value) for _ in [0]]  # revealed: int | None | Literal["outer"]
+            for item in items
+            if keep or (value := item)
+        ]
+```
+
+Narrowing in the declaring function applies to the owning function's value:
+
+```py
+def narrowed(value: int | None, flag: bool):
+    def inner():
+        nonlocal value
+        if flag:
+            value = 1
+
+        if value is not None:
+            class C:
+                reveal_type(value)  # revealed: int
+```
+
 ## Parameter defaults are evaluated before a function's body
 
 We don't need to think about this ordering in normal execution, since the body of a function doesn't
 get to cause any side effects until the function is called. But we do need to think about it in
 inference, because of the (generally unsound) rule mentioned above about considering nested bindings
-visible after we encounter them. That can matter in unusual sitautions like this one:
+visible after we encounter them. That can matter in unusual situations like this one:
 
 ```py
 def f():
@@ -724,6 +809,30 @@ def f():
     reveal_type(x)  # revealed: Literal[2, 3]
 ```
 
+## Nonlocal writes in methods do not shadow inherited attributes
+
+The write contributes to the enclosing function's variable. Looking up the same name on the subclass
+still finds the inherited attribute.
+
+```py
+def outer():
+    reset = 0
+
+    class Base:
+        reset = "initial"
+
+    class Queue(Base):
+        def enqueue(self):
+            nonlocal reset
+            reset = 1
+
+        reveal_type(reset)  # revealed: Literal[1, 0]
+
+    reveal_type(reset)  # revealed: Literal[0, 1]
+    reveal_type(Queue.reset)  # revealed: str
+    reveal_type(Queue().reset)  # revealed: str
+```
+
 ## Large reachability constraint graphs fall back to `Unknown`
 
 We have an "excessive complexity" cutoff beyond which we stop considering nested bindings
@@ -774,6 +883,18 @@ def f(flag: bool):
         flag and (x := 38),
         flag and (x := 36),
         flag and (x := 36),
+        flag and (x := 39),
+        flag and (x := 40),
+        flag and (x := 41),
+        flag and (x := 42),
+        flag and (x := 43),
+        flag and (x := 44),
+        flag and (x := 45),
+        flag and (x := 46),
+        flag and (x := 47),
+        flag and (x := 48),
+        flag and (x := 49),
+        flag and (x := 50),
     )
 
     # Normally this `nonlocal` write would make us infer `int` for `y`, but now we ignore it.

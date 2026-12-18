@@ -2,38 +2,103 @@
 
 ## Basic narrowing
 
-The `callable()` builtin returns `TypeIs[Callable[..., object]]`, which narrows the type to the
-intersection with `Top[Callable[..., object]]`. The `Top[...]` wrapper indicates this is a fully
-static type representing the top materialization of a gradual callable.
+### Non-strict mode
 
-Since all callable types are subtypes of `Top[Callable[..., object]]`, intersections with `Top[...]`
-simplify to just the original callable type.
-
-```py
-from typing import Any, Callable
-
-def f(x: Callable[..., Any] | None):
-    if callable(x):
-        # The intersection simplifies because `(...) -> Any` is a subtype of
-        # `Top[(...) -> object]` - all callables are subtypes of the top materialization.
-        reveal_type(x)  # revealed: (...) -> Any
-    else:
-        # Since `(...) -> Any` is a subtype of `Top[(...) -> object]`, the intersection
-        # with the negation is empty (Never), leaving just None.
-        reveal_type(x)  # revealed: None
+```toml
+[analysis]
+strict-generic-narrowing = false
 ```
 
-## Narrowing with other callable types
+Narrowing with `callable(x)` or `isinstance(x, Callable)` narrows a union to just the callable
+types, while preserving their signatures:
 
 ```py
 from typing import Any, Callable
 
-def g(x: Callable[[int], str] | None):
-    if callable(x):
-        # All callables are subtypes of `Top[(...) -> object]`, so the intersection simplifies.
-        reveal_type(x)  # revealed: (int, /) -> str
+def _(f: Callable[[int, str], bytes] | None):
+    if callable(f):
+        reveal_type(f)  # revealed: (int, str, /) -> bytes
     else:
-        reveal_type(x)  # revealed: None
+        reveal_type(f)  # revealed: None
+
+    if isinstance(f, Callable):
+        reveal_type(f)  # revealed: (int, str, /) -> bytes
+    else:
+        reveal_type(f)  # revealed: None
+```
+
+When narrowing from `object`, the result is a gradual callable that can be called with any
+arguments.
+
+```py
+def f(f: object):
+    if callable(f):
+        # Note: typeshed annotates `callable` with a return type of `TypeIs[Callable[..., object]]`, which
+        # is a hybrid between the fully gradual callable `Callable[..., Unknown]` and the top materialization
+        # `Top[Callable[..., Unknown]]` which returns `object` and cannot be called. For consistency with
+        # `isinstance` narrowing below, `(...) -> Unknown` would be better here, but we currently follow
+        # the typeshed annotation.
+        reveal_type(f)  # revealed: (...) -> object
+        f(1, keyword="value")
+    else:
+        reveal_type(f)  # revealed: ~Top[(...) -> object]
+
+    if isinstance(f, Callable):
+        reveal_type(f)  # revealed: (...) -> Unknown
+        f(1, keyword="value")
+    else:
+        reveal_type(f)  # revealed: ~Top[(...) -> object]
+```
+
+### Strict mode
+
+```toml
+[analysis]
+strict-generic-narrowing = true
+```
+
+Narrowing with `callable(x)` or `isinstance(x, Callable)` narrows a union to just the callable
+types, while preserving their signatures. Exactly the same as in non-strict mode.
+
+```py
+from typing import Any, Callable
+
+def _(f: Callable[[int, str], bytes] | None):
+    if callable(f):
+        reveal_type(f)  # revealed: (int, str, /) -> bytes
+    else:
+        reveal_type(f)  # revealed: None
+
+    if isinstance(f, Callable):
+        reveal_type(f)  # revealed: (int, str, /) -> bytes
+    else:
+        reveal_type(f)  # revealed: None
+```
+
+However, when narrowing from `object`, the result is the top-materialized callable type
+`Top[(...) -> object]`. This type represents the set of all possible callable types (including,
+e.g., functions that take no arguments and functions that require arguments). While such objects
+*are* callable (they pass `callable()`), no specific set of arguments can be guaranteed to be valid.
+
+```py
+def f(f: object):
+    if callable(f):
+        reveal_type(f)  # revealed: Top[(...) -> object]
+        f(1, keyword="value")  # error: [call-to-function-with-unknown-signature]
+    else:
+        reveal_type(f)  # revealed: ~Top[(...) -> object]
+
+    if isinstance(f, Callable):
+        reveal_type(f)  # revealed: Top[(...) -> object]
+        f(1, keyword="value")  # error: [call-to-function-with-unknown-signature]
+    else:
+        reveal_type(f)  # revealed: ~Top[(...) -> object]
+```
+
+## Narrowing from gradual callable types
+
+```py
+from typing import Any, Callable
 
 def h(x: Callable[..., int] | None):
     if callable(x):
@@ -42,41 +107,23 @@ def h(x: Callable[..., int] | None):
         reveal_type(x)  # revealed: None
 ```
 
-## Narrowing from object
+## Intersections with the top-callable
 
-```py
-def f(x: object):
-    if callable(x):
-        reveal_type(x)  # revealed: Top[(...) -> object]
-    else:
-        reveal_type(x)  # revealed: ~Top[(...) -> object]
-```
-
-## Calling narrowed callables
-
-The narrowed type `Top[Callable[..., object]]` represents the set of all possible callable types
-(including, e.g., functions that take no arguments and functions that require arguments). While such
-objects *are* callable (they pass `callable()`), no specific set of arguments can be guaranteed to
-be valid.
-
-```py
-import typing as t
-
-def call_with_args(y: object, a: int, b: str) -> object:
-    if isinstance(y, t.Callable):
-        # error: [call-top-callable]
-        return y(a, b)
-    return None
+```toml
+[analysis]
+strict-generic-narrowing = true
 ```
 
 If a top-callable is part of an intersection, it should still contribute its return type even when
 the other intersection elements are not callable:
 
 ```py
+from typing import Callable
+
 def resolve(value: str):
     if callable(value):
         reveal_type(value)  # revealed: str & Top[(...) -> object]
-        # error: [call-top-callable]
+        # error: [call-to-function-with-unknown-signature]
         reveal_type(value())  # revealed: object
 ```
 
@@ -94,17 +141,22 @@ class Foo:
 def f(foo: Foo):
     first = getattr(foo, "func", None)
     if callable(first):
-        reveal_type(first)  # revealed: Any & Top[(...) -> object]
+        reveal_type(first)  # revealed: Any & ((...) -> object)
     else:
         reveal_type(first)  # revealed: (Any & ~Top[(...) -> object]) | None
 
     if callable(second := getattr(foo, "func", None)):
-        reveal_type(second)  # revealed: Any & Top[(...) -> object]
+        reveal_type(second)  # revealed: Any & ((...) -> object)
     else:
         reveal_type(second)  # revealed: (Any & ~Top[(...) -> object]) | None
 ```
 
 ## Assignability of narrowed callables
+
+```toml
+[analysis]
+strict-generic-narrowing = true
+```
 
 A narrowed callable `Top[Callable[..., object]]` should be assignable to `Callable[..., Any]`. This
 is important for decorators and other patterns where we need to pass the narrowed callable to
@@ -112,7 +164,8 @@ functions expecting gradual callables.
 
 ```py
 from typing import Any, Callable, TypeVar
-from ty_extensions import static_assert, Top, is_assignable_to
+from ty_extensions import static_assert, Top
+from ty_extensions._internal import is_assignable_to
 
 static_assert(is_assignable_to(Top[Callable[..., bool]], Callable[..., int]))
 
@@ -138,9 +191,14 @@ import collections.abc
 
 def f(x: object):
     if isinstance(x, typing.Callable):
-        reveal_type(x)  # revealed: Top[(...) -> object]
+        reveal_type(x)  # revealed: (...) -> Unknown
+    else:
+        reveal_type(x)  # revealed: ~Top[(...) -> object]
+
     if isinstance(x, collections.abc.Callable):
-        reveal_type(x)  # revealed: Top[(...) -> object]
+        reveal_type(x)  # revealed: (...) -> Unknown
+    else:
+        reveal_type(x)  # revealed: ~Top[(...) -> object]
 ```
 
 ## `Callable` special-form identity
@@ -192,20 +250,40 @@ reveal_type(CollectionsAbcCallable)  # revealed: <special-form 'collections.abc.
 
 ## Class-pattern behavior for `typing.Callable` and `collections.abc.Callable`
 
-At runtime, `collections.abc.Callable` is supported in `match` statement class patterns, however
-`typing.Callable` is not.
+At runtime, `collections.abc.Callable` is an instance of `type` and is supported in `match`
+statement class patterns; however, `typing.Callable` is not.
 
 ### `collections.abc.Callable`
 
 ```py
-import collections.abc
+from collections import abc
 
-def _(subj: int | collections.abc.Callable[..., str]) -> None:
+def accepts_type(x: type): ...
+
+accepts_type(abc.Callable)  # ok
+
+def _(subj: None | abc.Callable[..., str]) -> None:
     match subj:
-        # TODO: Should be valid.
-        # error: [invalid-match-pattern] "`<special-form 'collections.abc.Callable'>` cannot be used in a class pattern because it is not a type"
-        case collections.abc.Callable(): ...
-        case _: ...
+        case abc.Callable():
+            reveal_type(subj)  # revealed: (...) -> str
+        case _:
+            reveal_type(subj)  # revealed: None
+
+def _(subj: tuple[abc.Callable[..., int]] | tuple[None]) -> None:
+    match subj:
+        case [abc.Callable()]:
+            reveal_type(subj[0])  # revealed: (...) -> int
+```
+
+`collections.abc.Callable` has no `__match_args__`, so it does not accept positional subpatterns:
+
+```py
+from collections import abc
+
+def _(subj: abc.Callable[..., str]) -> None:
+    match subj:
+        # error: [invalid-match-pattern] "Too many positional subpatterns for `collections.abc.Callable`: expected 0, got 1"
+        case abc.Callable(x): ...
 ```
 
 ### `typing.Callable`
@@ -213,7 +291,11 @@ def _(subj: int | collections.abc.Callable[..., str]) -> None:
 ```py
 import typing
 
-def _(subj: int | typing.Callable[..., str]) -> None:
+def accepts_type(x: type): ...
+
+accepts_type(typing.Callable)  # error: [invalid-argument-type]
+
+def _(subj: None | typing.Callable[..., str]) -> None:
     match subj:
         # error: [invalid-match-pattern] "`<special-form 'typing.Callable'>` cannot be used in a class pattern because it is not a type"
         case typing.Callable(): ...

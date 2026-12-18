@@ -1,6 +1,6 @@
 #![cfg(target_arch = "wasm32")]
 
-use ty_wasm::{Position, PositionEncoding, SubDiagnosticSeverity, Workspace};
+use ty_wasm::{DiagnosticTag, Position, PositionEncoding, SubDiagnosticSeverity, Workspace};
 use wasm_bindgen_test::wasm_bindgen_test;
 
 #[wasm_bindgen_test]
@@ -24,7 +24,7 @@ fn check() {
 
     let diagnostic = &result[0];
 
-    assert_eq!(diagnostic.id(), "unresolved-import");
+    assert_eq!(diagnostic.id(), "import-not-found");
     assert_eq!(
         diagnostic.to_range(&workspace).unwrap().start,
         Position { line: 1, column: 8 }
@@ -59,6 +59,179 @@ fn check() {
         sub_diagnostics
             .iter()
             .all(|sub_diagnostic| sub_diagnostic.annotations.is_empty())
+    );
+}
+
+#[wasm_bindgen_test]
+fn configuration_files_and_json_options() {
+    ty_wasm::before_main();
+
+    for (name, original, edited) in [
+        (
+            "pyproject.toml",
+            r#"[project]
+requires-python = '>=3.11'
+[tool.ty.rules]
+undefined-reveal = 'ignore'
+"#,
+            r#"[project]
+requires-python = '>=3.10'
+[tool.ty.rules]
+undefined-reveal = 'ignore'
+"#,
+        ),
+        (
+            "ty.toml",
+            r#"[environment]
+python-version = '3.11'
+[rules]
+undefined-reveal = 'ignore'
+"#,
+            r#"[environment]
+python-version = '3.10'
+[rules]
+undefined-reveal = 'ignore'
+"#,
+        ),
+    ] {
+        let mut workspace =
+            Workspace::new("/", PositionEncoding::Utf32, python_version_options(14))
+                .expect("Workspace to be created");
+        let file = workspace
+            .open_file(
+                "main.py",
+                "import sys\nreveal_type(sys.version_info.minor)\n",
+            )
+            .expect("Python file to be opened");
+        assert_python_version(&workspace, &file, 14);
+
+        let configuration = workspace
+            .open_file(name, original)
+            .expect("Configuration file to be opened");
+        assert_python_version(&workspace, &file, 14);
+
+        workspace
+            .update_options(python_version_options(12))
+            .expect("JSON options to be updated");
+        assert_python_version(&workspace, &file, 12);
+
+        workspace
+            .update_file(&configuration, edited)
+            .expect("Configuration file to be updated");
+        assert_python_version(&workspace, &file, 12);
+
+        workspace
+            .update_options(js_sys::JSON::parse("{}").unwrap())
+            .expect("Explicit options to be cleared");
+        assert_python_version(&workspace, &file, 10);
+
+        workspace
+            .close_file(configuration)
+            .expect("Configuration file to be closed");
+
+        workspace
+            .update_options(python_version_options(14))
+            .expect("Explicit options to be restored");
+        assert_python_version(&workspace, &file, 14);
+    }
+}
+
+#[wasm_bindgen_test]
+fn updated_options_loaded_before_configuration_file() {
+    ty_wasm::before_main();
+
+    let mut workspace = Workspace::new("/", PositionEncoding::Utf32, python_version_options(14))
+        .expect("Workspace to be created");
+    workspace
+        .update_options(python_version_options(12))
+        .expect("JSON options to be updated");
+    let file = workspace
+        .open_file(
+            "main.py",
+            "import sys\nreveal_type(sys.version_info.minor)\n",
+        )
+        .expect("Python file to be opened");
+    assert_python_version(&workspace, &file, 12);
+
+    let configuration = workspace
+        .open_file(
+            "pyproject.toml",
+            r#"[project]
+requires-python = '>=3.11'
+[tool.ty.rules]
+undefined-reveal = 'ignore'
+"#,
+        )
+        .expect("Configuration file to be opened");
+    assert_python_version(&workspace, &file, 12);
+
+    workspace
+        .update_options(js_sys::JSON::parse("{}").unwrap())
+        .expect("Explicit options to be cleared");
+    assert_python_version(&workspace, &file, 11);
+
+    workspace
+        .close_file(configuration)
+        .expect("Configuration file to be closed");
+
+    workspace
+        .update_options(python_version_options(14))
+        .expect("Explicit options to be restored");
+    assert_python_version(&workspace, &file, 14);
+}
+
+fn python_version_options(minor: u8) -> wasm_bindgen::JsValue {
+    js_sys::JSON::parse(&format!(
+        r#"{{"environment":{{"python-version":"3.{minor}"}},"rules":{{"undefined-reveal":"ignore"}}}}"#
+    ))
+    .unwrap()
+}
+
+#[track_caller]
+fn assert_python_version(workspace: &Workspace, file: &ty_wasm::FileHandle, minor: u8) {
+    let diagnostics = workspace.check_file(file).expect("Check to succeed");
+    assert_eq!(diagnostics.len(), 1);
+    assert_eq!(diagnostics[0].id(), "revealed-type");
+    assert_eq!(
+        diagnostics[0].message(),
+        format!("Revealed type: `Literal[{minor}]`").as_str()
+    );
+}
+
+#[wasm_bindgen_test]
+fn diagnostic_tags() {
+    ty_wasm::before_main();
+
+    let mut workspace = Workspace::new(
+        "/",
+        PositionEncoding::Utf32,
+        js_sys::JSON::parse("{}").unwrap(),
+    )
+    .expect("Workspace to be created");
+
+    workspace
+        .open_file(
+            "test.py",
+            "from typing_extensions import deprecated\n\n\
+             @deprecated(\"use replacement\")\n\
+             def old() -> None: ...\n\n\
+             old()\n\
+             value = 1  # ty: ignore\n",
+        )
+        .expect("File to be opened");
+
+    let result = workspace.check().expect("Check to succeed");
+    let tags = |id| {
+        result
+            .iter()
+            .find(|diagnostic| diagnostic.id() == id)
+            .map(ty_wasm::Diagnostic::tags)
+    };
+
+    assert_eq!(tags("deprecated"), Some(vec![DiagnosticTag::Deprecated]));
+    assert_eq!(
+        tags("unused-ignore-comment"),
+        Some(vec![DiagnosticTag::Unnecessary])
     );
 }
 
@@ -123,7 +296,7 @@ f(x=\"foo\")\n",
 }
 
 #[wasm_bindgen_test]
-fn sub_diagnostics_include_multiple_primary_annotations() {
+fn diagnostic_includes_secondary_annotations() {
     ty_wasm::before_main();
 
     let mut workspace = Workspace::new(
@@ -153,36 +326,90 @@ class VeryEggyOmelette(
         .iter()
         .find(|diagnostic| diagnostic.id() == "duplicate-base")
         .expect("Expected a duplicate-base diagnostic");
-    let sub_diagnostics = diagnostic.sub_diagnostics(&workspace);
-    let definition_detail = sub_diagnostics
-        .iter()
-        .find(|sub_diagnostic| {
-            sub_diagnostic.message
-                == "The definition of class `VeryEggyOmelette` will raise `TypeError` at runtime"
-        })
-        .expect("Expected a class definition sub-diagnostic");
+    let annotations = diagnostic.annotations(&workspace);
 
-    assert_eq!(definition_detail.annotations.len(), 3);
+    assert_eq!(annotations.len(), 4);
     assert_eq!(
-        definition_detail
-            .annotations
+        annotations
             .iter()
             .map(|annotation| annotation.primary)
             .collect::<Vec<_>>(),
-        [false, true, true]
+        [true, false, true, true]
     );
     assert_eq!(
-        definition_detail
-            .annotations
+        annotations
             .iter()
             .map(|annotation| annotation.message.as_deref())
             .collect::<Vec<_>>(),
         [
+            None,
             Some("Class `Eggs` first included in bases list here"),
             Some("Class `Eggs` later repeated here"),
             Some("Class `Eggs` later repeated here"),
         ]
     );
+    assert!(
+        annotations
+            .iter()
+            .all(|annotation| annotation.location.is_some())
+    );
+
+    assert_eq!(
+        diagnostic
+            .sub_diagnostics(&workspace)
+            .iter()
+            .map(|sub_diagnostic| (
+                sub_diagnostic.severity,
+                sub_diagnostic.message.as_str(),
+                sub_diagnostic.annotations.len(),
+            ))
+            .collect::<Vec<_>>(),
+        [(
+            SubDiagnosticSeverity::Info,
+            "Definition of class `VeryEggyOmelette` will raise `TypeError` at runtime",
+            0,
+        )]
+    );
+}
+
+#[wasm_bindgen_test]
+fn primary_diagnostic_annotations_preserve_order() {
+    ty_wasm::before_main();
+
+    let mut workspace = Workspace::new(
+        "/",
+        PositionEncoding::Utf32,
+        js_sys::JSON::parse("{}").unwrap(),
+    )
+    .expect("Workspace to be created");
+
+    workspace
+        .open_file("test.py", "value: int = \"foo\"\n")
+        .expect("File to be opened");
+
+    let result = workspace.check().expect("Check to succeed");
+    let diagnostic = result
+        .iter()
+        .find(|diagnostic| diagnostic.id() == "invalid-assignment")
+        .expect("Expected an invalid-assignment diagnostic");
+    let annotations = diagnostic.annotations(&workspace);
+
+    assert_eq!(
+        annotations
+            .iter()
+            .map(|annotation| annotation.primary)
+            .collect::<Vec<_>>(),
+        [true, false]
+    );
+    let annotation = &annotations[1];
+    assert_eq!(annotation.message.as_deref(), Some("Declared type"));
+
+    let location = annotation
+        .location
+        .as_ref()
+        .expect("Expected a declared type location");
+    assert_eq!(location.path, "/test.py");
+    assert_eq!(location.range.start, Position { line: 1, column: 8 });
 }
 
 #[wasm_bindgen_test]

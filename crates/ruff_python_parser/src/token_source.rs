@@ -5,7 +5,6 @@ use crate::Mode;
 use crate::error::LexicalError;
 use crate::lexer::{Lexer, LexerCheckpoint};
 use crate::string::InterpolatedStringKind;
-use crate::token::TokenValue;
 
 /// Token source for the parser that skips over any trivia tokens.
 #[derive(Debug)]
@@ -21,7 +20,7 @@ pub(crate) struct TokenSource<'src> {
 
 impl<'src> TokenSource<'src> {
     /// Create a new token source for the given lexer.
-    pub(crate) fn new(lexer: Lexer<'src>, source: &str, start_offset: TextSize) -> Self {
+    fn new(lexer: Lexer<'src>, source: &str, start_offset: TextSize) -> Self {
         TokenSource {
             lexer,
             tokens: allocate_tokens_vec(&source[start_offset.to_usize()..]),
@@ -39,32 +38,27 @@ impl<'src> TokenSource<'src> {
     }
 
     /// Returns the kind of the current token.
-    pub(crate) fn current_kind(&self) -> TokenKind {
+    pub(crate) const fn current_kind(&self) -> TokenKind {
         self.lexer.current_kind()
     }
 
+    /// Returns the last consumed non-trivia token kind.
+    pub(crate) fn previous_kind(&self) -> Option<TokenKind> {
+        self.tokens
+            .iter()
+            .rev()
+            .map(Token::kind)
+            .find(|kind| !kind.is_trivia())
+    }
+
     /// Returns the range of the current token.
-    pub(crate) fn current_range(&self) -> TextRange {
+    pub(crate) const fn current_range(&self) -> TextRange {
         self.lexer.current_range()
     }
 
-    /// Returns the current parenthesis, bracket, and brace nesting level.
-    #[inline]
-    pub(crate) fn nesting(&self) -> u32 {
-        self.lexer.nesting()
-    }
-
     /// Returns the flags for the current token.
-    pub(crate) fn current_flags(&self) -> TokenFlags {
+    pub(crate) const fn current_flags(&self) -> TokenFlags {
         self.lexer.current_flags()
-    }
-
-    /// Calls the underlying [`take_value`] method on the lexer. Refer to its documentation
-    /// for more info.
-    ///
-    /// [`take_value`]: Lexer::take_value
-    pub(crate) fn take_value(&mut self) -> TokenValue {
-        self.lexer.take_value()
     }
 
     /// Calls the underlying [`re_lex_logical_token`] method on the lexer with the new lexer
@@ -249,8 +243,6 @@ impl<'src> TokenSource<'src> {
             assert_eq!(last.kind(), TokenKind::EndOfFile);
         }
 
-        self.tokens.shrink_to_fit();
-
         (self.tokens, self.lexer.finish())
     }
 }
@@ -275,5 +267,5 @@ fn allocate_tokens_vec(contents: &str) -> Vec<Token> {
 
     // Stay on a power-of-two bucket so that later geometric growth does not preserve an
     // arbitrary capacity offset.
-    Vec::with_capacity(1 << capacity_hint.ilog2())
+    Vec::with_capacity(capacity_hint.isolate_highest_one())
 }

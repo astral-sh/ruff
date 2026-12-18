@@ -15,7 +15,7 @@ of the widgets appearance lies at Themes.
 import _tkinter
 import sys
 import tkinter
-from _typeshed import MaybeNone
+from _typeshed import FloatInt, MaybeNone
 from collections.abc import Callable, Iterable, Sequence
 from tkinter.font import _FontDescription
 from typing import Any, Literal, ParamSpec, TypeAlias, TypedDict, TypeVar, overload, type_check_only
@@ -64,12 +64,12 @@ def setup_master(master: tkinter.Misc | None = None):
     """
 
 _Padding: TypeAlias = (
-    float
+    FloatInt
     | str
-    | tuple[float | str]
-    | tuple[float | str, float | str]
-    | tuple[float | str, float | str, float | str]
-    | tuple[float | str, float | str, float | str, float | str]
+    | tuple[FloatInt | str]
+    | tuple[FloatInt | str, FloatInt | str]
+    | tuple[FloatInt | str, FloatInt | str, FloatInt | str]
+    | tuple[FloatInt | str, FloatInt | str, FloatInt | str, FloatInt | str]
 )
 
 # Last item (option value to apply) varies between different options so use Any.
@@ -97,10 +97,10 @@ _LayoutSpec: TypeAlias = list[tuple[str, _Layout | None]]
 @type_check_only
 class _ElementCreateImageKwargs(TypedDict, total=False):
     border: _Padding
-    height: float | str
+    height: FloatInt | str
     padding: _Padding
     sticky: str
-    width: float | str
+    width: FloatInt | str
 
 _ElementCreateArgsCrossPlatform: TypeAlias = (
     # Could be any sequence here but types are not homogenous so just type it as tuple
@@ -119,8 +119,8 @@ if sys.platform == "win32" and sys.version_info >= (3, 13):
 
     @type_check_only
     class _ElementCreateVsapiKwargsSize(TypedDict):
-        width: float | str
-        height: float | str
+        width: FloatInt | str
+        height: FloatInt | str
 
     _ElementCreateVsapiKwargsDict: TypeAlias = (
         _ElementCreateVsapiKwargsPadding | _ElementCreateVsapiKwargsMargin | _ElementCreateVsapiKwargsSize
@@ -233,10 +233,10 @@ class Style:
         /,
         *imagespec: _ImageStatespec,
         border: _Padding = ...,
-        height: float | str = ...,
+        height: FloatInt | str = ...,
         padding: _Padding = ...,
         sticky: str = ...,
-        width: float | str = ...,
+        width: FloatInt | str = ...,
     ) -> None:
         """Create a new element in the current theme of given etype."""
     @overload
@@ -280,8 +280,8 @@ class Style:
             vs_statespec: _VsapiStatespec = ...,
             /,
             *,
-            width: float | str,
-            height: float | str,
+            width: FloatInt | str,
+            height: FloatInt | str,
         ) -> None: ...
 
     def element_names(self) -> tuple[str, ...]:
@@ -395,7 +395,7 @@ class Button(Widget):
         state: str = "normal",
         style: str = "",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        text: float | str = "",
+        text: FloatInt | str = "",
         textvariable: tkinter.Variable = ...,
         underline: int = -1,
         width: int | Literal[""] = "",
@@ -404,8 +404,8 @@ class Button(Widget):
 
         STANDARD OPTIONS
 
-            class, compound, cursor, image, state, style, takefocus,
-            text, textvariable, underline, width
+            class, compound, cursor, image, justify (Tk 9.0+), padding,
+            state, style, takefocus, text, textvariable, underline, width
 
         WIDGET-SPECIFIC OPTIONS
 
@@ -426,7 +426,7 @@ class Button(Widget):
         state: str = ...,
         style: str = ...,
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        text: float | str = ...,
+        text: FloatInt | str = ...,
         textvariable: tkinter.Variable = ...,
         underline: int = ...,
         width: int | Literal[""] = ...,
@@ -469,7 +469,7 @@ class Checkbutton(Widget):
         state: str = "normal",
         style: str = "",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        text: float | str = "",
+        text: FloatInt | str = "",
         textvariable: tkinter.Variable = ...,
         underline: int = -1,
         # Seems like variable can be empty string, but actually setting it to
@@ -482,8 +482,8 @@ class Checkbutton(Widget):
 
         STANDARD OPTIONS
 
-            class, compound, cursor, image, state, style, takefocus,
-            text, textvariable, underline, width
+            class, compound, cursor, image, justify (Tk 9.0+), padding,
+            state, style, takefocus, text, textvariable, underline, width
 
         WIDGET-SPECIFIC OPTIONS
 
@@ -505,7 +505,7 @@ class Checkbutton(Widget):
         state: str = ...,
         style: str = ...,
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        text: float | str = ...,
+        text: FloatInt | str = ...,
         textvariable: tkinter.Variable = ...,
         underline: int = ...,
         variable: tkinter.Variable = ...,
@@ -553,7 +553,7 @@ class Entry(Widget, tkinter.Entry):
         exportselection: bool = True,
         font: _FontDescription = "TkTextFont",
         foreground: str = "",
-        invalidcommand: str | list[str] | tuple[str, ...] | Callable[[], bool] = "",
+        invalidcommand: str | list[str] | tuple[str, ...] | Callable[[], object] = "",
         justify: Literal["left", "center", "right"] = "left",
         name: str = ...,
         show: str = "",
@@ -564,7 +564,7 @@ class Entry(Widget, tkinter.Entry):
         validate: Literal["none", "focus", "focusin", "focusout", "key", "all"] = "none",
         validatecommand: str | list[str] | tuple[str, ...] | Callable[[], bool] = "",
         width: int = 20,
-        xscrollcommand: str | Callable[[float, float], object] = "",
+        xscrollcommand: str | Callable[[FloatInt, FloatInt], object] = "",
     ) -> None:
         """Constructs a Ttk Entry widget with the parent master.
 
@@ -574,8 +574,10 @@ class Entry(Widget, tkinter.Entry):
 
         WIDGET-SPECIFIC OPTIONS
 
-            exportselection, invalidcommand, justify, show, state,
-            textvariable, validate, validatecommand, width
+            background, exportselection, font, foreground, invalidcommand,
+            justify, locale (Tk 9.1+), placeholder (Tk 9.0+),
+            placeholderforeground (Tk 9.0+), show, state, textvariable,
+            validate, validatecommand, width
 
         VALIDATION MODES
 
@@ -592,7 +594,7 @@ class Entry(Widget, tkinter.Entry):
         exportselection: bool = ...,
         font: _FontDescription = ...,
         foreground: str = ...,
-        invalidcommand: str | list[str] | tuple[str, ...] | Callable[[], bool] = ...,
+        invalidcommand: str | list[str] | tuple[str, ...] | Callable[[], object] = ...,
         justify: Literal["left", "center", "right"] = ...,
         show: str = ...,
         state: str = ...,
@@ -602,7 +604,7 @@ class Entry(Widget, tkinter.Entry):
         validate: Literal["none", "focus", "focusin", "focusout", "key", "all"] = ...,
         validatecommand: str | list[str] | tuple[str, ...] | Callable[[], bool] = ...,
         width: int = ...,
-        xscrollcommand: str | Callable[[float, float], object] = ...,
+        xscrollcommand: str | Callable[[FloatInt, FloatInt], object] = ...,
     ) -> dict[str, tuple[str, str, str, Any, Any]] | None:
         """Query or modify the configuration options of the widget.
 
@@ -630,7 +632,7 @@ class Entry(Widget, tkinter.Entry):
         exportselection: bool = ...,
         font: _FontDescription = ...,
         foreground: str = ...,
-        invalidcommand: str | list[str] | tuple[str, ...] | Callable[[], bool] = ...,
+        invalidcommand: str | list[str] | tuple[str, ...] | Callable[[], object] = ...,
         justify: Literal["left", "center", "right"] = ...,
         show: str = ...,
         state: str = ...,
@@ -640,7 +642,7 @@ class Entry(Widget, tkinter.Entry):
         validate: Literal["none", "focus", "focusin", "focusout", "key", "all"] = ...,
         validatecommand: str | list[str] | tuple[str, ...] | Callable[[], bool] = ...,
         width: int = ...,
-        xscrollcommand: str | Callable[[float, float], object] = ...,
+        xscrollcommand: str | Callable[[FloatInt, FloatInt], object] = ...,
     ) -> dict[str, tuple[str, str, str, Any, Any]] | None:
         """Query or modify the configuration options of the widget.
 
@@ -689,7 +691,7 @@ class Combobox(Entry):
         font: _FontDescription = ...,  # undocumented
         foreground: str = ...,  # undocumented
         height: int = 10,
-        invalidcommand: str | list[str] | tuple[str, ...] | Callable[[], bool] = ...,  # undocumented
+        invalidcommand: str | list[str] | tuple[str, ...] | Callable[[], object] = ...,  # undocumented
         justify: Literal["left", "center", "right"] = "left",
         name: str = ...,
         postcommand: Callable[[], object] | str = "",
@@ -702,18 +704,20 @@ class Combobox(Entry):
         validatecommand: str | list[str] | tuple[str, ...] | Callable[[], bool] = ...,  # undocumented
         values: list[str] | tuple[str, ...] = ...,
         width: int = 20,
-        xscrollcommand: str | Callable[[float, float], object] = ...,  # undocumented
+        xscrollcommand: str | Callable[[FloatInt, FloatInt], object] = ...,  # undocumented
     ) -> None:
         """Construct a Ttk Combobox widget with the parent master.
 
         STANDARD OPTIONS
 
-            class, cursor, style, takefocus
+            class, cursor, style, takefocus, xscrollcommand
 
         WIDGET-SPECIFIC OPTIONS
 
-            exportselection, justify, height, postcommand, state,
-            textvariable, values, width
+            background, exportselection, font, foreground, height,
+            invalidcommand, justify, locale (Tk 9.1+), placeholder (Tk 9.0+),
+            placeholderforeground (Tk 9.0+), postcommand, show, state,
+            textvariable, validate, validatecommand, values, width
         """
 
     @overload  # type: ignore[override]
@@ -727,7 +731,7 @@ class Combobox(Entry):
         font: _FontDescription = ...,
         foreground: str = ...,
         height: int = ...,
-        invalidcommand: str | list[str] | tuple[str, ...] | Callable[[], bool] = ...,
+        invalidcommand: str | list[str] | tuple[str, ...] | Callable[[], object] = ...,
         justify: Literal["left", "center", "right"] = ...,
         postcommand: Callable[[], object] | str = ...,
         show=...,
@@ -739,7 +743,7 @@ class Combobox(Entry):
         validatecommand: str | list[str] | tuple[str, ...] | Callable[[], bool] = ...,
         values: list[str] | tuple[str, ...] = ...,
         width: int = ...,
-        xscrollcommand: str | Callable[[float, float], object] = ...,
+        xscrollcommand: str | Callable[[FloatInt, FloatInt], object] = ...,
     ) -> dict[str, tuple[str, str, str, Any, Any]] | None:
         """Query or modify the configuration options of the widget.
 
@@ -768,7 +772,7 @@ class Combobox(Entry):
         font: _FontDescription = ...,
         foreground: str = ...,
         height: int = ...,
-        invalidcommand: str | list[str] | tuple[str, ...] | Callable[[], bool] = ...,
+        invalidcommand: str | list[str] | tuple[str, ...] | Callable[[], object] = ...,
         justify: Literal["left", "center", "right"] = ...,
         postcommand: Callable[[], object] | str = ...,
         show=...,
@@ -780,7 +784,7 @@ class Combobox(Entry):
         validatecommand: str | list[str] | tuple[str, ...] | Callable[[], bool] = ...,
         values: list[str] | tuple[str, ...] = ...,
         width: int = ...,
-        xscrollcommand: str | Callable[[float, float], object] = ...,
+        xscrollcommand: str | Callable[[FloatInt, FloatInt], object] = ...,
     ) -> dict[str, tuple[str, str, str, Any, Any]] | None:
         """Query or modify the configuration options of the widget.
 
@@ -818,17 +822,17 @@ class Frame(Widget):
         self,
         master: tkinter.Misc | None = None,
         *,
-        border: float | str = ...,
-        borderwidth: float | str = ...,
+        border: FloatInt | str = ...,
+        borderwidth: FloatInt | str = ...,
         class_: str = "",
         cursor: tkinter._Cursor = "",
-        height: float | str = 0,
+        height: float | int | str = 0,
         name: str = ...,
         padding: _Padding = ...,
         relief: Literal["raised", "sunken", "flat", "ridge", "solid", "groove"] = ...,
         style: str = "",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = "",
-        width: float | str = 0,
+        width: float | int | str = 0,
     ) -> None:
         """Construct a Ttk Frame with parent master.
 
@@ -846,15 +850,15 @@ class Frame(Widget):
         self,
         cnf: dict[str, Any] | None = None,
         *,
-        border: float | str = ...,
-        borderwidth: float | str = ...,
+        border: FloatInt | str = ...,
+        borderwidth: FloatInt | str = ...,
         cursor: tkinter._Cursor = ...,
-        height: float | str = ...,
+        height: FloatInt | str = ...,
         padding: _Padding = ...,
         relief: Literal["raised", "sunken", "flat", "ridge", "solid", "groove"] = ...,
         style: str = ...,
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        width: float | str = ...,
+        width: FloatInt | str = ...,
     ) -> dict[str, tuple[str, str, str, Any, Any]] | None:
         """Query or modify the configuration options of the widget.
 
@@ -882,8 +886,8 @@ class Label(Widget):
         *,
         anchor: Literal["nw", "n", "ne", "w", "center", "e", "sw", "s", "se"] = ...,
         background: str = "",
-        border: float | str = ...,  # alias for borderwidth
-        borderwidth: float | str = ...,  # undocumented
+        border: FloatInt | str = ...,  # alias for borderwidth
+        borderwidth: FloatInt | str = ...,  # undocumented
         class_: str = "",
         compound: Literal["", "text", "image", "top", "left", "center", "right", "bottom", "none"] = "",
         cursor: tkinter._Cursor = "",
@@ -897,23 +901,23 @@ class Label(Widget):
         state: str = "normal",
         style: str = "",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = "",
-        text: float | str = "",
+        text: FloatInt | str = "",
         textvariable: tkinter.Variable = ...,
         underline: int = -1,
         width: int | Literal[""] = "",
-        wraplength: float | str = ...,
+        wraplength: FloatInt | str = ...,
     ) -> None:
         """Construct a Ttk Label with parent master.
 
         STANDARD OPTIONS
 
-            class, compound, cursor, image, style, takefocus, text,
-            textvariable, underline, width
+            class, compound, cursor, image, state, style, takefocus,
+            text, textvariable, underline, width
 
         WIDGET-SPECIFIC OPTIONS
 
-            anchor, background, font, foreground, justify, padding,
-            relief, text, wraplength
+            anchor, background, borderwidth, font, foreground, justify,
+            padding, relief, text, textangle (Tk 9.1+), wraplength
         """
 
     @overload
@@ -923,8 +927,8 @@ class Label(Widget):
         *,
         anchor: Literal["nw", "n", "ne", "w", "center", "e", "sw", "s", "se"] = ...,
         background: str = ...,
-        border: float | str = ...,
-        borderwidth: float | str = ...,
+        border: FloatInt | str = ...,
+        borderwidth: FloatInt | str = ...,
         compound: Literal["", "text", "image", "top", "left", "center", "right", "bottom", "none"] = ...,
         cursor: tkinter._Cursor = ...,
         font: _FontDescription = ...,
@@ -936,11 +940,11 @@ class Label(Widget):
         state: str = ...,
         style: str = ...,
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        text: float | str = ...,
+        text: FloatInt | str = ...,
         textvariable: tkinter.Variable = ...,
         underline: int = ...,
         width: int | Literal[""] = ...,
-        wraplength: float | str = ...,
+        wraplength: FloatInt | str = ...,
     ) -> dict[str, tuple[str, str, str, Any, Any]] | None:
         """Query or modify the configuration options of the widget.
 
@@ -969,11 +973,11 @@ class Labelframe(Widget):
         self,
         master: tkinter.Misc | None = None,
         *,
-        border: float | str = ...,
-        borderwidth: float | str = ...,  # undocumented
+        border: FloatInt | str = ...,
+        borderwidth: FloatInt | str = ...,  # undocumented
         class_: str = "",
         cursor: tkinter._Cursor = "",
-        height: float | str = 0,
+        height: float | int | str = 0,
         labelanchor: Literal["nw", "n", "ne", "en", "e", "es", "se", "s", "sw", "ws", "w", "wn"] = ...,
         labelwidget: tkinter.Misc = ...,
         name: str = ...,
@@ -981,9 +985,9 @@ class Labelframe(Widget):
         relief: Literal["raised", "sunken", "flat", "ridge", "solid", "groove"] = ...,  # undocumented
         style: str = "",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = "",
-        text: float | str = "",
+        text: FloatInt | str = "",
         underline: int = -1,
-        width: float | str = 0,
+        width: float | int | str = 0,
     ) -> None:
         """Construct a Ttk Labelframe with parent master.
 
@@ -992,8 +996,9 @@ class Labelframe(Widget):
             class, cursor, style, takefocus
 
         WIDGET-SPECIFIC OPTIONS
-            labelanchor, text, underline, padding, labelwidget, width,
-            height
+
+            borderwidth, height, labelanchor, labelwidget, padding,
+            relief, text, underline, width
         """
 
     @overload
@@ -1001,19 +1006,19 @@ class Labelframe(Widget):
         self,
         cnf: dict[str, Any] | None = None,
         *,
-        border: float | str = ...,
-        borderwidth: float | str = ...,
+        border: FloatInt | str = ...,
+        borderwidth: FloatInt | str = ...,
         cursor: tkinter._Cursor = ...,
-        height: float | str = ...,
+        height: FloatInt | str = ...,
         labelanchor: Literal["nw", "n", "ne", "en", "e", "es", "se", "s", "sw", "ws", "w", "wn"] = ...,
         labelwidget: tkinter.Misc = ...,
         padding: _Padding = ...,
         relief: Literal["raised", "sunken", "flat", "ridge", "solid", "groove"] = ...,
         style: str = ...,
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        text: float | str = ...,
+        text: FloatInt | str = ...,
         underline: int = ...,
-        width: float | str = ...,
+        width: FloatInt | str = ...,
     ) -> dict[str, tuple[str, str, str, Any, Any]] | None:
         """Query or modify the configuration options of the widget.
 
@@ -1054,7 +1059,7 @@ class Menubutton(Widget):
         state: str = "normal",
         style: str = "",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        text: float | str = "",
+        text: FloatInt | str = "",
         textvariable: tkinter.Variable = ...,
         underline: int = -1,
         width: int | Literal[""] = "",
@@ -1063,8 +1068,8 @@ class Menubutton(Widget):
 
         STANDARD OPTIONS
 
-            class, compound, cursor, image, state, style, takefocus,
-            text, textvariable, underline, width
+            class, compound, cursor, image, justify (Tk 9.0+), padding,
+            state, style, takefocus, text, textvariable, underline, width
 
         WIDGET-SPECIFIC OPTIONS
 
@@ -1085,7 +1090,7 @@ class Menubutton(Widget):
         state: str = ...,
         style: str = ...,
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        text: float | str = ...,
+        text: FloatInt | str = ...,
         textvariable: tkinter.Variable = ...,
         underline: int = ...,
         width: int | Literal[""] = ...,
@@ -1414,24 +1419,32 @@ class Progressbar(Widget):
         self,
         master: tkinter.Misc | None = None,
         *,
+        anchor: Literal["nw", "n", "ne", "w", "center", "e", "sw", "s", "se"] = ...,  # new in Tcl/Tk 9.0
         class_: str = "",
         cursor: tkinter._Cursor = "",
-        length: float | str = 100,
-        maximum: float = 100,
+        font: _FontDescription = ...,  # new in Tcl/Tk 9.0
+        foreground: str = ...,  # new in Tcl/Tk 9.0
+        justify: Literal["left", "center", "right"] = ...,  # new in Tcl/Tk 9.0
+        length: float | int | str = 100,
+        maximum: float | int = 100,
         mode: Literal["determinate", "indeterminate"] = "determinate",
         name: str = ...,
         orient: Literal["horizontal", "vertical"] = "horizontal",
         phase: int = 0,  # docs say read-only but assigning int to this works
         style: str = "",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = "",
-        value: float = 0.0,
+        text: FloatInt | str = "",  # new in Tcl/Tk 9.0
+        value: FloatInt = 0.0,
         variable: tkinter.IntVar | tkinter.DoubleVar = ...,
+        wraplength: FloatInt | str = ...,  # new in Tcl/Tk 9.0
     ) -> None:
         """Construct a Ttk Progressbar with parent master.
 
         STANDARD OPTIONS
 
-            class, cursor, style, takefocus
+            anchor (Tk 9.0+), class, cursor, font (Tk 9.0+),
+            foreground (Tk 9.0+), justify (Tk 9.0+), style, takefocus,
+            text (Tk 9.0+), wraplength (Tk 9.0+)
 
         WIDGET-SPECIFIC OPTIONS
 
@@ -1443,16 +1456,22 @@ class Progressbar(Widget):
         self,
         cnf: dict[str, Any] | None = None,
         *,
+        anchor: Literal["nw", "n", "ne", "w", "center", "e", "sw", "s", "se"] = ...,  # new in Tcl/Tk 9.0
         cursor: tkinter._Cursor = ...,
-        length: float | str = ...,
-        maximum: float = ...,
+        font: _FontDescription = ...,  # new in Tcl/Tk 9.0
+        foreground: str = ...,  # new in Tcl/Tk 9.0
+        justify: Literal["left", "center", "right"] = ...,  # new in Tcl/Tk 9.0
+        length: FloatInt | str = ...,
+        maximum: FloatInt = ...,
         mode: Literal["determinate", "indeterminate"] = ...,
         orient: Literal["horizontal", "vertical"] = ...,
         phase: int = ...,
         style: str = ...,
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        value: float = ...,
+        text: FloatInt | str = ...,  # new in Tcl/Tk 9.0
+        value: FloatInt = ...,
         variable: tkinter.IntVar | tkinter.DoubleVar = ...,
+        wraplength: FloatInt | str = ...,  # new in Tcl/Tk 9.0
     ) -> dict[str, tuple[str, str, str, Any, Any]] | None:
         """Query or modify the configuration options of the widget.
 
@@ -1477,7 +1496,7 @@ class Progressbar(Widget):
         interval defaults to 50 milliseconds (20 steps/second) if omitted.
         """
 
-    def step(self, amount: float | None = None) -> None:
+    def step(self, amount: FloatInt | None = None) -> None:
         """Increments the value option by amount.
 
         amount defaults to 1.0 if omitted.
@@ -1507,7 +1526,7 @@ class Radiobutton(Widget):
         state: str = "normal",
         style: str = "",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        text: float | str = "",
+        text: FloatInt | str = "",
         textvariable: tkinter.Variable = ...,
         underline: int = -1,
         value: Any = "1",
@@ -1518,8 +1537,8 @@ class Radiobutton(Widget):
 
         STANDARD OPTIONS
 
-            class, compound, cursor, image, state, style, takefocus,
-            text, textvariable, underline, width
+            class, compound, cursor, image, justify (Tk 9.0+), padding,
+            state, style, takefocus, text, textvariable, underline, width
 
         WIDGET-SPECIFIC OPTIONS
 
@@ -1539,7 +1558,7 @@ class Radiobutton(Widget):
         state: str = ...,
         style: str = ...,
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        text: float | str = ...,
+        text: FloatInt | str = ...,
         textvariable: tkinter.Variable = ...,
         underline: int = ...,
         value: Any = ...,
@@ -1583,22 +1602,22 @@ class Scale(Widget, tkinter.Scale):  # type: ignore[misc]
         class_: str = "",
         command: str | Callable[[str], object] = "",
         cursor: tkinter._Cursor = "",
-        from_: float = 0,
-        length: float | str = 100,
+        from_: float | int = 0,
+        length: float | int | str = 100,
         name: str = ...,
         orient: Literal["horizontal", "vertical"] = "horizontal",
         state: str = ...,  # undocumented
         style: str = "",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        to: float = 1.0,
-        value: float = 0,
+        to: FloatInt = 1.0,
+        value: float | int = 0,
         variable: tkinter.IntVar | tkinter.DoubleVar = ...,
     ) -> None:
         """Construct a Ttk Scale with parent master.
 
         STANDARD OPTIONS
 
-            class, cursor, style, takefocus
+            class, cursor, state, style, takefocus
 
         WIDGET-SPECIFIC OPTIONS
 
@@ -1612,14 +1631,14 @@ class Scale(Widget, tkinter.Scale):  # type: ignore[misc]
         *,
         command: str | Callable[[str], object] = ...,
         cursor: tkinter._Cursor = ...,
-        from_: float = ...,
-        length: float | str = ...,
+        from_: FloatInt = ...,
+        length: FloatInt | str = ...,
         orient: Literal["horizontal", "vertical"] = ...,
         state: str = ...,
         style: str = ...,
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        to: float = ...,
-        value: float = ...,
+        to: FloatInt = ...,
+        value: FloatInt = ...,
         variable: tkinter.IntVar | tkinter.DoubleVar = ...,
     ) -> dict[str, tuple[str, str, str, Any, Any]] | None:
         """Modify or query scale options.
@@ -1638,14 +1657,14 @@ class Scale(Widget, tkinter.Scale):  # type: ignore[misc]
         *,
         command: str | Callable[[str], object] = ...,
         cursor: tkinter._Cursor = ...,
-        from_: float = ...,
-        length: float | str = ...,
+        from_: FloatInt = ...,
+        length: FloatInt | str = ...,
         orient: Literal["horizontal", "vertical"] = ...,
         state: str = ...,
         style: str = ...,
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        to: float = ...,
-        value: float = ...,
+        to: FloatInt = ...,
+        value: FloatInt = ...,
         variable: tkinter.IntVar | tkinter.DoubleVar = ...,
     ) -> dict[str, tuple[str, str, str, Any, Any]] | None:
         """Query or modify the configuration options of the widget.
@@ -1872,9 +1891,9 @@ class Spinbox(Entry):
         font: _FontDescription = ...,  # undocumented
         foreground: str = ...,  # undocumented
         format: str = "",
-        from_: float = 0,
-        increment: float = 1,
-        invalidcommand: str | list[str] | tuple[str, ...] | Callable[[], bool] = ...,  # undocumented
+        from_: float | int = 0,
+        increment: float | int = 1,
+        invalidcommand: str | list[str] | tuple[str, ...] | Callable[[], object] = ...,  # undocumented
         justify: Literal["left", "center", "right"] = ...,  # undocumented
         name: str = ...,
         show=...,  # undocumented
@@ -1882,13 +1901,13 @@ class Spinbox(Entry):
         style: str = "",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
         textvariable: tkinter.Variable = ...,  # undocumented
-        to: float = 0,
+        to: float | int = 0,
         validate: Literal["none", "focus", "focusin", "focusout", "key", "all"] = "none",
         validatecommand: str | list[str] | tuple[str, ...] | Callable[[], bool] = "",
         values: list[str] | tuple[str, ...] = ...,
         width: int = ...,  # undocumented
         wrap: bool = False,
-        xscrollcommand: str | Callable[[float, float], object] = "",
+        xscrollcommand: str | Callable[[FloatInt, FloatInt], object] = "",
     ) -> None:
         """Construct a Ttk Spinbox widget with the parent master.
 
@@ -1899,7 +1918,10 @@ class Spinbox(Entry):
 
         WIDGET-SPECIFIC OPTIONS
 
-            to, from_, increment, values, wrap, format, command
+            background, command, exportselection, font, foreground,
+            format, from_, increment, justify, locale (Tk 9.1+),
+            placeholder (Tk 9.0+), placeholderforeground (Tk 9.0+), show,
+            state, textvariable, to, values, width, wrap
         """
 
     @overload  # type: ignore[override]
@@ -1914,22 +1936,22 @@ class Spinbox(Entry):
         font: _FontDescription = ...,
         foreground: str = ...,
         format: str = ...,
-        from_: float = ...,
-        increment: float = ...,
-        invalidcommand: str | list[str] | tuple[str, ...] | Callable[[], bool] = ...,
+        from_: FloatInt = ...,
+        increment: FloatInt = ...,
+        invalidcommand: str | list[str] | tuple[str, ...] | Callable[[], object] = ...,
         justify: Literal["left", "center", "right"] = ...,
         show=...,
         state: str = ...,
         style: str = ...,
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
         textvariable: tkinter.Variable = ...,
-        to: float = ...,
+        to: FloatInt = ...,
         validate: Literal["none", "focus", "focusin", "focusout", "key", "all"] = ...,
         validatecommand: str | list[str] | tuple[str, ...] | Callable[[], bool] = ...,
         values: list[str] | tuple[str, ...] = ...,
         width: int = ...,
         wrap: bool = ...,
-        xscrollcommand: str | Callable[[float, float], object] = ...,
+        xscrollcommand: str | Callable[[FloatInt, FloatInt], object] = ...,
     ) -> dict[str, tuple[str, str, str, Any, Any]] | None:
         """Query or modify the configuration options of the widget.
 
@@ -2009,8 +2031,8 @@ class Treeview(Widget, tkinter.XView, tkinter.YView):
         show: Literal["tree", "headings", "tree headings", ""] | list[str] | tuple[str, ...] = ("tree", "headings"),
         style: str = "",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        xscrollcommand: str | Callable[[float, float], object] = "",
-        yscrollcommand: str | Callable[[float, float], object] = "",
+        xscrollcommand: str | Callable[[FloatInt, FloatInt], object] = "",
+        yscrollcommand: str | Callable[[FloatInt, FloatInt], object] = "",
     ) -> None:
         """Construct a Ttk Treeview with parent master.
 
@@ -2021,7 +2043,10 @@ class Treeview(Widget, tkinter.XView, tkinter.YView):
 
         WIDGET-SPECIFIC OPTIONS
 
-            columns, displaycolumns, height, padding, selectmode, show
+            columns, displaycolumns, headingheight (Tk 9.1+), height,
+            padding, rowheight (Tk 9.1+), selectmode, selecttype (Tk 9.0+),
+            show, striped (Tk 9.0+), titlecolumns (Tk 9.0+),
+            titleitems (Tk 9.0+)
 
         ITEM OPTIONS
 
@@ -2046,8 +2071,8 @@ class Treeview(Widget, tkinter.XView, tkinter.YView):
         show: Literal["tree", "headings", "tree headings", ""] | list[str] | tuple[str, ...] = ...,
         style: str = ...,
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = ...,
-        xscrollcommand: str | Callable[[float, float], object] = ...,
-        yscrollcommand: str | Callable[[float, float], object] = ...,
+        xscrollcommand: str | Callable[[FloatInt, FloatInt], object] = ...,
+        yscrollcommand: str | Callable[[FloatInt, FloatInt], object] = ...,
     ) -> dict[str, tuple[str, str, str, Any, Any]] | None:
         """Query or modify the configuration options of the widget.
 
@@ -2295,6 +2320,7 @@ class Treeview(Widget, tkinter.XView, tkinter.YView):
         beginning, if greater than or equal to the number of children,
         it is moved to the end. If item was detached it is reattached.
         """
+
     reattach = move
     def next(self, item: str | int) -> str:  # returning empty string means last item
         """Returns the identifier of item's next sibling, or '' if item
@@ -2403,8 +2429,8 @@ class Treeview(Widget, tkinter.XView, tkinter.YView):
 
     @overload
     def tag_has(self, tagname: str, item: None = None) -> tuple[str, ...]:
-        """If item is specified, returns 1 or 0 depending on whether the
-        specified item has the given tagname. Otherwise, returns a list of
+        """If item is specified, returns True if the specified item has the
+        given tagname, False otherwise. Otherwise, returns a list of
         all items which have the specified tag.
 
         * Availability: Tk 8.6
@@ -2428,21 +2454,21 @@ class LabeledScale(Frame):
         self,
         master: tkinter.Misc | None = None,
         variable: tkinter.IntVar | tkinter.DoubleVar | None = None,
-        from_: float = 0,
-        to: float = 10,
+        from_: float | int = 0,
+        to: float | int = 10,
         *,
-        border: float | str = ...,
-        borderwidth: float | str = ...,
+        border: FloatInt | str = ...,
+        borderwidth: FloatInt | str = ...,
         class_: str = "",
         compound: Literal["top", "bottom"] = "top",
         cursor: tkinter._Cursor = "",
-        height: float | str = 0,
+        height: float | int | str = 0,
         name: str = ...,
         padding: _Padding = ...,
         relief: Literal["raised", "sunken", "flat", "ridge", "solid", "groove"] = ...,
         style: str = "",
         takefocus: bool | Literal[0, 1, ""] | Callable[[str], bool | None] = "",
-        width: float | str = 0,
+        width: float | int | str = 0,
     ) -> None:
         """Construct a horizontal LabeledScale with parent master, a
         variable to be associated with the Ttk Scale widget and its range.
@@ -2454,6 +2480,7 @@ class LabeledScale(Frame):
                 Specifies how to display the label relative to the scale.
                 Defaults to 'top'.
         """
+
     # destroy is overridden, signature does not change
     value: Any
     """Return current scale value."""
@@ -2473,7 +2500,7 @@ class OptionMenu(Menubutton):
             # rest of these are keyword-only because *args syntax used above
             style: str = "",
             direction: Literal["above", "below", "left", "right", "flush"] = "below",
-            command: Callable[[tkinter.StringVar], object] | None = None,
+            command: Callable[[str], object] | None = None,
             name: str | None = None,
         ) -> None:
             """Construct a themed OptionMenu widget with master as the parent,
@@ -2490,6 +2517,7 @@ class OptionMenu(Menubutton):
                 command: callback
                     A callback that will be invoked after selecting an item.
             """
+
     else:
         def __init__(
             self,
@@ -2500,7 +2528,7 @@ class OptionMenu(Menubutton):
             # rest of these are keyword-only because *args syntax used above
             style: str = "",
             direction: Literal["above", "below", "left", "right", "flush"] = "below",
-            command: Callable[[tkinter.StringVar], object] | None = None,
+            command: Callable[[str], object] | None = None,
         ) -> None:
             """Construct a themed OptionMenu widget with master as the parent,
             the option textvariable set to variable, the initially selected
@@ -2516,6 +2544,7 @@ class OptionMenu(Menubutton):
                 command: callback
                     A callback that will be invoked after selecting an item.
             """
+
     # configure, config, cget, destroy are inherited from Menubutton
     # destroy and __setitem__ are overridden, signature does not change
     def set_menu(self, default: str | None = None, *values: str) -> None:

@@ -1,0 +1,46 @@
+---
+source: crates/ruff_linter/src/rules/flake8_simplify/mod.rs
+---
+SIM102 [*] Use a single `if` statement instead of nested `if` statements
+ --> SIM102.py:2:1
+  |
+1 |   # SIM102
+2 | / if a:
+3 | |     if b:
+4 | |         if c:
+  | |_____________^
+5 |               d
+  |
+help: Combine `if` statements using `and`
+  |
+1 | # SIM102
+  - if a:
+  -     if b:
+  -         if c:
+  -             d
+2 + if a and b:
+3 +     if c:
+4 +         d
+  |
+note: This is an unsafe fix and may change runtime behavior
+
+SIM102 [*] Use a single `if` statement instead of nested `if` statements
+ --> SIM102.py:3:5
+  |
+1 |   # SIM102
+2 |   if a:
+3 | /     if b:
+4 | |         if c:
+  | |_____________^
+5 |               d
+  |
+help: Combine `if` statements using `and`
+  |
+2 | if a:
+  -     if b:
+  -         if c:
+  -             d
+3 +     if b and c:
+4 +         d
+  |
+note: This is an unsafe fix and may change runtime behavior

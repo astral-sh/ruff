@@ -1,0 +1,38 @@
+---
+source: crates/ruff_linter/src/rules/pycodestyle/mod.rs
+---
+W293 [*] Blank line contains whitespace
+ --> W293.py:5:1
+  |
+3 | """""" \
+4 |     \
+5 |     
+  | ^^^^
+help: Remove whitespace from blank line
+  |
+2 |
+  - """""" \
+  -     \
+  -     
+3 + """""" 
+4 |
+  |
+
+W293 [*] Blank line contains whitespace
+  --> W293.py:11:1
+   |
+ 9 |  " \
+10 |     \
+11 |     
+   | ^^^^
+12 | pass
+   |
+help: Remove whitespace from blank line
+   |
+8  | "abc\
+   -  " \
+   -     \
+   -     
+9  +  " 
+10 | pass
+   |

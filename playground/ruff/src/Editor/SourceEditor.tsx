@@ -12,12 +12,17 @@ import {
   Range,
 } from "monaco-editor";
 import { useCallback, useEffect, useRef } from "react";
-import { Diagnostic } from "ruff_wasm";
-import { Theme } from "shared";
+import type { Diagnostic, DiagnosticLocation, DiagnosticTag } from "ruff_wasm";
+import { secondaryAnnotationsWithMessages, Theme } from "shared";
 import CodeActionProvider = languages.CodeActionProvider;
 import IStandaloneCodeEditor = editor.IStandaloneCodeEditor;
 
 export const PLAYGROUND_FILE_PATH = "<filename>";
+
+const markerTagByDiagnosticTag = {
+  unnecessary: MarkerTag.Unnecessary,
+  deprecated: MarkerTag.Deprecated,
+} satisfies Record<DiagnosticTag, MarkerTag>;
 
 type MonacoEditorState = {
   monaco: Monaco;
@@ -99,6 +104,7 @@ export default function SourceEditor({
 
   return (
     <MonacoEditor
+      className="monaco-component"
       onMount={handleMount}
       options={{
         fixedOverflowWidgets: true,
@@ -109,10 +115,11 @@ export default function SourceEditor({
         scrollBeyondLastLine: false,
         contextmenu: true,
       }}
+      path="main.py"
       language={"python"}
       wrapperProps={visible ? {} : { style: { display: "none" } }}
       theme={theme === "light" ? "Ayu-Light" : "Ayu-Dark"}
-      value={source}
+      defaultValue={source}
       onChange={handleChange}
     />
   );
@@ -196,10 +203,7 @@ function updateMarkers(monaco: Monaco, diagnostics: Array<Diagnostic>) {
         message: diagnostic.code ? `${diagnostic.code}: ${message}` : message,
         relatedInformation: diagnosticRelatedInformation(diagnostic, model.uri),
         severity: MarkerSeverity.Error,
-        tags:
-          diagnostic.code === "F401" || diagnostic.code === "F841"
-            ? [MarkerTag.Unnecessary]
-            : [],
+        tags: diagnostic.tags.map((tag) => markerTagByDiagnosticTag[tag]),
       };
     }),
   );
@@ -223,24 +227,46 @@ function diagnosticRelatedInformation(
   diagnostic: Diagnostic,
   resource: editor.ITextModel["uri"],
 ): editor.IRelatedInformation[] {
-  return diagnostic.subDiagnostics.flatMap((subDiagnostic) => {
-    const location = subDiagnostic.location;
+  const secondaryAnnotations = secondaryAnnotationsWithMessages(
+    diagnostic.annotations,
+  ).flatMap((annotation) =>
+    diagnosticLocationRelatedInformation(
+      annotation.message,
+      annotation.location,
+      resource,
+    ),
+  );
 
-    if (location?.path !== PLAYGROUND_FILE_PATH) {
-      return [];
-    }
+  const subDiagnostics = diagnostic.subDiagnostics.flatMap((subDiagnostic) =>
+    diagnosticLocationRelatedInformation(
+      formatSubDiagnostic(subDiagnostic),
+      subDiagnostic.location,
+      resource,
+    ),
+  );
 
-    return [
-      {
-        resource,
-        message: formatSubDiagnostic(subDiagnostic),
-        startLineNumber: location.start_location.row,
-        startColumn: location.start_location.column,
-        endLineNumber: location.end_location.row,
-        endColumn: location.end_location.column,
-      },
-    ];
-  });
+  return secondaryAnnotations.concat(subDiagnostics);
+}
+
+function diagnosticLocationRelatedInformation(
+  message: string,
+  location: DiagnosticLocation | null,
+  resource: editor.ITextModel["uri"],
+): editor.IRelatedInformation[] {
+  if (location?.path !== PLAYGROUND_FILE_PATH) {
+    return [];
+  }
+
+  return [
+    {
+      resource,
+      message,
+      startLineNumber: location.start_location.row,
+      startColumn: location.start_location.column,
+      endLineNumber: location.end_location.row,
+      endColumn: location.end_location.column,
+    },
+  ];
 }
 
 function formatSubDiagnostic(

@@ -118,13 +118,13 @@ ty generates a folded stack trace to the current directory named `tracing.folded
 `TY_LOG_PROFILE` to `1` or `true`.
 
 ```bash
-TY_LOG_PROFILE=1 ty -- --current-directory=../test -vvv
+TY_LOG_PROFILE=1 ty check --project=../test -vvv
 ```
 
 You can convert the textual representation into a visual one using `inferno`.
 
 ```shell
-cargo install inferno
+cargo install --locked inferno
 ```
 
 ```shell

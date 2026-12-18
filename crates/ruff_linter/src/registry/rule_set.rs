@@ -1,6 +1,8 @@
 use std::fmt::{Debug, Display, Formatter};
 use std::iter::FusedIterator;
 
+use strum::VariantArray;
+
 use ruff_macros::CacheKey;
 
 use crate::registry::Rule;
@@ -9,7 +11,7 @@ const RULESET_SIZE: usize = 16;
 
 /// A set of [`Rule`]s.
 ///
-/// Uses a bitset where a bit of one signals that the Rule with that [u16] is in this set.
+/// Each set bit corresponds to the discriminant of a [`Rule`] in the set.
 #[derive(Clone, Default, CacheKey, PartialEq, Eq)]
 pub struct RuleSet([u64; RULESET_SIZE]);
 
@@ -22,10 +24,6 @@ impl RuleSet {
     /// Returns an empty rule set.
     pub const fn empty() -> Self {
         Self(Self::EMPTY)
-    }
-
-    pub fn clear(&mut self) {
-        self.0 = Self::EMPTY;
     }
 
     #[inline]
@@ -257,7 +255,7 @@ impl RuleSet {
 
     /// Returns `true` if any of the rules in `rules` are in this set.
     #[inline]
-    pub const fn any(&self, rules: &[Rule]) -> bool {
+    pub(crate) const fn any(&self, rules: &[Rule]) -> bool {
         let mut any = false;
         let mut i = 0;
 
@@ -302,8 +300,7 @@ impl Display for RuleSet {
         } else {
             writeln!(f, "[")?;
             for rule in self {
-                let code = rule.noqa_code();
-                writeln!(f, "\t{name} ({code}),", name = rule.name())?;
+                writeln!(f, "\t{},", rule.name_and_code())?;
             }
             write!(f, "]")?;
         }
@@ -359,16 +356,13 @@ impl Iterator for RuleSetIterator {
     fn next(&mut self) -> Option<Self::Item> {
         loop {
             let slice = self.set.0.get_mut(self.index as usize)?;
-            // `trailing_zeros` is guaranteed to return a value in [0;64]
-            #[expect(clippy::cast_possible_truncation)]
-            let bit = slice.trailing_zeros() as u16;
-
-            if bit < RuleSet::SLICE_BITS {
+            if let Some(bit) = slice.lowest_one() {
+                #[expect(clippy::cast_possible_truncation)]
+                let bit = bit as u16;
                 *slice ^= 1 << bit;
                 let rule_value = self.index * RuleSet::SLICE_BITS + bit;
-                // SAFETY: RuleSet guarantees that only valid rules are stored in the set.
-                #[expect(unsafe_code)]
-                return Some(unsafe { std::mem::transmute::<u16, Rule>(rule_value) });
+                // The generated enum assigns consecutive discriminants in declaration order.
+                return Some(Rule::VARIANTS[usize::from(rule_value)]);
             }
 
             self.index += 1;
@@ -392,13 +386,13 @@ mod tests {
 
     use crate::registry::{Rule, RuleSet};
 
-    /// Tests that the set can contain all rules
     #[test]
-    fn test_all_rules() {
+    fn all_rules_round_trip() {
         for rule in Rule::iter() {
             let set = RuleSet::from_rule(rule);
 
             assert!(set.contains(rule));
+            assert_eq!(set.iter().next(), Some(rule));
         }
 
         let all_rules_set: RuleSet = Rule::iter().collect();

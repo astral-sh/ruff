@@ -2,7 +2,7 @@
 
 import sys
 from _queue import Empty as Empty, SimpleQueue as SimpleQueue
-from _typeshed import SupportsRichComparisonT
+from _typeshed import FloatInt, SupportsRichComparisonT
 from threading import Condition, Lock
 from types import GenericAlias
 from typing import Any, Generic, TypeVar
@@ -61,7 +61,7 @@ class Queue(Generic[_T]):
         qsize() can be used.
         """
 
-    def get(self, block: bool = True, timeout: float | None = None) -> _T:
+    def get(self, block: bool = True, timeout: FloatInt | None = None) -> _T:
         """Remove and return an item from the queue.
 
         If optional args 'block' is true and 'timeout' is None (the default),
@@ -82,6 +82,7 @@ class Queue(Generic[_T]):
         Only get an item if one is immediately available. Otherwise
         raise the Empty exception.
         """
+
     if sys.version_info >= (3, 13):
         def shutdown(self, immediate: bool = False) -> None:
             """Shut-down the queue, making queue gets and puts raise ShutDown.
@@ -97,7 +98,7 @@ class Queue(Generic[_T]):
             """
 
     def _get(self) -> _T: ...
-    def put(self, item: _T, block: bool = True, timeout: float | None = None) -> None:
+    def put(self, item: _T, block: bool = True, timeout: FloatInt | None = None) -> None:
         """Put an item into the queue.
 
         If optional args 'block' is true and 'timeout' is None (the default),
@@ -151,7 +152,8 @@ class Queue(Generic[_T]):
     def __class_getitem__(cls, item: Any, /) -> GenericAlias:
         """Represent a PEP 585 generic type
 
-        E.g. for t = list[int], t.__origin__ is list and t.__args__ is (int,).
+        For example, for t = list[int], t.__origin__ is list and t.__args__
+        is (int,).
         """
 
 class PriorityQueue(Queue[SupportsRichComparisonT]):

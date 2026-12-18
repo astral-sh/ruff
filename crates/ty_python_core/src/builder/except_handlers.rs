@@ -1,24 +1,40 @@
-use crate::use_def::FlowSnapshot;
+use std::debug_assert_matches;
+
+use crate::reachability_constraints::ScopedReachabilityConstraintId;
+use crate::use_def::{ExceptionCheckpointKey, ExceptionCheckpoints, UseDefMapBuilder};
 
 use super::SemanticIndexBuilder;
 
-/// An abstraction over the fact that each scope should have its own [`TryNodeContextStack`]
-#[derive(Debug, Default)]
-pub(super) struct TryNodeContextStackManager(Vec<TryNodeContextStack>);
+/// Where control goes after a `finally` suite completes normally.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum Jump {
+    Raise,
+    Return,
+    Break,
+    Continue,
+}
 
-impl TryNodeContextStackManager {
-    /// Push a new [`TryNodeContextStack`] onto the stack of stacks.
+/// Maintains a separate [`ExceptionContextStack`] for each scope.
+#[derive(Debug, Default)]
+pub(super) struct ExceptionContextStackManager {
+    stacks: Vec<ExceptionContextStack>,
+    /// Number of `try` and `with` contexts still collecting exception checkpoints.
+    active_handler_count: usize,
+}
+
+impl ExceptionContextStackManager {
+    /// Push a new [`ExceptionContextStack`] onto the stack of stacks.
     ///
-    /// Each [`TryNodeContextStack`] is only valid for a single scope
+    /// Each [`ExceptionContextStack`] is only valid for a single scope.
     pub(super) fn enter_nested_scope(&mut self) {
-        self.0.push(TryNodeContextStack::default());
+        self.stacks.push(ExceptionContextStack::default());
     }
 
-    /// Pop a new [`TryNodeContextStack`] off the stack of stacks.
+    /// Pop an [`ExceptionContextStack`] off the stack of stacks.
     ///
-    /// Each [`TryNodeContextStack`] is only valid for a single scope
+    /// Each [`ExceptionContextStack`] is only valid for a single scope.
     pub(super) fn exit_scope(&mut self) {
-        let popped_context = self.0.pop();
+        let popped_context = self.stacks.pop();
         debug_assert!(
             popped_context.is_some(),
             "exit_scope() should never be called on an empty stack \
@@ -26,114 +42,201 @@ impl TryNodeContextStackManager {
         );
     }
 
-    /// Push a [`TryNodeContext`] onto the [`TryNodeContextStack`]
-    /// at the top of our stack of stacks
-    pub(super) fn push_context(&mut self) {
-        self.current_try_context_stack().push_context();
+    /// Starts collecting exceptions for the handlers of a `try` suite.
+    pub(super) fn push_handlers(&mut self, catch_all: bool) {
+        self.push_context(ExceptionContextKind::Except { catch_all });
     }
 
-    /// Pop a [`TryNodeContext`] off the [`TryNodeContextStack`] at the top of our stack of stacks.
-    pub(super) fn pop_context(&mut self) -> TryNodeContext {
-        self.current_try_context_stack().pop_context()
+    /// Removes the handlers before visiting any of the `except` suites.
+    pub(super) fn end_try_suite(&mut self) -> ExceptionCheckpoints {
+        let context = self.pop_context();
+        debug_assert_matches!(context.kind, ExceptionContextKind::Except { .. });
+        context.checkpoints
     }
 
-    /// Retrieve the [`TryNodeContext`] that is currently at the top of the stack, and take all
-    /// snapshots recorded while visiting the `try` suite.
-    pub(super) fn take_try_suite_snapshots(&mut self) -> Vec<FlowSnapshot> {
-        self.current_try_context_stack().take_try_suite_snapshots()
+    /// Registers a context manager after it enters but before its target is assigned.
+    pub(super) fn push_context_manager_context(&mut self) {
+        self.push_context(ExceptionContextKind::With);
     }
 
-    /// Retrieve the stack that is at the top of our stack of stacks.
-    /// For each `try` block on that stack, push the snapshot onto the `try` block
-    pub(super) fn record_definition(&mut self, builder: &SemanticIndexBuilder) {
-        self.current_try_context_stack().record_definition(builder);
+    /// Removes the innermost context manager and returns the exceptions it could suppress.
+    ///
+    /// Removing the context before its exit method runs prevents it from suppressing exceptions
+    /// raised by its own exit method.
+    pub(super) fn finish_context_manager_context(&mut self) -> ExceptionCheckpoints {
+        let context = self.pop_context();
+        debug_assert_matches!(context.kind, ExceptionContextKind::With);
+        context.checkpoints
     }
 
-    /// Retrieve the stack that is at the top of our stack of stacks.
-    /// Push the snapshot onto the innermost `try` block's terminal-entry snapshots for its
-    /// `finally` suite.
-    pub(super) fn record_terminal_finally_entry(&mut self, builder: &SemanticIndexBuilder) {
-        self.current_try_context_stack()
-            .record_terminal_finally_entry(builder);
+    /// Collects exits from the entire `try` statement, including its `except` and `else` suites.
+    pub(super) fn push_finally(&mut self) {
+        self.push_context(ExceptionContextKind::Finally);
     }
 
-    /// Retrieve the [`TryNodeContextStack`] that is relevant for the current scope.
-    fn current_try_context_stack(&mut self) -> &mut TryNodeContextStack {
-        self.0
-            .last_mut()
-            .expect("There should always be at least one `TryBlockContexts` on the stack")
-    }
-}
-
-/// The contexts of nested `try`/`except` blocks for a single scope
-#[derive(Debug, Default)]
-struct TryNodeContextStack(Vec<TryNodeContext>);
-
-impl TryNodeContextStack {
-    /// Push a new [`TryNodeContext`] for recording intermediate states
-    /// while visiting a [`ruff_python_ast::StmtTry`] node that has a `finally` branch.
-    fn push_context(&mut self) {
-        self.0.push(TryNodeContext::default());
+    /// Takes the non-fallthrough paths that must run cleanup before resuming their jumps.
+    pub(super) fn pop_finally(
+        &mut self,
+    ) -> impl Iterator<Item = (Jump, ExceptionCheckpoints)> + use<> {
+        let context = self.pop_context();
+        debug_assert_matches!(context.kind, ExceptionContextKind::Finally);
+        context
+            .jumps
+            .into_iter()
+            .chain([(Jump::Raise, context.checkpoints)])
     }
 
-    /// Pop a [`TryNodeContext`] off the stack.
-    fn pop_context(&mut self) -> TryNodeContext {
-        self.0
+    /// Returns the number of active exception contexts in this scope.
+    pub(super) fn depth(&self) -> usize {
+        self.stacks.last().map_or(0, Vec::len)
+    }
+
+    /// Returns whether a return from this scope has to run cleanup first.
+    pub(super) fn has_finally(&self) -> bool {
+        self.stacks.last().is_some_and(|stack| {
+            stack
+                .iter()
+                .any(|context| matches!(context.kind, ExceptionContextKind::Finally))
+        })
+    }
+
+    /// Records a jump at the innermost `finally` between here and its destination, if any.
+    pub(super) fn defer_jump(
+        &mut self,
+        jump: Jump,
+        destination_depth: usize,
+        use_def: &UseDefMapBuilder<'_>,
+    ) -> bool {
+        let Some(context) = self.current_exception_context_stack()[destination_depth..]
+            .iter_mut()
+            .rev()
+            .find(|context| matches!(context.kind, ExceptionContextKind::Finally))
+        else {
+            return false;
+        };
+        if let Some((_, entries)) = context.jumps.iter_mut().find(|(kind, _)| *kind == jump) {
+            entries.push(use_def);
+        } else {
+            let mut entries = ExceptionCheckpoints::default();
+            entries.push(use_def);
+            context.jumps.push((jump, entries));
+        }
+        true
+    }
+
+    fn push_context(&mut self, kind: ExceptionContextKind) {
+        self.active_handler_count += 1;
+        self.current_exception_context_stack()
+            .push(ExceptionContext {
+                kind,
+                last_checkpoint_key: None,
+                checkpoints: ExceptionCheckpoints::default(),
+                jumps: Vec::new(),
+            });
+    }
+
+    fn pop_context(&mut self) -> ExceptionContext {
+        self.active_handler_count -= 1;
+        self.current_exception_context_stack()
             .pop()
-            .expect("Cannot pop a `try` block off an empty `TryBlockContexts` stack")
+            .expect("Cannot pop an exception context off an empty stack")
     }
 
-    /// Take all snapshots recorded while visiting the `try` suite.
-    fn take_try_suite_snapshots(&mut self) -> Vec<FlowSnapshot> {
-        std::mem::take(
-            &mut self
-                .0
-                .last_mut()
-                .expect("Cannot take snapshots from an empty `TryBlockContexts` stack")
-                .try_suite_snapshots,
-        )
-    }
+    /// Records a checkpoint for every active `try` or `with` context that could handle an
+    /// exception raised at the current point in control flow.
+    ///
+    /// Crosses eager scopes, but stops at lazy scopes, unreachable flow, bare handlers, and pending cleanup.
+    pub(super) fn record_exception_checkpoint(&mut self, builder: &SemanticIndexBuilder) {
+        debug_assert_eq!(self.stacks.len(), builder.scope_stack.len());
 
-    /// For each `try` block on the stack, push the snapshot onto the `try` block
-    fn record_definition(&mut self, builder: &SemanticIndexBuilder) {
-        for context in &mut self.0 {
-            context.record_definition(builder.flow_snapshot());
+        for (stack, scope) in self.stacks.iter_mut().zip(&builder.scope_stack).rev() {
+            let use_def_map = &builder.use_def_maps[scope.file_scope_id];
+
+            // Each scope has an independent flow state, so an enclosing scope can still be
+            // reachable while we analyze an unreachable nested scope.
+            if use_def_map.reachability == ScopedReachabilityConstraintId::ALWAYS_FALSE {
+                break;
+            }
+
+            let key = use_def_map.exception_checkpoint_key();
+            for context in stack.iter_mut().rev() {
+                if context.last_checkpoint_key != Some(key) {
+                    context.checkpoints.push(use_def_map);
+                    context.last_checkpoint_key = Some(key);
+                }
+
+                // A bare handler consumes the exception. A finally suite suspends it:
+                // outer contexts see only the state *after* cleanup, if it completes.
+                if matches!(
+                    context.kind,
+                    ExceptionContextKind::Except { catch_all: true }
+                        | ExceptionContextKind::Finally
+                ) {
+                    return;
+                }
+            }
+
+            if !builder.exception_checkpoint_crosses_scope_boundary(scope.file_scope_id) {
+                break;
+            }
         }
     }
 
-    /// Push the snapshot onto the innermost `try` block's terminal-entry snapshots for its
-    /// `finally` suite.
-    fn record_terminal_finally_entry(&mut self, builder: &SemanticIndexBuilder) {
-        if let Some(context) = self.0.last_mut() {
-            context.record_terminal_finally_entry(builder.flow_snapshot());
+    /// Returns whether an active `try` or `with` context can receive an exception from this scope.
+    pub(super) fn has_active_exception_handler(&self, builder: &SemanticIndexBuilder) -> bool {
+        if self.active_handler_count == 0 {
+            return false;
         }
+
+        debug_assert_eq!(self.stacks.len(), builder.scope_stack.len());
+
+        for (stack, scope) in self.stacks.iter().zip(&builder.scope_stack).rev() {
+            if !stack.is_empty() {
+                return true;
+            }
+
+            if !builder.exception_checkpoint_crosses_scope_boundary(scope.file_scope_id) {
+                return false;
+            }
+        }
+
+        false
+    }
+
+    /// Returns whether an enclosing context manager has already seen an exception checkpoint.
+    pub(super) fn has_context_manager_exception_checkpoint(&self) -> bool {
+        self.stacks.last().is_some_and(|stack| {
+            stack.iter().any(|context| {
+                matches!(context.kind, ExceptionContextKind::With)
+                    && context.last_checkpoint_key.is_some()
+            })
+        })
+    }
+
+    /// Retrieve the [`ExceptionContextStack`] that is relevant for the current scope.
+    fn current_exception_context_stack(&mut self) -> &mut ExceptionContextStack {
+        self.stacks
+            .last_mut()
+            .expect("There should always be at least one `ExceptionContextStack` on the stack")
     }
 }
 
-/// Context for tracking definitions over the course of a single
-/// [`ruff_python_ast::StmtTry`] node
-///
-/// It will likely be necessary to add more fields to this struct in the future
-/// when we add more advanced handling of `finally` branches.
-#[derive(Debug, Default)]
-pub(super) struct TryNodeContext {
-    try_suite_snapshots: Vec<FlowSnapshot>,
-    terminal_finally_entry_snapshots: Vec<FlowSnapshot>,
+/// The contexts of nested `try` and `with` statements for a single scope.
+type ExceptionContextStack = Vec<ExceptionContext>;
+
+#[derive(Debug)]
+enum ExceptionContextKind {
+    Except { catch_all: bool },
+    With,
+    Finally,
 }
 
-impl TryNodeContext {
-    pub(super) fn into_terminal_finally_entry_snapshots(self) -> Vec<FlowSnapshot> {
-        self.terminal_finally_entry_snapshots
-    }
-
-    /// Take a record of what the internal state looked like after a definition
-    fn record_definition(&mut self, snapshot: FlowSnapshot) {
-        self.try_suite_snapshots.push(snapshot);
-    }
-
-    /// Take a record of what the internal state looked like before a terminal control-flow
-    /// transfer that will pass through the `finally` suite.
-    fn record_terminal_finally_entry(&mut self, snapshot: FlowSnapshot) {
-        self.terminal_finally_entry_snapshots.push(snapshot);
-    }
+/// Entry states for a group of handlers, a context manager, or a cleanup suite.
+#[derive(Debug)]
+struct ExceptionContext {
+    kind: ExceptionContextKind,
+    last_checkpoint_key: Option<ExceptionCheckpointKey>,
+    checkpoints: ExceptionCheckpoints,
+    /// Only `finally` intercepts non-exceptional jumps.
+    jumps: Vec<(Jump, ExceptionCheckpoints)>,
 }

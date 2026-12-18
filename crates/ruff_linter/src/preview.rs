@@ -36,25 +36,28 @@ pub(crate) const fn is_suspicious_function_reference_enabled(settings: &LinterSe
     settings.preview.is_enabled()
 }
 
-// https://github.com/astral-sh/ruff/pull/10759
-pub(crate) const fn is_comprehension_with_min_max_sum_enabled(settings: &LinterSettings) -> bool {
-    settings.preview.is_enabled()
-}
-
-// https://github.com/astral-sh/ruff/pull/12657
-pub(crate) const fn is_check_comprehensions_in_tuple_call_enabled(
-    settings: &LinterSettings,
-) -> bool {
-    settings.preview.is_enabled()
-}
-
 // https://github.com/astral-sh/ruff/issues/15347
 pub(crate) const fn is_bad_version_info_in_non_stub_enabled(settings: &LinterSettings) -> bool {
     settings.preview.is_enabled()
 }
 
+// https://github.com/astral-sh/ruff/issues/4460
+pub(crate) const fn is_legacy_type_comment_in_non_stub_enabled(settings: &LinterSettings) -> bool {
+    settings.preview.is_enabled()
+}
+
+// https://github.com/astral-sh/ruff/pull/15635
+pub(crate) const fn is_fix_runtime_string_union_enabled(settings: &LinterSettings) -> bool {
+    settings.preview.is_enabled()
+}
+
 /// <https://github.com/astral-sh/ruff/pull/19303>
 pub(crate) const fn is_fix_f_string_logging_enabled(settings: &LinterSettings) -> bool {
+    settings.preview.is_enabled()
+}
+
+// https://github.com/astral-sh/ruff/pull/27201
+pub(crate) const fn is_fix_pytest_composite_assertion_enabled(settings: &LinterSettings) -> bool {
     settings.preview.is_enabled()
 }
 
@@ -187,6 +190,11 @@ pub(crate) const fn is_fix_os_makedirs_enabled(settings: &LinterSettings) -> boo
     settings.preview.is_enabled()
 }
 
+// https://github.com/astral-sh/ruff/pull/26460
+pub(crate) const fn is_fix_os_stat_enabled(settings: &LinterSettings) -> bool {
+    settings.preview.is_enabled()
+}
+
 // https://github.com/astral-sh/ruff/pull/20009
 pub(crate) const fn is_fix_os_symlink_enabled(settings: &LinterSettings) -> bool {
     settings.preview.is_enabled()
@@ -210,11 +218,6 @@ pub(crate) const fn is_undefined_export_in_dunder_init_enabled(settings: &Linter
 
 // https://github.com/astral-sh/ruff/pull/14236
 pub(crate) const fn is_allow_nested_roots_enabled(settings: &LinterSettings) -> bool {
-    settings.preview.is_enabled()
-}
-
-// https://github.com/astral-sh/ruff/pull/20659
-pub(crate) const fn is_future_required_preview_generics_enabled(settings: &LinterSettings) -> bool {
     settings.preview.is_enabled()
 }
 
@@ -247,39 +250,8 @@ pub(crate) const fn is_b006_unsafe_fix_preserve_assignment_expr_enabled(
     settings.preview.is_enabled()
 }
 
-pub(crate) const fn is_typing_extensions_str_alias_enabled(settings: &LinterSettings) -> bool {
-    settings.preview.is_enabled()
-}
-
-// https://github.com/astral-sh/ruff/pull/19045
-pub(crate) const fn is_extended_i18n_function_matching_enabled(settings: &LinterSettings) -> bool {
-    settings.preview.is_enabled()
-}
-
-// https://github.com/astral-sh/ruff/pull/21374
-pub(crate) const fn is_extended_snmp_api_path_detection_enabled(settings: &LinterSettings) -> bool {
-    settings.preview.is_enabled()
-}
-
 // https://github.com/astral-sh/ruff/pull/21395
-pub(crate) const fn is_enumerate_for_loop_int_index_enabled(settings: &LinterSettings) -> bool {
-    settings.preview.is_enabled()
-}
-
-// https://github.com/astral-sh/ruff/pull/21469
-pub(crate) const fn is_s310_resolve_string_literal_bindings_enabled(
-    settings: &LinterSettings,
-) -> bool {
-    settings.preview.is_enabled()
-}
-
-// https://github.com/astral-sh/ruff/pull/22057
-pub(crate) const fn is_ble001_exc_info_suppression_enabled(settings: &LinterSettings) -> bool {
-    settings.preview.is_enabled()
-}
-
-// https://github.com/astral-sh/ruff/pull/22419
-pub(crate) const fn is_py315_support_enabled(settings: &LinterSettings) -> bool {
+pub(crate) const fn is_manual_loop_counter_int_index_enabled(settings: &LinterSettings) -> bool {
     settings.preview.is_enabled()
 }
 
@@ -326,7 +298,12 @@ pub(crate) const fn is_expanded_import_conventions_enabled(preview: PreviewMode)
 }
 
 // https://github.com/astral-sh/ruff/pull/23535
-pub(crate) const fn is_file_level_invalid_rule_code_enabled(settings: &LinterSettings) -> bool {
+pub(crate) const fn is_file_level_unknown_rule_enabled(settings: &LinterSettings) -> bool {
+    settings.preview.is_enabled()
+}
+
+// https://github.com/astral-sh/ruff/issues/26282
+pub(crate) const fn is_redirected_suppression_code_enabled(settings: &LinterSettings) -> bool {
     settings.preview.is_enabled()
 }
 
@@ -337,20 +314,19 @@ pub(crate) const fn is_incorrect_dict_iterator_comprehension_enabled(
     settings.preview.is_enabled()
 }
 
-// https://github.com/astral-sh/ruff/pull/23260
-pub(crate) const fn is_up006_future_annotations_fix_enabled(settings: &LinterSettings) -> bool {
+// https://github.com/astral-sh/ruff/pull/22212
+pub(crate) const fn is_e402_fix_enabled(settings: &LinterSettings) -> bool {
     settings.preview.is_enabled()
 }
 
-// https://github.com/astral-sh/ruff/pull/23845
-pub const fn is_warning_severity_enabled(preview: PreviewMode) -> bool {
-    preview.is_enabled()
+// https://github.com/astral-sh/ruff/pull/27993
+pub(crate) const fn is_pt020_fix_enabled(settings: &LinterSettings) -> bool {
+    settings.preview.is_enabled()
 }
 
-// https://github.com/astral-sh/ruff/pull/24071
-// Make sure to stabilize the corresponding formatter preview behavior when stabilizing this preview style.
-pub(crate) const fn is_trailing_pragma_in_line_length_enabled(preview: PreviewMode) -> bool {
-    preview.is_enabled()
+// https://github.com/astral-sh/ruff/pull/23260
+pub(crate) const fn is_up006_future_annotations_fix_enabled(settings: &LinterSettings) -> bool {
+    settings.preview.is_enabled()
 }
 
 // https://github.com/astral-sh/ruff/pull/24371
@@ -358,12 +334,40 @@ pub(crate) const fn is_collapsible_if_fix_safe_enabled(settings: &LinterSettings
     settings.preview.is_enabled()
 }
 
-// https://github.com/astral-sh/ruff/pull/23404
-pub(crate) const fn is_ruff_ignore_enabled(settings: &LinterSettings) -> bool {
+// https://github.com/astral-sh/ruff/pull/23259
+pub(crate) const fn is_pep604_future_annotations_fix_enabled(settings: &LinterSettings) -> bool {
     settings.preview.is_enabled()
 }
 
-// https://github.com/astral-sh/ruff/pull/23259
-pub(crate) const fn is_pep604_future_annotations_fix_enabled(settings: &LinterSettings) -> bool {
+// https://github.com/astral-sh/ruff/pull/25614
+// TODO(brent) Remove ecosystem selector normalization when stabilizing human-readable rule names:
+// https://github.com/astral-sh/ruff/pull/27158
+pub const fn is_human_readable_names_enabled(preview: PreviewMode) -> bool {
+    preview.is_enabled()
+}
+
+// https://github.com/astral-sh/ruff/pull/29768
+pub const fn is_script_metadata_enabled(preview: PreviewMode) -> bool {
+    preview.is_enabled()
+}
+
+// https://github.com/astral-sh/ruff/pull/26113
+pub const fn is_warn_on_unknown_selectors_enabled(preview: PreviewMode) -> bool {
+    preview.is_enabled()
+}
+
+// https://github.com/astral-sh/ruff/pull/27050
+pub(crate) const fn is_b005_precise_diagnostic_enabled(settings: &LinterSettings) -> bool {
+    settings.preview.is_enabled()
+}
+
+// https://github.com/astral-sh/ruff/pull/27666
+pub(crate) const fn is_rule_categories_enabled(preview: PreviewMode) -> bool {
+    preview.is_enabled()
+}
+
+// https://github.com/astral-sh/ruff/pull/31727
+// TODO: When stabilizing the split, move the `reversed()` cases to their own mdtest.
+pub(crate) const fn is_reversed_sorted_split_enabled(settings: &LinterSettings) -> bool {
     settings.preview.is_enabled()
 }

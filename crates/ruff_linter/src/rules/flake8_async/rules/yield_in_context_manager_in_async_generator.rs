@@ -6,6 +6,7 @@ use ruff_text_size::Ranged;
 
 use crate::Violation;
 use crate::checkers::ast::Checker;
+use crate::codes::Category;
 
 /// ## What it does
 /// Checks for `yield` inside a context manager in an async generator.
@@ -25,8 +26,8 @@ use crate::checkers::ast::Checker;
 /// holding context managers open across yields.
 ///
 /// The rule also suppresses diagnostics for functions decorated with
-/// `@pytest.fixture` or `@pytest_asyncio.fixture`, as the pytest runner
-/// handles generator cleanup automatically.
+/// `@pytest.fixture`, `@pytest_asyncio.fixture`, or `@trio.as_safe_channel`,
+/// as these handle async generator cleanup safely.
 ///
 /// ## Example
 ///
@@ -66,7 +67,7 @@ use crate::checkers::ast::Checker;
 /// - [`contextlib.aclosing`](https://docs.python.org/3/library/contextlib.html#contextlib.aclosing)
 /// - [trio.as_safe_channel](https://trio.readthedocs.io/en/latest/reference-core.html#trio.as_safe_channel)
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "0.15.16")]
+#[violation_metadata(preview_since = "0.15.16", category = Category::Pedantic)]
 pub(crate) struct YieldInContextManagerInAsyncGenerator;
 
 impl Violation for YieldInContextManagerInAsyncGenerator {
@@ -87,8 +88,9 @@ pub(crate) fn yield_in_context_manager_in_async_generator(checker: &Checker, exp
         return;
     };
 
-    // If the function is decorated with `@asynccontextmanager` or `@pytest.fixture`,
-    // the yield is safe — these decorators handle async generator cleanup properly.
+    // If the function is decorated with a known-safe decorator
+    // (`@asynccontextmanager`, `@pytest.fixture`, or `@trio.as_safe_channel`),
+    // the yield is safe.
     if has_safe_decorator(checker, function_def) {
         return;
     }
@@ -122,9 +124,9 @@ fn enclosing_async_function<'a>(checker: &Checker<'a>) -> Option<&'a ast::StmtFu
     None
 }
 
-/// Returns `true` if the function is decorated with `@asynccontextmanager`
-/// or `@pytest.fixture`, which are known to handle async generator cleanup
-/// safely.
+/// Returns `true` if the function is decorated with `@asynccontextmanager`,
+/// `@pytest.fixture`, or `@trio.as_safe_channel`, which are known to handle
+/// async generator cleanup safely.
 fn has_safe_decorator(checker: &Checker, function_def: &ast::StmtFunctionDef) -> bool {
     function_def.decorator_list.iter().any(|decorator| {
         checker
@@ -135,6 +137,7 @@ fn has_safe_decorator(checker: &Checker, function_def: &ast::StmtFunctionDef) ->
                     qualified_name.segments(),
                     ["contextlib", "asynccontextmanager"]
                         | ["pytest" | "pytest_asyncio", "fixture"]
+                        | ["trio", "as_safe_channel"]
                 )
             })
     })

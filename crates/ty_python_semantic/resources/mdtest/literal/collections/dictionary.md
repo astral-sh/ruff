@@ -12,6 +12,15 @@ reveal_type({})  # revealed: dict[Unknown, Unknown]
 reveal_type({1: 1, 2: 1})  # revealed: dict[int, int]
 ```
 
+## Union context
+
+A union can supply type context for a nested literal when only its dictionary member matches.
+
+```py
+data: None | dict[str, list[int | str]] = {"values": [1]}
+reveal_type(data)  # revealed: dict[str, list[int | str]]
+```
+
 ## Dict of tuples
 
 ```py
@@ -49,6 +58,74 @@ def _(a: dict[str, int], b: Mapping[str, int], c: HasKeysAndGetItem, d: object):
     reveal_type({**d})  # revealed: dict[Unknown, Unknown]
 ```
 
+We infer key and value types independently. Even if `keys()` never returns, we still infer the value
+type from `__getitem__`.
+
+```py
+from typing_extensions import Never
+
+class Raises(HasKeysAndGetItem):
+    def keys(self) -> Never:
+        raise RuntimeError
+
+def _(raises: Raises, source: Raises | dict[str, str]):
+    reveal_type({**raises})  # revealed: dict[Never, int]
+    reveal_type({**source})  # revealed: dict[str, int | str]
+```
+
+## Unpacking a `TypedDict` into a `dict`
+
+A closed `TypedDict` can only contain its declared items, so the copy preserves their value types.
+
+```py
+from typing_extensions import NotRequired, TypedDict
+
+class Data(TypedDict, closed=True):
+    a: int
+
+def copy(data: Data) -> dict[str, str]:
+    reveal_type({**data})  # revealed: dict[str, int]
+    reveal_type({**data}["a"])  # revealed: int
+    return {**data}  # error: [invalid-explicit-return]
+```
+
+Optional items and explicitly typed extra items contribute to the union of possible values. An
+implicitly open `TypedDict` can contain hidden items of any type.
+
+```py
+class Mixed(TypedDict, closed=True):
+    a: int
+    b: NotRequired[str]
+
+class Extra(TypedDict, extra_items=str):
+    a: int
+
+class Open(TypedDict):
+    a: int
+
+def _(mixed: Mixed, extra: Extra, open_data: Open):
+    reveal_type({**mixed})  # revealed: dict[str, int | str]
+    reveal_type({**extra})  # revealed: dict[str, int | str]
+    reveal_type({**open_data})  # revealed: dict[str, object]
+```
+
+Every member of a union must support unpacking. The copy combines their key and value types.
+
+```py
+def _(data: Data | Mixed, other: Data | dict[int, bytes], invalid: Data | int):
+    reveal_type({**data})  # revealed: dict[str, int | str]
+    reveal_type({**other})  # revealed: dict[str | int, int | bytes]
+    {**invalid}  # error: [invalid-argument-type]
+```
+
+An empty closed `TypedDict` contributes no keys or values.
+
+```py
+class Empty(TypedDict, closed=True): ...
+
+reveal_type({**Empty(), 1: 1})  # revealed: dict[int, int]
+```
+
 ## Dict of functions
 
 ```py
@@ -74,6 +151,69 @@ reveal_type({"a": 1, "b": (1, 2), "c": (1, 2, 3)})
 ```py
 # revealed: dict[int, int]
 reveal_type({x: y for x, y in enumerate(range(42))})
+```
+
+## Immediately indexed dictionary literals
+
+Indexing a dictionary literal preserves the literal types of its values, since the dictionary cannot
+be mutated before the lookup. The result is the union of the value types.
+
+```py
+reveal_type({1: "a", 2: "b"}[1])  # revealed: Literal["a", "b"]
+reveal_type({"a": 1, "b": 2}["a"])  # revealed: Literal[1, 2]
+
+{"a": 1}[0]  # error: [invalid-argument-type]
+```
+
+This also allows a lookup table to convert between literal unions:
+
+```py
+from typing import Literal
+
+Letter = Literal["A", "B", "C"]
+Word = Literal["Alpha", "Beta", "Charlie"]
+
+def expand_letter(letter: Letter) -> Word:
+    return {"A": "Alpha", "B": "Beta", "C": "Charlie"}[letter]  # ok
+```
+
+The key need not itself have a literal type:
+
+```py
+def _(string_key: str, integer_key: int):
+    reveal_type({"a": 1, "b": 2}[string_key])  # revealed: Literal[1, 2]
+    reveal_type({1: "a", 2: "b"}[integer_key])  # revealed: Literal["a", "b"]
+```
+
+Nested mutable values still permit mutation:
+
+```py
+values = {"a": [1]}["a"]
+reveal_type(values)  # revealed: list[int]
+values.append(2)  # ok
+```
+
+A dictionary stored in a variable still permits later mutation and promotes its value type:
+
+```py
+def _(key: str):
+    values = {"a": 1, "b": 2}
+    reveal_type(values)  # revealed: dict[str, int]
+    reveal_type(values[key])  # revealed: int
+    values["c"] = 3  # ok
+```
+
+## Dictionary escaping through a bound view method
+
+A saved view method exposes its dictionary through `__self__`, so its key and value types still
+permit mutation:
+
+```py
+method = {"a": 1}.values
+dictionary = method.__self__
+reveal_type(dictionary)  # revealed: dict[str, int]
+dictionary["b"] = 2  # ok
+reveal_type(method())  # revealed: dict_values[str, int]
 ```
 
 ## Key narrowing
@@ -145,6 +285,22 @@ reveal_type(x12[0][1]["b"])  # revealed: Literal["4"]
 # Starred expressions and any elements that follow them are not narrowed.
 reveal_type(x12[0][2]["a"])  # revealed: int
 reveal_type(x12[0][3]["b"])  # revealed: int
+```
+
+## Key narrowing through dictionary unpacking
+
+Unpacking a dictionary literal preserves its key bindings. Later entries replace earlier entries,
+including any narrowing for their nested keys.
+
+```py
+d = {"outer": {"stale": 1}, **{"outer": {"current": 2}}}
+reveal_type(d["outer"]["current"])  # revealed: Literal[2]
+reveal_type(d["outer"]["stale"])  # revealed: int
+
+d = {"keep": 1, **{**{"outer": {"current": 2}}}, "outer": {"last": "value"}}
+reveal_type(d["keep"])  # revealed: Literal[1]
+reveal_type(d["outer"]["last"])  # revealed: Literal["value"]
+reveal_type(d["outer"]["current"])  # revealed: str
 ```
 
 ## Dict unpacking in function calls
@@ -240,7 +396,7 @@ def _(x: dict[str, dict[str, float | str]]):
     # A rejected dictionary assignment does not establish known key types.
     # error: [invalid-assignment]
     x["kwargs"] = {"nested": {"a": 1}}
-    reveal_type(x["kwargs"]["nested"])  # revealed: int | float | str
+    reveal_type(x["kwargs"]["nested"])  # revealed: float | str
     # error: [invalid-argument-type]
     f1(**x["kwargs"])
 
@@ -251,13 +407,13 @@ def _(x: dict[str, dict[str, float | str]]):
     # A rejected replacement also invalidates a prior known-key type.
     # error: [invalid-assignment]
     x["kwargs"] = {"nested": {"a": 1}}
-    reveal_type(x["kwargs"]["nested"])  # revealed: int | float | str
+    reveal_type(x["kwargs"]["nested"])  # revealed: float | str
 
 def accepts_value(**kwargs: object): ...
 def _(x: dict[str, dict[str, float | str]]):
     # error: [invalid-assignment]
     x = {"kwargs": {"nested": {"a": object()}}}
-    reveal_type(x["kwargs"]["nested"])  # revealed: int | float | str
+    reveal_type(x["kwargs"]["nested"])  # revealed: float | str
     # error: [invalid-argument-type]
     accepts_value(**x["kwargs"]["nested"])
 
@@ -324,6 +480,70 @@ def _(y: Y):
     y.inner = {"inner": {"a": 1}}
     # error: [invalid-argument-type]
     f1(**y.inner)
+```
+
+## Known key values after loop replacements
+
+An accepted dictionary replacement contributes its known key values to subsequent iterations.
+
+```py
+def accepted():
+    values: dict[str, int] = {"a": 1}
+    for _ in range(2):
+        reveal_type(values["a"])  # revealed: Literal[1, 2]
+        values = {"a": 2}
+    reveal_type(values["a"])  # revealed: Literal[2]
+```
+
+## Rejected dictionary replacements in loops
+
+A rejected replacement instead falls back to the declared value type. An assertion after the
+replacement narrows that fallback on the next iteration, rather than preserving the original key's
+literal type or using the rejected value.
+
+```py
+def rejected(repeat: bool):
+    values: dict[str, int | None] = {"a": 1}
+    while repeat:
+        reveal_type(values["a"])  # revealed: int
+        values = {"a": "bad"}  # error: [invalid-assignment]
+        assert values["a"] is not None
+    reveal_type(values["a"])  # revealed: int
+```
+
+## Setter dictionary assignments in loops
+
+A property setter need not store the assigned dictionary. Key reads use the getter's value type,
+including when a key was already read before the loop and the setter accepts a different value type.
+
+```py
+class C:
+    @property
+    def values(self) -> dict[str, int]:
+        return {"a": 1}
+
+    @values.setter
+    def values(self, value: dict[str, str]) -> None:
+        pass
+
+def f(c: C, repeat: bool) -> int:
+    reveal_type(c.values["a"])  # revealed: int
+    while repeat:
+        reveal_type(c.values["a"])  # revealed: int
+        c.values = {"a": "bad"}
+    return c.values["a"]
+```
+
+The same applies when the assigned dictionary depends on a key read from an earlier iteration.
+Inferring that assignment must converge without using the setter's input type for getter reads.
+
+```py
+def loop_carried_value(c: C, repeat: bool) -> int:
+    reveal_type(c.values["a"])  # revealed: int
+    while repeat:
+        reveal_type(c.values["a"])  # revealed: int
+        c.values = {"a": str(c.values["a"])}
+    return c.values["a"]
 ```
 
 ## Rejected annotations in stubs

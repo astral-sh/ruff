@@ -1,6 +1,6 @@
 """IMAP4 client.
 
-Based on RFC 2060.
+Based on RFC 3501.
 
 Public class:           IMAP4
 Public variable:        Debug
@@ -13,7 +13,7 @@ Public functions:       Internaldate2tuple
 import subprocess
 import sys
 import time
-from _typeshed import ReadableBuffer, SizedBuffer, StrOrBytesPath, Unused
+from _typeshed import FloatInt, ReadableBuffer, SizedBuffer, StrOrBytesPath, Unused
 from builtins import list as _list  # conflicts with a method named "list"
 from collections.abc import Callable, Generator
 from datetime import datetime
@@ -100,13 +100,14 @@ class IMAP4:
     welcome: bytes
     capabilities: tuple[str, ...]
     PROTOCOL_VERSION: str
-    def __init__(self, host: str = "", port: int = 143, timeout: float | None = None) -> None: ...
-    def open(self, host: str = "", port: int = 143, timeout: float | None = None) -> None:
+    def __init__(self, host: str = "", port: int = 143, timeout: FloatInt | None = None) -> None: ...
+    def open(self, host: str = "", port: int = 143, timeout: FloatInt | None = None) -> None:
         """Setup connection to remote server on "host:port"
             (default: localhost:standard IMAP4 port).
         This connection will be used by the routines:
             read, readline, send, shutdown.
         """
+
     if sys.version_info >= (3, 14):
         @property
         @deprecated("IMAP4.file is unsupported, can cause errors, and may be removed.")
@@ -278,8 +279,9 @@ class IMAP4:
 
         (typ, [[QUOTAROOT responses...], [QUOTA responses]]) = <instance>.getquotaroot(mailbox)
         """
+
     if sys.version_info >= (3, 14):
-        def idle(self, duration: float | None = None) -> Idler:
+        def idle(self, duration: FloatInt | None = None) -> Idler:
             """Return an iterable IDLE context manager producing untagged responses.
             If the argument is not None, limit iteration to 'duration' seconds.
 
@@ -290,13 +292,24 @@ class IMAP4:
             Note: 'duration' requires a socket connection (not IMAP4_stream).
             """
 
-    def list(self, directory: str = '""', pattern: str = "*") -> tuple[str, _AnyResponseData]:
-        """List mailbox names in directory matching pattern.
+    if sys.version_info >= (3, 13):
+        # Default was fixed in Python 3.13.15, 3.14.7
+        def list(self, directory: str = "", pattern: str = "*") -> tuple[str, _AnyResponseData]:
+            """List mailbox names in directory matching pattern.
 
-        (typ, [data]) = <instance>.list(directory='""', pattern='*')
+            (typ, [data]) = <instance>.list(directory='', pattern='*')
 
-        'data' is list of LIST responses.
-        """
+            'data' is list of LIST responses.
+            """
+
+    else:
+        def list(self, directory: str = '""', pattern: str = "*") -> tuple[str, _AnyResponseData]:
+            """List mailbox names in directory matching pattern.
+
+            (typ, [data]) = <instance>.list(directory='""', pattern='*')
+
+            'data' is list of LIST responses.
+            """
 
     def login(self, user: str, password: str) -> tuple[Literal["OK"], _list[bytes]]:
         """Identify client using plaintext password.
@@ -320,13 +333,24 @@ class IMAP4:
         Returns server 'BYE' response.
         """
 
-    def lsub(self, directory: str = '""', pattern: str = "*") -> _CommandResults:
-        """List 'subscribed' mailbox names in directory matching pattern.
+    if sys.version_info >= (3, 13):
+        # Default was fixed in Python 3.13.15, 3.14.7
+        def lsub(self, directory: str = "", pattern: str = "*") -> _CommandResults:
+            """List 'subscribed' mailbox names in directory matching pattern.
 
-        (typ, [data, ...]) = <instance>.lsub(directory='""', pattern='*')
+            (typ, [data, ...]) = <instance>.lsub(directory='', pattern='*')
 
-        'data' are tuples of message part envelope and data.
-        """
+            'data' are tuples of message part envelope and data.
+            """
+
+    else:
+        def lsub(self, directory: str = '""', pattern: str = "*") -> _CommandResults:
+            """List 'subscribed' mailbox names in directory matching pattern.
+
+            (typ, [data, ...]) = <instance>.lsub(directory='""', pattern='*')
+
+            'data' are tuples of message part envelope and data.
+            """
 
     def myrights(self, mailbox: str) -> _CommandResults:
         """Show my ACLs for a mailbox (i.e. the rights that I have on mailbox).
@@ -397,10 +421,18 @@ class IMAP4:
         (typ, [data]) = <instance>.setacl(mailbox, who, what)
         """
 
-    def setannotation(self, *args: str) -> _CommandResults:
-        """(typ, [data]) = <instance>.setannotation(mailbox[, entry, attribute]+)
-        Set ANNOTATIONs.
-        """
+    if sys.version_info >= (3, 13):
+        # Parameter "mailbox" was added in Python 3.13.15, 3.14.7
+        def setannotation(self, mailbox: str | bytes, *args: str) -> _CommandResults:
+            """(typ, [data]) = <instance>.setannotation(mailbox[, entry, attribute]+)
+            Set ANNOTATIONs.
+            """
+
+    else:
+        def setannotation(self, *args: str) -> _CommandResults:
+            """(typ, [data]) = <instance>.setannotation(mailbox[, entry, attribute]+)
+            Set ANNOTATIONs.
+            """
 
     def setquota(self, root: str, limits: str) -> _CommandResults:
         """Set the quota root's resource limits.
@@ -486,12 +518,12 @@ if sys.version_info >= (3, 14):
         Note: The name and structure of this class are subject to change.
         """
 
-        def __init__(self, imap: IMAP4, duration: float | None = None) -> None: ...
+        def __init__(self, imap: IMAP4, duration: FloatInt | None = None) -> None: ...
         def __enter__(self) -> Self: ...
         def __exit__(self, exc_type: object, exc_val: Unused, exc_tb: Unused) -> Literal[False]: ...
         def __iter__(self) -> Self: ...
         def __next__(self) -> tuple[str, float | None]: ...
-        def burst(self, interval: float = 0.1) -> Generator[tuple[str, float | None]]:
+        def burst(self, interval: FloatInt = 0.1) -> Generator[tuple[str, float | None]]:
             """Yield a burst of responses no more than 'interval' seconds apart.
 
             with M.idle() as idler:
@@ -520,7 +552,7 @@ class IMAP4_SSL(IMAP4):
 
     if sys.version_info >= (3, 12):
         def __init__(
-            self, host: str = "", port: int = 993, *, ssl_context: SSLContext | None = None, timeout: float | None = None
+            self, host: str = "", port: int = 993, *, ssl_context: SSLContext | None = None, timeout: FloatInt | None = None
         ) -> None: ...
     else:
         @overload
@@ -531,7 +563,7 @@ class IMAP4_SSL(IMAP4):
             keyfile: None = None,
             certfile: None = None,
             ssl_context: SSLContext | None = None,
-            timeout: float | None = None,
+            timeout: FloatInt | None = None,
         ) -> None: ...
         @overload
         @deprecated(
@@ -545,7 +577,7 @@ class IMAP4_SSL(IMAP4):
             keyfile: StrOrBytesPath | None = None,
             certfile: StrOrBytesPath | None = None,
             ssl_context: None = None,
-            timeout: float | None = None,
+            timeout: FloatInt | None = None,
         ) -> None: ...
 
         keyfile: StrOrBytesPath | None
@@ -558,7 +590,7 @@ class IMAP4_SSL(IMAP4):
     else:
         file: IO[Any]
 
-    def open(self, host: str = "", port: int | None = 993, timeout: float | None = None) -> None:
+    def open(self, host: str = "", port: int | None = 993, timeout: FloatInt | None = None) -> None:
         """Setup connection to remote server on "host:port".
             (default: localhost:standard IMAP4 SSL port).
         This connection will be used by the routines:
@@ -588,7 +620,7 @@ class IMAP4_stream(IMAP4):
     process: subprocess.Popen[bytes]
     writefile: IO[Any]
     readfile: IO[Any]
-    def open(self, host: str | None = None, port: int | None = None, timeout: float | None = None) -> None:
+    def open(self, host: str | None = None, port: int | None = None, timeout: FloatInt | None = None) -> None:
         """Setup a stream connection.
         This connection will be used by the routines:
             read, readline, send, shutdown.
@@ -618,7 +650,7 @@ def Int2AP(num: SupportsAbs[SupportsInt]) -> bytes:
 def ParseFlags(resp: ReadableBuffer) -> tuple[bytes, ...]:
     """Convert IMAP4 flags response to python tuple."""
 
-_TimeLike: TypeAlias = float | time.struct_time | time._TimeTuple | datetime | str
+_TimeLike: TypeAlias = FloatInt | time.struct_time | time._TimeTuple | datetime | str
 
 def Time2Internaldate(date_time: _TimeLike) -> str:
     """Convert date_time to IMAP4 INTERNALDATE representation.

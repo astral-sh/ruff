@@ -1,0 +1,44 @@
+---
+source: crates/ruff_linter/src/rules/pycodestyle/mod.rs
+---
+E501 Line too long (123 > 88)
+ --> E501.py:5:89
+  |
+3 |     https://github.com/PyCQA/pycodestyle/pull/258/files#diff-841c622497a8033d10152bfdfb15b20b92437ecdea21a260944ea86b77b51533
+4 |
+5 | Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.
+  |                                                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+6 | """
+  |
+
+E501 Line too long (127 > 88)
+  --> E501.py:15:89
+   |
+13 | caller(
+14 |     """
+15 |     Lorem ipsum dolor sit amet, consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.
+   |                                                                                         ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+16 |     """,
+17 | )
+   |
+
+E501 Line too long (105 > 88)
+  --> E501.py:32:89
+   |
+30 |     # E501 Line too long
+31 |     "Lorem ipsum dolor": """
+32 | sit amet  consectetur adipiscing elit, sed do eiusmod tempor incididunt ut labore et dolore magna aliqua.
+   |                                                                                         ^^^^^^^^^^^^^^^^^
+33 | """,
+34 |     # OK
+   |
+
+E501 Line too long (147 > 88)
+  --> E501.py:46:89
+   |
+44 | …
+45 | …
+46 | …ned URL and, therefore, could easily be broken across multiple lines ([source](https://ruff.rs))
+   |                                       ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+47 | …
+   |

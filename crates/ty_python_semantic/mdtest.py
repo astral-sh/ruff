@@ -7,7 +7,8 @@
 # ]
 #
 # [tool.uv]
-# exclude-newer = "7 days"
+# exclude-newer = "P7D"
+# require-build-hashes = true
 # ///
 
 from __future__ import annotations
@@ -34,7 +35,11 @@ DIRS_TO_WATCH: Final = (
     CRATE_ROOT.parent / "mdtest/src",
 )
 MDTEST_DIR: Final = CRATE_ROOT / "resources" / "mdtest"
-SNAPSHOTS_DIR: Final = MDTEST_DIR / "snapshots"
+LINT_DOCS_DIR: Final = CRATE_ROOT / "resources" / "lint_docs"
+MDTEST_SUITES: Final = (
+    ("mdtest", MDTEST_DIR),
+    ("lint_doc", LINT_DOCS_DIR),
+)
 MDTEST_README: Final = CRATE_ROOT / "resources" / "README.md"
 
 
@@ -55,10 +60,7 @@ class MDTestRunner:
     ) -> None:
         self.mdtest_executable = None
         self.console = Console()
-        self.filters = [
-            f.removesuffix(".md").replace("/", "_").replace("-", "_")
-            for f in (filters or [])
-        ]
+        self.filters = [f.removesuffix(".md") for f in (filters or [])]
         self.enable_external = enable_external
         self.upgrade_lockfiles = upgrade_lockfiles
         self.update_snapshots = update_snapshots
@@ -130,7 +132,7 @@ class MDTestRunner:
 
     def _run_mdtest(
         self, arguments: list[str] | None = None, *, capture_output: bool = False
-    ) -> subprocess.CompletedProcess:
+    ) -> subprocess.CompletedProcess[str]:
         assert self.mdtest_executable is not None
 
         arguments = arguments or []
@@ -140,8 +142,6 @@ class MDTestRunner:
             env=dict(
                 os.environ,
                 CLICOLOR_FORCE="1",
-                INSTA_FORCE_PASS="1",
-                INSTA_OUTPUT="none",
                 MDTEST_EXTERNAL="1" if self.enable_external else "0",
                 MDTEST_UPGRADE_LOCKFILES="1" if self.upgrade_lockfiles else "0",
                 MDTEST_UPDATE_SNAPSHOTS="1" if self.update_snapshots else "0",
@@ -152,32 +152,14 @@ class MDTestRunner:
         )
 
     @staticmethod
-    def _md_file_for_snapshot(snapshot_path: Path) -> Path | None:
-        """Given a deleted .snap.new path, find the source .md file it belongs to.
-
-        Snapshot filenames follow the pattern:
-            <md_filename>_-_<Section_title>_-_…_(<hash>).snap.new
-        where <md_filename> may be truncated to 20 characters with a trailing
-        Unicode ellipsis (U+2026).
-        """
-        snapshot_name = snapshot_path.name.removesuffix(".new").removesuffix(".snap")
-
-        md_filename = snapshot_name.split("_-_", 1)[0]
-
-        is_truncated = md_filename.endswith("\u2026")
-        if is_truncated:
-            md_filename = md_filename[:-1]
-
-        for md_file in MDTEST_DIR.rglob("*.md"):
-            if is_truncated:
-                if md_file.name.startswith(md_filename):
-                    return md_file.relative_to(MDTEST_DIR)
-            elif md_file.name == md_filename:
-                return md_file.relative_to(MDTEST_DIR)
+    def _mdtest_for_path(path: Path) -> tuple[str, Path] | None:
+        for test_function, mdtest_dir in MDTEST_SUITES:
+            if path.is_relative_to(mdtest_dir):
+                return test_function, path.relative_to(mdtest_dir)
         return None
 
-    def _run_mdtests_for_file(self, markdown_file: Path) -> None:
-        test_name = f"mdtest::{markdown_file}"
+    def _run_mdtests_for_file(self, test_function: str, markdown_file: Path) -> None:
+        test_name = f"{test_function}::{markdown_file}"
 
         output = self._run_mdtest(["--exact", test_name], capture_output=True)
 
@@ -234,9 +216,8 @@ class MDTestRunner:
         self.console.print("[dim]Ready to watch for changes...[/dim]")
 
         for changes in watch(*DIRS_TO_WATCH):
-            new_md_files: set[Path] = set()
-            changed_md_files: set[Path] = set()
-            rejected_snapshot_md_files: set[Path] = set()
+            new_mdtests: set[tuple[str, Path]] = set()
+            changed_mdtests: set[tuple[str, Path]] = set()
             rust_code_has_changed = False
             vendored_typeshed_has_changed = False
 
@@ -246,22 +227,6 @@ class MDTestRunner:
                 # See above: `README.md` changes trigger a full re-run of all tests
                 if path == MDTEST_README:
                     self._run_mdtest(self.filters)
-                    continue
-
-                # When a pending snapshot (.snap.new) is rejected in a separate
-                # process (e.g. `cargo insta review`), the file is deleted.
-                # A common reason for rejecting a snapshot is that it was stale
-                # (produced by an earlier test run and now outdated). Re-run the
-                # relevant tests so the snapshot is regenerated from the current
-                # state of the code.
-                if (
-                    change == Change.deleted
-                    and path.name.endswith(".snap.new")
-                    and path.is_relative_to(SNAPSHOTS_DIR)
-                ):
-                    md_file = self._md_file_for_snapshot(path)
-                    if md_file is not None:
-                        rejected_snapshot_md_files.add(md_file)
                     continue
 
                 match path.suffix:
@@ -274,9 +239,8 @@ class MDTestRunner:
                     case _:
                         continue
 
-                try:
-                    relative_path = Path(path).relative_to(MDTEST_DIR)
-                except ValueError:
+                mdtest = self._mdtest_for_path(path)
+                if mdtest is None:
                     continue
 
                 match change:
@@ -286,11 +250,11 @@ class MDTestRunner:
                         # it to the final name. This creates a `deleted` and `added` change.
                         # We treat those files as `changed` here.
                         if (Change.deleted, path_str) in changes:
-                            changed_md_files.add(relative_path)
+                            changed_mdtests.add(mdtest)
                         else:
-                            new_md_files.add(relative_path)
+                            new_mdtests.add(mdtest)
                     case Change.modified:
-                        changed_md_files.add(relative_path)
+                        changed_mdtests.add(mdtest)
                     case Change.deleted:
                         # No need to do anything when a Markdown test is deleted
                         pass
@@ -305,8 +269,8 @@ class MDTestRunner:
             ):
                 self._run_mdtest(self.filters)
 
-            for path in new_md_files | changed_md_files | rejected_snapshot_md_files:
-                self._run_mdtests_for_file(path)
+            for test_function, path in new_mdtests | changed_mdtests:
+                self._run_mdtests_for_file(test_function, path)
 
 
 def main() -> None:
@@ -316,7 +280,7 @@ def main() -> None:
     parser.add_argument(
         "filters",
         nargs="*",
-        help="Partial paths or mangled names, e.g., 'loops/for.md' or 'loops_for'",
+        help="Partial paths, e.g., 'loops/for.md' or 'invalid-argument-type.md'",
     )
     parser.add_argument(
         "--enable-external",

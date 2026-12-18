@@ -1,0 +1,90 @@
+---
+source: crates/ruff_linter/src/rules/pylint/mod.rs
+---
+PLE0241 [*] Duplicate base `A` for class `F3`
+  --> duplicate_bases.py:14:5
+   |
+12 | class F3(
+13 |     A,
+14 |     A
+   |     ^
+15 | ):
+16 |     ...
+   |
+help: Remove duplicate base
+   |
+12 | class F3(
+   -     A,
+13 |     A
+   |
+
+PLE0241 [*] Duplicate base `A` for class `F4`
+  --> duplicate_bases.py:21:5
+   |
+19 | class F4(
+20 |     A,
+21 |     A,
+   |     ^
+22 | ):
+23 |     ...
+   |
+help: Remove duplicate base
+   |
+20 |     A,
+   -     A,
+21 | ):
+   |
+
+PLE0241 [*] Duplicate base `A` for class `G3`
+  --> duplicate_bases.py:28:5
+   |
+26 | class G3(
+27 |     A,
+28 |     A,
+   |     ^
+29 |     B
+30 | ):
+   |
+help: Remove duplicate base
+   |
+27 |     A,
+   -     A,
+28 |     B
+   |
+
+PLE0241 [*] Duplicate base `A` for class `G4`
+  --> duplicate_bases.py:36:5
+   |
+34 | class G4(
+35 |     A,
+36 |     A,
+   |     ^
+37 |     B,
+38 | ):
+   |
+help: Remove duplicate base
+   |
+35 |     A,
+   -     A,
+36 |     B,
+   |
+
+PLE0241 [*] Duplicate base `Foo` for class `Bar`
+  --> duplicate_bases.py:44:5
+   |
+42 | # https://github.com/astral-sh/ruff/issues/18814
+43 | class Bar(Foo,  # 1
+44 |     Foo  # 2
+   |     ^^^
+45 | ):
+46 |     pass
+   |
+help: Remove duplicate base
+   |
+42 | # https://github.com/astral-sh/ruff/issues/18814
+   - class Bar(Foo,  # 1
+   -     Foo  # 2
+43 + class Bar(Foo  # 2
+44 | ):
+   |
+note: This is an unsafe fix and may change runtime behavior

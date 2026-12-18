@@ -33,7 +33,7 @@ getstatusoutput(...): Runs a command in the shell, waits for it to complete,
 """
 
 import sys
-from _typeshed import MaybeNone, ReadableBuffer, StrOrBytesPath
+from _typeshed import FloatInt, MaybeNone, ReadableBuffer, StrOrBytesPath
 from collections.abc import Callable, Collection, Iterable, Mapping, Sequence
 from types import GenericAlias, TracebackType
 from typing import IO, Any, AnyStr, Final, Generic, Literal, TypeAlias, TypeVar, overload
@@ -93,7 +93,7 @@ if sys.platform == "win32":
 #    reveal_type(x)  # bytes, based on the overloads
 # except TimeoutError as e:
 #    reveal_type(e.cmd)  # Any, but morally is _CMD
-_FILE: TypeAlias = None | int | IO[Any]
+_FILE: TypeAlias = int | IO[Any] | None
 _InputString: TypeAlias = ReadableBuffer | str
 _CMD: TypeAlias = StrOrBytesPath | Sequence[StrOrBytesPath]
 if sys.platform == "win32":
@@ -134,7 +134,8 @@ class CompletedProcess(Generic[_T]):
     def __class_getitem__(cls, item: Any, /) -> GenericAlias:
         """Represent a PEP 585 generic type
 
-        E.g. for t = list[int], t.__origin__ is list and t.__args__ is (int,).
+        For example, for t = list[int], t.__origin__ is list and t.__args__
+        is (int,).
         """
 
 if sys.version_info >= (3, 11):
@@ -165,7 +166,7 @@ if sys.version_info >= (3, 11):
         errors: str | None = None,
         input: str | None = None,
         text: Literal[True],
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         user: str | int | None = None,
         group: str | int | None = None,
         extra_groups: Iterable[str | int] | None = None,
@@ -227,7 +228,7 @@ if sys.version_info >= (3, 11):
         errors: str | None = None,
         input: str | None = None,
         text: bool | None = None,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         user: str | int | None = None,
         group: str | int | None = None,
         extra_groups: Iterable[str | int] | None = None,
@@ -261,7 +262,7 @@ if sys.version_info >= (3, 11):
         errors: str,
         input: str | None = None,
         text: bool | None = None,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         user: str | int | None = None,
         group: str | int | None = None,
         extra_groups: Iterable[str | int] | None = None,
@@ -296,7 +297,7 @@ if sys.version_info >= (3, 11):
         errors: str | None = None,
         input: str | None = None,
         text: Literal[True] | None = None,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         user: str | int | None = None,
         group: str | int | None = None,
         extra_groups: Iterable[str | int] | None = None,
@@ -330,7 +331,7 @@ if sys.version_info >= (3, 11):
         errors: None = None,
         input: ReadableBuffer | None = None,
         text: Literal[False] | None = None,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         user: str | int | None = None,
         group: str | int | None = None,
         extra_groups: Iterable[str | int] | None = None,
@@ -364,7 +365,7 @@ if sys.version_info >= (3, 11):
         errors: str | None = None,
         input: _InputString | None = None,
         text: bool | None = None,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         user: str | int | None = None,
         group: str | int | None = None,
         extra_groups: Iterable[str | int] | None = None,
@@ -400,7 +401,7 @@ else:
         errors: str | None = None,
         input: str | None = None,
         text: Literal[True],
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         user: str | int | None = None,
         group: str | int | None = None,
         extra_groups: Iterable[str | int] | None = None,
@@ -461,7 +462,7 @@ else:
         errors: str | None = None,
         input: str | None = None,
         text: bool | None = None,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         user: str | int | None = None,
         group: str | int | None = None,
         extra_groups: Iterable[str | int] | None = None,
@@ -494,7 +495,7 @@ else:
         errors: str,
         input: str | None = None,
         text: bool | None = None,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         user: str | int | None = None,
         group: str | int | None = None,
         extra_groups: Iterable[str | int] | None = None,
@@ -528,7 +529,7 @@ else:
         errors: str | None = None,
         input: str | None = None,
         text: Literal[True] | None = None,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         user: str | int | None = None,
         group: str | int | None = None,
         extra_groups: Iterable[str | int] | None = None,
@@ -561,7 +562,7 @@ else:
         errors: None = None,
         input: ReadableBuffer | None = None,
         text: Literal[False] | None = None,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         user: str | int | None = None,
         group: str | int | None = None,
         extra_groups: Iterable[str | int] | None = None,
@@ -594,7 +595,7 @@ else:
         errors: str | None = None,
         input: _InputString | None = None,
         text: bool | None = None,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         user: str | int | None = None,
         group: str | int | None = None,
         extra_groups: Iterable[str | int] | None = None,
@@ -625,7 +626,8 @@ if sys.version_info >= (3, 11):
         pass_fds: Collection[int] = (),
         *,
         encoding: str | None = None,
-        timeout: float | None = None,
+        errors: str | None = None,
+        timeout: FloatInt | None = None,
         text: bool | None = None,
         user: str | int | None = None,
         group: str | int | None = None,
@@ -664,7 +666,8 @@ else:
         pass_fds: Collection[int] = (),
         *,
         encoding: str | None = None,
-        timeout: float | None = None,
+        errors: str | None = None,
+        timeout: FloatInt | None = None,
         text: bool | None = None,
         user: str | int | None = None,
         group: str | int | None = None,
@@ -701,9 +704,10 @@ if sys.version_info >= (3, 11):
         restore_signals: bool = True,
         start_new_session: bool = False,
         pass_fds: Collection[int] = (),
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         *,
         encoding: str | None = None,
+        errors: str | None = None,
         text: bool | None = None,
         user: str | int | None = None,
         group: str | int | None = None,
@@ -742,9 +746,10 @@ else:
         restore_signals: bool = True,
         start_new_session: bool = False,
         pass_fds: Collection[int] = (),
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         *,
         encoding: str | None = None,
+        errors: str | None = None,
         text: bool | None = None,
         user: str | int | None = None,
         group: str | int | None = None,
@@ -783,7 +788,7 @@ if sys.version_info >= (3, 11):
         start_new_session: bool = False,
         pass_fds: Collection[int] = (),
         *,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         input: _InputString | None = None,
         encoding: str | None = None,
         errors: str | None = None,
@@ -848,7 +853,7 @@ if sys.version_info >= (3, 11):
         start_new_session: bool = False,
         pass_fds: Collection[int] = (),
         *,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         input: _InputString | None = None,
         encoding: str,
         errors: str | None = None,
@@ -879,7 +884,7 @@ if sys.version_info >= (3, 11):
         start_new_session: bool = False,
         pass_fds: Collection[int] = (),
         *,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         input: _InputString | None = None,
         encoding: str | None = None,
         errors: str,
@@ -911,7 +916,7 @@ if sys.version_info >= (3, 11):
         start_new_session: bool = False,
         pass_fds: Collection[int] = (),
         # where the real keyword only ones start
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         input: _InputString | None = None,
         encoding: str | None = None,
         errors: str | None = None,
@@ -942,7 +947,7 @@ if sys.version_info >= (3, 11):
         start_new_session: bool = False,
         pass_fds: Collection[int] = (),
         *,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         input: _InputString | None = None,
         encoding: None = None,
         errors: None = None,
@@ -973,7 +978,7 @@ if sys.version_info >= (3, 11):
         start_new_session: bool = False,
         pass_fds: Collection[int] = (),
         *,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         input: _InputString | None = None,
         encoding: str | None = None,
         errors: str | None = None,
@@ -1006,7 +1011,7 @@ else:
         start_new_session: bool = False,
         pass_fds: Collection[int] = (),
         *,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         input: _InputString | None = None,
         encoding: str | None = None,
         errors: str | None = None,
@@ -1070,7 +1075,7 @@ else:
         start_new_session: bool = False,
         pass_fds: Collection[int] = (),
         *,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         input: _InputString | None = None,
         encoding: str,
         errors: str | None = None,
@@ -1100,7 +1105,7 @@ else:
         start_new_session: bool = False,
         pass_fds: Collection[int] = (),
         *,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         input: _InputString | None = None,
         encoding: str | None = None,
         errors: str,
@@ -1131,7 +1136,7 @@ else:
         start_new_session: bool = False,
         pass_fds: Collection[int] = (),
         # where the real keyword only ones start
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         input: _InputString | None = None,
         encoding: str | None = None,
         errors: str | None = None,
@@ -1161,7 +1166,7 @@ else:
         start_new_session: bool = False,
         pass_fds: Collection[int] = (),
         *,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         input: _InputString | None = None,
         encoding: None = None,
         errors: None = None,
@@ -1191,7 +1196,7 @@ else:
         start_new_session: bool = False,
         pass_fds: Collection[int] = (),
         *,
-        timeout: float | None = None,
+        timeout: FloatInt | None = None,
         input: _InputString | None = None,
         encoding: str | None = None,
         errors: str | None = None,
@@ -1218,11 +1223,11 @@ class TimeoutExpired(SubprocessError):
     """
 
     def __init__(
-        self, cmd: _CMD, timeout: float, output: str | bytes | None = None, stderr: str | bytes | None = None
+        self, cmd: _CMD, timeout: FloatInt, output: str | bytes | None = None, stderr: str | bytes | None = None
     ) -> None: ...
     # morally: _CMD
     cmd: Any
-    timeout: float
+    timeout: FloatInt
     # morally: str | bytes | None
     output: Any
     stdout: bytes | None
@@ -1309,9 +1314,9 @@ class Popen(Generic[AnyStr]):
     """
 
     args: _CMD
-    stdin: IO[Any] | None
-    stdout: IO[Any] | None
-    stderr: IO[Any] | None
+    stdin: IO[AnyStr] | None
+    stdout: IO[AnyStr] | None
+    stderr: IO[AnyStr] | None
     pid: int
     returncode: int | MaybeNone
     universal_newlines: bool
@@ -1696,12 +1701,13 @@ class Popen(Generic[AnyStr]):
         attribute.
         """
 
-    def wait(self, timeout: float | None = None) -> int:
+    def wait(self, timeout: FloatInt | None = None) -> int:
         """Wait for child process to terminate; returns self.returncode."""
+
     # morally the members of the returned tuple should be optional
     # TODO: this should allow ReadableBuffer for Popen[bytes], but adding
     # overloads for that runs into a mypy bug (python/mypy#14070).
-    def communicate(self, input: AnyStr | None = None, timeout: float | None = None) -> tuple[AnyStr, AnyStr]:
+    def communicate(self, input: AnyStr | None = None, timeout: FloatInt | None = None) -> tuple[AnyStr, AnyStr]:
         """Interact with process: Send data to stdin and close it.
         Read data from stdout and stderr, until end-of-file is
         reached.  Wait for process to terminate.
@@ -1736,7 +1742,8 @@ class Popen(Generic[AnyStr]):
     def __class_getitem__(cls, item: Any, /) -> GenericAlias:
         """Represent a PEP 585 generic type
 
-        E.g. for t = list[int], t.__origin__ is list and t.__args__ is (int,).
+        For example, for t = list[int], t.__origin__ is list and t.__args__
+        is (int,).
         """
 
 # The result really is always a str.

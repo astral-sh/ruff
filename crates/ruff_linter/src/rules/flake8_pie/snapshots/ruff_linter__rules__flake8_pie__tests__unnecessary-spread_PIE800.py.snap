@@ -1,0 +1,162 @@
+---
+source: crates/ruff_linter/src/rules/flake8_pie/mod.rs
+---
+PIE800 [*] Unnecessary spread `**`
+ --> PIE800.py:4:9
+  |
+2 |       "data": [],
+3 |       **(  # Comment
+4 | /         {  # Comment
+5 | |             "count": 1 if include_count else {}}),
+  | |________________________________________________^
+6 |   }
+  |
+help: Remove unnecessary dict
+  |
+2 |     "data": [],
+  -     **(  # Comment
+  -         {  # Comment
+  -             "count": 1 if include_count else {}}),
+3 +       # Comment
+4 +           # Comment
+5 +             "count": 1 if include_count else {},
+6 | }
+  |
+
+PIE800 [*] Unnecessary spread `**`
+  --> PIE800.py:11:9
+   |
+ 9 |       "data": [],
+10 |       **(
+11 | /         {
+12 | |             "count": (a := 1),}),
+   | |_______________________________^
+13 |   }
+   |
+help: Remove unnecessary dict
+   |
+9  |     "data": [],
+   -     **(
+   -         {
+   -             "count": (a := 1),}),
+10 +     
+11 +         
+12 +             "count": (a := 1),
+13 | }
+   |
+
+PIE800 [*] Unnecessary spread `**`
+  --> PIE800.py:18:9
+   |
+16 |       "data": [],
+17 |       **(
+18 | /         {
+19 | |             "count": (a := 1)
+20 | |             }
+   | |_____________^
+21 |       )
+22 |       ,
+   |
+help: Remove unnecessary dict
+   |
+16 |     "data": [],
+   -     **(
+   -         {
+17 +     
+18 +         
+19 |             "count": (a := 1)
+   -             }
+   -     )
+20 +             
+21 +     
+22 |     ,
+   |
+
+PIE800 [*] Unnecessary spread `**`
+  --> PIE800.py:28:9
+   |
+26 |       "data": [],
+27 |       **(
+28 | /         {
+29 | |             "count": (a := 1),  # Comment
+30 | |             }  # Comment
+   | |_____________^
+31 |       ) # Comment
+32 |       ,
+   |
+help: Remove unnecessary dict
+   |
+26 |     "data": [],
+   -     **(
+   -         {
+   -             "count": (a := 1),  # Comment
+   -             }  # Comment
+   -     ) # Comment
+27 +     
+28 +         
+29 +             "count": (a := 1)  # Comment
+30 +               # Comment
+31 +      # Comment
+32 |     ,
+   |
+
+PIE800 [*] Unnecessary spread `**`
+  --> PIE800.py:39:1
+   |
+37 |       **(  # Comment
+38 |           (   # Comment
+39 | / { # Comment
+40 | |             "count": (a := 1),  # Comment
+41 | |         }  # Comment
+   | |_________^
+42 |               )
+43 |       ) # Comment
+   |
+help: Remove unnecessary dict
+   |
+36 |     "data": [],
+   -     **(  # Comment
+   -         (   # Comment
+   - { # Comment
+   -             "count": (a := 1),  # Comment
+   -         }  # Comment
+   -             )
+   -     ) # Comment
+37 +       # Comment
+38 +            # Comment
+39 +  # Comment
+40 +             "count": (a := 1)  # Comment
+41 +           # Comment
+42 +             
+43 +      # Comment
+44 |     ,
+   |
+
+PIE800 [*] Unnecessary spread `**`
+  --> PIE800.py:51:9
+   |
+49 |       ** # Foo
+50 |       (  # Comment
+51 | /         { "a": b,
+52 | |           # Comment
+53 | |           }
+   | |___________^
+54 |       ) ,
+55 |       c: 9,
+   |
+help: Remove unnecessary dict
+   |
+48 |     "data": [],
+   -     ** # Foo
+   -     (  # Comment
+   -         { "a": b,
+49 +      # Foo
+50 +       # Comment
+51 +          "a": b
+52 |           # Comment
+   -           }
+   -     ) ,
+53 +           
+54 +      ,
+55 |     c: 9,
+   |

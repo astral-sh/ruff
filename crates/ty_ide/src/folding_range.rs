@@ -1,14 +1,14 @@
-use ruff_db::files::File;
+use ruff_db::PythonFile;
 use ruff_db::parsed::parsed_module;
 use ruff_db::source::source_text;
 use ruff_python_ast::token::{TokenKind, Tokens, parenthesized_range};
 use ruff_python_ast::visitor::source_order::{
-    SourceOrderVisitor, TraversalSignal, walk_body, walk_node,
+    SourceOrderVisitor, TraversalSignal, walk_body, walk_expr, walk_node,
 };
 use ruff_python_ast::{
-    AnyNodeRef, ExprAttribute, ExprCall, ExprGenerator, ExprRef, ExprSubscript, Stmt,
+    AnyNodeRef, Expr, ExprCall, ExprGenerator, ExprRef, ExprSubscript, Identifier, Stmt,
 };
-use ruff_python_trivia::{CommentLinePosition, is_python_whitespace};
+use ruff_python_trivia::{CommentLinePosition, PythonWhitespace, is_python_whitespace};
 use ruff_source_file::{LineRanges, UniversalNewlines};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
@@ -56,17 +56,18 @@ impl From<TextRange> for FoldingRange {
 /// Returns a list of folding ranges for the given file.
 pub fn folding_ranges(
     db: &dyn Db,
-    file: File,
+    file: PythonFile<'_>,
     range_filter: Option<TextRange>,
 ) -> Vec<FoldingRange> {
     let parsed = parsed_module(db, file).load(db);
+    let file = file.file(db);
     let source = source_text(db, file);
 
     let mut visitor = FoldingRangeVisitor {
         source: source.as_str(),
         ranges: vec![],
         active_block_fold_start_lines: vec![],
-        tokens: parsed.tokens(),
+        tokens: parsed.tokens(db),
         range_filter,
     };
     walk_node(&mut visitor, AnyNodeRef::from(parsed.syntax()));
@@ -76,8 +77,8 @@ pub fn folding_ranges(
     );
 
     // Add remaining ranges not covered by the AST visitor.
-    let own_line_comment_ranges: Vec<_> = parsed
-        .tokens()
+    let own_line_comment_ranges: Vec<_> = visitor
+        .tokens
         .iter()
         .filter_map(|token| {
             if token.kind() == TokenKind::Comment
@@ -123,13 +124,14 @@ impl<'a> FoldingRangeVisitor<'a> {
             .is_none_or(|range_filter| range_filter.contains_range(range))
     }
 
+    fn is_foldable(&self, range: TextRange) -> bool {
+        self.contains_range_filter(range) && self.is_multiline(range)
+    }
+
     /// Add the given folding range if it spans multiple lines.
     fn add_range(&mut self, folding_range: impl Into<FoldingRange>) -> bool {
         let folding_range = folding_range.into();
-        if !self.contains_range_filter(folding_range.range) {
-            return false;
-        }
-        if !self.is_multiline(folding_range.range) {
+        if !self.is_foldable(folding_range.range) {
             return false;
         }
         self.ranges.push(folding_range);
@@ -148,7 +150,14 @@ impl<'a> FoldingRangeVisitor<'a> {
     }
 
     /// Adds a folding range for an expression.
-    fn add_expression_range(&mut self, range: TextRange) -> bool {
+    fn add_expression_range(&mut self, range: TextRange) {
+        // Skip single-line expressions before calling `line_start`, which scans backward to the
+        // start of the line. With many short string literals on one line, those repeated scans
+        // can take quadratic time.
+        if !self.is_foldable(range) {
+            return;
+        }
+
         // Block folds preserve statement headers, so they take precedence over expression folds
         // when both would render a folding trigger on the same line.
         let line_start = self.source.line_start(range.start());
@@ -157,64 +166,43 @@ impl<'a> FoldingRangeVisitor<'a> {
             .iter()
             .any(|block_fold| block_fold.line_start == line_start)
         {
-            return false;
+            return;
         }
 
-        self.add_range(range)
+        self.ranges.push(FoldingRange::from(range));
     }
 
-    /// Add a folding range for an expression that excludes enclosing delimiters like parentheses
-    /// or square braces.
+    /// Adds a folding range for the content between the delimiters.
+    ///
+    /// Only propagate `Skip` when the range covers the entire node. For example, a call
+    /// with single-line arguments can still have a multiline callable.
     fn add_delimited_expression_range(
         &mut self,
         range: TextRange,
         delimiters: (TokenKind, TokenKind),
-    ) -> bool {
+    ) -> TraversalSignal {
         if !self.is_multiline(range) {
-            return false;
+            return TraversalSignal::Skip;
         }
 
-        let Some(range) = self.delimited_range(range, delimiters) else {
-            return false;
-        };
-
-        self.add_expression_range(range)
+        if let Some(range) = self.delimited_range(range, delimiters) {
+            self.add_expression_range(range);
+        }
+        TraversalSignal::Traverse
     }
 
     /// Adds a folding range for an expression if it is enclosed in parentheses.
-    fn add_parenthesized_expression_range(
-        &mut self,
-        expr: ExprRef<'a>,
-        parent: AnyNodeRef<'a>,
-    ) -> bool {
-        let Some(range) = parenthesized_range(expr, parent, self.tokens) else {
-            return false;
-        };
-
-        self.add_delimited_expression_range(range, PARENTHESES)
+    fn add_parenthesized_expression_range(&mut self, expr: ExprRef<'a>, parent: AnyNodeRef<'a>) {
+        if let Some(range) = parenthesized_range(expr, parent, self.tokens) {
+            self.add_delimited_expression_range(range, PARENTHESES);
+        }
     }
 
     fn add_call_expression_ranges(&mut self, call: &'a ExprCall, node: AnyNodeRef<'a>) {
-        if !self.is_multiline(node.range()) {
-            return;
-        }
-
         let arguments_range = call.arguments.range();
 
         self.add_parenthesized_expression_range(call.func.as_ref().into(), node);
         self.add_delimited_expression_range(arguments_range, PARENTHESES);
-    }
-
-    fn add_attribute_expression_range(
-        &mut self,
-        attribute: &'a ExprAttribute,
-        node: AnyNodeRef<'a>,
-    ) {
-        if !self.is_multiline(node.range()) {
-            return;
-        }
-
-        self.add_parenthesized_expression_range(attribute.value.as_ref().into(), node);
     }
 
     fn add_subscript_expression_ranges(
@@ -222,10 +210,6 @@ impl<'a> FoldingRangeVisitor<'a> {
         subscript: &'a ExprSubscript,
         node: AnyNodeRef<'a>,
     ) {
-        if !self.is_multiline(node.range()) {
-            return;
-        }
-
         let search_range = TextRange::new(subscript.value.end(), node.end());
         let Some(opening) = self.find_token_start(TokenKind::Lsqb, search_range) else {
             return;
@@ -250,7 +234,7 @@ impl<'a> FoldingRangeVisitor<'a> {
     }
 
     fn is_multiline(&self, range: TextRange) -> bool {
-        self.source[range].contains('\n') || self.source[range].contains('\r')
+        self.source.contains_line_break(range)
     }
 
     /// Compute folding ranges for consecutive import statements.
@@ -327,17 +311,16 @@ impl<'a> FoldingRangeVisitor<'a> {
             if !self.intersects_range_filter(comment_range) {
                 continue;
             }
-            let text = &self.source[comment_range];
-            let trimmed = text.strip_prefix('#').unwrap_or(text).trim_start();
-            if trimmed.starts_with("region") {
+            let text = self.comment_body(comment_range);
+            if text.starts_with("region") {
                 region_starts.push(comment_range.start());
-            } else if trimmed.starts_with("endregion") {
-                if let Some(start) = region_starts.pop() {
-                    self.add_range(
-                        FoldingRange::from(TextRange::new(start, comment_range.end()))
-                            .with_kind(FoldingRangeKind::Region),
-                    );
-                }
+            } else if text.starts_with("endregion")
+                && let Some(start) = region_starts.pop()
+            {
+                self.add_range(
+                    FoldingRange::from(TextRange::new(start, comment_range.end()))
+                        .with_kind(FoldingRangeKind::Region),
+                );
             }
         }
     }
@@ -355,8 +338,7 @@ impl<'a> FoldingRangeVisitor<'a> {
                 continue;
             }
 
-            let comment = &self.source[comment_range];
-            let text = comment.strip_prefix('#').unwrap_or(comment).trim_start();
+            let text = self.comment_body(comment_range);
 
             // Check if this is a comment line (but not a region marker)
             let is_non_region_comment =
@@ -395,6 +377,11 @@ impl<'a> FoldingRangeVisitor<'a> {
         if let Some(range) = comment_block_range {
             self.add_range(FoldingRange::from(range).with_kind(FoldingRangeKind::Comment));
         }
+    }
+
+    fn comment_body(&self, range: TextRange) -> &str {
+        let comment = self.source[range].trim_whitespace_start();
+        comment.strip_prefix('#').unwrap_or(comment).trim_start()
     }
 
     /// Add a folding range for a docstring if present at the start of a body.
@@ -589,6 +576,12 @@ impl<'a> SourceOrderVisitor<'a> for FoldingRangeVisitor<'a> {
             return TraversalSignal::Skip;
         }
 
+        // No child of a single-line statement can span multiple lines. Import
+        // groups are handled by `visit_body` before we visit their statements.
+        if node.is_statement() && !self.is_multiline(node.range()) {
+            return TraversalSignal::Skip;
+        }
+
         match node {
             AnyNodeRef::ModModule(module) => {
                 self.add_docstring_range(&module.body);
@@ -697,24 +690,23 @@ impl<'a> SourceOrderVisitor<'a> for FoldingRangeVisitor<'a> {
 
             // Multiline expressions
             AnyNodeRef::ExprList(_) | AnyNodeRef::ExprListComp(_) | AnyNodeRef::TypeParams(_) => {
-                self.add_delimited_expression_range(node.range(), BRACKETS);
+                return self.add_delimited_expression_range(node.range(), BRACKETS);
             }
-            AnyNodeRef::ExprTuple(tuple)
-                // Only fold parenthesized tuples.
-                if tuple.parenthesized => {
-                    self.add_delimited_expression_range(node.range(), PARENTHESES);
-                }
+            // Only fold parenthesized tuples.
+            AnyNodeRef::ExprTuple(tuple) if tuple.parenthesized => {
+                return self.add_delimited_expression_range(node.range(), PARENTHESES);
+            }
             AnyNodeRef::ExprDict(_)
             | AnyNodeRef::ExprSet(_)
             | AnyNodeRef::ExprSetComp(_)
             | AnyNodeRef::ExprDictComp(_) => {
-                self.add_delimited_expression_range(node.range(), BRACES);
+                return self.add_delimited_expression_range(node.range(), BRACES);
             }
             AnyNodeRef::ExprGenerator(generator) => {
                 self.add_generator_expression_range(generator, node);
             }
             AnyNodeRef::ExprAttribute(attribute) => {
-                self.add_attribute_expression_range(attribute, node);
+                self.add_parenthesized_expression_range(attribute.value.as_ref().into(), node);
             }
             AnyNodeRef::ExprSubscript(subscript) => {
                 self.add_subscript_expression_ranges(subscript, node);
@@ -725,11 +717,8 @@ impl<'a> SourceOrderVisitor<'a> for FoldingRangeVisitor<'a> {
                 self.add_call_expression_ranges(call, node);
             }
 
-            // String and bytes literals
-            AnyNodeRef::ExprStringLiteral(_)
-            | AnyNodeRef::ExprBytesLiteral(_)
-            | AnyNodeRef::ExprFString(_)
-            | AnyNodeRef::ExprTString(_) => {
+            // Interpolations can contain additional folds.
+            AnyNodeRef::ExprFString(_) | AnyNodeRef::ExprTString(_) => {
                 self.add_expression_range(node.range());
             }
 
@@ -754,6 +743,29 @@ impl<'a> SourceOrderVisitor<'a> for FoldingRangeVisitor<'a> {
         self.add_import_ranges(body);
         walk_body(self, body);
     }
+
+    fn visit_expr(&mut self, expr: &'a Expr) {
+        match expr {
+            // Fold the whole expression, including implicit concatenations. Its
+            // individual string or bytes literals have no folds of their own.
+            Expr::StringLiteral(_) | Expr::BytesLiteral(_) => {
+                self.add_expression_range(expr.range());
+            }
+            Expr::Name(_)
+            | Expr::NumberLiteral(_)
+            | Expr::BooleanLiteral(_)
+            | Expr::NoneLiteral(_)
+            | Expr::EllipsisLiteral(_)
+            | Expr::IpyEscapeCommand(_) => {}
+            // Check the whole expression. A call with single-line arguments can
+            // still have a multiline callable.
+            Expr::Call(_) | Expr::Attribute(_) | Expr::Subscript(_)
+                if !self.is_multiline(expr.range()) => {}
+            _ => walk_expr(self, expr),
+        }
+    }
+
+    fn visit_identifier(&mut self, _identifier: &'a Identifier) {}
 }
 
 #[cfg(test)]
@@ -762,6 +774,7 @@ mod tests {
     use crate::tests::CursorTest;
     use insta::assert_snapshot;
     use ruff_db::diagnostic::{Annotation, Diagnostic, DiagnosticId, LintName, Severity, Span};
+    use ruff_db::files::File;
 
     #[test]
     fn test_folding_range_class() {
@@ -792,7 +805,6 @@ class MyClass:
         6 | |     def method(self):
         7 | |         return self.value
           | |_________________________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:3:24
@@ -801,7 +813,6 @@ class MyClass:
           |  ________________________^
         4 | |         self.value = 1
           | |______________________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:6:22
@@ -810,7 +821,6 @@ class MyClass:
           |  ______________________^
         7 | |         return self.value
           | |_________________________^
-          |
         ");
     }
 
@@ -845,7 +855,6 @@ class MyClass:
         7 | |         attribute comment.
         8 | |         """
           | |___________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:3:24
@@ -858,7 +867,6 @@ class MyClass:
         7 | |         attribute comment.
         8 | |         """
           | |___________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:5:9
@@ -868,7 +876,6 @@ class MyClass:
         7 | |         attribute comment.
         8 | |         """
           | |___________^
-          |
         "#);
     }
 
@@ -896,7 +903,6 @@ def main():
         3 | | import sys
         4 | | from typing import List, Dict
           | |_____________________________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:6:12
@@ -905,7 +911,6 @@ def main():
           |  ____________^
         7 | |     pass
           | |________^
-          |
         ");
     }
 
@@ -934,7 +939,6 @@ import requests
         2 | / import os
         3 | | import sys
           | |__________^
-          |
 
         info[folding-range]: Folding Range (imports)
          --> main.py:5:1
@@ -943,7 +947,6 @@ import requests
         6 | | import pandas
         7 | | import requests
           | |_______________^
-          |
         ");
     }
 
@@ -978,7 +981,6 @@ from fastapi import FastAPI
         2 | / import os
         3 | | from math import prod
           | |_____________________^
-          |
 
         info[folding-range]: Folding Range (imports)
           --> main.py:12:1
@@ -986,7 +988,6 @@ from fastapi import FastAPI
         12 | / import requests
         13 | | from fastapi import FastAPI
            | |___________________________^
-           |
 
         info[folding-range]: Folding Range
          --> main.py:5:5
@@ -996,7 +997,6 @@ from fastapi import FastAPI
         6 | |     import foo
         7 | |     import bar
           | |______________^
-          |
 
         info[folding-range]: Folding Range (imports)
          --> main.py:6:5
@@ -1004,7 +1004,6 @@ from fastapi import FastAPI
         6 | /     import foo
         7 | |     import bar
           | |______________^
-          |
 
         info[folding-range]: Folding Range
           --> main.py:8:20
@@ -1014,7 +1013,6 @@ from fastapi import FastAPI
          9 | |     first = None
         10 | |     bar = None
            | |______________^
-           |
         ");
     }
 
@@ -1056,7 +1054,6 @@ class MyClass:
         8 | |
         9 | |     do_something()
           | |__________________^
-          |
 
         info[folding-range]: Folding Range (imports)
          --> main.py:3:5
@@ -1064,7 +1061,6 @@ class MyClass:
         3 | /     import os
         4 | |     import sys
           | |______________^
-          |
 
         info[folding-range]: Folding Range (imports)
          --> main.py:6:5
@@ -1072,7 +1068,6 @@ class MyClass:
         6 | /     import numpy
         7 | |     import pandas
           | |_________________^
-          |
 
         info[folding-range]: Folding Range
           --> main.py:12:15
@@ -1082,7 +1077,6 @@ class MyClass:
         13 | |     import typing
         14 | |     import collections
            | |______________________^
-           |
 
         info[folding-range]: Folding Range (imports)
           --> main.py:13:5
@@ -1090,7 +1084,6 @@ class MyClass:
         13 | /     import typing
         14 | |     import collections
            | |______________________^
-           |
         ");
     }
 
@@ -1130,7 +1123,6 @@ else:
           |  ______________^
         3 | |     do_something()
           | |__________________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:4:12
@@ -1139,7 +1131,6 @@ else:
           |  ____________^
         5 | |     do_other()
           | |______________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:6:6
@@ -1148,7 +1139,6 @@ else:
           |  ______^
         7 | |     default()
           | |_____________^
-          |
 
         info[folding-range]: Folding Range
           --> main.py:9:19
@@ -1157,7 +1147,6 @@ else:
            |  ___________________^
         10 | |     process(item)
            | |_________________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:11:6
@@ -1166,7 +1155,6 @@ else:
            |  ______^
         12 | |     okay()
            | |__________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:14:15
@@ -1175,7 +1163,6 @@ else:
            |  _______________^
         15 | |     continue_work()
            | |___________________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:16:6
@@ -1184,7 +1171,6 @@ else:
            |  ______^
         17 | |     doit()
            | |__________^
-           |
         ");
     }
 
@@ -1257,7 +1243,6 @@ match value:
         14 | |     ):
         15 | |         return fallback
            | |_______________________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:5:3
@@ -1275,7 +1260,6 @@ match value:
         14 | |     ):
         15 | |         return fallback
            | |_______________________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:6:12
@@ -1288,7 +1272,6 @@ match value:
         10 | |     ):
         11 | |         return value
            | |____________________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:10:7
@@ -1297,7 +1280,6 @@ match value:
            |  _______^
         11 | |         return value
            | |____________________^
-           |
 
         info[folding-range]: Folding Range
          --> main.py:7:10
@@ -1307,7 +1289,6 @@ match value:
         8 | |             value,
         9 | |         ]
           | |________^
-          |
 
         info[folding-range]: Folding Range
           --> main.py:12:11
@@ -1318,7 +1299,6 @@ match value:
         14 | |     ):
         15 | |         return fallback
            | |_______________________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:14:7
@@ -1327,7 +1307,6 @@ match value:
            |  _______^
         15 | |         return fallback
            | |_______________________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:17:18
@@ -1342,7 +1321,6 @@ match value:
         23 | | ):
         24 | |     pass
            | |________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:23:3
@@ -1351,7 +1329,6 @@ match value:
            |  ___^
         24 | |     pass
            | |________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:26:5
@@ -1360,7 +1337,6 @@ match value:
            |  _____^
         27 | |     pass
            | |________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:28:9
@@ -1372,7 +1348,6 @@ match value:
         31 | | ) as error:
         32 | |     raise error
            | |_______________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:31:12
@@ -1381,7 +1356,6 @@ match value:
            |  ____________^
         32 | |     raise error
            | |_______________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:34:13
@@ -1394,7 +1368,6 @@ match value:
         38 | |     }:
         39 | |         handle_mapping()
            | |________________________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:35:11
@@ -1406,7 +1379,6 @@ match value:
         38 | |     }:
         39 | |         handle_mapping()
            | |________________________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:38:7
@@ -1415,7 +1387,6 @@ match value:
            |  _______^
         39 | |         handle_mapping()
            | |________________________^
-           |
         "#);
     }
 
@@ -1448,7 +1419,6 @@ def foo(x=[
         6 | |     qux = x[0] + 1
         7 | |     return qux
           | |______________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:5:4
@@ -1458,7 +1428,6 @@ def foo(x=[
         6 | |     qux = x[0] + 1
         7 | |     return qux
           | |______________^
-          |
         ");
     }
 
@@ -1483,7 +1452,6 @@ if condition:  # why
           |  _____________________^
         3 | |     do_work()
           | |_____________^
-          |
         ");
     }
 
@@ -1523,7 +1491,6 @@ if condition:
          9 | |             and_maybe_this()
         10 | |             and_maybe_this()
            | |____________________________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:3:19
@@ -1538,7 +1505,6 @@ if condition:
          9 | |             and_maybe_this()
         10 | |             and_maybe_this()
            | |____________________________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:6:18
@@ -1550,7 +1516,6 @@ if condition:
          9 | |             and_maybe_this()
         10 | |             and_maybe_this()
            | |____________________________^
-           |
         ");
     }
 
@@ -1587,7 +1552,6 @@ else:
         3 | |     process(item)
         4 | |     validate(item)
           | |__________________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:5:6
@@ -1597,7 +1561,6 @@ else:
         6 | |     log_success()
         7 | |     notify_complete()
           | |_____________________^
-          |
 
         info[folding-range]: Folding Range
           --> main.py:9:17
@@ -1607,7 +1570,6 @@ else:
         10 | |     do_work()
         11 | |     check_status()
            | |__________________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:12:6
@@ -1617,7 +1579,6 @@ else:
         13 | |     handle_done()
         14 | |     cleanup_resources()
            | |_______________________^
-           |
         ");
     }
 
@@ -1650,7 +1611,6 @@ finally:
           |  _____^
         3 | |     risky_operation()
           | |_____________________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:8:6
@@ -1659,7 +1619,6 @@ finally:
           |  ______^
         9 | |     success_action()
           | |____________________^
-          |
 
         info[folding-range]: Folding Range
           --> main.py:10:9
@@ -1668,7 +1627,6 @@ finally:
            |  _________^
         11 | |     cleanup()
            | |_____________^
-           |
 
         info[folding-range]: Folding Range
          --> main.py:4:19
@@ -1677,7 +1635,6 @@ finally:
           |  ___________________^
         5 | |     handle_value_error()
           | |________________________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:6:18
@@ -1686,7 +1643,6 @@ finally:
           |  __________________^
         7 | |     handle_type_error()
           | |_______________________^
-          |
         ");
     }
 
@@ -1734,7 +1690,6 @@ my_list_with_trailing_own_line_comment = [
         4 | |     2,
         5 | |     3,
           | |_______^
-          |
 
         info[folding-range]: Folding Range
           --> main.py:8:12
@@ -1744,7 +1699,6 @@ my_list_with_trailing_own_line_comment = [
          9 | |     "a": 1,
         10 | |     "b": 2,
            | |____________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:13:42
@@ -1755,7 +1709,6 @@ my_list_with_trailing_own_line_comment = [
         15 | |     2,
         16 | |     3,  # reason
            | |_________________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:19:43
@@ -1767,7 +1720,6 @@ my_list_with_trailing_own_line_comment = [
         22 | |     3,
         23 | |     # comment
            | |______________^
-           |
         "#);
     }
 
@@ -1830,7 +1782,6 @@ type Alias[
         3 | |     first,
         4 | |     second,
           | |____________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:7:11
@@ -1840,7 +1791,6 @@ type Alias[
         8 | |     "a",
         9 | |     "b",
           | |_________^
-          |
 
         info[folding-range]: Folding Range
           --> main.py:12:13
@@ -1850,7 +1800,6 @@ type Alias[
         13 | |     first,
         14 | |     second,
            | |____________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:17:17
@@ -1860,7 +1809,6 @@ type Alias[
         18 | |     item
         19 | |     for item in items
            | |______________________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:22:17
@@ -1870,7 +1818,6 @@ type Alias[
         23 | |     item
         24 | |     for item in items
            | |______________________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:27:16
@@ -1880,7 +1827,6 @@ type Alias[
         28 | |     item
         29 | |     for item in items
            | |______________________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:32:17
@@ -1890,7 +1836,6 @@ type Alias[
         33 | |     key: value
         34 | |     for key, value in items
            | |____________________________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:37:12
@@ -1900,7 +1845,6 @@ type Alias[
         38 | |     T,
         39 | |     U,
            | |_______^
-           |
         "#);
     }
 
@@ -1940,7 +1884,6 @@ chained_call = (
           |  ___________________________^
         3 | |     factory
           | |____________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:4:3
@@ -1949,7 +1892,6 @@ chained_call = (
           |  ___^
         5 | |     arg,
           | |_________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:8:34
@@ -1958,7 +1900,6 @@ chained_call = (
           |  __________________________________^
         9 | |     factory
           | |____________^
-          |
 
         info[folding-range]: Folding Range
           --> main.py:16:3
@@ -1967,7 +1908,6 @@ chained_call = (
            |  ___^
         17 | |     second,
            | |____________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:12:17
@@ -1976,7 +1916,6 @@ chained_call = (
            |  _________________^
         13 | |     factory
            | |____________^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:14:3
@@ -1985,7 +1924,6 @@ chained_call = (
            |  ___^
         15 | |     first,
            | |___________^
-           |
         ");
     }
 
@@ -2015,7 +1953,6 @@ parenthesized_subscript_value = (
           |  ____________________________^
         3 | |     key
           | |________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:6:34
@@ -2024,7 +1961,6 @@ parenthesized_subscript_value = (
           |  __________________________________^
         7 | |     data
           | |_________^
-          |
 
         ");
     }
@@ -2046,8 +1982,9 @@ multiline bytes
 """
 
 multiline_fstring = f"""
-This is a
-multiline f-string
+{lookup(
+    key,
+)[0].strip()}
 """
 
 multiline_tstring = t"""
@@ -2069,7 +2006,6 @@ multiline t-string
         4 | | multiline string
         5 | | """
           | |___^
-          |
 
         info[folding-range]: Folding Range
           --> main.py:7:19
@@ -2080,29 +2016,35 @@ multiline t-string
          9 | | multiline bytes
         10 | | """
            | |___^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:12:21
            |
         12 |   multiline_fstring = f"""
            |  _____________________^
-        13 | | This is a
-        14 | | multiline f-string
-        15 | | """
+        13 | | {lookup(
+        14 | |     key,
+        15 | | )[0].strip()}
+        16 | | """
            | |___^
-           |
 
         info[folding-range]: Folding Range
-          --> main.py:17:21
+          --> main.py:13:9
            |
-        17 |   multiline_tstring = t"""
+        13 |   {lookup(
+           |  _________^
+        14 | |     key,
+           | |_________^
+
+        info[folding-range]: Folding Range
+          --> main.py:18:21
+           |
+        18 |   multiline_tstring = t"""
            |  _____________________^
-        18 | | This is a
-        19 | | multiline t-string
-        20 | | """
+        19 | | This is a
+        20 | | multiline t-string
+        21 | | """
            | |___^
-           |
         "#);
     }
 
@@ -2137,7 +2079,6 @@ match value:
         7 | |     case _:
         8 | |         default()
           | |_________________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:3:12
@@ -2146,7 +2087,6 @@ match value:
           |  ____________^
         4 | |         one()
           | |_____________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:5:12
@@ -2155,7 +2095,6 @@ match value:
           |  ____________^
         6 | |         two()
           | |_____________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:7:12
@@ -2164,7 +2103,6 @@ match value:
           |  ____________^
         8 | |         default()
           | |_________________^
-          |
         ");
     }
 
@@ -2195,7 +2133,6 @@ def main():
         3 | / import os
         4 | | import sys
           | |__________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:8:12
@@ -2204,7 +2141,6 @@ def main():
           |  ____________^
         9 | |     pass
           | |________^
-          |
 
         info[folding-range]: Folding Range (region)
          --> main.py:2:1
@@ -2214,7 +2150,6 @@ def main():
         4 | | import sys
         5 | | # endregion
           | |___________^
-          |
 
         info[folding-range]: Folding Range (region)
           --> main.py:7:1
@@ -2224,7 +2159,47 @@ def main():
          9 | |     pass
         10 | | # endregion
            | |___________^
-           |
+        ");
+    }
+
+    #[test]
+    fn folding_region_inside_function() {
+        let test = CursorTest::builder()
+            .source(
+                "main.py",
+                r#"
+                def total(prices):
+                    # region Apply discount
+                    # Members get 10% off.
+                    discounted = sum(prices) * 0.9
+                    # endregion
+                    return discounted
+                <CURSOR>
+                "#,
+            )
+            .build();
+
+        assert_snapshot!(test.folding_ranges(), @"
+        info[folding-range]: Folding Range
+         --> main.py:2:19
+          |
+        2 |   def total(prices):
+          |  ___________________^
+        3 | |     # region Apply discount
+        4 | |     # Members get 10% off.
+        5 | |     discounted = sum(prices) * 0.9
+        6 | |     # endregion
+        7 | |     return discounted
+          | |_____________________^
+
+        info[folding-range]: Folding Range (region)
+         --> main.py:3:1
+          |
+        3 | /     # region Apply discount
+        4 | |     # Members get 10% off.
+        5 | |     discounted = sum(prices) * 0.9
+        6 | |     # endregion
+          | |_______________^
         ");
     }
 
@@ -2255,7 +2230,6 @@ message = f"""
         5 | |     # endregion
         6 | | """
           | |___^
-          |
         "#);
     }
 
@@ -2288,7 +2262,6 @@ def my_function():
         6 | |     """
         7 | |     pass
           | |________^
-          |
 
         info[folding-range]: Folding Range (comment)
          --> main.py:3:5
@@ -2298,7 +2271,6 @@ def my_function():
         5 | |     docstring.
         6 | |     """
           | |_______^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:3:5
@@ -2308,7 +2280,6 @@ def my_function():
         5 | |     docstring.
         6 | |     """
           | |_______^
-          |
         "#);
     }
 
@@ -2358,7 +2329,6 @@ def with_rawstring_doc():
         6 | |     """
         7 | |     pass
           | |________^
-          |
 
         info[folding-range]: Folding Range (comment)
          --> main.py:3:5
@@ -2368,7 +2338,6 @@ def with_rawstring_doc():
         5 | |     used as a docstring.
         6 | |     """
           | |_______^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:3:5
@@ -2378,7 +2347,6 @@ def with_rawstring_doc():
         5 | |     used as a docstring.
         6 | |     """
           | |_______^
-          |
 
         info[folding-range]: Folding Range
           --> main.py:10:24
@@ -2391,7 +2359,6 @@ def with_rawstring_doc():
         14 | |     """
         15 | |     pass
            | |________^
-           |
 
         info[folding-range]: Folding Range (comment)
           --> main.py:11:5
@@ -2401,7 +2368,6 @@ def with_rawstring_doc():
         13 | |     used as a docstring.
         14 | |     """
            | |_______^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:11:5
@@ -2411,7 +2377,6 @@ def with_rawstring_doc():
         13 | |     used as a docstring.
         14 | |     """
            | |_______^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:18:26
@@ -2424,7 +2389,6 @@ def with_rawstring_doc():
         22 | |     """
         23 | |     pass
            | |________^
-           |
 
         info[folding-range]: Folding Range (comment)
           --> main.py:19:5
@@ -2434,7 +2398,6 @@ def with_rawstring_doc():
         21 | |     used as a docstring.
         22 | |     """
            | |_______^
-           |
 
         info[folding-range]: Folding Range
           --> main.py:19:5
@@ -2444,7 +2407,6 @@ def with_rawstring_doc():
         21 | |     used as a docstring.
         22 | |     """
            | |_______^
-           |
         "#);
     }
 
@@ -2478,7 +2440,6 @@ def foo():
           |  ___________^
         7 | |     pass
           | |________^
-          |
 
         info[folding-range]: Folding Range (comment)
          --> main.py:2:1
@@ -2487,7 +2448,6 @@ def foo():
         3 | | # that spans multiple lines
         4 | | # explaining something important
           | |________________________________^
-          |
 
         info[folding-range]: Folding Range (comment)
           --> main.py:9:1
@@ -2495,7 +2455,6 @@ def foo():
          9 | / # Another comment block
         10 | | # with more details
            | |___________________^
-           |
         ",
         );
     }
@@ -2523,7 +2482,6 @@ with open("file.txt") as f:
         3 | |     content = f.read()
         4 | |     process(content)
           | |____________________^
-          |
         "#);
     }
 
@@ -2577,7 +2535,6 @@ with open("file.txt") as f:
         16 | |                         # Don't exceed the overall end date or max_days limit
         17 | |                         c = 30
            | |______________________________^
-           |
 
         info[folding-range]: Folding Range (comment)
          --> main.py:3:21
@@ -2588,7 +2545,6 @@ with open("file.txt") as f:
         6 | |                     into smaller chunks that can be requested individually.
         7 | |                     """
           | |_______________________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:3:21
@@ -2599,7 +2555,6 @@ with open("file.txt") as f:
         6 | |                     into smaller chunks that can be requested individually.
         7 | |                     """
           | |_______________________^
-          |
 
         info[folding-range]: Folding Range
           --> main.py:11:42
@@ -2613,7 +2568,6 @@ with open("file.txt") as f:
         16 | |                         # Don't exceed the overall end date or max_days limit
         17 | |                         c = 30
            | |______________________________^
-           |
 
         info[folding-range]: Folding Range (comment)
           --> main.py:12:1
@@ -2621,7 +2575,6 @@ with open("file.txt") as f:
         12 | /                         # Calculate the end of the current chunk
         13 | |                         # Go to the last day of the current month
            | |_________________________________________________________________^
-           |
         "#);
     }
 
@@ -2655,7 +2608,6 @@ with open("file.txt") as f:
           |  _______________^
         2 | |     pass
           | |________^
-          |
         ");
 
         // So does a single CRLF new-line.
@@ -2670,7 +2622,6 @@ with open("file.txt") as f:
           |  _______________^
         2 | |     pass
           | |________^
-          |
         ");
 
         // And so to does a single CR new-line.
@@ -2685,13 +2636,16 @@ with open("file.txt") as f:
           |  _______________^
         2 | |     pass
           | |________^
-          |
         ");
     }
 
     impl CursorTest {
         fn folding_ranges(&self) -> String {
-            let ranges = folding_ranges(&self.db, self.cursor.file, None);
+            let ranges = folding_ranges(
+                &self.db,
+                self.program_file(self.cursor.file).python_file(&self.db),
+                None,
+            );
 
             if ranges.is_empty() {
                 return "No folding ranges found".to_string();
@@ -2728,7 +2682,6 @@ def my_function():
           |  ___________________^
         4 | |     pass
           | |________^
-          |
         ");
     }
 
@@ -2756,7 +2709,6 @@ def my_function():
           |  ___________________^
         6 | |     pass
           | |________^
-          |
         ");
     }
 
@@ -2785,7 +2737,6 @@ class MyClass:
         4 | |     value: int
         5 | |     name: str
           | |_____________^
-          |
         ");
     }
 
@@ -2812,7 +2763,6 @@ class MyClass:
           |  _______________^
         5 | |     value: int
           | |______________^
-          |
         ");
     }
 
@@ -2838,7 +2788,6 @@ async def my_async_function():
           |  _______________________________^
         4 | |     pass
           | |________^
-          |
         ");
     }
 
@@ -2867,7 +2816,6 @@ def outer_function():
         4 | |     def inner_function():
         5 | |         pass
           | |____________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:4:26
@@ -2876,7 +2824,6 @@ def outer_function():
           |  __________________________^
         5 | |         pass
           | |____________^
-          |
         ");
     }
 
@@ -2905,7 +2852,6 @@ class MyClass:
         4 | |     async def my_async_method(self):
         5 | |         pass
           | |____________^
-          |
 
         info[folding-range]: Folding Range
          --> main.py:4:37
@@ -2914,7 +2860,6 @@ class MyClass:
           |  _____________________________________^
         5 | |         pass
           | |____________^
-          |
         ");
     }
 

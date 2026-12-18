@@ -1,11 +1,12 @@
-use lsp_types::request::{
-    CallHierarchyIncomingCalls, CallHierarchyOutgoingCalls, CallHierarchyPrepare,
-};
 use lsp_types::{
     CallHierarchyIncomingCall, CallHierarchyIncomingCallsParams, CallHierarchyItem,
     CallHierarchyOutgoingCall, CallHierarchyOutgoingCallsParams, CallHierarchyPrepareParams,
-    PartialResultParams, Position, TextDocumentIdentifier, TextDocumentPositionParams,
-    WorkDoneProgressParams,
+    PartialResultParams, Position, TextDocumentContentChangeWholeDocument, TextDocumentIdentifier,
+    TextDocumentPositionParams, WorkDoneProgressParams,
+};
+use lsp_types::{
+    CallHierarchyIncomingCallsRequest, CallHierarchyOutgoingCallsRequest,
+    CallHierarchyPrepareRequest,
 };
 
 use crate::TestServerBuilder;
@@ -134,6 +135,37 @@ def caller():
     ]
     "#);
 
+    Ok(())
+}
+
+#[test]
+fn stale_outgoing_calls_on_an_imported_decorator() -> anyhow::Result<()> {
+    let content = "from hooks import trace
+
+@trace
+def label():
+    return 'café'
+";
+    let hooks = "def register_callback(func): ...
+
+def trace(func):
+    register_callback(func)
+    return func
+";
+    let mut server = TestServerBuilder::new()?
+        .with_file("main.py", content)?
+        .with_file("hooks.py", hooks)?
+        .build()
+        .wait_until_workspaces_are_initialized();
+    server.open_text_document("main.py", content, 1);
+    let items = prepare(&mut server, "main.py", Position::new(3, 4)).unwrap();
+
+    // The saved position for `label` now falls on the imported `trace` decorator.
+    let change = TextDocumentContentChangeWholeDocument {
+        text: format!("\n{content}"),
+    };
+    server.change_text_document("main.py", vec![change.into()], 2);
+    assert!(outgoing(&mut server, items[0].clone()).is_none());
     Ok(())
 }
 
@@ -271,7 +303,7 @@ fn prepare(
     path: impl AsRef<ruff_db::system::SystemPath>,
     position: Position,
 ) -> Option<Vec<CallHierarchyItem>> {
-    server.send_request_await::<CallHierarchyPrepare>(CallHierarchyPrepareParams {
+    server.send_request_await::<CallHierarchyPrepareRequest>(CallHierarchyPrepareParams {
         text_document_position_params: TextDocumentPositionParams {
             text_document: TextDocumentIdentifier {
                 uri: server.file_uri(path),
@@ -286,20 +318,24 @@ fn incoming(
     server: &mut crate::TestServer,
     item: CallHierarchyItem,
 ) -> Option<Vec<CallHierarchyIncomingCall>> {
-    server.send_request_await::<CallHierarchyIncomingCalls>(CallHierarchyIncomingCallsParams {
-        item,
-        work_done_progress_params: WorkDoneProgressParams::default(),
-        partial_result_params: PartialResultParams::default(),
-    })
+    server.send_request_await::<CallHierarchyIncomingCallsRequest>(
+        CallHierarchyIncomingCallsParams {
+            item,
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        },
+    )
 }
 
 fn outgoing(
     server: &mut crate::TestServer,
     item: CallHierarchyItem,
 ) -> Option<Vec<CallHierarchyOutgoingCall>> {
-    server.send_request_await::<CallHierarchyOutgoingCalls>(CallHierarchyOutgoingCallsParams {
-        item,
-        work_done_progress_params: WorkDoneProgressParams::default(),
-        partial_result_params: PartialResultParams::default(),
-    })
+    server.send_request_await::<CallHierarchyOutgoingCallsRequest>(
+        CallHierarchyOutgoingCallsParams {
+            item,
+            work_done_progress_params: WorkDoneProgressParams::default(),
+            partial_result_params: PartialResultParams::default(),
+        },
+    )
 }

@@ -4,6 +4,7 @@ use ruff_python_ast::{ExprSubscript, StmtClassDef};
 use ruff_text_size::Ranged;
 
 use crate::checkers::ast::Checker;
+use crate::codes::Category;
 use crate::fix::edits::{Parentheses, remove_argument};
 use crate::{Edit, Fix, FixAvailability, Violation};
 use ruff_python_ast::PythonVersion;
@@ -131,7 +132,7 @@ use super::{
 /// [source of confusion]: https://peps.python.org/pep-0695/#points-of-confusion
 /// [type alias]: https://docs.python.org/3/reference/simple_stmts.html#type-aliases
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "0.12.0")]
+#[violation_metadata(stable_since = "0.12.0", category = Category::Complexity)]
 pub(crate) struct NonPEP695GenericClass {
     name: String,
 }
@@ -185,6 +186,12 @@ pub(crate) fn non_pep695_generic_class(checker: &Checker, class_def: &StmtClassD
         return;
     };
 
+    let mut visitor = TypeVarReferenceVisitor::new(checker.semantic());
+    visitor.visit_expr(slice);
+    let Some(vars) = visitor.vars else {
+        return;
+    };
+
     let mut diagnostic = checker.report_diagnostic(
         NonPEP695GenericClass {
             name: name.to_string(),
@@ -203,13 +210,6 @@ pub(crate) fn non_pep695_generic_class(checker: &Checker, class_def: &StmtClassD
     if generic_idx != arguments.args.len() - 1 {
         return;
     }
-
-    let mut visitor = TypeVarReferenceVisitor {
-        vars: vec![],
-        semantic: checker.semantic(),
-        any_skipped: false,
-    };
-    visitor.visit_expr(slice);
 
     // if any of the parameters have been skipped, this indicates that we could not resolve the type
     // to a `TypeVar`, `TypeVarTuple`, or `ParamSpec`, and thus our fix would remove it from the
@@ -232,7 +232,7 @@ pub(crate) fn non_pep695_generic_class(checker: &Checker, class_def: &StmtClassD
     //
     // just because we can't confirm that `SomethingElse` is a `TypeVar`
     if !visitor.any_skipped {
-        let Some(type_vars) = check_type_vars(visitor.vars, checker) else {
+        let Some(type_vars) = check_type_vars(vars, checker) else {
             diagnostic.defuse();
             return;
         };

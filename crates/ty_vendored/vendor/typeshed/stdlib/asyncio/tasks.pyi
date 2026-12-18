@@ -9,6 +9,7 @@ from _asyncio import (
     _register_task as _register_task,
     _unregister_task as _unregister_task,
 )
+from _typeshed import FloatInt
 from collections.abc import AsyncIterator, Awaitable, Coroutine, Generator, Iterable, Iterator
 from typing import Any, Final, Literal, Protocol, TypeAlias, TypeVar, overload, type_check_only
 
@@ -91,16 +92,17 @@ if sys.version_info >= (3, 13):
     @type_check_only
     class _SyncAndAsyncIterator(Iterator[Coroutine[Any, Any, _T]], AsyncIterator[Future[_T]], Protocol[_T]): ...
 
-    def as_completed(fs: Iterable[_FutureLike[_T]], *, timeout: float | None = None) -> _SyncAndAsyncIterator[_T]:
+    def as_completed(fs: Iterable[_FutureLike[_T]], *, timeout: FloatInt | None = None) -> _SyncAndAsyncIterator[_T]:
         """Create an iterator of awaitables or their results in completion order.
 
         Run the supplied awaitables concurrently. The returned object can be
         iterated to obtain the results of the awaitables as they finish.
 
-        The object returned can be iterated as an asynchronous iterator or a plain
-        iterator. When asynchronous iteration is used, the originally-supplied
-        awaitables are yielded if they are tasks or futures. This makes it easy to
-        correlate previously-scheduled tasks with their results:
+        The object returned can be iterated as an asynchronous iterator or
+        a plain iterator.  When asynchronous iteration is used, the
+        originally-supplied awaitables are yielded if they are tasks or
+        futures.  This makes it easy to correlate previously-scheduled tasks
+        with their results:
 
             ipv4_connect = create_task(open_connection("127.0.0.1", 80))
             ipv6_connect = create_task(open_connection("::1", 80))
@@ -116,30 +118,31 @@ if sys.version_info >= (3, 13):
                 else:
                     print("IPv4 connection established.")
 
-        During asynchronous iteration, implicitly-created tasks will be yielded for
-        supplied awaitables that aren't tasks or futures.
+        During asynchronous iteration, implicitly-created tasks will be
+        yielded for supplied awaitables that aren't tasks or futures.
 
-        When used as a plain iterator, each iteration yields a new coroutine that
-        returns the result or raises the exception of the next completed awaitable.
-        This pattern is compatible with Python versions older than 3.13:
+        When used as a plain iterator, each iteration yields a new coroutine
+        that returns the result or raises the exception of the next completed
+        awaitable.  This pattern is compatible with Python versions older than
+        3.13:
 
             ipv4_connect = create_task(open_connection("127.0.0.1", 80))
             ipv6_connect = create_task(open_connection("::1", 80))
             tasks = [ipv4_connect, ipv6_connect]
 
             for next_connect in as_completed(tasks):
-                # next_connect is not one of the original task objects. It must be
-                # awaited to obtain the result value or raise the exception of the
-                # awaitable that finishes next.
+                # next_connect is not one of the original task objects. It must
+                # be awaited to obtain the result value or raise the exception
+                # of the awaitable that finishes next.
                 reader, writer = await next_connect
 
-        A TimeoutError is raised if the timeout occurs before all awaitables are
-        done. This is raised by the async for loop during asynchronous iteration or
-        by the coroutines yielded during plain iteration.
+        A TimeoutError is raised if the timeout occurs before all awaitables
+        are done.  This is raised by the async for loop during asynchronous
+        iteration or by the coroutines yielded during plain iteration.
         """
 
 else:
-    def as_completed(fs: Iterable[_FutureLike[_T]], *, timeout: float | None = None) -> Iterator[Future[_T]]:
+    def as_completed(fs: Iterable[_FutureLike[_T]], *, timeout: FloatInt | None = None) -> Iterator[Future[_T]]:
         """Return an iterator whose values are coroutines.
 
         When waiting for the yielded coroutines you'll get the results (or
@@ -354,23 +357,21 @@ def shield(arg: _FutureLike[_T]) -> Future[_T]:
     """
 
 @overload
-async def sleep(delay: float) -> None:
+async def sleep(delay: FloatInt) -> None:
     """Coroutine that completes after a given time (in seconds)."""
 @overload
-async def sleep(delay: float, result: _T) -> _T: ...
+async def sleep(delay: FloatInt, result: _T) -> _T: ...
 
-async def wait_for(fut: _FutureLike[_T], timeout: float | None) -> _T:
+async def wait_for(fut: _FutureLike[_T], timeout: FloatInt | None) -> _T:
     """Wait for the single Future or coroutine to complete, with timeout.
 
-    Coroutine will be wrapped in Task.
-
     Returns result of the Future or coroutine.  When a timeout occurs,
-    it cancels the task and raises TimeoutError.  To avoid the task
-    cancellation, wrap it in shield().
+    it cancels fut and raises TimeoutError.  To prevent fut from being
+    cancelled, wrap it in shield().
 
-    If the wait is cancelled, the task is also cancelled.
+    If the wait is cancelled, fut is also cancelled.
 
-    If the task suppresses the cancellation and returns a value instead,
+    If fut suppresses the cancellation and returns a value instead,
     that value is returned.
 
     This function is a coroutine.
@@ -378,7 +379,7 @@ async def wait_for(fut: _FutureLike[_T], timeout: float | None) -> _T:
 
 if sys.version_info >= (3, 11):
     async def wait(
-        fs: Iterable[_FT], *, timeout: float | None = None, return_when: str = "ALL_COMPLETED"
+        fs: Iterable[_FT], *, timeout: FloatInt | None = None, return_when: str = "ALL_COMPLETED"
     ) -> tuple[set[_FT], set[_FT]]:
         """Wait for the Futures or Tasks given by fs to complete.
 
@@ -397,7 +398,7 @@ if sys.version_info >= (3, 11):
 else:
     @overload
     async def wait(  # type: ignore[overload-overlap]
-        fs: Iterable[_FT], *, timeout: float | None = None, return_when: str = "ALL_COMPLETED"
+        fs: Iterable[_FT], *, timeout: FloatInt | None = None, return_when: str = "ALL_COMPLETED"
     ) -> tuple[set[_FT], set[_FT]]:
         """Wait for the Futures and coroutines given by fs to complete.
 
@@ -416,7 +417,7 @@ else:
         """
     @overload
     async def wait(
-        fs: Iterable[Awaitable[_T]], *, timeout: float | None = None, return_when: str = "ALL_COMPLETED"
+        fs: Iterable[Awaitable[_T]], *, timeout: FloatInt | None = None, return_when: str = "ALL_COMPLETED"
     ) -> tuple[set[Task[_T]], set[Task[_T]]]: ...
 
 if sys.version_info >= (3, 12):
@@ -511,9 +512,10 @@ if sys.version_info >= (3, 12):
                 asyncio.create_eager_task_factory(my_task_constructor))
 
         Now, tasks created will be started immediately (rather than being first
-        scheduled to an event loop). The constructor argument can be any callable
-        that returns a Task-compatible object and has a signature compatible
-        with `Task.__init__`; it must have the `eager_start` keyword argument.
+        scheduled to an event loop).  The constructor argument can be any
+        callable that returns a Task-compatible object and has a signature
+        compatible with `Task.__init__`; it must have the `eager_start`
+        keyword argument.
 
         Most applications will use `Task` for `custom_task_constructor` and in
         this case there's no need to call `create_eager_task_factory()`

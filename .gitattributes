@@ -15,11 +15,9 @@ crates/ruff_python_parser/resources/invalid/re_lexing/line_continuation_windows_
 crates/ruff_python_parser/resources/invalid/re_lex_logical_token_windows_eol.py text eol=crlf
 crates/ruff_python_parser/resources/invalid/re_lex_logical_token_mac_eol.py text eol=cr
 
-crates/ruff_linter/resources/test/fixtures/ruff/RUF046_CR.py text eol=cr
-crates/ruff_linter/resources/test/fixtures/ruff/RUF046_LF.py text eol=lf
+crates/ruff_linter/resources/test/fixtures/ruff/RUF046_CR.py -text -eol
 
-crates/ruff_linter/resources/test/fixtures/pyupgrade/UP018_CR.py text eol=cr
-crates/ruff_linter/resources/test/fixtures/pyupgrade/UP018_LF.py text eol=lf
+crates/ruff_linter/resources/test/fixtures/pyupgrade/UP018_CR.py -text -eol
 
 crates/ruff_python_parser/resources/inline linguist-generated=true
 crates/ty_python_semantic/resources/mdtest/external/*.lock linguist-generated=true
@@ -29,3 +27,38 @@ ty.schema.json -diff linguist-generated=true text=auto eol=lf
 crates/ruff_python_ast/src/generated.rs -diff linguist-generated=true text=auto eol=lf
 crates/ruff_python_formatter/src/generated.rs -diff linguist-generated=true text=auto eol=lf
 *.md.snap linguist-language=Markdown
+
+# These tests assert trailing spaces in source or generated fixes.
+crates/ruff_linter/src/rules/flake8_pie/snapshots/ruff_linter__rules__flake8_pie__tests__unnecessary-spread_PIE800.py.snap whitespace=-blank-at-eol
+crates/ruff_linter/resources/mdtest/flake8-pie/unnecessary-spread-whitespace.md whitespace=-blank-at-eol
+crates/ruff_linter/resources/mdtest/flake8-pyi/docstring-in-stub-whitespace.md whitespace=-blank-at-eol
+crates/ruff_linter/src/rules/flake8_raise/snapshots/ruff_linter__rules__flake8_raise__tests__unnecessary-paren-on-raise-exception_RSE102.py.snap whitespace=-blank-at-eol
+crates/ruff_linter/resources/mdtest/flake8-raise/unnecessary-paren-on-raise-exception-whitespace.md whitespace=-blank-at-eol
+crates/ruff_linter/src/rules/flake8_simplify/snapshots/ruff_linter__rules__flake8_simplify__tests__if-else-assignment-to-same-variable_SIM108.py.snap whitespace=-blank-at-eol
+crates/ruff_linter/resources/mdtest/flake8-simplify/in-dict-keys-whitespace.md whitespace=-blank-at-eol
+crates/ruff_linter/src/rules/pycodestyle/snapshots/ruff_linter__rules__pycodestyle__tests__preview__redundant-backslash_E502.py.snap whitespace=-blank-at-eol
+crates/ruff_linter/resources/mdtest/pycodestyle/redundant-backslash.md whitespace=-blank-at-eol
+crates/ruff_linter/src/rules/pydocstyle/snapshots/ruff_linter__rules__pydocstyle__tests__docstring-starts-with-lowercase-letter_D403.py.snap whitespace=-blank-at-eol
+crates/ruff_linter/src/rules/pyflakes/snapshots/ruff_linter__rules__pyflakes__tests__multi_statement_lines.snap whitespace=-blank-at-eol
+crates/ruff_linter/src/rules/pylint/snapshots/ruff_linter__rules__pylint__tests__boolean-chained-comparison_boolean_chained_comparison.py.snap whitespace=-blank-at-eol
+crates/ruff_linter/resources/mdtest/pyupgrade/str-format-whitespace.md whitespace=-blank-at-eol
+crates/ruff_linter/resources/mdtest/pyupgrade/extraneous-parentheses-whitespace.md whitespace=-blank-at-eol
+crates/ruff_linter/resources/mdtest/pyupgrade/outdated-version-block-whitespace.md whitespace=-blank-at-eol
+
+crates/ruff_linter/resources/mdtest/ruff/starmap-zip-whitespace.md whitespace=-blank-at-eol
+
+# E101 exercises spaces before tabs in indentation.
+crates/ruff_linter/resources/mdtest/pycodestyle/mixed-spaces-and-tabs.md whitespace=-space-before-tab
+
+# W291 asserts trailing source and diagnostic whitespace.
+crates/ruff_linter/resources/mdtest/pycodestyle/trailing-whitespace.md whitespace=-blank-at-eol
+
+# W293 asserts blank-line spaces in embedded strings and retained continuation fixes.
+crates/ruff_linter/resources/mdtest/pycodestyle/blank-line-with-whitespace.md whitespace=-blank-at-eol
+crates/ruff_linter/src/rules/pycodestyle/snapshots/ruff_linter__rules__pycodestyle__tests__blank-line-with-whitespace_W293.py.snap whitespace=-blank-at-eol
+
+# F401 preserves a trailing space after deleting a semicolon-delimited import.
+crates/ruff_linter/resources/mdtest/pyflakes/unused-import-whitespace.md whitespace=-blank-at-eol
+
+# RUF054 accepts an unindented form feed followed by two spaces.
+crates/ruff_linter/resources/mdtest/ruff/indented-form-feed.md whitespace=-blank-at-eol

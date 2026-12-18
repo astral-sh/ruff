@@ -5,14 +5,14 @@ documentation for details.
 """
 
 import sys
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from types import GenericAlias
 from typing import Any, Generic, TypeVar, overload
 from typing_extensions import Self
 
 __all__ = ["SharedMemory", "ShareableList"]
 
-_SLT = TypeVar("_SLT", int, float, bool, str, bytes, None)
+_SLT = TypeVar("_SLT", float, int, bool, str, bytes, None)
 
 class SharedMemory:
     """Creates a new shared memory block or attaches to an existing
@@ -91,6 +91,7 @@ class ShareableList(Generic[_SLT]):
     def __setitem__(self, position: int, value: _SLT) -> None: ...
     def __reduce__(self) -> tuple[Self, tuple[_SLT, ...]]: ...
     def __len__(self) -> int: ...
+    def __iter__(self) -> Iterator[_SLT]: ...
     @property
     def format(self) -> str:
         """The struct packing format used by all currently stored items."""
@@ -106,5 +107,6 @@ class ShareableList(Generic[_SLT]):
     def __class_getitem__(cls, item: Any, /) -> GenericAlias:
         """Represent a PEP 585 generic type
 
-        E.g. for t = list[int], t.__origin__ is list and t.__args__ is (int,).
+        For example, for t = list[int], t.__origin__ is list and t.__args__
+        is (int,).
         """
