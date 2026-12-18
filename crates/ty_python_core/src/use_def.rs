@@ -2540,6 +2540,8 @@ fn pending_place_state_mut<'a>(
 #[derive(Clone, Copy)]
 struct PendingBranch {
     reachability: ScopedReachabilityConstraintId,
+    /// A fresh predicate that selects the incoming branch, if the join can be undone.
+    alternative: Option<ScopedPredicateId>,
     tip: PendingReachabilityId,
     joined: PendingReachabilityId,
     last_fork: PendingReachabilityId,
@@ -2550,6 +2552,7 @@ impl PendingReachability {
     fn branch_to_merge(
         &mut self,
         snapshot: &FlowSnapshot,
+        alternative: Option<ScopedPredicateId>,
         scope_reachability: ScopedReachabilityConstraintId,
         narrowing: &mut NarrowingConstraintsBuilder,
     ) -> PendingBranch {
@@ -2616,6 +2619,7 @@ impl PendingReachability {
         };
         PendingBranch {
             reachability: snapshot.reachability,
+            alternative,
             tip,
             joined,
             last_fork,
@@ -2747,6 +2751,7 @@ impl PendingReachability {
                 );
                 state.merge(
                     &PlaceState::undefined(branch.reachability),
+                    branch.alternative,
                     narrowing_constraints,
                     reachability_constraints,
                 );
@@ -2801,6 +2806,7 @@ impl PendingReachability {
             } else {
                 state.merge(
                     branch_state,
+                    branch.alternative,
                     narrowing_constraints,
                     reachability_constraints,
                 );
@@ -3048,8 +3054,7 @@ impl<'db> UseDefMapBuilder<'db> {
         place_state.record_binding(
             def_id,
             self.reachability,
-            self.is_class_scope,
-            place.is_symbol(),
+            (self.is_class_scope && place.is_symbol()).then_some(&mut self.narrowing_constraints),
             previous_definitions,
             can_be_shadowed,
         );
@@ -3068,8 +3073,6 @@ impl<'db> UseDefMapBuilder<'db> {
         definitions.bindings.record_binding(
             def_id,
             self.reachability,
-            self.is_class_scope,
-            place.is_symbol(),
             PreviousDefinitions::AreKept,
             can_be_shadowed,
         );
@@ -3395,6 +3398,7 @@ impl<'db> UseDefMapBuilder<'db> {
 
         symbol_state.merge(
             &post_definition_state,
+            None,
             &mut self.narrowing_constraints,
             &mut self.reachability_constraints,
         );
@@ -3426,6 +3430,7 @@ impl<'db> UseDefMapBuilder<'db> {
 
             member_state.merge(
                 &post_definition_state,
+                None,
                 &mut self.narrowing_constraints,
                 &mut self.reachability_constraints,
             );
@@ -3448,23 +3453,18 @@ impl<'db> UseDefMapBuilder<'db> {
         self.record_reachability_constraint_impl(reachability_constraint, narrowing_constraint);
     }
 
-    /// Restricts this path to the given call outcome and returns its reachability constraint.
-    /// This also handles exception suppression.
+    /// Restricts this path to the given call outcome, including exception suppression.
     ///
     /// Track calls separately from `checkpoint_flow` so successive calls with unchanged
     /// bindings can share an exception checkpoint.
     ///
     /// Reachability is materialized when a place is used, while the narrowing gate remains pending
     /// until that place is changed or merged.
-    pub(super) fn record_call_gate(
-        &mut self,
-        predicate: ScopedPredicateId,
-    ) -> ScopedReachabilityConstraintId {
+    pub(super) fn record_call_gate(&mut self, predicate: ScopedPredicateId) {
         let reachability = self.reachability_constraints.add_atom(predicate);
         let narrowing = self.narrowing_constraints.add_atom(predicate);
         self.checkpoint_state.record_call_gate();
         self.record_reachability_constraint_impl(reachability, narrowing);
-        reachability
     }
 
     fn record_reachability_constraint_impl(
@@ -3569,16 +3569,14 @@ impl<'db> UseDefMapBuilder<'db> {
             place_state.record_binding(
                 def_id,
                 self.reachability,
-                self.is_class_scope,
-                place.is_symbol(),
+                (self.is_class_scope && place.is_symbol())
+                    .then_some(&mut self.narrowing_constraints),
                 PreviousDefinitions::AreShadowed,
                 FutureDefinitions::ShadowThisOne,
             );
             reachable_definitions.bindings.record_binding(
                 def_id,
                 self.reachability,
-                self.is_class_scope,
-                place.is_symbol(),
                 PreviousDefinitions::AreKept,
                 FutureDefinitions::ShadowThisOne,
             );
@@ -3600,8 +3598,7 @@ impl<'db> UseDefMapBuilder<'db> {
         place_state.record_binding(
             def_id,
             self.reachability,
-            self.is_class_scope,
-            place.is_symbol(),
+            (self.is_class_scope && place.is_symbol()).then_some(&mut self.narrowing_constraints),
             PreviousDefinitions::AreShadowed,
             FutureDefinitions::ShadowThisOne,
         );
@@ -3808,7 +3805,7 @@ impl<'db> UseDefMapBuilder<'db> {
             || (is_forwarding_symbol && !stores_visible_bindings)
         {
             self.enclosing_snapshots.push(EnclosingSnapshot::Constraint(
-                bindings.unbound_narrowing_constraint(),
+                bindings.unbound_narrowing_constraint(&mut self.narrowing_constraints),
             ))
         } else {
             self.enclosing_snapshots
@@ -3835,6 +3832,7 @@ impl<'db> UseDefMapBuilder<'db> {
             Some(EnclosingSnapshot::Bindings(bindings)) => {
                 bindings.merge(
                     new_bindings,
+                    None,
                     &mut self.narrowing_constraints,
                     &mut self.reachability_constraints,
                 );
@@ -3949,13 +3947,26 @@ impl<'db> UseDefMapBuilder<'db> {
     /// path to get here. The new state for each place should include definitions from both the
     /// prior state and the snapshot.
     pub(super) fn merge(&mut self, snapshot: FlowSnapshot) {
-        self.merge_with_coverage(Cow::Owned(snapshot), None);
+        self.merge_paths(Cow::Owned(snapshot), None, None);
     }
 
-    fn merge_with_coverage(
+    /// Merges the current state with `other` so that [`Self::restrict`] can select either path.
+    ///
+    /// The fresh `predicate` is true on the current path and false on `other`.
+    pub(super) fn merge_alternative(&mut self, other: FlowSnapshot, predicate: ScopedPredicateId) {
+        let selected = self.reachability_constraints.add_atom(predicate);
+        self.record_reachability_constraint(selected);
+        let selected_path = self.restore(other);
+        let remaining = self.reachability_constraints.add_not_constraint(selected);
+        self.record_reachability_constraint(remaining);
+        self.merge_paths(Cow::Owned(selected_path), None, Some(predicate));
+    }
+
+    fn merge_paths(
         &mut self,
         snapshot: Cow<'_, FlowSnapshot>,
         covered: Option<&CheckpointCoverage>,
+        alternative: Option<ScopedPredicateId>,
     ) {
         // As an optimization, if we know statically that either of the snapshots is always
         // unreachable, we can leave it out of the merged result entirely. Note that we cannot
@@ -3985,6 +3996,7 @@ impl<'db> UseDefMapBuilder<'db> {
             .add_or_constraint(self.reachability, snapshot.reachability);
         let branch = self.pending_reachability.branch_to_merge(
             &snapshot,
+            alternative,
             self.reachability,
             &mut self.narrowing_constraints,
         );

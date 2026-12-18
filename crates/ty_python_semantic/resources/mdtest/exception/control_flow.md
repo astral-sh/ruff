@@ -1653,8 +1653,10 @@ finally:
 reveal_type(x)  # revealed: Literal[2]
 ```
 
-If the call raises before the assignment completes, `x` is still `1` inside `finally`. The exception
-then propagates, so we only reach the last `reveal_type` if the assignment succeeded:
+If `x` was *not* redefined in the `finally` suite, however, things are somewhat more complicated. If
+we reach the final `reveal_type` call, unlike the state when we're visiting the `finally` suite, we
+know that the `try`-block suite ran to completion. This means that there are fewer possible states
+at this point than there were when we were inside the `finally` block.
 
 ```py
 x = 1
@@ -1711,9 +1713,16 @@ def use_result(compute: Callable[[], int]) -> None:
 
 ## Combining an `except` branch with a `finally` branch
 
-The `finally` suite runs whether the `try` or `except` suite completes normally or an exception
-escapes either suite. For instance, `x` can be a `B` inside `finally` if `could_raise_returns_C()`
-raises in the handler:
+We take account of the following possibilities inside `finally` suites:
+
+- The `try` suite could have run to completion
+- Or we could have jumped from halfway through the `try` suite to an `except` suite, and the
+    `except` suite ran to completion
+- Or we could have jumped from halfway through the `try` suite straight to the `finally` suite due
+    to an unhandled exception
+- Or we could have jumped from halfway through the `try` suite to an `except` suite, only for an
+    exception raised in the `except` suite to cause us to jump to the `finally` suite before the
+    `except` suite ran to completion
 
 ```py
 class A: ...
@@ -1749,8 +1758,11 @@ finally:
 reveal_type(x)  # revealed: Literal[2]
 ```
 
-Without a reassignment in `finally`, `x` is an `A` after the statement if the `try` suite completed
-normally, or a `C` if the handler completed normally:
+Now for an example without a redefinition in the `finally` suite. As before, there *should* be fewer
+possibilities after completion of the `finally` suite than there were during the `finally` suite
+itself. (In some control-flow possibilities, some exceptions were merely *suspended* during the
+`finally` suite; these lead to the scope's termination following the conclusion of the `finally`
+suite.)
 
 ```py
 x = 1

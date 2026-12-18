@@ -554,3 +554,107 @@ def f(flag: bool):
                 class E:
                     reveal_type(g)  # revealed: str | Literal[1]
 ```
+
+### Class binding in a loop
+
+On the first iteration, the assertion tests the module's `x`. If we reach the comprehension on any
+iteration, that assertion succeeded before the class first bound `x`.
+
+```py
+def maybe() -> int | None: ...
+
+x = maybe()
+
+class C:
+    for i in (1, 2):
+        assert x is not None
+        x = i
+        ys = [reveal_type(x) for _ in (1,)]  # revealed: int
+```
+
+If the first iteration binds the class attribute before the assertion, the assertion tells us
+nothing about the module's `x`:
+
+```py
+class Conditional:
+    for i in (1, 2):
+        if i == 1:
+            x = 1
+        assert x is not None
+        ys = [reveal_type(x) for _ in (1,)]  # revealed: int | None
+```
+
+### Class bindings across `finally`
+
+The comprehension reads the module's `x`, not the class attribute. An assertion before the
+assignment narrows the module's `x`. An assertion after `finally` only tests the class attribute,
+since we can't reach it if the assignment failed.
+
+```py
+def maybe() -> int | None: ...
+
+x = maybe()
+
+class Before:
+    assert x is not None
+    try:
+        x = int(input())
+    finally:
+        pass
+    ys = [reveal_type(x) for _ in (1,)]  # revealed: int
+
+class After:
+    try:
+        x = int(input())
+    finally:
+        pass
+    assert x is not None
+    ys = [reveal_type(x) for _ in (1,)]  # revealed: int | None
+```
+
+If `int()` raises, the class has no `x` yet. The assertion in the handler narrows the module's `x`:
+
+```py
+class Failed:
+    try:
+        try:
+            x = int(input())
+        finally:
+            pass
+    except ValueError:
+        assert x is not None
+        ys = [reveal_type(x) for _ in (1,)]  # revealed: int
+```
+
+Only the path that raises binds `x` before the loop. On the path that reaches the comprehension, the
+first iteration's assertion tests the module's `x` before the assignment shadows it.
+
+```py
+class LoopInFinally:
+    flag = bool(input())
+    try:
+        if flag is True:
+            x = 1
+            raise ValueError
+    finally:
+        for i in (1, 2):
+            assert x is not None
+            x = i
+    ys = [reveal_type(x) for _ in (1,)]  # revealed: int
+```
+
+### Rebinding a class attribute in `finally`
+
+The assignment in `finally` shadows the module's `x` only if the call failed. On success it replaces
+the class attribute, leaving the module's `x` unchanged.
+
+```py
+x = None
+
+class C:
+    try:
+        x = int(input())
+    finally:
+        x = 1
+    ys = [reveal_type(x) for _ in (1,)]  # revealed: None
+```

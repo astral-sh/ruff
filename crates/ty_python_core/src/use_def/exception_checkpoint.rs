@@ -304,7 +304,7 @@ impl UseDefMapBuilder<'_> {
                     if normal_exit.is_none() {
                         normal_exit = Some(self.restore(snapshot.into_owned()));
                     } else {
-                        self.merge_with_coverage(snapshot, covered.as_ref());
+                        self.merge_paths(snapshot, covered.as_ref(), None);
                     }
                 };
 

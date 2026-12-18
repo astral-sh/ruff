@@ -2536,10 +2536,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     node: PredicateNode::FlowAlternative(self.current_scope_id()),
                     is_positive: true,
                 }));
-                let selected = self.record_reachability_constraint_id(predicate);
-                let jumping = self.flow_restore(previous);
-                self.record_negated_reachability_constraint(selected);
-                self.flow_merge(jumping);
+                self.current_use_def_map_mut()
+                    .merge_alternative(previous, predicate);
                 Some(predicate)
             };
             exits.push((jump, predicate));
