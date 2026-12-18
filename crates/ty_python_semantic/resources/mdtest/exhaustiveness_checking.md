@@ -904,9 +904,9 @@ def r[T: (Literal["foo"], Literal["bar"])](x: T) -> bool:
 ```
 
 Literal patterns are also exhaustive for bounded type variables whose bounds are `IntEnum` or
-`StrEnum` classes. Enum members compare equal to their underlying integer or string values.
-An `isinstance` check can intersect a bounded type variable with the enum's underlying type, and
-an OR pattern can still cover all the enum members.
+`StrEnum` classes. Enum members compare equal to their underlying integer or string values. An
+`isinstance` check can intersect a bounded type variable with the enum's underlying type, and an OR
+pattern can still cover all the enum members.
 
 ```py
 from enum import IntEnum, StrEnum
