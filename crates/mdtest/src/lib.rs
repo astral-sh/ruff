@@ -47,9 +47,8 @@ pub struct RunOptions {
     pub qualifiers: Option<&'static [&'static str]>,
 }
 
-/// Run `path` as a markdown test suite with given `title`.
-///
-/// Panic on test failure, and print failure details.
+/// Runs the selected Markdown sections and reports assertion failures and
+/// snapshot write errors together.
 pub fn run<C>(
     absolute_fixture_path: &Utf8Path,
     relative_fixture_path: &Utf8Path,
@@ -68,7 +67,6 @@ pub fn run<C>(
     let mut markdown_edits = MarkdownEdits::default();
 
     let filter = std::env::var(MDTEST_TEST_FILTER).ok();
-    let mut any_failures = false;
     let mut assertion = String::new();
     for test in suite.tests() {
         if filter
@@ -83,8 +81,6 @@ pub fn run<C>(
         let result = run_test(&test, &mut test_assertion, output_format);
 
         let this_test_failed = result.is_err();
-        any_failures = any_failures || this_test_failed;
-
         if this_test_failed {
             let _ = writeln!(assertion, "\n\n{}\n", test.name().bold().underline());
         }
@@ -154,10 +150,15 @@ pub fn run<C>(
         }
     }
 
-    markdown_edits.apply(absolute_fixture_path, source);
+    if let Err(error) = markdown_edits.apply(absolute_fixture_path, source) {
+        output_format.write_failure(
+            &mut assertion,
+            relative_fixture_path,
+            format_args!("Failed to write updated inline snapshots: {error}"),
+        );
+    }
 
-    assert!(!any_failures, "{}", &assertion);
-
+    anyhow::ensure!(assertion.is_empty(), "{assertion}");
     Ok(())
 }
 
@@ -183,7 +184,7 @@ pub enum OutputFormat {
 impl OutputFormat {
     /// Write a test error in the appropriate format.
     ///
-    /// Errors are appended to `assertion_buf` so they appear in the panic message.
+    /// Errors are appended to `assertion_buf` so they appear in the failure report.
     /// GitHub annotations are also printed on separate lines so the runner can
     /// recognize them when the test runner displays captured output.
     #[expect(clippy::print_stdout)]
@@ -215,21 +216,19 @@ impl OutputFormat {
         }
     }
 
-    /// Write a module-resolution inconsistency in the appropriate format.
-    ///
-    /// Include CLI details in the panic message and emit a GitHub annotation
-    /// when requested.
+    /// Adds a section or fixture failure to the report and emits a GitHub
+    /// annotation when requested.
     #[expect(clippy::print_stdout)]
-    pub fn write_inconsistency(
+    pub fn write_failure(
         self,
         assertion_buf: &mut String,
         fixture_path: &Utf8Path,
-        inconsistency: &impl Display,
+        message: impl Display,
     ) {
         let info = fixture_path.to_string().cyan();
-        let _ = writeln!(assertion_buf, "  {info} {inconsistency}");
+        let _ = writeln!(assertion_buf, "  {info} {message}");
         if matches!(self, Self::GitHub) {
-            println!("::error file={fixture_path}::{inconsistency}");
+            println!("::error file={fixture_path}::{message}");
         }
     }
 }
@@ -614,11 +613,7 @@ impl MarkdownEdits {
         self.by_start.extend(section.by_start);
     }
 
-    fn apply(self, absolute_fixture_path: &Utf8Path, source: &str) {
-        if self.by_start.is_empty() {
-            return;
-        }
-
+    fn apply(self, absolute_fixture_path: &Utf8Path, source: &str) -> std::io::Result<()> {
         let mut updated = None;
         for edit in self.by_start.into_values().rev() {
             if !edit.needs_update {
@@ -632,11 +627,10 @@ impl MarkdownEdits {
                 );
         }
 
-        if let Some(updated) = updated
-            && let Err(err) = std::fs::write(absolute_fixture_path, updated)
-        {
-            tracing::error!("Failed to write updated inline snapshots in: {err}");
+        if let Some(updated) = updated {
+            std::fs::write(absolute_fixture_path, updated)?;
         }
+        Ok(())
     }
 }
 
