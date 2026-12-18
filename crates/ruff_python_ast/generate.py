@@ -232,13 +232,14 @@ def field_codec(field: Field, nodes: set[str]) -> WireField:
         )
 
     if inner in {"DictItems", "MappingPatternItems"}:
+        validator = "validate_dict_items" if inner == "DictItems" else "validate_list"
         return codec(
             8,
             f"crate::flat::{inner}<'a>",
             f"{value}.word()",
             f"super::{inner}(List::from_validated(self.syntax_node().ast, word))",
             build_type=f"super::super::{inner}Id",
-            validate=f"self.ast.validate_list({name});",
+            validate=f"self.ast.{validator}({name});",
         )
     if field.is_list or inner in PARTS:
         item = PARTS.get(inner, inner)
@@ -1130,17 +1131,23 @@ def generate_flat(ast: Ast) -> tuple[str, str]:
             out.append(
                 "row.set_expr_string_literal_text_offset(start); row.set_expr_string_literal_text_len(len);"
             )
-        # The builder and the typed accessors must agree on the exact record length.
+        # Getter offsets follow storage order, which can differ from declaration order.
         words = []
         if spills:
             out.append(f"row.set_{arm}_extra_offset(offset(self.ast.extra.len()));")
-            for field in fields:
+            for field in storage_fields:
                 if field.name in spills:
+                    assert len(words) == spills[field.name], (n.name, field.name)
                     words.append(f"split_words({field.name})[0]")
                     if field.width == 8:
                         words.append(f"split_words({field.name})[1]")
             out.append("self.ast.extra.extend([" + ", ".join(words) + "]);")
-        out.append("self.push(row, range) } }")
+        out.append(f"// SAFETY: The row uses the {n.name} layout.")
+        if any(f.validate is not None for f in fields):
+            out.append("// The checks above validate its references in this arena.")
+        if spills:
+            out.append("// The complete record was appended at the stored offset.")
+        out.append("#[expect(unsafe_code)] unsafe { self.push(row, range) } } }")
         if fields:
             generics, lifetime = (
                 ("<'a>", "'a")
@@ -1205,10 +1212,14 @@ def generate_flat(ast: Ast) -> tuple[str, str]:
                 read = f.read
                 if f.validate is not None:
                     out.append("#[expect(unsafe_code)]")
-                    read = (
-                        f"// SAFETY: `{method}` validates `{f.name}` before storing it.\n"
-                        f"unsafe {{ {read} }}"
-                    )
+                    if n.name == "Identifier":
+                        proof = (
+                            "`push_identifier` checks the name ID and `take_name` copies\n"
+                            "// an already validated ID from an ExprName in this arena."
+                        )
+                    else:
+                        proof = f"`{method}` validates `{f.name}` before storing it."
+                    read = f"// SAFETY: {proof}\nunsafe {{ {read} }}"
                 out.append(f"""#[inline] pub fn {f.name}(self) -> {f.result} {{
                     let word = {raw};
                     {read}

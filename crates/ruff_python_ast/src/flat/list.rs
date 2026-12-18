@@ -44,16 +44,20 @@ const _: () = assert!(size_of::<Interval>() == 8);
 /// Items stored in an AST list. The field schema determines how each word is read.
 pub trait Element: Sized {
     const IS_NODE: bool = true;
+    const ALLOWS_ABSENT: bool = false;
     type Item<'a>: Copy;
 
     fn read(word: ListWord<'_, Self>) -> Self::Item<'_>;
 }
 
 /// A word and the arena of the list it came from. For node elements the word
-/// is an in-bounds slot in this arena. Keeping them together prevents element
-/// decoders from pairing a validated slot with a different AST.
+/// is an in-bounds slot in this arena. A missing dictionary key uses slot zero.
+/// Keeping them together prevents element decoders from pairing a validated
+/// slot with a different AST.
 pub struct ListWord<'a, E> {
     ast: &'a Ast,
+    // Safety invariant: for node elements, `value` indexes a row in `ast`.
+    // Zero is permitted only when `E::ALLOWS_ABSENT`.
     value: u32,
     element: PhantomData<fn() -> E>,
 }
@@ -62,9 +66,12 @@ impl<'a, E: Element> ListWord<'a, E> {
     #[inline]
     fn node(self) -> SyntaxNode<'a> {
         const { assert!(E::IS_NODE) };
+        if E::ALLOWS_ABSENT && self.value == 0 {
+            super::invalid_child();
+        }
         // SAFETY: The word was checked in this arena, either individually by
-        // Builder::list_item or as part of a validated List. The shared borrow
-        // keeps the slot valid.
+        // Builder::list_item or as part of a validated List. The check above
+        // excludes absent keys. The shared borrow keeps the slot valid.
         #[expect(unsafe_code)]
         unsafe {
             SyntaxNode::from_slot_unchecked(self.ast, self.value)
@@ -123,7 +130,9 @@ impl Builder {
     /// new nodes between reads, since each write ends the previous list borrow.
     pub fn list_item<E: Element>(&self, list: ListId<E>, index: usize) -> E::Item<'_> {
         let value = self.ast.extra[list.range.indices()][index];
-        if E::IS_NODE && value as usize >= self.ast.nodes.len() {
+        if E::IS_NODE
+            && (value as usize >= self.ast.nodes.len() || (!E::ALLOWS_ABSENT && value == 0))
+        {
             super::invalid_child();
         }
         E::read(ListWord {
@@ -256,7 +265,8 @@ impl<T> Clone for FilteredNodes<'_, T> {
 
 impl<'a, T: NodeType> FilteredNodes<'a, T> {
     pub(super) fn new<E: Element>(items: List<'a, E>) -> Self {
-        const { assert!(E::IS_NODE) };
+        // Reinterpreting dictionary slots as nodes would expose absent keys.
+        const { assert!(E::IS_NODE && !E::ALLOWS_ABSENT) };
         Self {
             nodes: List {
                 ast: items.ast,
@@ -423,6 +433,7 @@ impl ruff_text_size::Ranged for DictItem<'_> {
 type DictSlot = Option<AstNodeId<crate::kind::Expr>>;
 
 impl Element for DictSlot {
+    const ALLOWS_ABSENT: bool = true;
     type Item<'a> = Option<Expr<'a>>;
 
     #[inline]
@@ -690,6 +701,8 @@ impl Element for crate::FStringPart {
 /// A borrowed list whose stored descriptor is an eight-byte start and length.
 pub struct List<'a, E> {
     ast: &'a Ast,
+    // Safety invariant: for node elements, the interval is within `ast.extra`
+    // and each word satisfies the ListWord invariant for `E`.
     range: Interval,
     element: PhantomData<fn() -> E>,
 }
@@ -735,8 +748,9 @@ impl<'a, E: Element> List<'a, E> {
 
     /// # Safety
     ///
-    /// If `E::IS_NODE`, the interval must be in bounds for `ast.extra`, and
-    /// every word in the interval must be an in-bounds slot in `ast.nodes`.
+    /// If `E::IS_NODE`, the caller must ensure the interval is in bounds for
+    /// `ast.extra` and each word is an in-bounds slot in `ast.nodes`. Zero
+    /// requires `E::ALLOWS_ABSENT` and denotes an absent dictionary key.
     #[expect(unsafe_code)]
     pub(super) unsafe fn from_validated(ast: &'a Ast, word: u64) -> Self {
         Self {
@@ -876,6 +890,8 @@ impl<'a, E: Element> List<'a, E> {
 
 pub struct Iter<'a, E> {
     ast: &'a Ast,
+    // Safety invariant: a subslice of the validated list in `ast`. Advancing
+    // from either end can only remove words.
     words: &'a [u32],
     marker: PhantomData<E>,
 }
@@ -887,15 +903,6 @@ impl<E> Clone for Iter<'_, E> {
 }
 
 impl<'a, E: Element> Iter<'a, E> {
-    #[inline]
-    fn decode(&self, value: u32) -> E::Item<'a> {
-        E::read(ListWord {
-            ast: self.ast,
-            value,
-            element: PhantomData,
-        })
-    }
-
     pub fn next_if(&mut self, predicate: impl FnOnce(E::Item<'a>) -> bool) -> Option<E::Item<'a>> {
         let mut probe = self.clone();
         let item = probe.next()?;
@@ -941,8 +948,11 @@ impl<'a, E: Element> Iterator for Iter<'a, E> {
 
     #[inline]
     fn next(&mut self) -> Option<Self::Item> {
-        let value = *self.words.split_off_first()?;
-        Some(self.decode(value))
+        Some(E::read(ListWord {
+            ast: self.ast,
+            value: *self.words.split_off_first()?,
+            element: PhantomData,
+        }))
     }
 
     fn nth(&mut self, n: usize) -> Option<Self::Item> {
@@ -960,8 +970,11 @@ impl<'a, E: Element> Iterator for Iter<'a, E> {
 impl<E: Element> DoubleEndedIterator for Iter<'_, E> {
     #[inline]
     fn next_back(&mut self) -> Option<Self::Item> {
-        let value = *self.words.split_off_last()?;
-        Some(self.decode(value))
+        Some(E::read(ListWord {
+            ast: self.ast,
+            value: *self.words.split_off_last()?,
+            element: PhantomData,
+        }))
     }
 }
 
