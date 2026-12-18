@@ -12,7 +12,7 @@ use crate::registry::Rule;
 use crate::rules::flake8_type_checking::helpers::{
     quote_type_expression, quotes_are_unremovable, unquote_annotation_string,
 };
-use crate::{AlwaysFixableViolation, Fix, FixAvailability, Violation};
+use crate::{Fix, FixAvailability, Violation};
 
 /// ## What it does
 /// Checks if [PEP 613] explicit type aliases contain references to
@@ -138,14 +138,16 @@ impl Violation for UnquotedTypeAlias {
 #[violation_metadata(preview_since = "0.8.1", category = Category::Pedantic)]
 pub(crate) struct QuotedTypeAlias;
 
-impl AlwaysFixableViolation for QuotedTypeAlias {
+impl Violation for QuotedTypeAlias {
+    const FIX_AVAILABILITY: FixAvailability = FixAvailability::Sometimes;
+
     #[derive_message_formats]
     fn message(&self) -> String {
         "Remove quotes from type alias".to_string()
     }
 
-    fn fix_title(&self) -> String {
-        "Remove quotes".to_string()
+    fn fix_title(&self) -> Option<String> {
+        Some("Remove quotes".to_string())
     }
 }
 
@@ -293,7 +295,10 @@ pub(crate) fn quoted_type_alias(
         return;
     }
 
-    let edit = unquote_annotation_string(expr, annotation_expr, checker);
+    let Some(edit) = unquote_annotation_string(expr, annotation_expr, checker) else {
+        checker.report_diagnostic(QuotedTypeAlias, annotation_expr.range());
+        return;
+    };
     let range = edit.range();
     let mut diagnostic = checker.report_diagnostic(QuotedTypeAlias, range);
     if checker.comment_ranges().intersects(range) {

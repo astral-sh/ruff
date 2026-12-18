@@ -117,7 +117,11 @@ fn detect_indentation(tokens: &[Token], source: &str) -> Indentation {
             whitespace = after;
         }
 
-        Indentation(whitespace.to_string())
+        if whitespace.is_empty() {
+            Indentation::default()
+        } else {
+            Indentation(whitespace.to_string())
+        }
     } else {
         // If we can't find a logical indent token, search for a non-logical indent, to cover cases
         // like:
@@ -253,6 +257,14 @@ class FormFeedIndent:
         let parsed = parse_module(contents).unwrap();
         let stylist = Stylist::from_tokens(parsed.tokens(), contents);
         assert_eq!(stylist.indentation(), &Indentation(" ".to_string()));
+
+        // A formfeed at the beginning of an indented line resets the indentation.
+        let contents = "\nif True:\n\x0Cpass\n";
+        let parsed = parse_unchecked(contents, ParseOptions::from(Mode::Module));
+        assert_eq!(
+            Stylist::from_tokens(parsed.tokens(), contents).indentation(),
+            &Indentation::default()
+        );
     }
 
     #[test]

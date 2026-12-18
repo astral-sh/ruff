@@ -422,7 +422,15 @@ pub(crate) fn unquote_annotation_string(
     expr: &Expr,
     annotation_expr: &ast::ExprStringLiteral,
     checker: &Checker,
-) -> Edit {
+) -> Option<Edit> {
+    // Complex string annotations are parsed from a separate, zero-based token
+    // stream and then relocated into the source file. Their expression ranges
+    // therefore cannot be used with `checker.tokens()` to inspect parentheses.
+    // Skip the fix rather than mixing the two coordinate systems and panicking.
+    if checker.in_complex_string_type_definition() {
+        return None;
+    }
+
     let fix_string = annotation_expr.value.to_string();
 
     let fix_string = if (fix_string.contains('\n') || fix_string.contains('\r'))
@@ -445,7 +453,7 @@ pub(crate) fn unquote_annotation_string(
     } else {
         fix_string
     };
-    Edit::range_replacement(fix_string, annotation_expr.range())
+    Some(Edit::range_replacement(fix_string, annotation_expr.range()))
 }
 
 /// Filter out any [`Edit`]s that are completely contained by any other [`Edit`].

@@ -217,9 +217,12 @@ fn concatenate_strings(
     let opener_len = a_string_flags.opener_len();
     let closer_len = a_string_flags.closer_len();
 
-    let mut a_body =
-        Cow::Borrowed(&a_text[TextRange::new(opener_len, a_text.text_len() - closer_len)]);
-    let b_body = &b_text[TextRange::new(opener_len, b_text.text_len() - closer_len)];
+    let a_body_end = a_text.text_len().checked_sub(closer_len)?.to_usize();
+    let b_body_end = b_text.text_len().checked_sub(closer_len)?.to_usize();
+    let a_body_range = opener_len.to_usize()..a_body_end;
+    let b_body_range = opener_len.to_usize()..b_body_end;
+    let mut a_body = Cow::Borrowed(a_text.get(a_body_range)?);
+    let b_body = b_text.get(b_body_range)?;
 
     if !a_string_flags.is_raw_string() && matches!(b_body.bytes().next(), Some(b'0'..=b'7')) {
         normalize_ending_octal(&mut a_body);
@@ -268,4 +271,40 @@ fn has_odd_consecutive_backslashes(mut itr: impl Iterator<Item = u8>) -> bool {
         odd_backslashes = !odd_backslashes;
     }
     odd_backslashes
+}
+
+#[cfg(test)]
+mod tests {
+    use ruff_python_ast::token::TokenKind;
+    use ruff_python_parser::{Mode, ParseOptions, parse_unchecked};
+    use ruff_text_size::{Ranged, TextRange, TextSize};
+
+    use super::concatenate_strings;
+    use crate::Locator;
+
+    #[test]
+    fn skips_invalid_string_boundaries() {
+        let source = "\"☃\" \"x\"";
+        let parsed = parse_unchecked(source, ParseOptions::from(Mode::Module));
+        let strings: Vec<_> = parsed
+            .tokens()
+            .iter()
+            .filter(|token| token.kind() == TokenKind::String)
+            .collect();
+
+        let a_token = strings[0];
+        let b_token = strings[1];
+        let a_range = TextRange::new(a_token.start() + TextSize::from(1), a_token.end());
+
+        assert!(
+            concatenate_strings(
+                a_token,
+                b_token,
+                a_range,
+                b_token.range(),
+                &Locator::new(source),
+            )
+            .is_none()
+        );
+    }
 }

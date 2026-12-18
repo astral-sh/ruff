@@ -6,8 +6,8 @@ source: crates/ruff_linter/src/rules/flake8_type_checking/mod.rs
 +linter.preview = enabled
 
 --- Summary ---
-Removed: 2
-Added: 2
+Removed: 1
+Added: 1
 
 --- Removed ---
 TC010 Invalid string member in `X | Y`-style union type
@@ -19,21 +19,6 @@ TC010 Invalid string member in `X | Y`-style union type
    |                              ^^^^^
 17 |
 18 | x: ("int"  # TC010 (unsafe fix)
-   |
-help: Remove quotes
-
-
-TC010 Invalid string member in `X | Y`-style union type
-  --> TC010_2.py:21:25
-   |
-19 |       " | str" | None)
-20 |
-21 |   OldT = TypeVar("OldT", ("int"  # TC010 (unsafe fix)
-   |  _________________________^
-22 | |                         " | str" | None))
-   | |________________________________^
-23 |
-24 |   x: """int |
    |
 help: Remove quotes
 
@@ -57,26 +42,3 @@ help: Remove quotes
 16 + OldS = TypeVar('OldS', int | str, str)  # TC010
 17 |
    |
-
-
-TC010 [*] Invalid string member in `X | Y`-style union type
-  --> TC010_2.py:21:25
-   |
-19 |       " | str" | None)
-20 |
-21 |   OldT = TypeVar("OldT", ("int"  # TC010 (unsafe fix)
-   |  _________________________^
-22 | |                         " | str" | None))
-   | |________________________________^
-23 |
-24 |   x: """int |
-   |
-help: Remove quotes
-   |
-20 |
-   - OldT = TypeVar("OldT", ("int"  # TC010 (unsafe fix)
-   -                         " | str" | None))
-21 + OldT = TypeVar("OldT", (int | str | None))
-22 |
-   |
-note: This is an unsafe fix and may change runtime behavior

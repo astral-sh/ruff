@@ -509,6 +509,13 @@ impl<'a> Checker<'a> {
         }
     }
 
+    /// Returns whether the checker is traversing an annotation parsed from a
+    /// complex string literal.
+    pub(crate) fn in_complex_string_type_definition(&self) -> bool {
+        self.parsed_type_annotation
+            .is_some_and(|annotation| matches!(annotation.kind(), AnnotationKind::Complex))
+    }
+
     /// Returns the [`Tokens`] for the parsed source file.
     ///
     ///

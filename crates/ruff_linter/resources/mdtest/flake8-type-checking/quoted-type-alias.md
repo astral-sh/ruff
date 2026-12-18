@@ -176,14 +176,6 @@ error[TC008]: Remove quotes from type alias
 37 | |     ' | None')
    | |_____________^
 help: Remove quotes
-   |
-35 | # snapshot: quoted-type-alias
-   - n: TypeAlias = ('int'  # TC008 (fix removes comment currently)
-   -     ' | None')
-36 + n: TypeAlias = (int | None)
-37 | # snapshot: quoted-type-alias
-   |
-note: This is an unsafe fix and may change runtime behavior
 ```
 
 <!-- fmt:on -->
@@ -346,14 +338,6 @@ error[TC008]: Remove quotes from type alias
 59 | |     ' | None')
    | |_____________^
 help: Remove quotes
-   |
-57 | # snapshot: quoted-type-alias
-   - type N = ('int'  # TC008 (fix removes comment currently)
-   -     ' | None')
-58 + type N = (int | None)
-59 | class Baz:
-   |
-note: This is an unsafe fix and may change runtime behavior
 ```
 
 <!-- fmt:on -->
@@ -633,14 +617,6 @@ error[TC008]: Remove quotes from type alias
 40 | |         ' | None')
    | |_________________^
 help: Remove quotes
-   |
-38 |     # snapshot: quoted-type-alias
-   -     n: TypeAlias = ('int'  # TC008 (fix removes comment currently)
-   -         ' | None')
-39 +     n: TypeAlias = (int | None)
-40 |
-   |
-note: This is an unsafe fix and may change runtime behavior
 ```
 
 <!-- fmt:on -->
@@ -699,4 +675,14 @@ help: Remove quotes
 13 +     e: TypeAlias = Annotated[int, 1 + 2]  # TC008
 14 |     f: TypeAlias = "dict[str, int | None]"  # OK
    |
+```
+
+## Complex string annotations
+
+Complex string annotations are reported without attempting a fix that would mix
+the string's local token ranges with the source file's token ranges.
+
+```py
+# error: [quoted-type-alias]
+type Complex = """\nint # comment\n"""
 ```
