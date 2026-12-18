@@ -12,6 +12,7 @@ crates/ruff_python_formatter/resources/test/fixtures/ruff/docstring_code_example
 crates/ruff_python_formatter/tests/snapshots/format@docstring_code_examples_crlf.py.snap text eol=crlf
 
 # Context lines in preview diffs start with a space, even on empty or tab-indented lines.
+crates/ruff_python_formatter/resources/mdtest/blank_lines.md whitespace=-blank-at-eol
 crates/ruff_python_formatter/resources/mdtest/stub_files/blank_lines.md whitespace=-blank-at-eol
 
 # These examples contain blank lines with intentional spaces.
