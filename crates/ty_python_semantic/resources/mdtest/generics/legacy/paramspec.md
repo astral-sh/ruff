@@ -1416,7 +1416,7 @@ reveal_type(identity(1))
 ## Only some choices of a captured type variable are valid
 
 The callback returned by `make` must accept `True`. Both `int` and `float` work, but `str` does not.
-We choose `int`, the narrower of the two remaining choices.
+Without a default argument, we choose `int`, the narrower of the two remaining choices.
 
 ```py
 from typing import Callable, ParamSpec, TypeVar
@@ -1433,6 +1433,12 @@ def invoke(factory: Callable[P, Callable[[bool], R]], *args: P.args, **kwargs: P
 
 # revealed: int
 reveal_type(invoke(make))
+
+# TODO(#30566): Infer float. Only float accepts both True and the forwarded default.
+# revealed: int
+reveal_type(invoke(make, 1.5))
+# TODO(#30566): Report missing-union-attribute.
+invoke(make, 1.5).bit_length()
 ```
 
 ## A parameter list captured in one union member
