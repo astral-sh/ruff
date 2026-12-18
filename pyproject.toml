@@ -99,12 +99,15 @@ typeshed-formatting = [
 [tool.uv]
 no-build = true
 require-build-hashes = true
+# Exercise all uv preview features in our development workflows, including PEP 723 scripts.
+#
 # By default, uv records all `exclude-newer-package` exemptions in the lockfile for
 # every script in the repo, even when the corresponding package is not in the
-# lockfile for that script. This preview feature omits those entries, so changes
-# to unrelated exemptions don't cause script lockfiles to be updated when refreshed.
+# lockfile for that script. The `missing-exclude-newer-package-lock` preview feature
+# omits those entries, so changes to unrelated exemptions don't cause script
+# lockfiles to be updated when refreshed.
 # https://docs.astral.sh/uv/concepts/preview/#missing-exclude-newer-package-lock
-preview-features = ["build-dependency-hashes", "missing-exclude-newer-package-lock"]
+preview-features = true
 # The `missing-exclude-newer-package-lock` preview feature requires uv 0.12.10 or later.
 # Before uv 0.12.10, adding an unrelated `exclude-newer-package` exemption could
 # also cause uv to update a script's lockfile the next time the script was run,
