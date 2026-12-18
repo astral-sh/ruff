@@ -601,6 +601,7 @@ mod tests {
     #[test_case("cell_magic_in_string", true)]
     #[test_case("cell_magic_in_string_after_time", true)]
     #[test_case("stacked_cell_magics", false)]
+    #[test_case("stacked_cell_magics_cr", false)]
     #[test_case("automagic", false)]
     #[test_case("automagic_assignment", true)]
     #[test_case("automagics", false)]

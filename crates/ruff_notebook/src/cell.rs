@@ -1,6 +1,7 @@
 use std::fmt;
 use std::ops::{Deref, DerefMut};
 
+use ruff_source_file::{Line, UniversalNewlines};
 use ruff_text_size::{TextRange, TextSize};
 
 use crate::schema::{Cell, SourceValue};
@@ -73,24 +74,24 @@ impl Cell {
         // Ignore cells containing cell magic as they act on the entire cell
         // as compared to line magic which acts on a single line.
         !match source {
-            SourceValue::String(string) => Self::is_magic_cell(string.lines()),
+            SourceValue::String(string) => Self::is_magic_cell(string.universal_newlines()),
             // Jupyter joins chunks without separators. In `["%%capture ", "out\n", "%%bash\n"]`,
             // treating `out` as a separate line would stop the scan before `%%bash`.
-            // We can skip concatenation if every chunk except the last ends in a newline.
+            // We can skip concatenation if every chunk except the last ends in `\n`.
             SourceValue::StringArray(chunks)
                 if chunks.array_windows().any(|[s, _]| !s.ends_with('\n')) =>
             {
-                Self::is_magic_cell(chunks.concat().lines())
+                Self::is_magic_cell(chunks.concat().universal_newlines())
             }
-            SourceValue::StringArray(string_array) => {
-                Self::is_magic_cell(string_array.iter().flat_map(|chunk| chunk.lines()))
+            SourceValue::StringArray(chunks) => {
+                Self::is_magic_cell(chunks.iter().flat_map(|chunk| chunk.universal_newlines()))
             }
         }
     }
 
     /// Returns `true` if a cell should be ignored due to the use of cell magics.
-    fn is_magic_cell<'a>(lines: impl Iterator<Item = &'a str>) -> bool {
-        let mut lines = lines.peekable();
+    fn is_magic_cell<'a>(lines: impl Iterator<Item = Line<'a>>) -> bool {
+        let mut lines = lines.map(|line| line.as_str()).peekable();
 
         // Detect automatic line magics (automagic), which aren't supported by the parser. If a line
         // magic uses automagic, Jupyter doesn't allow following it with non-magic lines anyway, so
