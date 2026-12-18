@@ -79,7 +79,8 @@ aligned four-byte field points into extra data. The remaining inline fields can 
 eleven bytes. Each spilled field takes one or two four-byte words. The builder appends
 these words as a single record before inserting the row. Typed getters borrow the record
 as a fixed-size array, so reading a field needs no runtime bounds check. The generator
-derives the array length from the words the builder writes.
+derives the array length from the words the builder writes and checks that each field
+starts at its getter's offset, even when source order differs from declaration order.
 [Schema](ast.toml) · [Generator](generate.py)
 
 Only the row constructor writes the kind. The union and its members are private. Construction
@@ -115,9 +116,11 @@ the row holds the offset and length of the digits in the text buffer. Complex va
 use four extra words for the two floating-point components. Reading a number returns
 a value by copy. Only a large integer borrows its spelling from the arena.
 
-Identifiers with the same spelling
-share a four-byte index into the parse's name table. Each distinct spelling is a `Name` backed
-by `CharStr`, which stores short names inline. The parser emits unescaped literals from the source and
+Identifiers with the same spelling share a four-byte index into the parse's name table.
+The table stores distinct spellings in one string. Two consecutive offsets delimit each
+spelling. For example, `x` and `foo` share the buffer `"xfoo"` with offsets `[0, 1, 4]`.
+
+The parser emits unescaped literals from the source and
 decodes escaped literals before emitting them into the text or bytes buffer.
 A string literal expression stores both its list of tokens and the range of its decoded text.
 The text offset and a two-byte length fit beside the list in the row. Lengths of 65,535 bytes
@@ -139,13 +142,13 @@ A formatter can iterate the parts in either direction and read each token's kind
 
 The parser creates a row when it finishes a grammar production. In `left + right`, it emits the
 two names first and passes their slots to the binary expression's constructor. The parser's
-temporary `Node<T>` carries the kind, source range and a `BuildId<T>`. A build ID holds the same
-physical slot as a handle in a plain `u32`, so emitting a node and writing its slot into its
-parent need no nonzero check. The finished tree and consumers that retain a node use `AstNodeId<T>`.
+temporary `Node<T>` carries the kind, source range and a `BuildId<T>`. A build ID holds the
+physical slot in a plain `u32`. The finished tree and consumers that retain a node use `AstNodeId<T>`.
 
 Before appending a parent such as `left + right`, the builder checks that both operand
-IDs resolve to rows in the destination arena. It also checks list references and interned
-name IDs when storing them. Children precede their parents, and a rewind restores the
+IDs resolve to nonzero slots in the destination arena. It also checks list references and
+interned name IDs when storing them. Only optional children and missing dictionary keys
+can use slot zero. Children precede their parents, and a rewind restores the
 column lengths together. A getter on a borrowed row can therefore follow a stored ID
 without repeating the bounds check. `Ast::view` checks the slot and kind when a caller
 supplies an ID. [Builder invariants](src/flat/mod.rs)
