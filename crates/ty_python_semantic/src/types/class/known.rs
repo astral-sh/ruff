@@ -120,6 +120,9 @@ pub enum KnownClass {
     /// `django.forms.models.ModelForm`
     DjangoModelForm,
 
+    /// `rest_framework.serializers.ModelSerializer`
+    DjangoModelSerializer,
+
     /// `enum.auto`
     Auto,
     /// `enum.Enum`
@@ -450,6 +453,7 @@ impl KnownClass {
             | Self::DjangoDateField
             | Self::DjangoForeignKey
             | Self::DjangoModelForm
+            | Self::DjangoModelSerializer
             | Self::FactoryMetaClass
             | Self::PydanticBaseModel
             | Self::PydanticBaseSettings
@@ -599,6 +603,7 @@ impl KnownClass {
             | Self::DjangoDateField
             | Self::DjangoForeignKey
             | Self::DjangoModelForm
+            | Self::DjangoModelSerializer
             | Self::FactoryMetaClass
             | Self::PydanticBaseModel
             | Self::PydanticBaseSettings
@@ -690,6 +695,7 @@ impl KnownClass {
             Self::DjangoForeignKey => Properties::empty(),
             Self::DjangoModel => Properties::empty(),
             Self::DjangoModelForm => Properties::empty(),
+            Self::DjangoModelSerializer => Properties::empty(),
             Self::Enum => Properties::empty(),
             Self::EnumProperty => Properties::empty(),
             Self::EnumType => Properties::empty(),
@@ -937,6 +943,7 @@ impl KnownClass {
             Self::DjangoDateField => "DateField",
             Self::DjangoForeignKey => "ForeignKey",
             Self::DjangoModelForm => "ModelForm",
+            Self::DjangoModelSerializer => "ModelSerializer",
             Self::FactoryMetaClass => "FactoryMetaClass",
             Self::PydanticBaseModel => "BaseModel",
             Self::PydanticBaseSettings => "BaseSettings",
@@ -1393,6 +1400,7 @@ impl KnownClass {
             Self::DjangoField | Self::DjangoDateField => KnownModule::DjangoDbModelsFields,
             Self::DjangoForeignKey => KnownModule::DjangoDbModelsFieldsRelated,
             Self::DjangoModelForm => KnownModule::DjangoFormsModels,
+            Self::DjangoModelSerializer => KnownModule::RestFrameworkSerializers,
             Self::FactoryMetaClass => KnownModule::FactoryBase,
             Self::PydanticBaseModel => KnownModule::PydanticMain,
             Self::PydanticBaseSettings | Self::PydanticSettingsConfigDict => {
@@ -1532,6 +1540,7 @@ impl KnownClass {
             "TestCase" => &[Self::UnittestTestCase],
             "Model" => &[Self::DjangoModel],
             "ModelForm" => &[Self::DjangoModelForm],
+            "ModelSerializer" => &[Self::DjangoModelSerializer],
             "BaseModel" => &[Self::PydanticBaseModel],
             "BaseSettings" => &[Self::PydanticBaseSettings],
             "ConfigDict" => &[Self::PydanticConfigDict],
@@ -1650,6 +1659,7 @@ impl KnownClass {
             | Self::DjangoDateField
             | Self::DjangoForeignKey
             | Self::DjangoModelForm
+            | Self::DjangoModelSerializer
             | Self::FactoryMetaClass
             | Self::PydanticBaseModel
             | Self::PydanticBaseSettings
