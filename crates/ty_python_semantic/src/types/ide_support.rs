@@ -216,6 +216,14 @@ impl<'a> ImplementationsFinder<'a> {
         }
     }
 
+    /// Returns whether project files need to be scanned for subclasses that override the member.
+    ///
+    /// A `super()` receiver names one exact member, so a finder built only from `super()` has no
+    /// roots and nothing to scan for.
+    pub fn searches_subclasses(&self) -> bool {
+        !self.roots.is_empty()
+    }
+
     /// Creates a member-family finder for roots that resolve the member through their MRO.
     ///
     /// `resolved_definitions` are already-resolved members, such as one found through `super()`, that don't need a subclass search.
