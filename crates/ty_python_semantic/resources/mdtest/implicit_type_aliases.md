@@ -3232,6 +3232,40 @@ def invalid() -> Root:
     return (1, None, (None, ((("bad", None, None), None),)))  # error: [invalid-explicit-return]
 ```
 
+### Imported mutually recursive generic aliases
+
+Importing one of several mutually recursive generic aliases starts inference at that alias. The
+other aliases still have their initial placeholder types at first. These placeholders must not be
+treated as invalid cycles, or the inferred types grow without bound.
+
+`json_types.py`:
+
+```py
+from typing import Sequence, TypeVar, Union
+
+T = TypeVar("T")
+Value = Union["DictOf[T]", "SeqOf[T]", T]
+DictOf = dict[str, Value[T]]
+SeqOf = Sequence[Value[T]]
+```
+
+`main.py`:
+
+```py
+from json_types import DictOf, SeqOf
+
+def inspect(d: DictOf[int], s: SeqOf[bytes]):
+    reveal_type(d)  # revealed: dict[str, Value[int]]
+    reveal_type(d["key"])  # revealed: Value[int]
+    reveal_type(s[0])  # revealed: Value[bytes]
+
+def valid() -> DictOf[int]:
+    return {"a": 1, "b": {"c": [2, 3]}}
+
+def invalid() -> DictOf[int]:
+    return {"a": 1.5}  # error: [invalid-explicit-return]
+```
+
 ### Shared references with changing type arguments
 
 Each alias binds its own type parameter. Traversing a branch wraps that parameter in a list, whether

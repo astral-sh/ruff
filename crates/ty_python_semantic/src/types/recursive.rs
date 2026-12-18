@@ -426,12 +426,18 @@ impl<'db> RecursiveType<'db> {
             }
             false
         });
+        let latest = latest.into_inner();
+        // Another query's seed `μa. a` stands in for a body that is still being inferred.
+        // It is not an unguarded cycle: a later iteration will import the inferred body.
+        let has_pending_seed = latest.iter().any(|(cycle, (graph, index))| {
+            *cycle != self.cycle(db) && graph.nodes(db)[*index].iteration == 0
+        });
         let builder = RecursiveTypeGraphBuilder {
             cycle: self.cycle(db),
             referenced: Cell::new(false),
             nodes: RefCell::new(vec![self.graph(db).nodes(db)[self.index(db)]]),
             imported: RefCell::default(),
-            latest: latest.into_inner(),
+            latest,
         };
         let body = original.apply_type_mapping_impl(
             db,
@@ -451,7 +457,7 @@ impl<'db> RecursiveType<'db> {
             original
         };
         // An earlier recovery can leave an unguarded cycle even without references to bind.
-        if result.has_unguarded_alias_cycle(db) {
+        if !has_pending_seed && result.has_unguarded_alias_cycle(db) {
             Type::divergent_alias(self.cycle(db).0)
         } else {
             result
