@@ -4670,6 +4670,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "ty_lint_rules"
+version = "0.0.0"
+dependencies = [
+ "ty_linter",
+ "ty_python_semantic",
+]
+
+[[package]]
+name = "ty_linter"
+version = "0.0.0"
+dependencies = [
+ "ruff_db",
+ "ruff_python_ast",
+ "ruff_text_size",
+ "ty_python_core",
+ "ty_python_semantic",
+]
+
+[[package]]
 name = "ty_module_resolver"
 version = "0.0.25"
 dependencies = [
