@@ -7228,6 +7228,250 @@ def example(output: list[Literal["a", "b"]]):
     run: Callable[[Wrap], None] = make_runner("a", output, lambda item: output.append(item))
 ```
 
+## Inferring both ends of a callable
+
+When a wrapper returns the result of a generic callback, the inputs we infer for the wrapper can
+also constrain its return type.
+
+```py
+from collections.abc import Callable
+
+def identity[T](x: T) -> T:
+    return x
+
+def consume(x: int) -> None: ...
+def decorate[T, R](sink: Callable[[T], None], fn: Callable[[T], R], default: R) -> Callable[[T], R]:
+    def wrapped(x: T) -> R:
+        sink(x)
+        try:
+            return fn(x)
+        except ValueError:
+            return default
+    return wrapped
+
+def check(default: str):
+    # Passing identity requires T ≤ R. If we choose int for T, then R must
+    # include both the int returned by identity and the str default.
+    wrapped = decorate(consume, identity, default)
+    # revealed: (int, /) -> int | str
+    reveal_type(wrapped)
+```
+
+Using a type alias for the input should give us the same return type.
+
+```py
+type Number = int
+
+def consume_number(x: Number) -> None: ...
+def check_alias(default: str):
+    wrapped = decorate(consume_number, identity, default)
+    # revealed: int | str
+    reveal_type(wrapped(1))
+    wrapped(1).upper()  # error: [missing-union-attribute]
+```
+
+When the wrapper passes the same argument to two callbacks, the argument must satisfy both
+callbacks' parameter types. This includes any upper bound on a callback's typevar.
+
+```py
+def log(x: object) -> None: ...
+def nonnegative[V: int](x: V) -> V:
+    if x < 0:
+        raise ValueError
+    return x
+
+# log accepts any object, but nonnegative requires an integer. Choosing int
+# for both T and R also accommodates the default.
+# TODO(#29027): Accept this call and infer (int, /) -> int.
+checked = decorate(log, nonnegative, 0)  # error: [invalid-argument-type]
+# revealed: (object, /) -> object
+reveal_type(checked)
+checked(1)
+```
+
+The same applies to a callback's declared constraints.
+
+```py
+def twice[V: (int, str)](x: V) -> V:
+    return x + x
+
+# Only integers and strings satisfy the constraints on the input to twice.
+doubled = decorate(log, twice, 0)
+# revealed: (object, /) -> object
+reveal_type(doubled)
+# TODO(#29027): Reject this call. Neither choice for V allows None.
+doubled(None)
+```
+
+Restricting the callback's return type can also limit which inputs the wrapper accepts.
+
+```py
+def consume_text(x: str) -> None: ...
+def ratio[T, N: (int, float)](sink: Callable[[T], None], fn: Callable[[T], N]) -> Callable[[T], tuple[int, int]]:
+    def wrapped(x: T) -> tuple[int, int]:
+        sink(x)
+        return fn(x).as_integer_ratio()
+    return wrapped
+
+# Passing identity requires T ≤ N. Neither int nor float allows T to be str.
+wrapped = ratio(consume_text, identity)
+wrapped("text")  # error: [invalid-argument-type]
+```
+
+The same restriction applies when two inputs independently constrain the result of the callback.
+
+```py
+def first[T](x: T, y: T) -> T:
+    return x
+
+def consume_pair(x: str, y: str) -> None: ...
+def pair_ratio[X, Y, N: (int, float)](sink: Callable[[X, Y], None], fn: Callable[[X, Y], N]) -> Callable[[X, Y], tuple[int, int]]:
+    def wrapped(x: X, y: Y) -> tuple[int, int]:
+        sink(x, y)
+        return fn(x, y).as_integer_ratio()
+    return wrapped
+
+# Passing first requires X ≤ N and Y ≤ N.
+pair = pair_ratio(consume_pair, first)
+# error: [invalid-argument-type]
+# error: [invalid-argument-type]
+pair("a", "b")
+```
+
+Conversely, a callback can constrain both outputs. Widening the outputs to accommodate a fallback
+must still respect the declared choices for the input.
+
+```py
+def duplicate[T](value: T) -> tuple[T, T]:
+    return value, value
+
+def nonnegative_pair[X, Y, N: (int, float)](fn: Callable[[N], tuple[X, Y]], fallback: tuple[X, Y]) -> Callable[[N], tuple[X, Y]]:
+    def wrapped(value: N) -> tuple[X, Y]:
+        return fn(value) if value >= 0 else fallback
+    return wrapped
+
+def check_pair(fallback: tuple[object, object]) -> None:
+    # Passing duplicate requires N ≤ X and N ≤ Y.
+    pair = nonnegative_pair(duplicate, fallback)
+    pair(1)  # ok
+    pair("a")  # error: [invalid-argument-type]
+```
+
+## Chaining generic callbacks
+
+When we pass the result of each callback to the next, we need a specialization of each callback that
+works for both its input and its output.
+
+```py
+from collections.abc import Callable
+
+def identity[T](x: T) -> T:
+    return x
+
+def pipe[A: (str, object), B: str | bytes, C](x: A, f: Callable[[A], B], g: Callable[[B], C], h: Callable[[C], bytes]) -> bytes:
+    return h(g(f(x)))
+
+pipe("ok", identity, identity, str.encode)  # ok
+# TODO: Reject this call. Both identity calls pass the bytes through unchanged,
+# so str.encode receives bytes. No specialization satisfies bytes ≤ A ≤ B ≤ C ≤ str.
+pipe(b"no", identity, identity, str.encode)
+```
+
+## Independent constrained callbacks
+
+When we pass in independent callbacks, which use different unrelated typevars, the solution we
+choose for one cannot affect the solution we choose for the others. We should be able to solve them
+independently, and not have to check all combinations of per-callback solutions.
+
+```py
+from collections.abc import Callable
+
+def identity[X](x: X) -> X:
+    return x
+
+def wrap[
+    W,
+    A: (int, str, bytes, tuple[()]),
+    B: (int, str, bytes, tuple[()]),
+    C: (int, str, bytes, tuple[()]),
+    D: (int, str, bytes, tuple[()]),
+    E: (int, str, bytes, tuple[()]),
+    R,
+    S,
+    T,
+    U,
+    V,
+](
+    x: W,
+    cb0: Callable[[A], R],
+    cb1: Callable[[B], S],
+    cb2: Callable[[C], T],
+    cb3: Callable[[D], U],
+    cb4: Callable[[E], V],
+) -> W:
+    return x
+
+# Each callback has four possible input types. The choice for one callback has no bearing
+# on the others or on the return type of `wrap`, which depends only on `x`.
+#
+# TODO: Infer Literal[42]. Projecting the Cartesian product of the callbacks' choices
+# exhausts the type-term budget and loses the solution for W.
+# revealed: Unknown
+reveal_type(wrap(42, identity, identity, identity, identity, identity))
+```
+
+## Merging specializations of a constrained type variable
+
+When two parameters share a constrained typevar, we need a single choice that works for both
+arguments. Taking the union of the choices for each parameter independently loses that relationship.
+
+```py
+from collections.abc import Callable
+
+def identity[V](value: V) -> V:
+    return value
+
+def combine[T: (int, str), R](fn: Callable[[T], R], default: R) -> Callable[[T, T], R]:
+    def run(x: T, y: T) -> R:
+        try:
+            return fn(x + y)
+        except ValueError:
+            return default
+    return run
+
+def check(default: int) -> None:
+    # We can add two integers or concatenate two strings. The inferred
+    # signature also lets us mix the two.
+    add = combine(identity, default)
+    # revealed: (int | str, int | str, /) -> int | str
+    reveal_type(add)
+    add(1, 2)  # ok
+    # TODO(ty#4903): Reject this call. No specialization of T accepts both arguments.
+    add(1, "x")
+```
+
+When a factory specializes a typevar for a closure, that choice must hold across calls to the same
+closure. The closure can save a value from one call and use it in the next.
+
+```py
+def combine_with_first[T: (int, str), R](fn: Callable[[T], R], default: R) -> Callable[[T], R]:
+    first: list[T] = []
+
+    def run(x: T) -> R:
+        first.append(x)
+        return fn(first[0] + x)
+    return run
+
+def check_closure(default: int) -> None:
+    add = combine_with_first(identity, default)
+    # revealed: (int | str, /) -> int | str
+    reveal_type(add)
+    add(1)  # ok
+    # TODO(ty#4903): Reject this call. The closure saved 1 on the first call, so this
+    # call tries to evaluate 1 + "b".
+    add("b")
+```
+
 ## Related type parameters in higher-order functions
 
 Both declaration orders preserve the output bound when the input tuple is empty.

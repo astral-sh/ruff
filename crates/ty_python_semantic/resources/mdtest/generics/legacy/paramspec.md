@@ -1388,6 +1388,151 @@ reveal_type(without_first(wrapped))  # revealed: (value: str) -> None
 reveal_type(without_first(Callback(original)))  # revealed: (value: str) -> None
 ```
 
+## Preserving a constrained type variable through a `ParamSpec` decorator
+
+When a decorator preserves a generic function's parameters, callers should still be able to
+specialize the function's constrained typevar. That choice should carry through to the return type,
+even if the decorator changes it.
+
+```py
+from typing import Callable, ParamSpec, TypeVar
+
+P = ParamSpec("P")
+R = TypeVar("R")
+T = TypeVar("T", int, str)
+
+def decorate(fn: Callable[P, R]) -> Callable[P, R | None]:
+    return fn
+
+@decorate
+def identity(value: T) -> T:
+    return value
+
+# revealed: [T](value: T) -> T | None
+reveal_type(identity)
+# The argument selects int for T, and the decorator adds None to the return type.
+# revealed: int | None
+reveal_type(identity(1))
+```
+
+## Only some choices of a captured type variable are valid
+
+When we forward arguments to a generic factory and call the resulting callback, both calls can
+constrain the same typevar. We need to consider the forwarded arguments before choosing among the
+specializations that work for the callback.
+
+```py
+from typing import Callable, ParamSpec, TypeVar
+
+P = ParamSpec("P")
+R = TypeVar("R")
+T = TypeVar("T", int, float, str)
+
+def make(default: T | None = None) -> Callable[[T], T]:
+    return lambda value: value if default is None else default
+
+def invoke(factory: Callable[P, Callable[[bool], R]], *args: P.args, **kwargs: P.kwargs) -> R:
+    return factory(*args, **kwargs)(True)
+
+# The callback must accept True. This rules out str. With no default to
+# consider, we choose int, the narrower of the two remaining choices.
+# revealed: int
+reveal_type(invoke(make))
+
+# TODO(#30566): Infer float. Only float accepts both True and the forwarded default.
+# revealed: int
+reveal_type(invoke(make, 1.5))
+# TODO(#30566): Report missing-union-attribute.
+invoke(make, 1.5).bit_length()
+```
+
+## A parameter list captured in one union member
+
+When we match a generic callable against a union, a `ParamSpec` in one union member can capture the
+parameter list that binds a typevar. We still need to specialize that typevar when matching against
+a union member that doesn't capture it.
+
+```py
+from typing import Callable, Generic, ParamSpec, TypeVar, overload
+
+P = ParamSpec("P")
+Q = ParamSpec("Q")
+R = TypeVar("R")
+T = TypeVar("T", str, bytes)
+V = TypeVar("V")
+
+class Echo:
+    def __call__(self, value: T) -> T:
+        return value
+
+@overload
+def as_callback(value: Callable[Q, V]) -> Callable[Q, V]: ...
+@overload
+def as_callback(value: V) -> Callable[[], V]: ...
+def as_callback(value: object) -> Callable[..., object]:
+    return value if callable(value) else lambda: value
+
+class Registry(Generic[P, R]):
+    def __init__(self, adapt: Callable[[Echo], Callable[P, str] | Callable[..., R]]) -> None: ...
+    def record(self, value: R) -> None: ...
+
+# as_callback passes the Echo instance through unchanged. In Callable[P, str],
+# P captures the parameter list that binds T. In Callable[..., R], we need
+# R to include both str and bytes so we can record either result of __call__.
+registry = Registry(as_callback)
+registry.record("text")  # ok
+registry.record(b"data")  # ok
+registry.record(42)  # error: [invalid-argument-type]
+```
+
+## Calling and registering the same generic function
+
+Passing a generic function to another function can let a `ParamSpec` capture its parameter list.
+When we also call the generic function, we still need to specialize its typevars for that call.
+
+```py
+from typing import Callable, Generic, ParamSpec, TypeVar
+
+F = TypeVar("F")
+P = ParamSpec("P")
+Q = ParamSpec("Q")
+A = ParamSpec("A")
+V = TypeVar("V")
+R = TypeVar("R")
+T = TypeVar("T", int, float)
+
+class Registry(Generic[Q, V]):
+    def __call__(self, fn: Callable[Q, V]) -> None: ...
+
+class Task(Generic[P, R]):
+    def __init__(self, fn: Callable[P, R]) -> None:
+        self.fn = fn
+
+    def run(
+        self,
+        item: F,
+        factory: Callable[A, Callable[[F], None]],
+        /,
+        *args: P.args,
+        **kwargs: P.kwargs,
+    ) -> tuple[R, Callable[A, None]]:
+        def register(*args: A.args, **kwargs: A.kwargs) -> None:
+            factory(*args, **kwargs)(item)
+
+        return self.fn(*args, **kwargs), register
+
+def identity(value: T) -> T:
+    return value
+
+task = Task(identity)
+# We pass task.fn itself as the item to register. Registry's Q captures the
+# parameter list that binds T, but task.run also calls task.fn(1). Both int
+# and float accept 1, so we should infer the narrower int for that call.
+result, register = task.run(task.fn, Registry, 1)
+# revealed: int
+reveal_type(result)
+```
+
 ## Registering a wrapper that forwards to its callback
 
 The first argument of `invoke` is a callback. Its remaining parameters and its return type match
