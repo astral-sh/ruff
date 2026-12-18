@@ -648,7 +648,7 @@ impl SemanticDb for ProjectDatabase {
     }
 
     fn lint_registry(&self) -> &LintRegistry {
-        ty_python_semantic::default_lint_registry()
+        ty_lint_rules::default_lint_registry()
     }
 
     fn analysis_settings(&self, file: File) -> &AnalysisSettings {
@@ -926,7 +926,7 @@ pub(crate) mod testing {
         }
 
         fn lint_registry(&self) -> &LintRegistry {
-            ty_python_semantic::default_lint_registry()
+            ty_lint_rules::default_lint_registry()
         }
 
         fn analysis_settings(&self, file: ruff_db::files::File) -> &AnalysisSettings {

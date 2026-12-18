@@ -12,7 +12,7 @@ use regex::{Captures, Regex};
 use rustc_hash::FxHashMap;
 
 use ruff_db::diagnostic::LintName;
-use ty_python_semantic::default_lint_registry;
+use ty_lint_rules::default_lint_registry;
 use ty_python_semantic::lint::{LintId, LintStatus};
 
 use crate::ROOT_DIR;

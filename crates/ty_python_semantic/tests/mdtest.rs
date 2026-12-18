@@ -27,7 +27,7 @@ fn lint_doc(fixture_path: &Utf8Path, content: String) -> datatest_stable::Result
     let rule_name = fixture_path
         .file_stem()
         .ok_or_else(|| anyhow!("Expected fixture path to have a file stem"))?;
-    let rule = ty_python_semantic::default_lint_registry()
+    let rule = ty_lint_rules::default_lint_registry()
         .get(rule_name)
         .map_err(|err| anyhow!("Expected `{rule_name}` to name a lint rule: {err}"))?;
 
