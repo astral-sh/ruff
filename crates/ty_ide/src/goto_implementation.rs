@@ -83,13 +83,17 @@ pub fn goto_implementation(
     let source_file = file.file(db);
     let program = file.program(db);
 
-    let mut candidate_files: Vec<File> = db
-        .project()
-        .files(db)
-        .iter()
-        .filter(|candidate| *candidate != source_file)
-        .collect();
-    candidate_files.push(source_file);
+    let mut candidate_files: Vec<File> = Vec::new();
+
+    if finder.searches_subclasses() {
+        candidate_files = db
+            .project()
+            .files(db)
+            .iter()
+            .filter(|candidate| *candidate != source_file)
+            .collect();
+        candidate_files.push(source_file);
+    }
 
     let batches = candidate_files
         .into_par_iter()
@@ -768,6 +772,261 @@ mod tests {
         8 |     def speak(cls): ...
           |         -----
         ");
+    }
+
+    #[test]
+    fn implementation_super_parent_method() {
+        let test = cursor_test(
+            r#"
+            class Base:
+                def run(self): ...
+
+            class Child(Base):
+                def run(self):
+                    super().ru<CURSOR>n()
+
+            class GrandChild(Child):
+                def run(self): ...
+            "#,
+        );
+
+        assert_snapshot!(test.goto_implementation(), @"
+        info[goto-implementation]: Go to implementation
+         --> main.py:7:17
+          |
+        7 |         super().run()
+          |                 ^^^ Clicking here
+        info: Found 1 implementation
+         --> main.py:3:9
+          |
+        3 |     def run(self): ...
+          |         ---
+        ");
+    }
+
+    #[test]
+    fn implementation_super_skips_class_without_member() {
+        let test = cursor_test(
+            r#"
+            class Base:
+                def run(self): ...
+
+            class Middle(Base):
+                pass
+
+            class Child(Middle):
+                def run(self):
+                    super().ru<CURSOR>n()
+            "#,
+        );
+
+        assert_snapshot!(test.goto_implementation(), @"
+        info[goto-implementation]: Go to implementation
+          --> main.py:10:17
+           |
+        10 |         super().run()
+           |                 ^^^ Clicking here
+        info: Found 1 implementation
+         --> main.py:3:9
+          |
+        3 |     def run(self): ...
+          |         ---
+        ");
+    }
+
+    #[test]
+    fn implementation_super_generic_subclass() {
+        let test = cursor_test(
+            r#"
+            class Base:
+                def run(self): ...
+
+            class Child[T](Base):
+                def run(self):
+                    super().ru<CURSOR>n()
+            "#,
+        );
+
+        assert_snapshot!(test.goto_implementation(), @"
+        info[goto-implementation]: Go to implementation
+         --> main.py:7:17
+          |
+        7 |         super().run()
+          |                 ^^^ Clicking here
+        info: Found 1 implementation
+         --> main.py:3:9
+          |
+        3 |     def run(self): ...
+          |         ---
+        ");
+    }
+
+    #[test]
+    fn implementation_super_callable_assignment() {
+        let test = cursor_test(
+            r#"
+            class Runner:
+                def __call__(self): ...
+
+            class Base:
+                run = Runner()
+
+            class Child(Base):
+                def go(self):
+                    super().ru<CURSOR>n()
+            "#,
+        );
+
+        assert_snapshot!(test.goto_implementation(), @"
+        info[goto-implementation]: Go to implementation
+          --> main.py:10:17
+           |
+        10 |         super().run()
+           |                 ^^^ Clicking here
+        info: Found 1 implementation
+         --> main.py:6:5
+          |
+        6 |     run = Runner()
+          |     ---
+        ");
+    }
+
+    #[test]
+    fn implementation_super_overloaded_method() {
+        let test = cursor_test(
+            r#"
+            from typing import overload
+
+            class Base:
+                @overload
+                def run(self, x: int) -> int: ...
+                @overload
+                def run(self, x: str) -> str: ...
+                def run(self, x: int | str) -> int | str:
+                    return x
+
+            class Child(Base):
+                def go(self):
+                    super().ru<CURSOR>n(1)
+            "#,
+        );
+
+        assert_snapshot!(test.goto_implementation(), @"
+        info[goto-implementation]: Go to implementation
+          --> main.py:14:17
+           |
+        14 |         super().run(1)
+           |                 ^^^ Clicking here
+        info: Found 1 implementation
+         --> main.py:9:9
+          |
+        9 |     def run(self, x: int | str) -> int | str:
+          |         ---
+        ");
+    }
+
+    #[test]
+    fn implementation_super_property_read() {
+        let test = cursor_test(
+            r#"
+            class Base:
+                @property
+                def value(self) -> int: ...
+
+                @value.setter
+                def value(self, new: int) -> None: ...
+
+            class Child(Base):
+                def go(self):
+                    super().va<CURSOR>lue
+            "#,
+        );
+
+        assert_snapshot!(test.goto_implementation(), @"
+        info[goto-implementation]: Go to implementation
+          --> main.py:11:17
+           |
+        11 |         super().value
+           |                 ^^^^^ Clicking here
+        info: Found 1 implementation
+         --> main.py:4:9
+          |
+        4 |     def value(self) -> int: ...
+          |         -----
+        ");
+    }
+
+    #[test]
+    fn implementation_super_property_write_is_unsupported() {
+        let test = cursor_test(
+            r#"
+            class Base:
+                @property
+                def value(self) -> int: ...
+
+                @value.setter
+                def value(self, new: int) -> None: ...
+
+            class Child(Base):
+                def go(self):
+                    super().va<CURSOR>lue = 1
+            "#,
+        );
+
+        assert_snapshot!(test.goto_implementation(), @"No goto target found");
+    }
+
+    #[test]
+    fn implementation_super_constrained_typevar_receiver_deduplicates() {
+        let test = cursor_test(
+            r#"
+            class Root:
+                def run(self): ...
+
+            class Other(Root):
+                def run(self): ...
+
+            class Base(Root): ...
+            class A(Base): ...
+            class B(Base, Other): ...
+            class C(Base): ...
+
+            def f[T: (A, B, C)](x: T):
+                super(Base, x).ru<CURSOR>n()
+            "#,
+        );
+
+        assert_snapshot!(test.goto_implementation(), @"
+        info[goto-implementation]: Go to implementation
+          --> main.py:14:20
+           |
+        14 |     super(Base, x).run()
+           |                    ^^^ Clicking here
+        info: Found 2 implementations
+         --> main.py:3:9
+          |
+        3 |     def run(self): ...
+          |         ---
+        4 |
+        5 | class Other(Root):
+        6 |     def run(self): ...
+          |         ---
+        ");
+    }
+
+    #[test]
+    fn implementation_super_dynamic_base_is_unsupported() {
+        let test = cursor_test(
+            r#"
+            from typing import Any
+
+            class Child(Any):
+                def go(self):
+                    super().ru<CURSOR>n()
+            "#,
+        );
+
+        assert_snapshot!(test.goto_implementation(), @"No goto target found");
     }
 
     #[test]
