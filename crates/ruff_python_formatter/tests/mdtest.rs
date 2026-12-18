@@ -1,7 +1,7 @@
 use anyhow::Context;
 use datatest_stable::Utf8Path;
 use mdtest::parser;
-use mdtest::{Failure, Fixture, SnapshotEntry};
+use mdtest::{Failure, Fixture, SnapshotEntry, SnapshotError};
 use ruff_db::diagnostic::render::{FullRenderer, Renderer};
 use ruff_db::diagnostic::{Diagnostic, DisplayDiagnosticConfig, DummyFileResolver};
 use ruff_db::panic::catch_unwind;
@@ -74,7 +74,11 @@ fn check_example(
     } else {
         snapshot.assert_matches(&output)
     };
-    result.map_err(Failure::from)
+    result.map_err(|error| match error {
+        SnapshotError::Missing(missing) => missing.diff_from(input),
+        SnapshotError::Unexpected(unexpected) => unexpected.diff_to(input),
+        other => other.into(),
+    })
 }
 
 fn format_example(path: &Utf8Path, input: &str, options: &PyFormatOptions) -> String {

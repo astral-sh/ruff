@@ -13,6 +13,8 @@ pub struct Failure {
     /// Optional diff that is shown alongside the error message.
     /// The tuple represents the (expected, actual) values for the diff.
     diff: Option<(String, String)>,
+    /// Guidance shown after the diff.
+    help: Option<String>,
 }
 
 impl Failure {
@@ -21,6 +23,7 @@ impl Failure {
         Self {
             message: message.to_string(),
             diff: None,
+            help: None,
         }
     }
 
@@ -28,7 +31,7 @@ impl Failure {
         &self.message
     }
 
-    fn diff(&self) -> Option<(&str, &str)> {
+    pub(super) fn diff(&self) -> Option<(&str, &str)> {
         self.diff
             .as_ref()
             .map(|(expected, actual)| (expected.as_str(), actual.as_str()))
@@ -36,6 +39,11 @@ impl Failure {
 
     pub(super) fn with_diff(mut self, expected: String, actual: String) -> Self {
         self.diff = Some((expected, actual));
+        self
+    }
+
+    pub(super) fn with_help(mut self, help: String) -> Self {
+        self.help = Some(help);
         self
     }
 }
@@ -77,11 +85,16 @@ impl OutputFormat {
         if let Some((expected, actual)) = failure.diff() {
             let _ = render_diff(assertion_buf, expected, actual);
         }
+        if let Some(help) = &failure.help {
+            let _ = writeln!(assertion_buf, "{help}");
+        }
         if matches!(self, Self::GitHub) {
-            println!(
-                "::error file={file},line={line}::{prefix}{message}",
-                message = failure.message()
-            );
+            let message = failure.message();
+            if let Some(help) = &failure.help {
+                println!("::error file={file},line={line}::{prefix}{message} {help}");
+            } else {
+                println!("::error file={file},line={line}::{prefix}{message}");
+            }
         }
     }
 
