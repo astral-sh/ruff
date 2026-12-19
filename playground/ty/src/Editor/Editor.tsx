@@ -368,10 +368,12 @@ class PlaygroundServer
         ),
         documentation: completion.documentation,
         detail: completion.detail,
-        // TODO(micha): It's unclear why this field is required for monaco but not VS Code.
-        //  and omitting it works just fine? The LSP doesn't expose this information right now
-        //  which is why we go with undefined for now.
-        range: undefined as any,
+        // Without a range, Monaco replaces only the part of the name before
+        // the cursor, so `m<CURSOR>in` would become `maxin`.
+        range:
+          completion.range == null
+            ? (undefined as any)
+            : tyRangeToMonacoRange(completion.range),
       })),
     };
   }
