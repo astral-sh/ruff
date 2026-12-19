@@ -327,12 +327,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 self.check_fixed_length_tuple_vs_tuple_spec(db, source, target.tuple(db))
             }
             // With no fixed elements, the bottom segment alone is below every tuple.
-            Tuple::Variable(source)
-                if source.variable() == VariableSegment::Bottom
-                    && source.fixed_elements.is_empty() =>
-            {
-                self.always()
-            }
+            source if source.is_bottom() => self.always(),
             Tuple::Variable(source_spec) => {
                 self.check_variable_length_vs_tuple_spec(db, source_spec, target.tuple(db))
             }
@@ -2569,6 +2564,11 @@ impl<T, V> Tuple<T, V> {
 }
 
 impl<'db> Tuple<Type<'db>, VariableSegment<'db>> {
+    /// Returns whether this is `Bottom[tuple[Any, ...]]`, with no fixed prefix or suffix.
+    pub(super) fn is_bottom(&self) -> bool {
+        self.has_bottom_segment() && self.len() == TupleLength::unknown()
+    }
+
     pub(crate) fn has_bottom_segment(&self) -> bool {
         matches!(self, Self::Variable(tuple) if tuple.variable() == VariableSegment::Bottom)
     }

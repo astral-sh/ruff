@@ -1979,30 +1979,6 @@ impl<'db> ClassType<'db> {
                 Member::definitely_declared(synthesized_dunder_method)
             }
 
-            "__mul__" | "__rmul__"
-                if class_literal.is_tuple(db)
-                    && let Some(tuple) = specialization.and_then(|spec| spec.tuple(db))
-                    && tuple.len() == TupleLength::Fixed(0) =>
-            {
-                // Specializing by element type alone gives `tuple[Never, ...]` for both
-                // the receiver and the result. An unbound call can only promise an empty
-                // result if it also requires an empty receiver.
-                let empty = Type::empty_tuple(db, env);
-                let specialize = |signature: &CallableSignature<'db>| {
-                    let mut signature = signature.apply_self_with_receiver(db, env, empty, empty);
-                    for overload in &mut signature.overloads {
-                        overload.return_ty = empty;
-                    }
-                    signature
-                };
-                fallback_member_lookup().map_type(|ty| match ty {
-                    Type::FunctionLiteral(f) => {
-                        Type::FunctionLiteral(f.map_signatures(db, specialize))
-                    }
-                    _ => ty,
-                })
-            }
-
             "__getitem__" if class_literal.is_tuple(db) => {
                 specialization
                     .and_then(|spec| spec.tuple(db))
