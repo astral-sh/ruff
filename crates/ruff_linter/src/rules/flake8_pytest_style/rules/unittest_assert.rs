@@ -431,7 +431,7 @@ impl UnittestAssert {
                 let msg = args.get("msg").copied();
                 let search = qualified_name_expr(regex_binding.unwrap_or("re.search"));
                 let node2 = ast::ExprCall {
-                    func: Box::new(search.into()),
+                    func: Box::new(search),
                     arguments: Arguments {
                         args: [(**regex).clone(), (**text).clone()].into(),
                         keywords: std::iter::empty().collect(),
