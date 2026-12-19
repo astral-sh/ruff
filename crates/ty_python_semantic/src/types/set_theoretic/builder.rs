@@ -64,6 +64,7 @@ use itertools::Itertools;
 use rustc_hash::{FxHashMap, FxHashSet};
 use salsa::plumbing::AsId;
 use smallvec::SmallVec;
+use ty_python_core::Truthiness;
 
 /// The truthiness excluded by a single guard, e.g. `AlwaysFalsy` in `A & ~AlwaysFalsy`.
 /// Intersections that exclude both truthy and falsy values have no single guard.
@@ -560,6 +561,25 @@ enum LiteralKind<'db> {
 }
 
 impl<'db> Type<'db> {
+    /// Test whether values of this type belong to `target`. A subtype always matches
+    /// and a disjoint type never matches. A circular proof leaves the result ambiguous.
+    pub(in crate::types) fn membership_truthiness(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        target: Type<'db>,
+    ) -> Truthiness {
+        // In S & ~T, disjointness of S and ~T means S <: T. A redundant ~T
+        // means S and T are disjoint.
+        match simplify_intersection_pair(db, env, self, target, IntersectionPolarity::Mixed) {
+            IntersectionSimplification::Disjoint => Truthiness::AlwaysTrue,
+            IntersectionSimplification::SecondRedundant => Truthiness::AlwaysFalse,
+            IntersectionSimplification::Unchanged | IntersectionSimplification::FirstRedundant => {
+                Truthiness::Ambiguous
+            }
+        }
+    }
+
     /// Neither a built-in literal nor its complement can be a subtype of these class object types.
     fn is_class_object_for_literals(self) -> bool {
         matches!(self, Type::ClassLiteral(_))

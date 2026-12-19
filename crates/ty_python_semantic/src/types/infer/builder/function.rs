@@ -5,9 +5,9 @@ use crate::{
     reachability::is_end_of_scope_reachable,
     types::{
         Binding, Bindings, CallableBinding, CallableType, ClassBase, ClassLiteral, ClassType,
-        DynamicType, IntersectionBuilder, KnownClass, KnownInstanceType, ParamSpecAttrKind,
-        SpecialFormType, SubclassOfInner, SubclassOfType, Type, TypeContext,
-        TypeVarBoundOrConstraints, TypeVarKind, UnionBuilder, UnionType, UnionTypeInstance,
+        DynamicType, KnownClass, KnownInstanceType, ParamSpecAttrKind, SpecialFormType,
+        SubclassOfInner, SubclassOfType, Type, TypeContext, TypeVarBoundOrConstraints, TypeVarKind,
+        UnionBuilder, UnionType, UnionTypeInstance,
         callable::CallableTypeKind,
         constraints::ConstraintSetBuilder,
         context::InferContext,
@@ -2376,153 +2376,24 @@ fn is_instance_tuple_covers<'db>(
     }
 }
 
-/// Evaluate an `isinstance` call. Return `Truthiness::AlwaysTrue` if we can definitely infer that
-/// this will return `True` at runtime, `Truthiness::AlwaysFalse` if we can definitely infer
-/// that this will return `False` at runtime, or `Truthiness::Ambiguous` if we should infer `bool`
-/// instead.
+/// Infer the result of `isinstance` against a single class.
 fn is_instance_truthiness<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
     class: ClassLiteral<'db>,
 ) -> Truthiness {
-    let is_instance = |ty: &Type<'_>| {
-        ty.as_nominal_instance().is_some_and(|instance| {
-            instance
-                .class(db, env)
-                .is_subtype_of_class_literal(db, class)
-        })
-    };
-
-    let always_true_if = |test: bool| {
-        if test {
-            Truthiness::AlwaysTrue
-        } else {
-            Truthiness::Ambiguous
-        }
-    };
-
-    match ty {
-        Type::Recursive(recursive) => recursive
-            .unfold(db, env)
-            .map(|unfolded| is_instance_truthiness(db, env, unfolded, class))
-            .unwrap_or(Truthiness::Ambiguous),
-        Type::RecursiveVar(_) => {
-            unreachable!("semantic operation on an unbound recursive variable")
-        }
-        Type::Union(..) => {
-            // We do not handle unions specifically here, because something like `A | SubclassOfA` would
-            // have been simplified to `A` anyway
-            Truthiness::Ambiguous
-        }
-
-        Type::Intersection(intersection) => {
-            let positives = intersection.positive(db);
-            let mut needs_expansion = false;
-            for &positive in positives {
-                if is_instance_truthiness(db, env, positive, class).is_always_true() {
-                    return Truthiness::AlwaysTrue;
-                }
-                needs_expansion |= matches!(positive, Type::TypeVar(_) | Type::NewTypeInstance(_));
-            }
-
-            // Rebuilding the intersection can compare every pair of positive elements.
-            // Only do that when we need to expand a type variable or newtype.
-            if !needs_expansion {
-                return Truthiness::Ambiguous;
-            }
-
-            let mut effective = IntersectionBuilder::new(db, env);
-            for &positive in positives {
-                effective.add_positive_in_place(match positive {
-                    Type::TypeVar(tvar) => {
-                        tvar.require_bound_or_constraints(db, env).as_type(db, env)
-                    }
-                    Type::NewTypeInstance(newtype) => newtype.concrete_base_type(db),
-                    other => other,
-                });
-            }
-
-            for &negative in intersection.negative(db) {
-                if is_instance_truthiness(db, env, negative, class).is_always_true() {
-                    return Truthiness::AlwaysFalse;
-                }
-                effective.add_negative_in_place(negative);
-            }
-
-            let effective = effective.build();
-
-            if effective == ty {
-                Truthiness::Ambiguous
-            } else {
-                is_instance_truthiness(db, env, effective, class)
-            }
-        }
-
-        Type::EnumComplement(complement) => {
-            is_instance_truthiness(db, env, complement.to_intersection(db, env), class)
-        }
-
-        Type::NominalInstance(..) => always_true_if(is_instance(&ty)),
-
-        Type::NewTypeInstance(newtype) => {
-            always_true_if(is_instance(&newtype.concrete_base_type(db)))
-        }
-
-        Type::LiteralValue(..) | Type::ModuleLiteral(..) | Type::FunctionLiteral(..) => {
-            always_true_if(
-                ty.literal_fallback_instance(db, env)
-                    .as_ref()
-                    .is_some_and(is_instance),
-            )
-        }
-
-        Type::ClassLiteral(..) => {
-            always_true_if(is_instance(&KnownClass::Type.to_instance(db, env)))
-        }
-
-        Type::TypeAlias(alias) => is_instance_truthiness(db, env, alias.value_type(db), class),
-
-        Type::TypeVar(bound_typevar) => match bound_typevar.require_bound_or_constraints(db, env) {
-            TypeVarBoundOrConstraints::UpperBound(bound) => {
-                is_instance_truthiness(db, env, bound, class)
-            }
-            TypeVarBoundOrConstraints::Constraints(constraints) => always_true_if(
-                constraints
-                    .elements(db)
-                    .iter()
-                    .all(|c| is_instance_truthiness(db, env, *c, class).is_always_true()),
-            ),
-        },
-
-        Type::BoundMethod(..)
-        | Type::KnownBoundMethod(..)
-        | Type::WrapperDescriptor(..)
-        | Type::DataclassDecorator(..)
-        | Type::DataclassTransformer(..)
-        | Type::GenericAlias(..)
-        | Type::SubclassOf(..)
-        | Type::ProtocolInstance(..)
-        | Type::SpecialForm(..)
-        | Type::KnownInstance(..)
-        | Type::PropertyInstance(..)
-        | Type::SlotDescriptor(..)
-        | Type::AlwaysTruthy
-        | Type::AlwaysFalsy
-        | Type::BoundSuper(..)
-        | Type::TypeIs(..)
-        | Type::TypeGuard(..)
-        | Type::TypeForm(..)
-        | Type::Callable(..)
-        | Type::Dynamic(..)
-        | Type::Divergent(_)
-        | Type::Never
-        | Type::TypedDict(_) => {
-            // We could probably try to infer more precise types in some of these cases, but it's unclear
-            // if it's worth the effort.
-            Truthiness::Ambiguous
-        }
+    // `Never` is both a subtype of and disjoint from every type. Checking
+    // against a `TypedDict` always raises `TypeError`.
+    if ty.is_never() || class.is_typed_dict(db) {
+        return Truthiness::Ambiguous;
     }
+
+    // As in narrowing, cover every specialization of the class and every
+    // materialization of gradual protocol members.
+    let target =
+        Type::instance(db, env, class.unknown_specialization(db)).top_materialization(db, env);
+    ty.membership_truthiness(db, env, target)
 }
 
 /// Report an error if a `types.UnionType` instance passed to `isinstance()`/`issubclass()`
