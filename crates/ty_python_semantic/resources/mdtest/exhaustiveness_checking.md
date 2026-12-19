@@ -903,6 +903,70 @@ def r[T: (Literal["foo"], Literal["bar"])](x: T) -> bool:
             return False
 ```
 
+Literal patterns are also exhaustive for bounded type variables whose bounds are `IntEnum` or
+`StrEnum` classes. Enum members compare equal to their underlying integer or string values. An
+`isinstance` check can intersect a bounded type variable with the enum's underlying type, and an OR
+pattern can still cover all the enum members.
+
+```py
+from enum import IntEnum, StrEnum
+from typing import Literal
+
+class Code(IntEnum):
+    ONE = 1
+    TWO = 2
+
+class Status(StrEnum):
+    READY = "ready"
+    DONE = "done"
+
+def int_enum[T: Code](value: T) -> int:
+    match value:
+        case 1:
+            return 1
+        case 2:
+            return 2
+
+def str_enum[T: Status](value: T) -> int:
+    match value:
+        case "ready":
+            return 1
+        case "done":
+            return 2
+
+def int_enum_intersection[T: Code](value: T) -> int:
+    if isinstance(value, int):
+        match value:
+            case 1 | 2:
+                return 1
+    else:
+        return 0
+
+def enum_member_union(value: Literal[Code.ONE, Code.TWO]) -> int:
+    match value:
+        case 1:
+            return 1
+        case 2:
+            return 2
+
+def concrete_enum(value: Code) -> int:
+    match value:
+        case 1:
+            return 1
+        case 2:
+            return 2
+
+def enum_literal(value: Literal[Code.ONE]) -> int:
+    match value:
+        case 1:
+            return 1
+
+def incomplete[T: Code](value: T) -> int:  # error: [invalid-implicit-return]
+    match value:
+        case 1:
+            return 1
+```
+
 ## Exhaustiveness checking for `NewType`s of `float` and `complex`
 
 ```py
