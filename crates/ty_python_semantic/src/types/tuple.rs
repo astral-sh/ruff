@@ -2564,13 +2564,13 @@ impl<T, V> Tuple<T, V> {
 }
 
 impl<'db> Tuple<Type<'db>, VariableSegment<'db>> {
+    pub(crate) fn has_bottom_segment(&self) -> bool {
+        matches!(self, Self::Variable(tuple) if tuple.variable() == VariableSegment::Bottom)
+    }
+
     /// Returns whether this is `Bottom[tuple[Any, ...]]`, with no fixed prefix or suffix.
     pub(super) fn is_bottom(&self) -> bool {
         self.has_bottom_segment() && self.len() == TupleLength::unknown()
-    }
-
-    pub(crate) fn has_bottom_segment(&self) -> bool {
-        matches!(self, Self::Variable(tuple) if tuple.variable() == VariableSegment::Bottom)
     }
 
     pub(crate) const fn homogeneous(element: Type<'db>) -> Self {
