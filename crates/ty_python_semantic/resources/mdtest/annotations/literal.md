@@ -332,7 +332,7 @@ from other import Literal
 #
 # ?
 #
-# error: [invalid-type-form] "Invalid subscript of object of type `_SpecialForm` in a type expression"
+# error: [invalid-type-form] "Variable of type `_SpecialForm` is not allowed in a type expression"
 a1: Literal[26]
 
 def f():

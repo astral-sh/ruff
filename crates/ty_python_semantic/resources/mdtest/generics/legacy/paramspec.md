@@ -986,6 +986,22 @@ def bar(c: Callable[P, int]) -> None:
     def f4(*a: P.args, x: int, **kw: P.kwargs) -> None: ...
 ```
 
+The following regression test covers edge cases in how ty recognizes `ParamSpec` components.
+
+A nested function can reuse the outer function's `P.args` and `P.kwargs` annotations. `P.args` takes
+no type arguments. The outer parameter `kwargs` has type `P.kwargs`, but its name cannot be used as
+a type annotation.
+
+```py
+def outer(f: Callable[P, int], *args: P.args, **kwargs: P.kwargs) -> None:
+    def inner(
+        # error: [invalid-type-form] "Invalid subscript of object of type `P@outer.args`"
+        *a: P.args[int],
+        # error: [invalid-type-form] "Variable of type `P@outer.kwargs` is not allowed in a parameter annotation"
+        **kw: kwargs,
+    ) -> None: ...
+```
+
 ## Return-only ParamSpecs own nested callables
 
 A legacy `ParamSpec` appearing only in a factory's returned callable belongs to the callable, just

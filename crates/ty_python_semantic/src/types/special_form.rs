@@ -824,10 +824,9 @@ impl SpecialFormType {
             Self::LiteralString => Ok(Type::literal_string()),
             Self::Any => Ok(Type::any()),
             Self::Unknown => Ok(Type::unknown()),
-            Self::Divergent | Self::Todo => Err(InvalidTypeExpression::InvalidType(
-                Type::SpecialForm(self),
-                scope_id,
-            )),
+            Self::Divergent | Self::Todo => {
+                Err(InvalidTypeExpression::InvalidType(Type::SpecialForm(self)))
+            }
             Self::AlwaysTruthy => Ok(Type::AlwaysTruthy),
             Self::AlwaysFalsy => Ok(Type::AlwaysFalsy),
 
@@ -852,10 +851,7 @@ impl SpecialFormType {
                 let program_file = scope_id.program_file(db);
                 let index = semantic_index(db, program_file);
                 let Some(class) = nearest_enclosing_class(db, index, scope_id) else {
-                    return Err(InvalidTypeExpression::InvalidType(
-                        Type::SpecialForm(self),
-                        scope_id,
-                    ));
+                    return Err(InvalidTypeExpression::InvalidType(Type::SpecialForm(self)));
                 };
 
                 let typing_self = typing_self(db, scope_id, typevar_binding_context, class.into());

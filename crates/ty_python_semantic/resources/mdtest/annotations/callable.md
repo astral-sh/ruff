@@ -144,6 +144,26 @@ def _(c: Callable[[int, ...], int]):
     reveal_type(c)  # revealed: (int, Unknown, /) -> int
 ```
 
+The first argument to `Callable` below subscripts `(array or 0)`, which evaluates to the `array`
+module. For a simple annotation like `x: array`, ty suggests `x: array.array` to refer to the class
+in that module. Here, the source range of `array or 0` excludes the parentheses, so appending
+`.array` at the end of that range would produce `(array or 0.array)`, a syntax error. We report the
+invalid subscript without offering a fix.
+
+```py
+import array
+
+callback: Callable[(array or 0)[int], str]  # snapshot: invalid-type-form
+```
+
+```snapshot
+error[invalid-type-form]: Invalid subscript of object of type `<module 'array'>` in a type expression
+  --> src/mdtest_snippet.py:34:20
+   |
+34 | callback: Callable[(array or 0)[int], str]  # snapshot: invalid-type-form
+   |                    ^^^^^^^^^^^^^^^^^
+```
+
 ### Missing return type
 
 Using a parameter list:
