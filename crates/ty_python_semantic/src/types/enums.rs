@@ -15,10 +15,10 @@ use crate::{
     },
     reachability::{DeclarationsIteratorExtension, is_range_reachable, is_reachable},
     types::{
-        ApplyTypeMappingVisitor, ClassBase, ClassLiteral, DynamicType, EnumLiteralType,
-        IntersectionElements, IntersectionType, KnownClass, LiteralValueTypeKind,
-        MemberLookupPolicy, StaticClassLiteral, Type, TypeContext, TypeMapping, UnionType,
-        binding_type, definition_expression_type,
+        ApplyTypeMappingVisitor, BytesLiteralType, ClassBase, ClassLiteral, DynamicType,
+        EnumLiteralType, IntersectionElements, IntersectionType, KnownClass, LiteralValueTypeKind,
+        MemberLookupPolicy, StaticClassLiteral, StringLiteralType, Type, TypeContext, TypeMapping,
+        UnionType, binding_type, definition_expression_type,
         function::FunctionType,
         infer::infer_expression_types,
         set_theoretic::{
@@ -1039,26 +1039,56 @@ pub(crate) fn enum_ignored_names<'db>(db: &'db dyn Db, scope_id: ScopeId<'db>) -
     }
 }
 
-/// If `value_ty` has a supported literal value, record it as canonical or as an alias of an existing
-/// value. Returns `None` when the value is not precise enough for alias detection. Literal metadata
-/// does not affect enum aliasing at runtime, so the map is keyed by [`LiteralValueTypeKind`] rather
-/// than [`Type`].
+#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
+enum EnumAliasValue<'db> {
+    None,
+    Int(i64),
+    Bool(bool),
+    String(StringLiteralType<'db>),
+    Bytes(BytesLiteralType<'db>),
+}
+
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum EnumAliasSource {
+    Constructed,
+    Raw,
+}
+
+fn enum_alias_value<'db>(
+    db: &'db dyn Db,
+    value_ty: Type<'db>,
+    source: EnumAliasSource,
+) -> Option<EnumAliasValue<'db>> {
+    if value_ty.is_none(db) {
+        return Some(EnumAliasValue::None);
+    }
+
+    match value_ty.as_literal_value_kind()? {
+        LiteralValueTypeKind::Int(value) => Some(EnumAliasValue::Int(value.as_i64())),
+        LiteralValueTypeKind::Bool(value) if source == EnumAliasSource::Constructed => {
+            Some(EnumAliasValue::Int(i64::from(value)))
+        }
+        LiteralValueTypeKind::Bool(value) => Some(EnumAliasValue::Bool(value)),
+        LiteralValueTypeKind::String(value) => Some(EnumAliasValue::String(value)),
+        LiteralValueTypeKind::Bytes(value) => Some(EnumAliasValue::Bytes(value)),
+        LiteralValueTypeKind::Enum(_) | LiteralValueTypeKind::LiteralString => None,
+    }
+}
+
+/// If `value_ty` has a supported scalar value, record it as canonical or as an alias of an existing
+/// value. Returns `None` when the value is not precise enough for alias detection.
+///
+/// For constructed values, booleans use the same key as the equivalent integer. Raw fallback values
+/// retain their boolean type because an opaque constructor may distinguish them.
 fn try_register_alias<'db>(
+    db: &'db dyn Db,
     value_ty: Type<'db>,
     name: &Name,
-    enum_values: &mut FxHashMap<LiteralValueTypeKind<'db>, Name>,
+    source: EnumAliasSource,
+    enum_values: &mut FxHashMap<EnumAliasValue<'db>, Name>,
     aliases: &mut FxHashMap<Name, Name>,
 ) -> Option<bool> {
-    let value = value_ty.as_literal_value_kind()?;
-    if !matches!(
-        value,
-        LiteralValueTypeKind::Bool(_)
-            | LiteralValueTypeKind::Int(_)
-            | LiteralValueTypeKind::String(_)
-            | LiteralValueTypeKind::Bytes(_)
-    ) {
-        return None;
-    }
+    let value = enum_alias_value(db, value_ty, source)?;
     if let Some(canonical) = enum_values.get(&value) {
         aliases.insert(name.clone(), canonical.clone());
         return Some(true);
@@ -1479,16 +1509,30 @@ pub(crate) fn enum_metadata<'db>(
             let mut aliases = FxHashMap::default();
             let mut aliases_are_known = true;
             let has_custom_generator = enum_lit.nonmember(db, "_generate_next_value_").is_some();
-            let mut enum_values: FxHashMap<LiteralValueTypeKind<'db>, Name> = FxHashMap::default();
+            let mut enum_values: FxHashMap<EnumAliasValue<'db>, Name> = FxHashMap::default();
             for (name, ty) in spec.members(db) {
                 match value_construction
                     .alias_detection_value(db, &env, *ty, false)
                     .and_then(|alias_value_ty| {
-                        try_register_alias(alias_value_ty, name, &mut enum_values, &mut aliases)
-                            // Identical raw literals remain aliases even when normalization widens.
-                            .or_else(|| {
-                                try_register_alias(*ty, name, &mut enum_values, &mut aliases)
-                            })
+                        try_register_alias(
+                            db,
+                            alias_value_ty,
+                            name,
+                            EnumAliasSource::Constructed,
+                            &mut enum_values,
+                            &mut aliases,
+                        )
+                        // Identical raw literals remain aliases even when normalization widens.
+                        .or_else(|| {
+                            try_register_alias(
+                                db,
+                                *ty,
+                                name,
+                                EnumAliasSource::Raw,
+                                &mut enum_values,
+                                &mut aliases,
+                            )
+                        })
                     }) {
                     Some(true) => continue,
                     None if has_custom_generator && spec.members(db).len() > 1 => {
@@ -1532,7 +1576,7 @@ pub(crate) fn enum_metadata<'db>(
 
     let table = place_table(db, scope_id);
 
-    let mut enum_values: FxHashMap<LiteralValueTypeKind<'db>, Name> = FxHashMap::default();
+    let mut enum_values: FxHashMap<EnumAliasValue<'db>, Name> = FxHashMap::default();
     let mut uncertain_members = FxHashSet::default();
     let mut auto_history = EnumAutoHistory::Empty;
     // Later references can reuse any generated value, including a tuple. Only standalone
@@ -1781,7 +1825,7 @@ pub(crate) fn enum_metadata<'db>(
                 || !uncertain_members.is_empty()
             {
                 if let Some(canonical) = alias_value
-                    .and_then(Type::as_literal_value_kind)
+                    .and_then(|value| enum_alias_value(db, value, EnumAliasSource::Constructed))
                     .and_then(|value| enum_values.get(&value))
                 {
                     aliases.insert(name.clone(), canonical.clone());
@@ -1792,7 +1836,14 @@ pub(crate) fn enum_metadata<'db>(
                 return Some((name.clone(), value_ty));
             }
             match alias_value.and_then(|alias_value_ty| {
-                try_register_alias(alias_value_ty, name, &mut enum_values, &mut aliases)
+                try_register_alias(
+                    db,
+                    alias_value_ty,
+                    name,
+                    EnumAliasSource::Constructed,
+                    &mut enum_values,
+                    &mut aliases,
+                )
             }) {
                 Some(true) => return None,
                 Some(false) => {}
