@@ -81,6 +81,12 @@ x = 1  # type: ignore [attr-defined, name-defined]
 x = 1  # type: ignore [type-mismatch]  # noqa
 ```
 
+Codes with a type checker's prefix, such as mypy's `mypy:` prefix, also count as specific codes.
+
+```py
+x = 1  # type: ignore[mypy:attr-defined]
+```
+
 A type annotation or an unrecognized tag is outside the check.
 
 ```py
@@ -156,4 +162,73 @@ An annotation or an unrecognized Pyright tag is not an ignore directive.
 x = 1  # pyright: Union[int, str]
 x = 1  # pyright: ignoreme
 
+```
+
+## Mypy ignores
+
+The same rule applies to `mypy: ignore`, with or without whitespace after the colon.
+
+```py
+# snapshot: blanket-type-ignore
+x = 1  # mypy: ignore
+# snapshot: blanket-type-ignore
+x = 1  # mypy:ignore
+```
+
+```snapshot
+error[PGH003]: Use specific rule codes when ignoring type issues
+ --> src/mdtest_snippet.py:2:8
+  |
+2 | x = 1  # mypy: ignore
+  |        ^^^^^^^^^^^^^^
+
+
+error[PGH003]: Use specific rule codes when ignoring type issues
+ --> src/mdtest_snippet.py:4:8
+  |
+4 | x = 1  # mypy:ignore
+  |        ^^^^^^^^^^^^^
+```
+
+A later blanket ignore is reported after a specific mypy ignore.
+
+```py
+# snapshot: blanket-type-ignore
+x = 1  # mypy: ignore[attr-defined]  # mypy: ignore
+```
+
+```snapshot
+error[PGH003]: Use specific rule codes when ignoring type issues
+ --> src/mdtest_snippet.py:6:38
+  |
+6 | x = 1  # mypy: ignore[attr-defined]  # mypy: ignore
+  |                                      ^^^^^^^^^^^^^^
+```
+
+Malformed directives and ordinary assignments are accepted.
+
+```py
+x = 1
+x = 1  # mypy ignore
+x = 1  # mypy ignore  # noqa
+```
+
+Specific mypy codes are accepted, including comma-separated codes and a later specific ignore.
+
+```py
+x = 1  # mypy: ignore[attr-defined]
+x = 1  # mypy: ignore[attr-defined, name-defined]
+x = 1  # mypy: ignore[attr-defined]  # mypy: ignore[type-mismatch]
+x = 1  # mypy: ignore[type-mismatch]  # noqa
+x = 1  # mypy: ignore [attr-defined]
+x = 1  # mypy: ignore [attr-defined, name-defined]
+x = 1  # mypy: ignore [type-mismatch]  # noqa
+```
+
+File-level `# mypy:` options and unrecognized tags are not ignore directives.
+
+```py
+# mypy: ignore-errors
+# mypy: disallow-any-generics
+x = 1  # mypy: ignoreme
 ```
