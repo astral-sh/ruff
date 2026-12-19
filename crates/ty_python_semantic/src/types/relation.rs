@@ -1742,6 +1742,21 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
     ) -> ConstraintSet<'db, 'c> {
         let env = self.env;
         self.with_recursion_guard(db, source, Type::Callable(target_callable), || {
+            // For a class literal and a gradual target, only the receiver and return type
+            // matter. Keep the full signature for diagnostics and for `type[T]`, where the
+            // initializer's type parameters can affect the inferred return type.
+            if let Type::ClassLiteral(class) = source
+                && self.relation.is_assignability()
+                && self.report_context().is_none()
+                && target_callable
+                    .signatures(db)
+                    .iter()
+                    .all(|signature| signature.parameters().is_fully_gradual())
+            {
+                let constructors = class.into_callable_for_gradual_target(db);
+                return self.check_callables_vs_callable(db, &constructors, target_callable);
+            }
+
             // Bound methods can be assigned to inferred function-like callback types,
             // but are not nominal subtypes of functions.
             let target_callable = if self.relation.is_assignability()

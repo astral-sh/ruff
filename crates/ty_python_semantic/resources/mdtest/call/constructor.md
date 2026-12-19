@@ -2406,3 +2406,26 @@ class RelatedBox(Generic[T]):
     def __init__(self, holder: Holder[T]) -> None:
         self.holder = holder
 ```
+
+## A constructor assigned to a callable with gradual parameters
+
+The constructor still determines the return type. Later calls and more specific callable assignments
+also need the initializer's parameter annotations.
+
+```py
+from typing import Callable, TypeVar
+
+T = TypeVar("T")
+
+def make(factory: Callable[..., T]) -> T:
+    return factory("name")
+
+class Example:
+    def __init__(self, name: str): ...
+
+reveal_type(make(Example))  # revealed: Example
+good: Callable[..., Example] = Example
+bad_result: Callable[..., int] = Example  # error: [invalid-assignment]
+bad_argument: Callable[[int], Example] = Example  # error: [invalid-assignment]
+Example(42)  # error: [invalid-argument-type]
+```

@@ -852,6 +852,72 @@ class DerivedFactoryPreservedClass(FactoryPreservedClass):
     value: FactoryPreservedClass
 ```
 
+## Callable bounds on class decorators
+
+### Constructor checks
+
+An ordinary initializer satisfies `Callable[..., Any]` even if it requires arguments. An explicit
+receiver annotation on either constructor can still make the class incompatible.
+
+```py
+from typing import Any, Callable, TypeVar
+
+F = TypeVar("F", bound=Callable[..., Any])
+
+def mark() -> Callable[[F], F]:
+    return lambda cls: cls
+
+@mark()
+class Valid:
+    def __init__(self, name: str) -> None: ...
+
+Valid(1)  # error: [invalid-argument-type]
+
+# error: [invalid-argument-type]
+@mark()
+class RestrictedInit:
+    def __init__(self: str) -> None: ...
+
+# error: [invalid-argument-type]
+@mark()
+class RestrictedNew:
+    def __new__(cls: str) -> "RestrictedNew":
+        raise NotImplementedError
+    def __init__(self, name: str) -> None: ...
+```
+
+### Recursive protocol bounds
+
+```py
+from typing import Any, Callable, Protocol, TypeVar, reveal_type
+
+F = TypeVar("F", bound=Callable[..., Any])
+
+def mark() -> Callable[[F], F]:
+    return lambda cls: cls
+
+X = TypeVar("X", bound="Right[Any]", covariant=True)
+Y = TypeVar("Y", bound="Left[Any]", covariant=True)
+
+class Left(Protocol[X]):
+    def get_x(self) -> X: ...
+
+class Right(Protocol[Y]):
+    def get_y(self) -> Y: ...
+
+T = TypeVar("T", bound="B[Any]")
+U = TypeVar("U", bound="A[Any]")
+
+class A(Left[T], Protocol[T]): ...
+
+@mark()
+class B(Right[U], Protocol[U]): ...
+
+reveal_type(T.__bound__)  # revealed: B[Any]
+
+def f(x: A[int]) -> None: ...  # error: [invalid-type-arguments]
+```
+
 ## Intersection-returning class decorators
 
 Class decorators can return intersections that expose attributes added to the decorated class

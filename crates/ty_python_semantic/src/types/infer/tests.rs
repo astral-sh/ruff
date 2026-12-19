@@ -2130,6 +2130,58 @@ fn parameter_default_presence_invalidates_caller() -> anyhow::Result<()> {
 }
 
 #[test]
+fn unrelated_edit_preserves_inherited_constructor_queries() -> anyhow::Result<()> {
+    let mut db = setup_db();
+    let base = "/src/base.py";
+    let main = "/src/main.py";
+    let source = indoc::indoc! {"
+        class Base:
+            def __init__(self, x: str) -> None: ...
+
+        def unrelated(): return 1
+    "};
+    db.write_file(base, source)?;
+    db.write_dedented(
+        main,
+        "
+        from typing import Callable
+        from base import Base
+
+        class First(Base): ...
+        class Second(Base): ...
+
+        first: Callable[..., First] = First
+        second: Callable[..., Second] = Second
+        ",
+    )?;
+
+    let query = "ClassType < 'db >::constructor_callable_";
+    db.clear_salsa_events();
+    assert_file_diagnostics(&db, main, &[]);
+    let events = db.take_salsa_events();
+    assert!(find_will_execute_event_by_name(&db, query, None, &events).is_some());
+
+    let source = source.replace("return 1", "return 2");
+    db.write_file(base, &source)?;
+    db.clear_salsa_events();
+    assert_file_diagnostics(&db, main, &[]);
+    let events = db.take_salsa_events();
+    assert_function_query_was_not_run_by_name(&db, query, None, &events);
+
+    // An explicit receiver requires the full initializer signature again.
+    db.write_file(base, source.replace("self,", "self: str,"))?;
+    assert_file_diagnostics(
+        &db,
+        main,
+        &[
+            "Object of type `<class 'First'>` is not assignable to `(...) -> First`",
+            "Object of type `<class 'Second'>` is not assignable to `(...) -> Second`",
+        ],
+    );
+    Ok(())
+}
+
+#[test]
 fn instance_classification_tracks_ancestor_edits() -> anyhow::Result<()> {
     let mut db = setup_db();
     let main = "/src/main.py";

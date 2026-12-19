@@ -2053,6 +2053,28 @@ class Box(Generic[C]):
             reveal_type(Box[C](arg))
 ```
 
+## A constrained class object as a factory
+
+Each possible `T` inherits `Base.__init__` and specializes `Box` with itself, so calling `cls`
+produces a `Box[T]`.
+
+```py
+from typing import Callable, Generic, TypeVar
+
+V = TypeVar("V")
+T = TypeVar("T", "A", "B")
+
+class Box(Generic[V]):
+    value: V
+
+class Base:
+    def __init__(self, cls: type[T]) -> None:
+        factory: Callable[..., Box[T]] = cls  # ok
+
+class A(Base, Box["A"]): ...
+class B(Base, Box["B"]): ...
+```
+
 ## Inferring a callback parameter through a protocol member
 
 `Box` has no type arguments, but its `value` attribute carries the type variable from `put`.

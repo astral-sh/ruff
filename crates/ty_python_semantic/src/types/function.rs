@@ -614,6 +614,16 @@ impl<'db> OverloadLiteral<'db> {
         signature
     }
 
+    /// Returns the initializer's shape if binding can skip its annotations.
+    /// Tracking this per definition keeps subclasses that inherit the initializer
+    /// from depending directly on the defining module's AST.
+    #[salsa::tracked(returns(as_ref), heap_size=ruff_memory_usage::heap_size)]
+    fn initializer_shape(self, db: &'db dyn Db) -> Option<CallableSignature<'db>> {
+        let module = parsed_module(db, self.python_file(db)).load(db);
+        let node = self.node(db, self.file(db), &module);
+        Signature::initializer_shape(db, self.definition(db), node).map(CallableSignature::single)
+    }
+
     /// Returns the effective signatures of this overload after applying decorators.
     pub(crate) fn decorated_signatures(
         self,
@@ -1970,6 +1980,33 @@ impl<'db> FunctionType<'db> {
             .unwrap_or_else(|| self.literal_signature(db))
     }
 
+    /// Returns the single definition that supplies the callable's signature, if any.
+    fn unmodified_implementation(self, db: &'db dyn Db) -> Option<OverloadLiteral<'db>> {
+        if self.updated_signature(db).is_none()
+            && let ([], implementation) = self.overloads_and_implementation(db)
+        {
+            implementation
+        } else {
+            None
+        }
+    }
+
+    /// Returns the initializer signature for a constructor. For `Callable[..., R]`,
+    /// we only need the annotations that can affect receiver binding or inference.
+    pub(super) fn initializer_signature(
+        self,
+        db: &'db dyn Db,
+        gradual_parameters: bool,
+    ) -> &'db CallableSignature<'db> {
+        if gradual_parameters
+            && let Some(init) = self.unmodified_implementation(db)
+            && let Some(signature) = init.initializer_shape(db)
+        {
+            return signature;
+        }
+        self.signature(db)
+    }
+
     /// Returns the callable signature for this definition if the function has no overloads
     /// and no decorator has modified its signature.
     pub(super) fn unmodified_signature_for_definition(
@@ -1977,8 +2014,7 @@ impl<'db> FunctionType<'db> {
         db: &'db dyn Db,
         definition: Definition<'db>,
     ) -> Option<&'db Signature<'db>> {
-        if self.updated_signature(db).is_none()
-            && let ([], Some(_)) = self.overloads_and_implementation(db)
+        if self.unmodified_implementation(db).is_some()
             && let [signature] = self.signature(db).overloads.as_slice()
             && signature.definition == Some(definition)
         {
