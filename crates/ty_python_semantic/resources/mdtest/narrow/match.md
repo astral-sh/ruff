@@ -2298,6 +2298,16 @@ def test_later_mapping_pattern_failure_rejects_bindings(
             reveal_type(rest)  # revealed: Never
 ```
 
+A subclass of `Mapping[str, int]` can overload `get` to accept bytes and return a different type for
+those keys. If a bytes key matches, we only know that the captured value is an `object`.
+
+```py
+def match_other_key_type(value: Mapping[str, int]) -> None:
+    match value:
+        case {b"item": item}:
+            reveal_type(item)  # revealed: object
+```
+
 Even a dictionary whose declared key type is `Never` may be a subclass with a custom `get` method.
 The annotation therefore does not prove that a keyed pattern is impossible:
 
