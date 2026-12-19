@@ -14,8 +14,13 @@ Put extra detail in subdiagnostics or secondary annotations when that helps, but
 Always check that the diagnostic still makes sense when the user passes `--output-format=concise`.
 
 Ensure that the documentation for each affected rule accurately describes when ty reports the diagnostic.
-Include examples covering every materially different situation in which ty reports it. Verify that the examples
-produce the documented results, including any alternatives shown to avoid the diagnostic.
+Verify that the examples produce the documented results, including any alternatives shown to avoid the
+diagnostic.
+
+Choose representative examples that show why ty reports the diagnostic. Before adding or requesting
+another example, identify what users would otherwise misunderstand about when the rule applies or how to
+fix the problem. If only the message changes or ty catches another instance of an error the rule already
+describes, you can usually cover the change in mdtests without adding a documentation example.
 
 If the error code is entirely new or if you have changed the documentation for the error code,
 you will need to run `cargo dev generate-all` after making your changes, to update the generated schema for ty
