@@ -61,6 +61,137 @@ class DataFrame:
     pass
 ```
 
+## Type variables from different modules
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+`a.py`:
+
+```py
+from typing import ParamSpec, TypeVar, TypeVarTuple
+
+T = TypeVar("T")
+Ts = TypeVarTuple("Ts")
+P = ParamSpec("P")
+```
+
+`b.py`:
+
+```py
+from functools import partial
+from typing import Annotated, ParamSpec, TypeVar, TypeVarTuple
+import a
+
+T = TypeVar("T")
+Ts = TypeVarTuple("Ts")
+P = ParamSpec("P")
+
+def choose(flag: bool) -> None:
+    reveal_type(a.T if flag else T)  # revealed: <TypeVar instance 'a.T'> | <TypeVar instance 'b.T'>
+    reveal_type(a.Ts if flag else Ts)  # revealed: <TypeVarTuple instance 'a.Ts'> | <TypeVarTuple instance 'b.Ts'>
+    reveal_type(a.P if flag else P)  # revealed: <ParamSpec instance 'a.P'> | <ParamSpec instance 'b.P'>
+
+# ty also qualifies names that appear in different parts of a larger type.
+#
+# revealed: tuple[<types.UnionType special-form 'None | <TypeVar instance 'a.T'>'>, <special-form 'typing.Annotated[<TypeVar instance 'b.T'>, <metadata>]'>]
+reveal_type((None | a.T, Annotated[T, 0]))
+
+type Items[X] = list[X]
+
+# revealed: tuple[<type alias 'Items[<TypeVar instance 'a.T'>]'>, <special-form 'type[<TypeVar instance 'b.T'>]'>]
+reveal_type((Items[a.T], type[T]))
+
+type Singleton[X] = tuple[X]
+
+def singleton[X](value: X) -> Singleton[X]:
+    return (value,)
+
+# revealed: tuple[Singleton[<TypeVar instance 'a.T'>], Singleton[<TypeVar instance 'b.T'>]]
+reveal_type((singleton(a.T), singleton(T)))
+
+def identity[U](value: U) -> U:
+    return value
+
+# revealed: tuple[partial[() -> <TypeVar instance 'a.T'>], () -> <TypeVar instance 'b.T'>]
+reveal_type((partial(identity, a.T), partial(identity, T).__call__))
+```
+
+## Type variables defined by classes
+
+When several classes define a `ParamSpec` named `P`, ty includes the class name in each qualified
+name.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+`m.py`:
+
+```py
+from typing import ParamSpec
+
+class A[**P]:
+    param = P
+
+class Legacy:
+    P = ParamSpec("P")
+    param = P
+
+class B[**P]:
+    param = P
+
+# revealed: tuple[<ParamSpec instance 'm.A.P'>, <ParamSpec instance 'm.Legacy.P'>, <ParamSpec instance 'm.B.P'>]
+reveal_type((A.param, Legacy.param, B.param))
+
+# Redefining `A` gives two definitions the same qualified name. Even with `Legacy.param`
+# between them, ty shows the locations of all three `P` definitions.
+first = A.param
+
+class A[**P]:
+    param = P
+
+# revealed: tuple[<ParamSpec instance 'm.A.P'> @ src/m.py:3:11, <ParamSpec instance 'm.Legacy.P'> @ src/m.py:7:5, <ParamSpec instance 'm.A.P'> @ src/m.py:20:11]
+reveal_type((first, Legacy.param, A.param))
+```
+
+## A class and a module with the same qualified name
+
+A type variable in the class `pkg.sub` and one in the module `pkg.sub` can have the same qualified
+name. ty shows their source locations to distinguish them.
+
+`pkg/__init__.py`:
+
+```py
+from typing import TypeVar
+
+class sub:
+    T = TypeVar("T")
+
+# Keep a reference to the class before importing the submodule replaces `pkg.sub`.
+Owner = sub
+```
+
+`pkg/sub.py`:
+
+```py
+from typing import TypeVar
+
+T = TypeVar("T")
+```
+
+`main.py`:
+
+```py
+import pkg.sub
+
+# revealed: tuple[<TypeVar instance 'pkg.sub.T'> @ src/pkg/__init__.py:4:5, <TypeVar instance 'pkg.sub.T'> @ src/pkg/sub.py:3:1]
+reveal_type((pkg.Owner.T, pkg.sub.T))
+```
+
 ## Disjoint `TypeIs` types
 
 `left.py`:

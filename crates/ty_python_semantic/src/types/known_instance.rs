@@ -234,7 +234,7 @@ pub enum KnownInstanceType<'db> {
     /// unsubscripted `Generic`.
     SubscriptedGeneric(Option<GenericContext<'db>>),
 
-    /// A single instance of `typing.TypeVar`
+    /// A runtime `TypeVar`, `TypeVarTuple`, or `ParamSpec` object.
     TypeVar(TypeVarInstance<'db>),
 
     /// A single instance of `typing.TypeAliasType` (PEP 695 type alias)

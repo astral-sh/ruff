@@ -6290,6 +6290,8 @@ def function():
         ");
     }
 
+    // Hovering over the declaration shows the TypeVar object. Hovering over an annotation
+    // shows the bound type variable and its variance.
     #[test]
     fn hover_legacy_typevar_variance() {
         let test = hover_test(
@@ -6304,10 +6306,10 @@ def function():
         );
 
         assert_snapshot!(test.hover(), @"
-        TypeVar
+        <TypeVar instance 'T'>
         ---------------------------------------------
-        ```python
-        TypeVar
+        ```xml
+        <TypeVar instance 'T'>
         ```
         ---------------------------------------------
         info[hover]: Hovered content is
@@ -6358,10 +6360,10 @@ def function():
         );
 
         assert_snapshot!(test.hover(), @"
-        TypeVar
+        <TypeVar instance 'T'>
         ---------------------------------------------
-        ```python
-        TypeVar
+        ```xml
+        <TypeVar instance 'T'>
         ```
         ---------------------------------------------
         info[hover]: Hovered content is

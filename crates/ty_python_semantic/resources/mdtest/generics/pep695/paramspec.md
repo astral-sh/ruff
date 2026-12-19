@@ -12,7 +12,7 @@ python-version = "3.13"
 
 ```py
 def foo1[**P]() -> None:
-    reveal_type(P)  # revealed: ParamSpec
+    reveal_type(P)  # revealed: <ParamSpec instance 'P'>
 ```
 
 ## Bounds and constraints
@@ -44,14 +44,14 @@ The default value for a `ParamSpec` can be either a list of types, `...`, or ano
 
 ```py
 def foo2[**P = ...]() -> None:
-    reveal_type(P)  # revealed: ParamSpec
+    reveal_type(P)  # revealed: <ParamSpec instance 'P'>
 
 def foo3[**P = [int, str]]() -> None:
-    reveal_type(P)  # revealed: ParamSpec
+    reveal_type(P)  # revealed: <ParamSpec instance 'P'>
 
 def foo4[**P, **Q = P]():
-    reveal_type(P)  # revealed: ParamSpec
-    reveal_type(Q)  # revealed: ParamSpec
+    reveal_type(P)  # revealed: <ParamSpec instance 'P'>
+    reveal_type(Q)  # revealed: <ParamSpec instance 'Q'>
 
 # error: [invalid-type-form] "Bare ParamSpec `Q` is not valid in this context"
 def foo5[**Q, **P = [Q]]() -> None:
