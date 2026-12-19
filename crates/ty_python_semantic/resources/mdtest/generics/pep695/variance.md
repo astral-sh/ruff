@@ -2312,6 +2312,42 @@ static_assert(is_subtype_of(MyWouldBeBivariant[Literal[1]], MyWouldBeBivariant[i
 static_assert(not is_subtype_of(MyWouldBeBivariant[int], MyWouldBeBivariant[Literal[1]]))
 ```
 
+## Variance of captured parameter lists
+
+A callable alias preserves the contravariance of the prefix `T` and the remaining parameters `P`.
+
+```py
+from ty_extensions import static_assert
+from ty_extensions._internal import is_subtype_of
+from typing import Callable, Concatenate
+
+type Callback[**Q] = Callable[Q, None]
+
+class Factory[T, **P]:
+    def get(self) -> Callback[Concatenate[T, P]]:
+        raise NotImplementedError
+
+static_assert(is_subtype_of(Factory[object, [str]], Factory[int, [str]]))
+static_assert(not is_subtype_of(Factory[int, [str]], Factory[object, [str]]))
+
+static_assert(is_subtype_of(Factory[str, [object]], Factory[str, [int]]))
+static_assert(not is_subtype_of(Factory[str, [int]], Factory[str, [object]]))
+```
+
+In `Handler[[T]]`, the `run` method accepts a `T`, so `HandlerFactory` is contravariant in `T`.
+
+```py
+class Handler[**P]:
+    def run(self, *args: P.args, **kwargs: P.kwargs) -> None: ...
+
+class HandlerFactory[T]:
+    def get(self) -> Handler[[T]]:
+        raise NotImplementedError
+
+static_assert(is_subtype_of(HandlerFactory[object], HandlerFactory[int]))
+static_assert(not is_subtype_of(HandlerFactory[int], HandlerFactory[object]))
+```
+
 ## Inheriting from generic classes with inferred variance
 
 When inheriting from a generic class with our type variable substituted in, we count its occurrences

@@ -2178,6 +2178,51 @@ static_assert(not is_assignable_to(GoodInferredInvariant[B], GoodInferredInvaria
 static_assert(not is_assignable_to(GoodInferredInvariant[A], GoodInferredInvariant[B]))
 ```
 
+## Variance of captured parameter lists
+
+A callable alias preserves the contravariance of the prefix `T` and the remaining parameters `P`.
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+```py
+from ty_extensions import static_assert
+from ty_extensions._internal import is_subtype_of
+from typing import Callable, Concatenate, Generic, ParamSpec, TypeAliasType, TypeVar
+
+Q = ParamSpec("Q")
+Callback = TypeAliasType("Callback", Callable[Q, None], type_params=(Q,))
+
+T = TypeVar("T", infer_variance=True)
+P = ParamSpec("P", infer_variance=True)
+
+class Factory(Generic[T, P]):
+    def get(self) -> Callback[Concatenate[T, P]]:
+        raise NotImplementedError
+
+static_assert(is_subtype_of(Factory[object, [str]], Factory[int, [str]]))
+static_assert(not is_subtype_of(Factory[int, [str]], Factory[object, [str]]))
+
+static_assert(is_subtype_of(Factory[str, [object]], Factory[str, [int]]))
+static_assert(not is_subtype_of(Factory[str, [int]], Factory[str, [object]]))
+```
+
+In `Handler[[T]]`, the `run` method accepts a `T`, so `HandlerFactory` is contravariant in `T`.
+
+```py
+class Handler(Generic[P]):
+    def run(self, *args: P.args, **kwargs: P.kwargs) -> None: ...
+
+class HandlerFactory(Generic[T]):
+    def get(self) -> Handler[[T]]:
+        raise NotImplementedError
+
+static_assert(is_subtype_of(HandlerFactory[object], HandlerFactory[int]))
+static_assert(not is_subtype_of(HandlerFactory[int], HandlerFactory[object]))
+```
+
 ## Inferred variance for classmethod wrappers
 
 A classmethod exposes its wrapped callable through `__func__`, including any mutable attributes. In
