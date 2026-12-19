@@ -1170,24 +1170,6 @@ impl<'db> ClassLiteral<'db> {
         }
     }
 
-    /// Returns the `TypedDict` member lookup.
-    pub(crate) fn typed_dict_member(
-        self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        specialization: Option<Specialization<'db>>,
-        name: &str,
-        policy: MemberLookupPolicy,
-    ) -> PlaceAndQualifiers<'db> {
-        match self {
-            Self::Static(class) => class.typed_dict_member(db, env, specialization, name, policy),
-            Self::DynamicTypedDict(typeddict) => typeddict.class_member(db, env, name, policy),
-            Self::Dynamic(_) | Self::DynamicNamedTuple(_) | Self::DynamicEnum(_) => {
-                Place::Undefined.into()
-            }
-        }
-    }
-
     /// Returns a new `ClassLiteral` with the given dataclass params, preserving all other fields.
     pub(crate) fn with_dataclass_params(
         self,
@@ -1896,6 +1878,27 @@ impl<'db> ClassType<'db> {
                 policy,
             ),
         }
+    }
+
+    /// Look up a class member without exposing `TypedDict` fields as attributes.
+    /// Check synthesized methods like `__getitem__` before delegating to `TypedDictFallback`.
+    pub(super) fn typed_dict_member(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        name: &str,
+        policy: MemberLookupPolicy,
+    ) -> PlaceAndQualifiers<'db> {
+        let Some((class, specialization)) = self.static_class_literal_and_specialization(db) else {
+            return self.class_member(db, env, name, policy);
+        };
+        if let Some(member) = class.own_synthesized_member(db, env, specialization, None, name) {
+            return Place::bound(member).into();
+        }
+        let Some(module) = class.typed_dict_module(db) else {
+            return Place::Undefined.into();
+        };
+        typed_dict::typed_dict_class_member(db, env, self, module, policy, name)
     }
 
     /// Returns the inferred type of the class member named `name`. Only bound members
