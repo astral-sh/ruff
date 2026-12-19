@@ -34,6 +34,14 @@ pub(crate) fn all_end_of_scope_members<'db>(
     db: &'db dyn Db,
     scope_id: ScopeId<'db>,
 ) -> impl Iterator<Item = MemberWithDefinition<'db>> + 'db {
+    end_of_scope_members_matching(db, scope_id, NameFilter::All)
+}
+
+fn end_of_scope_members_matching<'a, 'db: 'a>(
+    db: &'db dyn Db,
+    scope_id: ScopeId<'db>,
+    filter: NameFilter<'a>,
+) -> impl Iterator<Item = MemberWithDefinition<'db>> + 'a {
     let env = ProgramEnvironment::from_scope(scope_id);
 
     let use_def_map = use_def_map(db, scope_id);
@@ -43,13 +51,16 @@ pub(crate) fn all_end_of_scope_members<'db>(
     use_def_map
         .all_end_of_scope_symbol_declarations()
         .filter_map(move |(symbol_id, declarations)| {
+            let symbol = table.symbol(symbol_id);
+            if !filter.matches(symbol.name()) {
+                return None;
+            }
             let place_result = place_from_declarations(db, &env, declarations);
             let first_reachable_definition = place_result.first_declaration?;
             let ty = place_result
                 .ignore_conflicting_declarations()
                 .place
                 .ignore_possibly_undefined()?;
-            let symbol = table.symbol(symbol_id);
             let member = Member {
                 name: symbol.name().clone(),
                 ty,
@@ -62,6 +73,10 @@ pub(crate) fn all_end_of_scope_members<'db>(
         })
         .chain(use_def_map.all_end_of_scope_symbol_bindings().filter_map(
             move |(symbol_id, bindings)| {
+                let symbol = table.symbol(symbol_id);
+                if !filter.matches(symbol.name()) {
+                    return None;
+                }
                 let PlaceWithDefinition {
                     place,
                     first_definition,
@@ -70,7 +85,6 @@ pub(crate) fn all_end_of_scope_members<'db>(
                 let first_reachable_definition = first_definition?;
                 let ty = place.ignore_possibly_undefined()?;
 
-                let symbol = table.symbol(symbol_id);
                 let member = Member {
                     name: symbol.name().clone(),
                     ty,
@@ -186,6 +200,22 @@ enum MemberAccess {
     Instance,
 }
 
+/// Which member names to include when collecting attributes.
+#[derive(Clone, Copy)]
+pub(crate) enum NameFilter<'a> {
+    All,
+    Matching(&'a dyn Fn(&str) -> bool),
+}
+
+impl NameFilter<'_> {
+    fn matches(self, name: &str) -> bool {
+        match self {
+            Self::All => true,
+            Self::Matching(predicate) => predicate(name),
+        }
+    }
+}
+
 /// Collects the names and types of attributes that can be accessed on an object
 /// of type `receiver`.
 struct MemberCollector<'a, 'db> {
@@ -193,6 +223,7 @@ struct MemberCollector<'a, 'db> {
     env: &'a ProgramEnvironment<'db>,
     receiver: Type<'db>,
     members: &'a mut FxHashSet<Member<'db>>,
+    filter: NameFilter<'a>,
 }
 
 impl<'db> MemberCollector<'_, 'db> {
@@ -204,6 +235,7 @@ impl<'db> MemberCollector<'_, 'db> {
             env: self.env,
             receiver,
             members: self.members,
+            filter: self.filter,
         }
         .collect();
     }
@@ -244,14 +276,20 @@ impl<'db> MemberCollector<'_, 'db> {
                 );
             }
 
-            Type::Intersection(intersection) => self.members.extend(
-                intersection
-                    .positive(db)
-                    .iter()
-                    .map(|ty| all_members(db, env, *ty))
-                    .reduce(|acc, members| acc.union(&members).cloned().collect())
-                    .unwrap_or_default(),
-            ),
+            Type::Intersection(intersection) => {
+                // Narrowing can leave a single source of members, as in `T & ~AlwaysFalsy`.
+                let types = match intersection.iter_positive(db).exactly_one() {
+                    Ok(ty) => return self.extend_with_type(ty),
+                    Err(types) => types,
+                };
+
+                self.members.extend(
+                    types
+                        .map(|ty| all_members(db, env, ty))
+                        .reduce(|acc, members| acc.union(&members).cloned().collect())
+                        .unwrap_or_default(),
+                );
+            }
 
             Type::EnumComplement(complement) => {
                 self.extend_with_type(complement.to_intersection(db, env));
@@ -340,9 +378,13 @@ impl<'db> MemberCollector<'_, 'db> {
                         self.extend_with_type(bound);
                     }
                     TypeVarBoundOrConstraints::Constraints(constraints) => {
+                        let types: &[Type<'db>] = constraints.elements(db);
+                        if let [ty] = types {
+                            return self.extend_with_type(*ty);
+                        }
+
                         self.members.extend(
-                            constraints
-                                .elements(db)
+                            types
                                 .iter()
                                 .map(|ty| all_members(db, env, *ty))
                                 .reduce(|acc, members| {
@@ -404,16 +446,18 @@ impl<'db> MemberCollector<'_, 'db> {
                 // Looking up `__file__` on `types.ModuleType` will not give as precise a type
                 // as we infer in type inference, but it's confusing if autocomplete etc.
                 // shows a different type in the tooltip to the one inferred by the type checker.
-                let dunder_file_type = if module.file(db).is_some() {
-                    KnownClass::Str.to_instance(db, env)
-                } else {
-                    Type::none(db, env)
-                };
-                self.members.insert(Member {
-                    name: Name::new_static("__file__"),
-                    ty: dunder_file_type,
-                    is_type_check_only: false,
-                });
+                if self.filter.matches("__file__") {
+                    let dunder_file_type = if module.file(db).is_some() {
+                        KnownClass::Str.to_instance(db, env)
+                    } else {
+                        Type::none(db, env)
+                    };
+                    self.members.insert(Member {
+                        name: Name::new_static("__file__"),
+                        ty: dunder_file_type,
+                        is_type_check_only: false,
+                    });
+                }
 
                 self.extend_with_type(KnownClass::ModuleType.to_instance(db, env));
 
@@ -428,6 +472,9 @@ impl<'db> MemberCollector<'_, 'db> {
 
                 for (symbol_id, _) in use_def_map.all_end_of_scope_symbol_declarations() {
                     let symbol_name = place_table.symbol(symbol_id).name();
+                    if !self.filter.matches(symbol_name) {
+                        continue;
+                    }
                     let Place::Defined(defined) =
                         imported_symbol(db, env, Some(program_file), symbol_name, None).place
                     else {
@@ -447,6 +494,9 @@ impl<'db> MemberCollector<'_, 'db> {
                 self.members
                     .extend(literal.available_submodule_attributes(db).filter_map(
                         |submodule_name| {
+                            if !self.filter.matches(&submodule_name) {
+                                return None;
+                            }
                             let ty = literal
                                 .member_lookup(db)
                                 .resolve_submodule(db, &submodule_name)?;
@@ -514,7 +564,7 @@ impl<'db> MemberCollector<'_, 'db> {
             }
 
             let parent_scope = parent.body_scope(db);
-            for memberdef in all_end_of_scope_members(db, parent_scope) {
+            for memberdef in end_of_scope_members_matching(db, parent_scope, self.filter) {
                 self.insert_if_defined(memberdef.member.name, memberdef.member.is_type_check_only);
             }
 
@@ -523,7 +573,7 @@ impl<'db> MemberCollector<'_, 'db> {
             // MRO traversal for non-Django classes.
             if parent.is_known(db, KnownClass::DjangoModel) {
                 for name in django::synthesized_member_names(db, self.env, self.receiver) {
-                    self.insert_if_defined(name, false);
+                    self.add_candidate(name);
                 }
             }
         }
@@ -544,7 +594,7 @@ impl<'db> MemberCollector<'_, 'db> {
         };
 
         for name in slots {
-            self.insert_if_defined(name.clone(), false);
+            self.add_candidate(name.clone());
         }
     }
 
@@ -577,7 +627,7 @@ impl<'db> MemberCollector<'_, 'db> {
                 let Some(name) = place_expr.as_instance_attribute() else {
                     continue;
                 };
-                self.insert_if_defined(name, false);
+                self.add_candidate(name);
             }
         }
     }
@@ -603,13 +653,20 @@ impl<'db> MemberCollector<'_, 'db> {
                 };
 
                 for &attr in synthetic_attributes {
-                    self.insert_if_defined(Name::new_static(attr), false);
+                    self.add_candidate(Name::new_static(attr));
                 }
             }
             None => {}
         }
     }
 
+    fn add_candidate(&mut self, name: impl AsRef<str> + Into<Name>) {
+        if self.filter.matches(name.as_ref()) {
+            self.insert_if_defined(name, false);
+        }
+    }
+
+    /// Look up a name that has already passed the filter.
     fn insert_if_defined(&mut self, name: impl AsRef<str> + Into<Name>, is_type_check_only: bool) {
         let result = self.receiver.member(self.db, self.env, name.as_ref());
         if let Some(ty) = result.place.ignore_possibly_undefined() {
@@ -861,13 +918,31 @@ pub fn all_members<'db>(
     env: &ProgramEnvironment<'db>,
     ty: Type<'db>,
 ) -> FxHashSet<Member<'db>> {
+    members_matching(db, env, ty, NameFilter::All)
+}
+
+pub(crate) fn members_matching<'db>(
+    db: &'db dyn Db,
+    env: &ProgramEnvironment<'db>,
+    ty: Type<'db>,
+    filter: NameFilter<'_>,
+) -> FxHashSet<Member<'db>> {
     let mut members = FxHashSet::default();
     MemberCollector {
         db,
         env,
         receiver: ty,
         members: &mut members,
+        filter,
     }
     .collect();
+
+    // Some branches combine unfiltered member sets. Members compare by name alone,
+    // so the set sizes can determine which type we keep for a shared name. Filter
+    // the combined result so typing a prefix doesn't change which type we show.
+    if let NameFilter::Matching(predicate) = filter {
+        members.retain(|member| predicate(&member.name));
+    }
+
     members
 }

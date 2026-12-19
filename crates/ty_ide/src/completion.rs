@@ -92,7 +92,19 @@ pub fn completion<'db>(
         }
         ContextKind::NonImport(ref non_import) => match non_import.target {
             CompletionTargetAst::ObjectDot { expr } => {
-                completions.extend(model.attribute_completions(expr));
+                let env = model.program_environment();
+                let candidates = if completions.query.pattern.will_match_everything() {
+                    model.attribute_completions(expr)
+                } else {
+                    model.attribute_completions_matching(expr, |name| {
+                        completions.query.is_match(name)
+                    })
+                };
+                for completion in candidates {
+                    completions.add_skip_query(CompletionBuilder::from_semantic_completion(
+                        db, &env, completion,
+                    ));
+                }
             }
             CompletionTargetAst::Scoped(scoped) => {
                 let env = model.program_environment();
@@ -246,24 +258,6 @@ impl<'db> Completions<'db> {
         self.add_skip_query(builder)
     }
 
-    /// Attempts to add the given semantic completion to this collection.
-    ///
-    /// When added, `true` is returned.
-    fn add_semantic(
-        &mut self,
-        db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        completion: SemanticCompletion<'db>,
-    ) -> bool {
-        // Constructing the builder looks up the definition and its docstring.
-        if !self.query.is_match(completion.name.as_str()) {
-            return false;
-        }
-        self.add_skip_query(CompletionBuilder::from_semantic_completion(
-            db, env, completion,
-        ))
-    }
-
     /// Attempts to add the given completion to this collection.
     ///
     /// Unlike `Completion::add`, this will skip matching the query
@@ -290,19 +284,6 @@ impl<'db> Completions<'db> {
         }
         self.items.push(completion);
         true
-    }
-}
-
-impl<'db> Extend<SemanticCompletion<'db>> for Completions<'db> {
-    fn extend<T>(&mut self, it: T)
-    where
-        T: IntoIterator<Item = SemanticCompletion<'db>>,
-    {
-        let db = self.db;
-        let env = ProgramEnvironment::from_file(self.program_file);
-        for c in it {
-            self.add_semantic(db, &env, c);
-        }
     }
 }
 
