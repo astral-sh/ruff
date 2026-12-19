@@ -152,6 +152,10 @@ saved_call = saved.__call__
 if saved_call is identity(saved_call):
     reveal_type(saved_call)  # revealed: (value: int) -> int
     saved_call("wrong")  # error: [invalid-argument-type] "Expected `int`"
+
+def compare(other: partial[int]) -> None:
+    if other is saved:
+        reveal_type(other(1))  # revealed: int
 ```
 
 ## `is` with a `NewType`
