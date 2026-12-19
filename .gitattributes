@@ -22,6 +22,7 @@ crates/ruff_python_formatter/resources/mdtest/statement/try.md whitespace=-blank
 crates/ruff_python_formatter/resources/mdtest/stub_files/blank_lines.md whitespace=-blank-at-eol
 
 # These examples contain blank lines with intentional spaces.
+crates/ruff_python_formatter/resources/mdtest/line_endings/missing_newline.md whitespace=-blank-at-eol
 crates/ruff_python_formatter/resources/mdtest/range_formatting/docstring_code_examples.md whitespace=-blank-at-eol
 crates/ruff_python_formatter/resources/mdtest/statement/raise.md whitespace=-blank-at-eol
 
