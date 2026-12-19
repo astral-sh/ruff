@@ -167,6 +167,7 @@ Settings: Settings {
     },
     analysis: AnalysisSettings {
         return_type_inference: Never,
+        pytest_fixture_inference: true,
         strict_generic_narrowing: false,
         strict_equality_semantics: false,
         respect_type_ignore_comments: true,
