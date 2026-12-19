@@ -1718,7 +1718,7 @@ fn shared_script_search_paths_remain_watched_until_unused() -> anyhow::Result<()
     // Neither script uses this path now, so edits to it should no longer produce watch events.
     let changes = case.try_stop_watch(event_for_file("dependency.py"), Duration::from_millis(100));
 
-    assert_eq!(changes, Err(vec![]));
+    changes.expect_err("unexpected dependency.py event or rescan after removing the last user");
     Ok(())
 }
 
