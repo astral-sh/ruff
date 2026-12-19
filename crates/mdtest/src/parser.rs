@@ -674,8 +674,7 @@ where
                         let ignore = if metadata.is_empty() {
                             false
                         } else if let Some(attributes) = metadata.strip_circumfix('{', '}') {
-                            attributes
-                                .split_ascii_whitespace()
+                            split_attributes(attributes)
                                 .any(|attribute| attribute == r#"data-mdtest="ignore""#)
                         } else {
                             bail!(
@@ -1043,6 +1042,19 @@ where
 
 fn line_number(char_index: TextSize, source: &str) -> u32 {
     source.count_lines(TextRange::up_to(char_index)) + 1
+}
+
+/// Splits fence attributes on whitespace outside quoted values.
+fn split_attributes(attributes: &str) -> impl Iterator<Item = &str> {
+    let mut quote = None;
+    attributes.split(move |c: char| {
+        match quote {
+            Some(end) if c == end => quote = None,
+            None if matches!(c, '\'' | '"') => quote = Some(c),
+            _ => {}
+        }
+        quote.is_none() && c.is_ascii_whitespace()
+    })
 }
 
 /// Returns the number of backticks on a potential closing fence line, or zero
@@ -1794,7 +1806,7 @@ mod tests {
             x: int = "wrong, but not checked"
             ```
 
-            ```py
+            ```py {title='Using data-mdtest="ignore" here'}
             x = 1
             ```
             "#,
