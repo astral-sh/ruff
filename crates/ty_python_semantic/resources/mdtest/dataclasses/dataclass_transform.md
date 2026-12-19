@@ -67,6 +67,78 @@ class C:
     name: str
 ```
 
+## Decorator factories defined as methods
+
+A decorator factory can be an instance method. Its field specifiers and defaults apply to the
+decorated class.
+
+```py
+from typing import Callable, dataclass_transform
+
+def parameter() -> str:
+    raise NotImplementedError
+
+class App:
+    @dataclass_transform(field_specifiers=(parameter,), kw_only_default=True)
+    def model[T](self) -> Callable[[type[T]], type[T]]:
+        return lambda cls: cls
+
+app = App()
+
+@app.model()
+class Worker:
+    key: str = parameter()
+
+reveal_type(Worker.__init__)  # revealed: (self: Worker, /, *, key: str) -> None
+Worker(key="a")
+```
+
+## Methods that decorate classes directly
+
+```py
+from typing import dataclass_transform
+
+class Registry:
+    @classmethod
+    @dataclass_transform()
+    def register[T](cls, model: type[T]) -> type[T]:
+        return model
+
+@Registry.register
+class Model:
+    x: int
+
+Model(x=1)
+```
+
+Calling `register` explicitly gives the returned class the same dataclass behavior.
+
+```py
+class Plain:
+    y: str
+
+Registered = Registry.register(Plain)
+Registered(y="a")
+Registered(y=1)  # error: [invalid-argument-type]
+```
+
+## Applying `dataclass_transform` to `dataclasses.dataclass`
+
+We still check the combinations of arguments that `dataclass` rejects at runtime.
+
+```py
+from dataclasses import dataclass
+from typing import dataclass_transform
+
+model = dataclass_transform()(dataclass)
+
+@model(order=True, eq=False)  # error: [invalid-dataclass] "`order=True` requires `eq=True`"
+class A: ...
+
+@model(weakref_slot=True)  # error: [invalid-dataclass] "`weakref_slot=True` requires `slots=True`"
+class B: ...
+```
+
 ## Types of dataclass-transformers
 
 The examples from this section are straight from the Python documentation on
