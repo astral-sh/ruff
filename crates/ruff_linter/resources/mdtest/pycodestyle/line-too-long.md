@@ -128,6 +128,22 @@ The same cutoff applies to a `pyrefly: ignore` pragma.
 
 <!-- fmt:on -->
 
+The same cutoff applies to a `mypy: ignore` pragma.
+
+<!-- fmt:off -->
+
+```py
+# OK (88 characters)
+"shape:" + "shape:" + "shape:" + "shape:" + "shape:" + "shape:" + "shape:" + "shape:aaa"  # mypy: ignore[operator]
+
+# Error (89 characters)
+# error: 89 [line-too-long] "Line too long (89 > 88)"
+"shape:" + "shape:" + "shape:" + "shape:" + "shape:" + "shape:" + "shape:" + "shape:aaaa"  # mypy: ignore[operator]
+
+```
+
+<!-- fmt:on -->
+
 ## Pragmas following ordinary comments
 
 A `noqa` or `type: ignore` pragma can follow another comment. Only the pragma is excluded: an

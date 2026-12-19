@@ -3,6 +3,7 @@
 pub enum PragmaComment {
     Flake8,
     Isort,
+    Mypy,
     Noqa,
     Nosec,
     Pylint,
@@ -28,7 +29,11 @@ impl PragmaComment {
     ///     PragmaComment::from_comment("# pyrefly: ignore[missing-attribute]"),
     ///     Some(PragmaComment::Pyrefly)
     /// );
-    /// assert_eq!(PragmaComment::from_comment("# mypy: ignore"), None);
+    /// assert_eq!(
+    ///     PragmaComment::from_comment("# mypy: ignore[assignment]"),
+    ///     Some(PragmaComment::Mypy)
+    /// );
+    /// assert_eq!(PragmaComment::from_comment("# pytype: disable"), None);
     /// assert_eq!(PragmaComment::from_comment("noqa"), None);
     /// ```
     pub fn from_comment(comment: &str) -> Option<Self> {
@@ -52,6 +57,7 @@ impl PragmaComment {
         match name {
             "flake8" => Some(Self::Flake8),
             "isort" => Some(Self::Isort),
+            "mypy" => Some(Self::Mypy),
             "pylint" => Some(Self::Pylint),
             "pyrefly" => Some(Self::Pyrefly),
             "pyright" => Some(Self::Pyright),
@@ -72,6 +78,7 @@ impl PragmaComment {
 ///
 /// ```
 /// assert_eq!(ruff_python_trivia::find_trailing_pragma_offset("# noqa: F401"), Some(0));
+/// assert_eq!(ruff_python_trivia::find_trailing_pragma_offset("# mypy: ignore[assignment]"), Some(0));
 /// assert_eq!(ruff_python_trivia::find_trailing_pragma_offset("# type: ignore"), Some(0));
 /// assert_eq!(ruff_python_trivia::find_trailing_pragma_offset("# some comment # noqa: F401"), Some(15));
 /// assert_eq!(ruff_python_trivia::find_trailing_pragma_offset("## noqa: F401"), Some(1));
