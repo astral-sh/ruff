@@ -30,6 +30,7 @@ use std::iter::FusedIterator;
 use std::panic::{AssertUnwindSafe, UnwindSafe};
 use std::sync::Arc;
 use std::time::Duration;
+use ty_module_resolver::KnownModule;
 use ty_python_core::ProgramFile;
 use ty_python_core::program::{FallibleStrategy, Program, ProgramSettings, PythonEnvironmentError};
 pub use ty_python_semantic::Db as SemanticDb;
@@ -1148,23 +1149,32 @@ impl<'a> ProjectFiles<'a> {
         initial_full_check: bool,
         check: impl Fn(&ProjectDatabase, File) + Send + Sync,
     ) {
+        #[derive(Clone, Copy)]
+        enum Job {
+            Index(KnownModule),
+            Check(File),
+        }
+
         if !initial_full_check || self.len() < 2 || rayon::current_num_threads() == 1 {
             let files: Vec<_> = self.into_iter().collect();
             files.into_par_iter().for_each_with_project_db(db, check);
             return;
         }
 
-        // Discovery uses a separate thread pool. Start indexing shared stubs here so
-        // prefetching, sorting, and checking all share the same Rayon worker limit.
-        let prefetch_db = db.clone();
-        let db = db.clone();
-        rayon::join(
-            move || prefetch::prefetch_shared_stubs(&prefetch_db),
-            move || {
-                let files = salsa::attach_allow_change(&db, || self.largest_first(&db));
-                parallel::schedule_in_order(files).for_each_with_project_db(&db, check);
-            },
-        );
+        // File discovery and type checking use separate thread pools. Indexing shared
+        // stubs during file discovery could exceed TY_MAX_PARALLELISM, so queue them
+        // first in the pool that checks project files.
+        let files = self.largest_first(db);
+        let jobs = prefetch::SHARED_STUBS
+            .into_iter()
+            .map(Job::Index)
+            .chain(files.into_iter().map(Job::Check))
+            .collect();
+
+        parallel::schedule_in_order(jobs).for_each_with_project_db(db, |db, job| match job {
+            Job::Index(module) => prefetch::prefetch_shared_stub(db, module),
+            Job::Check(file) => check(db, file),
+        });
     }
 
     fn largest_first(&self, db: &dyn Db) -> Vec<File> {
