@@ -3410,6 +3410,7 @@ dependencies = [
  "datatest-stable",
  "insta",
  "itertools 0.15.0",
+ "mdtest",
  "memchr",
  "regex",
  "ruff_cache",

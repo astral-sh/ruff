@@ -1,9 +1,13 @@
----
-source: crates/ruff_python_formatter/tests/fixtures.rs
-input_file: crates/ruff_python_formatter/resources/test/fixtures/ruff/statement/lazy_import.py
----
-## Input
-```python
+# Lazy imports
+
+```toml
+target-version = "3.15"
+```
+
+Python 3.15 adds the `lazy` prefix to import statements. Ruff keeps the prefix when it
+wraps a long list of names in parentheses and when the import appears inside a function.
+
+```py
 lazy import foo
 lazy    import    foo,    bar as baz
 
@@ -18,24 +22,7 @@ def f():
     lazy from another.really.long.module.path import first_name, second_name as alias
 ```
 
-## Outputs
-### Output 1
-```
-indent-style               = space
-line-width                 = 88
-indent-width               = 4
-quote-style                = Double
-line-ending                = LineFeed
-magic-trailing-comma       = Respect
-docstring-code             = Disabled
-docstring-code-line-width  = "dynamic"
-preview                    = Disabled
-target_version             = 3.15
-source_type                = Python
-nested-string-quote-style  = alternating
-```
-
-```python
+```snapshot
 lazy import foo
 lazy import foo, bar as baz
 

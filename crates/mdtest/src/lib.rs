@@ -153,6 +153,15 @@ pub struct TestContext<'a> {
 }
 
 impl TestContext<'_> {
+    /// Reports a failure on the first line of a code block.
+    pub fn fail_block(&mut self, block: &CodeBlock<'_>, failure: &Failure) {
+        let line = self
+            .line_index()
+            .line_index(block.backtick_offsets().start())
+            .saturating_add(1);
+        self.write_error(line, None, failure);
+    }
+
     /// Reports a failure on a line in the concatenated source of `file`.
     /// The optional qualifier identifies the run that failed.
     pub fn fail_at(
@@ -194,7 +203,7 @@ impl TestContext<'_> {
 
     /// Returns the snapshot entry for a block. Leave it untouched when another
     /// run is responsible for the snapshot.
-    fn snapshot<'a>(&'a mut self, block: &'a CodeBlock<'_>) -> SnapshotEntry<'a> {
+    pub fn snapshot<'a>(&'a mut self, block: &'a CodeBlock<'_>) -> SnapshotEntry<'a> {
         static UPDATE_SNAPSHOTS: LazyLock<bool> =
             LazyLock::new(|| std::env::var_os(MDTEST_UPDATE_SNAPSHOTS).is_some_and(|v| v != "0"));
 
@@ -237,20 +246,22 @@ pub struct TestFile<'a> {
 
 /// The inline snapshot associated with one code block, which may be absent.
 #[must_use = "call assert_matches or assert_absent to check the snapshot"]
-struct SnapshotEntry<'a> {
+pub struct SnapshotEntry<'a> {
     edits: Option<&'a mut MarkdownEdits>,
     block: &'a CodeBlock<'a>,
 }
 
 impl SnapshotEntry<'_> {
     /// Requires a snapshot containing exactly `actual`, inserting or replacing it in update mode.
-    fn assert_matches(self, actual: &str) -> Result<(), SnapshotError> {
+    pub fn assert_matches(self, actual: &str) -> Result<(), SnapshotError> {
         if let Some(edits) = self.edits {
             return edits.update(self.block, Some(actual));
         }
 
         let Some(snapshot) = self.block.inline_snapshot_block() else {
-            return Err(SnapshotError::Missing);
+            return Err(SnapshotError::Missing(MissingSnapshot {
+                actual: actual.to_owned(),
+            }));
         };
         if snapshot.expected != actual {
             return Err(SnapshotError::Mismatch {
@@ -262,12 +273,14 @@ impl SnapshotEntry<'_> {
     }
 
     /// Requires the block to have no snapshot, removing an existing one in update mode.
-    fn assert_absent(self) -> Result<(), SnapshotError> {
+    pub fn assert_absent(self) -> Result<(), SnapshotError> {
         if let Some(edits) = self.edits {
             return edits.update(self.block, None);
         }
-        if self.block.inline_snapshot_block().is_some() {
-            return Err(SnapshotError::Unexpected);
+        if let Some(snapshot) = self.block.inline_snapshot_block() {
+            return Err(SnapshotError::Unexpected(UnexpectedSnapshot {
+                expected: snapshot.expected.to_owned(),
+            }));
         }
         Ok(())
     }
@@ -275,16 +288,13 @@ impl SnapshotEntry<'_> {
 
 /// A failed inline snapshot assertion. Convert it to a [`Failure`] for the default report.
 #[derive(Debug, thiserror::Error)]
-enum SnapshotError {
-    #[error(
-        "Add a `snapshot` block after this code block or set \
-         `{MDTEST_UPDATE_SNAPSHOTS}=1` to insert one automatically."
-    )]
-    Missing,
+pub enum SnapshotError {
+    #[error(transparent)]
+    Missing(MissingSnapshot),
     #[error("Unexpected output. Set `{MDTEST_UPDATE_SNAPSHOTS}=1` to update the snapshot.")]
     Mismatch { expected: String, actual: String },
-    #[error("Unexpected `snapshot` block. Set `{MDTEST_UPDATE_SNAPSHOTS}=1` to remove it.")]
-    Unexpected,
+    #[error(transparent)]
+    Unexpected(UnexpectedSnapshot),
     #[error(
         "Test runs proposed different updates for this snapshot. \
          Configure this section to run in a single mode."
@@ -300,6 +310,47 @@ impl From<SnapshotError> for Failure {
         } else {
             failure
         }
+    }
+}
+
+/// A required snapshot that is missing from the Markdown source.
+#[derive(Debug, thiserror::Error)]
+#[error(
+    "Add a `snapshot` block after this code block or set \
+     `{MDTEST_UPDATE_SNAPSHOTS}=1` to insert one automatically."
+)]
+pub struct MissingSnapshot {
+    actual: String,
+}
+
+impl MissingSnapshot {
+    /// Reports the missing snapshot with a diff from `input` to the actual output.
+    #[must_use]
+    pub fn diff_from(self, input: &str) -> Failure {
+        Failure::new(&self).with_diff(input.to_owned(), self.actual)
+    }
+}
+
+/// A saved snapshot for a block that should have none.
+#[derive(Debug, thiserror::Error)]
+#[error("Unexpected `snapshot` block. Set `{MDTEST_UPDATE_SNAPSHOTS}=1` to remove it.")]
+pub struct UnexpectedSnapshot {
+    expected: String,
+}
+
+impl UnexpectedSnapshot {
+    /// Compares the saved snapshot with `actual` before suggesting removal.
+    /// A redundant snapshot only needs the removal message.
+    #[must_use]
+    pub fn diff_to(self, actual: &str) -> Failure {
+        if self.expected == actual {
+            return Failure::new(self);
+        }
+        Failure::new("Unexpected `snapshot` block.")
+            .with_diff(self.expected, actual.to_owned())
+            .with_help(format!(
+                "If this change is intentional, set `{MDTEST_UPDATE_SNAPSHOTS}=1` to remove the snapshot."
+            ))
     }
 }
 
@@ -502,8 +553,11 @@ pub(crate) mod tests {
     use std::sync::Arc;
 
     use anyhow::Context;
+    use camino::Utf8Path;
 
-    use super::{Failure, MarkdownEdits, OutputFormat, SnapshotEntry, SnapshotError, parser};
+    use super::{
+        Failure, Fixture, MarkdownEdits, OutputFormat, SnapshotEntry, SnapshotError, parser,
+    };
     use ruff_db::Db;
     use ruff_db::files::Files;
     use ruff_db::system::{DbWithTestSystem, System, TestSystem};
@@ -582,6 +636,59 @@ pub(crate) mod tests {
     impl salsa::Database for TestDb {}
 
     #[test]
+    fn runner_collects_failures_across_blocks_and_sections() -> anyhow::Result<()> {
+        let source = dedent(
+            "
+            # First
+
+            ```py
+            x
+            ```
+
+            ```py
+            y
+            ```
+
+            # Second
+
+            ```py
+            z
+            ```
+            ",
+        );
+        let suite = parser::parse::<()>("test.md", &source, |()| Ok(()))?;
+        let fixture = Fixture {
+            path: Utf8Path::new("test.md"),
+            relative_path: Utf8Path::new("fixtures/test.md"),
+            test_name: "test.md",
+            crate_name: "mdtest",
+        };
+
+        let result = suite.run_filtered(&fixture, None, |test, cx| {
+            let file = test.files().next().context("missing file")?;
+            if file.code == "z" {
+                anyhow::bail!("setup failed");
+            }
+            let [x, y] = file.code_blocks.as_slice() else {
+                anyhow::bail!("expected two blocks in the first section");
+            };
+            cx.fail_block(x, &Failure::new("unexpected x"));
+            cx.fail_block(y, &Failure::new("unexpected y"));
+            Ok(())
+        });
+        let report = result
+            .err()
+            .context("expected an assertion report")?
+            .to_string();
+        assert!(report.contains("fixtures/test.md:5"));
+        assert!(report.contains("unexpected x"));
+        assert!(report.contains("fixtures/test.md:9"));
+        assert!(report.contains("unexpected y"));
+        assert!(report.contains("setup failed"));
+        Ok(())
+    }
+
+    #[test]
     fn snapshot_absence_is_an_explicit_expectation() -> anyhow::Result<()> {
         let source = dedent(
             "
@@ -595,10 +702,10 @@ pub(crate) mod tests {
         let block = first_block(&source)?;
 
         snapshot(&block, None).assert_absent()?;
-        assert!(matches!(
-            snapshot(&block, None).assert_matches(""),
-            Err(SnapshotError::Missing)
-        ));
+        let Err(SnapshotError::Missing(missing)) = snapshot(&block, None).assert_matches("") else {
+            anyhow::bail!("an empty snapshot still requires a snapshot block");
+        };
+        assert_eq!(missing.diff_from("x = 1").diff(), Some(("x = 1", "")));
 
         // An earlier run that checked for absence must prevent a later run
         // from inserting a snapshot for the same block.
@@ -609,6 +716,20 @@ pub(crate) mod tests {
             Err(SnapshotError::ConflictingUpdates)
         ));
         assert!(edits.updated_source(&source).is_none());
+        Ok(())
+    }
+
+    #[test]
+    fn unexpected_snapshot_shows_a_diff_for_changed_output() -> anyhow::Result<()> {
+        let failure = unexpected_snapshot()?.diff_to("x=1");
+        assert_eq!(failure.diff(), Some(("x = 1", "x=1")));
+        Ok(())
+    }
+
+    #[test]
+    fn unexpected_snapshot_omits_the_diff_for_identical_output() -> anyhow::Result<()> {
+        let failure = unexpected_snapshot()?.diff_to("x = 1");
+        assert!(failure.diff().is_none());
         Ok(())
     }
 
@@ -638,6 +759,24 @@ pub(crate) mod tests {
             Some(source.as_ref())
         );
         Ok(())
+    }
+
+    fn unexpected_snapshot() -> anyhow::Result<super::UnexpectedSnapshot> {
+        let source = dedent(
+            "
+            # Example
+
+            ```py
+            x=1
+            ```
+            ",
+        );
+        let markdown = write_snapshot(&source, "x = 1")?;
+        let block = first_block(&markdown)?;
+        let Err(SnapshotError::Unexpected(saved)) = snapshot(&block, None).assert_absent() else {
+            anyhow::bail!("assert_absent should reject the saved snapshot");
+        };
+        Ok(saved)
     }
 
     fn write_snapshot(markdown: &str, output: &str) -> anyhow::Result<String> {

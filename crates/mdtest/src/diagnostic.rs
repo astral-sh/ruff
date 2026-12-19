@@ -85,7 +85,7 @@ impl<'db> DiagnosticAssertions<'db> {
                     let result = expected_snapshot
                         .assert_matches(&self.render(&diagnostics, python_version));
                     // Point a missing snapshot at the first assertion that needs it.
-                    if matches!(result, Err(SnapshotError::Missing)) {
+                    if matches!(result, Err(SnapshotError::Missing(_))) {
                         line = first_line;
                     }
                     result
