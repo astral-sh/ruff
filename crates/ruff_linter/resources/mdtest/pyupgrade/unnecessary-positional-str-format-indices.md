@@ -42,6 +42,15 @@ x = "foo {0}" \
 # snapshot: unnecessary-positional-str-format-indices
 "\N{snowman} {0}".format(1)
 
+# snapshot: unnecessary-positional-str-format-indices
+"{0}{1}".format(1, 2)
+
+# snapshot: unnecessary-positional-str-format-indices
+"{0}{1}{2}".format(1, 2, 3)
+
+# snapshot: unnecessary-positional-str-format-indices
+"{0}}}{1}".format(1, 2)
+
 ```
 
 ```snapshot
@@ -186,6 +195,51 @@ help: Remove explicit positional indices
 30 |
    |
 note: This is an unsafe fix and may change runtime behavior
+
+
+error[UP030]: Use implicit references for positional format fields
+  --> src/mdtest_snippet.py:32:1
+   |
+32 | "{0}{1}".format(1, 2)
+   | ^^^^^^^^^^^^^^^^^^^^^
+help: Remove explicit positional indices
+   |
+31 | # snapshot: unnecessary-positional-str-format-indices
+   - "{0}{1}".format(1, 2)
+32 + "{}{}".format(1, 2)
+33 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[UP030]: Use implicit references for positional format fields
+  --> src/mdtest_snippet.py:35:1
+   |
+35 | "{0}{1}{2}".format(1, 2, 3)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove explicit positional indices
+   |
+34 | # snapshot: unnecessary-positional-str-format-indices
+   - "{0}{1}{2}".format(1, 2, 3)
+35 + "{}{}{}".format(1, 2, 3)
+36 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[UP030]: Use implicit references for positional format fields
+  --> src/mdtest_snippet.py:38:1
+   |
+38 | "{0}}}{1}".format(1, 2)
+   | ^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove explicit positional indices
+   |
+37 | # snapshot: unnecessary-positional-str-format-indices
+   - "{0}}}{1}".format(1, 2)
+38 + "{}}}{}".format(1, 2)
+39 |
+   |
+note: This is an unsafe fix and may change runtime behavior
 ```
 
 <!-- fmt:on -->
@@ -214,45 +268,45 @@ print(
 
 ```snapshot
 error[UP030]: Use implicit references for positional format fields
-  --> src/mdtest_snippet.py:33:5
+  --> src/mdtest_snippet.py:42:5
    |
-33 | /     'foo{0}'
-34 | |     'bar{1}'.format(1, 2)
+42 | /     'foo{0}'
+43 | |     'bar{1}'.format(1, 2)
    | |_________________________^
 help: Remove explicit positional indices
    |
-32 |     # snapshot: unnecessary-positional-str-format-indices
+41 |     # snapshot: unnecessary-positional-str-format-indices
    -     'foo{0}'
    -     'bar{1}'.format(1, 2)
-33 +     'foo{}'
-34 +     'bar{}'.format(1, 2)
-35 | )
+42 +     'foo{}'
+43 +     'bar{}'.format(1, 2)
+44 | )
    |
 note: This is an unsafe fix and may change runtime behavior
 
 
 error[UP030]: Use implicit references for positional format fields
-  --> src/mdtest_snippet.py:39:5
+  --> src/mdtest_snippet.py:48:5
    |
-39 | /     'foo{0}'  # ohai\n"
-40 | |     'bar{1}'.format(1, 2)
+48 | /     'foo{0}'  # ohai\n"
+49 | |     'bar{1}'.format(1, 2)
    | |_________________________^
 help: Remove explicit positional indices
    |
-38 |     # snapshot: unnecessary-positional-str-format-indices
+47 |     # snapshot: unnecessary-positional-str-format-indices
    -     'foo{0}'  # ohai\n"
    -     'bar{1}'.format(1, 2)
-39 +     'foo{}'  # ohai\n"
-40 +     'bar{}'.format(1, 2)
-41 | )
+48 +     'foo{}'  # ohai\n"
+49 +     'bar{}'.format(1, 2)
+50 | )
    |
 note: This is an unsafe fix and may change runtime behavior
 
 
 error[UP030]: Use implicit references for positional format fields
-  --> src/mdtest_snippet.py:44:1
+  --> src/mdtest_snippet.py:53:1
    |
-44 | '{' '0}'.format(1)
+53 | '{' '0}'.format(1)
    | ^^^^^^^^^^^^^^^^^^
 help: Remove explicit positional indices
 ```
@@ -310,60 +364,15 @@ r"\d{{1,2}} {0}".format(42)
 
 ```snapshot
 error[UP030]: Use implicit references for positional format fields
-  --> src/mdtest_snippet.py:50:1
+  --> src/mdtest_snippet.py:59:1
    |
-50 | "{0}".format(*args)
+59 | "{0}".format(*args)
    | ^^^^^^^^^^^^^^^^^^^
 help: Remove explicit positional indices
    |
-49 | # snapshot: unnecessary-positional-str-format-indices
-   - "{0}".format(*args)
-50 + "{}".format(*args)
-51 |
-   |
-note: This is an unsafe fix and may change runtime behavior
-
-
-error[UP030]: Use implicit references for positional format fields
-  --> src/mdtest_snippet.py:53:1
-   |
-53 | "{0}".format(**kwargs)
-   | ^^^^^^^^^^^^^^^^^^^^^^
-help: Remove explicit positional indices
-   |
-52 | # snapshot: unnecessary-positional-str-format-indices
-   - "{0}".format(**kwargs)
-53 + "{}".format(**kwargs)
-54 |
-   |
-note: This is an unsafe fix and may change runtime behavior
-
-
-error[UP030]: Use implicit references for positional format fields
-  --> src/mdtest_snippet.py:56:1
-   |
-56 | "{0}_{1}".format(*args)
-   | ^^^^^^^^^^^^^^^^^^^^^^^
-help: Remove explicit positional indices
-   |
-55 | # snapshot: unnecessary-positional-str-format-indices
-   - "{0}_{1}".format(*args)
-56 + "{}_{}".format(*args)
-57 |
-   |
-note: This is an unsafe fix and may change runtime behavior
-
-
-error[UP030]: Use implicit references for positional format fields
-  --> src/mdtest_snippet.py:59:1
-   |
-59 | "{0}_{1}".format(1, *args)
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
-help: Remove explicit positional indices
-   |
 58 | # snapshot: unnecessary-positional-str-format-indices
-   - "{0}_{1}".format(1, *args)
-59 + "{}_{}".format(1, *args)
+   - "{0}".format(*args)
+59 + "{}".format(*args)
 60 |
    |
 note: This is an unsafe fix and may change runtime behavior
@@ -372,13 +381,13 @@ note: This is an unsafe fix and may change runtime behavior
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:62:1
    |
-62 | "{0}_{1}".format(1, 2, *args)
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+62 | "{0}".format(**kwargs)
+   | ^^^^^^^^^^^^^^^^^^^^^^
 help: Remove explicit positional indices
    |
 61 | # snapshot: unnecessary-positional-str-format-indices
-   - "{0}_{1}".format(1, 2, *args)
-62 + "{}_{}".format(1, 2, *args)
+   - "{0}".format(**kwargs)
+62 + "{}".format(**kwargs)
 63 |
    |
 note: This is an unsafe fix and may change runtime behavior
@@ -387,13 +396,13 @@ note: This is an unsafe fix and may change runtime behavior
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:65:1
    |
-65 | "{0}_{1}".format(*args, 1, 2)
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+65 | "{0}_{1}".format(*args)
+   | ^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove explicit positional indices
    |
 64 | # snapshot: unnecessary-positional-str-format-indices
-   - "{0}_{1}".format(*args, 1, 2)
-65 + "{}_{}".format(*args, 1, 2)
+   - "{0}_{1}".format(*args)
+65 + "{}_{}".format(*args)
 66 |
    |
 note: This is an unsafe fix and may change runtime behavior
@@ -402,13 +411,13 @@ note: This is an unsafe fix and may change runtime behavior
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:68:1
    |
-68 | "{0}_{1}_{2}".format(1, **kwargs)
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+68 | "{0}_{1}".format(1, *args)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove explicit positional indices
    |
 67 | # snapshot: unnecessary-positional-str-format-indices
-   - "{0}_{1}_{2}".format(1, **kwargs)
-68 + "{}_{}_{}".format(1, **kwargs)
+   - "{0}_{1}".format(1, *args)
+68 + "{}_{}".format(1, *args)
 69 |
    |
 note: This is an unsafe fix and may change runtime behavior
@@ -417,13 +426,13 @@ note: This is an unsafe fix and may change runtime behavior
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:71:1
    |
-71 | "{0}_{1}_{2}".format(1, 2, **kwargs)
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+71 | "{0}_{1}".format(1, 2, *args)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove explicit positional indices
    |
 70 | # snapshot: unnecessary-positional-str-format-indices
-   - "{0}_{1}_{2}".format(1, 2, **kwargs)
-71 + "{}_{}_{}".format(1, 2, **kwargs)
+   - "{0}_{1}".format(1, 2, *args)
+71 + "{}_{}".format(1, 2, *args)
 72 |
    |
 note: This is an unsafe fix and may change runtime behavior
@@ -432,13 +441,13 @@ note: This is an unsafe fix and may change runtime behavior
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:74:1
    |
-74 | "{0}_{1}_{2}".format(1, 2, 3, **kwargs)
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+74 | "{0}_{1}".format(*args, 1, 2)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove explicit positional indices
    |
 73 | # snapshot: unnecessary-positional-str-format-indices
-   - "{0}_{1}_{2}".format(1, 2, 3, **kwargs)
-74 + "{}_{}_{}".format(1, 2, 3, **kwargs)
+   - "{0}_{1}".format(*args, 1, 2)
+74 + "{}_{}".format(*args, 1, 2)
 75 |
    |
 note: This is an unsafe fix and may change runtime behavior
@@ -447,13 +456,13 @@ note: This is an unsafe fix and may change runtime behavior
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:77:1
    |
-77 | "{0}_{1}_{2}".format(1, 2, 3, *args, **kwargs)
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+77 | "{0}_{1}_{2}".format(1, **kwargs)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove explicit positional indices
    |
 76 | # snapshot: unnecessary-positional-str-format-indices
-   - "{0}_{1}_{2}".format(1, 2, 3, *args, **kwargs)
-77 + "{}_{}_{}".format(1, 2, 3, *args, **kwargs)
+   - "{0}_{1}_{2}".format(1, **kwargs)
+77 + "{}_{}_{}".format(1, **kwargs)
 78 |
    |
 note: This is an unsafe fix and may change runtime behavior
@@ -462,13 +471,13 @@ note: This is an unsafe fix and may change runtime behavior
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:80:1
    |
-80 | "{1}_{0}".format(1, 2, *args)
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+80 | "{0}_{1}_{2}".format(1, 2, **kwargs)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove explicit positional indices
    |
 79 | # snapshot: unnecessary-positional-str-format-indices
-   - "{1}_{0}".format(1, 2, *args)
-80 + "{}_{}".format(2, 1, )
+   - "{0}_{1}_{2}".format(1, 2, **kwargs)
+80 + "{}_{}_{}".format(1, 2, **kwargs)
 81 |
    |
 note: This is an unsafe fix and may change runtime behavior
@@ -477,13 +486,13 @@ note: This is an unsafe fix and may change runtime behavior
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:83:1
    |
-83 | "{1}_{0}".format(1, 2)
-   | ^^^^^^^^^^^^^^^^^^^^^^
+83 | "{0}_{1}_{2}".format(1, 2, 3, **kwargs)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove explicit positional indices
    |
 82 | # snapshot: unnecessary-positional-str-format-indices
-   - "{1}_{0}".format(1, 2)
-83 + "{}_{}".format(2, 1)
+   - "{0}_{1}_{2}".format(1, 2, 3, **kwargs)
+83 + "{}_{}_{}".format(1, 2, 3, **kwargs)
 84 |
    |
 note: This is an unsafe fix and may change runtime behavior
@@ -492,13 +501,13 @@ note: This is an unsafe fix and may change runtime behavior
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:86:1
    |
-86 | r"\d{{1,2}} {0}".format(42)
-   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+86 | "{0}_{1}_{2}".format(1, 2, 3, *args, **kwargs)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove explicit positional indices
    |
 85 | # snapshot: unnecessary-positional-str-format-indices
-   - r"\d{{1,2}} {0}".format(42)
-86 + r"\d{{1,2}} {}".format(42)
+   - "{0}_{1}_{2}".format(1, 2, 3, *args, **kwargs)
+86 + "{}_{}_{}".format(1, 2, 3, *args, **kwargs)
 87 |
    |
 note: This is an unsafe fix and may change runtime behavior
@@ -507,13 +516,58 @@ note: This is an unsafe fix and may change runtime behavior
 error[UP030]: Use implicit references for positional format fields
   --> src/mdtest_snippet.py:89:1
    |
-89 | "{{{0}}}".format(123)
-   | ^^^^^^^^^^^^^^^^^^^^^
+89 | "{1}_{0}".format(1, 2, *args)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove explicit positional indices
    |
 88 | # snapshot: unnecessary-positional-str-format-indices
+   - "{1}_{0}".format(1, 2, *args)
+89 + "{}_{}".format(2, 1, )
+90 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[UP030]: Use implicit references for positional format fields
+  --> src/mdtest_snippet.py:92:1
+   |
+92 | "{1}_{0}".format(1, 2)
+   | ^^^^^^^^^^^^^^^^^^^^^^
+help: Remove explicit positional indices
+   |
+91 | # snapshot: unnecessary-positional-str-format-indices
+   - "{1}_{0}".format(1, 2)
+92 + "{}_{}".format(2, 1)
+93 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[UP030]: Use implicit references for positional format fields
+  --> src/mdtest_snippet.py:95:1
+   |
+95 | r"\d{{1,2}} {0}".format(42)
+   | ^^^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove explicit positional indices
+   |
+94 | # snapshot: unnecessary-positional-str-format-indices
+   - r"\d{{1,2}} {0}".format(42)
+95 + r"\d{{1,2}} {}".format(42)
+96 |
+   |
+note: This is an unsafe fix and may change runtime behavior
+
+
+error[UP030]: Use implicit references for positional format fields
+  --> src/mdtest_snippet.py:98:1
+   |
+98 | "{{{0}}}".format(123)
+   | ^^^^^^^^^^^^^^^^^^^^^
+help: Remove explicit positional indices
+   |
+97 | # snapshot: unnecessary-positional-str-format-indices
    - "{{{0}}}".format(123)
-89 + "{{{}}}".format(123)
+98 + "{{{}}}".format(123)
    |
 note: This is an unsafe fix and may change runtime behavior
 ```

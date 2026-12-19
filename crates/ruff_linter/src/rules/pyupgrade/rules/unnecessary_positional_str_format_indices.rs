@@ -134,38 +134,46 @@ fn is_sequential(indices: &[usize]) -> bool {
 static FORMAT_SPECIFIER: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(
         r"(?x)
-            (?P<prefix>
-                ^|[^{]|(?:\{{2})+  # preceded by nothing, a non-brace, or an even number of braces
-            )
+            (?P<escaped>\{\{|\}\}) # an escaped `{{` or `}}`, passed through unchanged
+            |
             \{                     # opening curly brace
-                (?P<int>\d+)       # followed by any integer
-                (?P<fmt>.*?)       # followed by any text
+                \d+               # an explicit positional index
+                (?P<fmt>.*?)       # followed by any text (e.g. a format spec)
             }                      # followed by a closing brace
         ",
     )
     .unwrap()
 });
 
+/// Rewrite a single string literal, dropping the explicit positional indices
+/// from its format fields while leaving escaped braces (`{{`, `}}`) untouched.
+///
+/// Matching the escaped braces as a separate alternative, rather than requiring
+/// a non-brace prefix before each field, is what lets adjacent fields such as
+/// `{0}{1}` both be rewritten (previously the second field was left as `{1}`).
+fn remove_format_indices(value: &str) -> String {
+    FORMAT_SPECIFIER
+        .replace_all(value, |captures: &regex::Captures| {
+            match captures.name("escaped") {
+                Some(escaped) => escaped.as_str().to_string(),
+                None => format!("{{{}}}", &captures["fmt"]),
+            }
+        })
+        .into_owned()
+}
+
 /// Remove the explicit positional indices from a format string.
 fn remove_specifiers<'a>(value: &mut Expression<'a>, arena: &'a typed_arena::Arena<String>) {
     match value {
         Expression::SimpleString(expr) => {
-            expr.value = arena.alloc(
-                FORMAT_SPECIFIER
-                    .replace_all(expr.value, "$prefix{$fmt}")
-                    .to_string(),
-            );
+            expr.value = arena.alloc(remove_format_indices(expr.value));
         }
         Expression::ConcatenatedString(expr) => {
             let mut stack = vec![&mut expr.left, &mut expr.right];
             while let Some(string) = stack.pop() {
                 match string.as_mut() {
                     libcst_native::String::Simple(string) => {
-                        string.value = arena.alloc(
-                            FORMAT_SPECIFIER
-                                .replace_all(string.value, "$prefix{$fmt}")
-                                .to_string(),
-                        );
+                        string.value = arena.alloc(remove_format_indices(string.value));
                     }
                     libcst_native::String::Concatenated(string) => {
                         stack.push(&mut string.left);
