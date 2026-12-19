@@ -1068,14 +1068,15 @@ impl<'m> ContextCursor<'m> {
     }
 
     fn suppress_callable_parentheses(&self) -> bool {
-        self.next_token_is_open_parenthesis() || self.is_in_decorator_name()
+        self.is_completing_callee() || self.is_in_decorator_name()
     }
 
-    fn next_token_is_open_parenthesis(&self) -> bool {
-        self.tokens
-            .at_offset(self.offset)
-            .last()
-            .is_some_and(|token| token.kind() == TokenKind::Lpar)
+    fn is_completing_callee(&self) -> bool {
+        self.covering_node.ancestors().any(|node| match node {
+            ast::AnyNodeRef::ExprCall(call) => callee_name_range(call.func.as_ref())
+                .is_some_and(|range| range.contains_range(self.range)),
+            _ => false,
+        })
     }
 
     fn is_in_decorator_name(&self) -> bool {
@@ -1578,6 +1579,20 @@ impl<'m> ContextCursor<'m> {
             }
             _ => false,
         }
+    }
+}
+
+/// Returns the callee's name range, if any, to match against the name being completed.
+///
+/// For an attribute access, use the final name (`method` in `obj.method`),
+/// not the receiver. For a subscript, follow the base (`list` in `list[int]`),
+/// not the expression in brackets.
+fn callee_name_range(expr: &ast::Expr) -> Option<TextRange> {
+    match expr {
+        ast::Expr::Name(name) => Some(name.range()),
+        ast::Expr::Attribute(attribute) => Some(attribute.attr.range()),
+        ast::Expr::Subscript(subscript) => callee_name_range(subscript.value.as_ref()),
+        _ => None,
     }
 }
 
@@ -10908,6 +10923,162 @@ call<CURSOR>(
                 .snapshot(),
             @"callable",
         );
+    }
+
+    #[test]
+    fn complete_function_parentheses_inside_existing_call() {
+        for expression in [
+            "cal<CURSOR>culate(3)",
+            "cal<CURSOR>culate (3)",
+            "<CURSOR>calculate(3)",
+            "calculate<CURSOR>(3)",
+            "(cal<CURSOR>culate)(3)",
+            "((cal<CURSOR>culate))(3)",
+            "(cal<CURSOR>culate  # Keep the argument on its own line.\n    (3))",
+        ] {
+            let source = format!(
+                "\
+def calculate(value: int) -> int:
+    return value
+
+{expression}
+",
+            );
+            let builder = completion_test_builder(&source)
+                .skip_auto_import()
+                .complete_function_parentheses()
+                .snippets_support(true)
+                .filter(|completion| completion.name == "calculate");
+
+            assert_eq!(builder.build().snapshot(), "calculate", "{expression}");
+        }
+    }
+
+    #[test]
+    fn complete_function_parentheses_inside_existing_method_call() {
+        for expression in [
+            "label.re<CURSOR>place('draft', 'final')",
+            "(label.re<CURSOR>place)('draft', 'final')",
+            "label.<CURSOR>('draft', 'final')",
+        ] {
+            let source = format!(
+                "\
+label = 'draft'
+{expression}
+",
+            );
+            let builder = completion_test_builder(&source)
+                .skip_auto_import()
+                .complete_function_parentheses()
+                .snippets_support(true)
+                .filter(|completion| completion.name == "replace");
+
+            assert_eq!(builder.build().snapshot(), "replace", "{expression}");
+        }
+    }
+
+    #[test]
+    fn complete_function_parentheses_inside_existing_subscript_call() {
+        for (expression, expected) in [
+            ("li<CURSOR>st[int]([3])", "list"),
+            ("(li<CURSOR>st[int])([3])", "list"),
+            ("iden<CURSOR>tity[int](3)", "identity"),
+            ("box.it<CURSOR>em[int](3)", "item"),
+        ] {
+            let source = format!(
+                "\
+def identity[T](value: T) -> T:
+    return value
+
+class Box:
+    def item[T](self, value: T) -> T:
+        return value
+
+box = Box()
+{expression}
+",
+            );
+            let builder = completion_test_builder(&source)
+                .skip_auto_import()
+                .complete_function_parentheses()
+                .snippets_support(true)
+                .filter(move |completion| completion.name == expected);
+
+            assert_eq!(builder.build().snapshot(), expected, "{expression}");
+        }
+    }
+
+    #[test]
+    fn complete_function_parentheses_inside_chained_call() {
+        for expression in ["make_ad<CURSOR>der(1)(2)", "(make_ad<CURSOR>der)(1)(2)"] {
+            let source = format!(
+                "\
+from typing import Callable
+
+def make_adder(x: int) -> Callable[[int], int]:
+    return lambda y: x + y
+
+{expression}
+",
+            );
+            let builder = completion_test_builder(&source)
+                .skip_auto_import()
+                .complete_function_parentheses()
+                .snippets_support(true)
+                .filter(|completion| completion.name == "make_adder");
+
+            assert_eq!(builder.build().snapshot(), "make_adder", "{expression}");
+        }
+    }
+
+    #[test]
+    fn complete_function_parentheses_non_callee_positions_in_call() {
+        for (expression, name, expected) in [
+            ("outer(cal<CURSOR>culate)", "calculate", "calculate($0)"),
+            (
+                "make_adder(cal<CURSOR>culate)(2)",
+                "calculate",
+                "calculate($0)",
+            ),
+            (
+                "handlers[cal<CURSOR>culate](3)",
+                "calculate",
+                "calculate($0)",
+            ),
+            (
+                "get_la<CURSOR>bel.replace('draft', 'final')",
+                "get_label",
+                "get_label($0)",
+            ),
+        ] {
+            let source = format!(
+                "\
+from typing import Callable
+
+def calculate() -> int:
+    return 0
+
+def outer(value: int) -> int:
+    return value
+
+def make_adder(x: int) -> Callable[[int], int]:
+    return lambda y: x + y
+
+def get_label() -> str:
+    return 'draft'
+
+handlers = [lambda value: value]
+{expression}
+",
+            );
+            let builder = completion_test_builder(&source)
+                .skip_auto_import()
+                .complete_function_parentheses()
+                .snippets_support(true)
+                .filter(move |completion| completion.name == name);
+
+            assert_eq!(builder.build().snapshot(), expected, "{expression}");
+        }
     }
 
     #[test]
