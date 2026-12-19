@@ -1907,7 +1907,7 @@ impl<'db> FmtDetailed<'db> for DisplayTuple<'_, 'db> {
                 .fmt_detailed(f)?;
             f.write_char(']')
         };
-        if self.tuple.has_bottom_segment() && self.tuple.fixed_elements().len() == 0 {
+        if self.tuple.is_bottom() {
             return display_bottom(f);
         }
         f.with_type(KnownClass::Tuple.to_class_literal(db, self.env))

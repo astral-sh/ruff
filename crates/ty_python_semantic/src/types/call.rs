@@ -4,6 +4,7 @@ use crate::Db;
 use crate::place::Provenance;
 use crate::types::call::bind::BindingError;
 use crate::types::function::OverloadLiteral;
+use crate::types::tuple::TupleLength;
 use crate::types::{MemberLookupPolicy, PropertyInstanceType};
 use crate::{Program, ProgramEnvironment};
 use ruff_python_ast as ast;
@@ -231,9 +232,21 @@ impl<'db> Type<'db> {
             right_ty: Type<'db>,
         ) -> Option<OperatorResult<'db>> {
             let env = &ProgramEnvironment::from_program(program);
-            Type::try_call_bin_op(db, env, left_ty, op, right_ty)
-                .ok()
-                .map(|bindings| OperatorResult::from_bindings(db, env, &bindings))
+            let bindings = Type::try_call_bin_op(db, env, left_ty, op, right_ty).ok()?;
+            let mut result = OperatorResult::from_bindings(db, env, &bindings);
+
+            // Only refine built-in repetition, not a custom method on the other operand.
+            // For an unknown count, Bottom | tuple[()] simplifies to tuple[()].
+            if op == ast::Operator::Mult
+                && let Type::BoundMethod(method) = bindings.callable_type()
+                && let Some(spec) = method.self_instance(db).exact_tuple_instance_spec(db)
+                && (spec.len() == TupleLength::Fixed(0) || spec.is_bottom())
+                && let Some(function) = method.function(db)
+                && matches!(function.name(db).as_str(), "__mul__" | "__rmul__")
+            {
+                result.return_type = Type::empty_tuple(db, env);
+            }
+            Some(result)
         }
 
         try_call_bin_op_result_impl(db, env.program(db), left_ty, op, right_ty).as_ref()
