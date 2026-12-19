@@ -446,6 +446,7 @@ impl<'db> Type<'db> {
                     KnownInstanceType::SubscriptedProtocol(_)
                     | KnownInstanceType::SubscriptedGeneric(_)
                     | KnownInstanceType::TypeVar(_)
+                    | KnownInstanceType::ParamSpecComponent(..)
                     | KnownInstanceType::TypeAliasType(_)
                     | KnownInstanceType::Deprecated(_)
                     | KnownInstanceType::Field(_)

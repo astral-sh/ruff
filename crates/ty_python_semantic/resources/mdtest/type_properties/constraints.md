@@ -2470,7 +2470,7 @@ An ordinary type is not a parameter list, so it makes a ParamSpec constraint uns
 from typing import Callable, Never, TypeVarTuple
 from typing_extensions import TypeForm
 from ty_extensions import static_assert
-from ty_extensions._internal import ConstraintSet
+from ty_extensions._internal import ConstraintSet, TypeOf
 
 def invalid_bounds[**P]() -> None:
     static_assert(ConstraintSet.range(int, P, Callable[[int], None]) == ConstraintSet.never())
@@ -2480,13 +2480,15 @@ def invalid_bounds[**P]() -> None:
     static_assert(ConstraintSet.equality(P, Never) == ConstraintSet.never())
 ```
 
-An ordinary TypeVar or ParamSpec component is not a complete parameter list.
+An ordinary TypeVar or ParamSpec component is not a complete parameter list. Since `Q.args` and
+`Q.kwargs` can only annotate variadic parameters, we use `TypeOf` to refer to the types of the
+captured arguments.
 
 ```py
-def invalid_typevar_bounds[**P, **Q, T]() -> None:
+def invalid_typevar_bounds[**P, **Q, T](*args: Q.args, **kwargs: Q.kwargs) -> None:
     static_assert(ConstraintSet.range(T, P, Callable[[int], None]) == ConstraintSet.never())
-    static_assert(ConstraintSet.range(Callable[[int], None], P, Q.args) == ConstraintSet.never())
-    static_assert(ConstraintSet.range(Q.kwargs, P, Callable[[int], None]) == ConstraintSet.never())
+    static_assert(ConstraintSet.range(Callable[[int], None], P, TypeOf[args]) == ConstraintSet.never())
+    static_assert(ConstraintSet.range(TypeOf[kwargs], P, Callable[[int], None]) == ConstraintSet.never())
 ```
 
 Bare TypeVarTuples remain invalid bounds.
@@ -2514,11 +2516,12 @@ def invalid_forms[**P]() -> None:
 ParamSpec components keep their ordinary bounds.
 
 ```py
-def components[**P]() -> None:
-    args = ConstraintSet.range(tuple[int], P.args, tuple[object, ...])
-    kwargs = ConstraintSet.range(dict[str, object], P.kwargs, dict[str, object])
-    static_assert(args != ConstraintSet.never())
-    static_assert(kwargs != ConstraintSet.never())
+def components[**P](*args: P.args, **kwargs: P.kwargs) -> None:
+    ConstraintSet.range(tuple[int], P.args, tuple[object, ...])  # error: [invalid-paramspec]
+    args_constraints = ConstraintSet.range(tuple[int], TypeOf[args], tuple[object, ...])
+    kwargs_constraints = ConstraintSet.range(dict[str, object], TypeOf[kwargs], dict[str, object])
+    static_assert(args_constraints != ConstraintSet.never())
+    static_assert(kwargs_constraints != ConstraintSet.never())
 ```
 
 Bare TypeVarTuples remain invalid subjects.

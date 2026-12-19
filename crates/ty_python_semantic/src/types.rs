@@ -4053,8 +4053,8 @@ impl<'db> Type<'db> {
         }
     }
 
-    /// Promote the inferred type of an attribute, preserving type variables so that
-    /// a qualified name like `Names.T` can be used in an annotation.
+    /// Promote the inferred type of an attribute, preserving type variables and their
+    /// components so that a qualified name like `Names.P.args` can be used in an annotation.
     pub(crate) fn promote_for_attribute(
         self,
         db: &'db dyn Db,
@@ -7132,11 +7132,14 @@ impl<'db> Type<'db> {
                     })
                 }
 
-                Type::TypeVar(typevar)
+                Type::KnownInstance(KnownInstanceType::TypeVar(typevar))
                     if typevar.is_paramspec(db)
                         && let Some(attr) = ParamSpecAttrKind::from_name(name_str) =>
                 {
-                    Place::declared(Type::TypeVar(typevar.with_paramspec_attr(db, attr))).into()
+                    Place::declared(Type::KnownInstance(KnownInstanceType::ParamSpecComponent(
+                        typevar, attr,
+                    )))
+                    .into()
                 }
                 Type::TypeVar(_) => {
                     instance_like_member_lookup(db, env, key, receiver.unwrap_or(this))
@@ -9647,6 +9650,45 @@ impl<'db> Type<'db> {
         position: TypeExpressionPosition,
     ) -> Result<Type<'db>, InvalidTypeExpressionError<'db>> {
         let env = &ProgramEnvironment::from_scope(scope_id);
+        let bind_variable = |typevar, component: Option<ParamSpecAttrKind>| {
+            if let Some(component) = component {
+                // Keep the component's object type so the caller can explain why it cannot
+                // specialize the corresponding type parameter.
+                if position == TypeExpressionPosition::TypeArgument {
+                    return Ok(*self);
+                }
+                if !inference_flags.intersects(
+                    InferenceFlags::IN_VARARG_ANNOTATION | InferenceFlags::IN_KWARG_ANNOTATION,
+                ) {
+                    return Err(InvalidTypeExpressionError {
+                        invalid_expressions: smallvec_inline![
+                            InvalidTypeExpression::InvalidParamSpecComponent {
+                                paramspec: typevar,
+                                component,
+                            }
+                        ],
+                        fallback_type: Type::unknown(),
+                    });
+                }
+            }
+
+            let index = semantic_index(db, scope_id.program_file(db));
+            let bound = bind_typevar(
+                db,
+                index,
+                scope_id.file_scope_id(db),
+                typevar_binding_context,
+                typevar,
+            );
+            Ok(match (bound, component) {
+                (Some(bound), Some(component)) => {
+                    Type::TypeVar(bound.with_paramspec_attr(db, component))
+                }
+                (Some(bound), None) => Type::TypeVar(bound),
+                (None, Some(_)) => Type::unknown(),
+                (None, None) => *self,
+            })
+        };
         match self {
             Type::Recursive(recursive) => recursive
                 .unfold(db, env)
@@ -9734,16 +9776,10 @@ impl<'db> Type<'db> {
                             fallback_type: Type::unknown(),
                         });
                     }
-                    let index = semantic_index(db, scope_id.program_file(db));
-                    Ok(bind_typevar(
-                        db,
-                        index,
-                        scope_id.file_scope_id(db),
-                        typevar_binding_context,
-                        *typevar,
-                    )
-                    .map(Type::TypeVar)
-                    .unwrap_or(*self))
+                    bind_variable(*typevar, None)
+                }
+                KnownInstanceType::ParamSpecComponent(paramspec, component) => {
+                    bind_variable(*paramspec, Some(*component))
                 }
                 KnownInstanceType::Deprecated(_) => Err(InvalidTypeExpressionError {
                     invalid_expressions: smallvec_inline![InvalidTypeExpression::Deprecated],
@@ -10334,6 +10370,7 @@ impl<'db> Type<'db> {
                 | Type::KnownInstance(
                     KnownInstanceType::SubscriptedProtocol(_)
                         | KnownInstanceType::SubscriptedGeneric(_)
+                        | KnownInstanceType::ParamSpecComponent(..)
                         | KnownInstanceType::TypeAliasType(_)
                         | KnownInstanceType::Deprecated(_)
                         | KnownInstanceType::ConstraintSet(_)
@@ -11228,6 +11265,7 @@ impl<'db> Type<'db> {
                 KnownInstanceType::SubscriptedProtocol(_)
                 | KnownInstanceType::SubscriptedGeneric(_)
                 | KnownInstanceType::TypeVar(_)
+                | KnownInstanceType::ParamSpecComponent(..)
                 | KnownInstanceType::TypeAliasType(_)
                 | KnownInstanceType::Deprecated(_)
                 | KnownInstanceType::Field(_)
@@ -11452,7 +11490,7 @@ impl<'db> Type<'db> {
             Self::GenericAlias(alias) => Some(TypeDefinition::StaticClass(alias.definition(db))),
             Self::NominalInstance(instance) => instance.class(db, env).type_definition(db),
             Self::KnownInstance(instance) => match instance {
-                KnownInstanceType::TypeVar(var) => {
+                KnownInstanceType::TypeVar(var) | KnownInstanceType::ParamSpecComponent(var, _) => {
                     Some(TypeDefinition::TypeVar(var.definition(db)?))
                 }
                 KnownInstanceType::TypeAliasType(type_alias) => {
@@ -12834,6 +12872,10 @@ enum InvalidTypeExpression<'db> {
     /// Some types are always invalid in type expressions
     InvalidType(Type<'db>, ScopeId<'db>),
     InvalidBareParamSpec(TypeVarInstance<'db>),
+    InvalidParamSpecComponent {
+        paramspec: TypeVarInstance<'db>,
+        component: ParamSpecAttrKind,
+    },
     InvalidBareTypeVarTuple(TypeVarInstance<'db>),
 }
 
@@ -12979,6 +13021,20 @@ impl<'db> InvalidTypeExpression<'db> {
                         in this context in a {location}",
                         paramspec.name(db)
                     ),
+                    InvalidTypeExpression::InvalidParamSpecComponent {
+                        paramspec,
+                        component,
+                    } => {
+                        let name = paramspec.name(db);
+                        let parameter = match component {
+                            ParamSpecAttrKind::Args => "*args",
+                            ParamSpecAttrKind::Kwargs => "**kwargs",
+                        };
+                        write!(
+                            f,
+                            "`{name}.{component}` is only valid for annotating `{parameter}` function parameters"
+                        )
+                    }
                     InvalidTypeExpression::InvalidBareTypeVarTuple(typevartuple) => write!(
                         f,
                         "Bare TypeVarTuple `{}` is not valid \

@@ -10,7 +10,6 @@ from typing import ParamSpec
 P = ParamSpec("P")
 reveal_type(type(P))  # revealed: <class 'ParamSpec'>
 reveal_type(P)  # revealed: <ParamSpec instance 'P'>
-reveal_type([P])  # revealed: list[ParamSpec]
 reveal_type(P.__name__)  # revealed: Literal["P"]
 ```
 
@@ -432,6 +431,22 @@ Other values are invalid.
 ```py
 # error: [invalid-paramspec]
 P4 = ParamSpec("P4", default=int)
+```
+
+Neither `Q.args` nor `Q.kwargs` supplies a complete default parameter list, even when an enclosing
+function binds `Q`.
+
+```py
+from typing import Callable
+
+Args = Q.args
+# error: [invalid-paramspec] "The default value to `ParamSpec` must be either a list of types, `ParamSpec`, or `...`"
+P6 = ParamSpec("P6", default=Args)
+
+def outer(f: Callable[Q, int]) -> None:
+    # error: [invalid-paramspec] "The default value to `ParamSpec` must be either a list of types, `ParamSpec`, or `...`"
+    P7 = ParamSpec("P7", default=Args)
+    reveal_type(P7.__default__)  # revealed: (...)
 ```
 
 ### `default` parameter in `typing_extensions.ParamSpec`
@@ -938,13 +953,23 @@ def foo2(c: Callable[P, int]) -> None:
 
     # error: [invalid-paramspec] "`**kwargs: P.kwargs` must be accompanied by `*args: P.args`"
     def nested2(**kwargs: P.kwargs) -> None: ...
+```
+
+The components cannot annotate class attributes, even through a string annotation or another name
+for the same component.
+
+```py
+Keywords = P.kwargs
 
 class Foo2:
     # error: [invalid-paramspec] "`P.args` is only valid for annotating `*args` function parameters"
-    args: P.args
+    args: "P.args" = ()
 
     # error: [invalid-paramspec] "`P.kwargs` is only valid for annotating `**kwargs` function parameters"
     kwargs: P.kwargs
+
+    # error: [invalid-paramspec] "`P.kwargs` is only valid for annotating `**kwargs` function parameters"
+    other: Keywords
 ```
 
 Neither `P.args` nor `P.kwargs` can replace `P` in `Callable[P, None]` or `Concatenate[int, P]`,
@@ -954,15 +979,33 @@ even if we give the component another name.
 from typing import Concatenate
 
 Args = P.args
-Keywords = P.kwargs
 
 def invalid(
     f: Callable[Args, None],  # error: [invalid-type-form]
     g: Callable[Concatenate[int, Keywords], None],  # error: [invalid-type-arguments]
 ) -> None: ...
-def outer(f: Callable[P, None]) -> None:
-    x: Callable[P.args, None]  # error: [invalid-type-form]
-    y: Callable[Concatenate[int, P.kwargs], None]  # error: [invalid-type-arguments]
+
+x: Callable[P.args, None]  # error: [invalid-type-form]
+y: Callable[Concatenate[int, P.kwargs], None]  # error: [invalid-type-arguments] "Got `<ParamSpecKwargs instance 'P.kwargs'>`"
+```
+
+A component can annotate a variadic parameter through a string or `Annotated`. It cannot be the
+return type.
+
+```py
+from typing import Annotated
+
+def return_args(
+    f: Callable[P, None],
+    *args: Annotated[Args, "positional"],
+    **kwargs: "Keywords",
+) -> Args:  # error: [invalid-paramspec] "`P.args` is only valid for annotating `*args`"
+    f(*args, **kwargs)
+    return args
+
+def single(i: int) -> None: ...
+
+reveal_type(return_args(single, 1))  # revealed: Unknown
 ```
 
 The name of these parameters does not need to be `args` or `kwargs`, it's the annotated type to the
@@ -995,6 +1038,95 @@ def bar(c: Callable[P, int]) -> None:
 
     # error: [invalid-paramspec] "No parameters may appear between `*a: P.args` and `**kw: P.kwargs`"
     def f4(*a: P.args, x: int, **kw: P.kwargs) -> None: ...
+```
+
+## Semantics of `P.args` and `P.kwargs`
+
+### Passing `*args` and `**kwargs` to a callable
+
+We can unpack the arguments received by the function. We can't unpack `P.args` and `P.kwargs`
+themselves, since they're objects used for runtime introspection.
+
+```py
+from typing import Callable, ParamSpec
+
+P = ParamSpec("P")
+
+def forward(f: Callable[P, None], *args: P.args, **kwargs: P.kwargs) -> None:
+    f(*args, **kwargs)  # ok
+    # error: [not-iterable] "Object of type `<ParamSpecArgs instance 'P.args'>` is not iterable"
+    # error: [invalid-argument-type] "Argument expression after ** must be a mapping type: Found `<ParamSpecKwargs instance 'P.kwargs'>`"
+    f(*P.args, **P.kwargs)
+```
+
+### Component objects in a tuple
+
+The component objects retain their types inside a tuple, even when the tuple is used in an invalid
+type expression.
+
+```py
+from typing import ParamSpec
+
+P = ParamSpec("P")
+parts: object = (P.args, P.kwargs)
+reveal_type(parts)  # revealed: tuple[<ParamSpecArgs instance 'P.args'>, <ParamSpecKwargs instance 'P.kwargs'>]
+# error: [invalid-type-form] "Invalid subscript of object of type `tuple[<ParamSpecArgs instance 'P.args'>, <ParamSpecKwargs instance 'P.kwargs'>]`"
+v: parts[int]
+```
+
+### `ParamSpec` objects in mutable collections
+
+ty distinguishes `P.args` from `Q.args` in a union. A list initialized with `P.args` can later
+contain `Q.args`, so ty infers `list[ParamSpecArgs]` for `[P.args]`.
+
+```py
+from typing import ParamSpec, ParamSpecArgs
+
+P = ParamSpec("P")
+Q = ParamSpec("Q")
+
+def consume(items: list[ParamSpecArgs]) -> None: ...
+def collect(flag: bool) -> None:
+    reveal_type(P.args if flag else Q.args)  # revealed: <ParamSpecArgs instance 'P.args'> | <ParamSpecArgs instance 'Q.args'>
+
+    items = [P.args]
+    reveal_type(items)  # revealed: list[ParamSpecArgs]
+    consume(items)  # ok
+
+    reveal_type([P])  # revealed: list[ParamSpec]
+    reveal_type([P.kwargs])  # revealed: list[ParamSpecKwargs]
+    reveal_type({"args": P.args})  # revealed: dict[str, ParamSpecArgs]
+```
+
+### Using captured arguments as annotations
+
+We can forward the arguments after saving them on an object. Even if the attributes are named `args`
+and `kwargs`, their values are still a tuple and a dictionary, so we can't use them as annotations.
+
+```py
+from typing import Callable, ParamSpec
+
+P = ParamSpec("P")
+
+def outer(f: Callable[P, None], *args: P.args, **kwargs: P.kwargs) -> None:
+    class Saved:
+        def __init__(self):
+            self.args = args
+            self.kwargs = kwargs
+            self.value = args
+
+    saved = Saved()
+    f(*saved.args, **saved.kwargs)  # ok
+
+    def valid(*a: P.args, **kw: P.kwargs) -> None: ...
+    def invalid(
+        *a: saved.args,  # error: [invalid-type-form]
+        **kw: saved.kwargs,  # error: [invalid-type-form]
+    ) -> None: ...
+
+    # error: [invalid-type-form]
+    # error: [invalid-paramspec] "`**kw: P.kwargs` must be accompanied by `*a: P.args`"
+    def mixed(*a: saved.value, **kw: P.kwargs) -> None: ...
 ```
 
 ## Return-only ParamSpecs own nested callables
@@ -1094,15 +1226,26 @@ reveal_type(OnlyParamSpec[P2]().attr)  # revealed: (...) -> None
 reveal_type(OnlyParamSpec[()]().attr)  # revealed: (...) -> None
 ```
 
+We can forward a `ParamSpec` as a whole. Neither `P2.args` nor `P2.kwargs` can stand in for `P2`.
+
+```py
+def components(
+    f: Callable[P2, None],
+    a: OnlyParamSpec[P2.args],  # error: [invalid-type-arguments]
+    b: OnlyParamSpec[P2.kwargs],  # error: [invalid-type-arguments]
+) -> None: ...
+```
+
 For a class with a single `ParamSpec`, we can omit the brackets around the parameter list.
-`OnlyParamSpec[tuple[int, ...]]` describes a single parameter of tuple type. A bare `ParamSpec`
-cannot be the tuple's element type.
+`OnlyParamSpec[tuple[int, ...]]` describes a single parameter of tuple type. Neither a bare
+`ParamSpec` nor one of its components can be the tuple's element type.
 
 ```py
 def tuples(
     f: Callable[P2, None],
     valid: OnlyParamSpec[tuple[int, ...]],  # ok
     bare: OnlyParamSpec[tuple[P2, ...]],  # error: [invalid-type-form] "Bare ParamSpec `P2` is not valid"
+    component: OnlyParamSpec[tuple[P2.args, ...]],  # error: [invalid-paramspec]
 ) -> None: ...
 ```
 
@@ -1785,6 +1928,19 @@ error[invalid-type-arguments]: Type argument for `ParamSpec` must be either a li
    |
 26 | def func3(c: ParamSpecAndTypeVar[T, int], other: T): ...
    |                                  ^
+```
+
+A `ParamSpec` component cannot specialize a regular `TypeVar`, even when accessed through an alias.
+
+```py
+def components(f: Callable[P, None]) -> None:
+    Args = P.args
+    # error: [invalid-type-arguments] "ParamSpec component `P.args` cannot be used to specialize type variable `T`"
+    a: OnlyTypeVar[Args]
+    # error: [invalid-type-arguments] "ParamSpec component `P.kwargs` cannot be used to specialize type variable `T`"
+    b: OnlyTypeVar[P.kwargs]
+    # error: [invalid-type-arguments] "ParamSpec component `P.args` cannot be used to specialize type variable `T`"
+    c: OnlyTypeVar["P.args"]
 ```
 
 ## Specialization when defaults are involved

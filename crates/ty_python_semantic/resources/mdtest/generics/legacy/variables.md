@@ -36,7 +36,8 @@ reveal_type(repr(Annotated[T, "hi"]))  # revealed: str
 ### Type variables defined in a class body
 
 A type variable defined in a class body can be used in annotations outside the class through its
-qualified name.
+qualified name. Class attributes also preserve the identity of `ParamSpec` components, even inside a
+tuple.
 
 ```py
 from typing import Callable, ParamSpec, TypeVar, TypeVarTuple
@@ -45,6 +46,8 @@ class Names:
     T = TypeVar("T")
     Ts = TypeVarTuple("Ts")
     P = ParamSpec("P")
+    Keywords = P.kwargs
+    parts = (P.args, P.kwargs)
 
 def identity(x: Names.T) -> Names.T:
     return x
@@ -52,12 +55,13 @@ def identity(x: Names.T) -> Names.T:
 def pack(*args: *Names.Ts) -> tuple[*Names.Ts]:
     return args
 
-def forward(f: Callable[Names.P, None], *args: Names.P.args, **kwargs: Names.P.kwargs) -> None:
+def forward(f: Callable[Names.P, None], *args: Names.P.args, **kwargs: Names.Keywords) -> None:
     f(*args, **kwargs)
 
 reveal_type(identity)  # revealed: def identity[T](x: T) -> T
 reveal_type(pack)  # revealed: def pack[*Ts](*args: *Ts) -> tuple[*Ts]
 reveal_type(forward)  # revealed: def forward[**P](f: (**P) -> None, *args: P.args, **kwargs: P.kwargs) -> None
+reveal_type(Names.parts)  # revealed: tuple[<ParamSpecArgs instance 'P.args'>, <ParamSpecKwargs instance 'P.kwargs'>]
 ```
 
 ### Type variable name as a keyword argument

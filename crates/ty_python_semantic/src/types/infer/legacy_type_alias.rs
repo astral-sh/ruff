@@ -163,7 +163,9 @@ fn legacy_type_alias_definition<'db>(
                 | Type::ModuleLiteral(_)
                 | Type::SpecialForm(_)
                 | Type::KnownInstance(
-                    KnownInstanceType::TypeVar(_) | KnownInstanceType::TypeAliasType(_)
+                    KnownInstanceType::TypeVar(_)
+                        | KnownInstanceType::ParamSpecComponent(..)
+                        | KnownInstanceType::TypeAliasType(_)
                 )
         ) {
             return None;

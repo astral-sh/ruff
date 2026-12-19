@@ -5,8 +5,8 @@ use crate::{
     Db,
     types::{
         ApplyTypeMappingVisitor, BoundTypeVarInstance, CallableType, ClassType, GenericContext,
-        KnownClass, PromotionKind, PromotionMode, StringLiteralType, Type, TypeAliasType,
-        TypeContext, TypeMapping, TypeVarNonce, UnionBuilder, VarianceTerm,
+        KnownClass, ParamSpecAttrKind, PromotionKind, PromotionMode, StringLiteralType, Type,
+        TypeAliasType, TypeContext, TypeMapping, TypeVarNonce, UnionBuilder, VarianceTerm,
         callable::{CallableTypeKind, CallableTypes},
         class::NamedTupleSpec,
         constraints::{OwnedConstraintSet, TypeVarSolution},
@@ -237,6 +237,10 @@ pub enum KnownInstanceType<'db> {
     /// A runtime `TypeVar`, `TypeVarTuple`, or `ParamSpec` object.
     TypeVar(TypeVarInstance<'db>),
 
+    /// The runtime object `P.args` or `P.kwargs`. In a parameter annotation, we bind `P`
+    /// in the annotation's scope to get the type of the captured arguments.
+    ParamSpecComponent(TypeVarInstance<'db>, ParamSpecAttrKind),
+
     /// A single instance of `typing.TypeAliasType` (PEP 695 type alias)
     TypeAliasType(TypeAliasType<'db>),
 
@@ -324,6 +328,7 @@ pub(super) fn walk_known_instance_type<'db, V: visitor::TypeVisitor<'db> + ?Size
             visitor.visit_type_alias_object(db, type_alias);
         }
         KnownInstanceType::Deprecated(_)
+        | KnownInstanceType::ParamSpecComponent(..)
         | KnownInstanceType::Range { .. }
         | KnownInstanceType::ConstraintSet(_)
         | KnownInstanceType::GenericContext(_)
@@ -406,6 +411,7 @@ impl<'db> KnownInstanceType<'db> {
             Self::ConstraintSet(set) => Some(Self::ConstraintSet(set)),
             Self::ConstraintSetSolution(solution) => Some(Self::ConstraintSetSolution(solution)),
             Self::TypeVar(typevar) => Some(Self::TypeVar(typevar)),
+            Self::ParamSpecComponent(..) => Some(self),
             Self::TypeAliasType(type_alias) => Some(Self::TypeAliasType(type_alias)),
             Self::Field(field) => field
                 .recursive_type_normalized_impl(db, env, div, nested)
@@ -473,6 +479,8 @@ impl<'db> KnownInstanceType<'db> {
                 KnownClass::TypeVarTuple
             }
             Self::TypeVar(_) => KnownClass::TypeVar,
+            Self::ParamSpecComponent(_, ParamSpecAttrKind::Args) => KnownClass::ParamSpecArgs,
+            Self::ParamSpecComponent(_, ParamSpecAttrKind::Kwargs) => KnownClass::ParamSpecKwargs,
             Self::TypeAliasType(alias) if alias.specialization(db).is_some() => {
                 KnownClass::GenericAlias
             }
@@ -579,7 +587,7 @@ impl<'db> KnownInstanceType<'db> {
         visitor: &ApplyTypeMappingVisitor<'_, 'db>,
     ) -> Type<'db> {
         match self {
-            KnownInstanceType::TypeVar(_)
+            KnownInstanceType::TypeVar(_) | KnownInstanceType::ParamSpecComponent(..)
                 if matches!(
                     type_mapping,
                     TypeMapping::Promote(
@@ -681,6 +689,7 @@ impl<'db> KnownInstanceType<'db> {
             }
             KnownInstanceType::SubscriptedProtocol(_)
             | KnownInstanceType::SubscriptedGeneric(_)
+            | KnownInstanceType::ParamSpecComponent(..)
             | KnownInstanceType::TypeAliasType(_)
             | KnownInstanceType::Deprecated(_)
             | KnownInstanceType::ConstraintSet(_)
