@@ -1477,6 +1477,27 @@ reveal_type(enum_members(Color))
 reveal_type(Color.red)
 ```
 
+Runtime equality determines aliases for booleans, integers, and `None`:
+
+```py
+from enum import Enum
+from ty_extensions._internal import enum_members
+
+class State(Enum):
+    ACTIVE = 1
+    YES = True
+    UNKNOWN = None
+    MISSING = None
+
+# revealed: tuple[Literal["ACTIVE"], Literal["UNKNOWN"]]
+reveal_type(enum_members(State))
+
+reveal_type(State.YES)  # revealed: Literal[State.ACTIVE]
+reveal_type(State.MISSING)  # revealed: Literal[State.UNKNOWN]
+reveal_type(State.YES is State.ACTIVE)  # revealed: Literal[True]
+reveal_type(State.MISSING is State.UNKNOWN)  # revealed: Literal[True]
+```
+
 Literal metadata does not affect aliasing at runtime. A value returned from a function is therefore
 still an alias of the same literal written directly in the class body:
 
@@ -1532,7 +1553,7 @@ reveal_type(ManyAliases.alias3.value)  # revealed: Literal["real_member"]
 reveal_type(ManyAliases.alias3.name)  # revealed: Literal["real_member"]
 ```
 
-`auto()` still uses the preceding concrete value even when `1` and `True` compare equal:
+`auto()` still advances after a duplicate declaration, even when that declaration becomes an alias:
 
 ```py
 from enum import Enum, auto
@@ -1543,9 +1564,10 @@ class IntThenTrue(Enum):
     B = True
     C = auto()
 
-# revealed: tuple[Literal["A"], Literal["B"], Literal["C"]]
+# revealed: tuple[Literal["A"], Literal["C"]]
 reveal_type(enum_members(IntThenTrue))
 
+reveal_type(IntThenTrue.B)  # revealed: Literal[IntThenTrue.A]
 reveal_type(IntThenTrue.C.value)  # revealed: Literal[2]
 ```
 
