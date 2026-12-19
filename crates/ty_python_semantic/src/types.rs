@@ -267,6 +267,7 @@ pub fn check_types(db: &dyn Db, file: ProgramFile<'_>) -> Vec<Diagnostic> {
             .map(|error| Diagnostic::invalid_syntax(source_file, error, error)),
     );
 
+    crate::dependency::check_unused_dependencies(db, file, &mut diagnostics);
     check_suppressions(db, file.python_file(db), diagnostics)
 }
 

@@ -1887,6 +1887,42 @@ mod uv_metadata {
     }
 
     #[test]
+    fn unused_script_dependency() -> anyhow::Result<()> {
+        assert_uv_supports_script_metadata()?;
+
+        let case = CliTest::with_file(
+            "script.py",
+            r#"
+            # /// script
+            # requires-python = ">=3.8"
+            # dependencies = ["direct-dependency"]
+            # [tool.uv]
+            # no-index = true
+            # find-links = ["wheels"]
+            # ///
+            "#,
+        )?;
+        write_dependency_wheel(&case, "direct-dependency", "direct_module", &[])?;
+
+        let mut command = command_with_script_uv(&case);
+        command
+            .args(["script.py", "--error", "unused-dependency"])
+            .env("UV_OFFLINE", "1")
+            .env("UV_PYTHON_DOWNLOADS", "never")
+            .env("TY_OUTPUT_FORMAT", "concise");
+        assert_cmd_snapshot!(command, @"
+        success: false
+        exit_code: 1
+        ----- stdout -----
+        script.py:4:19: error[unused-dependency] Dependency `direct-dependency` is declared but never imported
+        Found 1 diagnostic
+
+        ----- stderr -----
+        ");
+        Ok(())
+    }
+
+    #[test]
     fn workspace_dependencies_do_not_apply_to_scripts() -> anyhow::Result<()> {
         assert_uv_supports_script_metadata()?;
 
