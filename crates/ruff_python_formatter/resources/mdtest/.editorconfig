@@ -2,3 +2,7 @@
 [*.md]
 trim_trailing_whitespace = false
 ij_formatter_enabled = false
+
+# Only the Python input and some snapshots use CRLF.
+[line_endings/{strings,docstrings}.md]
+end_of_line = unset
