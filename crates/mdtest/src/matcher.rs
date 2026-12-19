@@ -3,112 +3,33 @@
 
 use std::borrow::Cow;
 use std::cmp::Ordering;
-use std::collections::BTreeSet;
-use std::ops::Range;
 use std::sync::LazyLock;
 
 use colored::Colorize;
 use ruff_db::Db;
 use ruff_db::PythonFile;
 use ruff_db::diagnostic::{Diagnostic, DiagnosticId};
-use ruff_db::files::File;
 use ruff_db::parsed::parsed_module;
-use ruff_db::source::{SourceText, line_index, source_text};
+use ruff_db::source::{line_index, source_text};
 use ruff_python_ast::PythonVersion;
 use ruff_source_file::{LineIndex, OneIndexed};
-use ruff_text_size::TextSize;
 use smallvec::SmallVec;
 
-use crate::RunOptions;
 use crate::assertion::{
     AssertionSource, InlineFileAssertions, LineAssertions, ParsedAssertion, UnparsedAssertion,
 };
 use crate::diagnostic::SortedDiagnostics;
+use crate::parser::CodeBlock;
+use crate::{Failure, RunOptions, TestFile};
 
-#[derive(Debug, Default)]
-pub struct FailuresByLine {
-    failures: Vec<Failure>,
-    lines: Vec<LineFailures>,
-}
-
-impl FailuresByLine {
-    pub(crate) fn iter(&self) -> impl Iterator<Item = (OneIndexed, &[Failure])> {
-        self.lines.iter().map(|line_failures| {
-            (
-                line_failures.line_number,
-                &self.failures[line_failures.range.clone()],
-            )
-        })
-    }
-
-    pub fn push(&mut self, line_number: OneIndexed, messages: Vec<Failure>) {
-        let start = self.failures.len();
-        self.failures.extend(messages);
-        self.lines.push(LineFailures {
-            line_number,
-            range: start..self.failures.len(),
-        });
-    }
-
-    pub(super) fn is_empty(&self) -> bool {
-        self.lines.is_empty()
-    }
-}
-
-#[derive(Debug, Clone)]
-pub struct Failure {
-    message: String,
-    /// Optional diff that is shown alongside the error message.
-    /// The tuple represents the (expected, actual) values for the diff.
-    diff: Option<(String, String)>,
-}
-
-impl Failure {
-    pub fn new(message: impl std::fmt::Display) -> Self {
-        Self {
-            message: message.to_string(),
-            diff: None,
-        }
-    }
-
-    pub(super) fn message(&self) -> &str {
-        &self.message
-    }
-
-    pub(super) fn diff(&self) -> Option<(&str, &str)> {
-        self.diff
-            .as_ref()
-            .map(|(expected, actual)| (expected.as_str(), actual.as_str()))
-    }
-
-    pub(super) fn with_diff(mut self, expected: String, actual: String) -> Self {
-        self.diff = Some((expected, actual));
-        self
-    }
-}
-
-#[derive(Debug)]
-struct LineFailures {
-    line_number: OneIndexed,
-    range: Range<usize>,
-}
-
-#[derive(Debug)]
-pub struct InlineSnapshots {
-    /// Diagnostics matched by `# snapshot` assertions in this run, in rendering order.
-    pub(super) diagnostics: Vec<Diagnostic>,
-    /// Start offsets of lines in the embedded file targeted by `# snapshot` assertions
-    /// qualified for another run.
-    pub(super) inactive: BTreeSet<TextSize>,
-}
-
-pub fn match_file(
+pub(super) fn match_file(
     db: &dyn Db,
-    file: File,
+    test_file: &TestFile<'_>,
     python_version: PythonVersion,
     diagnostics: &[Diagnostic],
     options: RunOptions,
-) -> Result<InlineSnapshots, FailuresByLine> {
+) -> Result<Vec<DiagnosticSnapshot>, FailuresByLine> {
+    let file = test_file.file;
     // Parse assertions from comments in the file, and get diagnostics from the file; both
     // ordered by line number.
     let source = source_text(db, file);
@@ -139,11 +60,11 @@ pub fn match_file(
         (assertions, diagnostics)
     };
 
-    // An assertion qualified for another run is inactive in this run. For example,
-    // `# snapshot(preview)` is inactive in stable mode. Group stacked comments before
-    // filtering so a `# error(stable)` above it still targets the statement below it.
+    let mut matcher = Matcher::new(&source, &line_index, &test_file.source.code_blocks, options);
     let mut failures = FailuresByLine::default();
-    let mut inactive = BTreeSet::new();
+
+    // Group stacked comments before filtering so a `# error(stable)` above
+    // `# snapshot(preview)` still targets the statement below both comments.
     let qualifiers = options.qualifiers.unwrap_or(options.qualifier.as_slice());
     assertions.retain(|line_number, assertion| {
         let (UnparsedAssertion::Error(_, Some(qualifier))
@@ -164,7 +85,7 @@ pub fn match_file(
             );
             failures.push(line_number, vec![Failure::new(message)]);
         } else if matches!(assertion, UnparsedAssertion::Snapshot(..)) {
-            inactive.insert(line_index.line_start(line_number, source.as_str()));
+            matcher.mark_snapshot_inactive(line_number);
         }
         false
     });
@@ -176,9 +97,6 @@ pub fn match_file(
     let mut current_assertions = line_assertions.next();
     let mut current_diagnostics = line_diagnostics.next();
 
-    let matcher = Matcher::from_file(db, file, options);
-    let mut snapshot_diagnostics: Vec<Diagnostic> = Vec::new();
-
     loop {
         match (&current_assertions, &current_diagnostics) {
             (Some(assertions), Some(diagnostics)) => {
@@ -187,13 +105,8 @@ pub fn match_file(
                         // We have assertions and diagnostics on the same line; check for
                         // matches and error on any that don't match, then advance both
                         // iterators.
-                        match matcher.match_line(diagnostics, assertions) {
-                            Ok(inline_diagnostics) => {
-                                snapshot_diagnostics.extend(inline_diagnostics);
-                            }
-                            Err(messages) => {
-                                failures.push(assertions.line_number, messages);
-                            }
+                        if let Err(messages) = matcher.match_line(diagnostics, assertions) {
+                            failures.push(assertions.line_number, messages);
                         }
 
                         current_assertions = line_assertions.next();
@@ -214,9 +127,19 @@ pub fn match_file(
                 }
             }
             (Some(assertions), None) => {
-                // We've exhausted diagnostics but still have assertions; report these assertions
-                // as unmatched and advance the assertions iterator.
-                failures.push(assertions.line_number, unmatched(&assertions.assertions));
+                let line = assertions.line_number;
+                if line.get() > line_index.line_count() {
+                    // Own-line assertions target the line after the last comment in the stack.
+                    // At the end of the file, point to that comment instead.
+                    let trailing = Failure::new(
+                        "Found a trailing assertion comment \
+                         (e.g., `# revealed:` or `# error:`) \
+                         not followed by any statement.",
+                    );
+                    failures.push(line.saturating_sub(1), vec![trailing]);
+                } else {
+                    failures.push(line, unmatched(&assertions.assertions));
+                }
                 current_assertions = line_assertions.next();
             }
             (None, Some(diagnostics)) => {
@@ -230,17 +153,56 @@ pub fn match_file(
         }
     }
 
-    if failures.is_empty() {
-        // We need to re-sort the diagnostics because matching uses `swap_remove` internally, which can change ordering.
-        snapshot_diagnostics
-            .sort_unstable_by(|a, b| a.rendering_sort_key(&db).cmp(&b.rendering_sort_key(&db)));
-        Ok(InlineSnapshots {
-            diagnostics: snapshot_diagnostics,
-            inactive,
-        })
-    } else {
-        Err(failures)
+    if !failures.is_empty() {
+        return Err(failures);
     }
+
+    Ok(matcher.into_snapshots(db))
+}
+
+/// The snapshot expected for one block after matching the entire embedded file.
+#[derive(Debug)]
+pub(super) enum DiagnosticSnapshot {
+    /// Only another run has snapshot assertions for this block.
+    Inactive,
+    /// A snapshot here would be redundant.
+    Absent,
+    /// Diagnostics selected by active assertions, in rendering order.
+    Diagnostics {
+        first_line: OneIndexed,
+        diagnostics: Vec<Diagnostic>,
+    },
+}
+
+/// Failures for one embedded file, grouped by source line.
+#[derive(Debug, Default)]
+pub(super) struct FailuresByLine(Vec<LineFailures>);
+
+impl FailuresByLine {
+    fn push(&mut self, line_number: OneIndexed, messages: Vec<Failure>) {
+        self.0.push(LineFailures {
+            line_number,
+            messages,
+        });
+    }
+
+    fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    /// Yields each group of failures in the order it was recorded.
+    pub(super) fn iter(&self) -> impl Iterator<Item = (OneIndexed, &[Failure])> {
+        self.0
+            .iter()
+            .map(|line| (line.line_number, line.messages.as_slice()))
+    }
+}
+
+/// Failures that refer to the same line in the embedded file.
+#[derive(Debug)]
+struct LineFailures {
+    line_number: OneIndexed,
+    messages: Vec<Failure>,
 }
 
 trait Unmatched {
@@ -350,34 +312,42 @@ pub(crate) fn normalize_paths(ty: &str) -> Cow<'_, str> {
     PATH_IN_CLASS_DISPLAY_REGEX.replace_all(ty, normalize_path_captures)
 }
 
-struct Matcher {
-    line_index: LineIndex,
-    source: SourceText,
+/// The assertion matcher for one embedded file, with one snapshot per Markdown block.
+struct Matcher<'a> {
+    source: &'a str,
+    line_index: &'a LineIndex,
+    blocks: &'a [CodeBlock<'a>],
     options: RunOptions,
+    snapshots: Vec<DiagnosticSnapshot>,
 }
 
-impl Matcher {
-    fn from_file(db: &dyn Db, file: File, options: RunOptions) -> Self {
+impl<'a> Matcher<'a> {
+    fn new(
+        source: &'a str,
+        line_index: &'a LineIndex,
+        blocks: &'a [CodeBlock<'a>],
+        options: RunOptions,
+    ) -> Self {
         Self {
-            line_index: line_index(db, file),
-            source: source_text(db, file),
+            source,
+            line_index,
+            blocks,
             options,
+            snapshots: blocks.iter().map(|_| DiagnosticSnapshot::Absent).collect(),
         }
     }
 
-    /// Check a slice of [`Diagnostic`]s against a slice of
-    /// [`UnparsedAssertion`]s.
-    ///
-    /// Return vector of [`Unmatched`] for any unmatched diagnostics or
-    /// assertions.
-    fn match_line<'a, 'b>(
-        &self,
-        diagnostics: &'a [&'a Diagnostic],
+    /// Marks a snapshot as belonging to another run before matching this run's assertions.
+    fn mark_snapshot_inactive(&mut self, line: OneIndexed) {
+        *self.snapshot_for_line(line) = DiagnosticSnapshot::Inactive;
+    }
+
+    /// Matches the assertions on one line and records any diagnostics selected for its snapshot.
+    fn match_line(
+        &mut self,
+        diagnostics: &[&Diagnostic],
         assertions: &LineAssertions,
-    ) -> Result<SmallVec<[Diagnostic; 2]>, Vec<Failure>>
-    where
-        'b: 'a,
-    {
+    ) -> Result<(), Vec<Failure>> {
         let mut failures = vec![];
         let mut unmatched = diagnostics.to_vec();
         let mut snapshot_diagnostics: SmallVec<[Diagnostic; 2]> = SmallVec::new();
@@ -407,11 +377,51 @@ impl Matcher {
             failures.push(diagnostic.unmatched_with_column(self.column(diagnostic)));
         }
 
-        if failures.is_empty() {
-            Ok(snapshot_diagnostics)
-        } else {
-            Err(failures)
+        if !failures.is_empty() {
+            return Err(failures);
         }
+        if !snapshot_diagnostics.is_empty() {
+            self.record_snapshot(assertions.line_number, snapshot_diagnostics);
+        }
+        Ok(())
+    }
+
+    fn record_snapshot(&mut self, line: OneIndexed, matched: SmallVec<[Diagnostic; 2]>) {
+        let snapshot = self.snapshot_for_line(line);
+        match snapshot {
+            DiagnosticSnapshot::Diagnostics { diagnostics, .. } => diagnostics.extend(matched),
+            // An active assertion takes precedence over inactive ones in the same block.
+            DiagnosticSnapshot::Absent | DiagnosticSnapshot::Inactive => {
+                *snapshot = DiagnosticSnapshot::Diagnostics {
+                    first_line: line,
+                    diagnostics: matched.into_vec(),
+                };
+            }
+        }
+    }
+
+    /// Finds the block containing the assertion's target line. A stack of
+    /// assertion comments can end in the block before the statement it targets.
+    fn snapshot_for_line(&mut self, line: OneIndexed) -> &mut DiagnosticSnapshot {
+        let start = self.line_index.line_start(line, self.source);
+        let index = self
+            .blocks
+            .partition_point(|block| block.embedded_start_offset() <= start)
+            .saturating_sub(1);
+        &mut self.snapshots[index]
+    }
+
+    /// Returns one snapshot per block in source order, with diagnostics in rendering order.
+    fn into_snapshots(mut self, db: &dyn Db) -> Vec<DiagnosticSnapshot> {
+        // Matching uses swap_remove, which can change the order within a line.
+        for snapshot in &mut self.snapshots {
+            if let DiagnosticSnapshot::Diagnostics { diagnostics, .. } = snapshot {
+                diagnostics.sort_unstable_by(|a, b| {
+                    a.rendering_sort_key(&db).cmp(&b.rendering_sort_key(&db))
+                });
+            }
+        }
+        self.snapshots
     }
 
     fn column(&self, diagnostic: &Diagnostic) -> OneIndexed {
@@ -420,7 +430,7 @@ impl Matcher {
             .and_then(|span| span.range())
             .map(|range| {
                 self.line_index
-                    .line_column(range.start(), &self.source)
+                    .line_column(range.start(), self.source)
                     .column
             })
             .unwrap_or(OneIndexed::from_zero_indexed(0))
@@ -563,9 +573,10 @@ fn match_reveal_type_diagnostic(
 
 #[cfg(test)]
 mod tests {
-    use crate::{RunOptions, tests::TestDb};
+    use crate::{RunOptions, TestFile, parser, tests::TestDb};
 
-    use super::FailuresByLine;
+    use super::{DiagnosticSnapshot, FailuresByLine};
+    use anyhow::Context;
     use ruff_db::diagnostic::{Annotation, Diagnostic, DiagnosticId, Severity, Span};
     use ruff_db::files::{File, system_path_to_file};
     use ruff_db::system::DbWithWritableSystem as _;
@@ -611,7 +622,7 @@ mod tests {
     fn get_result(
         source: &str,
         expected_diagnostics: Vec<ExpectedDiagnostic>,
-    ) -> Result<Vec<Diagnostic>, FailuresByLine> {
+    ) -> Result<Vec<DiagnosticSnapshot>, FailuresByLine> {
         get_result_with_options(source, expected_diagnostics, RunOptions::default())
     }
 
@@ -619,22 +630,45 @@ mod tests {
         source: &str,
         expected_diagnostics: Vec<ExpectedDiagnostic>,
         options: RunOptions,
-    ) -> Result<Vec<Diagnostic>, FailuresByLine> {
-        colored::control::set_override(false);
+    ) -> Result<Vec<DiagnosticSnapshot>, FailuresByLine> {
+        let markdown = ["# Test", "", "```py", source, "```", ""].join("\n");
+        let suite = parser::parse::<()>("test.md", &markdown, |()| Ok(())).unwrap();
+        let test = suite.tests().next().unwrap();
+        let embedded = test.files().next().unwrap();
+        match_blocks(embedded, expected_diagnostics, options)
+    }
 
+    fn match_blocks(
+        embedded: &parser::EmbeddedFile<'_>,
+        expected_diagnostics: Vec<ExpectedDiagnostic>,
+        options: RunOptions,
+    ) -> Result<Vec<DiagnosticSnapshot>, FailuresByLine> {
+        colored::control::set_override(false);
         let mut db = TestDb::setup();
-        db.write_file("/src/test.py", source).unwrap();
+        db.write_file("/src/test.py", &embedded.code).unwrap();
         let file = system_path_to_file(&db, "/src/test.py").unwrap();
 
         let diagnostics: Vec<Diagnostic> = expected_diagnostics
             .into_iter()
             .map(|diagnostic| diagnostic.into_diagnostic(file))
             .collect();
-        super::match_file(&db, file, PythonVersion::latest_ty(), &diagnostics, options)
-            .map(|s| s.diagnostics)
+        let test_file = TestFile {
+            file,
+            source: embedded,
+        };
+        super::match_file(
+            &db,
+            &test_file,
+            PythonVersion::latest_ty(),
+            &diagnostics,
+            options,
+        )
     }
 
-    fn assert_fail(result: Result<Vec<Diagnostic>, FailuresByLine>, messages: &[(usize, &[&str])]) {
+    fn assert_fail(
+        result: Result<Vec<DiagnosticSnapshot>, FailuresByLine>,
+        messages: &[(usize, &[&str])],
+    ) {
         let Err(failures) = result else {
             panic!("expected a failure");
         };
@@ -663,8 +697,54 @@ mod tests {
         assert_eq!(failures, expected);
     }
 
-    fn assert_ok(result: &Result<Vec<Diagnostic>, FailuresByLine>) {
+    fn assert_ok(result: &Result<Vec<DiagnosticSnapshot>, FailuresByLine>) {
         assert!(result.is_ok(), "{result:?}");
+    }
+
+    #[test]
+    fn snapshot_expectations_are_local_to_each_block() -> anyhow::Result<()> {
+        let options = RunOptions {
+            qualifier: Some("stable"),
+            qualifiers: Some(&["stable", "preview"]),
+            ..RunOptions::default()
+        };
+        // The stacked assertions in the second block target `z` in the third block.
+        let markdown = dedent(
+            "
+            # Test
+
+            ```py
+            x  # snapshot(preview): example-rule
+            ```
+
+            ```py
+            y
+            # snapshot: example-rule
+            # snapshot(preview): example-rule
+            ```
+
+            ```py
+            z
+            ```
+            ",
+        );
+        let suite = parser::parse::<()>("test.md", &markdown, |()| Ok(()))?;
+        let test = suite.tests().next().context("missing test")?;
+        let embedded = test.files().next().context("missing file")?;
+        let offset = embedded.code.find('z').context("missing target")?;
+        let diagnostic =
+            ExpectedDiagnostic::new(DiagnosticId::lint("example-rule"), "Example", offset);
+        let snapshots = match_blocks(embedded, vec![diagnostic], options)
+            .map_err(|failures| anyhow::anyhow!("{failures:?}"))?;
+        assert!(matches!(
+            snapshots.as_slice(),
+            [
+                DiagnosticSnapshot::Inactive,
+                DiagnosticSnapshot::Absent,
+                DiagnosticSnapshot::Diagnostics { first_line, diagnostics },
+            ] if first_line.get() == 5 && diagnostics.len() == 1
+        ));
+        Ok(())
     }
 
     #[test]
@@ -875,6 +955,27 @@ mod tests {
         let result = get_result("x # error: [rule]", vec![]);
 
         assert_fail(result, &[(0, &["unmatched assertion: error: [rule]"])]);
+    }
+
+    #[test]
+    fn trailing_assertions_point_to_the_last_comment() -> anyhow::Result<()> {
+        let source = dedent(
+            "
+            # error: [first]
+            # error: [second]
+            ",
+        );
+        let failures = get_result(source.trim(), vec![])
+            .err()
+            .context("expected a trailing assertion failure")?;
+
+        let mut lines = failures.iter();
+        let (line, messages) = lines.next().context("missing failure")?;
+        assert_eq!(line.get(), 2);
+        assert_eq!(messages.len(), 1);
+        assert!(messages[0].message().contains("trailing assertion"));
+        assert!(lines.next().is_none());
+        Ok(())
     }
 
     #[test]

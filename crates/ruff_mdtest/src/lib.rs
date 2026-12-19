@@ -1,11 +1,11 @@
 use std::assert_matches;
 use std::sync::Arc;
 
-use anyhow::anyhow;
+use anyhow::{Context, anyhow};
 use camino::Utf8Path;
 
 use mdtest::{
-    FileFailures, MarkdownEdits, RunOptions, TestFile, TestOutcome, attempt_test, matcher, parser,
+    DiagnosticAssertions, Fixture, RunOptions, TestContext, TestFile, attempt_test, parser,
 };
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
 use ruff_db::files::{File, system_path_to_file};
@@ -37,35 +37,30 @@ pub fn run(
 
     let mut db = Db::setup();
 
-    mdtest::run(
-        absolute_fixture_path,
-        relative_fixture_path,
-        source,
+    let fixture = Fixture {
+        path: absolute_fixture_path,
+        relative_path: relative_fixture_path,
         test_name,
         crate_name,
-        &suite,
-        |test, _assertion, _output_format| run_test(&mut db, test),
-    )
+    };
+    suite.run(&fixture, |test, cx| run_test(&mut db, test, cx))
 }
 
 fn run_test(
     db: &mut Db,
     test: &parser::MarkdownTest<Options>,
-) -> Result<(TestOutcome, MarkdownEdits), Vec<FileFailures>> {
+    cx: &mut TestContext<'_>,
+) -> anyhow::Result<()> {
     // Initialize the system and remove all files and directories to reset the system to a clean state.
     db.use_in_memory_system();
 
     let project_root = SystemPathBuf::from("/src");
-    db.create_directory_all(&project_root)
-        .expect("Creating the project root to succeed");
+    db.create_directory_all(&project_root)?;
 
     let test_files: Vec<_> = test
         .files()
-        .filter_map(|embedded| {
-            if embedded.lang == "ignore" {
-                return None;
-            }
-
+        .filter(|embedded| embedded.lang != "ignore")
+        .map(|embedded| {
             assert_matches!(
                 embedded.lang,
                 "py" | "pyi" | "python" | "ipynb" | "toml",
@@ -74,23 +69,23 @@ fn run_test(
 
             let full_path = embedded.full_path(&project_root);
 
-            db.write_file(&full_path, &*embedded.code).unwrap();
+            db.write_file(&full_path, &*embedded.code)?;
 
-            let file = system_path_to_file(db, full_path).unwrap();
+            let file = system_path_to_file(db, full_path)?;
 
-            Some(TestFile {
+            Ok(TestFile {
                 file,
-                code_blocks: embedded.code_blocks.clone(),
+                source: embedded,
             })
         })
-        .collect();
+        .collect::<anyhow::Result<_>>()?;
 
     let configuration = Configuration::from_options(
         test.configuration().clone(),
         None,
         project_root.as_std_path(),
     )
-    .expect("Failed to construct configuration from options");
+    .context("Failed to construct configuration from options")?;
     let run_both = configuration.preview.is_none() && configuration.lint.preview.is_none();
     let preview = run_both.then(|| {
         let mut preview = configuration.clone();
@@ -98,13 +93,10 @@ fn run_test(
         preview
     });
 
-    let mut failures = vec![];
-    // Edits for updating changed inline snapshots.
-    let mut markdown_edits = MarkdownEdits::default();
     for configuration in std::iter::once(configuration).chain(preview) {
         let settings = configuration
             .into_settings_for_mdtest(project_root.as_std_path())
-            .expect("Failed to construct settings");
+            .context("Failed to construct settings")?;
         let options = RunOptions {
             qualifier: Some(match settings.linter.preview {
                 PreviewMode::Disabled => "stable",
@@ -114,6 +106,7 @@ fn run_test(
             ..RunOptions::default()
         };
 
+        let assertions = DiagnosticAssertions::new(db, "ruff", options);
         let mut panic_info = None;
         for test_file in &test_files {
             let mdtest_result = attempt_test(
@@ -151,12 +144,7 @@ fn run_test(
                     if test.should_expect_panic().is_ok() {
                         panic_info = Some(error.info);
                     } else {
-                        failures.push(error.into_file_failures(
-                            db,
-                            "run mdtest",
-                            None,
-                            options.qualifier,
-                        ));
+                        error.report(db, cx, "run mdtest", None, options.qualifier);
                     }
                     continue;
                 }
@@ -173,31 +161,13 @@ fn run_test(
                 .resolve_target_version(path.as_std_path())
                 .parser_version();
 
-            if let Err(by_line) =
-                matcher::match_file(db, test_file.file, python_version, &diagnostics, options)
-                    .and_then(|inline_diagnostics| {
-                        mdtest::validate_inline_snapshot(
-                            db,
-                            "ruff",
-                            test_file,
-                            &inline_diagnostics,
-                            &mut markdown_edits,
-                            str::to_owned,
-                        )
-                    })
-            {
-                failures.push(test_file.failures(by_line, options.qualifier));
-            }
+            assertions.check_file(cx, test_file, python_version, &diagnostics);
         }
 
         mdtest::check_panic(test, panic_info);
     }
 
-    if failures.is_empty() {
-        Ok((TestOutcome::Success, markdown_edits))
-    } else {
-        Err(failures)
-    }
+    Ok(())
 }
 
 /// Replace Ruff-style `SourceFile`s in `diagnostics` with Salsa-backed `File`s for use in `mdtest`.

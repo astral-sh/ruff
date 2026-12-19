@@ -39,6 +39,8 @@ where
 /// Borrows from the source string and filepath it was created from.
 #[derive(Debug)]
 pub struct MarkdownTestSuite<'s, C> {
+    pub(crate) source: &'s str,
+
     /// Header sections.
     sections: IndexVec<SectionId, Section<'s, C>>,
 
@@ -170,7 +172,7 @@ impl<'m, 's, C> MarkdownTest<'m, 's, C> {
 
 /// Iterator yielding all [`MarkdownTest`]s in a [`MarkdownTestSuite`].
 #[derive(Debug)]
-pub struct MarkdownTestIterator<'m, 's, C> {
+pub(crate) struct MarkdownTestIterator<'m, 's, C> {
     suite: &'m MarkdownTestSuite<'s, C>,
     current_file_index: usize,
 }
@@ -210,7 +212,7 @@ struct SectionId;
 /// [`MarkdownTest`]), or it may contain nested sections (headers with more `#` characters), but
 /// not both.
 #[derive(Debug)]
-pub struct Section<'s, C> {
+struct Section<'s, C> {
     title: &'s str,
     level: u8,
     parent_id: Option<SectionId>,
@@ -226,7 +228,7 @@ struct EmbeddedFileId;
 /// The range starts at the first opening backtick and ends after the closing
 /// fence, excluding its newline.
 #[derive(Debug, Copy, Clone)]
-pub struct BacktickOffsets(TextRange);
+pub(crate) struct BacktickOffsets(TextRange);
 
 impl Ranged for BacktickOffsets {
     fn range(&self) -> TextRange {
@@ -240,7 +242,7 @@ pub(crate) struct InlineSnapshotBlock<'s> {
     pub(crate) expected: &'s str,
 
     /// The range of the inline snapshot block, including both fences.
-    pub(crate) range: BacktickOffsets,
+    range: BacktickOffsets,
 }
 
 impl Ranged for InlineSnapshotBlock<'_> {
@@ -249,96 +251,8 @@ impl Ranged for InlineSnapshotBlock<'_> {
     }
 }
 
-/// Holds information about the position and length of all code blocks that are part of
-/// a single embedded file in a Markdown file. This is used to reconstruct absolute line
-/// numbers (in the Markdown file) from relative line numbers (in the embedded file).
-///
-/// If we have a Markdown section with multiple code blocks like this:
-///
-///    01   # Test
-///    02
-///    03   Part 1:
-///    04
-///    05   ```py
-///    06   a = 1    # Relative line number: 1
-///    07   b = 2    # Relative line number: 2
-///    08   ```
-///    09
-///    10   Part 2:
-///    11
-///    12   ```py
-///    13   c = 3    # Relative line number: 3
-///    14   ```
-///
-/// We want to reconstruct the absolute line number (left) from relative
-/// line numbers. The information we have is the start line and the line
-/// count of each code block:
-///
-///    - Block 1: (start =  5, count = 2)
-///    - Block 2: (start = 12, count = 1)
-///
-/// For example, if we see a relative line number of 3, we see that it is
-/// larger than the line count of the first block, so we subtract the line
-/// count of the first block, and then add the new relative line number (1)
-/// to the absolute start line of the second block (12), resulting in an
-/// absolute line number of 13.
-pub(crate) struct EmbeddedFileSourceMap {
-    start_line_and_line_count: Vec<(usize, usize)>,
-}
-
-impl EmbeddedFileSourceMap {
-    pub(crate) fn new(
-        md_index: &LineIndex,
-        dimensions: impl IntoIterator<Item = BacktickOffsets>,
-    ) -> EmbeddedFileSourceMap {
-        EmbeddedFileSourceMap {
-            start_line_and_line_count: dimensions
-                .into_iter()
-                .map(|d| {
-                    let start_line = md_index.line_index(d.start()).get();
-                    let end_line = md_index.line_index(d.end()).get();
-                    let code_line_count = (end_line - start_line) - 1;
-                    (start_line, code_line_count)
-                })
-                .collect(),
-        }
-    }
-
-    /// Returns the absolute line number in the markdown file for a given line number
-    /// relative to the concatenated code blocks.
-    ///
-    /// Returns an `Err` if the relative line number is out of bounds where
-    /// the returned value is the absolute line number of the last code block.
-    ///
-    /// # Panics
-    ///  If called when the markdown file has no code blocks.
-    pub(crate) fn to_absolute_line_number(
-        &self,
-        relative_line_number: OneIndexed,
-    ) -> std::result::Result<OneIndexed, OneIndexed> {
-        let mut relative_line_number = relative_line_number.get();
-
-        for (start_line, line_count) in &self.start_line_and_line_count {
-            if relative_line_number > *line_count {
-                relative_line_number -= *line_count;
-            } else {
-                let absolute_line_number = start_line + relative_line_number;
-                return Ok(OneIndexed::new(absolute_line_number)
-                    .expect("absolute line number must be >= 1"));
-            }
-        }
-
-        let last_line_number = self
-            .start_line_and_line_count
-            .last()
-            .and_then(|(start_line, line_count)| OneIndexed::new(start_line + line_count));
-
-        Err(last_line_number.expect("markdown file to have at least one code block"))
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
-pub(crate) enum EmbeddedFilePath<'s> {
+enum EmbeddedFilePath<'s> {
     Autogenerated(PySourceType),
     Explicit(&'s str),
 }
@@ -368,7 +282,7 @@ impl EmbeddedFilePath<'_> {
     }
 }
 
-/// A single file embedded in a [`Section`] as a fenced code block.
+/// A file embedded in a Markdown section as one or more fenced code blocks.
 ///
 /// Currently must be a Python file (`py` language), a type stub (`pyi`), a Jupyter notebook
 /// (`ipynb`), an explicitly named TOML file, or a [typeshed `VERSIONS`] file.
@@ -376,7 +290,7 @@ impl EmbeddedFilePath<'_> {
 /// Unnamed TOML blocks configure the test and are not stored as `EmbeddedFile`s. In the future we
 /// plan to support `pth` files as well.
 ///
-/// A checkable embedded file makes its containing [`Section`] into a [`MarkdownTest`] and is
+/// A checkable embedded file makes its containing section into a [`MarkdownTest`] and is
 /// searched for inline-comment assertions to match against diagnostics.
 ///
 /// [typeshed `VERSIONS`]: https://github.com/python/typeshed/blob/c546278aae47de0b2b664973da4edb613400f6ce/stdlib/VERSIONS#L1-L18
@@ -387,10 +301,31 @@ pub struct EmbeddedFile<'s> {
     pub lang: &'s str,
     pub code: Cow<'s, str>,
     /// The checkable code blocks
-    pub code_blocks: Vec<CodeBlock<'s>>,
+    pub(crate) code_blocks: Vec<CodeBlock<'s>>,
 }
 
 impl EmbeddedFile<'_> {
+    /// Maps a line in the concatenated file to its line in the Markdown source.
+    /// Lines past the end of the file map to the line before the final closing fence.
+    ///
+    /// For example, if the first block contains two lines of code, line 3 is the
+    /// first line of the second block. If its opening fence is on Markdown line 12,
+    /// the code is on line 13 (`12 + (3 - 2)`).
+    pub(crate) fn markdown_line(&self, index: &LineIndex, line: OneIndexed) -> OneIndexed {
+        let mut remaining = line.get();
+        let mut last_line = OneIndexed::MIN;
+        for block in &self.code_blocks {
+            let opening = index.line_index(block.backticks.start());
+            last_line = index.line_index(block.backticks.end()).saturating_sub(1);
+            let code_lines = last_line.get() - opening.get();
+            if remaining <= code_lines {
+                return opening.saturating_add(remaining);
+            }
+            remaining -= code_lines;
+        }
+        last_line
+    }
+
     fn append_code(&mut self, backtick_offsets: BacktickOffsets, new_code: &str) {
         // Treat empty code blocks as non-existent, instead of creating
         // an additional empty line:
@@ -432,12 +367,12 @@ impl EmbeddedFile<'_> {
 }
 
 #[derive(Debug, Clone)]
-pub struct CodeBlock<'s> {
+pub(crate) struct CodeBlock<'s> {
     /// The offsets of the code block's code fences in the markdown source.
     backticks: BacktickOffsets,
     /// The offset in the concatenated file source at which this code block starts.
     embedded_start_offset: TextSize,
-    /// The code block's associated inline snapshot block (capture the expected rendered diagnostics output).
+    /// The expected output associated with this code block, if any.
     inline_snapshot_block: Option<InlineSnapshotBlock<'s>>,
 }
 
@@ -555,6 +490,7 @@ where
         self.files.shrink_to_fit();
 
         MarkdownTestSuite {
+            source: self.source,
             sections: self.sections,
             files: self.files,
         }
@@ -1101,9 +1037,10 @@ impl std::fmt::Display for MdtestDirective {
 
 #[cfg(test)]
 mod tests {
+    use anyhow::Context;
     use ruff_python_ast::PySourceType;
     use ruff_python_trivia::textwrap::dedent;
-    use ruff_source_file::OneIndexed;
+    use ruff_source_file::{LineIndex, OneIndexed};
 
     use insta::assert_snapshot;
     use serde::Deserialize;
@@ -1160,28 +1097,37 @@ mod tests {
     }
 
     #[test]
-    fn source_map_to_absolute_line_number() {
-        let map = super::EmbeddedFileSourceMap {
-            start_line_and_line_count: vec![(10, 5), (25, 3)],
-        };
+    fn markdown_lines_for_merged_snippets() -> anyhow::Result<()> {
+        let source = dedent(
+            "
+            # Test
 
-        let absolute = map
-            .to_absolute_line_number(OneIndexed::new(6).unwrap())
-            .unwrap();
-        assert_eq!(absolute.get(), 26);
-    }
+            Part 1
 
-    #[test]
-    fn source_map_reports_invalid_relative_line() {
-        let map = super::EmbeddedFileSourceMap {
-            start_line_and_line_count: vec![(9, 2)],
-        };
+            ```py
+            a = 1
+            b = 2
+            ```
 
-        let error = map
-            .to_absolute_line_number(OneIndexed::new(3).unwrap())
-            .unwrap_err();
+            Part 2
 
-        assert_eq!(error.get(), 11);
+            ```py
+            c = 3
+            ```
+            ",
+        );
+        let source = source.trim_start();
+        let suite = parse("file.md", source)?;
+        let file = suite.files.first().context("missing file")?;
+        let index = LineIndex::from_source_text(source);
+
+        // Line 3 skips the intervening prose. Line 4 is past the end of the file.
+        let lines = [0, 1, 2, 3].map(|row| {
+            file.markdown_line(&index, OneIndexed::from_zero_indexed(row))
+                .get()
+        });
+        assert_eq!(lines, [6, 7, 13, 13]);
+        Ok(())
     }
 
     #[test]
