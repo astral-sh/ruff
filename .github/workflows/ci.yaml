@@ -77,6 +77,8 @@ jobs:
       # Flag that is raised when any code is changed
       # This is superset of the linter and formatter
       code: ${{ steps.check_code.outputs.changed }}
+      # Flag that is set to "true" when a change could affect Hawk's analysis of Rust item visibility.
+      hawk: ${{ steps.check_hawk.outputs.changed }}
       # Flag that is raised when any code that affects the fuzzer is changed
       fuzz: ${{ steps.check_fuzzer.outputs.changed }}
       # Flag that is set to "true" when code related to ty changes.
@@ -268,6 +270,27 @@ jobs:
               echo "changed=true" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check if Hawk inputs changed
+        id: check_hawk
+        env:
+          MERGE_BASE: ${{ steps.merge_base.outputs.sha }}
+        run: |
+          # Include the Unicode .txt files because ruff_unicode_names2 generates
+          # Rust source from them at build time.
+          if git diff --quiet "${MERGE_BASE}...HEAD" -- \
+            ':*.toml' \
+            ':Cargo.lock' \
+            ':.cargo/config' \
+            ':crates/**/*.rs' \
+            ':crates/ruff_unicode_names2/data/*.txt' \
+            ':.github/workflows/*.yaml' \
+            ':.github/workflows/*.yml' \
+          ; then
+              echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+              echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Check if there was any playground related change
         id: check_playground
         env:
@@ -394,7 +417,7 @@ jobs:
     name: "cargo hawk"
     runs-on: ${{ github.repository == 'astral-sh/ruff' && 'github-ubuntu-24.04-x86_64-4' || 'ubuntu-latest' }}
     needs: determine_changes
-    if: ${{ needs.determine_changes.outputs.code == 'true' || github.ref == 'refs/heads/main' }}
+    if: ${{ needs.determine_changes.outputs.hawk == 'true' || github.ref == 'refs/heads/main' }}
     timeout-minutes: 15
     env:
       RUSTUP_TOOLCHAIN: "1.100.0"
