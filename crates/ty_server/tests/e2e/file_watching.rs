@@ -9,7 +9,9 @@ use ruff_db::system::SystemPath;
 use ruff_python_trivia::textwrap::dedent;
 use ty_server::{ClientOptions, DiagnosticMode};
 
-use crate::diagnostic_snapshots::condensed_document_diagnostic_snapshot;
+use crate::diagnostic_snapshots::{
+    condensed_document_diagnostic_snapshot, condensed_workspace_diagnostic_snapshot,
+};
 use crate::{TestServer, TestServerBuilder};
 
 #[test]
@@ -521,6 +523,59 @@ fn stops_registering_after_workspace_watch_is_rejected() -> Result<()> {
     server.did_change_watched_file(config, FileChangeType::Changed);
     server.document_diagnostic_request(main, None);
     server.assert_no_pending_messages();
+    Ok(())
+}
+
+/// A client can report a directory that is replaced by a file with the same path in one
+/// notification (astral-sh/ty#5365).
+#[test]
+fn directory_replaced_by_file_in_one_notification() -> Result<()> {
+    let root = SystemPath::new("root");
+    let tools = root.join("tools.py");
+    let nested = tools.join("x.py");
+    let mut server = TestServerBuilder::new()?
+        .with_initialization_options(
+            &ClientOptions::default().with_diagnostic_mode(DiagnosticMode::Workspace),
+        )
+        // A file with a diagnostic, so that the workspace diagnostic request is not suspended.
+        .with_file(root.join("main.py"), "does_not_exist()")?
+        .with_file(&nested, "y = 1")?
+        .with_workspace(root, None)?
+        .build()
+        .wait_until_workspaces_are_initialized();
+
+    // Index the project now. A first, lazy walk after the change would find `tools.py` and hide
+    // the bug.
+    let workspace_diagnostics = server.workspace_diagnostic_request(None, None);
+    assert_snapshot!(condensed_workspace_diagnostic_snapshot(workspace_diagnostics), @"
+    file://<temp_dir>/root/main.py
+    	0:0..0:14[ERROR]: Name `does_not_exist` used when not defined
+    ");
+
+    std::fs::remove_dir_all(server.file_path(&tools).as_std_path())?;
+    server.write_file(&tools, "does_not_exist()")?;
+    server.did_change_watched_files(vec![
+        lsp_types::FileEvent {
+            uri: server.file_uri(&tools),
+            kind: FileChangeType::Deleted,
+        },
+        lsp_types::FileEvent {
+            uri: server.file_uri(&nested),
+            kind: FileChangeType::Deleted,
+        },
+        lsp_types::FileEvent {
+            uri: server.file_uri(&tools),
+            kind: FileChangeType::Created,
+        },
+    ]);
+
+    let workspace_diagnostics = server.workspace_diagnostic_request(None, None);
+    assert_snapshot!(condensed_workspace_diagnostic_snapshot(workspace_diagnostics), @"
+    file://<temp_dir>/root/main.py
+    	0:0..0:14[ERROR]: Name `does_not_exist` used when not defined
+    file://<temp_dir>/root/tools.py
+    	0:0..0:14[ERROR]: Name `does_not_exist` used when not defined
+    ");
     Ok(())
 }
 
