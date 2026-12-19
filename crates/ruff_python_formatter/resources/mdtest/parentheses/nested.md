@@ -1,9 +1,9 @@
----
-source: crates/ruff_python_formatter/tests/fixtures.rs
-input_file: crates/ruff_python_formatter/resources/test/fixtures/ruff/parentheses/nested.py
----
-## Input
-```python
+# Nested calls with comments
+
+A comment after an opening parenthesis can force a call to expand even when its arguments fit
+on one line.
+
+```py
 a1 = f(  # 1
     g(  # 2
     )
@@ -19,15 +19,27 @@ a3 = f(
         ()
     )
 )
+```
 
-
+```py
 call(
   a,
   b,
   [  # Empty because of
   ]
 )
+```
 
+```snapshot
+call(
+    a,
+    b,
+    [  # Empty because of
+    ],
+)
+```
+
+```py
 a = a + b + c + d + ( # Hello
     e + f + g
 )
@@ -39,52 +51,9 @@ a = int(  # type: ignore
         )
     )
 )
-
-# Stability and correctness checks
-b1 = () - (  #
-)
-() - (  #
-)
-b2 = () - f(  #
-)
-() - f(  #
-)
-b3 = (
-    #
-    ()
-)
-(
-    #
-    ()
-)
 ```
 
-## Output
-```python
-a1 = f(  # 1
-    g(  # 2
-    )
-)
-a2 = f(  # 1
-    g(  # 2
-        x
-    )
-)
-a3 = f(
-    (
-        #
-        ()
-    )
-)
-
-
-call(
-    a,
-    b,
-    [  # Empty because of
-    ],
-)
-
+```snapshot
 a = (
     a
     + b
@@ -102,8 +71,24 @@ a = int(  # type: ignore
         )
     )
 )
+```
 
-# Stability and correctness checks
+```py
+b1 = () - (  #
+)
+() - (  #
+)
+b2 = () - f(  #
+)
+() - f(  #
+)
+b3 = (
+    #
+    ()
+)
+```
+
+```snapshot
 b1 = (
     ()
     - (  #
@@ -128,6 +113,9 @@ b3 = (
     #
     ()
 )
+```
+
+```py
 (
     #
     ()
