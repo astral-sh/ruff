@@ -5802,6 +5802,43 @@ static_assert(is_subtype_of(Text, ConsoleRenderable))
 static_assert(is_assignable_to(Text, ConsoleRenderable))
 ```
 
+## Positional-only overloads of `__getitem__`
+
+The overloads of `range.__getitem__` together cover `int | slice[int]`, but neither accepts `key=0`
+([#5326](https://github.com/astral-sh/ty/issues/5326)).
+
+```py
+from typing import Protocol
+
+class At(Protocol):
+    def __getitem__(self, key: int | slice[int]) -> object: ...
+
+class PositionalAt(Protocol):
+    def __getitem__(self, key: int | slice[int], /) -> object: ...
+
+def first(a: At) -> object:
+    return a.__getitem__(key=0)
+
+first(range(1))  # snapshot: invalid-argument-type
+items: PositionalAt = range(1)  # ok
+```
+
+```snapshot
+error[invalid-argument-type]: Argument to function `first` is incorrect
+  --> src/mdtest_snippet.py:12:7
+   |
+12 | first(range(1))  # snapshot: invalid-argument-type
+   |       ^^^^^^^^ Expected `At`, found `range`
+info: type `range` is not assignable to protocol `At`
+info: └── protocol member `__getitem__` is incompatible
+info:     └── no matching overload accepts keyword argument `key`
+info: Function defined here
+ --> src/mdtest_snippet.py:9:5
+  |
+9 | def first(a: At) -> object:
+  |     ^^^^^ ----- Parameter declared here
+```
+
 ## Receiver parameter names
 
 Receiver parameter names do not affect method compatibility, including methods with explicit
