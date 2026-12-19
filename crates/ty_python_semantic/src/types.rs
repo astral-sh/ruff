@@ -2554,6 +2554,8 @@ fn object_type_form(db: &dyn Db) -> Type<'_> {
 struct RecursiveTypeNormalizer<'env, 'db> {
     env: &'env ProgramEnvironment<'db>,
     marker: CycleMarker<'db>,
+    /// Whether the caller already checked the top-level literal groups for growth.
+    checked_literal_growth: bool,
     nested_unions: FxHashMap<UnionType<'db>, Option<Type<'db>>>,
 }
 
@@ -2562,6 +2564,7 @@ impl<'env, 'db> RecursiveTypeNormalizer<'env, 'db> {
         Self {
             env,
             marker: CycleMarker::new(marker),
+            checked_literal_growth: false,
             nested_unions: FxHashMap::default(),
         }
     }
@@ -2855,41 +2858,30 @@ impl<'db> Type<'db> {
         // precision that we can't recover from. For example, a narrowing condition that looks like
         // `is not Divergent` instead of `is not None` in the first iteration may cause us to lose
         // the effect of that narrowing permanently, due to the union-previous-iteration behavior.
-        // So we avoid unioning in the first couple iterations, and just use the later iteration's
-        // result directly. We still ensure monotonicity after the first couple iterations, which
-        // still ensures convergence in cases that are prone to oscillation.
-        let result = if cycle.iteration() <= crate::TAINTED_CYCLES {
-            let self_degraded_by_overload =
-                any_over_type(db, env, self, false, |ty| {
-                    matches!(ty, Type::Dynamic(DynamicType::AmbiguousOverload))
-                }) && !any_over_type(db, env, self, false, |ty| ty.is_divergent())
-                    && any_over_type(db, env, previous, false, |ty| ty.is_divergent());
-            // Generally, the precision of type inference improves with each iteration.
-            // However, overload is an exception; as iterations progress, overload matching may become ambiguous, and a reversal of precision can occur.
-            // This kind of precision degradation can be determined by whether the type contains `DynamicType::AmbiguousOverload`.
-            if self_degraded_by_overload {
-                UnionType::from_elements_cycle_recovery(db, env, [previous, self])
-            } else {
-                self
-            }
-        } else if let (Type::GenericAlias(current), Type::GenericAlias(previous)) = (self, previous)
+        // During those iterations we still check for growing literal groups, but usually
+        // discard the previous alternatives. After that we keep them to ensure convergence.
+        let tainted = cycle.iteration() <= crate::TAINTED_CYCLES;
+        let result = if !tainted
+            && let (Type::GenericAlias(current), Type::GenericAlias(previous)) = (self, previous)
             && let Some(merged) = current.merge_cycle_recovery(db, previous)
         {
             Type::GenericAlias(merged)
         } else {
-            // The current type is unioned to the previous type. Unioning in the reverse order can
-            // cause the fixed-point iterations to converge slowly or even fail. Consider the case
-            // where the order of union types is different between the previous and current cycle.
-            // We should use the previous union type as the base and only add new element types in
-            // this cycle, if any.
-            UnionType::from_elements_cycle_recovery(db, env, [previous, self])
+            // Overload matching can become ambiguous as divergent types resolve. Keep the
+            // earlier result in that case so we don't lose the more precise return type.
+            let retain_previous = !tainted
+                || (any_over_type(db, env, self, false, |ty| {
+                    matches!(ty, Type::Dynamic(DynamicType::AmbiguousOverload))
+                }) && !any_over_type(db, env, self, false, |ty| ty.is_divergent())
+                    && any_over_type(db, env, previous, false, |ty| ty.is_divergent()));
+            UnionBuilder::cycle_result(db, env, previous, self, retain_previous)
         };
         // An inferred attribute updated with `self.items += (item,)` can settle on the
         // initializer plus a single update during the first few iterations. Widen new tuple
         // lengths during those iterations too, so repeated updates are represented.
         let result = UnionType::widen_growing_tuples(db, env, previous, result)
             .unwrap_or(result)
-            .recursive_type_normalized_impl_with_cycle(db, env, cycle);
+            .recursive_type_normalized_impl_with_cycle(db, env, cycle, true);
         result.widen_growing_inference(db, env, previous)
     }
 
@@ -4121,7 +4113,7 @@ impl<'db> Type<'db> {
         env: &ProgramEnvironment<'db>,
         cycle: &salsa::Cycle,
     ) -> Self {
-        self.recursive_type_normalized_impl_with_cycle(db, env, cycle)
+        self.recursive_type_normalized_impl_with_cycle(db, env, cycle, false)
     }
 
     fn recursive_type_normalized_impl_with_cycle(
@@ -4129,6 +4121,7 @@ impl<'db> Type<'db> {
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
         cycle: &salsa::Cycle,
+        checked_literal_growth: bool,
     ) -> Self {
         let mut normalized =
             self.pending_narrowing_normalized(db, env, Type::divergent(cycle.id()), &|ty| {
@@ -4138,6 +4131,7 @@ impl<'db> Type<'db> {
             });
         for id in cycle.head_ids() {
             let mut normalizer = RecursiveTypeNormalizer::new(env, Type::divergent(id));
+            normalizer.checked_literal_growth = checked_literal_growth;
             let next = normalized
                 .normalize_recursive(db, &mut normalizer, false)
                 .unwrap_or_else(|| normalizer.marker());
@@ -4169,9 +4163,7 @@ impl<'db> Type<'db> {
         match self {
             Type::Divergent(_) => self,
             Type::Union(union) => {
-                let mut builder = UnionBuilder::new(db, env)
-                    .unpack_aliases(false)
-                    .cycle_recovery(true)
+                let mut builder = UnionBuilder::for_cycle_normalization(db, env)
                     .or_recursively_defined(union.recursively_defined(db));
                 for &element in union.elements(db) {
                     // A bare marker for this cycle provides no independent type information

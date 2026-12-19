@@ -947,6 +947,29 @@ fn benchmark_string_literal_concatenation(criterion: &mut Criterion) {
     benchmark_micro_case(criterion, "ty_micro[string_literal_concatenation]", &code);
 }
 
+/// The first loop preserves 36 possible codes. The second squares the number of
+/// alternatives on each iteration until we widen to `str`.
+fn benchmark_recursive_string_concatenation(criterion: &mut Criterion) {
+    benchmark_micro_case(
+        criterion,
+        "ty_micro[recursive_string_concatenation]",
+        "
+        from typing import Literal
+
+        Letter = Literal['a', 'b', 'c', 'd', 'e', 'f']
+
+        def repeat(items: list[tuple[Letter, Letter]], n: int) -> str:
+            code = ''
+            for a, b in items:
+                if not code:
+                    code = a + b
+            for _ in range(n):
+                code = code + code
+            return code
+        ",
+    );
+}
+
 /// Encoding four base-48 digits gives more than five million possible integers.
 fn benchmark_integer_literal_arithmetic(criterion: &mut Criterion) {
     let digits = (0..48).join(", ");
@@ -4124,6 +4147,7 @@ criterion_group!(
     benchmark_cross_str_enum_comparison,
     benchmark_mixed_str_enum_comparison,
     benchmark_string_literal_concatenation,
+    benchmark_recursive_string_concatenation,
     benchmark_integer_literal_arithmetic,
     benchmark_string_literal_union_comparison,
     benchmark_many_enum_members_2,

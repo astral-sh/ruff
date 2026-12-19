@@ -13,9 +13,10 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use super::{
     ApplyTypeMappingVisitor, BoundTypeVarInstance, ClassType, DynamicType, KnownBoundMethodType,
     KnownInstanceType, RecursiveType, SubclassOfInner, Type, TypeAliasType, TypeContext,
-    TypeMapping, UnionBuilder, WideningLimit,
+    TypeMapping, UnionBuilder, UnionType, WideningLimit,
     generics::walk_specialization_types,
     known_instance::walk_known_instance_type,
+    set_theoretic::builder::LiteralKind,
     signatures::Parameter,
     type_alias::walk_type_alias_arguments,
     visitor::{TypeKind, TypeVisitor, walk_non_atomic_type},
@@ -24,6 +25,21 @@ use crate::{Db, ProgramEnvironment};
 
 const MAX_CONSTRUCTOR_DEPTH: u8 = 16;
 const MAX_UNION_ELEMENTS: usize = 64;
+
+/// Count each recursive literal group once. Its growth is already bounded by the union
+/// builder, so a fixed set of strings shouldn't force a growing counter to `Unknown`.
+fn union_width<'db>(db: &'db dyn Db, union: UnionType<'db>) -> usize {
+    let elements = union.elements(db);
+    if elements.len() <= MAX_UNION_ELEMENTS || !union.recursively_defined(db).is_yes() {
+        return elements.len();
+    }
+
+    let mut groups = FxHashSet::default();
+    elements
+        .iter()
+        .filter(|&&ty| LiteralKind::of(db, ty).is_none_or(|kind| groups.insert(kind)))
+        .count()
+}
 
 impl<'db> Type<'db> {
     /// Keep exact types until the structure grows and the projection can no longer
@@ -173,7 +189,7 @@ impl<'env, 'db> ShapeVisitor<'env, 'db> {
         let mut shape = self.children.replace(outer);
         match ty {
             Type::Union(union) => {
-                shape.union_width = shape.union_width.max(union.elements(db).len());
+                shape.union_width = shape.union_width.max(union_width(db, union));
             }
             Type::Intersection(_) => {}
             _ => shape.depth += 1,
@@ -342,7 +358,7 @@ impl<'a, 'db> CycleWidening<'a, 'db> {
             // so an initializer cannot restart the same chain.
             let elements = union.elements(db);
             let widened = Type::Dynamic(DynamicType::Widened(WideningLimit::UnionWidth));
-            if elements.len() > MAX_UNION_ELEMENTS {
+            if union_width(db, union) > MAX_UNION_ELEMENTS {
                 return widened;
             }
             // `list[T] | None` has only one recursive path. Halving the budget there
@@ -368,8 +384,7 @@ impl<'a, 'db> CycleWidening<'a, 'db> {
                     return widened;
                 }
                 if mapped.is_none() && projected != element {
-                    let builder = UnionBuilder::new(db, visitor.env)
-                        .cycle_recovery(true)
+                    let builder = UnionBuilder::for_cycle_normalization(db, visitor.env)
                         .or_recursively_defined(union.recursively_defined(db));
                     mapped = Some(
                         elements[..index]
