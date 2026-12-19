@@ -13,9 +13,7 @@ use ruff_db::parsed::parsed_module;
 use ruff_python_ast as ast;
 use ruff_text_size::TextRange;
 use rustc_hash::FxHashSet;
-use ty_module_resolver::{
-    ImportingFile, ModuleName, resolve_module, resolve_module_for_import_from,
-};
+use ty_module_resolver::{ImportingFile, ModuleName, resolve_module};
 use ty_python_core::definition::{
     Definition, DefinitionCategory, DefinitionKind, NestedBindingExecution,
 };
@@ -28,12 +26,14 @@ use crate::place::implicit_builtins_symbol_scope;
 use crate::types::{ClassBase, ClassLiteral, ClassType, SubclassOfInner, Type, binding_type};
 use crate::{Db, FxIndexSet, ProgramEnvironment, module_docstring};
 
-/// Controls whether local import aliases should be resolved to their targets or returned as-is.
+/// Controls how far to follow imports when looking up a definition.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImportAliasResolution {
-    /// Resolve import aliases to their original definitions
+    /// Follow import aliases to their source, even for imports replaced with `Any`.
     ResolveAliases,
-    /// Keep import aliases as-is, don't resolve to original definitions
+    /// Follow import aliases, but stop at `from` imports replaced with `Any`.
+    ResolveForTypeExpression,
+    /// Stop at explicit `as` aliases.
     PreserveAliases,
 }
 
@@ -733,8 +733,26 @@ pub(crate) fn resolve_from_import_definitions<'db>(
         }
     }
 
-    let Some(resolved_module) = resolve_module_for_import_from(db, importing_file, import_node)
-    else {
+    let Ok(module_name) = ModuleName::from_import_statement(db, importing_file, import_node) else {
+        return Vec::new();
+    };
+
+    if alias_resolution == ImportAliasResolution::ResolveForTypeExpression
+        && db
+            .analysis_settings(importing_file.file(db))
+            .replace_imports_with_any
+            .matches(&module_name)
+            .is_include()
+    {
+        // Count the import itself as a target. Otherwise the other branch of a conditional
+        // re-export could appear to be the only definition.
+        return vec![ResolvedDefinition::FileWithRange(FileRange::new(
+            importing_file.file(db),
+            import_node.range,
+        ))];
+    }
+
+    let Some(resolved_module) = resolve_module(db, importing_file, &module_name) else {
         return Vec::new();
     };
 
