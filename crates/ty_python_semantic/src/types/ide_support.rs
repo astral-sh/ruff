@@ -4,6 +4,7 @@ use std::sync::LazyLock;
 use crate::FxIndexSet;
 use crate::place::implicit_builtins_symbol_scope;
 use crate::reachability::is_range_reachable;
+use crate::types::bound_super::BoundSuperType;
 use crate::types::call::bind::CheckTypesMode;
 use crate::types::call::{Binding, Bindings, CallArguments, CallError, MatchedArgument};
 use crate::types::class::{DynamicClassAnchor, DynamicEnumAnchor, DynamicNamedTupleAnchor};
@@ -219,19 +220,29 @@ impl<'a> ImplementationsFinder<'a> {
     }
 
     /// Creates a member-family finder for roots that resolve the member through their MRO.
+    ///
+    /// `resolved_definitions` are already-resolved members, such as one found through `super()`,
+    /// that don't need a subclass search.
     fn for_member_roots(
         db: &'a dyn Db,
         roots: Vec<ClassLiteral<'a>>,
+        resolved_definitions: Vec<ResolvedDefinition<'a>>,
         member_name: &'a str,
         accessor_role: Option<PropertyAccessorRole>,
     ) -> Option<Self> {
         let mut initial_definitions = Vec::new();
         let mut family_roots = FxHashSet::default();
 
+        for definition in resolved_definitions {
+            if !initial_definitions.contains(&definition) {
+                initial_definitions.push(definition);
+            }
+        }
+
         for root in roots {
             // Avoid scanning every known subclass when the member doesn't resolve on this root.
             let Some(root_definitions) =
-                mro_member_definitions(db, root, member_name, accessor_role)
+                mro_member_definitions(db, root.iter_mro(db), member_name, accessor_role)
             else {
                 continue;
             };
@@ -245,7 +256,7 @@ impl<'a> ImplementationsFinder<'a> {
             family_roots.insert(root);
         }
 
-        if family_roots.is_empty() {
+        if family_roots.is_empty() && initial_definitions.is_empty() {
             return None;
         }
 
@@ -301,6 +312,14 @@ impl<'a> ImplementationsFinder<'a> {
         self.initial_definitions
     }
 
+    /// Returns whether project files need to be scanned for subclasses that override the member.
+    ///
+    /// A `super()` receiver names one exact member, so a finder built only from `super()` has no
+    /// roots and nothing to scan for.
+    pub fn searches_subclasses(&self) -> bool {
+        !self.roots.is_empty()
+    }
+
     /// Creates an `ImplementationsFinder` for an attribute expression `x.y`.
     ///
     /// ```py
@@ -326,7 +345,15 @@ impl<'a> ImplementationsFinder<'a> {
         let env = model.program_environment();
         let mut roots = Vec::new();
         let mut seen = FxHashSet::default();
-        collect_implementation_root_classes(db, &env, lhs_ty, &mut seen, &mut roots);
+        let mut bound_supers = Vec::new();
+        collect_implementation_root_classes(
+            db,
+            &env,
+            lhs_ty,
+            &mut seen,
+            &mut roots,
+            &mut bound_supers,
+        );
 
         let accessor_role = match attribute.ctx {
             ast::ExprContext::Load => Some(PropertyAccessorRole::Getter),
@@ -335,7 +362,29 @@ impl<'a> ImplementationsFinder<'a> {
             ast::ExprContext::Invalid => None,
         };
 
-        ImplementationsFinder::for_member_roots(db, roots, attribute.attr.as_str(), accessor_role)
+        let mut super_definitions = Vec::new();
+        let member_name = attribute.attr.as_str();
+
+        // `super()` only forwards attribute reads: `super().x = 1` and `del super().x` raise
+        // `AttributeError` at runtime, so there is nothing to navigate to.
+        if attribute.ctx.is_load() {
+            for bound_super in bound_supers {
+                if let Some(mro) = bound_super.mro_after_pivot(db, &env)
+                    && let Some(definitions) =
+                        mro_member_definitions(db, mro, member_name, accessor_role)
+                {
+                    super_definitions.extend(definitions);
+                }
+            }
+        }
+
+        ImplementationsFinder::for_member_roots(
+            db,
+            roots,
+            super_definitions,
+            member_name,
+            accessor_role,
+        )
     }
 
     /// Creates an `ImplementationsFinder` for a method declaration.
@@ -377,6 +426,7 @@ impl<'a> ImplementationsFinder<'a> {
         ImplementationsFinder::for_member_roots(
             db,
             vec![root],
+            Vec::new(),
             function.name.as_str(),
             accessor_role,
         )
@@ -559,7 +609,7 @@ fn class_mro_intersects<'db>(
         .any(|ancestor| roots.contains(&ancestor.class_literal(db)))
 }
 
-/// Finds the member definitions selected by normal Python MRO lookup for `class`.
+/// Finds the member definitions selected by normal Python MRO lookup over `mro`.
 ///
 /// This intentionally stops at the first class in the MRO that defines `member_name`; inherited
 /// members should navigate to the definition that actually provides the behavior for the receiver.
@@ -567,16 +617,13 @@ fn class_mro_intersects<'db>(
 /// such as an overload-only method.
 fn mro_member_definitions<'db>(
     db: &'db dyn Db,
-    class: ClassLiteral<'db>,
+    mro: impl Iterator<Item = ClassBase<'db>>,
     member_name: &str,
     accessor_role: Option<PropertyAccessorRole>,
 ) -> Option<Vec<ResolvedDefinition<'db>>> {
-    class
-        .iter_mro(db)
-        .filter_map(ClassBase::into_class)
-        .find_map(|class| {
-            own_member_definitions(db, class.class_literal(db), member_name, accessor_role)
-        })
+    mro.filter_map(ClassBase::into_class).find_map(|class| {
+        own_member_definitions(db, class.class_literal(db), member_name, accessor_role)
+    })
 }
 
 /// Returns member definitions for `member_name` that are declared directly in `class`.
@@ -742,26 +789,34 @@ fn collect_implementation_root_classes<'db>(
     ty: Type<'db>,
     seen: &mut FxHashSet<ClassLiteral<'db>>,
     roots: &mut Vec<ClassLiteral<'db>>,
+    bound_supers: &mut Vec<BoundSuperType<'db>>,
 ) {
     match ty.resolve_type_alias(db) {
         Type::Union(union) => {
             // `pet: Dog | Cat` can dispatch through either `Dog` or `Cat`.
             for element in union.elements(db) {
-                collect_implementation_root_classes(db, env, *element, seen, roots);
+                collect_implementation_root_classes(db, env, *element, seen, roots, bound_supers);
             }
         }
         Type::Intersection(intersection) => {
             // Finite intersections can stand for alternatives like `Dog` or `Cat`.
             if let Some(alternatives) = intersection.finite_alternatives(db, env) {
                 for alternative in alternatives {
-                    collect_implementation_root_classes(db, env, alternative, seen, roots);
+                    collect_implementation_root_classes(
+                        db,
+                        env,
+                        alternative,
+                        seen,
+                        roots,
+                        bound_supers,
+                    );
                 }
             }
         }
         Type::TypeVar(typevar) => match typevar.typevar(db).bound_or_constraints(db, env) {
             // `T: Animal` can dispatch through the `Animal` bound.
             Some(TypeVarBoundOrConstraints::UpperBound(bound)) => {
-                collect_implementation_root_classes(db, env, bound, seen, roots);
+                collect_implementation_root_classes(db, env, bound, seen, roots, bound_supers);
             }
             // `T: (Dog, Cat)` can dispatch through either constraint.
             Some(TypeVarBoundOrConstraints::Constraints(constraints)) => {
@@ -771,10 +826,14 @@ fn collect_implementation_root_classes<'db>(
                     constraints.as_type(db, env),
                     seen,
                     roots,
+                    bound_supers,
                 );
             }
             None => {}
         },
+        // `super().run()` names one exact member, so it doesn't become a root for a subclass
+        // search. `for_attribute` resolves its definitions directly.
+        Type::BoundSuper(bound_super) => bound_supers.push(bound_super),
         Type::SubclassOf(subclass_of) if subclass_of.is_type_var() => {
             // Both `type[T]` and the implicit `cls` parameter of a classmethod are represented as
             // `SubclassOf(TypeVar)`. Normalize them through the existing TypeVar handling above.
@@ -784,6 +843,7 @@ fn collect_implementation_root_classes<'db>(
                 subclass_of.to_instance(db, env),
                 seen,
                 roots,
+                bound_supers,
             );
         }
         ty => {
