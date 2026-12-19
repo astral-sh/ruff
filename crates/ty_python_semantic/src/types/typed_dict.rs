@@ -23,7 +23,7 @@ use super::infer::{TypeExpressionFlags, infer_deferred_types};
 use super::subscript::SubscriptedType;
 use super::{
     ApplyTypeMappingVisitor, ErrorContext, IntersectionType, SpecialFormType, StaticClassLiteral,
-    StringLiteralType, Type, TypeMapping, TypeQualifiers, TypeVarVariance, UnionBuilder,
+    StringLiteralType, Type, TypeMapping, TypeQualifiers, TypeVarVariance, UnionBuilder, UnionType,
     VarianceContext, VarianceInferable, VarianceTerm, definition_expression_annotation,
     definition_expression_type, visitor,
 };
@@ -123,6 +123,15 @@ impl<'db> TypedDictOpenness<'db> {
             Self::Closed => None,
             Self::Extra(extra_items) => Some(extra_items),
         }
+    }
+
+    /// Returns the possible value of an undeclared key when unpacking this `TypedDict`.
+    pub(super) fn unpacked_extra_item(self) -> Option<UnpackedTypedDictKey<'db>> {
+        Some(UnpackedTypedDictKey {
+            value_ty: self.effective_extra_items()?.declared_ty,
+            is_required: false,
+            definition: None,
+        })
     }
 
     pub(crate) const fn is_implicitly_open(self) -> bool {
@@ -1835,6 +1844,27 @@ pub(crate) struct UnpackedTypedDictKey<'db> {
     pub(crate) definition: Option<Definition<'db>>,
 }
 
+impl<'db> UnpackedTypedDictKey<'db> {
+    /// Returns the entry for this key after unpacking a second dictionary into the first.
+    /// A required key always replaces the old value. An optional key can leave the old
+    /// value in place and never makes a required key optional.
+    pub(super) fn overwritten_by(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        later: Self,
+    ) -> Self {
+        if later.is_required {
+            return later;
+        }
+        Self {
+            value_ty: UnionType::from_two_elements(db, env, self.value_ty, later.value_ty),
+            is_required: self.is_required,
+            definition: merge_unpacked_key_definitions(self.definition, later.definition),
+        }
+    }
+}
+
 /// A normalized view of a `TypedDict`-shaped value used when unpacking it.
 ///
 /// Union and intersection inputs are combined into one set of possible keys and one openness
@@ -1886,9 +1916,9 @@ fn intersect_unpacked_typed_dict_openness<'db>(
     }
 }
 
-/// Combines the openness policies of unioned `TypedDict`-shaped values.
+/// Combines the openness policies of `TypedDict`s in a union or dictionary merge.
 ///
-/// A union may contain extra items from any constituent, so `Closed` contributes no values and
+/// Extra items can come from any constituent, so `Closed` contributes no values and
 /// explicit extra-item value types are unioned. An `ImplicitlyOpen` constituent widens explicit
 /// extra items to `object` while preserving explicit-extra-item behavior: conceptually,
 /// `ImplicitlyOpen | Extra[int]` becomes a read-only `Extra[object]`. With no explicit extra items,
@@ -1897,7 +1927,7 @@ fn intersect_unpacked_typed_dict_openness<'db>(
 ///
 /// As with intersections, a synthesized explicit policy is read-only because unpacking only
 /// observes its values.
-fn union_unpacked_typed_dict_openness<'db>(
+pub(super) fn union_unpacked_typed_dict_openness<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
     openness: impl IntoIterator<Item = TypedDictOpenness<'db>>,

@@ -1937,6 +1937,20 @@ forward_prefix(target, **{"prefix": "wrong", "x": 1, "y": 2})  # error: [invalid
 forward_prefix(target, **{"prefix": 0, "x": 1, "y": "wrong"})  # error: [invalid-argument-type]
 ```
 
+We still forward `x` and `y` when they come from an open `TypedDict`.
+
+```py
+from typing import TypedDict
+
+class Point(TypedDict):
+    x: int
+    y: int
+
+def _(point: Point):
+    forward_prefix(target, **{**point, "prefix": 0})  # ok
+    forward_prefix(write, **{**point, "prefix": 0})  # error: [invalid-argument-type] "Expected `str`, found `int`"
+```
+
 ### Forwarding part of an unpacked tuple from a method
 
 The bound method takes the callback and tag from the tuple. The remaining value fills the callback's

@@ -15,9 +15,10 @@ use crate::types::tuple::{TupleLength, TupleSpec};
 use crate::types::type_expansion::expand_elements;
 use crate::types::typed_dict::{
     TypedDictOpenness, UnpackedTypedDictKey, extract_unpacked_typed_dict_from_value_type,
+    union_unpacked_typed_dict_openness,
 };
 use crate::types::{IntersectionType, Type, TypeContext, UnionType, expand_type};
-use crate::{FxIndexMap, FxIndexSet};
+use crate::{FxIndexMap, FxIndexSet, HasType, SemanticModel};
 
 /// Maximum total number of expanded argument type combinations across all arguments
 /// in [`CallArgumentExpansions::iter`].
@@ -396,6 +397,64 @@ pub(crate) struct UnpackedKeywords<'db> {
     pub(crate) openness: TypedDictOpenness<'db>,
 }
 
+impl<'db> UnpackedKeywords<'db> {
+    /// Collects the keywords supplied by a dictionary literal. Returns `None` unless every
+    /// entry has a string literal key or unpacks a `TypedDict` and all value types are available.
+    fn from_dict(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        dict: &ast::ExprDict,
+        mut expression_type: impl FnMut(&ast::Expr) -> Option<Type<'db>>,
+    ) -> Option<Self> {
+        // Replacing a duplicate key preserves its first position in the dictionary.
+        let mut keys =
+            FxIndexMap::with_capacity_and_hasher(dict.items.len(), BuildHasherDefault::default());
+        let mut openness = TypedDictOpenness::Closed;
+        for ast::DictItem { key, value } in &dict.items {
+            if let Some(key) = key {
+                let key = key.as_string_literal_expr()?;
+                keys.insert(
+                    Name::new(key.value.to_str()),
+                    UnpackedTypedDictKey {
+                        value_ty: expression_type(value)?,
+                        is_required: true,
+                        definition: None,
+                    },
+                );
+                continue;
+            }
+
+            let unpacked =
+                extract_unpacked_typed_dict_from_value_type(db, env, expression_type(value)?)?;
+
+            // In `{"x": 1, **other}`, even an undeclared item in `other` can overwrite `x`.
+            if let Some(extra) = unpacked.openness.unpacked_extra_item() {
+                for (name, key) in &mut keys {
+                    if !unpacked.keys.contains_key(name) {
+                        *key = key.overwritten_by(db, env, extra);
+                    }
+                }
+            }
+
+            // Conversely, in `{**other, **options}`, an optional key in `options` may
+            // leave an extra item from `other` in place.
+            let earlier_extra = openness.unpacked_extra_item();
+            for (name, key) in unpacked.keys {
+                let previous = keys.get(&name).copied().or(earlier_extra);
+                keys.insert(
+                    name,
+                    previous.map_or(key, |old| old.overwritten_by(db, env, key)),
+                );
+            }
+            openness = union_unpacked_typed_dict_openness(db, env, [openness, unpacked.openness]);
+        }
+        Some(Self {
+            keys: keys.into_iter().collect(),
+            openness,
+        })
+    }
+}
+
 impl<'db> KeywordArgument<'db> {
     fn source_types(&self) -> &CallArgumentTypes<'db> {
         match self {
@@ -407,10 +466,11 @@ impl<'db> KeywordArgument<'db> {
         self.source_types().get_default()
     }
 
-    /// Whether all keyword values were captured at the call site, rather than described by a type.
+    /// Whether we captured the exact set of keywords at the call site, with no optional or
+    /// undeclared keys.
     pub(crate) fn is_complete(&self) -> bool {
         matches!(self, Self::Known { keywords, .. }
-            if matches!(keywords.openness, TypedDictOpenness::Closed)
+            if keywords.openness.is_closed()
                 && keywords.keys.iter().all(|(_, key)| key.is_required))
     }
 
@@ -622,14 +682,15 @@ impl<'a, 'db> CallArguments<'a, 'db> {
         call_arguments
     }
 
-    /// Like [`Self::from_arguments`] but fills as much typing info in as possible.
+    /// Builds arguments for IDE queries using the inferred types of all arguments.
     ///
-    /// This currently only exists for the LSP usecase, and shouldn't be used in normal
-    /// typechecking.
+    /// During inference, use [`Self::from_arguments`] instead: the semantic model needs
+    /// inference of the enclosing scope to have completed.
     pub(crate) fn from_arguments_typed(
+        model: &SemanticModel<'db>,
         arguments: &'a ast::Arguments,
-        mut infer_argument_type: impl FnMut(&ast::Expr) -> Option<Type<'db>>,
     ) -> Self {
+        let infer_argument_type = |expression: &ast::Expr| expression.inferred_type(model);
         let call_arguments: Self = arguments
             .iter_source_order()
             .map(|arg_or_keyword| match arg_or_keyword {
@@ -653,7 +714,8 @@ impl<'a, 'db> CallArguments<'a, 'db> {
                 }
             })
             .collect();
-        call_arguments.with_known_unpacking(arguments, infer_argument_type)
+        let env = &model.program_environment();
+        call_arguments.with_known_unpacking(model.db(), env, arguments, infer_argument_type)
     }
 
     /// Retain the elements of collections constructed directly at an unpacking site.
@@ -674,6 +736,8 @@ impl<'a, 'db> CallArguments<'a, 'db> {
     /// The callback reads types inferred while checking the enclosing collection expression.
     pub(crate) fn with_known_unpacking(
         mut self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
         arguments: &ast::Arguments,
         mut expression_type: impl FnMut(&ast::Expr) -> Option<Type<'db>>,
     ) -> Self {
@@ -709,43 +773,17 @@ impl<'a, 'db> CallArguments<'a, 'db> {
                 (
                     CallArgument::Keywords(argument),
                     ast::ArgOrKeyword::Keyword(ast::Keyword {
-                        arg: None, value, ..
+                        arg: None,
+                        value: ast::Expr::Dict(dict),
+                        ..
                     }),
-                ) => {
-                    let ast::Expr::Dict(ast::ExprDict { items, .. }) = value else {
-                        continue;
+                ) if let Some(keywords) =
+                    UnpackedKeywords::from_dict(db, env, dict, &mut expression_type) =>
+                {
+                    *argument = KeywordArgument::Known {
+                        types: argument.source_types().clone(),
+                        keywords,
                     };
-                    let mut keywords = FxIndexMap::with_capacity_and_hasher(
-                        items.len(),
-                        BuildHasherDefault::default(),
-                    );
-                    let all_entries_known = items.iter().all(|ast::DictItem { key, value }| {
-                        let Some(ast::Expr::StringLiteral(key)) = key else {
-                            return false;
-                        };
-                        let Some(value_ty) = expression_type(value) else {
-                            return false;
-                        };
-                        // Replacing a duplicate key preserves its first position in the dictionary.
-                        keywords.insert(
-                            Name::new(key.value.to_str()),
-                            UnpackedTypedDictKey {
-                                value_ty,
-                                is_required: true,
-                                definition: None,
-                            },
-                        );
-                        true
-                    });
-                    if all_entries_known {
-                        *argument = KeywordArgument::Known {
-                            types: argument.source_types().clone(),
-                            keywords: UnpackedKeywords {
-                                keys: keywords.into_iter().collect(),
-                                openness: TypedDictOpenness::Closed,
-                            },
-                        };
-                    }
                 }
                 _ => {}
             }
