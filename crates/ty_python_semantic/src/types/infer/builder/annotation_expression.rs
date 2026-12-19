@@ -2,15 +2,13 @@ use ruff_python_ast as ast;
 use ruff_python_ast::helpers::is_dotted_name;
 use ty_python_core::definition::Definition;
 
-use super::{DeferredExpressionState, TypeInferenceBuilder};
+use super::{DeferredExpressionState, TypeExpressionPosition, TypeInferenceBuilder};
 use crate::place::TypeOrigin;
 use crate::types::diagnostic::{INVALID_TYPE_FORM, REDUNDANT_FINAL_CLASSVAR};
 use crate::types::infer::builder::InferenceFlags;
 use crate::types::infer::nearest_enclosing_class;
 use crate::types::string_annotation::parse_string_annotation;
-use crate::types::{
-    DeclaredType, SpecialFormType, Type, TypeContext, TypeQualifier, TypeQualifiers, todo_type,
-};
+use crate::types::{DeclaredType, SpecialFormType, Type, TypeQualifier, TypeQualifiers, todo_type};
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
 enum PEP613Policy {
@@ -160,9 +158,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
             };
 
             let annotation_ty = special_case.unwrap_or_else(|| {
-                DeclaredType::from_type(
-                    builder.infer_name_or_attribute_type_expression(ty, definition, annotation),
-                )
+                DeclaredType::from_type(builder.infer_name_or_attribute_type_expression(
+                    ty,
+                    definition,
+                    annotation,
+                    TypeExpressionPosition::Ordinary,
+                ))
             });
 
             if matches!(
@@ -229,8 +230,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 }
 
                 let slice = &**slice;
-                let (value_ty, definition) = self.infer_type_expression_reference(value);
-                let value_ty = self.finish_expression_type(value, value_ty, TypeContext::default());
+                let (value_ty, definition) = self.infer_subscript_base(value);
 
                 let annotation_ty = match value_ty {
                     Type::SpecialForm(special_form) => match special_form {
@@ -342,13 +342,15 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         }
                         _ => {
                             DeclaredType::from_type(self.infer_subscript_type_expression_no_store(
-                                subscript, slice, value_ty, definition,
+                                subscript, value_ty, definition,
                             ))
                         }
                     },
-                    _ => DeclaredType::from_type(self.infer_subscript_type_expression_no_store(
-                        subscript, slice, value_ty, definition,
-                    )),
+                    _ => {
+                        DeclaredType::from_type(self.infer_subscript_type_expression_no_store(
+                            subscript, value_ty, definition,
+                        ))
+                    }
                 };
 
                 AnnotationExpressionInference::new(annotation_ty)
@@ -356,7 +358,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
             // Fallback to `infer_type_expression_no_store` for everything else
             type_expr => AnnotationExpressionInference::new(DeclaredType::from_type(
-                self.infer_type_expression_no_store(type_expr),
+                self.infer_type_expression_no_store(type_expr, TypeExpressionPosition::Ordinary),
             )),
         };
 

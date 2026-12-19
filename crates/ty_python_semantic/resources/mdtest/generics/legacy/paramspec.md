@@ -1078,14 +1078,32 @@ reveal_type(OnlyParamSpec[[]]().attr)  # revealed: () -> None
 reveal_type(OnlyParamSpec[[int, str]]().attr)  # revealed: (int, str, /) -> None
 reveal_type(OnlyParamSpec[...]().attr)  # revealed: (...) -> None
 
-def func(c: Callable[P2, None]):
+def func(
+    c: Callable[P2, None],
+    quoted: OnlyParamSpec["P2"],
+    # We can omit the brackets around the parameter list `[OnlyParamSpec["P2"]]`.
+    nested: OnlyParamSpec[OnlyParamSpec["P2"]],  # ok
+):
     reveal_type(OnlyParamSpec[P2]().attr)  # revealed: (**P2@func) -> None
+    reveal_type(quoted.attr)  # revealed: (**P2@func) -> None
 
 # error: [unbound-type-variable] "Type variable `P2` is not bound to any outer generic context"
 reveal_type(OnlyParamSpec[P2]().attr)  # revealed: (...) -> None
 
 # error: [invalid-type-arguments] "No type argument provided for required type variable `P1` of class `OnlyParamSpec`"
 reveal_type(OnlyParamSpec[()]().attr)  # revealed: (...) -> None
+```
+
+For a class with a single `ParamSpec`, we can omit the brackets around the parameter list.
+`OnlyParamSpec[tuple[int, ...]]` describes a single parameter of tuple type. A bare `ParamSpec`
+cannot be the tuple's element type.
+
+```py
+def tuples(
+    f: Callable[P2, None],
+    valid: OnlyParamSpec[tuple[int, ...]],  # ok
+    bare: OnlyParamSpec[tuple[P2, ...]],  # error: [invalid-type-form] "Bare ParamSpec `P2` is not valid"
+) -> None: ...
 ```
 
 An explicit tuple expression (unlike an implicit one that omits the parentheses) is also accepted

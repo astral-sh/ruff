@@ -554,22 +554,6 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         default_expr: &ast::Expr,
         paramspec_name: Option<&str>,
     ) {
-        let previously_allowed_paramspec = self
-            .context
-            .inference_flags
-            .replace(InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR, true);
-        self.infer_paramspec_default_impl(default_expr, paramspec_name);
-        self.context.inference_flags.set(
-            InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR,
-            previously_allowed_paramspec,
-        );
-    }
-
-    fn infer_paramspec_default_impl(
-        &mut self,
-        default_expr: &ast::Expr,
-        paramspec_name: Option<&str>,
-    ) {
         let db = self.db();
 
         match default_expr {
@@ -579,18 +563,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 return;
             }
             ast::Expr::List(ast::ExprList { elts, .. }) => {
-                let previously_allowed_paramspec = self
-                    .context
-                    .inference_flags
-                    .replace(InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR, false);
                 let types = elts
                     .iter()
                     .map(|elt| self.infer_type_expression(elt))
                     .collect::<Vec<_>>();
-                self.context.inference_flags.set(
-                    InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR,
-                    previously_allowed_paramspec,
-                );
                 // N.B. We cannot represent a heterogeneous list of types in our type system, so we
                 // use a heterogeneous tuple type to represent the list of types instead.
                 let ty = Type::heterogeneous_tuple(db, self.program_environment(), types);
@@ -598,7 +574,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 return;
             }
             ast::Expr::Name(_) => {
-                let ty = self.infer_type_expression(default_expr);
+                let ty = self.infer_type_argument(default_expr);
                 if let Some(name) = paramspec_name
                     && self.check_default_for_outer_scope_typevars(ty, default_expr, name)
                 {
