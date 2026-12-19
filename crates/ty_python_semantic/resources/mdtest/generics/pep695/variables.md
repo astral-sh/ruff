@@ -42,6 +42,18 @@ def g[S]():
     reveal_type(S.__default__)  # revealed: NoDefault
 ```
 
+As in [the legacy example](../legacy/variables.md#type-variables-with-a-default), the caller
+determines `T` by passing a value for `x`. Both diagnostics report the type of `x` as `T@example`
+even though `T` defaults to `int`.
+
+```py
+def example[T = int](x: T):
+    # error: [invalid-type-form] "Variable of type `T@example` is not allowed in a type expression"
+    y: x
+    # error: [invalid-type-form] "Variable of type `T@example` is not allowed in a type expression"
+    z: x[str]
+```
+
 ### Using other typevars as a default
 
 ```toml

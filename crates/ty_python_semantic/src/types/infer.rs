@@ -2460,8 +2460,7 @@ bitflags::bitflags! {
         const IN_INIT_RECEIVER_ANNOTATION = 1 << 15;
 
         /// Whether an attribute access denotes a `ParamSpec` component such as `P.args`.
-        /// Check before applying defaults so that an attribute of type `P.args | T` isn't
-        /// mistaken for `P.args` when `T` defaults to `Never`.
+        /// A component that appears only as one member of a union doesn't qualify.
         const IS_PARAMSPEC_COMPONENT_REFERENCE = 1 << 16;
     }
 }

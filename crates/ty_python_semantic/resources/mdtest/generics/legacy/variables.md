@@ -419,6 +419,18 @@ S = TypeVar("S")
 reveal_type(S.__default__)  # revealed: NoDefault
 ```
 
+Given `Items = list[T]`, the annotation `items: Items` omits a type argument, so ty uses the default
+for `T` and infers `list[int]`. In `example`, the caller determines `T` by passing a value for `x`.
+Applying the default to `T` here would make both diagnostics say that `x` has type `int`.
+
+```py
+def example(x: T):
+    # error: [invalid-type-form] "Variable of type `T@example` is not allowed in a type expression"
+    y: x
+    # error: [invalid-type-form] "Variable of type `T@example` is not allowed in a type expression"
+    z: x[str]
+```
+
 ### Using other typevars as a default
 
 ```toml
