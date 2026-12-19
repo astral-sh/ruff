@@ -7,7 +7,6 @@ use std::ops::{Deref, Range};
 
 use ruff_db::Db;
 use ruff_db::diagnostic::{Diagnostic, DisplayDiagnosticConfig};
-use ruff_db::source::line_index;
 use ruff_diagnostics::Applicability;
 use ruff_python_ast::PythonVersion;
 use ruff_source_file::OneIndexed;
@@ -54,6 +53,7 @@ impl<'db> DiagnosticAssertions<'db> {
         python_version: PythonVersion,
         diagnostics: &[Diagnostic],
     ) {
+        let qualifier = self.options.qualifier;
         let actual_snapshots = match matcher::match_file(
             self.db,
             test_file,
@@ -64,17 +64,15 @@ impl<'db> DiagnosticAssertions<'db> {
             Ok(actual_snapshots) => actual_snapshots,
             Err(failures) => {
                 for (line, messages) in failures.iter() {
-                    cx.failures_at(test_file.source, line, self.options.qualifier, messages);
+                    cx.failures_at(test_file.source, line, qualifier, messages);
                 }
                 return;
             }
         };
 
         let blocks = &test_file.source.code_blocks;
-        let line_index = line_index(self.db, test_file.file);
         for (block, actual_snapshot) in blocks.iter().zip(actual_snapshots) {
             let expected_snapshot = cx.snapshot(block);
-            let mut line = line_index.line_index(block.embedded_start_offset());
             let result = match actual_snapshot {
                 DiagnosticSnapshot::Inactive => continue,
                 DiagnosticSnapshot::Absent => expected_snapshot.assert_absent(),
@@ -85,19 +83,15 @@ impl<'db> DiagnosticAssertions<'db> {
                     let result = expected_snapshot
                         .assert_matches(&self.render(&diagnostics, python_version));
                     // Point a missing snapshot at the first assertion that needs it.
-                    if matches!(result, Err(SnapshotError::Missing(_))) {
-                        line = first_line;
+                    if let Err(error @ SnapshotError::Missing(_)) = result {
+                        cx.fail_at(test_file.source, first_line, qualifier, &error.into());
+                        continue;
                     }
                     result
                 }
             };
             if let Err(error) = result {
-                cx.fail_at(
-                    test_file.source,
-                    line,
-                    self.options.qualifier,
-                    &error.into(),
-                );
+                cx.fail_snapshot(block, qualifier, error);
             }
         }
     }
