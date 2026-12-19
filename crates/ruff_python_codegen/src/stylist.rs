@@ -92,16 +92,12 @@ fn detect_quote(tokens: &[Token]) -> Quote {
 }
 
 fn detect_indentation(tokens: &[Token], source: &str) -> Indentation {
-    let indent_range = tokens.iter().find_map(|token| {
-        if matches!(token.kind(), TokenKind::Indent) {
-            Some(token.range())
-        } else {
-            None
+    for token in tokens {
+        if token.kind() != TokenKind::Indent {
+            continue;
         }
-    });
 
-    if let Some(indent_range) = indent_range {
-        let mut whitespace = &source[indent_range];
+        let mut whitespace = &source[token.range()];
         // https://docs.python.org/3/reference/lexical_analysis.html#indentation
         // > A formfeed character may be present at the start of the line; it will be ignored for
         // > the indentation calculations above. Formfeed characters occurring elsewhere in the
@@ -117,32 +113,40 @@ fn detect_indentation(tokens: &[Token], source: &str) -> Indentation {
             whitespace = after;
         }
 
-        Indentation(whitespace.to_string())
-    } else {
-        // If we can't find a logical indent token, search for a non-logical indent, to cover cases
-        // like:
-        //```python
-        // from math import (
-        //   sin,
-        //   tan,
-        //   cos,
-        // )
-        // ```
-        for token in tokens {
-            if token.kind() == TokenKind::NonLogicalNewline {
-                let line = source.line_str(token.end());
-                let indent_index = line.find(|c: char| !c.is_whitespace());
-                if let Some(indent_index) = indent_index {
-                    if indent_index > 0 {
-                        let whitespace = &line[..indent_index];
-                        return Indentation(whitespace.to_string());
-                    }
+        // The reset can leave nothing behind: a formfeed that ends the token's leading
+        // whitespace puts the column count back to zero, and the token covers that reset even
+        // when the line it starts ends there, as in `"\t\\\n\x0cpass"`. This token then says
+        // nothing about how the file indents its blocks, while a later `Indent` token still can,
+        // so keep looking. Reporting the empty string here would hand every caller an
+        // indentation that no line of the file is written with.
+        if !whitespace.is_empty() {
+            return Indentation(whitespace.to_string());
+        }
+    }
+
+    // If we can't find a logical indent token, search for a non-logical indent, to cover cases
+    // like:
+    //```python
+    // from math import (
+    //   sin,
+    //   tan,
+    //   cos,
+    // )
+    // ```
+    for token in tokens {
+        if token.kind() == TokenKind::NonLogicalNewline {
+            let line = source.line_str(token.end());
+            let indent_index = line.find(|c: char| !c.is_whitespace());
+            if let Some(indent_index) = indent_index {
+                if indent_index > 0 {
+                    let whitespace = &line[..indent_index];
+                    return Indentation(whitespace.to_string());
                 }
             }
         }
-
-        Indentation::default()
     }
+
+    Indentation::default()
 }
 
 /// The indentation style used in Python source code.
@@ -166,8 +170,13 @@ impl Indentation {
         self.0.as_str()
     }
 
+    /// The character the file indents with.
+    ///
+    /// Detection never reports an empty indentation, so this is the character the file's
+    /// indented lines start with. The fallback only keeps the method total for an
+    /// `Indentation` built by hand.
     pub fn as_char(&self) -> char {
-        self.0.chars().next().unwrap()
+        self.0.chars().next().unwrap_or(' ')
     }
 }
 
@@ -185,6 +194,31 @@ mod tests {
     use ruff_source_file::{LineEnding, find_newline};
 
     use super::{Indentation, Quote, Stylist};
+
+    #[test]
+    fn formfeed_does_not_empty_the_detected_indentation() {
+        // The formfeed resets the column count and the first `Indent` token ends there, so
+        // that token on its own says nothing about how the file indents its blocks. The tab
+        // the following block uses still does.
+        let source = "if True:\n\t\\\n\x0cpass\n\ndef f(x=[]):\n\treturn x\n";
+        let parsed = parse_unchecked(source, ParseOptions::from(Mode::Module));
+        let stylist = Stylist::from_tokens(parsed.tokens(), source);
+
+        assert_eq!(stylist.indentation().as_str(), "\t");
+        assert_eq!(stylist.indentation().as_char(), '\t');
+    }
+
+    #[test]
+    fn a_file_indented_only_by_a_formfeed_uses_the_default() {
+        let source = " \\\n\x0ca";
+        let parsed = parse_unchecked(source, ParseOptions::from(Mode::Module));
+        let stylist = Stylist::from_tokens(parsed.tokens(), source);
+
+        assert_eq!(
+            stylist.indentation().as_str(),
+            Indentation::default().as_str()
+        );
+    }
 
     #[test]
     fn owned_style_preserves_source_style() {
