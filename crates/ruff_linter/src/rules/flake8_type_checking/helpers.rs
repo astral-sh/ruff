@@ -414,37 +414,44 @@ pub(crate) fn quote_type_expression(
     Edit::range_replacement(quote_annotator.into_annotation(expr), expr.range())
 }
 
-/// Safely remove quotes from a type expression.
-///
-/// This function handles edge cases like multiline strings correctly
-/// by checking for and potentially adding missing parentheses.
+/// Remove quotes from a type expression, preserving implicit line continuation.
 pub(crate) fn unquote_annotation_string(
-    expr: &Expr,
     annotation_expr: &ast::ExprStringLiteral,
     checker: &Checker,
 ) -> Edit {
-    let fix_string = annotation_expr.value.to_string();
+    // Inspect the annotation tokens directly. For escaped or concatenated strings,
+    // the expression range refers to the source literal while tokens use decoded offsets.
+    let mut tokens = checker.tokens().iter_with_context();
+    let mut needs_parentheses = false;
+    let mut ends_with_comment = false;
+    while let Some(token) = tokens.next() {
+        // Ignore the implicit newline the lexer can insert at the end of the input.
+        if token.range().is_empty() {
+            continue;
+        }
+        ends_with_comment = token.kind().is_comment();
+        if token.kind().is_any_newline() && !tokens.in_parenthesized_context() {
+            needs_parentheses = true;
+        }
+    }
 
-    let fix_string = if (fix_string.contains('\n') || fix_string.contains('\r'))
+    let mut fix_string = annotation_expr.value.to_string();
+    if ends_with_comment {
+        // Keep the closing parenthesis and any following code out of the comment.
+        fix_string.push_str(checker.stylist().line_ending().as_str());
+        needs_parentheses = true;
+    }
+
+    if needs_parentheses
         && parenthesized_range(
-            // Check for parentheses outside the string ("""...""")
             annotation_expr.into(),
             checker.semantic().current_statement().into(),
             checker.source_tokens(),
         )
         .is_none()
-        && parenthesized_range(
-            // Check for parentheses inside the string """(...)"""
-            expr.into(),
-            annotation_expr.into(),
-            checker.tokens(),
-        )
-        .is_none()
     {
-        format!("({fix_string})")
-    } else {
-        fix_string
-    };
+        fix_string = format!("({fix_string})");
+    }
     Edit::range_replacement(fix_string, annotation_expr.range())
 }
 

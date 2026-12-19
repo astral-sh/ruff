@@ -700,3 +700,75 @@ help: Remove quotes
 14 |     f: TypeAlias = "dict[str, int | None]"  # OK
    |
 ```
+
+## Comments in string annotations
+
+A trailing comment inside the string must not hide the rest of the union.
+
+```py
+# snapshot: quoted-type-alias
+type X = "int # comment" | None
+```
+
+```snapshot
+error[TC008]: Remove quotes from type alias
+ --> src/mdtest_snippet.py:2:10
+  |
+2 | type X = "int # comment" | None
+  |          ^^^^^^^^^^^^^^^
+help: Remove quotes
+  |
+1 | # snapshot: quoted-type-alias
+  - type X = "int # comment" | None
+2 + type X = (int # comment
+3 + ) | None
+4 | # snapshot: quoted-type-alias
+  |
+```
+
+An escaped newline can put the comment on a separate line.
+
+```py
+# snapshot: quoted-type-alias
+type Y = "int\n# comment" | None
+```
+
+```snapshot
+error[TC008]: Remove quotes from type alias
+ --> src/mdtest_snippet.py:4:10
+  |
+4 | type Y = "int\n# comment" | None
+  |          ^^^^^^^^^^^^^^^^
+help: Remove quotes
+  |
+3 | # snapshot: quoted-type-alias
+  - type Y = "int\n# comment" | None
+4 + type Y = (int
+5 + # comment
+6 + ) | None
+7 | from typing import Literal
+  |
+```
+
+A hash inside a nested string literal is part of the type.
+
+```py
+from typing import Literal
+
+# snapshot: quoted-type-alias
+type Z = "Literal['#']"
+```
+
+```snapshot
+error[TC008]: Remove quotes from type alias
+ --> src/mdtest_snippet.py:8:10
+  |
+8 | type Z = "Literal['#']"
+  |          ^^^^^^^^^^^^^^
+help: Remove quotes
+  |
+7 | # snapshot: quoted-type-alias
+  - type Z = "Literal['#']"
+8 + type Z = Literal['#']
+  |
+```

@@ -293,7 +293,7 @@ pub(crate) fn quoted_type_alias(
         return;
     }
 
-    let edit = unquote_annotation_string(expr, annotation_expr, checker);
+    let edit = unquote_annotation_string(annotation_expr, checker);
     let range = edit.range();
     let mut diagnostic = checker.report_diagnostic(QuotedTypeAlias, range);
     if checker.comment_ranges().intersects(range) {
