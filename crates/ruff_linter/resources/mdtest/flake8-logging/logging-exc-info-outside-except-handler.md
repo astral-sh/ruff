@@ -154,7 +154,6 @@ _ = (logger := __import__("somewhere").logger)
 
 # snapshot: logging-exc-info-outside-except-handler
 logger.info("", exc_info=True)
-
 ```
 
 ```snapshot

@@ -85,7 +85,6 @@ class User:
     foo: bool = BooleanField()
     # ...
     bar = StringField()  # snapshot: duplicate-class-field-definition
-
 ```
 
 ```snapshot
@@ -117,7 +116,6 @@ class Person:
     name: str = "Foo"
     name: str = name + " Bar"
     name: str = "Bar"  # snapshot: duplicate-class-field-definition
-
 ```
 
 ```snapshot
@@ -142,7 +140,6 @@ A repeated annotation without a value is also reported and can be removed.
 class TextEdit:
     start_line: int
     start_line: int  # snapshot: duplicate-class-field-definition
-
 ```
 
 ```snapshot

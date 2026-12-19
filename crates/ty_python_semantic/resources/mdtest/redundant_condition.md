@@ -3997,9 +3997,7 @@ help: Add an `else` branch that calls `assert_never`
 1  + from typing import assert_never
 2  | def inferred(flag: bool, enabled: bool):
 --------------------------------------------------------------------------------
-12 |     elif value is not None:  # snapshot: redundant-condition-strict
-   -         print(value)
-13 +         print(value)
+13 |         print(value)
 14 +     else:
 15 +         assert_never(value)
    |
@@ -4031,9 +4029,7 @@ help: Add an `else` branch that calls `assert_never`
 1  + from typing import assert_never
 2  | type Choice = int | str
 --------------------------------------------------------------------------------
-7  |     elif isinstance(value, str):  # snapshot: redundant-condition-strict
-   -         print(value)
-8  +         print(value)
+8  |         print(value)
 9  +     else:
 10 +         assert_never(value)
    |
@@ -4066,9 +4062,7 @@ help: Add an `else` branch that calls `assert_never`
 1  + from typing import assert_never
 2  | def aliased(value: int | None):
 --------------------------------------------------------------------------------
-7  |     elif isinstance(value, int):  # snapshot: redundant-condition-strict
-   -         print(value)
-8  +         print(value)
+8  |         print(value)
 9  +     else:
 10 +         assert_never(value)
    |
@@ -4133,9 +4127,7 @@ help: Add an `else` branch that calls `assert_never`
 1 + from typing import assert_never
 2 | def enclosing(value: int | None):
 --------------------------------------------------------------------------------
-6 |         elif isinstance(value, int):  # snapshot: redundant-condition-strict
-  -             print(value)
-7 +             print(value)
+7 |             print(value)
 8 +         else:
 9 +             assert_never(value)
   |
@@ -4207,9 +4199,7 @@ help: Add an `else` branch that calls `assert_never`
 1 + from typing import Literal, assert_never
 2 |
 --------------------------------------------------------------------------------
-6 |     elif "b" == value:  # snapshot: redundant-condition-strict
-  -         print(value)
-7 +         print(value)
+7 |         print(value)
 8 +     else:
 9 +         assert_never(value)
   |
@@ -4255,9 +4245,7 @@ error[redundant-condition-strict]: Condition is always true
   |          ^^^^^^^^^^^^^^^^^^^^^^ Inferred type is `Literal[True]`
 help: Add an `else` branch that calls `assert_never`
   |
-6 |     elif isinstance(value, int):  # snapshot: redundant-condition-strict
-  -         print(value)
-7 +         print(value)
+7 |         print(value)
 8 +     else:
 9 +         unreachable(value)
   |
@@ -4320,11 +4308,8 @@ help: Add an `else` branch that calls `assert_never`
   |
 1 + import typing
 2 | def exhaustive(value: str | int, assert_never: int):
-3 |     if isinstance(value, str):
-4 |         print(value)
-5 |     elif isinstance(value, int):  # snapshot: redundant-condition-strict
-  -         print(value, assert_never)
-6 +         print(value, assert_never)
+--------------------------------------------------------------------------------
+6 |         print(value, assert_never)
 7 +     else:
 8 +         typing.assert_never(value)
   |
@@ -4392,9 +4377,7 @@ help: Add an `else` branch that calls `assert_never`
 1  + import typing
 2  | from typing import assert_never as unreachable
 --------------------------------------------------------------------------------
-9  |     elif isinstance(value, int):  # snapshot: redundant-condition-strict
-   -         print(value)
-10 +         print(value)
+10 |         print(value)
 11 +     else:
 12 +         typing.assert_never(value)
    |
@@ -4530,11 +4513,8 @@ help: Add an `else` branch that calls `assert_never`
   |
 1 + from typing_extensions import assert_never
 2 | def exhaustive(value: str | int):
-3 |     if isinstance(value, str):
-4 |         print(value)
-5 |     elif isinstance(value, int):  # snapshot: redundant-condition-strict
-  -         print(value)
-6 +         print(value)
+--------------------------------------------------------------------------------
+6 |         print(value)
 7 +     else:
 8 +         assert_never(value)
   |

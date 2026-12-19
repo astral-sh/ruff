@@ -110,6 +110,11 @@ of a heading to run a single scenario.
     Set `preview = "disabled"` for stable only or `preview = "enabled"` for preview only.
 - Use `<RANGE_START>` and `<RANGE_END>` to mark a [selection](resources/mdtest/range_formatting.md).
     The snapshot covers the entire example so changes outside the selection are visible.
+- The newline before the closing fence is part of the input. To test a file
+    [without a trailing newline](resources/mdtest/trailing_newline.md), add
+    `{data-mdtest-trailing-newline="false"}` after the language on the opening fence and leave
+    no blank line before the closing fence. The snapshot writer adds this attribute automatically
+    when the formatted output is nonempty and has no trailing newline.
 - If a docstring contains a Markdown example fenced with three backticks, use four backticks
     around the Python block. Generated snapshots choose a long enough fence automatically.
 

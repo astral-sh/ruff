@@ -488,7 +488,6 @@ def indent(x, y, w, z):
         # comment
         c = 3
         return z
-
 ```
 
 ```snapshot

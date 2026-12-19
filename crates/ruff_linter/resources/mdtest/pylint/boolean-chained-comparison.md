@@ -342,7 +342,6 @@ a < b and (b < c)
 
 # snapshot: boolean-chained-comparison
 a<b<c and c<d
-
 ```
 
 ```snapshot

@@ -10,7 +10,7 @@ use colored::Colorize;
 use ruff_db::Db;
 use ruff_db::files::File;
 use ruff_db::panic::{PanicError, catch_unwind};
-use ruff_source_file::{LineIndex, OneIndexed, UniversalNewlines};
+use ruff_source_file::{LineEnding, LineIndex, OneIndexed, UniversalNewlines, find_newline};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 pub use crate::diagnostic::{DiagnosticAssertions, render_diagnostic};
@@ -371,28 +371,18 @@ impl MarkdownEdits {
 
         // Record matching expectations too, including an absent snapshot. Another
         // run of the same block might request a different update.
-        let needs_update = snapshot.map(|snapshot| snapshot.expected) != actual;
-        let replacement = match actual {
-            Some(content) if needs_update => {
-                let prefix = if snapshot.is_some() { "" } else { "\n\n" };
-                // A snapshot can itself contain Markdown, for example in a docstring.
-                let longest = content
-                    .universal_newlines()
-                    .map(|line| parser::closing_fence_len(&line))
-                    .max()
-                    .unwrap_or(0);
-                let fence = "`".repeat(3.max(longest + 1));
-                format!("{prefix}{fence}snapshot\n{content}\n{fence}")
+        let edit = if snapshot.map(|snapshot| snapshot.expected) == actual {
+            MarkdownEdit::Unchanged
+        } else if let Some(content) = actual {
+            MarkdownEdit::Write {
+                range,
+                content: content.to_owned(),
             }
-            _ => String::new(),
-        };
-        let edit = MarkdownEdit {
-            range,
-            replacement,
-            needs_update,
+        } else {
+            MarkdownEdit::Remove(range)
         };
 
-        match self.by_start.entry(edit.range.start()) {
+        match self.by_start.entry(range.start()) {
             Entry::Vacant(entry) => {
                 entry.insert(edit);
             }
@@ -417,30 +407,74 @@ impl MarkdownEdits {
     }
 
     fn updated_source(self, source: &str) -> Option<String> {
-        let mut updated = None;
-        for edit in self.by_start.into_values().rev() {
-            if !edit.needs_update {
-                continue;
-            }
-            let mut start = edit.range.start().to_usize();
-            // Remove the blank line inserted along with a snapshot that is no longer needed.
-            if edit.replacement.is_empty() && source[..start].ends_with("\n\n") {
-                start -= 2;
-            }
-            updated
-                .get_or_insert_with(|| source.to_string())
-                .replace_range(start..edit.range.end().to_usize(), &edit.replacement);
+        if self
+            .by_start
+            .values()
+            .all(|edit| matches!(edit, MarkdownEdit::Unchanged))
+        {
+            return None;
         }
-        updated
+
+        // Only the fences and their separator use the Markdown file's line ending.
+        let line_ending = find_newline(source).map_or(LineEnding::Lf, |(_, ending)| ending);
+        let separator = match line_ending {
+            LineEnding::Lf => "\n\n",
+            LineEnding::CrLf => "\r\n\r\n",
+            LineEnding::Cr => "\r\r",
+        };
+
+        let mut updated = String::with_capacity(source.len());
+        let mut cursor = 0;
+        for edit in self.by_start.into_values() {
+            match edit {
+                MarkdownEdit::Unchanged => {}
+                MarkdownEdit::Write { range, content } => {
+                    updated.push_str(&source[cursor..range.start().to_usize()]);
+                    if range.is_empty() {
+                        updated.push_str(separator);
+                    }
+                    render_snapshot(&mut updated, &content, line_ending);
+                    cursor = range.end().to_usize();
+                }
+                MarkdownEdit::Remove(range) => {
+                    // Remove the blank line inserted along with the snapshot.
+                    let before = &source[cursor..range.start().to_usize()];
+                    updated.push_str(before.strip_suffix(separator).unwrap_or(before));
+                    cursor = range.end().to_usize();
+                }
+            }
+        }
+        updated.push_str(&source[cursor..]);
+        Some(updated)
     }
 }
 
 #[derive(Debug, PartialEq, Eq)]
-struct MarkdownEdit {
-    range: TextRange,
-    replacement: String,
-    /// Whether the rendered snapshot differs from the existing snapshot content.
-    needs_update: bool,
+enum MarkdownEdit {
+    Unchanged,
+    Write { range: TextRange, content: String },
+    Remove(TextRange),
+}
+
+fn render_snapshot(output: &mut String, content: &str, line_ending: LineEnding) {
+    // A snapshot can itself contain Markdown, for example in a docstring.
+    let longest = content
+        .universal_newlines()
+        .map(|line| parser::closing_fence_len(&line))
+        .max()
+        .unwrap_or(0);
+    let fence = "`".repeat(3.max(longest + 1));
+    let newline = line_ending.as_str();
+    if content.is_empty() || content.ends_with(['\n', '\r']) {
+        let _ = write!(output, "{fence}snapshot{newline}{content}{fence}");
+    } else {
+        // The closing fence must start on its own line.
+        let attribute = parser::TRAILING_NEWLINE;
+        let _ = write!(
+            output,
+            "{fence}snapshot {{{attribute}=\"false\"}}{newline}{content}{newline}{fence}"
+        );
+    }
 }
 
 /// Run a function over an embedded test file, catching any panics that occur in the process.
@@ -566,26 +600,30 @@ pub(crate) mod tests {
     use ruff_source_file::OneIndexed;
 
     #[test]
-    fn snapshot_diff_removes_expected_and_adds_actual() {
+    fn snapshot_diff_removes_expected_and_adds_actual() -> anyhow::Result<()> {
         let failure = Failure::from(SnapshotError::Mismatch {
             expected: "saved output".to_owned(),
-            actual: "current output".to_owned(),
+            actual: "current output\n".to_owned(),
         });
         let mut report = String::new();
         OutputFormat::Cli.write_error(&mut report, "test.md", OneIndexed::MIN, None, &failure);
 
+        let (removed, added) = report
+            .split_once(r"\ No newline at end of file")
+            .context("missing newline marker after the saved output")?;
         assert!(
-            report
+            removed
                 .lines()
                 .any(|line| line.contains('-') && line.contains("saved output")),
             "{report}"
         );
         assert!(
-            report
+            added
                 .lines()
                 .any(|line| line.contains('+') && line.contains("current output")),
             "{report}"
         );
+        Ok(())
     }
 
     /// Database that can be used for testing.
@@ -666,7 +704,7 @@ pub(crate) mod tests {
 
         let result = suite.run_filtered(&fixture, None, |test, cx| {
             let file = test.files().next().context("missing file")?;
-            if file.code == "z" {
+            if file.code == "z\n" {
                 anyhow::bail!("setup failed");
             }
             let [x, y] = file.code_blocks.as_slice() else {
@@ -706,6 +744,8 @@ pub(crate) mod tests {
             anyhow::bail!("an empty snapshot still requires a snapshot block");
         };
         assert_eq!(missing.diff_from("x = 1").diff(), Some(("x = 1", "")));
+        let updated = write_snapshot(&source, "")?;
+        snapshot(&first_block(&updated)?, None).assert_matches("")?;
 
         // An earlier run that checked for absence must prevent a later run
         // from inserting a snapshot for the same block.
@@ -734,7 +774,7 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn snapshot_updates_preserve_prose_and_neighboring_blocks() -> anyhow::Result<()> {
+    fn snapshot_updates_preserve_surrounding_markdown() -> anyhow::Result<()> {
         let source = dedent(
             "
             # Example
@@ -749,15 +789,25 @@ pub(crate) mod tests {
             y = 2
             ```
             ",
-        );
+        )
+        .replace('\n', "\r\n");
 
         let updated = write_snapshot(&source, "x = 1")?;
+        assert!(
+            updated
+                .split_inclusive('\n')
+                .all(|line| line.ends_with("\r\n"))
+        );
+        snapshot(&first_block(&updated)?, None).assert_matches("x = 1")?;
+
+        // The output uses LF even though the Markdown uses CRLF.
+        let updated = write_snapshot(&updated, "x = 1\n")?;
+        assert!(updated.contains("```snapshot\r\nx = 1\n```"));
+        snapshot(&first_block(&updated)?, None).assert_matches("x = 1\n")?;
+
         let mut edits = MarkdownEdits::default();
         snapshot(&first_block(&updated)?, Some(&mut edits)).assert_absent()?;
-        assert_eq!(
-            edits.updated_source(&updated).as_deref(),
-            Some(source.as_ref())
-        );
+        assert_eq!(edits.updated_source(&updated), Some(source));
         Ok(())
     }
 

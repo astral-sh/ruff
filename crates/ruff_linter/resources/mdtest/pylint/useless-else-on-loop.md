@@ -394,7 +394,6 @@ def test_retain_inline_else_body_comment():
         pass
     # snapshot: useless-else-on-loop
     else: print("fat chance")  # comment on the statement
-
 ```
 
 ```snapshot

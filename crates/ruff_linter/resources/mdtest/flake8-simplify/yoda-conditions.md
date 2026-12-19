@@ -151,7 +151,6 @@ B<A[0][0]or B
 B or(B)<A[0][0]
 # snapshot: yoda-conditions
 {"non-empty-dict": "is-ok"} == DummyHandler.CONFIG
-
 ```
 
 <!-- fmt:on -->

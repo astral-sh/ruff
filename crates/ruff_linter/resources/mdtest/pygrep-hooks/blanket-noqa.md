@@ -170,7 +170,7 @@ A blanket directive on the last line is reported even when the file has no final
 
 <!-- fmt:off -->
 
-```py
+```py {data-mdtest-trailing-newline="false"}
 # snapshot: blanket-noqa
 #noqa
 ```

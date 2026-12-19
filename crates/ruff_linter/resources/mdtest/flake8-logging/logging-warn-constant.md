@@ -43,7 +43,6 @@ def func():
     # snapshot: logging-warn-constant
     WARN
     WARNING
-
 ```
 
 ```snapshot

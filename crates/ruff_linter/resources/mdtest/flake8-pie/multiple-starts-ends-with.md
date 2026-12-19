@@ -73,7 +73,6 @@ An unrelated method call is retained when the matching calls are merged.
 
 ```py
 obj.endswith(foo) or obj.startswith(foo) or obj.startswith("foo")  # snapshot: multiple-starts-ends-with
-
 ```
 
 ```snapshot

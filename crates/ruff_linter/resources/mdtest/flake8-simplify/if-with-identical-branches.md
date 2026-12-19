@@ -388,10 +388,10 @@ help: Combine `if` branches
    |
 9  |     # snapshot: if-with-identical-branches
    -     elif a < b:  # end-of-line
+   -         return 4
+   -     elif b is None:
 10 +     elif a < b or b is None:  # end-of-line
 11 |         return 4
-   -     elif b is None:
-   -         return 4
    |
 ```
 
@@ -408,7 +408,6 @@ The fix combines an inline suite with a tab-indented `elif` body while preservin
 if(x > 200): pass
 elif(100 < x and x < 200 and 300 < y and y < 800):
 	pass
-
 ```
 
 ```snapshot

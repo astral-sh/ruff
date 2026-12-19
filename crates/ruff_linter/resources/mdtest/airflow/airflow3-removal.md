@@ -3716,7 +3716,6 @@ from airflow.providers.google.datasets.gcs import create_dataset as gcs_create_d
 gcs_create_dataset()
 # snapshot: airflow3-removal
 gcs_convert_dataset_to_openlineage()
-
 ```
 
 ```snapshot

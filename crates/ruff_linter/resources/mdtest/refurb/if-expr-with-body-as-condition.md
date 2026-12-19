@@ -295,7 +295,6 @@ help: Replace with `or` operator
 z = x if x \
     else  \
         y  # FURB110
-
 ```
 
 <!-- fmt:on -->

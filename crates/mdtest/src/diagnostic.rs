@@ -118,7 +118,9 @@ fn render_diagnostics(db: &dyn Db, tool_name: &'static str, diagnostics: &[Diagn
         writeln!(rendered, "{}", render_diagnostic(db, tool_name, diag)).unwrap();
     }
 
-    rendered.trim_end_matches('\n').to_string()
+    // Keep one newline before the closing snapshot fence.
+    rendered.truncate(rendered.trim_end_matches('\n').len() + 1);
+    rendered
 }
 
 pub fn render_diagnostic(db: &dyn Db, tool_name: &'static str, diagnostic: &Diagnostic) -> String {
