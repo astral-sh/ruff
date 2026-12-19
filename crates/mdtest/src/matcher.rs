@@ -965,7 +965,8 @@ mod tests {
             # error: [second]
             ",
         );
-        let failures = get_result(source.trim_start(), vec![])
+        // `get_result` adds the final newline before the closing fence.
+        let failures = get_result(source.trim(), vec![])
             .err()
             .context("expected a trailing assertion failure")?;
 

@@ -351,7 +351,6 @@ async def _():
     await sleep(18446744073709551616)
     # snapshot: long-sleep-not-forever
     await trio.sleep(99999999999999999999)
-
 ```
 
 ```snapshot

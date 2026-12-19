@@ -118,7 +118,6 @@ def bad_that_needs_recursion_2():
             def foo():
                 # snapshot: verbose-raise
                 raise e
-
 ```
 
 ```snapshot

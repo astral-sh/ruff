@@ -259,7 +259,6 @@ def nested():
         except Exception:
             # snapshot: logging-error-instead-of-exception
             error("Context message here")
-
 ```
 
 ```snapshot

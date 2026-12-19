@@ -947,7 +947,6 @@ from airflow.models.dag import DAG as DAGFromDag
 
 # snapshot: airflow3-suggested-update
 DAGFromDag()
-
 ```
 
 ```snapshot

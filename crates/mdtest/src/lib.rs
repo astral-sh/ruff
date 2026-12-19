@@ -456,7 +456,16 @@ fn render_snapshot(output: &mut String, content: &str) {
         .max()
         .unwrap_or(0);
     let fence = "`".repeat(3.max(longest + 1));
-    let _ = write!(output, "{fence}snapshot\n{content}\n{fence}");
+    if content.is_empty() || content.ends_with(['\n', '\r']) {
+        let _ = write!(output, "{fence}snapshot\n{content}{fence}");
+    } else {
+        // The closing fence must start on its own line.
+        let attribute = parser::TRAILING_NEWLINE;
+        let _ = write!(
+            output,
+            "{fence}snapshot {{{attribute}=\"false\"}}\n{content}\n{fence}"
+        );
+    }
 }
 
 /// Run a function over an embedded test file, catching any panics that occur in the process.
@@ -697,7 +706,7 @@ pub(crate) mod tests {
 
         let result = suite.run_filtered(&fixture, None, |test, cx| {
             let file = test.files().next().context("missing file")?;
-            if file.code == "z" {
+            if file.code == "z\n" {
                 anyhow::bail!("setup failed");
             }
             let [x, y] = file.code_blocks.as_slice() else {
@@ -737,6 +746,8 @@ pub(crate) mod tests {
             anyhow::bail!("an empty snapshot still requires a snapshot block");
         };
         assert_eq!(missing.diff_from("x = 1").diff(), Some(("x = 1", "")));
+        let updated = write_snapshot(&source, "")?;
+        snapshot(&first_block(&updated)?, None).assert_matches("")?;
 
         // An earlier run that checked for absence must prevent a later run
         // from inserting a snapshot for the same block.
@@ -783,6 +794,10 @@ pub(crate) mod tests {
         );
 
         let updated = write_snapshot(&source, "x = 1")?;
+        snapshot(&first_block(&updated)?, None).assert_matches("x = 1")?;
+        let updated = write_snapshot(&updated, "x = 1\n")?;
+        snapshot(&first_block(&updated)?, None).assert_matches("x = 1\n")?;
+
         let mut edits = MarkdownEdits::default();
         snapshot(&first_block(&updated)?, Some(&mut edits)).assert_absent()?;
         assert_eq!(

@@ -102,7 +102,6 @@ rewritten expression.
 ```py
 # snapshot: not-in-test
 assert not('name' in request)or not request['name']
-
 ```
 
 ```snapshot

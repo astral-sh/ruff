@@ -140,7 +140,6 @@ _ = (logger := __import__("somewhere").logger)
 
 # snapshot: logging-exception-outside-except-handler
 logger.exception("")
-
 ```
 
 ```snapshot

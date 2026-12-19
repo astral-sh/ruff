@@ -162,7 +162,6 @@ from numpy import float
 
 # snapshot: numpy-deprecated-type-alias
 float(1)
-
 ```
 
 ```snapshot

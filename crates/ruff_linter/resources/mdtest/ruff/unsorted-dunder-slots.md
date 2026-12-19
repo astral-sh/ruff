@@ -23,7 +23,6 @@ class Klass:
     __slots__: set = {'b', "c", ((('a')))}
     # snapshot: unsorted-dunder-slots
     __slots__: tuple = ("b", "c", "a",)
-
 ```
 
 ```snapshot
@@ -267,7 +266,6 @@ class BezierBuilder:
     # snapshot: unsorted-dunder-slots
     __slots__ = ('xp', 'yp',
                  'canvas',)
-
 ```
 
 ```snapshot
@@ -304,7 +302,6 @@ class BezierBuilder2:
     # snapshot: unsorted-dunder-slots
     __slots__ = {'xp', 'yp',
                  'canvas'      ,          }
-
 ```
 
 ```snapshot

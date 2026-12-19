@@ -26,8 +26,8 @@ help: Replace with `0`
   |
 3 | # snapshot: verbose-decimal-constructor
   - decimal.Decimal("0")
-4 + decimal.Decimal(0)
-5 | decimal.Decimal(0)
+4 | decimal.Decimal(0)
+5 + decimal.Decimal(0)
   |
 ```
 

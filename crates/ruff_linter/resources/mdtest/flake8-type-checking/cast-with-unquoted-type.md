@@ -110,7 +110,6 @@ def f():
 
     # snapshot: cast-with-unquoted-type
     t.cast(t.Literal["3.0", '3'], 3.0)  # TC006
-
 ```
 
 <!-- fmt:on -->
@@ -175,7 +174,6 @@ def f():
 
     # snapshot: cast-with-unquoted-type
     cast(Literal["A"], 'A')
-
 ```
 
 <!-- fmt:on -->
@@ -238,7 +236,6 @@ def f():
     cast(typ=int, val=3.0)  # TC006
     # snapshot: cast-with-unquoted-type
     cast(val=3.0, typ=int)  # TC006
-
 ```
 
 <!-- fmt:on -->

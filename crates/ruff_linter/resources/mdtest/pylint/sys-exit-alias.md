@@ -691,7 +691,6 @@ import os \
 
 # snapshot: sys-exit-alias
 exit(0)
-
 ```
 
 ```snapshot

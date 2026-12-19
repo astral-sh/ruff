@@ -3723,7 +3723,6 @@ from airflow.sensors.external_task_sensor import ExternalTaskSensorLink
 
 # snapshot: airflow3-moved-to-provider
 ExternalTaskSensorLink()
-
 ```
 
 ```snapshot

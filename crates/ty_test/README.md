@@ -142,6 +142,25 @@ f(2)  # error: [invalid-argument-type]
 ```
 ````
 
+### Trailing newlines
+
+Mdtest keeps each line between the fences, including its line ending. An empty block represents
+`""`, and a block with one blank line represents `"\n"`.
+
+A block containing `x = 1` normally gives the test runner `"x = 1\n"`. To test `"x = 1"` without
+the trailing newline, add `data-mdtest-trailing-newline="false"` to the file's last block.
+
+````markdown
+```py {data-mdtest-trailing-newline="false"}
+x = 1
+```
+````
+
+Write the attribute without spaces around `=`. The last line must be nonempty because mdtest
+removes only the newline immediately before the closing fence. See Ruff's
+[W292 tests](../ruff_linter/resources/mdtest/pycodestyle/missing-newline-at-end-of-file.md)
+for an example.
+
 ## Diagnostic Snapshotting
 
 Inline snapshots store the rendered diagnostics directly in the Markdown file. The test compares

@@ -14,7 +14,6 @@ The closing parenthesis immediately precedes a newline. Removing the call leaves
 ```py
 # snapshot: unnecessary-paren-on-raise-exception
 raise TypeError ()
-
 ```
 
 ```snapshot
@@ -44,7 +43,6 @@ The same space remains when the parentheses span multiple lines.
 raise (TypeError) (
 
 )
-
 ```
 
 ```snapshot

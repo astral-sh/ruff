@@ -114,7 +114,6 @@ class _:
         return (
             None # comment
         )
-
 ```
 
 <!-- fmt:on -->

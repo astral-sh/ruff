@@ -6,13 +6,11 @@ lint.select = ["W292"]
 lint.preview = false
 ```
 
-<!-- fmt:off -->
-
 ## Missing final newline
 
 Ruff reports a nonempty file whose final line has no newline and offers to add one.
 
-```py
+```py {data-mdtest-trailing-newline="false"}
 def fn() -> None:
     # snapshot: missing-newline-at-end-of-file
     pass
@@ -36,7 +34,7 @@ help: Add trailing newline
 
 A `noqa` directive on the final line suppresses the diagnostic even without a final newline.
 
-```py
+```py {data-mdtest-trailing-newline="false"}
 def fn() -> None:
     pass  # noqa: W292
 ```
@@ -48,7 +46,6 @@ A file ending in a newline is accepted.
 ```py
 def fn() -> None:
     print("Newline present (no W292)")
-
 ```
 
 ## Empty file
@@ -56,7 +53,4 @@ def fn() -> None:
 An empty file does not require a newline.
 
 ```py
-
 ```
-
-<!-- fmt:on -->

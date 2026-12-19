@@ -264,17 +264,12 @@ imports.
 
 `separate_future_imports.py`:
 
-<!-- fmt:off -->
-
 ```py
 # snapshot: unsorted-imports
 import sys
 import os
 from __future__ import annotations
-
 ```
-
-<!-- fmt:on -->
 
 ```snapshot
 error[I001]: Import block is un-sorted or un-formatted
@@ -669,7 +664,6 @@ from d import e  # Do take this comment into account when determining whether th
 from f import g  # 012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ
 # The next import doesn't fit on one line.
 from h import i  # 012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9012ß9💣2ℝ9
-
 ```
 
 <!-- fmt:on -->
@@ -730,7 +724,6 @@ import io
 # EIEIO
 from errno import EIO
 import abc
-
 ```
 
 <!-- fmt:on -->
@@ -780,7 +773,6 @@ from some_other_module import *
 from some_module import some_class  # Aside
 # Above
 from some_module import *  # Aside
-
 ```
 
 <!-- fmt:on -->
@@ -1179,7 +1171,6 @@ A wildcard import remains on one line together with its long type-ignore comment
 ```py
 # snapshot: unsorted-imports
 from .subscription import * # type: ignore  # some very long comment explaining why this needs a type ignore
-
 ```
 
 <!-- fmt:on -->
@@ -1685,8 +1676,6 @@ Relative imports are sorted by the length of their module path.
 
 `length_sort_with_relative_imports.py`:
 
-<!-- fmt:off -->
-
 ```py
 # snapshot: unsorted-imports
 from ..looooooooooooooong import a
@@ -1696,10 +1685,7 @@ from ....short import c
 from . import d
 from .mediuuuum import a
 from ......short import b
-
 ```
-
-<!-- fmt:on -->
 
 ```snapshot
 error[I001]: Import block is un-sorted or un-formatted
@@ -1921,7 +1907,6 @@ from E import a  # Comment 1
 
 from F import a  # Comment 1
 from F import b
-
 ```
 
 <!-- fmt:on -->
@@ -2130,7 +2115,6 @@ from aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa.aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa import x  # k
 # The next import exceeds the line length even without the trailing pragma
 # (code plus the `# keep this` prefix is 89 columns); it must always be wrapped.
 from bbbbbbbbbbbbbbbbbbbbbbbbbbbbbb.bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb import x  # keep this  # noqa: TID251
-
 ```
 
 <!-- fmt:on -->
@@ -2220,18 +2204,13 @@ When a member import is split into individual statements, its inline comment is 
 
 `propagate_inline_comments.py`:
 
-<!-- fmt:off -->
-
 ```py
 # snapshot: unsorted-imports
 from mypackage.subpackage import (  # long comment that seems to be a problem
     a_long_variable_name_that_causes_problems,
     items,
 )
-
 ```
-
-<!-- fmt:on -->
 
 ```snapshot
 error[I001]: Import block is un-sorted or un-formatted
@@ -2508,7 +2487,6 @@ from mylib import ( # b
     MyClient # d
     # e
 ) # f
-
 ```
 
 <!-- fmt:on -->
@@ -2717,7 +2695,6 @@ from bar import (
 
 # comment 9
 from baz import *  # comment 10
-
 ```
 
 <!-- fmt:on -->
@@ -2819,15 +2796,12 @@ lint.select = ["I001"]
 
 The `from __future__` statement precedes a direct import of the `__future__` module.
 
-<!-- fmt:off -->
-
 `future_from.py`:
 
 ```py
 # snapshot: unsorted-imports
 import __future__
 from __future__ import annotations
-
 ```
 
 ```snapshot
@@ -2846,13 +2820,9 @@ help: Organize imports
   |
 ```
 
-<!-- fmt:on -->
-
 ### Lazy imports
 
 Ordinary imports precede their lazy counterparts.
-
-<!-- fmt:off -->
 
 `lazy_imports.py`:
 
@@ -2862,7 +2832,6 @@ lazy from math import pi
 from math import pi
 lazy import os
 import os
-
 ```
 
 ```snapshot
@@ -2886,8 +2855,6 @@ help: Organize imports
   |
 ```
 
-<!-- fmt:on -->
-
 ## Sorting import forms together
 
 ```toml
@@ -2902,15 +2869,12 @@ lint.isort.force-to-top = ["z"]
 
 The future statement remains first when direct and member imports are sorted together.
 
-<!-- fmt:off -->
-
 `force_sort_within_sections_future.py`:
 
 ```py
 # snapshot: unsorted-imports
 import __future__
 from __future__ import annotations
-
 ```
 
 ```snapshot
@@ -2929,13 +2893,9 @@ help: Organize imports
   |
 ```
 
-<!-- fmt:on -->
-
 ### Lazy imports
 
 Sorting within a section also orders ordinary and lazy imports together.
-
-<!-- fmt:off -->
 
 `lazy_force_sort_within_sections.py`:
 
@@ -2945,7 +2905,6 @@ lazy from math import pi
 from math import pi
 lazy import os
 import os
-
 ```
 
 ```snapshot
@@ -2969,8 +2928,6 @@ help: Organize imports
   |
 ```
 
-<!-- fmt:on -->
-
 ## Lazy member imports first
 
 ```toml
@@ -2985,8 +2942,6 @@ lint.isort.lines-between-types = 1
 
 Member imports precede direct imports, with a blank line between the two forms.
 
-<!-- fmt:off -->
-
 `lazy_from_first.py`:
 
 ```py
@@ -2995,7 +2950,6 @@ lazy from math import pi
 from math import pi
 lazy import os
 import os
-
 ```
 
 ```snapshot
@@ -3020,8 +2974,6 @@ help: Organize imports
   - import os
   |
 ```
-
-<!-- fmt:on -->
 
 ## Adding and updating section headings
 
@@ -3230,8 +3182,6 @@ help: Organize imports
 
 Repeated copies of a section heading are reduced to one.
 
-<!-- fmt:off -->
-
 `import_heading_duplicate.py`:
 
 ```py
@@ -3242,7 +3192,6 @@ import sys
 
 import requests
 import pandas
-
 ```
 
 ```snapshot
@@ -3268,8 +3217,6 @@ help: Organize imports
   - import pandas
   |
 ```
-
-<!-- fmt:on -->
 
 ## Headings without a blank line
 
@@ -3367,8 +3314,6 @@ third-party = "Third party imports"
 
 Only sections with configured headings receive them.
 
-<!-- fmt:off -->
-
 `import_heading_partial.py`:
 
 ```py
@@ -3378,7 +3323,6 @@ import sys
 
 import requests
 import pandas
-
 ```
 
 ```snapshot
@@ -3404,8 +3348,6 @@ help: Organize imports
   - import pandas
   |
 ```
-
-<!-- fmt:on -->
 
 ## Replacing incorrect headings
 
@@ -3487,15 +3429,12 @@ third-party = "Third party imports"
 
 A heading can be configured for a single import section.
 
-<!-- fmt:off -->
-
 `import_heading_single_section.py`:
 
 ```py
 # snapshot: unsorted-imports
 import requests
 import pandas
-
 ```
 
 ```snapshot
@@ -3514,8 +3453,6 @@ help: Organize imports
 4 + import requests
   |
 ```
-
-<!-- fmt:on -->
 
 ## Headings with combined sorting
 
@@ -3537,8 +3474,6 @@ local-folder = "Local folder imports"
 
 Headings remain attached to their sections when import forms are sorted together.
 
-<!-- fmt:off -->
-
 `import_heading_force_sort_within_sections.py`:
 
 ```py
@@ -3548,7 +3483,6 @@ from typing import Any
 
 import requests
 import pandas
-
 ```
 
 ```snapshot
@@ -3576,8 +3510,6 @@ help: Organize imports
 10 + import requests
    |
 ```
-
-<!-- fmt:on -->
 
 ## Spacing after import blocks
 
@@ -3779,7 +3711,6 @@ def f():
     import sys; import os  # isort:skip  # isort:skip
     # snapshot: unsorted-imports
     import sys; import os
-
 ```
 
 ```snapshot

@@ -141,7 +141,6 @@ class SingleLineDocstrings():
 
     # snapshot: bad-quotes-docstring
     class Nested(foo()[:]): "Do not"' start with empty string' ' and lint docstring safely'; pass
-
 ```
 
 ```snapshot
@@ -212,7 +211,6 @@ def foo():
     pass
 # snapshot: bad-quotes-multiline-string
 """ this is not a docstring """
-
 ```
 
 ```snapshot
@@ -277,7 +275,6 @@ def foo():
     pass
 # snapshot: bad-quotes-multiline-string
 """ this is not a docstring """
-
 ```
 
 ```snapshot
@@ -354,7 +351,6 @@ class SingleLineDocstrings():
     # snapshot: bad-quotes-docstring
     # snapshot: bad-quotes-docstring
     class Nested(foo()[:]): ''"Start with empty string" ' and lint docstring safely'; pass
-
 ```
 
 ```snapshot
@@ -452,7 +448,6 @@ class SingleLineDocstrings():
     # snapshot: bad-quotes-docstring
     # snapshot: bad-quotes-docstring
     class Nested(foo()[:]): 'Do not'" start with empty string" ' and lint docstring safely'; pass
-
 ```
 
 ```snapshot
