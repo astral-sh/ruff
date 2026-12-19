@@ -4728,6 +4728,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                         "Incompatible value of type `{}`",
                         value_ty.display(db, env),
                     ));
+                    let message = diag.headline_message().to_string();
+                    diag.set_concise_message(message);
                 }
                 declared_ty
             } else {

@@ -68,5 +68,205 @@ PublishDiagnosticsParams {
             related_information: None,
             data: None,
         },
+        Diagnostic {
+            range: Range {
+                start: Position {
+                    line: 7,
+                    character: 10,
+                },
+                end: Position {
+                    line: 7,
+                    character: 15,
+                },
+            },
+            severity: Some(
+                Error,
+            ),
+            code: Some(
+                String(
+                    "invalid-assignment",
+                ),
+            ),
+            code_description: Some(
+                CodeDescription {
+                    href: Url {
+                        scheme: "https",
+                        cannot_be_a_base: false,
+                        username: "",
+                        password: None,
+                        host: Some(
+                            Domain(
+                                "ty.dev",
+                            ),
+                        ),
+                        port: None,
+                        path: "/rules",
+                        query: None,
+                        fragment: Some(
+                            "invalid-assignment",
+                        ),
+                    },
+                },
+            ),
+            source: Some(
+                "ty",
+            ),
+            message: String(
+                "Object of type `list[str | int]` is not assignable to `list[str]`\n\ninfo: element `int` of union `str | int` is not assignable to `str`",
+            ),
+            tags: None,
+            related_information: None,
+            data: None,
+        },
+        Diagnostic {
+            range: Range {
+                start: Position {
+                    line: 11,
+                    character: 25,
+                },
+                end: Position {
+                    line: 11,
+                    character: 29,
+                },
+            },
+            severity: Some(
+                Error,
+            ),
+            code: Some(
+                String(
+                    "invalid-assignment",
+                ),
+            ),
+            code_description: Some(
+                CodeDescription {
+                    href: Url {
+                        scheme: "https",
+                        cannot_be_a_base: false,
+                        username: "",
+                        password: None,
+                        host: Some(
+                            Domain(
+                                "ty.dev",
+                            ),
+                        ),
+                        port: None,
+                        path: "/rules",
+                        query: None,
+                        fragment: Some(
+                            "invalid-assignment",
+                        ),
+                    },
+                },
+            ),
+            source: Some(
+                "ty",
+            ),
+            message: String(
+                "Object of type `None` is not assignable to `str`",
+            ),
+            tags: None,
+            related_information: None,
+            data: None,
+        },
+        Diagnostic {
+            range: Range {
+                start: Position {
+                    line: 14,
+                    character: 22,
+                },
+                end: Position {
+                    line: 14,
+                    character: 29,
+                },
+            },
+            severity: Some(
+                Error,
+            ),
+            code: Some(
+                String(
+                    "invalid-assignment",
+                ),
+            ),
+            code_description: Some(
+                CodeDescription {
+                    href: Url {
+                        scheme: "https",
+                        cannot_be_a_base: false,
+                        username: "",
+                        password: None,
+                        host: Some(
+                            Domain(
+                                "ty.dev",
+                            ),
+                        ),
+                        port: None,
+                        path: "/rules",
+                        query: None,
+                        fragment: Some(
+                            "invalid-assignment",
+                        ),
+                    },
+                },
+            ),
+            source: Some(
+                "ty",
+            ),
+            message: String(
+                "Object of type `list[str]` is not assignable to `list[int]`: Incompatible iterable element of type `str` (expected `int`)",
+            ),
+            tags: None,
+            related_information: None,
+            data: None,
+        },
+        Diagnostic {
+            range: Range {
+                start: Position {
+                    line: 18,
+                    character: 2,
+                },
+                end: Position {
+                    line: 18,
+                    character: 5,
+                },
+            },
+            severity: Some(
+                Error,
+            ),
+            code: Some(
+                String(
+                    "invalid-argument-type",
+                ),
+            ),
+            code_description: Some(
+                CodeDescription {
+                    href: Url {
+                        scheme: "https",
+                        cannot_be_a_base: false,
+                        username: "",
+                        password: None,
+                        host: Some(
+                            Domain(
+                                "ty.dev",
+                            ),
+                        ),
+                        port: None,
+                        path: "/rules",
+                        query: None,
+                        fragment: Some(
+                            "invalid-argument-type",
+                        ),
+                    },
+                },
+            ),
+            source: Some(
+                "ty",
+            ),
+            message: String(
+                "Argument to function `f` is incorrect: Expected `T@f`, found `Literal[b\"\"]`: Inferred lower bound `Literal[b\"\"]` does not satisfy constraints (`int`, `str`) of type variable `T`",
+            ),
+            tags: None,
+            related_information: None,
+            data: None,
+        },
     ],
 }

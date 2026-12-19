@@ -13,7 +13,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use ty_ide::{Hint, hints};
 
 use ruff_db::diagnostic::{
-    Annotation, DisplayDiagnosticConfig, HyperlinkMode, Severity, SubDiagnostic,
+    Annotation, ConciseMessage, DisplayDiagnosticConfig, HyperlinkMode, Severity, SubDiagnostic,
 };
 use ruff_db::files::{File, FileRange};
 use ruff_db::source::source_text;
@@ -479,12 +479,24 @@ pub(super) fn to_lsp_diagnostic(
         Some(CodeDescription { href })
     });
 
+    let mut summary = diagnostic.concise_message();
     let related_information =
         if supports_related_information {
             let mut related_information = Vec::new();
             related_information.extend(diagnostic.secondary_annotations().filter_map(
                 |annotation| annotation_to_related_information(db, annotation, encoding),
             ));
+
+            // Use the headline if every label is shown separately. The primary label
+            // and any labels without an LSP location can't be sent as related information.
+            let label_count = diagnostic
+                .annotations()
+                .iter()
+                .filter_map(Annotation::get_message)
+                .count();
+            if related_information.len() == label_count {
+                summary = ConciseMessage::MainDiagnostic(diagnostic.headline_message());
+            }
 
             for sub_diagnostic in diagnostic.sub_diagnostics() {
                 related_information.extend(sub_diagnostic_to_related_information(
@@ -510,26 +522,14 @@ pub(super) fn to_lsp_diagnostic(
         FullDiagnosticOutput::from_client_capabilities(client_capabilities),
     );
 
-    let mut message = if supports_related_information {
-        // Show both the primary and annotation messages if available,
-        // because we don't create a related information for the primary message.
-        if let Some(annotation_message) = diagnostic
-            .primary_annotation()
-            .and_then(|annotation| annotation.get_message())
-        {
-            format!("{}: {annotation_message}", diagnostic.headline_message())
-        } else {
-            diagnostic.headline_message().to_string()
-        }
-    } else {
-        diagnostic.concise_message().to_string()
-    };
+    let mut message = summary.to_string();
 
-    // Append info sub-diagnostics that have no location (and thus
-    // can't be shown as "related information") to the message.
+    // Append sub-diagnostics with no location unless the summary already includes them.
     let mut first = true;
     for sub_diagnostic in diagnostic.sub_diagnostics() {
-        if sub_diagnostic.primary_annotation().is_none() {
+        if sub_diagnostic.primary_annotation().is_none()
+            && !summary.includes_sub_diagnostic(sub_diagnostic)
+        {
             if first {
                 message.push('\n');
                 first = false;

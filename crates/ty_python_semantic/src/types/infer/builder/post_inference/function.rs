@@ -1,13 +1,12 @@
 use crate::{
     Db,
-    diagnostic::format_enumeration,
     types::{
         BoundTypeVarIdentity, KnownInstanceType, Signature, StaticClassLiteral, Type, TypeVarKind,
         TypeVarVariance,
         context::InferContext,
         diagnostic::{
             INVALID_GENERIC_CLASS, INVALID_LEGACY_POSITIONAL_PARAMETER,
-            INVALID_TYPE_VARIABLE_DEFAULT, UNBOUND_TYPE_VARIABLE,
+            INVALID_TYPE_VARIABLE_DEFAULT, UNBOUND_TYPE_VARIABLE, report_invalid_type_param_order,
         },
         function::{FunctionDecorators, FunctionType, OverloadLiteral},
         generics::GenericContext,
@@ -548,7 +547,7 @@ fn find_typevar_annotation_range<'db>(
 /// Check that legacy `TypeVar`s without defaults don't follow `TypeVar`s with defaults
 /// in a function's generic context.
 ///
-/// This mirrors the class-level check using `report_invalid_type_param_order`, but for
+/// This mirrors the class-level check using `report_invalid_class_type_param_order`, but for
 /// function/method generic contexts using the `invalid-type-variable-default` lint.
 fn check_legacy_typevar_ordering<'db>(
     context: &InferContext<'db, '_>,
@@ -620,31 +619,6 @@ fn check_legacy_typevar_ordering<'db>(
         return;
     };
 
-    let mut diagnostic = builder.into_diagnostic(
-        "Type parameters without defaults cannot follow type parameters with defaults",
-    );
-
-    let typevar_with_default_name = state.typevar_with_default.name(db);
-
-    diagnostic.set_concise_message(format_args!(
-        "Type parameter `{}` without a default cannot follow \
-            earlier parameter `{typevar_with_default_name}` with a default",
-        state.invalid_later_tvars[0].name(db),
-    ));
-
-    if let [single_typevar] = &*state.invalid_later_tvars {
-        diagnostic.set_primary_annotation_message(format_args!(
-            "Type variable `{}` does not have a default",
-            single_typevar.name(db),
-        ));
-    } else {
-        let later_typevars =
-            format_enumeration(state.invalid_later_tvars.iter().map(|tv| tv.name(db)));
-        diagnostic.set_primary_annotation_message(format_args!(
-            "Type variables {later_typevars} do not have defaults",
-        ));
-    }
-
     let secondary_range = find_typevar_annotation_range(
         context,
         node,
@@ -652,19 +626,11 @@ fn check_legacy_typevar_ordering<'db>(
         file_expression_type,
     );
 
-    diagnostic.annotate(context.secondary(secondary_range).message(format_args!(
-        "Earlier TypeVar `{typevar_with_default_name}` has a default"
-    )));
-
-    for tvar in [state.typevar_with_default, state.invalid_later_tvars[0]] {
-        let Some(definition) = tvar.definition(db) else {
-            continue;
-        };
-        diagnostic.annotate(
-            Annotation::secondary(Span::from(
-                definition.full_range(db, &parsed_module(db, definition.python_file(db)).load(db)),
-            ))
-            .message(format_args!("`{}` defined here", tvar.name(db))),
-        );
-    }
+    report_invalid_type_param_order(
+        db,
+        builder,
+        state.typevar_with_default,
+        context.secondary(secondary_range),
+        &state.invalid_later_tvars,
+    );
 }
