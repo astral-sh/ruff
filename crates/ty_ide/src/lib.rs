@@ -47,7 +47,7 @@ pub use completion::{
 };
 pub use doc_highlights::document_highlights;
 pub use document_symbols::document_symbols;
-pub use find_references::find_references;
+pub use find_references::{ReferenceSearchScope, find_references};
 pub use folding_range::{FoldingRange, FoldingRangeKind, folding_ranges};
 pub use goto::{goto_declaration, goto_definition, goto_type_definition};
 pub use goto_implementation::goto_implementation;
