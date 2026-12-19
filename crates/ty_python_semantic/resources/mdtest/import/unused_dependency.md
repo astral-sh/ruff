@@ -121,6 +121,112 @@ import httpx
 import helper
 ```
 
+## Imports in nested scopes
+
+Both a type-only import and an aliased call to `import_module` count as uses. Calling a local
+function named `__import__` leaves `httpx` unused.
+
+`/.venv/<path-to-site-packages>/PIL/__init__.py`:
+
+```py
+```
+
+`/.venv/<path-to-site-packages>/requests/__init__.py`:
+
+```py
+```
+
+`script.py`:
+
+```py
+# /// script
+# dependencies = [
+#     "pillow",
+#     "requests",
+# # error: [unused-dependency] "`httpx`"
+#     "httpx",
+# ]
+# [tool.ty.rules]
+# unused-dependency = "warn"
+# [tool.ty.dependency-metadata]
+# projects = [{ path = "/src/script.py", dependencies = ["pillow", "requests", "httpx"] }]
+# distributions.pillow = { name = "pillow" }
+# distributions.requests = { name = "requests" }
+# distributions.httpx = { name = "httpx" }
+# module-owners.PIL = ["pillow"]
+# module-owners.requests = ["requests"]
+# module-owners.httpx = ["httpx"]
+# ///
+from importlib import import_module as load
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    import requests
+
+def read_image():
+    image = load("PIL")
+    return image
+
+def __import__(name):
+    return name
+
+__import__("httpx")
+```
+
+## Dynamic imports with unknown names
+
+ty reports `pillow` as unused even though the user could enter `PIL` at runtime.
+
+`/.venv/<path-to-site-packages>/PIL/__init__.py`:
+
+```py
+```
+
+`script.py`:
+
+```py
+# /// script
+# # error: [unused-dependency] "`pillow`"
+# dependencies = ["pillow"]
+# [tool.ty.rules]
+# unused-dependency = "warn"
+# [tool.ty.dependency-metadata]
+# projects = [{ path = "/src/script.py", dependencies = ["pillow"] }]
+# distributions.pillow = { name = "pillow" }
+# module-owners.PIL = ["pillow"]
+# ///
+__import__(input())
+```
+
+## Unions of import functions (known limitation)
+
+`load("httpx")` imports `httpx` whether `load` is `__import__` or `import_module`. ty misses the
+import because `load` has a union type and incorrectly reports `httpx` as unused.
+
+`/.venv/<path-to-site-packages>/httpx/__init__.py`:
+
+```py
+```
+
+`script.py`:
+
+```py
+# /// script
+# # error: [unused-dependency] "`httpx`"
+# dependencies = ["httpx"]
+# [tool.ty.rules]
+# unused-dependency = "warn"
+# [tool.ty.dependency-metadata]
+# projects = [{ path = "/src/script.py", dependencies = ["httpx"] }]
+# distributions.httpx = { name = "httpx" }
+# module-owners.httpx = ["httpx"]
+# ///
+from importlib import import_module
+
+load = __import__ if input() else import_module
+load("httpx")
+```
+
 ## Namespace packages
 
 Two distributions contribute to the `shared` namespace. Importing the namespace itself counts as a
