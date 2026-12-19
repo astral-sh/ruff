@@ -453,6 +453,19 @@ a = 4 / 0
 # fmt: on
 ```
 
+## Trailing suppressions in script metadata
+
+A trailing ignore in a PEP 723 metadata block applies only to its TOML line. It leaves the
+unresolved reference in the script visible.
+
+```py
+# /// script
+# # error: [unused-ignore-comment]
+# requires-python = ">=3.8"  # ty: ignore[unresolved-reference]
+# ///
+print(missing)  # error: [unresolved-reference]
+```
+
 ## Unknown rule
 
 ```py

@@ -40,7 +40,7 @@ use crate::{
             typed_dict::{TypedDictFields, synthesize_typed_dict_method, typed_dict_class_member},
         },
         context::InferContext,
-        dedicated::{attrs, django, pydantic},
+        dedicated::{attrs, django, pydantic, pytest},
         definition_expression_type, determine_self_class,
         diagnostic::INVALID_DATACLASS_OVERRIDE,
         enums::{enum_metadata, is_enum_class_by_inheritance, try_unwrap_nonmember_value},
@@ -52,9 +52,7 @@ use crate::{
         mro::{Mro, MroIterator},
         signatures::CallableSignature,
         tuple::{FixedLengthTuple, Tuple},
-        typed_dict::{
-            TypedDictField, TypedDictParams, TypedDictType, typed_dict_params_from_class_def,
-        },
+        typed_dict::{TypedDictField, TypedDictParams, TypedDictType},
         variance::{
             MemberVariance, VarianceContext, VarianceInferable, VarianceOrigin, VarianceTerm,
         },
@@ -74,6 +72,7 @@ use ty_python_core::{
 pub struct StaticClassHeader<'db> {
     pub(crate) known: Option<KnownClass>,
     pub(crate) dataclass_params: Option<DataclassParams<'db>>,
+    pub(crate) typed_dict_params: TypedDictParams,
     pub(crate) has_explicit_bases: bool,
     pub(crate) has_explicit_metaclass: bool,
 }
@@ -1196,17 +1195,6 @@ impl<'db> StaticClassLiteral<'db> {
             })
     }
 
-    /// Compute `TypedDict` parameters dynamically based on MRO detection and AST parsing.
-    fn typed_dict_params(self, db: &'db dyn Db) -> Option<TypedDictParams> {
-        if !self.is_typed_dict(db) {
-            return None;
-        }
-
-        let module = parsed_module(db, self.python_file(db)).load(db);
-        let class_stmt = self.node(db, &module);
-        Some(typed_dict_params_from_class_def(class_stmt))
-    }
-
     /// Returns dataclass params for this class, sourced from both dataclass params and dataclass
     /// transform params
     fn merged_dataclass_params(
@@ -1825,6 +1813,12 @@ impl<'db> StaticClassLiteral<'db> {
                 ) => Type::FunctionLiteral(
                     function.with_inherited_generic_context(db, generic_context),
                 ),
+                (_, Type::FunctionLiteral(function), _, _)
+                    if self.is_known(db, KnownClass::PytestLocalPath)
+                        && function.name(db) == "join" =>
+                {
+                    Type::FunctionLiteral(pytest::patch_local_path_join(db, self, function))
+                }
                 _ => ty,
             }
         });
@@ -1927,6 +1921,12 @@ impl<'db> StaticClassLiteral<'db> {
     ) -> Option<PlaceAndQualifiers<'db>> {
         if name != "__hash__" {
             return None;
+        }
+        // Pydantic defines `BaseModel.__eq__` under `if not TYPE_CHECKING`, so Python
+        // sets `__hash__ = None` even though we can't see the equality method.
+        // TODO: remove this when Pydantic makes `__eq__` visible to type checkers
+        if self.is_known(db, KnownClass::PydanticBaseModel) {
+            return Some(Place::declared(Type::none(db, env)).into());
         }
         let scope = self.body_scope(db);
         let eq = place_table(db, scope).symbol_id("__eq__")?;
@@ -3056,17 +3056,12 @@ impl<'db> StaticClassLiteral<'db> {
 
         let use_def = use_def_map(db, class_body_scope);
 
-        // `own_fields(..., NamedTuple)` is called while constructing the class's MRO because the
-        // field types determine the synthesized tuple base. `typed_dict_params` also queries the
-        // class's MRO, so only read the `total` default when collecting `TypedDict` fields.
-        let typed_dict_fields_are_required_by_default =
-            if field_policy == CodeGeneratorKind::TypedDict {
-                self.typed_dict_params(db)
-                    .expect("TypedDictParams should be available for CodeGeneratorKind::TypedDict")
-                    .contains(TypedDictParams::TOTAL)
-            } else {
-                false
-            };
+        let typed_dict_fields_are_required_by_default = field_policy
+            == CodeGeneratorKind::TypedDict
+            && self
+                .header(db)
+                .typed_dict_params
+                .contains(TypedDictParams::TOTAL);
         let dataclass_kw_only_default = field_policy.is_dataclass_like().then(|| {
             let own_field_policy =
                 CodeGeneratorKind::from_class(db, self.into()).unwrap_or(field_policy);

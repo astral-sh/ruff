@@ -1,18 +1,18 @@
 use std::{
     borrow::Cow,
+    collections::hash_map::Entry,
     fmt::{Formatter, LowerHex, Write},
     hash::Hash,
 };
 
 use anyhow::{Context, bail};
-use indexmap::{IndexMap, map::Entry};
 use ruff_db::system::{SystemPath, SystemPathBuf};
-use rustc_hash::{FxBuildHasher, FxHashMap};
+use rustc_hash::FxHashMap;
 
 use ruff_index::{IndexVec, newtype_index};
 use ruff_python_ast::PySourceType;
 use ruff_python_trivia::Cursor;
-use ruff_source_file::{LineIndex, LineRanges, OneIndexed};
+use ruff_source_file::{LineIndex, LineRanges, OneIndexed, UniversalNewlines};
 use ruff_text_size::{Ranged, TextLen, TextRange, TextSize};
 use rustc_stable_hash::{FromStableHash, SipHasher128Hash, StableSipHasher128};
 use serde::Deserialize;
@@ -152,22 +152,19 @@ impl<'m, 's, C> MarkdownTest<'m, 's, C> {
         &self.section.config
     }
 
-    /// Start of the `<!-- snapshot-diagnostics -->` directive applying to this section.
-    pub fn snapshot_diagnostics_offset(&self) -> Option<TextSize> {
-        self.section
-            .directives
-            .offset(MdtestDirective::SnapshotDiagnostics)
-    }
-
     #[expect(clippy::result_unit_err)]
     pub fn should_expect_panic(&self) -> Result<Option<&str>, ()> {
-        self.section.directives.get(MdtestDirective::ExpectPanic)
+        self.section
+            .directives
+            .get(&MdtestDirective::ExpectPanic)
+            .map(Option::as_deref)
+            .ok_or(())
     }
 
     pub fn should_skip_pulling_types(&self) -> bool {
         self.section
             .directives
-            .has_directive_set(MdtestDirective::PullTypesSkip)
+            .contains_key(&MdtestDirective::PullTypesSkip)
     }
 }
 
@@ -218,7 +215,7 @@ pub struct Section<'s, C> {
     level: u8,
     parent_id: Option<SectionId>,
     config: C,
-    directives: MdtestDirectives,
+    directives: FxHashMap<MdtestDirective, Option<String>>,
 }
 
 #[newtype_index]
@@ -226,8 +223,8 @@ struct EmbeddedFileId;
 
 /// Holds information about the start and the end of a code block in a Markdown file.
 ///
-/// The start is the offset of the first triple-backtick in the code block, and the end is the
-/// offset immediately after the closing triple-backtick.
+/// The range starts at the first opening backtick and ends after the closing
+/// fence, excluding its newline.
 #[derive(Debug, Copy, Clone)]
 pub struct BacktickOffsets(TextRange);
 
@@ -413,7 +410,7 @@ impl EmbeddedFile<'_> {
         });
     }
 
-    pub(crate) fn relative_path(&self) -> &str {
+    fn relative_path(&self) -> &str {
         self.path.as_str()
     }
 
@@ -511,7 +508,7 @@ struct Parser<'s, C, F> {
     stack: SectionStack,
 
     /// Names of embedded files in current active section.
-    current_section_files: IndexMap<EmbeddedFilePath<'s>, EmbeddedFileId, FxBuildHasher>,
+    current_section_files: FxHashMap<EmbeddedFilePath<'s>, EmbeddedFileId>,
 
     /// Whether or not the current section has a config block.
     current_section_has_config: bool,
@@ -532,7 +529,7 @@ where
             level: 0,
             parent_id: None,
             config: C::default(),
-            directives: MdtestDirectives::default(),
+            directives: FxHashMap::default(),
         });
         Self {
             sections,
@@ -542,7 +539,7 @@ where
             preceding_blank_lines: 0,
             explicit_path: None,
             stack: SectionStack::new(root_section_id),
-            current_section_files: IndexMap::default(),
+            current_section_files: FxHashMap::default(),
             current_section_has_config: false,
             validate_config,
         }
@@ -590,11 +587,9 @@ where
     }
 
     fn parse_impl(&mut self) -> anyhow::Result<()> {
-        const SECTION_CONFIG_SNAPSHOT: &str = "snapshot-diagnostics";
         const SECTION_CONFIG_PULLTYPES: &str = "pull-types:skip";
         const SECTION_CONFIG_EXPECT_PANIC: &str = "expect-panic";
         const HTML_COMMENT_ALLOWLIST: &[&str] = &["fmt:on", "fmt:off"];
-        const CODE_BLOCK_END: &[u8] = b"```";
         const HTML_COMMENT_END: &[u8] = b"-->";
 
         while let Some(first) = self.cursor.bump() {
@@ -612,17 +607,6 @@ where
                         };
 
                         match directive {
-                            SECTION_CONFIG_SNAPSHOT => {
-                                anyhow::ensure!(
-                                    value.is_none(),
-                                    "The `{SECTION_CONFIG_SNAPSHOT}` directive \
-                                    does not take a value."
-                                );
-                                self.process_mdtest_directive(
-                                    MdtestDirective::SnapshotDiagnostics,
-                                    None,
-                                )?;
-                            }
                             SECTION_CONFIG_PULLTYPES => {
                                 anyhow::ensure!(
                                     value.is_none(),
@@ -681,9 +665,9 @@ where
                 }
                 '`' => {
                     if self.cursor.eat_char2('`', '`') {
-                        // We saw the triple-backtick beginning of a code block.
-
                         let backtick_offset_start = self.cursor.offset() - "```".text_len();
+                        self.cursor.eat_while(|c| c == '`');
+                        let fence_len = (self.cursor.offset() - backtick_offset_start).to_usize();
 
                         if self.preceding_blank_lines < 1 && self.explicit_path.is_none() {
                             bail!(
@@ -723,32 +707,19 @@ where
                             );
                         };
 
-                        if let Some(position) =
-                            memchr::memmem::find(self.cursor.as_bytes(), CODE_BLOCK_END)
-                        {
-                            let mut code = &self.cursor.as_str()[..position];
-                            self.cursor.skip_bytes(position + CODE_BLOCK_END.len());
-
-                            if code.ends_with('\n') {
-                                code = &code[..code.len() - '\n'.len_utf8()];
-                            }
-
-                            let backtick_offset_end = self.cursor.offset();
-
-                            self.process_code_block(
-                                lang,
-                                code,
-                                ignore,
-                                BacktickOffsets(TextRange::new(
-                                    backtick_offset_start,
-                                    backtick_offset_end,
-                                )),
-                            )?;
-                        } else {
-                            let code_block_start = self.cursor.token_len();
-                            let line = self.source.count_lines(TextRange::up_to(code_block_start));
+                        let Some(code) = self.consume_code_block(fence_len) else {
+                            let line = self.line_number(backtick_offset_start);
                             bail!("Unterminated code block on line {line}.");
-                        }
+                        };
+                        self.process_code_block(
+                            lang,
+                            code,
+                            ignore,
+                            BacktickOffsets(TextRange::new(
+                                backtick_offset_start,
+                                self.cursor.offset(),
+                            )),
+                        )?;
 
                         self.explicit_path = None;
                     } else if self.preceding_blank_lines > 0 {
@@ -793,6 +764,33 @@ where
         }
 
         Ok(())
+    }
+
+    /// Returns the block contents and advances past the closing fence.
+    fn consume_code_block(&mut self, fence_len: usize) -> Option<&'s str> {
+        const CODE_BLOCK_END: &[u8] = b"```";
+
+        let source = self.cursor.as_str();
+        let position = memchr::memmem::find(self.cursor.as_bytes(), CODE_BLOCK_END)?;
+        let end = position + CODE_BLOCK_END.len();
+
+        // Most blocks end with exactly three backticks on their own line.
+        // Only scan line by line for embedded backticks or nonstandard fences.
+        let (start, end) = if fence_len == CODE_BLOCK_END.len()
+            && (position == 0 || source[..position].ends_with('\n'))
+            && matches!(source.as_bytes().get(end), None | Some(b'\n' | b'\r'))
+        {
+            (position, end)
+        } else {
+            let closing = source
+                .universal_newlines()
+                .find(|line| closing_fence_len(line) >= fence_len)?;
+            (closing.start().to_usize(), closing.end().to_usize())
+        };
+
+        self.cursor.skip_bytes(end);
+        let code = &source[..start];
+        Some(code.strip_suffix('\n').unwrap_or(code))
     }
 
     fn process_header(&mut self, header_level: usize, title: &'s str) -> anyhow::Result<()> {
@@ -900,7 +898,7 @@ where
         };
 
         let has_merged_snippets = self.current_section_has_merged_snippets();
-        let has_explicit_file_paths = self.current_section_has_explicit_file_paths();
+        let has_multiple_files = self.current_section_files.len() > 1;
 
         match self.current_section_files.entry(path.clone()) {
             Entry::Vacant(entry) => {
@@ -933,7 +931,7 @@ where
                     );
                 }
 
-                if has_explicit_file_paths {
+                if has_multiple_files {
                     bail!(
                         "Merged snippets in test `{test_name}` are not allowed \
                         in the presence of other files."
@@ -946,12 +944,6 @@ where
         }
 
         Ok(())
-    }
-
-    fn current_section_has_explicit_file_paths(&self) -> bool {
-        self.current_section_files
-            .iter()
-            .any(|(path, _)| path.is_explicit())
     }
 
     fn current_section_has_merged_snippets(&self) -> bool {
@@ -982,7 +974,10 @@ where
         code: &'s str,
         offsets: BacktickOffsets,
     ) -> anyhow::Result<()> {
-        let Some((_, current_file)) = self.current_section_files.last() else {
+        // Only single-file sections can merge snippets, so the last file in
+        // the current section always owns the preceding code block.
+        let section = self.stack.top();
+        let Some(file) = self.files.last_mut().filter(|file| file.section == section) else {
             let backtick_start = line_number(offsets.start(), self.source);
 
             bail!(
@@ -990,8 +985,6 @@ where
                 must follow a checkable code block, but section has no files."
             );
         };
-
-        let file = &mut self.files[*current_file];
 
         if !file.is_checkable() {
             let backtick_start = line_number(offsets.start(), self.source);
@@ -1004,7 +997,7 @@ where
             );
         }
 
-        let code_block = file.code_blocks.last_mut().unwrap();
+        let code_block = file.code_blocks.last_mut().context("Missing code block")?;
 
         if let Some(existing_block) = &code_block.inline_snapshot_block {
             let code_block_start = line_number(code_block.embedded_start_offset(), self.source);
@@ -1044,17 +1037,13 @@ where
             );
         }
 
-        let current_section = &mut self.sections[self.stack.top()];
-        if current_section.directives.has_directive_set(directive) {
+        let directives = &mut self.sections[self.stack.top()].directives;
+        if directives.insert(directive, value).is_some() {
             bail!(
                 "Section config to enable {directive} should appear \
                  at most once.",
             );
         }
-        let offset = self.cursor.offset() - "<!--".text_len();
-        current_section
-            .directives
-            .add_directive(directive, offset, value);
 
         Ok(())
     }
@@ -1077,10 +1066,24 @@ fn line_number(char_index: TextSize, source: &str) -> u32 {
     source.count_lines(TextRange::up_to(char_index)) + 1
 }
 
+/// Returns the number of backticks on a potential closing fence line, or zero
+/// for ordinary content. Markdown allows up to three spaces before the fence
+/// and only spaces or tabs after it.
+pub(super) fn closing_fence_len(line: &str) -> usize {
+    let unindented = line.trim_start_matches(' ');
+    if line.len() - unindented.len() > 3 || !unindented.starts_with("```") {
+        return 0;
+    }
+    let fence = unindented.trim_end_matches([' ', '\t']);
+    if fence.bytes().all(|byte| byte == b'`') {
+        fence.len()
+    } else {
+        0
+    }
+}
+
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 enum MdtestDirective {
-    /// A directive to enable snapshotting diagnostics.
-    SnapshotDiagnostics,
     /// A directive to skip pull types.
     PullTypesSkip,
 
@@ -1090,42 +1093,9 @@ enum MdtestDirective {
 impl std::fmt::Display for MdtestDirective {
     fn fmt(&self, f: &mut Formatter<'_>) -> std::fmt::Result {
         match self {
-            MdtestDirective::SnapshotDiagnostics => f.write_str("snapshotting diagnostics"),
             MdtestDirective::PullTypesSkip => f.write_str("skipping the pull-types visitor"),
-            MdtestDirective::ExpectPanic => f.write_str("expect test to panic"),
+            MdtestDirective::ExpectPanic => f.write_str("expected panics"),
         }
-    }
-}
-
-/// The directives applied to a Markdown test section.
-#[derive(Default, Debug, Clone, PartialEq, Eq)]
-pub(crate) struct MdtestDirectives {
-    directives: FxHashMap<MdtestDirective, (TextSize, Option<String>)>,
-}
-
-impl MdtestDirectives {
-    fn has_directive_set(&self, directive: MdtestDirective) -> bool {
-        self.directives.contains_key(&directive)
-    }
-
-    fn get(&self, directive: MdtestDirective) -> Result<Option<&str>, ()> {
-        self.directives
-            .get(&directive)
-            .map(|(_, s)| s.as_deref())
-            .ok_or(())
-    }
-
-    fn offset(&self, directive: MdtestDirective) -> Option<TextSize> {
-        self.directives.get(&directive).map(|(offset, _)| *offset)
-    }
-
-    fn add_directive(
-        &mut self,
-        directive: MdtestDirective,
-        offset: TextSize,
-        value: Option<String>,
-    ) {
-        self.directives.insert(directive, (offset, value));
     }
 }
 
@@ -1591,6 +1561,32 @@ mod tests {
 
             ```pyi
             x: int
+            ```
+            ",
+        );
+        let err = parse("file.md", &source).expect_err("Should fail to parse");
+        assert_eq!(
+            err.to_string(),
+            "Merged snippets in test `One` are not allowed in the presence of other files."
+        );
+    }
+
+    #[test]
+    fn disallow_merging_python_snippets_across_a_stub() {
+        let source = dedent(
+            "
+            # One
+
+            ```py
+            x = 1
+            ```
+
+            ```pyi
+            x: int
+            ```
+
+            ```py
+            y = 2
             ```
             ",
         );
@@ -2288,8 +2284,8 @@ mod tests {
             "
             # Some header
 
-            <!-- snapshot-diagnostics -->
-            <!-- snapshot-diagnostics -->
+            <!-- expect-panic -->
+            <!--expect-panic-->
 
             ```py
             x = 1
@@ -2299,33 +2295,26 @@ mod tests {
         let err = parse("file.md", &source).expect_err("Should fail to parse");
         assert_eq!(
             err.to_string(),
-            "Section config to enable snapshotting diagnostics should appear at most once.",
+            "Section config to enable expected panics should appear at most once.",
         );
     }
 
     #[test]
-    fn snapshot_diagnostic_directive_detection_ignores_whitespace() {
-        // A bit weird, but the fact that the parser rejects this indicates that
-        // we have correctly recognised both of these HTML comments as a directive to have
-        // snapshotting enabled for the file, which is what we want (even though they both
-        // contain different amounts of whitespace to the "standard" snapshot directive).
+    fn section_directive_ignores_whitespace() {
         let source = dedent(
             "
             # Some header
 
-            <!--       snapshot-diagnostics   -->
-            <!--snapshot-diagnostics-->
+            <!--       expect-panic   :   some message   -->
 
             ```py
             x = 1
             ```
             ",
         );
-        let err = parse("file.md", &source).expect_err("Should fail to parse");
-        assert_eq!(
-            err.to_string(),
-            "Section config to enable snapshotting diagnostics should appear at most once.",
-        );
+        let suite = parse("file.md", &source).unwrap();
+        let test = suite.tests().next().unwrap();
+        assert_eq!(test.should_expect_panic(), Ok(Some("some message")));
     }
 
     #[test]
@@ -2339,7 +2328,7 @@ mod tests {
             typeshed = \"/typeshed\"
             ```
 
-            <!-- snapshot-diagnostics -->
+            <!-- expect-panic -->
 
             ```py
             x = 1
@@ -2349,7 +2338,7 @@ mod tests {
         let err = parse("file.md", &source).expect_err("Should fail to parse");
         assert_eq!(
             err.to_string(),
-            "Section config to enable snapshotting diagnostics must \
+            "Section config to enable expected panics must \
              come before everything else \
              (including TOML configuration blocks).",
         );
@@ -2365,13 +2354,13 @@ mod tests {
             x = 1
             ```
 
-            <!-- snapshot-diagnostics -->
+            <!-- expect-panic -->
             ",
         );
         let err = parse("file.md", &source).expect_err("Should fail to parse");
         assert_eq!(
             err.to_string(),
-            "Section config to enable snapshotting diagnostics must \
+            "Section config to enable expected panics must \
              come before everything else \
              (including embedded files).",
         );
@@ -2382,7 +2371,7 @@ mod tests {
         let source = dedent(
             "
             # Some header
-            <!-- snpshotttt-digggggnosstic -->
+            <!-- expect-painc -->
             ```py
             x = 1
             ```
@@ -2391,7 +2380,7 @@ mod tests {
         let err = parse("file.md", &source).expect_err("Should fail to parse");
         assert_eq!(
             err.to_string(),
-            "Unknown HTML comment `snpshotttt-digggggnosstic` -- possibly a typo? \
+            "Unknown HTML comment `expect-painc` -- possibly a typo? \
             (Add to `HTML_COMMENT_ALLOWLIST` if this is a false positive)",
         );
     }

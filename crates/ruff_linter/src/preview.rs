@@ -36,11 +36,6 @@ pub(crate) const fn is_suspicious_function_reference_enabled(settings: &LinterSe
     settings.preview.is_enabled()
 }
 
-// https://github.com/astral-sh/ruff/pull/10759
-pub(crate) const fn is_comprehension_with_min_max_sum_enabled(settings: &LinterSettings) -> bool {
-    settings.preview.is_enabled()
-}
-
 // https://github.com/astral-sh/ruff/issues/15347
 pub(crate) const fn is_bad_version_info_in_non_stub_enabled(settings: &LinterSettings) -> bool {
     settings.preview.is_enabled()
@@ -369,4 +364,10 @@ pub(crate) const fn is_b005_precise_diagnostic_enabled(settings: &LinterSettings
 // https://github.com/astral-sh/ruff/pull/27666
 pub(crate) const fn is_rule_categories_enabled(preview: PreviewMode) -> bool {
     preview.is_enabled()
+}
+
+// https://github.com/astral-sh/ruff/pull/31727
+// TODO: When stabilizing the split, move the `reversed()` cases to their own mdtest.
+pub(crate) const fn is_reversed_sorted_split_enabled(settings: &LinterSettings) -> bool {
+    settings.preview.is_enabled()
 }

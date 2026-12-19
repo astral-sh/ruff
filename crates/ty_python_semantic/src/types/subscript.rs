@@ -2,9 +2,11 @@
 
 use crate::Db;
 use crate::{Program, ProgramEnvironment};
+use std::cell::OnceCell;
 use std::fmt::{self, Display};
 
 use compact_str::{CompactString, ToCompactString};
+use ruff_db::diagnostic::Diagnostic;
 use ruff_python_ast as ast;
 
 use crate::subscript::{PyIndex, PySlice};
@@ -176,6 +178,39 @@ impl Display for LegacyGenericOrigin {
     }
 }
 
+/// The full type shared by diagnostics for individual alternatives of a subscript.
+pub(super) struct SubscriptedType<'db> {
+    pub(super) ty: Type<'db>,
+    display: OnceCell<String>,
+}
+
+impl<'db> SubscriptedType<'db> {
+    pub(super) fn new(ty: Type<'db>) -> Self {
+        Self {
+            ty,
+            display: OnceCell::new(),
+        }
+    }
+
+    /// Format the full type on the first error and reuse it for other failing members.
+    pub(super) fn display(&self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> &str {
+        self.display
+            .get_or_init(|| self.ty.display(db, env).to_string())
+    }
+
+    pub(super) fn add_note(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        diagnostic: &mut Diagnostic,
+    ) {
+        diagnostic.info(format_args!(
+            "The full type of the subscripted object is `{}`",
+            self.display(db, env)
+        ));
+    }
+}
+
 #[derive(Debug)]
 pub(crate) struct SubscriptError<'db> {
     result_ty: Type<'db>,
@@ -267,10 +302,9 @@ impl<'db> SubscriptError<'db> {
         context: &InferContext<'db, '_>,
         subscript: &ast::ExprSubscript,
     ) {
-        let value_node = subscript.value.as_ref();
-        let slice_node = subscript.slice.as_ref();
+        let mut cached_receiver = None;
         for error in &self.errors {
-            error.report_diagnostic(context, subscript, value_node, slice_node);
+            error.report_diagnostic(context, subscript, &mut cached_receiver);
         }
     }
 }
@@ -295,9 +329,10 @@ impl<'db> SubscriptErrorKind<'db> {
         &self,
         context: &InferContext<'db, '_>,
         subscript: &ast::ExprSubscript,
-        value_node: &ast::Expr,
-        slice_node: &ast::Expr,
+        cached_receiver: &mut Option<SubscriptedType<'db>>,
     ) {
+        let value_node = subscript.value.as_ref();
+        let slice_node = subscript.slice.as_ref();
         let db = context.db();
         let env = context.program_environment();
         match self {
@@ -410,12 +445,17 @@ impl<'db> SubscriptErrorKind<'db> {
                 slice_ty,
                 full_object_ty,
             } => {
+                // Several members of a union can reject the same key. Share the
+                // formatted union across their diagnostics for this subscript.
+                if cached_receiver.as_ref().map(|receiver| receiver.ty) != *full_object_ty {
+                    *cached_receiver = full_object_ty.map(SubscriptedType::new);
+                }
                 report_invalid_key_on_typed_dict(
                     context,
                     value_node.into(),
                     slice_node.into(),
                     *typed_dict,
-                    *full_object_ty,
+                    cached_receiver.as_ref(),
                     *slice_ty,
                     typed_dict_subscript_key_lint(context, *slice_ty),
                 );

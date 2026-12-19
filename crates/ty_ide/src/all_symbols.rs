@@ -1,6 +1,7 @@
 use compact_str::CompactString;
 use rayon::prelude::*;
 use ruff_db::files::File;
+use ruff_text_size::TextRange;
 use ty_module_resolver::{Module, all_modules};
 use ty_project::{Db, parallel::ParallelIteratorExt};
 use ty_python_core::ProgramFile;
@@ -58,9 +59,10 @@ pub fn all_symbols<'db>(
             );
             let _entered = symbols_for_file_span.entered();
 
+            let module_name = name.as_str();
             let mut symbols = vec![];
-            if query.is_match_symbol_name(module.name(db)) {
-                symbols.push(AllSymbolInfo::from_module(db, module, file));
+            if query.is_match_symbol_name(module_name) {
+                symbols.push(AllSymbolInfo::from_module(module_name, module, file));
             }
             for (_, symbol) in symbols_for_file_global_only(db, program_file).search(query) {
                 // Test functions (starting with `test_`) in third-party
@@ -68,9 +70,9 @@ pub fn all_symbols<'db>(
                 if is_non_first_party && symbol.name.starts_with("test_") {
                     continue;
                 }
-                symbols.push(AllSymbolInfo::from_non_module_symbol(
-                    db,
-                    symbol.to_owned(),
+                symbols.push(AllSymbolInfo::from_module_member(
+                    module_name,
+                    symbol,
                     module,
                     file,
                 ));
@@ -83,14 +85,26 @@ pub fn all_symbols<'db>(
     merge::merge(db, results)
 }
 
+/// Information about a module member. We store its name as part of the qualified name
+/// so we can sort by both names without copying the member name or looking up the module.
+#[derive(Debug, Clone, PartialEq, Eq)]
+struct ModuleMember {
+    /// Byte offset of the dot separating the module and member names in `qualified`.
+    /// The indexed name for a dotted import can itself contain dots.
+    separator: usize,
+    kind: SymbolKind,
+    deprecated: bool,
+    imported_from: Option<ImportedFrom>,
+    name_range: TextRange,
+    full_range: TextRange,
+}
+
 /// A symbol found in the workspace and dependencies, including the
 /// file it was found in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AllSymbolInfo<'db> {
-    /// The symbol information.
-    ///
-    /// When absent, this implies the symbol is the module itself.
-    symbol: Option<SymbolInfo<'static>>,
+    /// The module member, or `None` if this symbol is the module itself.
+    member: Option<ModuleMember>,
     /// The fully qualified name of this symbol.
     qualified: CompactString,
     /// The module containing the symbol.
@@ -103,19 +117,25 @@ pub struct AllSymbolInfo<'db> {
 }
 
 impl<'db> AllSymbolInfo<'db> {
-    fn from_non_module_symbol(
-        db: &'_ dyn Db,
-        symbol: SymbolInfo<'static>,
+    fn from_module_member(
+        module_name: &str,
+        symbol: SymbolInfo<'_>,
         module: Module<'db>,
         file: File,
     ) -> AllSymbolInfo<'db> {
-        let qualified = compact_str::format_compact!(
-            "{module_name}.{name}",
-            module_name = module.name(db),
-            name = symbol.name,
-        );
+        let mut qualified = CompactString::with_capacity(module_name.len() + 1 + symbol.name.len());
+        qualified.push_str(module_name);
+        qualified.push('.');
+        qualified.push_str(&symbol.name);
         AllSymbolInfo {
-            symbol: Some(symbol),
+            member: Some(ModuleMember {
+                separator: module_name.len(),
+                kind: symbol.kind,
+                deprecated: symbol.deprecated,
+                imported_from: symbol.imported_from,
+                name_range: symbol.name_range,
+                full_range: symbol.full_range,
+            }),
             qualified,
             module,
             file,
@@ -123,23 +143,20 @@ impl<'db> AllSymbolInfo<'db> {
     }
 
     /// Creates a new symbol referencing an entire module.
-    fn from_module(db: &'_ dyn Db, module: Module<'db>, file: File) -> AllSymbolInfo<'db> {
+    fn from_module(module_name: &str, module: Module<'db>, file: File) -> AllSymbolInfo<'db> {
         AllSymbolInfo {
-            symbol: None,
-            qualified: module.name(db).as_str().into(),
+            member: None,
+            qualified: module_name.into(),
             module,
             file,
         }
     }
 
-    /// Returns the name of this symbol as it exists in a file.
-    ///
-    /// When absent, there is no concrete symbol in a module
-    /// somewhere. Instead, this represents importing a module.
-    /// In this case, if the caller needs a symbol name, they
-    /// should use `AllSymbolInfo::module().name()`.
+    /// Returns the member name, or `None` if this symbol is the module itself.
     pub fn name_in_file(&self) -> Option<&str> {
-        self.symbol.as_ref().map(|symbol| &*symbol.name)
+        self.member
+            .as_ref()
+            .map(|member| &self.qualified[member.separator + 1..])
     }
 
     /// Returns the fully qualified name for this symbol.
@@ -152,21 +169,35 @@ impl<'db> AllSymbolInfo<'db> {
         &self.qualified
     }
 
+    /// Returns the name matched against the query, which is the full
+    /// module name for modules and the member name otherwise.
+    fn name(&self) -> &str {
+        self.name_in_file().unwrap_or_else(|| self.qualified())
+    }
+
+    /// Returns the absolute name of the module exporting this symbol.
+    fn module_name(&self) -> &str {
+        match &self.member {
+            Some(member) => &self.qualified[..member.separator],
+            None => self.qualified(),
+        }
+    }
+
     /// Returns the "kind" of this symbol.
     ///
     /// The kind of a symbol in the context of auto-import is
     /// determined on a best effort basis. It may be imprecise
     /// in some cases, e.g., reporting a module as a variable.
     pub fn kind(&self) -> SymbolKind {
-        self.symbol
+        self.member
             .as_ref()
-            .map(|symbol| symbol.kind)
+            .map(|member| member.kind)
             .unwrap_or(SymbolKind::Module)
     }
 
     /// Returns whether this symbol has a `@deprecated` decorator.
     pub fn deprecated(&self) -> bool {
-        self.symbol.as_ref().is_some_and(|symbol| symbol.deprecated)
+        self.member.as_ref().is_some_and(|member| member.deprecated)
     }
 
     /// Returns the module this symbol is exported from.
@@ -186,16 +217,14 @@ impl<'db> AllSymbolInfo<'db> {
     ///
     /// This is only available for symbols that have been imported
     /// into `Self::module()` *and* are determined to be re-exports.
-    fn imported_from(&self) -> Option<&ImportedFrom> {
-        self.symbol
-            .as_ref()
-            .and_then(|symbol| symbol.imported_from.as_ref())
+    fn imported_from(&self) -> Option<&str> {
+        let import = self.member.as_ref()?.imported_from.as_ref()?;
+        Some(import.module_name().as_str())
     }
 }
 
 mod merge {
     use rustc_hash::FxHashSet;
-    use ty_module_resolver::ModuleName;
     use ty_project::Db;
 
     use super::AllSymbolInfo;
@@ -203,10 +232,8 @@ mod merge {
     /// This merges symbols within a package hierarchy, preferring symbols
     /// in the top-most module for a particular package.
     ///
-    /// The implementation works by identifying chains of symbols within
-    /// the same package that have the same name. The chain is formed
-    /// by metadata attached to the symbol indicating whether it is a
-    /// re-export, and if so, the module it is being re-exported from.
+    /// We follow chains of re-exports with the same name. Each re-export
+    /// records the module it was imported from.
     ///
     /// Here's a real example to gain some intuition. The `pandas`
     /// library, as of 2026-01-13, defines its `pandas.read_csv` function
@@ -220,7 +247,7 @@ mod merge {
     ///
     /// Ultimately, this is a heuristic, as the following points convey:
     ///
-    /// * One thing we specifically and intentionally do no handle here
+    /// * One thing we specifically and intentionally do not handle here
     ///   is the case where a symbol is re-exported under a different name.
     ///   We could adapt the logic here to deal with that, but at time of
     ///   writing (2026-01-13), it wasn't clear whether we actually want to
@@ -231,194 +258,101 @@ mod merge {
     ///   `AllSymbolInfo`. Then callers (like for completions) might just
     ///   choose to rank the redundant symbols much lower. But for now, we
     ///   just remove them entirely.
-    /// * Also, we only consider symbols within the same package hierarchy.
-    ///   For example, if `pandas` re-exports a symbol from `numpy`, then
-    ///   we include both, but do merge relevant information from the
-    ///   originating symbol into the re-export.
+    /// * If all re-exports are in other packages, we keep them all. For
+    ///   example, if only `pandas` re-exports a symbol from `numpy`, we
+    ///   include both and merge the original symbol's metadata into the
+    ///   re-export. If there's also a re-export in the original package,
+    ///   the shortest path there determines which deeper re-exports we
+    ///   drop across all packages.
     pub(super) fn merge<'db>(
         db: &'db dyn Db,
         mut symbols: Vec<AllSymbolInfo<'db>>,
     ) -> Vec<AllSymbolInfo<'db>> {
         symbols.sort_unstable_by(|s1, s2| cmp(db, s1, s2));
 
+        // Merge adjacent members with the same name. A module is never a
+        // re-export and ends the current group, even when its name matches.
         let mut group = Group::default();
-        let mut merged = Vec::with_capacity(symbols.len());
-        let mut it = symbols.into_iter().peekable();
-        while let Some(sym) = it.next() {
-            let Some(name) = sym.name_in_file() else {
-                merged.extend(group.merge(db));
-                group.clear();
-                // A symbol without a name in a file is just
-                // a module, and is never a re-export. So add
-                // it as-is without ceremony.
-                merged.push(sym);
-                continue;
-            };
-            // If the name matches our current group (when non-empty), then
-            // just add it and keep on collecting other symbols.
-            if group.name().is_some_and(|group_name| group_name == name) {
-                group.add(sym);
-                continue;
+        let mut remove = vec![false; symbols.len()];
+        let mut remaining = remove.as_mut_slice();
+        for members in symbols.chunk_by_mut(|a, b| {
+            a.name_in_file()
+                .is_some_and(|name| b.name_in_file() == Some(name))
+        }) {
+            let (flags, rest) = remaining.split_at_mut(members.len());
+            if members.len() > 1 {
+                group.merge(db, members, flags);
             }
-
-            // At this point, the symbol either doesn't
-            // match the group or the group is empty. So
-            // we know we're done with the group.
-            if !group.is_empty() {
-                merged.extend(group.merge(db));
-                group.clear();
-            }
-
-            // As an optimization, if we know there isn't
-            // an adjacent name or doesn't match this
-            // one, then we know this symbol will never
-            // be part of a group with size greater than 1.
-            if it
-                .peek()
-                .and_then(|sym| sym.name_in_file())
-                .map(|next_name| next_name != name)
-                .unwrap_or(true)
-            {
-                merged.push(sym);
-                continue;
-            }
-
-            // We know we're going to have a possibly
-            // interesting group to deal with at this point.
-            assert!(group.is_empty());
-            group.add(sym);
+            remaining = rest;
         }
-        merged.extend(group.merge(db));
 
-        // The above might change the ordering of the symbols,
-        // so re-sort them. If this ends up being a perf problem,
-        // the above code should be adapted to avoid changing
-        // the order. ---AG
-        merged.sort_unstable_by(|s1, s2| cmp(db, s1, s2));
-        merged
+        // Merging only changes the kind and deprecation status. The surviving
+        // symbols are still sorted by name, module, and file.
+        let mut remove = remove.into_iter();
+        symbols.retain(|_| !remove.next().expect("one flag per symbol"));
+        symbols
     }
 
-    /// A *candidate* group of symbols that may form a re-export chain.
+    /// Scratch space for a *candidate* group of symbols that may form a re-export chain.
     ///
-    /// Some, all or none of these symbols may get merged together.
+    /// The symbols share a name but may be unrelated. Some, all or none of these
+    /// symbols may get merged together.
+    ///
+    /// All indices are relative to the start of the group.
     #[derive(Default)]
-    struct Group<'db> {
-        /// Symbols that are not re-exports. i.e., The original
-        /// definitions.
-        origin: Vec<AllSymbolInfo<'db>>,
-        /// Symbols that are re-exports. i.e., Symbols that have
-        /// been introduced into scope via an `import` or
-        /// `from ... import` statement.
-        ///
-        /// Some, all or none of these may be a re-export from a
-        /// symbol in `origin`.
-        reexport: Vec<AllSymbolInfo<'db>>,
-        /// The `origin` symbols to keep. By default, we keep all
-        /// of them. If a re-export takes precedence (because it's
-        /// higher in the module hierarchy), then the corresponding
-        /// element here is set to `false`.
-        origin_keep: Vec<bool>,
-        /// The `reexport` symbols to keep.
-        reexport_keep: Vec<bool>,
-        /// The full set of re-exports discovered for a single
-        /// `origin` symbol.
-        all_reexports: FxHashSet<usize>,
-        /// A stack of module names to look for re-exports.
-        ///
-        /// This is used to avoid explicit recursion.
-        ///
-        /// Specifically, an entry in this stack implies that
-        /// we want to look for all symbols in `reexport` for
-        /// which the module it was *imported from* matches the
-        /// module name entry in this stack.
-        ///
-        /// This stack is bootstrapped with the name of the module
-        /// containing a symbol from `origin`. By looking for
-        /// all re-exports imported from its module name, and then
-        /// doing that recursively for each re-export, we find
-        /// the full set of re-exports for the original symbol.
-        stack: Vec<&'db ModuleName>,
+    struct Group {
+        /// Members introduced by an import.
+        reexports: Vec<usize>,
+        /// All direct and transitive re-exports of the current definition.
+        reachable: FxHashSet<usize>,
+        /// Members whose modules we still need to check for re-exports.
+        stack: Vec<usize>,
     }
 
-    impl<'db> Group<'db> {
-        /// Adds the given symbol to this group.
-        ///
-        /// # Panics
-        ///
-        /// When this group is non-empty, it is the caller's
-        /// responsibility to ensure that the symbol's base
-        /// name matches the base name of all other symbols
-        /// in this group.
-        fn add(&mut self, sym: AllSymbolInfo<'db>) {
-            assert!(
-                self.name().is_none_or(
-                    |name| name == sym.name_in_file().unwrap_or_else(|| sym.qualified())
-                ),
-                "expected name of symbol provided to match the name of other symbols in this group",
-            );
-            if sym.imported_from().is_none() {
-                self.origin.push(sym);
-                self.origin_keep.push(true);
-            } else {
-                self.reexport.push(sym);
-                self.reexport_keep.push(true);
+    impl Group {
+        /// Merge information into re-exports and mark redundant members for removal.
+        /// Even a redundant member can be part of another chain of re-exports.
+        fn merge(&mut self, db: &dyn Db, members: &mut [AllSymbolInfo<'_>], remove: &mut [bool]) {
+            self.reexports.clear();
+            for (i, member) in members.iter().enumerate() {
+                if member.imported_from().is_some() {
+                    self.reexports.push(i);
+                }
             }
-        }
+            if self.reexports.is_empty() {
+                return;
+            }
 
-        /// Clears state such that this group is
-        /// indistinguishable from an empty group.
-        fn clear(&mut self) {
-            self.origin.clear();
-            self.origin_keep.clear();
-            self.reexport.clear();
-            self.reexport_keep.clear();
-        }
+            for origin_index in 0..members.len() {
+                let origin = &members[origin_index];
+                if origin.imported_from().is_some() {
+                    continue;
+                }
+                self.find_reexports(members, origin_index);
+                if self.reachable.is_empty() {
+                    continue;
+                }
 
-        /// Possibly merge the symbols in this group and return them.
-        ///
-        /// The iterator returned may not contain all symbols in this group.
-        /// Some of them may have been dropped if they are considered redundant.
-        fn merge(&mut self, db: &'db dyn Db) -> impl Iterator<Item = AllSymbolInfo<'db>> {
-            for origin_index in 0..self.origin.len() {
-                self.populate_all_reexports(db, origin_index);
-
-                let origin = &self.origin[origin_index];
                 let origin_module_name = origin.module().name(db);
+                let kind = origin.kind();
+                let deprecated = origin.deprecated();
                 let top = origin_module_name.first_component();
                 let mut min_reexport_len = None;
                 #[expect(
                     clippy::iter_over_hash_type,
                     reason = "each re-export update is independent and the minimum is commutative"
                 )]
-                for &reexport_index in &self.all_reexports {
-                    let reexport = &mut self.reexport[reexport_index];
-                    // Merge the kind from the original symbol into the
-                    // reexported symbol. We do this unconditionally since
-                    // it is applicable in all cases, even when the symbols
-                    // are in different package hierarchies.
-                    //
-                    // The reason why we do this unconditionally is that
-                    // reexport symbols usually do not have a very specific
-                    // kind, and are typically just assigned a kind of
-                    // "variable." This is because the symbol extraction
-                    // reports these symbols as-is by inspecting import
-                    // statements and doesn't follow them to their original
-                    // definition to discover their "true" kind. But that's
-                    // exactly what we're doing here! We have the original
-                    // definition. So assign the kind from the original,
-                    // even when it crosses package hierarchies.
-                    if let (Some(origin_sym), &mut Some(ref mut reexport_sym)) =
-                        (&origin.symbol, &mut reexport.symbol)
-                    {
-                        reexport_sym.kind = origin_sym.kind;
-                        reexport_sym.deprecated = origin_sym.deprecated;
+                for &reexport_index in &self.reachable {
+                    let reexport = &mut members[reexport_index];
+                    // Symbol extraction doesn't follow imports, so a re-export often
+                    // looks like a variable. Propagate the original kind and deprecation
+                    // status even when the re-export is in another package.
+                    if let Some(reexport_member) = &mut reexport.member {
+                        reexport_member.kind = kind;
+                        reexport_member.deprecated = deprecated;
                     }
 
-                    // Now we want to find the shortest (in terms of
-                    // module components) len of all the re-exports.
-                    // This is in service of eliminating all re-exports
-                    // with a greater length, so we specifically don't
-                    // consider re-exports that cross a module boundary.
+                    // Only re-exports in the original package set the minimum depth.
                     let reexport_module_name = reexport.module().name(db);
                     if top != reexport_module_name.first_component() {
                         continue;
@@ -441,83 +375,38 @@ mod merge {
                 // are equivalent to the minimum length we found. This
                 // may include or exclude the original definition.
                 if origin_len > min_reexport_len {
-                    self.origin_keep[origin_index] = false;
+                    remove[origin_index] = true;
                 }
                 #[expect(
                     clippy::iter_over_hash_type,
-                    reason = "each re-export keep flag is updated independently"
+                    reason = "each re-export removal flag is updated independently"
                 )]
-                for &reexport_index in &self.all_reexports {
-                    let reexport = &self.reexport[reexport_index];
+                for &reexport_index in &self.reachable {
+                    let reexport = &members[reexport_index];
                     if reexport.module().name(db).components().count() > min_reexport_len {
-                        self.reexport_keep[reexport_index] = false;
-                    }
-                }
-            }
-
-            let origin = self
-                .origin
-                .drain(..)
-                .enumerate()
-                .filter(|&(i, _)| self.origin_keep[i])
-                .map(|(_, sym)| sym);
-            let reexport = self
-                .reexport
-                .drain(..)
-                .enumerate()
-                .filter(|&(i, _)| self.reexport_keep[i])
-                .map(|(_, sym)| sym);
-            origin.chain(reexport)
-        }
-
-        /// Populate `self.all_reexports` with indices into
-        /// `self.reexport` for all symbols that are a re-export
-        /// of `self.origin[origin_index]`. This includes the full
-        /// transitive closure of those symbols.
-        fn populate_all_reexports(&mut self, db: &'db dyn Db, origin_index: usize) {
-            self.all_reexports.clear();
-            self.stack.clear();
-            self.stack.push(self.origin[origin_index].module().name(db));
-            // We specifically do not use recursion here to avoid
-            // stack usage proportional to the size of a re-export
-            // chain in user provided code.
-            while let Some(module_name) = self.stack.pop() {
-                // Finds all of the symbols re-exported *directly from* `module_name`.
-                let reexports_for_module_name = self
-                    .reexport
-                    .iter()
-                    .enumerate()
-                    .filter(move |&(_, sym)| {
-                        sym.imported_from().unwrap().module_name() == module_name
-                    })
-                    .map(|(i, _)| i);
-                // Now find, recursively, all symbols that
-                // are re-exports of the re-exports (being
-                // careful not to repeat work).
-                for i in reexports_for_module_name {
-                    if self.all_reexports.insert(i) {
-                        self.stack.push(self.reexport[i].module().name(db));
+                        remove[reexport_index] = true;
                     }
                 }
             }
         }
 
-        /// Returns true when this group is empty.
-        fn is_empty(&self) -> bool {
-            self.origin.is_empty() && self.reexport.is_empty()
-        }
+        /// Follow chains of re-exports from the original definition. Use an
+        /// explicit stack since the length of a chain depends on user code.
+        fn find_reexports(&mut self, members: &[AllSymbolInfo<'_>], origin: usize) {
+            self.reachable.clear();
 
-        /// Returns the base symbol name for this group.
-        ///
-        /// Callers must ensure that all symbols in this
-        /// group have the same base name.
-        ///
-        /// This returns `None` if and only if this group is empty.
-        fn name(&self) -> Option<&str> {
-            self.origin
-                .first()
-                .or_else(|| self.reexport.first())
-                .map(|sym| sym.name_in_file().unwrap_or_else(|| sym.qualified()))
+            // Starting from the original definition, find all members of this group
+            // imported directly from its module. Repeat for each newly discovered
+            // re-export until we've found all transitive re-exports.
+            self.stack.push(origin);
+            while let Some(index) = self.stack.pop() {
+                let module = members[index].module_name();
+                for &i in &self.reexports {
+                    if members[i].imported_from() == Some(module) && self.reachable.insert(i) {
+                        self.stack.push(i);
+                    }
+                }
+            }
         }
     }
 
@@ -526,27 +415,10 @@ mod merge {
         sym1: &'a AllSymbolInfo<'_>,
         sym2: &'a AllSymbolInfo<'_>,
     ) -> std::cmp::Ordering {
-        let name1 = sym1
-            .name_in_file()
-            .unwrap_or_else(|| sym1.module().name(db).as_str());
-        let name2 = sym2
-            .name_in_file()
-            .unwrap_or_else(|| sym2.module().name(db).as_str());
-        let ord = name1.cmp(name2);
-        if !ord.is_eq() {
-            return ord;
-        }
-
-        let mod1 = sym1.module().name(db).as_str();
-        let mod2 = sym2.module().name(db).as_str();
-        let ord = mod1.cmp(mod2);
-        if !ord.is_eq() {
-            return ord;
-        }
-
-        let path1 = sym1.file.path(db).as_str();
-        let path2 = sym2.file.path(db).as_str();
-        path1.cmp(path2)
+        sym1.name()
+            .cmp(sym2.name())
+            .then_with(|| sym1.module_name().cmp(sym2.module_name()))
+            .then_with(|| sym1.file.path(db).as_str().cmp(sym2.file.path(db).as_str()))
     }
 }
 
@@ -704,11 +576,11 @@ def zqzqzq():
             test.program_file(test.cursor.file),
             &QueryPattern::fuzzy("zqzqzq"),
         );
-        let symbol = symbols
+        let member = symbols
             .iter()
-            .find_map(|info| info.symbol.as_ref())
-            .expect("wildcard-imported symbol");
-        assert_eq!(symbol.full_range, symbol.name_range);
+            .find_map(|info| info.member.as_ref())
+            .expect("wildcard-imported member");
+        assert_eq!(member.full_range, member.name_range);
     }
 
     /// This tests that when we have multiple re-exports
@@ -1111,32 +983,13 @@ def test_helper_xyzxyzxyz():
                 return "No symbols found".to_string();
             }
 
-            self.render_diagnostics(symbols.into_iter().map(|symbol_info| AllSymbolDiagnostic {
-                db: &self.db,
-                symbol_info,
-            }))
+            self.render_diagnostics(symbols)
         }
     }
 
-    struct AllSymbolDiagnostic<'db> {
-        db: &'db dyn Db,
-        symbol_info: AllSymbolInfo<'db>,
-    }
-
-    impl IntoDiagnostic for AllSymbolDiagnostic<'_> {
+    impl IntoDiagnostic for AllSymbolInfo<'_> {
         fn into_diagnostic(self) -> Diagnostic {
-            let symbol_kind_str = self.symbol_info.kind().to_string();
-
-            let info_text = format!(
-                "{} {}",
-                symbol_kind_str,
-                self.symbol_info.name_in_file().unwrap_or_else(|| self
-                    .symbol_info
-                    .module()
-                    .name(self.db)
-                    .as_str())
-            );
-
+            let info_text = format!("{} {}", self.kind().to_string(), self.name());
             let sub = SubDiagnostic::new(SubDiagnosticSeverity::Info, info_text);
 
             let mut main = Diagnostic::new(
@@ -1145,9 +998,9 @@ def test_helper_xyzxyzxyz():
                 "AllSymbolInfo".to_string(),
             );
 
-            let mut span = Span::from(self.symbol_info.file());
-            if let Some(ref symbol) = self.symbol_info.symbol {
-                span = span.with_range(symbol.name_range);
+            let mut span = Span::from(self.file());
+            if let Some(ref member) = self.member {
+                span = span.with_range(member.name_range);
             }
             main.annotate(Annotation::primary(span));
             main.sub(sub);

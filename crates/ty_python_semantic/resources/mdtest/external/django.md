@@ -258,6 +258,8 @@ def _(ebook: Ebook, review: Review):
     reveal_type(ebook.book_id)  # revealed: UUID
     reveal_type(ebook.pk)  # revealed: UUID
     ebook.pk = ebook.book_id
+    ebook.pk = models.F("book_id")
+    ebook.book_id = 42  # error: [invalid-assignment]
     ebook.pk = ebook.book  # error: [invalid-assignment]
     ebook.id  # error: [missing-attribute]
 
@@ -308,6 +310,7 @@ def _(review: EbookReview):
     reveal_type(review.ebook)  # revealed: Ebook
     reveal_type(review.ebook_id)  # revealed: UUID
     reveal_type(review.pk)  # revealed: UUID
+    review.ebook_id = str(review.ebook_id)
 ```
 
 ## Foreign key IDs
@@ -338,8 +341,23 @@ def _(book: Book):
     book.author = None  # error: [invalid-assignment]
 ```
 
-A `ForeignKey` adds a reverse accessor to the related model. By default, its name is the lowercase
-source model name followed by `_set`. The `related_name` parameter overrides this name:
+The ID accepts the target field's input types. Only a nullable relation accepts `None`, even though
+Django lets us reset an author's automatic primary key to `None`.
+
+```py
+def _(book: Book):
+    book.author_id = "1"
+    book.author_id = models.F("author_id")
+    book.author_id = book.author  # error: [invalid-assignment]
+    book.author_id = None  # error: [invalid-assignment]
+
+    book.editor_id = None
+    book.editor_id = object()  # error: [invalid-assignment]
+```
+
+A `ForeignKey` adds a [reverse accessor](django_reverse_relations.md) to the related model. By
+default, its name is the lowercase source model name followed by `_set`. The `related_name`
+parameter overrides this name:
 
 ```py
 def _(author: Author):
@@ -362,6 +380,28 @@ def _(author: Author):
     author.review_set  # error: [missing-attribute]
 ```
 
+### Inherited foreign key ID annotation
+
+An explicit annotation on a base class determines the type of the foreign key ID for both reads and
+writes.
+
+```py
+from django.db import models
+
+class Author(models.Model):
+    pass
+
+class BookAnnotations:
+    author_id: int
+
+class Book(BookAnnotations, models.Model):
+    author = models.ForeignKey("Author", on_delete=models.CASCADE)
+
+def _(book: Book):
+    reveal_type(book.author_id)  # revealed: int
+    book.author_id = "1"  # error: [invalid-assignment]
+```
+
 ### Custom primary key
 
 The type of `<field>_id` follows the related model's primary key, which need not be an integer:
@@ -373,25 +413,28 @@ class Book(models.Model):
     isbn = models.CharField(max_length=13, primary_key=True)
 
 class Review(models.Model):
-    book = models.ForeignKey(Book, on_delete=models.CASCADE)
+    book = models.ForeignKey(Book, on_delete=models.SET_NULL, null=True)
 
 def _(review: Review):
-    reveal_type(review.book)  # revealed: Book
+    reveal_type(review.book)  # revealed: Book | None
 
-    reveal_type(review.book_id)  # revealed: str
+    reveal_type(review.book_id)  # revealed: str | None
+    review.book_id = 123
+    review.book_id = None
 ```
 
 ### Explicit target field
 
 With `to_field`, `<field>_id` contains the value of that field instead of the primary key. In the
-following example, the foreign key refers to the `isbn` field, not to `Book`'s primary key (`id`):
+following example, the foreign key refers to the nullable `isbn` field. Every review must reference
+a book, so `review.book_id` cannot be `None`.
 
 ```py
 from django.db import models
 
 class Book(models.Model):
-    id = models.IntegerField(primary_key=True)
-    isbn = models.CharField(max_length=13, unique=True)
+    id = models.UUIDField(primary_key=True)
+    isbn = models.CharField(max_length=13, unique=True, null=True)
 
 class Review(models.Model):
     book = models.ForeignKey(Book, to_field="isbn", on_delete=models.CASCADE)
@@ -400,6 +443,8 @@ def _(review: Review):
     reveal_type(review.book)  # revealed: Book
 
     reveal_type(review.book_id)  # revealed: str
+    review.book_id = 123
+    review.book_id = None  # error: [invalid-assignment]
 ```
 
 ## Choices

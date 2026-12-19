@@ -28,7 +28,7 @@ use ty_python_semantic::{
 #[derive(Clone)]
 pub(crate) struct Db {
     storage: salsa::Storage<Self>,
-    files: Files,
+    files: Arc<Files>,
     system: MdtestSystem,
     vendored: VendoredFileSystem,
     settings: Option<Settings>,
@@ -46,7 +46,7 @@ impl Db {
                 }
             }))),
             vendored,
-            files: Files::default(),
+            files: Arc::default(),
             settings: None,
         };
 
@@ -394,6 +394,8 @@ fn mdtest_rule_selection(rules: Option<&Rules>, required_rule: Option<&str>) -> 
         "unsound-return",
         "unsound-yield",
         "redundant-condition-strict",
+        // This opt-in rule would report diagnostics on many unrelated match tests.
+        "non-exhaustive-match",
     ];
 
     let registry = mdtest_lint_registry();

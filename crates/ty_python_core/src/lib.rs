@@ -21,6 +21,7 @@ use salsa::plumbing::AsId;
 use smallvec::SmallVec;
 use ty_module_resolver::ModuleName;
 
+use crate::ast_node_ref::AstNodeRef;
 use crate::frozen::{FrozenMap, FrozenSet};
 use crate::place::ScopedPlaceId;
 pub use crate::statement::{Statement, StatementNodeKey};
@@ -32,6 +33,7 @@ use expression::Expression;
 use member::ScopedMemberId;
 use narrowing_constraints::ScopedNarrowingConstraint;
 pub use place::{PlaceExprRef, PlaceTable};
+use predicate::PatternPredicate;
 pub use reachability_constraints::ReachabilityConstraintsBuilder;
 pub use scope::FileScopeId;
 use scope::{NodeWithScopeKey, NodeWithScopeRef, Scope, ScopeId, ScopeKind, ScopeLaziness};
@@ -308,6 +310,9 @@ pub struct SemanticIndex<'db> {
     /// Map from a standalone expression to its [`Expression`] ingredient.
     expressions_by_node: FxHashMap<ExpressionNodeKey, Expression<'db>>,
 
+    /// Map from a match subject to the predicate for its last case.
+    match_patterns_by_subject: FrozenMap<ExpressionNodeKey, PatternPredicate<'db>>,
+
     /// Map from an unpacking target to its [`unpack::Unpack`] ingredient.
     unpacks_by_target: FrozenMap<ExpressionNodeKey, unpack::Unpack<'db>>,
 
@@ -354,8 +359,8 @@ pub struct SemanticIndex<'db> {
     /// List of all semantic syntax errors in this file.
     semantic_syntax_errors: Vec<SemanticSyntaxError>,
 
-    /// Set of all generator functions in this file.
-    generator_functions: FrozenSet<FileScopeId>,
+    /// The `yield` and `yield from` expressions in each generator function.
+    yield_expressions: FrozenMap<FileScopeId, Box<[AstNodeRef<ast::Expr>]>>,
 
     /// Set of all asynchronous comprehensions in this file.
     async_comprehensions: FrozenSet<FileScopeId>,
@@ -498,6 +503,11 @@ impl<'db> SemanticIndex<'db> {
     #[track_caller]
     pub fn expression_scope(&self, expression: &impl HasTrackedScope) -> &Scope {
         &self.scopes[self.expression_scope_id(expression)]
+    }
+
+    /// Returns the `yield` and `yield from` expressions belonging to this function scope.
+    pub fn yield_expressions(&self, scope: FileScopeId) -> &[AstNodeRef<ast::Expr>] {
+        self.yield_expressions.get(&scope).map_or(&[], Box::as_ref)
     }
 
     /// Returns the [`Scope`] with the given id.
@@ -709,6 +719,17 @@ impl<'db> SemanticIndex<'db> {
         AncestorsIter::new(&self.scopes, scope)
     }
 
+    /// Returns whether `scope` executes eagerly relative to `enclosing_scope`.
+    ///
+    /// `enclosing_scope` must be `scope` itself or one of its ancestors. A scope always runs
+    /// eagerly relative to itself. A class body inside a function runs eagerly relative to
+    /// the function, but lazily relative to the module.
+    pub fn is_eager_relative_to(&self, scope: FileScopeId, enclosing_scope: FileScopeId) -> bool {
+        self.ancestor_scopes(scope)
+            .take_while(|(id, _)| *id != enclosing_scope)
+            .all(|(_, scope)| scope.is_eager())
+    }
+
     /// Returns an iterator over ancestors of `scope` that are visible for name resolution,
     /// starting with `scope` itself. An enclosing class is visible through annotation scopes.
     ///
@@ -815,6 +836,14 @@ impl<'db> SemanticIndex<'db> {
             .copied()
     }
 
+    /// Returns the last case predicate for a match subject, if the match has any cases.
+    pub fn last_match_pattern(
+        &self,
+        subject: impl Into<ExpressionNodeKey>,
+    ) -> Option<PatternPredicate<'db>> {
+        self.match_patterns_by_subject.get(&subject.into()).copied()
+    }
+
     /// Returns the [`unpack::Unpack`] ingredient for an unpacking target, if any.
     pub fn try_unpack(&self, target: impl Into<ExpressionNodeKey>) -> Option<unpack::Unpack<'db>> {
         self.unpacks_by_target.get(&target.into()).copied()
@@ -848,7 +877,7 @@ impl<'db> SemanticIndex<'db> {
     /// Returns the id of the scope that the node identified by `key` creates.
     ///
     /// This is useful when you have a [`NodeWithScopeKey`] constructed from an
-    /// [`AstNodeRef`](crate::ast_node_ref::AstNodeRef) and want to avoid loading
+    /// [`AstNodeRef`] and want to avoid loading
     /// the parsed module just to look up the scope.
     pub fn node_scope_by_key(&self, key: NodeWithScopeKey) -> FileScopeId {
         self.scopes_by_node[&key]
@@ -873,29 +902,23 @@ impl<'db> SemanticIndex<'db> {
         expr: PlaceExprRef,
         nested_scope: FileScopeId,
     ) -> EnclosingSnapshotResult<'_, 'db> {
-        for (ancestor_scope_id, ancestor_scope) in self.ancestor_scopes(nested_scope) {
-            if ancestor_scope_id == enclosing_scope {
-                break;
-            }
-            if !ancestor_scope.is_eager() {
-                if let PlaceExprRef::Symbol(symbol) = expr
-                    && let Some(place_id) =
-                        self.place_tables[enclosing_scope].symbol_id(symbol.name())
-                {
-                    let key = EnclosingSnapshotKey {
-                        enclosing_scope,
-                        enclosing_place: place_id.into(),
-                        nested_scope,
-                        nested_laziness: ScopeLaziness::Lazy,
-                    };
-                    if let Some(id) = self.enclosing_snapshots.get(&key) {
-                        return self
-                            .use_def_map(db, enclosing_scope)
-                            .enclosing_snapshot(*id, key.nested_laziness);
-                    }
+        if !self.is_eager_relative_to(nested_scope, enclosing_scope) {
+            if let PlaceExprRef::Symbol(symbol) = expr
+                && let Some(place_id) = self.place_tables[enclosing_scope].symbol_id(symbol.name())
+            {
+                let key = EnclosingSnapshotKey {
+                    enclosing_scope,
+                    enclosing_place: place_id.into(),
+                    nested_scope,
+                    nested_laziness: ScopeLaziness::Lazy,
+                };
+                if let Some(id) = self.enclosing_snapshots.get(&key) {
+                    return self
+                        .use_def_map(db, enclosing_scope)
+                        .enclosing_snapshot(*id, key.nested_laziness);
                 }
-                return EnclosingSnapshotResult::NoLongerInEagerContext;
             }
+            return EnclosingSnapshotResult::NoLongerInEagerContext;
         }
         let Some(place_id) = self.place_tables[enclosing_scope].place_id(expr) else {
             return EnclosingSnapshotResult::NotFound;
@@ -1689,10 +1712,19 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
 
     #[test_case("test.py")]
     #[test_case("test.pyi")]
-    fn stub_layouts_preserve_type_checking_ranges(path: &str) {
+    fn stub_layouts_preserve_scopes_and_type_checking_ranges(path: &str) {
         let TestCase { db, file } = test_case_with_path(
             path,
-            "from typing import TYPE_CHECKING\nif TYPE_CHECKING:\n    def f(): 'doc'; pass; ...\n    def g(): ...; pass\ndef h(): 'doc'",
+            "
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    def f(): 'doc'; pass; ...
+    def g(): ...; pass
+
+def h(): 'doc'
+def i(): 'doc'; pass; ...; ...
+",
         );
         let file = program_file(&db, file);
         let index = semantic_index(&db, file);
@@ -1704,6 +1736,7 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
             (&block.body[0], true),
             (&block.body[1], true),
             (&module.suite()[2], false),
+            (&module.suite()[3], false),
         ] {
             let ast::Stmt::FunctionDef(function) = stmt else {
                 panic!("expected a function");
@@ -1711,6 +1744,9 @@ def f(a: str, /, b: str, c: int = 1, *args, d: int = 2, **kwargs):
             let scope = index.node_scope(NodeWithScopeRef::Function(function));
             let mut reference = Box::new(UseDefMapBuilder::new(ScopeKind::Function));
             for statement in &function.body {
+                if let ast::Stmt::Expr(expr) = statement {
+                    assert_eq!(index.expression_scope_id(expr.value.as_ref()), scope);
+                }
                 reference.record_range_reachability(statement.range(), guarded);
             }
             assert_eq!(

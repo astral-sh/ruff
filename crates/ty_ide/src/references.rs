@@ -565,7 +565,7 @@ fn collect_fixture_reference_roots<'db>(
             fixture_exposures_for_definition(db, source)
                 .iter()
                 .filter(|source_exposure| {
-                    source_exposure.fixture() == exposure.fixture()
+                    source_exposure.fixture(db) == exposure.fixture(db)
                         && source_exposure.name() == exposure.name()
                 })
         {
@@ -624,6 +624,11 @@ impl<'a> SourceOrderVisitor<'a> for LocalReferencesFinder<'a> {
                 let kind = OccurrenceKind::from(attr_expr.ctx);
                 self.check_identifier(&attr_expr.attr, kind);
             }
+            // A standalone string cannot be an annotation or a slot name. Skipping it avoids
+            // inferring the enclosing scope when a docstring mentions the target.
+            AnyNodeRef::StmtExpr(stmt) if stmt.value.is_string_literal_expr() => {
+                return TraversalSignal::Skip;
+            }
             AnyNodeRef::StmtFunctionDef(func) => {
                 self.check_declaration_identifier(&func.name);
             }
@@ -664,7 +669,7 @@ impl<'a> SourceOrderVisitor<'a> for LocalReferencesFinder<'a> {
                 }
             }
             AnyNodeRef::PatternMatchMapping(pattern_mapping) => {
-                if let Some(rest_name) = &pattern_mapping.rest {
+                if let Some(rest_name) = pattern_mapping.find_rest() {
                     self.check_binding_identifier(rest_name);
                 }
             }

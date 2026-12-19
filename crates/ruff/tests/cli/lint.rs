@@ -1441,7 +1441,9 @@ fn rule_category_selector_cli_preview_enabled() -> Result<()> {
     exit_code: 1
     ----- stdout -----
     test.py:1:1: assert: Use of `assert` detected
-    Found 1 error.
+    test.py:1:1: missing-copyright-notice: Missing copyright notice at top of file
+    test.py:1:1: undocumented-public-module: Missing docstring in public module
+    Found 3 errors.
 
     ----- stderr -----
     ");
@@ -4441,7 +4443,7 @@ fn script_with_tool_ruff_uses_inline_rules() -> Result<()> {
             r"
                 # /// script
                 # [tool.ruff.lint]
-                # ignore = ['F821']
+                # ignore = ['undefined-name']
                 # ///
                 print(missing)
             ",
@@ -5943,12 +5945,12 @@ fn default_rules() -> Result<()> {
     	unnecessary-literal-within-tuple-call (C409),
     	unnecessary-literal-within-list-call (C410),
     	unnecessary-list-call (C411),
-    	unnecessary-call-around-sorted (C413),
+    	unnecessary-list-call-around-sorted (C413),
     	unnecessary-double-cast-or-process (C414),
     	unnecessary-subscript-reversal (C415),
     	unnecessary-map (C417),
     	unnecessary-literal-within-dict-call (C418),
-    	unnecessary-comprehension-in-call (C419),
+    	unnecessary-comprehension-in-any-or-all (C419),
     	call-datetime-today (DTZ002),
     	call-datetime-utcnow (DTZ003),
     	call-datetime-utcfromtimestamp (DTZ004),

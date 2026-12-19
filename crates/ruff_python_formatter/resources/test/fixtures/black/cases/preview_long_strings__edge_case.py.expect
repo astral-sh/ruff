@@ -96,3 +96,13 @@ msg += (
     " hereeeeeeee"
 )
 msg += "This long string should not be split at any point ever since it is just righttt"
+# Unsplittable strings in call/collection should not get extra parentheses (issue #3466)
+f(
+    f"longstringwithnospacesinthestringbitbutwithspacesintheformattyfstringbithere{ 1 }",
+)
+f(
+    "l ongstringwithnospacesinthestringbitbutwithspacesintheformattyfstringbitherelollol",
+)
+[
+    f"longstringwithnospacesinthestringbitbutwithspacesintheformattyfstringbithere{ 1 }",
+]

@@ -1,4 +1,6 @@
 use std::any::Any;
+#[cfg(target_family = "wasm")]
+use std::sync::Once;
 
 use js_sys::{Error, JsString};
 use ruff_db::Db as _;
@@ -39,20 +41,26 @@ pub fn version() -> String {
         .to_string()
 }
 
-/// Perform global constructor initialization.
+/// Runs global constructors once per WebAssembly instance.
 #[cfg(target_family = "wasm")]
 #[expect(unsafe_code)]
 pub fn before_main() {
+    static INIT: Once = Once::new();
+
+    // SAFETY: The WebAssembly linker synthesizes this function with the C ABI
+    // and no parameters or return value.
     unsafe extern "C" {
         fn __wasm_call_ctors();
     }
 
-    // Salsa uses the `inventory` crate, which registers global constructors that may need to be
-    // called explicitly on WASM. See <https://github.com/dtolnay/inventory/blob/master/src/lib.rs#L105>
-    // for details.
-    unsafe {
-        __wasm_call_ctors();
-    }
+    // Salsa's `inventory` registrations can require explicit initialization on WebAssembly.
+    // See <https://docs.rs/inventory/#webassembly-and-constructors>.
+    INIT.call_once(|| {
+        // SAFETY: Startup and tests share this guard. The linker can also run
+        // constructors automatically, so linked constructors must tolerate
+        // repeated calls, as `inventory`'s constructors do.
+        unsafe { __wasm_call_ctors() }
+    });
 }
 
 #[cfg(not(target_family = "wasm"))]

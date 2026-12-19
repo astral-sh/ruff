@@ -359,6 +359,7 @@ pub fn walk_decorator<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, decorator: &
     visitor.visit_expr(&decorator.expression);
 }
 
+#[inline]
 pub fn walk_expr<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, expr: &'a Expr) {
     match expr {
         Expr::BoolOp(ast::ExprBoolOp {
@@ -762,11 +763,12 @@ pub fn walk_pattern<'a, V: Visitor<'a> + ?Sized>(visitor: &mut V, pattern: &'a P
                 visitor.visit_pattern(pattern);
             }
         }
-        Pattern::MatchMapping(ast::PatternMatchMapping { keys, patterns, .. }) => {
-            for expr in keys {
-                visitor.visit_expr(expr);
+        Pattern::MatchMapping(mapping) => {
+            // CPython evaluates all keys in a mapping pattern before matching any of its values.
+            for (key, _) in mapping.key_pattern_pairs() {
+                visitor.visit_expr(key);
             }
-            for pattern in patterns {
+            for (_, pattern) in mapping.key_pattern_pairs() {
                 visitor.visit_pattern(pattern);
             }
         }
@@ -792,11 +794,12 @@ pub fn walk_pattern_arguments<'a, V: Visitor<'a> + ?Sized>(
     visitor: &mut V,
     pattern_arguments: &'a PatternArguments,
 ) {
-    for pattern in &pattern_arguments.patterns {
-        visitor.visit_pattern(pattern);
-    }
-    for keyword in &pattern_arguments.keywords {
-        visitor.visit_pattern_keyword(keyword);
+    // In valid class patterns, positional patterns always precede keyword patterns.
+    for item in &pattern_arguments.items {
+        match item {
+            ast::PatternOrKeyword::Pattern(pattern) => visitor.visit_pattern(pattern),
+            ast::PatternOrKeyword::Keyword(keyword) => visitor.visit_pattern_keyword(keyword),
+        }
     }
 }
 

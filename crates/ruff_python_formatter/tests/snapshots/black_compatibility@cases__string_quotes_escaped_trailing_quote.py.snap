@@ -1,0 +1,62 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/string_quotes_escaped_trailing_quote.py
+---
+## Input
+
+```python
+# Regression test for quote normalisation of triple-quoted strings whose body
+# already ends in an escaped double quote.
+x = '''\'''\"'''
+y = b'''\'''\"'''
+z = '''a\"'''
+# Here the backslashes escape each other, so the trailing quote is bare and
+# escaping it would add an escape - the original quotes are kept.
+w = '''\\"'''
+v = '''a"'''
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -1,7 +1,7 @@
+ # Regression test for quote normalisation of triple-quoted strings whose body
+ # already ends in an escaped double quote.
+-x = """'''\""""
+-y = b"""'''\""""
++x = """\'''\""""
++y = b"""\'''\""""
+ z = """a\""""
+ # Here the backslashes escape each other, so the trailing quote is bare and
+ # escaping it would add an escape - the original quotes are kept.
+```
+
+## Ruff Output
+
+```python
+# Regression test for quote normalisation of triple-quoted strings whose body
+# already ends in an escaped double quote.
+x = """\'''\""""
+y = b"""\'''\""""
+z = """a\""""
+# Here the backslashes escape each other, so the trailing quote is bare and
+# escaping it would add an escape - the original quotes are kept.
+w = '''\\"'''
+v = '''a"'''
+```
+
+## Black Output
+
+```python
+# Regression test for quote normalisation of triple-quoted strings whose body
+# already ends in an escaped double quote.
+x = """'''\""""
+y = b"""'''\""""
+z = """a\""""
+# Here the backslashes escape each other, so the trailing quote is bare and
+# escaping it would add an escape - the original quotes are kept.
+w = '''\\"'''
+v = '''a"'''
+```

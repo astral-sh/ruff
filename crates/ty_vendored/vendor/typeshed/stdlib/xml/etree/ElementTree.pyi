@@ -33,6 +33,7 @@ and convert it to and from XML.
 
 """
 
+import builtins
 import sys
 from _collections_abc import dict_keys
 from _typeshed import FileDescriptorOrPath, ReadableBuffer, SupportsRead, SupportsWrite
@@ -149,7 +150,11 @@ class Element(Generic[_Tag]):
     tail: str | None
     """A string of text directly after the end tag, or None"""
 
-    def __init__(self, tag: _Tag, attrib: dict[str, str] = {}, **extra: str) -> None: ...
+    if sys.version_info >= (3, 15):
+        def __init__(self, tag: _Tag, attrib: dict[str, str] | builtins.frozendict[str, str] = {}, **extra: str) -> None: ...
+    else:
+        def __init__(self, tag: _Tag, attrib: dict[str, str] = {}, **extra: str) -> None: ...
+
     def append(self, subelement: Element[Any], /) -> None: ...
     def clear(self) -> None: ...
     def extend(self, elements: Iterable[Element[Any]], /) -> None: ...

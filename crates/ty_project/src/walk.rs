@@ -51,26 +51,46 @@ impl<'a> ProjectFilesFilter<'a> {
     ) -> Option<CheckPathMatch> {
         match mode {
             GlobFilterCheckMode::TopDown | GlobFilterCheckMode::WalkRoot => {
-                Some(CheckPathMatch::Partial)
+                return Some(CheckPathMatch::Partial);
             }
-            GlobFilterCheckMode::Adhoc => {
-                self.included_paths
-                    .iter()
-                    .filter_map(|included_path| {
-                        if let Ok(relative_path) = path.strip_prefix(included_path) {
-                            // Exact matches are always included, unless forced to exclude
-                            if relative_path.as_str().is_empty() && !self.force_exclude {
-                                Some(CheckPathMatch::Full)
-                            } else {
-                                Some(CheckPathMatch::Partial)
-                            }
-                        } else {
-                            None
-                        }
-                    })
-                    .max()
+            GlobFilterCheckMode::Adhoc => {}
+        }
+
+        let roots = self.included_paths;
+        if let [root] = roots {
+            let relative = path.strip_prefix(root).ok()?;
+            return Some(if relative.as_str().is_empty() && !self.force_exclude {
+                CheckPathMatch::Full
+            } else {
+                CheckPathMatch::Partial
+            });
+        }
+
+        // An exact match takes precedence over an included parent directory.
+        let earlier = match roots.binary_search_by(|root| root.as_path().cmp(path)) {
+            Ok(_) if !self.force_exclude => return Some(CheckPathMatch::Full),
+            Ok(_) => return Some(CheckPathMatch::Partial),
+            Err(i) => &roots[..i],
+        };
+
+        // A directory sorts before all its descendants. For non-overlapping roots,
+        // only the root immediately before `path` can contain it.
+        let (previous, mut candidates) = earlier.split_last()?;
+        if path.starts_with(previous) {
+            return Some(CheckPathMatch::Partial);
+        }
+
+        // With roots `a` and `a/b`, the predecessor of `a/c` is `a/b`, but `a` covers both.
+        // Each successive ancestor sorts before the last, so we can narrow the search
+        // to the roots before the last insertion point.
+        for ancestor in path.ancestors().skip(1) {
+            match candidates.binary_search_by(|root| root.as_path().cmp(ancestor)) {
+                Ok(_) => return Some(CheckPathMatch::Partial),
+                Err(0) => break,
+                Err(i) => candidates = &candidates[..i],
             }
         }
+        None
     }
 
     /// Returns `true` if a file is part of the project and included in the paths to check.
@@ -117,7 +137,7 @@ impl<'a> ProjectFilesFilter<'a> {
     }
 }
 
-#[derive(Copy, Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
 enum CheckPathMatch {
     /// The path is under a check path or is a check path subject to `--force-exclude`.
     Partial,

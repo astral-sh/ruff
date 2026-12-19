@@ -3176,6 +3176,13 @@ def nested_sequence_pattern_is_exhaustive(
             pass
         case _:
             assert_never(value)
+
+def tuple_with_gradual_element(value: int | tuple[str, list[Any]]) -> None:
+    match value:
+        case tuple((str(), _)):
+            pass
+        case _:
+            reveal_type(value)  # revealed: int
 ```
 
 ## Sequence exhaustiveness
@@ -3810,6 +3817,30 @@ def guard_with_changing_flag(value: int | str, again: bool) -> None:
                 reveal_type(remaining)  # revealed: int | str
                 value = remaining
                 flag = True
+```
+
+The guard reads `prev`, which a later case also binds. Every assignment to `prev` is a string, so
+the guard always succeeds and the final capture excludes integers.
+
+```py
+def guard_with_later_capture(x: int | str) -> None:
+    prev = ""
+    while x and not prev:
+        match x:
+            case int() if prev is not None:  # error: [redundant-condition-strict] "always true"
+                return
+            case "a":
+                return
+            case "b":
+                return
+            case "c":
+                return
+            case "d" as prev:
+                continue
+            case "e":
+                return
+            case x:
+                prev = x.upper()
 ```
 
 ## Value patterns

@@ -11,7 +11,9 @@ use ty_project::metadata::python_version::SupportedPythonVersion;
 
 mod ty_shared;
 
-use ty_shared::{Case, setup_micro_case, setup_micro_case_inner, setup_rayon};
+use ty_shared::{
+    Case, MicroCaseOptions, setup_micro_case, setup_micro_case_with_options, setup_rayon,
+};
 
 fn setup_micro_case_venv(name: &str, dependencies: &[&str]) -> PathBuf {
     let cache_dir = get_project_cache_dir(name).expect("Failed to get cache directory");
@@ -560,6 +562,47 @@ fn benchmark_many_upper_bound_callbacks(criterion: &mut Criterion) {
     });
 }
 
+/// Each identity callback relates its input to its output, but the callbacks are independent
+/// of one another and of `W`. Taking the Cartesian product of their declared choices gives
+/// 64, 256, and 1,024 combinations for three, four, and five callbacks respectively.
+fn benchmark_independent_constrained_callbacks(criterion: &mut Criterion) {
+    setup_rayon();
+
+    for callbacks in 3..=5 {
+        let typevars = (0..callbacks)
+            .map(|i| format!("T{i}: (int, str, bytes, tuple[()]), R{i}"))
+            .join(", ");
+        let parameters = (0..callbacks)
+            .map(|i| format!("cb{i}: Callable[[T{i}], R{i}]"))
+            .join(", ");
+        let arguments = std::iter::repeat_n("identity", callbacks).join(", ");
+        let code = format!(
+            "
+            from collections.abc import Callable
+
+            def identity[T](x: T) -> T:
+                return x
+
+            def wrap[W, {typevars}](x: W, {parameters}) -> W:
+                return x
+
+            wrap(42, {arguments})
+            "
+        );
+
+        criterion.bench_function(
+            &format!("ty_micro[independent_constrained_callbacks/{callbacks}]"),
+            |b| {
+                b.iter_batched_ref(
+                    || setup_micro_case(&code),
+                    |Case { db }| assert_eq!(db.check().len(), 0),
+                    BatchSize::SmallInput,
+                );
+            },
+        );
+    }
+}
+
 /// Matching a tuple against `T | tuple[T]` makes either the tuple or its element a lower bound
 /// for `T`. Both violate the declared bound, and each union member doubles the number of paths.
 fn benchmark_incompatible_lower_bound_alternatives(criterion: &mut Criterion) {
@@ -718,6 +761,10 @@ def check[T: tuple[Any]]() -> None:
 fn benchmark_pandas_tdd(criterion: &mut Criterion) {
     setup_rayon();
     let venv_path = setup_micro_case_venv("pandas_tdd", &["pandas-stubs"]);
+    let options = MicroCaseOptions {
+        venv_path: Some(&venv_path),
+        ..MicroCaseOptions::default()
+    };
     let code = r#"
         import pandas as pd
 
@@ -733,7 +780,7 @@ fn benchmark_pandas_tdd(criterion: &mut Criterion) {
     // This example was reported in https://github.com/astral-sh/ty/issues/3039.
     criterion.bench_function("ty_micro[pandas_tdd]", |b| {
         b.iter_batched_ref(
-            || setup_micro_case_inner(code, Some(&venv_path)),
+            || setup_micro_case_with_options(code, &options),
             |case| {
                 let Case { db } = case;
                 let result = db.check();
@@ -1347,6 +1394,7 @@ criterion_group!(
     benchmark_constructor_union_specialization,
     benchmark_counterexample_behind_implied_bound,
     benchmark_many_upper_bound_callbacks,
+    benchmark_independent_constrained_callbacks,
     benchmark_incompatible_lower_bound_alternatives,
     benchmark_string_or_sequence_inference,
     benchmark_long_valid_bound_prefix,

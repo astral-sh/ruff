@@ -56,6 +56,24 @@ import pickle
 from pickle import load
 ```
 
+## Type-checking imports
+
+Imports in a type-checking block are not executed at runtime, including in an
+`elif TYPE_CHECKING:` clause. The surrounding branches are still checked.
+
+```py
+from typing import TYPE_CHECKING
+
+if False:
+    # error: 12 [suspicious-pickle-import] "`pickle`, `cPickle`, `dill`, and `shelve` modules are possibly insecure"
+    import pickle
+elif TYPE_CHECKING:
+    import pickle  # ok
+else:
+    # error: 12 [suspicious-pickle-import] "`pickle`, `cPickle`, `dill`, and `shelve` modules are possibly insecure"
+    import pickle
+```
+
 ## Stub imports
 
 The same imports are accepted in a stub file.

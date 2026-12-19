@@ -1,0 +1,89 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/line_ranges_async_stub_body.py
+---
+## Input
+
+```python
+# flags: --line-ranges=10-10 --line-ranges=14-14
+# NOTE: If you need to modify this file, pay special attention to the --line-ranges=
+# flag above as it's formatting specifically these lines.
+# Selecting only the `...` body of an `async def` used to move the `...` to
+# column 0, which is invalid code. The unselected header lines stay as written.
+x  =  1
+
+
+async def fetch():
+    ...
+
+
+def close():
+    ...
+
+
+y  =  2
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -6,12 +6,10 @@
+ x  =  1
+ 
+ 
+-async def fetch():
+-    ...
++async def fetch(): ...
+ 
+ 
+-def close():
+-    ...
++def close(): ...
+ 
+ 
+ y  =  2
+```
+
+## Ruff Output
+
+```python
+# flags: --line-ranges=10-10 --line-ranges=14-14
+# NOTE: If you need to modify this file, pay special attention to the --line-ranges=
+# flag above as it's formatting specifically these lines.
+# Selecting only the `...` body of an `async def` used to move the `...` to
+# column 0, which is invalid code. The unselected header lines stay as written.
+x  =  1
+
+
+async def fetch(): ...
+
+
+def close(): ...
+
+
+y  =  2
+```
+
+## Black Output
+
+```python
+# flags: --line-ranges=10-10 --line-ranges=14-14
+# NOTE: If you need to modify this file, pay special attention to the --line-ranges=
+# flag above as it's formatting specifically these lines.
+# Selecting only the `...` body of an `async def` used to move the `...` to
+# column 0, which is invalid code. The unselected header lines stay as written.
+x  =  1
+
+
+async def fetch():
+    ...
+
+
+def close():
+    ...
+
+
+y  =  2
+```

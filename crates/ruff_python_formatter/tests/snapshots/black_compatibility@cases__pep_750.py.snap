@@ -45,6 +45,18 @@ t'''
     WITH {f'''
     {1}_cte AS ()'''}
 '''
+
+t"{'\xFF'}"
+t"{r'\xFF'}"
+t"{'\xFF'=}"
+t"outside \xAA {'\xBB'}"
+rt"outside \xAA {'\xBB'}"
+t"{f'hello \xEE'}"
+t"{'\N{ox}'}"
+t"{'\uFaCe'}"
+t"{'\U0001F60E'}"
+f"{t'hello \xEE'}"
+f"""{t"{'\xEE'}"}"""
 ```
 
 ## Black Differences
@@ -52,7 +64,7 @@ t'''
 ```diff
 --- Black
 +++ Ruff
-@@ -7,34 +7,32 @@
+@@ -7,46 +7,44 @@
      foo {2 + 2}bar {{ baz
  
      x = f"foo {{ {
@@ -98,6 +110,26 @@ t'''
 +    {1}_cte AS ()'''
 +}
  """
+ 
+-t"{'\xFF'}"
++t"{'\xff'}"
+ t"{r'\xFF'}"
+ t"{'\xFF'=}"
+-t"outside \xaa {'\xBB'}"
+-rt"outside \xAA {'\xBB'}"
+-t"{f'hello \xEE'}"
+-t"{'\N{ox}'}"
+-t"{'\uFaCe'}"
+-t"{'\U0001F60E'}"
++t"outside \xaa {'\xbb'}"
++rt"outside \xAA {'\xbb'}"
++t"{f'hello \xee'}"
++t"{'\N{OX}'}"
++t"{'\uface'}"
++t"{'\U0001f60e'}"
+ f"{t'hello \xee'}"
+-f"""{t"{'\xEE'}"}"""
++f"""{t"{'\xee'}"}"""
 ```
 
 ## Ruff Output
@@ -141,6 +173,18 @@ t"""
     {1}_cte AS ()'''
 }
 """
+
+t"{'\xff'}"
+t"{r'\xFF'}"
+t"{'\xFF'=}"
+t"outside \xaa {'\xbb'}"
+rt"outside \xAA {'\xbb'}"
+t"{f'hello \xee'}"
+t"{'\N{OX}'}"
+t"{'\uface'}"
+t"{'\U0001f60e'}"
+f"{t'hello \xee'}"
+f"""{t"{'\xee'}"}"""
 ```
 
 ## Black Output
@@ -186,4 +230,16 @@ t"""
     WITH {f'''
     {1}_cte AS ()'''}
 """
+
+t"{'\xFF'}"
+t"{r'\xFF'}"
+t"{'\xFF'=}"
+t"outside \xaa {'\xBB'}"
+rt"outside \xAA {'\xBB'}"
+t"{f'hello \xEE'}"
+t"{'\N{ox}'}"
+t"{'\uFaCe'}"
+t"{'\U0001F60E'}"
+f"{t'hello \xee'}"
+f"""{t"{'\xEE'}"}"""
 ```

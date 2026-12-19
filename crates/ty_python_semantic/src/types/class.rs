@@ -48,7 +48,7 @@ use crate::types::relation::{
 };
 use crate::types::signatures::{CallableSignature, Parameter, Parameters, Signature};
 use crate::types::tuple::{Tuple, TupleLength, TupleSpec};
-use crate::types::typevar::TypeVarSet;
+use crate::types::typevar::{BindingContext, SelfTypeVarOrigin, TypeVarSet};
 use crate::types::variance::VarianceOrigin;
 use crate::types::{
     ApplyTypeMappingVisitor, CallableType, CallableTypes, DataclassFlags, DataclassParams,
@@ -718,25 +718,33 @@ impl<'db> ClassLiteral<'db> {
             .expect("`object` should always be a non-generic class in typeshed")
     }
 
-    pub(super) fn recursive_type_normalized_impl(
+    pub(super) fn normalize_recursive(
         self,
         db: &'db dyn Db,
-        env: &ProgramEnvironment<'db>,
-        div: Type<'db>,
+        normalizer: &mut RecursiveTypeNormalizer<'_, 'db>,
         nested: bool,
     ) -> Option<Self> {
+        let env = normalizer.env;
         match self {
-            Self::Dynamic(dynamic) => Some(Self::Dynamic(
-                dynamic.recursive_type_normalized_impl(db, env, div, nested)?,
-            )),
+            Self::Dynamic(dynamic) => Some(Self::Dynamic(dynamic.recursive_type_normalized_impl(
+                db,
+                env,
+                normalizer.marker(),
+                nested,
+            )?)),
             Self::DynamicNamedTuple(named_tuple) => Some(Self::DynamicNamedTuple(
-                named_tuple.recursive_type_normalized_impl(db, env, div, nested)?,
+                named_tuple.recursive_type_normalized_impl(db, env, normalizer.marker(), nested)?,
             )),
             Self::DynamicTypedDict(typed_dict) => Some(Self::DynamicTypedDict(
-                typed_dict.recursive_type_normalized_impl(db, env, div, nested)?,
+                typed_dict.recursive_type_normalized_impl(db, env, normalizer.marker(), nested)?,
             )),
             Self::DynamicEnum(enum_literal) => Some(Self::DynamicEnum(
-                enum_literal.recursive_type_normalized_impl(db, env, div, nested)?,
+                enum_literal.recursive_type_normalized_impl(
+                    db,
+                    env,
+                    normalizer.marker(),
+                    nested,
+                )?,
             )),
             Self::Static(_) => Some(self),
         }
@@ -974,14 +982,16 @@ impl<'db> ClassLiteral<'db> {
         self.as_static().and_then(|class| class.deprecated(db))
     }
 
+    /// Returns `true` if this class has at least one known enum member.
+    pub fn has_known_enum_members(self, db: &'db dyn Db) -> bool {
+        enum_metadata(db, self).is_some_and(|metadata| !metadata.members.is_empty())
+    }
+
     /// Returns whether this class is final.
     pub(crate) fn is_final(self, db: &'db dyn Db) -> bool {
         match self {
             Self::Static(class) => class.is_final(db),
-            Self::DynamicEnum(enum_lit) => {
-                crate::types::enums::enum_metadata(db, Self::DynamicEnum(enum_lit))
-                    .is_some_and(|metadata| !metadata.members.is_empty())
-            }
+            Self::DynamicEnum(_) => self.has_known_enum_members(db),
             // Dynamic classes created via `type()`, `collections.namedtuple()`, etc. cannot be
             // marked as final.
             Self::Dynamic(_) | Self::DynamicNamedTuple(_) | Self::DynamicTypedDict(_) => false,
@@ -1295,7 +1305,7 @@ impl<'db> ClassType<'db> {
     ) -> Option<Self> {
         match self {
             Self::NonGeneric(class) => Some(Self::NonGeneric(
-                class.recursive_type_normalized_impl(db, normalizer.env, normalizer.div, nested)?,
+                class.normalize_recursive(db, normalizer, nested)?,
             )),
             Self::Generic(generic) => Some(Self::Generic(
                 generic.normalize_recursive(db, normalizer, nested)?,
@@ -1953,11 +1963,18 @@ impl<'db> ClassType<'db> {
 
                 let parameters = Parameters::standard([Parameter::positional_only(Some(
                     Name::new_static("self"),
-                ))
-                .with_annotated_type(Type::instance(db, env, self))]);
+                ))]);
+                let mut signature = Signature::new(parameters, return_type);
+                signature.add_implicit_self_annotation(db, env, || {
+                    Some(Type::TypeVar(BoundTypeVarInstance::synthetic_self(
+                        db,
+                        SelfTypeVarOrigin::Class(class_literal.into()),
+                        Type::instance(db, env, self),
+                        BindingContext::Synthetic(env.program(db)),
+                    )))
+                });
 
-                let synthesized_dunder_method =
-                    Type::function_like_callable(db, Signature::new(parameters, return_type));
+                let synthesized_dunder_method = Type::function_like_callable(db, signature);
 
                 Member::definitely_declared(synthesized_dunder_method)
             }
@@ -2128,7 +2145,11 @@ impl<'db> ClassType<'db> {
                                 env,
                                 &[slice_bound, slice_bound, slice_bound],
                             ),
-                            Type::homogeneous_tuple(db, env, all_elements_unioned),
+                            if tuple.len() == TupleLength::Fixed(0) {
+                                Type::empty_tuple(db, env)
+                            } else {
+                                Type::homogeneous_tuple(db, env, all_elements_unioned)
+                            },
                         ));
 
                         let getitem_signature =
@@ -2143,12 +2164,12 @@ impl<'db> ClassType<'db> {
                     .unwrap_or_else(fallback_member_lookup)
             }
 
-            // Typeshed's `Iterable[_T_co]` parameter accepts any length. For a tuple with a
-            // fixed or minimum length, require a tuple argument that satisfies that constraint.
+            // Typeshed's optional iterable accepts any length. Require a matching tuple for
+            // fixed or minimum lengths and for a bottom segment, which admits no length at all.
             "__new__"
                 if class_literal.is_tuple(db)
                     && let Some(tuple) = specialization.and_then(|spec| spec.tuple(db))
-                    && tuple.len() != TupleLength::unknown() =>
+                    && (tuple.len() != TupleLength::unknown() || tuple.has_bottom_segment()) =>
             {
                 let default =
                     (tuple.len() == TupleLength::Fixed(0)).then(|| Type::empty_tuple(db, env));

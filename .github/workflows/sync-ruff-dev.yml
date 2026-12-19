@@ -17,7 +17,7 @@ env:
 jobs:
   sync:
     name: Sync ruff-dev
-    if: github.repository == 'astral-sh/ruff'
+    if: github.repository == 'astral-sh/ruff' && github.ref == 'refs/heads/main'
     runs-on: ${{ github.repository_owner == 'astral-sh' && 'github-ubuntu-24.04-x86_64-2' || 'ubuntu-slim' }}
     environment:
       name: automations
@@ -27,7 +27,7 @@ jobs:
     steps:
       - name: Get ruff-dev token
         id: token
-        uses: astral-sh/github-actions/simple-token-service@67dc9ee1ddc113eccd8116e7b949fb6cdcd89889 # 2026.11.16.0
+        uses: astral-sh/github-actions/simple-token-service@1f38da9f7d2104435e18d27ab58c8f32450168cb # 2026.12.18
         with:
           exchange-url: ${{ secrets.STS_API_URL }}/exchange
           audience: ${{ secrets.STS_API_URL }}
@@ -38,10 +38,7 @@ jobs:
             workflows: write
 
       - name: Sync main
-        env:
-          GH_TOKEN: ${{ steps.token.outputs.token }}
-        run: |
-          gh api \
-            --method POST \
-            repos/astral-sh/ruff-dev/merge-upstream \
-            --field branch=main
+        uses: astral-sh/github-actions/sync-fork@1f38da9f7d2104435e18d27ab58c8f32450168cb # 2026.12.18
+        with:
+          destination-repository: ${{ steps.token.outputs.repository }}
+          token: ${{ steps.token.outputs.token }}

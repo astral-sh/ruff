@@ -932,7 +932,7 @@ pub struct ProjectManagerOptions {
     /// - With `"uv"`, ty uses [uv](https://docs.astral.sh/uv/) to discover the workspace root,
     ///   Python environment, and dependency metadata. The environment must already be synchronized;
     ///   ty does not install project dependencies. uv may update the lockfile. This requires
-    ///   uv 0.12.3 or newer.
+    ///   uv 0.13.2 or newer.
     ///
     /// An explicit `TY_UV` takes precedence over this setting. If your editor marks the workspace
     /// as untrusted, ty discovers the project without running uv.
@@ -952,7 +952,7 @@ pub struct ProjectManagerOptions {
     ///   Install any third-party packages the script needs in that environment.
     /// - With `"uv"`, each script gets its own Python environment. ty uses
     ///   [uv](https://docs.astral.sh/uv/) to install the script's declared dependencies there
-    ///   and resolves imports from that environment. This requires uv 0.12.3 or newer.
+    ///   and resolves imports from that environment. This requires uv 0.13.2 or newer.
     ///
     /// If a script has an inline `[tool.ty]` table, its `project-manager.script` setting
     /// takes precedence. Otherwise, the script inherits the project's value.
@@ -1467,7 +1467,10 @@ fn build_include_filter(
     use crate::glob::{IncludeFilterBuilder, PortableGlobPattern};
 
     let system = db.system();
-    let mut includes = IncludeFilterBuilder::new();
+    let mut includes = match context {
+        GlobFilterContext::SrcRoot => IncludeFilterBuilder::new(),
+        GlobFilterContext::Overrides => IncludeFilterBuilder::files_only(),
+    };
 
     if let Some(include_patterns) = include_patterns {
         if include_patterns.is_empty() {
@@ -1785,9 +1788,6 @@ pub struct AnalysisOptions {
     /// Enabling return type inference will never override explicit return type annotations.
     /// Lambda functions are not affected by this setting and their return type will always
     /// be inferred.
-    ///
-    /// Return types for generator functions and asynchronous functions are currently not
-    /// inferred, but we plan to change this soon.
     ///
     /// Functions in stubs and `if TYPE_CHECKING` blocks are never considered for return type
     /// inference.

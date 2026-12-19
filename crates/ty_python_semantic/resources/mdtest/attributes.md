@@ -5858,8 +5858,8 @@ class F:
 reveal_type(F().x)  # revealed: tuple[Divergent, ...]
 ```
 
-A homogeneous tuple of `Divergent` has gradual length, so it is assignable to a fixed-length tuple.
-This allows a recursively inferred instance attribute to retain an empty tuple as its class default:
+A homogeneous tuple of `Divergent` has gradual length and can materialize to a nonempty tuple. The
+inferred union therefore keeps the empty tuple from the class default.
 
 ```py
 class G:
@@ -5868,7 +5868,7 @@ class G:
     def f(self):
         self.x = tuple(self.x)
 
-reveal_type(G().x)  # revealed: tuple[Divergent, ...]
+reveal_type(G().x)  # revealed: tuple[()] | tuple[Divergent, ...]
 ```
 
 ## Attributes of standard library modules that aren't yet defined

@@ -23,7 +23,8 @@ impl<I: Idx, T> IndexSlice<I, T> {
         let ptr: *const [T] = raw;
 
         #[expect(unsafe_code)]
-        // SAFETY: `IndexSlice` is `repr(transparent)` over a normal slice
+        // SAFETY: `IndexSlice` is transparent over `[T]` and accepts any slice.
+        // The cast preserves the address and length for the original shared borrow.
         unsafe {
             &*(ptr as *const Self)
         }
@@ -34,7 +35,9 @@ impl<I: Idx, T> IndexSlice<I, T> {
         let ptr: *mut [T] = raw;
 
         #[expect(unsafe_code)]
-        // SAFETY: `IndexSlice` is `repr(transparent)` over a normal slice
+        // SAFETY: `IndexSlice` is transparent over `[T]` and accepts any slice.
+        // The cast preserves the address and length. The returned borrow keeps
+        // exclusive access to the slice for its lifetime.
         unsafe {
             &mut *(ptr as *mut Self)
         }

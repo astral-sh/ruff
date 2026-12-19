@@ -306,7 +306,7 @@ impl std::ops::Deref for ParsedModuleRef {
     type Target = ParsedSyntax<ModModule>;
 
     fn deref(&self) -> &Self::Target {
-        &self.indexed.parsed
+        self.indexed.parsed()
     }
 }
 
@@ -346,7 +346,9 @@ mod indexed {
     #[derive(Debug, get_size2::GetSize)]
     pub struct IndexedModule {
         index: IndexedNodes,
-        pub parsed: ParsedSyntax<ModModule>,
+        // Keep this private so even a unique Arc cannot be used by callers to
+        // replace the tree while the index holds addresses into it.
+        parsed: ParsedSyntax<ModModule>,
         pub(super) tokens: OnceLock<Tokens>,
     }
 
@@ -718,6 +720,10 @@ mod indexed {
             inner
         }
 
+        pub(super) fn parsed(&self) -> &ParsedSyntax<ModModule> {
+            &self.parsed
+        }
+
         pub(super) fn node_count(&self) -> usize {
             self.index.len()
         }
@@ -733,7 +739,8 @@ mod indexed {
 
             // SAFETY: By the `IndexedNodes` safety invariant, this is the exact exposed address and
             // root-node kind recorded from the same node after `parsed` reached its stable address.
-            // `self` keeps the AST alive and immutable for the returned reference's lifetime.
+            // Borrowing `self` keeps the node alive at that address for the lifetime of the
+            // shared reference. Updating its atomic node index changes neither address nor kind.
             unsafe {
                 AnyRootNodeRef::from_raw_parts(
                     kind,

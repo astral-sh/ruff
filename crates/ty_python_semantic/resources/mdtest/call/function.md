@@ -269,8 +269,6 @@ def _(flag: bool):
 
 ## PEP-484 convention for positional-only parameters
 
-<!-- snapshot-diagnostics -->
-
 PEP 570, introduced in Python 3.8, added dedicated Python syntax for denoting positional-only
 parameters (the `/` in a function signature). However, functions implemented in C were able to have
 positional-only parameters prior to Python 3.8 (there was just no syntax for expressing this at the
@@ -291,8 +289,21 @@ still continue to use the old convention, so it is supported by ty as well.
 def f(__x: int): ...
 
 f(1)
-# error: [positional-only-parameter-as-kwarg]
+# snapshot: positional-only-parameter-as-kwarg
 f(__x=1)
+```
+
+```snapshot
+error[positional-only-parameter-as-kwarg]: Positional-only parameter 1 (`__x`) passed as keyword argument of function `f`
+ --> src/mdtest_snippet.py:5:3
+  |
+5 | f(__x=1)
+  |   ^^^^^
+info: Function signature here
+ --> src/mdtest_snippet.py:1:5
+  |
+1 | def f(__x: int): ...
+  |     ^^^^^^^^^^^
 ```
 
 But not if they follow a non-positional-only parameter. When enabled,
@@ -301,7 +312,7 @@ But not if they follow a non-positional-only parameter. When enabled,
 ```py
 from typing import overload
 
-# error: [invalid-legacy-positional-parameter]
+# snapshot: invalid-legacy-positional-parameter
 def g(x: int, __y: str): ...
 
 g(x=1, __y="foo")
@@ -309,6 +320,17 @@ g(x=1, __y="foo")
 # The earlier `g` definition is shadowed here,
 # but we still emit a diagnostic on the earlier definition
 def g(): ...
+```
+
+```snapshot
+info[invalid-legacy-positional-parameter]: Invalid use of the legacy convention for positional-only parameters
+ --> src/mdtest_snippet.py:9:15
+  |
+9 | def g(x: int, __y: str): ...
+  |       -       ^^^ Parameter name begins with `__` but will not be treated as positional-only
+  |       |
+  |       Prior parameter here was positional-or-keyword
+info: A parameter can only be positional-only if it precedes all positional-or-keyword parameters
 ```
 
 Because the lint is a syntactic check, we emit it for each overload if multiple overloads violate
@@ -319,11 +341,44 @@ import tkinter
 from typing import Callable, TypeVar, Any
 
 @overload
-def g2(x: int, __y: str): ...  # error: [invalid-legacy-positional-parameter]
+def g2(x: int, __y: str): ...  # snapshot: invalid-legacy-positional-parameter
 @overload
-def g2(x: str, __y: int): ...  # error: [invalid-legacy-positional-parameter]
-def g2(x: str | int, __y: int | str): ...  # error: [invalid-legacy-positional-parameter]
+def g2(x: str, __y: int): ...  # snapshot: invalid-legacy-positional-parameter
+def g2(x: str | int, __y: int | str): ...  # snapshot: invalid-legacy-positional-parameter
+```
 
+```snapshot
+info[invalid-legacy-positional-parameter]: Invalid use of the legacy convention for positional-only parameters
+  --> src/mdtest_snippet.py:20:16
+   |
+20 | def g2(x: int, __y: str): ...  # snapshot: invalid-legacy-positional-parameter
+   |        -       ^^^ Parameter name begins with `__` but will not be treated as positional-only
+   |        |
+   |        Prior parameter here was positional-or-keyword
+info: A parameter can only be positional-only if it precedes all positional-or-keyword parameters
+
+
+info[invalid-legacy-positional-parameter]: Invalid use of the legacy convention for positional-only parameters
+  --> src/mdtest_snippet.py:22:16
+   |
+22 | def g2(x: str, __y: int): ...  # snapshot: invalid-legacy-positional-parameter
+   |        -       ^^^ Parameter name begins with `__` but will not be treated as positional-only
+   |        |
+   |        Prior parameter here was positional-or-keyword
+info: A parameter can only be positional-only if it precedes all positional-or-keyword parameters
+
+
+info[invalid-legacy-positional-parameter]: Invalid use of the legacy convention for positional-only parameters
+  --> src/mdtest_snippet.py:23:22
+   |
+23 | def g2(x: str | int, __y: int | str): ...  # snapshot: invalid-legacy-positional-parameter
+   |        -             ^^^ Parameter name begins with `__` but will not be treated as positional-only
+   |        |
+   |        Prior parameter here was positional-or-keyword
+info: A parameter can only be positional-only if it precedes all positional-or-keyword parameters
+```
+
+```py
 T = TypeVar("T")
 
 def copy_type(f: T) -> Callable[[Any], T]:
@@ -340,7 +395,18 @@ def new_signature(): ...
 # The check is able to "see through" the decorators and examines the original function's
 # signature:
 @copy_type(new_signature)
-def g4(a, __b): ...  # error: [invalid-legacy-positional-parameter]
+def g4(a, __b): ...  # snapshot: invalid-legacy-positional-parameter
+```
+
+```snapshot
+info[invalid-legacy-positional-parameter]: Invalid use of the legacy convention for positional-only parameters
+  --> src/mdtest_snippet.py:40:11
+   |
+40 | def g4(a, __b): ...  # snapshot: invalid-legacy-positional-parameter
+   |        -  ^^^ Parameter name begins with `__` but will not be treated as positional-only
+   |        |
+   |        Prior parameter here was positional-or-keyword
+info: A parameter can only be positional-only if it precedes all positional-or-keyword parameters
 ```
 
 Parameters are also not understood as positional-only if they both start and end with `__`:
@@ -369,7 +435,7 @@ class C:
     # (the name of the first parameter is irrelevant;
     # a staticmethod works the same as a free function in the global scope)
     @staticmethod
-    def static_method(self, __x: int): ...  # error: [invalid-legacy-positional-parameter]
+    def static_method(self, __x: int): ...  # snapshot: invalid-legacy-positional-parameter
     # `__new__` is a staticmethod, but the `cls` parameter works in the same way as the `cls`
     # parameter in a classmethod, and is always passed positionally at runtime,
     # We therefore understand both `cls` and `__x` here as positional-only; we do not
@@ -377,11 +443,46 @@ class C:
     def __new__(cls, __x: int):
         return super().__new__(cls)
 
-# error: [positional-only-parameter-as-kwarg]
+# snapshot: positional-only-parameter-as-kwarg
 C(42).method(__x=1)
-# error: [positional-only-parameter-as-kwarg]
+# snapshot: positional-only-parameter-as-kwarg
 C.class_method(__x="1")
 C.static_method("x", __x=42)  # fine
+```
+
+```snapshot
+info[invalid-legacy-positional-parameter]: Invalid use of the legacy convention for positional-only parameters
+  --> src/mdtest_snippet.py:54:29
+   |
+54 |     def static_method(self, __x: int): ...  # snapshot: invalid-legacy-positional-parameter
+   |                       ----  ^^^ Parameter name begins with `__` but will not be treated as positional-only
+   |                       |
+   |                       Prior parameter here was positional-or-keyword
+info: A parameter can only be positional-only if it precedes all positional-or-keyword parameters
+
+
+error[positional-only-parameter-as-kwarg]: Positional-only parameter 2 (`__x`) passed as keyword argument of bound method `C.method`
+  --> src/mdtest_snippet.py:63:14
+   |
+63 | C(42).method(__x=1)
+   |              ^^^^^
+info: Method signature here
+  --> src/mdtest_snippet.py:48:9
+   |
+48 |     def method(self, __x: int): ...
+   |         ^^^^^^^^^^^^^^^^^^^^^^
+
+
+error[positional-only-parameter-as-kwarg]: Positional-only parameter 2 (`__x`) passed as keyword argument of bound method `C.class_method`
+  --> src/mdtest_snippet.py:65:16
+   |
+65 | C.class_method(__x="1")
+   |                ^^^^^^^
+info: Method signature here
+  --> src/mdtest_snippet.py:50:9
+   |
+50 |     def class_method(cls, __x: str): ...
+   |         ^^^^^^^^^^^^^^^^^^^^^^^^^^^
 ```
 
 ## Splatted arguments
@@ -1228,6 +1329,38 @@ def f23(x: tuple[int, int] | tuple[int, int, int]) -> None:
     f22(*x)  # error: [missing-argument]
 ```
 
+### Unpacking aliased tuple unions
+
+```toml
+[environment]
+python-version = "3.12"
+```
+
+When unpacking a union of tuples of different lengths, we preserve the type at each position even
+when the union is defined through a type alias.
+
+```py
+from typing import NamedTuple
+
+class Point(NamedTuple):
+    x: int
+    label: str = ""
+
+type Args = tuple[int] | tuple[int, str]
+
+def _(args: Args) -> None:
+    Point(*args)
+```
+
+An alias can also appear inside a larger union. Every alternative must be valid for the call.
+
+```py
+def f(x: int, label: str = "", flag: bool = False) -> None: ...
+def _(valid: Args | tuple[int, str, bool], invalid: Args | tuple[int, bytes]) -> None:
+    f(*valid)  # ok
+    f(*invalid)  # error: [invalid-argument-type] "Expected `str`, found `str | bytes`"
+```
+
 ### Tuple unions followed by positional arguments
 
 ```toml
@@ -1593,8 +1726,6 @@ reveal_type(f(y=2, x="bar"))  # revealed: int
 
 ### Diagnostics for union types where the union is not assignable
 
-<!-- snapshot-diagnostics -->
-
 ```py
 from typing import Sized
 
@@ -1609,10 +1740,71 @@ def g(
     c: list[str] | str | dict[str, str] | tuple[str, ...] | bytes | frozenset[str] | set[str] | Foo | Bar,
     d: list[str] | str | dict[str, str] | tuple[str, ...] | bytes | frozenset[str] | set[str] | Foo | Bar | Baz,
 ):
-    f(a)  # error: [invalid-argument-type]
-    f(b)  # error: [invalid-argument-type]
-    f(c)  # error: [invalid-argument-type]
-    f(d)  # error: [invalid-argument-type]
+    f(a)  # snapshot: invalid-argument-type
+    f(b)  # snapshot: invalid-argument-type
+    f(c)  # snapshot: invalid-argument-type
+    f(d)  # snapshot: invalid-argument-type
+```
+
+```snapshot
+error[invalid-argument-type]: Argument to function `f` is incorrect
+  --> src/mdtest_snippet.py:14:7
+   |
+14 |     f(a)  # snapshot: invalid-argument-type
+   |       ^ Expected `Sized`, found `str | Foo`
+info: element `Foo` of union `str | Foo` is not assignable to `Sized`
+info: └── type `Foo` is not assignable to protocol `Sized`
+info:     └── protocol member `__len__` is not defined on type `Foo`
+info: Function defined here
+ --> src/mdtest_snippet.py:7:5
+  |
+7 | def f(x: Sized): ...
+  |     ^ -------- Parameter declared here
+
+
+error[invalid-argument-type]: Argument to function `f` is incorrect
+  --> src/mdtest_snippet.py:15:7
+   |
+15 |     f(b)  # snapshot: invalid-argument-type
+   |       ^ Expected `Sized`, found `list[str] | str | dict[str, str] | ... omitted 5 union elements`
+info: element `Foo` of union `list[str] | str | dict[str, str] | ... omitted 5 union elements` is not assignable to `Sized`
+info: └── type `Foo` is not assignable to protocol `Sized`
+info:     └── protocol member `__len__` is not defined on type `Foo`
+info: Function defined here
+ --> src/mdtest_snippet.py:7:5
+  |
+7 | def f(x: Sized): ...
+  |     ^ -------- Parameter declared here
+
+
+error[invalid-argument-type]: Argument to function `f` is incorrect
+  --> src/mdtest_snippet.py:16:7
+   |
+16 |     f(c)  # snapshot: invalid-argument-type
+   |       ^ Expected `Sized`, found `list[str] | str | dict[str, str] | ... omitted 6 union elements`
+info: element `Foo` of union `list[str] | str | dict[str, str] | ... omitted 6 union elements` is not assignable to `Sized`
+info: └── type `Foo` is not assignable to protocol `Sized`
+info:     └── protocol member `__len__` is not defined on type `Foo`
+info: Function defined here
+ --> src/mdtest_snippet.py:7:5
+  |
+7 | def f(x: Sized): ...
+  |     ^ -------- Parameter declared here
+
+
+error[invalid-argument-type]: Argument to function `f` is incorrect
+  --> src/mdtest_snippet.py:17:7
+   |
+17 |     f(d)  # snapshot: invalid-argument-type
+   |       ^ Expected `Sized`, found `list[str] | str | dict[str, str] | ... omitted 7 union elements`
+info: element `Foo` of union `list[str] | str | dict[str, str] | ... omitted 7 union elements` is not assignable to `Sized`
+info: └── type `Foo` is not assignable to protocol `Sized`
+info:     └── protocol member `__len__` is not defined on type `Foo`
+info: Function defined here
+ --> src/mdtest_snippet.py:7:5
+  |
+7 | def f(x: Sized): ...
+  |     ^ -------- Parameter declared here
 ```
 
 ## Too many positional arguments
@@ -1735,6 +1927,23 @@ exactly_two(1, "two", 3)  # error: [too-many-positional-arguments]
 
 exactly_zero()
 exactly_zero(1)  # error: [too-many-positional-arguments]
+```
+
+Unpacking `tuple[Never, ...]` allows a call with no arguments. Unpacking the bottom materialization
+of a gradual tuple rules out *every* argument list.
+
+```py
+from typing import Any, Never
+from ty_extensions import Bottom
+
+def empty(*args: *tuple[Never, ...]) -> None: ...
+def impossible(*args: *Bottom[tuple[Any, ...]]) -> None: ...
+
+empty()  # ok
+empty(1)  # error: [invalid-argument-type]
+reveal_type(impossible)  # revealed: def impossible: Top[(...) -> None]
+impossible()  # error: [call-to-function-with-unknown-signature]
+impossible(1)  # error: [call-to-function-with-unknown-signature]
 ```
 
 ### Unpacked variadic arity errors preserve element diagnostics

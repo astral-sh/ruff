@@ -50,9 +50,11 @@ pub use types::ide_support::{
     type_hierarchy_subtypes, type_hierarchy_supertypes,
 };
 pub use types::{
-    DisplaySettings, FixtureBinding, FixtureExposure, FixtureNameSource, ProgramEnvironment,
-    PytestTest, TypeQualifiers, fixture_bindings_for_parameter, fixture_exposures_for_definition,
-    pytest_global_plugin_files, pytest_registered_plugin_files, pytest_tests_in_file,
+    DisplaySettings, FixedLengthTuple, FixtureBinding, FixtureExposure, FixtureNameSource,
+    ProgramEnvironment, PytestTest, Specialization, Tuple, TupleSpec, TypeQualifiers,
+    VariableLengthTuple, VariableSegment, fixture_bindings_for_parameter,
+    fixture_exposures_for_definition, pytest_global_plugin_files, pytest_registered_plugin_files,
+    pytest_tests_in_file,
 };
 
 mod db;

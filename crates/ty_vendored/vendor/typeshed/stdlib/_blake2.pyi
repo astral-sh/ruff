@@ -2,8 +2,8 @@
 
 import sys
 from _typeshed import ReadableBuffer
-from typing import ClassVar, Final, final
-from typing_extensions import Self
+from typing import ClassVar, Final, final, overload
+from typing_extensions import Self, deprecated
 
 BLAKE2B_MAX_DIGEST_SIZE: Final = 64
 BLAKE2B_MAX_KEY_SIZE: Final = 64
@@ -26,6 +26,7 @@ class blake2b:
     digest_size: int
     name: str
     if sys.version_info >= (3, 13):
+        @overload
         def __new__(
             cls,
             data: ReadableBuffer = b"",
@@ -42,7 +43,25 @@ class blake2b:
             inner_size: int = 0,
             last_node: bool = False,
             usedforsecurity: bool = True,
-            string: ReadableBuffer | None = None,
+        ) -> Self: ...
+        @overload
+        @deprecated("The `string` parameter is deprecated; will be removed in Python 3.19. Use `data` instead.")
+        def __new__(
+            cls,
+            *,
+            digest_size: int = 64,
+            key: ReadableBuffer = b"",
+            salt: ReadableBuffer = b"",
+            person: ReadableBuffer = b"",
+            fanout: int = 1,
+            depth: int = 1,
+            leaf_size: int = 0,
+            node_offset: int = 0,
+            node_depth: int = 0,
+            inner_size: int = 0,
+            last_node: bool = False,
+            usedforsecurity: bool = True,
+            string: ReadableBuffer | None,
         ) -> Self: ...
     else:
         def __new__(
@@ -88,6 +107,7 @@ class blake2s:
     digest_size: int
     name: str
     if sys.version_info >= (3, 13):
+        @overload
         def __new__(
             cls,
             data: ReadableBuffer = b"",
@@ -104,7 +124,25 @@ class blake2s:
             inner_size: int = 0,
             last_node: bool = False,
             usedforsecurity: bool = True,
-            string: ReadableBuffer | None = None,
+        ) -> Self: ...
+        @overload
+        @deprecated("The `string` parameter is deprecated; will be removed in Python 3.19. Use `data` instead.")
+        def __new__(
+            cls,
+            *,
+            digest_size: int = 32,
+            key: ReadableBuffer = b"",
+            salt: ReadableBuffer = b"",
+            person: ReadableBuffer = b"",
+            fanout: int = 1,
+            depth: int = 1,
+            leaf_size: int = 0,
+            node_offset: int = 0,
+            node_depth: int = 0,
+            inner_size: int = 0,
+            last_node: bool = False,
+            usedforsecurity: bool = True,
+            string: ReadableBuffer | None,
         ) -> Self: ...
     else:
         def __new__(

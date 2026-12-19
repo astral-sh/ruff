@@ -1,0 +1,261 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/fmtonoff_before_trailing_comma.py
+---
+## Input
+
+```python
+# `# fmt: off` after the last item in brackets, before its trailing comma or the rest
+# of the item. No trailing comma should be added before the region.
+
+x = [a,  b
+    # fmt: off
+    ,
+]
+
+foo(a,
+    b  # comment
+    # fmt: off
+    ,  c
+)
+
+foo(
+    a,
+    b
+    # fmt: off
+    ,
+    # fmt: on
+)
+
+from a import (
+    b
+    # fmt: off
+    ,
+)
+
+def f(
+    a
+    # fmt: off
+    ,
+):
+    pass
+
+def f(
+    a,
+    b
+    # fmt: off
+    = 1
+):
+    pass
+
+x = [a,  b
+    # fmt: off
+    + 1
+]
+
+foo(a,  b
+    # fmt: off
+    .c(  d )
+)
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -3,23 +3,21 @@
+ 
+ x = [
+     a,
+-    b
++    b,
+     # fmt: off
+-    ,
+ ]
+ 
+ foo(
+     a,
+-    b  # comment
++    b,  # comment
+     # fmt: off
+-    ,  c
++    c,
+ )
+ 
+ foo(
+     a,
+-    b
++    b,
+     # fmt: off
+-    ,
+     # fmt: on
+ )
+ 
+@@ -31,9 +29,8 @@
+ 
+ 
+ def f(
+-    a
++    a,
+     # fmt: off
+-    ,
+ ):
+     pass
+ 
+@@ -42,7 +39,7 @@
+     a,
+     b
+     # fmt: off
+-    = 1
++    =1,
+ ):
+     pass
+ 
+@@ -51,12 +48,12 @@
+     a,
+     b
+     # fmt: off
+-    + 1
++    + 1,
+ ]
+ 
+ foo(
+     a,
+     b
+     # fmt: off
+-    .c(  d )
++    .c(d),
+ )
+```
+
+## Ruff Output
+
+```python
+# `# fmt: off` after the last item in brackets, before its trailing comma or the rest
+# of the item. No trailing comma should be added before the region.
+
+x = [
+    a,
+    b,
+    # fmt: off
+]
+
+foo(
+    a,
+    b,  # comment
+    # fmt: off
+    c,
+)
+
+foo(
+    a,
+    b,
+    # fmt: off
+    # fmt: on
+)
+
+from a import (
+    b
+    # fmt: off
+    ,
+)
+
+
+def f(
+    a,
+    # fmt: off
+):
+    pass
+
+
+def f(
+    a,
+    b
+    # fmt: off
+    =1,
+):
+    pass
+
+
+x = [
+    a,
+    b
+    # fmt: off
+    + 1,
+]
+
+foo(
+    a,
+    b
+    # fmt: off
+    .c(d),
+)
+```
+
+## Black Output
+
+```python
+# `# fmt: off` after the last item in brackets, before its trailing comma or the rest
+# of the item. No trailing comma should be added before the region.
+
+x = [
+    a,
+    b
+    # fmt: off
+    ,
+]
+
+foo(
+    a,
+    b  # comment
+    # fmt: off
+    ,  c
+)
+
+foo(
+    a,
+    b
+    # fmt: off
+    ,
+    # fmt: on
+)
+
+from a import (
+    b
+    # fmt: off
+    ,
+)
+
+
+def f(
+    a
+    # fmt: off
+    ,
+):
+    pass
+
+
+def f(
+    a,
+    b
+    # fmt: off
+    = 1
+):
+    pass
+
+
+x = [
+    a,
+    b
+    # fmt: off
+    + 1
+]
+
+foo(
+    a,
+    b
+    # fmt: off
+    .c(  d )
+)
+```

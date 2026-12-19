@@ -68,7 +68,7 @@ use crate::{AlwaysFixableViolation, Applicability, Edit, Fix};
 /// - [VS Code: Jupyter code cells](https://code.visualstudio.com/docs/python/jupyter-support-py#_jupyter-code-cells)
 /// - [Jupytext: The percent format](https://jupytext.org/formats/scripts/#the-percent-format)
 #[derive(ViolationMetadata)]
-#[violation_metadata(preview_since = "NEXT_RUFF_VERSION", category = Category::Pedantic)]
+#[violation_metadata(preview_since = "0.17.7", category = Category::Pedantic)]
 pub(crate) struct EmptyPercentFormatCell;
 
 impl AlwaysFixableViolation for EmptyPercentFormatCell {

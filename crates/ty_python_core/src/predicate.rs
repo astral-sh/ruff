@@ -17,7 +17,6 @@ use crate::ProgramFile;
 use crate::ast_ids::ExpressionNodeKey;
 use crate::db::Db;
 use crate::expression::Expression;
-use crate::reachability_constraints::ScopedReachabilityConstraintId;
 use crate::scope::{FileScopeId, ScopeId};
 use crate::symbol::ScopedSymbolId;
 
@@ -173,15 +172,6 @@ pub enum PredicateNode<'db> {
         expression: Expression<'db>,
         is_async: bool,
     },
-    /// Whether semantic evaluation rules out every normal entry into a `finally` suite.
-    ///
-    /// The continuation is captured before constructing this predicate, so its constraint cannot
-    /// depend on the predicate itself. Deferring evaluation preserves terminal cleanup paths when
-    /// a context manager's suppression behavior is unavailable during semantic indexing.
-    FinallyNormalPathImpossible {
-        scope: ScopeId<'db>,
-        continuation: ScopedReachabilityConstraintId,
-    },
     /// These predicates are recorded for statements with call expressions. As part of
     /// reachability constraints, they are used to determine whether control flow can
     /// continue past this statement or not.
@@ -206,10 +196,10 @@ pub enum PredicateNode<'db> {
     /// semantically during type checking, so calls to a shadowed `range` remain ambiguous.
     IsNonEmptyIterable(Expression<'db>),
     Pattern(PatternPredicate<'db>),
-    /// Whether control flow takes one branch of an OR pattern instead of its remaining
-    /// alternatives. The selected branch is unknown, but recording a predicate and its negation
-    /// preserves the fact that exactly one branch is taken.
-    OrPatternAlternative(ScopeId<'db>),
+    /// An unknown choice between mutually exclusive paths, such as alternatives of an OR
+    /// pattern or different entries into a `finally` suite. A fresh predicate and its negation
+    /// distinguish the paths without requiring a Python expression to test.
+    FlowAlternative(ScopeId<'db>),
     SubjectElementPattern(SubjectElementPatternPredicate<'db>),
     StarImportPlaceholder(StarImportPlaceholderPredicate<'db>),
 }
@@ -303,7 +293,9 @@ pub enum PatternPredicateKind<'db> {
     Star(Option<Name>),
 }
 
-#[salsa::tracked(debug, heap_size=ruff_memory_usage::heap_size)]
+// Print only the Salsa handle. Following all the links would print the same cases over and over.
+#[salsa::tracked(heap_size=ruff_memory_usage::heap_size)]
+#[derive(Debug)]
 pub struct PatternPredicate<'db> {
     #[returns(copy)]
     pub program_file: ProgramFile<'db>,
@@ -320,9 +312,17 @@ pub struct PatternPredicate<'db> {
     #[returns(copy)]
     pub guard: Option<Expression<'db>>,
 
-    /// A reference to the pattern of the previous match case
-    #[returns(as_deref)]
-    pub previous_predicate: Option<Box<PatternPredicate<'db>>>,
+    /// The preceding case in the same match.
+    #[returns(copy)]
+    pub previous_predicate: Option<PatternPredicate<'db>>,
+
+    /// The checkpoint for binding inference never skips the input to a capture.
+    #[returns(copy)]
+    pub binding_checkpoint: Option<PatternPredicate<'db>>,
+
+    /// Reachability uses the expanded subject and can cache across captures.
+    #[returns(copy)]
+    pub reachability_checkpoint: Option<PatternPredicate<'db>>,
 }
 
 // The Salsa heap is tracked separately.

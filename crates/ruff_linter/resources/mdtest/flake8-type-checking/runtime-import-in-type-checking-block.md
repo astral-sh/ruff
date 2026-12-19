@@ -740,6 +740,28 @@ def baz() -> None:
     x: Foo = ...
 ```
 
+## Imports in an `elif TYPE_CHECKING:` clause
+
+```toml
+target-version = "py315"
+lint.select = ["TC004"]
+```
+
+An import in an `elif TYPE_CHECKING:` clause is a type-checking import, so it is
+reported when the imported name is used at runtime.
+
+```py
+from typing import TYPE_CHECKING
+
+if False:
+    pass
+elif TYPE_CHECKING:
+    # error: [runtime-import-in-type-checking-block] "Move import `os` out of type-checking block. Import is used for more than type hinting."
+    import os
+
+print(os.getcwd())
+```
+
 ## Preview guarded exports with module `__getattr__`
 
 ```toml

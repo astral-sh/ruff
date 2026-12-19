@@ -8,7 +8,6 @@
 #
 # [tool.uv]
 # require-build-hashes = true
-# preview-features = ["build-dependency-hashes", "missing-exclude-newer-package-lock"]
 # ///
 
 """Update script lockfiles.
@@ -72,6 +71,8 @@ def scripts() -> Iterator[Path]:
             match full_path.relative_to(ROOT).parts:
                 case ("crates", _, "resources", *_):
                     continue
+                case _:
+                    pass
 
             if (
                 full_path.is_symlink()

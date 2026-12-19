@@ -72,7 +72,7 @@ impl NeedsParentheses for PatternMatchSequence {
 }
 
 #[derive(Debug, Copy, Clone, PartialEq, Eq)]
-pub(crate) enum SequenceType {
+enum SequenceType {
     /// A list literal, e.g., `[1, 2, 3]`.
     List,
     /// A parenthesized tuple literal, e.g., `(1, 2, 3)`.
@@ -82,7 +82,7 @@ pub(crate) enum SequenceType {
 }
 
 impl SequenceType {
-    pub(crate) fn from_pattern(pattern: &PatternMatchSequence, source: &str) -> SequenceType {
+    fn from_pattern(pattern: &PatternMatchSequence, source: &str) -> SequenceType {
         let before_first_pattern = &source[TextRange::new(
             pattern.start(),
             pattern
@@ -146,9 +146,5 @@ impl SequenceType {
         } else {
             SequenceType::TupleNoParens
         }
-    }
-
-    pub(crate) fn is_parenthesized(self) -> bool {
-        matches!(self, SequenceType::List | SequenceType::Tuple)
     }
 }

@@ -12,6 +12,7 @@ use crate::{
         constraints::ConstraintSetBuilder,
         context::InferContext,
         cyclic::ActiveRecursionDetector,
+        dedicated,
         diagnostic::{
             ABSTRACT_AND_FINAL_METHOD, ASSERT_TYPE_UNSPELLABLE_SUBTYPE, DISJOINT_CAST,
             FINAL_ON_NON_METHOD, INVALID_ARGUMENT_TYPE, INVALID_PARAMETER_DEFAULT,
@@ -28,9 +29,9 @@ use crate::{
             report_unsound_return,
         },
         function::{
-            FunctionBodyKind, FunctionDecorators, FunctionLiteral, FunctionType, KnownFunction,
-            OverloadLiteral, function_body_kind, is_implicit_classmethod, report_revealed_type,
-            same_module_uncached_raw_signature,
+            FunctionBodyKind, FunctionDecorators, FunctionExecutionKind, FunctionLiteral,
+            FunctionType, KnownFunction, OverloadLiteral, function_body_kind,
+            is_implicit_classmethod, report_revealed_type, same_module_uncached_raw_signature,
         },
         generics::{enclosing_generic_contexts, typing_self},
         infer::{
@@ -47,7 +48,7 @@ use crate::{
         list_members::all_members,
         relation::TypeRelation,
         signatures::{ReturnCallableTypeVarScope, function_signature_expression_type},
-        tuple::{TupleSpec, TupleSpecBuilder, TupleType},
+        tuple::{TupleSpec, TupleType},
         typed_dict::unpacked_typed_dict_from_kwargs_annotation,
         typevar::TypeVarSet,
         visitor::non_any_dynamic_content,
@@ -549,19 +550,25 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             function_decorators |= FunctionDecorators::TYPE_CHECK_ONLY;
         }
 
-        let body_scope = self
-            .index
-            .scope_id(self.index.node_scope(NodeWithScopeRef::Function(function)));
+        let body_scope = self.index.node_scope(NodeWithScopeRef::Function(function));
+        let is_generator = body_scope.is_generator_function(self.index);
+        let kind = match (function.is_async, is_generator) {
+            (false, false) => FunctionExecutionKind::Regular,
+            (true, false) => FunctionExecutionKind::Coroutine,
+            (false, true) => FunctionExecutionKind::Generator,
+            (true, true) => FunctionExecutionKind::AsyncGenerator,
+        };
 
         let overload_literal = OverloadLiteral::new(
             db,
             &name.id,
             known_function,
-            body_scope,
+            self.index.scope_id(body_scope),
             function_decorators,
             None,
             dataclass_transformer_params,
             function.returns.is_some(),
+            kind,
         );
         let function_literal =
             FunctionLiteral::new(db, overload_literal, self.index, function, definition);
@@ -731,6 +738,25 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     .with_last_definition_metadata(db, function.literal(db).last_definition),
                 None,
             ));
+        } else if is_decorated_overload {
+            let has_unknown_signature = match inferred_ty {
+                Type::Union(union) => {
+                    // TODO: We might want to infer a union of two overload sets here instead of
+                    // treating the entire signature as unknown.
+                    let elements = union.elements(db);
+                    elements.iter().any(Type::is_unknown)
+                        && elements.iter().all(|ty| match ty {
+                            Type::FunctionLiteral(function) => {
+                                function.literal(db) == function_literal.without_overloads()
+                            }
+                            _ => ty.is_unknown(),
+                        })
+                }
+                _ => inferred_ty.is_unknown(),
+            };
+            if has_unknown_signature {
+                inferred_ty = Type::Callable(CallableType::unknown(db));
+            }
         }
 
         self.add_declaration_with_binding(
@@ -1212,7 +1238,8 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
             let ty = if let Some(default_expr) = default_expr {
                 let default_ty = default_type(default_expr);
                 UnionType::from_two_elements(db, env, Type::unknown(), default_ty)
-            } else if let Some(ty) = self.special_first_method_parameter_type(parameter) {
+            } else if let Some(ty) = self.implicit_parameter_type(*function, parameter, definition)
+            {
                 ty
             } else {
                 Type::unknown()
@@ -1276,6 +1303,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         definition: Definition<'db>,
     ) {
         let db = self.db();
+        let env = self.program_environment();
 
         if let Some(annotation) = parameter.annotation() {
             let annotated_type =
@@ -1287,17 +1315,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 Type::TypeVar(typevar)
                     if has_unpacked_annotation && typevar.is_typevartuple(db) =>
                 {
-                    Type::tuple(TupleType::new(
-                        db,
-                        self.program_environment(),
-                        &TupleSpecBuilder::with_capacity(0)
-                            .concat_variadic_typevar(db, self.program_environment(), typevar)
-                            .build(),
-                    ))
+                    Type::tuple(TupleType::unpacked_typevartuple(db, env, typevar))
                 }
                 _ if has_unpacked_annotation => annotated_type,
                 Type::TypeVar(typevar) if typevar.is_paramspec(db) => annotated_type,
-                _ => Type::homogeneous_tuple(db, self.program_environment(), annotated_type),
+                _ => Type::homogeneous_tuple(db, env, annotated_type),
             };
 
             self.add_declaration_with_binding(
@@ -1306,25 +1328,34 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 &DeclaredAndInferredType::are_the_same_type(ty),
             );
         } else {
-            let inferred_ty =
-                Type::homogeneous_tuple(db, self.program_environment(), Type::unknown());
+            let inferred_ty = Type::homogeneous_tuple(db, env, Type::unknown());
             self.add_binding(parameter.into(), definition)
                 .insert(self, inferred_ty);
         }
     }
 
+    /// Infers the type of a required, unannotated parameter supplied implicitly at runtime.
+    fn implicit_parameter_type(
+        &self,
+        function: &ast::StmtFunctionDef,
+        parameter: &ast::Parameter,
+        definition: Definition<'db>,
+    ) -> Option<Type<'db>> {
+        self.special_first_method_parameter_type(function, parameter)
+            .or_else(|| dedicated::pytest::fixture_parameter_type(self.db(), function, definition))
+    }
+
     /// Special case for unannotated `cls` and `self` arguments to class methods and instance methods.
     fn special_first_method_parameter_type(
-        &mut self,
+        &self,
+        function: &ast::StmtFunctionDef,
         parameter: &ast::Parameter,
     ) -> Option<Type<'db>> {
         let env = self.program_environment();
         let db = self.db();
         let scope = self.scope().file_scope_id(db);
-        let function = self.index.scope(scope).node().as_function()?;
-        let function_node = function.node(self.module());
 
-        if function_node
+        if function
             .parameters
             .iter_non_variadic_params()
             .next()
@@ -1335,10 +1366,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
 
         let class_definition = self.index.class_definition_of_method(db, scope)?;
         let method_definition = self.index.expect_single_definition(db, function);
-        let receiver_kind =
-            MethodReceiverKind::from_function(db, method_definition, function_node)?;
+        let receiver_kind = MethodReceiverKind::from_function(db, method_definition, function)?;
         let class_literal = original_class_type(db, class_definition)?;
         let typing_self = typing_self(db, self.scope(), Some(method_definition), class_literal);
+
         match receiver_kind {
             MethodReceiverKind::Class => typing_self.map(|typing_self| {
                 SubclassOfType::from(db, env, SubclassOfInner::TypeVar(typing_self))

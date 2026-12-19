@@ -1119,3 +1119,14 @@ def add(x, y):
 def func(rows):
     rows.sort(key=lambda x: (x[x.find("=")], x[1]))
 ```
+
+Async functions are accepted, since calling them returns a coroutine rather than the operator result.
+
+```py
+async def op_add_async(x, y):
+    return x + y
+
+
+async def op_itemgetter_async(x):
+    return x[0]
+```

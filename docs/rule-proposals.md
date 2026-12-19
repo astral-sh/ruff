@@ -14,7 +14,13 @@ A design for a new lint rule in Ruff should include the following components:
 - A draft of the rule documentation with the following sections:
 
     - "What it does": a one line description of what the rule checks
+
     - "Why is this bad?": a longer explanation of the pattern flagged by the rule and why it causes problems in real projects
+
+        For `restriction` lints, you can consider using "Why restrict this?" instead. As described
+        elsewhere, these lints may not be inherently "bad" and instead enforce patterns that
+        projects want to opt into for consistency or other reasons.
+
     - "Example": a code example showing the problematic code, as well as a code block showing the fixed code
 
     Some rules benefit from additional documentation. These sections usually emerge through the
@@ -90,8 +96,8 @@ config:
     fontSize: 13px
 ---
 flowchart TD
-    A("Formatting, security,<br/>or language restriction?")
-    A -->|Yes| B["Formatting · Security · Restriction"]
+    A("Formatting or restriction?")
+    A -->|Yes| B["Formatting · Restriction"]
     A -->|No| C("Too noisy or opinionated?")
 
     C -->|Yes| D["Pedantic"]
@@ -108,18 +114,21 @@ flowchart TD
 ```
 
 The first question filters out special categories of rules: those that relate to the visual
-presentation of code (`formatting`), those that relate to `security` vulnerabilities, and those that
-impose `restriction`s on certain features. "Restriction" here specifically means an arbitrary or
-severe restriction, not the broad way in which any lint rule could be considered to restrict usage.
-Examples of restriction lints are rules like `assert` (`S101`) and `print` (`T201`), which ban basic
-language features across the board.
+presentation of code (`formatting`) and those that impose `restriction`s on certain features.
+"Restriction" here specifically means an arbitrary or severe restriction, not the broad way in which
+any lint rule could be considered to restrict usage. Clear examples of restriction lints are rules
+like `assert` (`S101`) and `print` (`T201`), which ban basic language features across the board, but
+`restriction` can also include rules like `invalid-todo-tag` (`TD001`) that enforce project-specific
+conventions without clearly improving the quality of your code.
 
 If none of these special categories is quite right, the next question asks you to judge whether the
 rule is too noisy or opinionated for general use. This is somewhat subjective, but an [ecosystem
 report](https://docs.astral.sh/ruff/contributing/#ecosystem-report) can be helpful to see how many
-diagnostics are emitted in real projects.
-A large number of diagnostics doesn't immediately make a rule `pedantic`, but many false positives
-or diagnostics that reasonable Python users would disagree with do.
+diagnostics are emitted in real projects. A large number of diagnostics doesn't immediately make a
+rule `pedantic`, but many false positives or diagnostics that reasonable Python users would disagree
+with do. This takes precedence over the underlying motivation of the rule. For example, a rule that
+flags an otherwise `suspicious` pattern or potential `performance` issue but has many false
+positives or is otherwise only marginally useful is still a `pedantic` rule.
 
 If a rule is not overly pedantic, we next consider the intention of the rule. If the main goal is
 detecting code that is incorrect, the options narrow to `correctness` or `suspicious`. Rules in the
@@ -149,7 +158,9 @@ additional things to watch out for are:
     formatter, we are not eager to add more. Similarly, we should avoid rules that mainly support
     type checker usage, when type checkers themselves emit similar diagnostics. Most clearly, we
     should avoid rules that overlap or conflict with other lint rules. This often suggests that the
-    existing rule should instead be made configurable to toggle between the two behaviors.
+    existing rule should instead be made configurable to toggle between the two behaviors, or that
+    the rules belong in the `formatting` or `restriction` categories, as these are the only
+    categories that allow conflicting rules.
 
     Checking both the input and output examples from your rule proposal with `ALL` rules selected in
     the [linter], with the [formatter], and with a [type checker] like ty is a good quick check for

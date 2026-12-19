@@ -24,7 +24,9 @@ use crate::types::generics::{GenericContext, bind_typevar};
 use crate::types::infer::builder::{ArgExpr, ArgumentsIter, MultiInferenceGuard};
 use crate::types::infer::{InferenceFlags, TypeExpressionFlags};
 use crate::types::special_form::AliasSpec;
-use crate::types::subscript::{LegacyGenericOrigin, SubscriptError, SubscriptErrorKind};
+use crate::types::subscript::{
+    LegacyGenericOrigin, SubscriptError, SubscriptErrorKind, SubscriptedType,
+};
 use crate::types::tuple::{Tuple, TupleSpecBuilder, TupleType, VariableSegment};
 use crate::types::typed_dict::{
     TypedDictAssignmentKind, TypedDictExtraItems, TypedDictField, TypedDictKeyAssignment,
@@ -975,7 +977,11 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     node: expanded_type_arguments
                         .get(typevartuple_index)
                         .map_or(slice_node, |argument| argument.node),
-                    ty: Some(Type::tuple(TupleType::new(db, env, &tuple_builder.build()))),
+                    ty: Some(Type::tuple(TupleType::new(
+                        db,
+                        env.program(db),
+                        tuple_builder.build(),
+                    ))),
                     is_unpack: false,
                     source_index: expanded_type_arguments
                         .get(typevartuple_index)
@@ -1835,7 +1841,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     fn validate_subscript_assignment_impl(
         &mut self,
         target: &ast::ExprSubscript,
-        full_object_ty: Option<Type<'db>>,
+        full_object_ty: Option<&SubscriptedType<'db>>,
         object_ty: Type<'db>,
         infer_slice_ty: &mut dyn FnMut(&mut Self, TypeContext<'db>) -> Type<'db>,
         rhs_value_node: &ast::Expr,
@@ -1845,12 +1851,10 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
         let env = self.program_environment();
         let db = self.db();
 
+        let receiver = SubscriptedType::new(object_ty);
         let attach_original_type_info = |diagnostic: &mut LintDiagnosticGuard| {
             if let Some(full_object_ty) = full_object_ty {
-                diagnostic.info(format_args!(
-                    "The full type of the subscripted object is `{}`",
-                    full_object_ty.display(db, env)
-                ));
+                full_object_ty.add_note(db, env, diagnostic);
             }
         };
 
@@ -1871,7 +1875,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 for element_ty in union.elements(db) {
                     valid &= self.validate_subscript_assignment_impl(
                         target,
-                        full_object_ty.or(Some(object_ty)),
+                        full_object_ty.or(Some(&receiver)),
                         *element_ty,
                         &mut |builder, tcx| infer_slice_ty.infer_silent(builder, tcx),
                         rhs_value_node,
@@ -1892,7 +1896,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                     for element_ty in intersection.positive_elements_or_object(db) {
                         valid |= self.validate_subscript_assignment_impl(
                             target,
-                            full_object_ty.or(Some(object_ty)),
+                            full_object_ty.or(Some(&receiver)),
                             element_ty,
                             &mut |builder, tcx| infer_slice_ty.infer_silent(builder, tcx),
                             rhs_value_node,
@@ -2286,19 +2290,17 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
     fn validate_subscript_deletion_impl(
         &self,
         target: &'ast ast::ExprSubscript,
-        full_object_ty: Option<Type<'db>>,
+        full_object_ty: Option<&SubscriptedType<'db>>,
         object_ty: Type<'db>,
         slice_ty: Type<'db>,
     ) {
         let env = self.program_environment();
         let db = self.db();
 
+        let receiver = SubscriptedType::new(object_ty);
         let attach_original_type_info = |diagnostic: &mut LintDiagnosticGuard| {
             if let Some(full_object_ty) = full_object_ty {
-                diagnostic.info(format_args!(
-                    "The full type of the subscripted object is `{}`",
-                    full_object_ty.display(db, env)
-                ));
+                full_object_ty.add_note(db, env, diagnostic);
             }
         };
 
@@ -2307,7 +2309,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 for element_ty in union.elements(db) {
                     self.validate_subscript_deletion_impl(
                         target,
-                        full_object_ty.or(Some(object_ty)),
+                        full_object_ty.or(Some(&receiver)),
                         *element_ty,
                         slice_ty,
                     );
@@ -2329,7 +2331,7 @@ impl<'db, 'ast> TypeInferenceBuilder<'db, 'ast> {
                 if !any_valid && let Some(element_ty) = positive.first() {
                     self.validate_subscript_deletion_impl(
                         target,
-                        full_object_ty.or(Some(object_ty)),
+                        full_object_ty.or(Some(&receiver)),
                         *element_ty,
                         slice_ty,
                     );

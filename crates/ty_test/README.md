@@ -200,9 +200,6 @@ Or with a test-name filter:
 MDTEST_UPDATE_SNAPSHOTS=1 MDTEST_TEST_FILTER="Missing argument diagnostics" cargo test -p ty_python_semantic --test mdtest
 ```
 
-External `<!-- snapshot-diagnostics -->` snapshots are still supported, but
-inline snapshots are generally preferred for new tests.
-
 ## Expected panics
 
 It is possible to write tests that expect the type checker to panic during checking. Ideally, we'd fix those panics

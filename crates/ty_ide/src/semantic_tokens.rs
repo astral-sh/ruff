@@ -901,11 +901,16 @@ impl SourceOrderVisitor<'_> for SemanticTokenVisitor<'_> {
 
     fn visit_stmt(&mut self, stmt: &Stmt) {
         let expecting_docstring = self.expecting_docstring;
-        self.expecting_docstring = false;
+        // A string following an assignment can document it, even if the assignment
+        // itself is outside the requested range.
+        self.expecting_docstring = matches!(stmt, ast::Stmt::Assign(_) | ast::Stmt::AnnAssign(_));
         match stmt {
-            // These branches bypass `walk_stmt` and its range check. Unlike assignments,
-            // they never make the next statement eligible to be a docstring.
-            ast::Stmt::FunctionDef(_) | ast::Stmt::ClassDef(_) | ast::Stmt::ImportFrom(_)
+            // These branches bypass `walk_stmt` and its range check.
+            ast::Stmt::Assign(_)
+            | ast::Stmt::AnnAssign(_)
+            | ast::Stmt::FunctionDef(_)
+            | ast::Stmt::ClassDef(_)
+            | ast::Stmt::ImportFrom(_)
                 if !self.enter_node(stmt.into()).is_traverse() => {}
             ast::Stmt::FunctionDef(func) => {
                 // Visit decorator expressions
@@ -1070,7 +1075,6 @@ impl SourceOrderVisitor<'_> for SemanticTokenVisitor<'_> {
                 self.in_target_creating_definition = false;
 
                 self.visit_expr(&assignment.value);
-                self.expecting_docstring = true;
             }
             ast::Stmt::AnnAssign(assignment) => {
                 self.in_target_creating_definition = true;
@@ -1088,7 +1092,6 @@ impl SourceOrderVisitor<'_> for SemanticTokenVisitor<'_> {
                         self.visit_expr(value);
                     }
                 }
-                self.expecting_docstring = true;
             }
             ast::Stmt::For(for_stmt) => {
                 self.in_target_creating_definition = true;
@@ -1374,44 +1377,22 @@ impl SourceOrderVisitor<'_> for SemanticTokenVisitor<'_> {
                     );
                 }
             }
-            ast::Pattern::MatchMapping(pattern_mapping) => {
-                // `**rest` can appear before or after the key-value pairs
-                // (the parser can produce either AST, but emits an
-                // invalid-syntax error for the former).
-                let rest_before_keys = pattern_mapping.rest.as_ref().filter(|rest| {
-                    pattern_mapping
-                        .keys
-                        .first()
-                        .is_some_and(|key| rest.start() < key.start())
-                });
-                let rest_after_keys = pattern_mapping.rest.as_ref().filter(|rest| {
-                    pattern_mapping
-                        .keys
-                        .first()
-                        .is_none_or(|key| rest.start() >= key.start())
-                });
-
-                if let Some(rest_name) = rest_before_keys {
-                    self.add_token(
-                        rest_name.range(),
-                        SemanticTokenType::Variable,
-                        SemanticTokenModifier::empty(),
-                    );
-                }
-
-                for (key, nested_pattern) in
-                    pattern_mapping.keys.iter().zip(&pattern_mapping.patterns)
-                {
-                    self.visit_expr(key);
-                    self.visit_pattern(nested_pattern);
-                }
-
-                if let Some(rest_name) = rest_after_keys {
-                    self.add_token(
-                        rest_name.range(),
-                        SemanticTokenType::Variable,
-                        SemanticTokenModifier::empty(),
-                    );
+            ast::Pattern::MatchMapping(mapping) => {
+                // `**rest` can appear before, between, or after the key-pattern pairs.
+                // The parser preserves source order but reports a syntax error if
+                // a pair follows `**rest`.
+                for item in &mapping.items {
+                    match item {
+                        ast::MappingPatternItem::KeyPatternPair { key, pattern } => {
+                            self.visit_expr(key);
+                            self.visit_pattern(pattern);
+                        }
+                        ast::MappingPatternItem::Rest(name) => self.add_token(
+                            name.range(),
+                            SemanticTokenType::Variable,
+                            SemanticTokenModifier::empty(),
+                        ),
+                    }
                 }
             }
             ast::Pattern::MatchStar(pattern_star) => {
@@ -2242,6 +2223,22 @@ def function2():
                 "Token at {:?} is outside requested range {:?}",
                 token.range(),
                 range
+            );
+        }
+    }
+
+    #[test]
+    fn semantic_tokens_range_after_assignment() {
+        let docstring = r#""Attribute documentation.""#;
+        for assignment in ["x = 1\n", "x: int = 1\n"] {
+            let test = SemanticTokenTest::new(&format!("{assignment}{docstring}"));
+            let range = TextRange::at(assignment.text_len(), docstring.text_len());
+            let tokens = test.highlight_range(range);
+            assert_eq!(tokens.len(), 1);
+            assert!(
+                tokens[0]
+                    .modifiers
+                    .contains(SemanticTokenModifier::DOCUMENTATION)
             );
         }
     }

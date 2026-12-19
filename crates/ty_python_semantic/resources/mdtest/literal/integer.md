@@ -17,10 +17,14 @@ reveal_type(x)  # revealed: Literal[1]
 
 ## Overflow
 
-We only track integer literals within the range of an i64:
+We only track integer literals within the range of an `i64`. The literal `9223372036854775808`
+exceeds `i64::MAX`, but negating it gives `i64::MIN`.
 
 ```py
+reveal_type(9223372036854775807)  # revealed: Literal[9223372036854775807]
 reveal_type(9223372036854775808)  # revealed: int
+reveal_type(-9223372036854775808)  # revealed: Literal[-9223372036854775808]
+reveal_type(-9223372036854775809)  # revealed: int
 ```
 
 ## Big int

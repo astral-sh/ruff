@@ -367,3 +367,23 @@ with (
     # Bar
 ):
     pass
+
+# One tuple context manager, distinct from two context managers.
+with ((a, b)):
+    pass
+with (a, b):
+    pass
+with ((a,)):
+    pass
+with (((x := a), b)):
+    pass
+
+# These tuples are unambiguous without the outer parentheses.
+with ((a, b)) as pair:
+    pass
+with ((a, *b)):
+    pass
+with ((x := a, b)):
+    pass
+with (()):
+    pass

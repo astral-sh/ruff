@@ -14,8 +14,6 @@ common usage.
 
 ### Explicit Super Object
 
-<!-- snapshot-diagnostics -->
-
 `super(pivot_class, owner)` performs attribute lookup along the MRO, starting immediately after the
 specified pivot class.
 
@@ -44,20 +42,69 @@ reveal_mro(C)  # revealed: (<class 'C'>, <class 'B'>, <class 'A'>, <class 'objec
 
 super(C, C()).a
 super(C, C()).b
-super(C, C()).c  # error: [missing-attribute]
+super(C, C()).c  # snapshot: missing-attribute
+```
 
+```snapshot
+error[missing-attribute]: Object of type `<super: <class 'C'>, C>` has no attribute `c`
+  --> src/mdtest_snippet.py:20:1
+   |
+20 | super(C, C()).c  # snapshot: missing-attribute
+   | ^^^^^^^^^^^^^^^
+```
+
+```py
 super(B, C()).a
-super(B, C()).b  # error: [missing-attribute]
-super(B, C()).c  # error: [missing-attribute]
+super(B, C()).b  # snapshot: missing-attribute
+super(B, C()).c  # snapshot: missing-attribute
+```
 
-super(A, C()).a  # error: [missing-attribute]
-super(A, C()).b  # error: [missing-attribute]
-super(A, C()).c  # error: [missing-attribute]
+```snapshot
+error[missing-attribute]: Object of type `<super: <class 'B'>, C>` has no attribute `b`
+  --> src/mdtest_snippet.py:22:1
+   |
+22 | super(B, C()).b  # snapshot: missing-attribute
+   | ^^^^^^^^^^^^^^^
+
+
+error[missing-attribute]: Object of type `<super: <class 'B'>, C>` has no attribute `c`
+  --> src/mdtest_snippet.py:23:1
+   |
+23 | super(B, C()).c  # snapshot: missing-attribute
+   | ^^^^^^^^^^^^^^^
+```
+
+```py
+super(A, C()).a  # snapshot: missing-attribute
+super(A, C()).b  # snapshot: missing-attribute
+super(A, C()).c  # snapshot: missing-attribute
 
 reveal_type(super(C, C()).a)  # revealed: bound method C.a() -> Unknown
 reveal_type(super(C, C()).b)  # revealed: bound method C.b() -> Unknown
 reveal_type(super(C, C()).aa)  # revealed: int
 reveal_type(super(C, C()).bb)  # revealed: int
+```
+
+```snapshot
+error[missing-attribute]: Object of type `<super: <class 'A'>, C>` has no attribute `a`
+  --> src/mdtest_snippet.py:24:1
+   |
+24 | super(A, C()).a  # snapshot: missing-attribute
+   | ^^^^^^^^^^^^^^^
+
+
+error[missing-attribute]: Object of type `<super: <class 'A'>, C>` has no attribute `b`
+  --> src/mdtest_snippet.py:25:1
+   |
+25 | super(A, C()).b  # snapshot: missing-attribute
+   | ^^^^^^^^^^^^^^^
+
+
+error[missing-attribute]: Object of type `<super: <class 'A'>, C>` has no attribute `c`
+  --> src/mdtest_snippet.py:26:1
+   |
+26 | super(A, C()).c  # snapshot: missing-attribute
+   | ^^^^^^^^^^^^^^^
 ```
 
 Examples of explicit `super()` with unusual types. We allow almost any type to be passed as the
@@ -99,7 +146,9 @@ reveal_type(super(object, Foo().method))
 reveal_type(super(object, Foo.some_property))
 # revealed: <super: <class 'object'>, int>
 reveal_type(super(object, N(42)))
+```
 
+```py
 def g(x: object) -> TypeIs[list[object]]:
     return isinstance(x, list)
 
@@ -107,11 +156,11 @@ def _(x: object, y: SomeTypedDict, z: Callable[[int, str], bool]):
     if hasattr(x, "bar"):
         # revealed: <Protocol with members 'bar'>
         reveal_type(x)
-        # error: [invalid-super-argument]
+        # snapshot: invalid-super-argument
         # revealed: Unknown
         reveal_type(super(object, x))
 
-    # error: [invalid-super-argument]
+    # snapshot: invalid-super-argument
     # revealed: Unknown
     reveal_type(super(object, z))
 
@@ -123,13 +172,38 @@ def _(x: object, y: SomeTypedDict, z: Callable[[int, str], bool]):
 
     # revealed: <super: <class 'object'>, dict[Literal["x", "y"], int | bytes]>
     reveal_type(super(object, y))
+```
 
+```snapshot
+error[invalid-super-argument]: `<Protocol with members 'bar'>` is an abstract/structural type in `super(<class 'object'>, <Protocol with members 'bar'>)` call
+  --> src/mdtest_snippet.py:75:21
+   |
+75 |         reveal_type(super(object, x))
+   |                     ^^^^^^^^^^^^^^^^
+
+
+error[invalid-super-argument]: `(int, str, /) -> bool` is an abstract/structural type in `super(<class 'object'>, (int, str, /) -> bool)` call
+  --> src/mdtest_snippet.py:79:17
+   |
+79 |     reveal_type(super(object, z))
+   |                 ^^^^^^^^^^^^^^^^
+```
+
+```py
 # The first argument to `super()` must be an actual class object;
 # instances of `GenericAlias` are not accepted at runtime:
 #
-# error: [invalid-super-argument]
+# snapshot: invalid-super-argument
 # revealed: Unknown
 reveal_type(super(list[int], []))
+```
+
+```snapshot
+error[invalid-super-argument]: `types.GenericAlias` instance `list[int]` is not a valid class
+  --> src/mdtest_snippet.py:94:13
+   |
+94 | reveal_type(super(list[int], []))
+   |             ^^^^^^^^^^^^^^^^^^^^
 ```
 
 `super(pivot_class, owner)` can be called from inside methods, just like single-argument `super()`:
@@ -146,8 +220,6 @@ class Sub(Super):
 ```
 
 ### Implicit Super Object
-
-<!-- snapshot-diagnostics -->
 
 The implicit form `super()` is same as `super(__class__, <first argument>)`. The `__class__` refers
 to the class that contains the function where `super()` is used. The first argument refers to the
@@ -224,7 +296,7 @@ class Foo[T]:
         # revealed: <super: <class 'Foo'>, Foo[T@Foo]>
         reveal_type(super())
 
-    def method3(self: Foo):  # error: [missing-type-argument]
+    def method3(self: Foo):  # snapshot: missing-type-argument
         # revealed: <super: <class 'Foo'>, Foo[Unknown]>
         reveal_type(super())
 
@@ -243,25 +315,25 @@ class Foo[T]:
         return self
 
     def method7[S](self: S, other: S) -> S:
-        # error: [invalid-super-argument]
+        # snapshot: invalid-super-argument
         # revealed: Unknown
         reveal_type(super())
         return self
 
     def method8[S: int](self: S, other: S) -> S:
-        # error: [invalid-super-argument]
+        # snapshot: invalid-super-argument
         # revealed: Unknown
         reveal_type(super())
         return self
 
     def method9[S: (int, str)](self: S, other: S) -> S:
-        # error: [invalid-super-argument]
+        # snapshot: invalid-super-argument
         # revealed: Unknown
         reveal_type(super())
         return self
 
     def method10[S: Callable[..., str]](self: S, other: S) -> S:
-        # error: [invalid-super-argument]
+        # snapshot: invalid-super-argument
         # revealed: Unknown
         reveal_type(super())
         return self
@@ -278,7 +350,53 @@ class Foo[T]:
     def method12[S: type[Foo[int]]](cls: type[S]) -> S:
         reveal_type(super())  # revealed: <super: <class 'Foo'>, Unknown>
         raise NotImplementedError
+```
 
+```snapshot
+info[missing-type-argument]: Missing type argument for generic class `Foo` (expected 1 type argument)
+  --> src/mdtest_snippet.py:61:23
+   |
+61 |     def method3(self: Foo):  # snapshot: missing-type-argument
+   |                       ^^^
+
+
+error[invalid-super-argument]: `S@method7` is not an instance or subclass of `<class 'Foo'>` in `super(<class 'Foo'>, S@method7)` call
+  --> src/mdtest_snippet.py:82:21
+   |
+82 |         reveal_type(super())
+   |                     ^^^^^^^
+info: Type variable `S` has `object` as its implicit upper bound
+info: `object` is not an instance or subclass of `<class 'Foo'>`
+help: Consider adding an upper bound to type variable `S`
+
+
+error[invalid-super-argument]: `S@method8` is not an instance or subclass of `<class 'Foo'>` in `super(<class 'Foo'>, S@method8)` call
+  --> src/mdtest_snippet.py:88:21
+   |
+88 |         reveal_type(super())
+   |                     ^^^^^^^
+info: Type variable `S` has upper bound `int`
+info: `int` is not an instance or subclass of `<class 'Foo'>`
+
+
+error[invalid-super-argument]: `S@method9` is not an instance or subclass of `<class 'Foo'>` in `super(<class 'Foo'>, S@method9)` call
+  --> src/mdtest_snippet.py:94:21
+   |
+94 |         reveal_type(super())
+   |                     ^^^^^^^
+info: Type variable `S` has constraints `int, str`
+info: `int | str` is not an instance or subclass of `<class 'Foo'>`
+
+
+error[invalid-super-argument]: `S@method10` is a type variable with an abstract/structural type as its bounds or constraints, in `super(<class 'Foo'>, S@method10)` call
+   --> src/mdtest_snippet.py:100:21
+    |
+100 |         reveal_type(super())
+    |                     ^^^^^^^
+info: Type variable `S` has upper bound `(...) -> str`
+```
+
+```py
 type Alias = Bar
 
 class Bar:
@@ -315,8 +433,6 @@ When the second argument to `super()` is a class object, the call can still be v
 object is an instance of the pivot metaclass. This includes both concrete class objects and
 `type[T]`-style annotations in metaclass methods:
 
-<!-- snapshot-diagnostics -->
-
 ```py
 from typing import Any, TypeVar
 
@@ -344,20 +460,42 @@ class SubWithMeta(BaseWithMeta):
 reveal_type(SubWithMeta())  # revealed: SubWithMeta
 SubWithMeta().extra()
 reveal_type(super(Meta, BaseWithMeta).meta_base_value)  # revealed: int
+```
 
+```py
 class OtherMeta(type):
     pass
 
 class OtherBase(metaclass=OtherMeta):
     pass
 
-super(Meta, OtherBase)  # error: [invalid-super-argument]
+super(Meta, OtherBase)  # snapshot: invalid-super-argument
+```
 
+```snapshot
+error[invalid-super-argument]: `<class 'OtherBase'>` is not an instance or subclass of `<class 'Meta'>` in `super(<class 'Meta'>, <class 'OtherBase'>)` call
+  --> src/mdtest_snippet.py:33:1
+   |
+33 | super(Meta, OtherBase)  # snapshot: invalid-super-argument
+   | ^^^^^^^^^^^^^^^^^^^^^^
+```
+
+```py
 T = TypeVar("T", bound=int)
 
 class BoundIntMeta(type):
     def __call__(cls: type[T]) -> T:
-        return super(BoundIntMeta, cls).__call__()  # error: [invalid-super-argument]
+        return super(BoundIntMeta, cls).__call__()  # snapshot: invalid-super-argument
+```
+
+```snapshot
+error[invalid-super-argument]: `type[T@__call__]` is not an instance or subclass of `<class 'BoundIntMeta'>` in `super(<class 'BoundIntMeta'>, type[T@__call__])` call
+  --> src/mdtest_snippet.py:38:16
+   |
+38 |         return super(BoundIntMeta, cls).__call__()  # snapshot: invalid-super-argument
+   |                ^^^^^^^^^^^^^^^^^^^^^^^^
+info: Type variable `T` has upper bound `int`
+info: `type[int]` is not an instance or subclass of `<class 'BoundIntMeta'>`
 ```
 
 ### Unbound Super Object
@@ -713,9 +851,27 @@ class TD(typing.TypedDict):
 super(typing.TypedDict, TD)
 ```
 
-### Diagnostic when the invalid type is rendered very verbosely
+### `type[object]` as the first argument to `super()`
 
-<!-- snapshot-diagnostics -->
+For a first argument of type `type[A]`, ty starts attribute lookup after `A` in the owner's MRO. For
+`type[object]` (or equivalently, `type`), there are no classes after `object` to search.
+
+```py
+class A: ...
+
+def specific(pivot: type[A], cls: type[A]):
+    super(pivot, cls).__init_subclass__()  # ok
+
+def explicit(pivot: type[object], cls: type[object]):
+    # error: [invalid-super-argument] "Cannot resolve `super()` for `type[object]` because `object` has no base class"
+    super(pivot, cls).__init_subclass__()
+
+def bare(pivot: type, cls: type):
+    # error: [invalid-super-argument] "Cannot resolve `super()` for `type[object]` because `object` has no base class"
+    super(pivot, cls).__init_subclass__()
+```
+
+### Diagnostic when the invalid type is rendered very verbosely
 
 ```py
 def coinflip() -> bool:
@@ -728,7 +884,15 @@ def f():
     else:
         class A: ...
 
-    super(A, A())  # error: [invalid-super-argument]
+    super(A, A())  # snapshot: invalid-super-argument
+```
+
+```snapshot
+error[invalid-super-argument]: Argument is not a valid class
+  --> src/mdtest_snippet.py:11:5
+   |
+11 |     super(A, A())  # snapshot: invalid-super-argument
+   |     ^^^^^^^^^^^^^ Argument has type `<class 'mdtest_snippet.<locals of function 'f'>.A @ src/mdtest_snippet.py:6:15'> | <class 'mdtest_snippet.<locals of function 'f'>.A @ src/mdtest_snippet.py:9:15'>`
 ```
 
 ### Instance Member Access via `super`

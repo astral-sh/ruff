@@ -1,0 +1,105 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/standalone_boolean_expressions.py
+---
+## Input
+
+```python
+first_condition and second_condition and third_condition and fourth_condition
+first_condition or second_condition or third_condition or fourth_condition
+a and b
+
+a and not b or third_condition or fourth_condition
+
+def example():
+    first_condition and second_condition and third_condition and fourth_condition
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -1,29 +1,9 @@
+-(
+-    first_condition
+-    and second_condition
+-    and third_condition
+-    and fourth_condition
+-)
+-(
+-    first_condition
+-    or second_condition
+-    or third_condition
+-    or fourth_condition
+-)
++first_condition and second_condition and third_condition and fourth_condition
++first_condition or second_condition or third_condition or fourth_condition
+ a and b
+ 
+-(
+-    a
+-    and not b
+-    or third_condition
+-    or fourth_condition
+-)
++a and not b or third_condition or fourth_condition
+ 
+ 
+ def example():
+-    (
+-        first_condition
+-        and second_condition
+-        and third_condition
+-        and fourth_condition
+-    )
++    first_condition and second_condition and third_condition and fourth_condition
+```
+
+## Ruff Output
+
+```python
+first_condition and second_condition and third_condition and fourth_condition
+first_condition or second_condition or third_condition or fourth_condition
+a and b
+
+a and not b or third_condition or fourth_condition
+
+
+def example():
+    first_condition and second_condition and third_condition and fourth_condition
+```
+
+## Black Output
+
+```python
+(
+    first_condition
+    and second_condition
+    and third_condition
+    and fourth_condition
+)
+(
+    first_condition
+    or second_condition
+    or third_condition
+    or fourth_condition
+)
+a and b
+
+(
+    a
+    and not b
+    or third_condition
+    or fourth_condition
+)
+
+
+def example():
+    (
+        first_condition
+        and second_condition
+        and third_condition
+        and fourth_condition
+    )
+```

@@ -1,6 +1,8 @@
 use std::fmt::{Debug, Display, Formatter};
 use std::iter::FusedIterator;
 
+use strum::VariantArray;
+
 use ruff_macros::CacheKey;
 
 use crate::registry::Rule;
@@ -9,7 +11,7 @@ const RULESET_SIZE: usize = 16;
 
 /// A set of [`Rule`]s.
 ///
-/// Uses a bitset where a bit of one signals that the Rule with that [u16] is in this set.
+/// Each set bit corresponds to the discriminant of a [`Rule`] in the set.
 #[derive(Clone, Default, CacheKey, PartialEq, Eq)]
 pub struct RuleSet([u64; RULESET_SIZE]);
 
@@ -359,9 +361,8 @@ impl Iterator for RuleSetIterator {
                 let bit = bit as u16;
                 *slice ^= 1 << bit;
                 let rule_value = self.index * RuleSet::SLICE_BITS + bit;
-                // SAFETY: RuleSet guarantees that only valid rules are stored in the set.
-                #[expect(unsafe_code)]
-                return Some(unsafe { std::mem::transmute::<u16, Rule>(rule_value) });
+                // The generated enum assigns consecutive discriminants in declaration order.
+                return Some(Rule::VARIANTS[usize::from(rule_value)]);
             }
 
             self.index += 1;
@@ -385,13 +386,13 @@ mod tests {
 
     use crate::registry::{Rule, RuleSet};
 
-    /// Tests that the set can contain all rules
     #[test]
-    fn test_all_rules() {
+    fn all_rules_round_trip() {
         for rule in Rule::iter() {
             let set = RuleSet::from_rule(rule);
 
             assert!(set.contains(rule));
+            assert_eq!(set.iter().next(), Some(rule));
         }
 
         let all_rules_set: RuleSet = Rule::iter().collect();

@@ -986,21 +986,19 @@ impl<'src> Lexer<'src> {
     /// Numeric lexing. The feast can start!
     fn lex_number(&mut self, first: char) -> TokenKind {
         if first == '0' {
-            if self.cursor.eat_if(|c| matches!(c, 'x' | 'X')).is_some() {
-                self.lex_number_radix(Radix::Hex)
-            } else if self.cursor.eat_if(|c| matches!(c, 'o' | 'O')).is_some() {
-                self.lex_number_radix(Radix::Octal)
-            } else if self.cursor.eat_if(|c| matches!(c, 'b' | 'B')).is_some() {
-                self.lex_number_radix(Radix::Binary)
-            } else {
-                self.lex_decimal_number(first)
-            }
-        } else {
-            self.lex_decimal_number(first)
+            let radix = match self.cursor.first() {
+                'x' | 'X' => Radix::Hex,
+                'o' | 'O' => Radix::Octal,
+                'b' | 'B' => Radix::Binary,
+                _ => return self.lex_decimal_number(first),
+            };
+            self.cursor.bump();
+            return self.lex_number_radix(radix);
         }
+        self.lex_decimal_number(first)
     }
 
-    /// Lex a hex/octal/decimal/binary number without a decimal point.
+    /// Lex a non-decimal integer after consuming its radix prefix.
     fn lex_number_radix(&mut self, radix: Radix) -> TokenKind {
         #[cfg(debug_assertions)]
         {
@@ -1008,8 +1006,7 @@ impl<'src> Lexer<'src> {
             debug_assert_matches!(self.cursor.previous().to_ascii_lowercase(), 'x' | 'o' | 'b');
         }
 
-        let number = self.radix_run(radix);
-        if !number.has_digit {
+        if self.eat_digits(radix).is_empty() {
             let err = u64::from_str_radix("", radix.as_u32()).unwrap_err();
             return self.push_error(LexicalError::new(
                 LexicalErrorType::OtherError(format!("{err:?}").into_boxed_str()),
@@ -1019,21 +1016,15 @@ impl<'src> Lexer<'src> {
         TokenKind::Int
     }
 
-    /// Lex a normal number, that is, no octal, hex or binary number.
+    /// Lex a decimal literal after consuming its first digit or dot.
     fn lex_decimal_number(&mut self, first_digit_or_dot: char) -> TokenKind {
         #[cfg(debug_assertions)]
         debug_assert!(self.cursor.previous().is_ascii_digit() || self.cursor.previous() == '.');
-        let start_is_zero = first_digit_or_dot == '0';
+        let digits = self.eat_digits(Radix::Decimal);
 
-        let mut integer_part = RadixRun {
-            has_digit: first_digit_or_dot != '.',
-            has_nonzero_digit: first_digit_or_dot != '.' && first_digit_or_dot != '0',
-        };
-        if first_digit_or_dot != '.' {
-            integer_part.has_nonzero_digit |= self.radix_run(Radix::Decimal).has_nonzero_digit;
-        }
-
-        let is_float = if first_digit_or_dot == '.' || self.cursor.eat_char('.') {
+        let is_float = if first_digit_or_dot == '.' {
+            true
+        } else if self.cursor.eat_char('.') {
             if self.cursor.eat_char('_') {
                 return self.push_error(LexicalError::new(
                     LexicalErrorType::OtherError("Invalid Syntax".to_string().into_boxed_str()),
@@ -1041,10 +1032,9 @@ impl<'src> Lexer<'src> {
                 ));
             }
 
-            self.radix_run(Radix::Decimal);
+            self.eat_digits(Radix::Decimal);
             true
         } else {
-            // Normal number:
             false
         };
 
@@ -1055,7 +1045,7 @@ impl<'src> Lexer<'src> {
 
                 self.cursor.eat_if(|c| matches!(c, '+' | '-'));
 
-                self.radix_run(Radix::Decimal);
+                self.eat_digits(Radix::Decimal);
 
                 true
             }
@@ -1066,7 +1056,8 @@ impl<'src> Lexer<'src> {
             TokenKind::Complex
         } else if is_float {
             TokenKind::Float
-        } else if start_is_zero && integer_part.has_nonzero_digit {
+        } else if first_digit_or_dot == '0' && digits.iter().any(|byte| matches!(byte, b'1'..=b'9'))
+        {
             // Leading zeros in decimal integer literals are not permitted.
             self.push_error(LexicalError::new(
                 LexicalErrorType::OtherError(
@@ -1081,25 +1072,23 @@ impl<'src> Lexer<'src> {
         }
     }
 
-    /// Consume a sequence of numbers with the given radix,
-    /// the digits can be decorated with underscores
-    /// like this: '`1_2_3_4`' == '1234'
-    fn radix_run(&mut self, radix: Radix) -> RadixRun {
-        let mut run = RadixRun::default();
+    /// Consume and return digits in the given radix, including underscores followed by a digit.
+    #[inline]
+    fn eat_digits(&mut self, radix: Radix) -> &'src [u8] {
+        let bytes = self.cursor.rest().as_bytes();
+        let mut rest = bytes;
         loop {
-            if let Some(c) = self.cursor.eat_if(|c| radix.is_digit(c)) {
-                run.has_digit = true;
-                run.has_nonzero_digit |= c != '0';
-            }
-            // Number that contains `_` separators.
-            else if self.cursor.first() == '_' && radix.is_digit(self.cursor.second()) {
-                // Skip over `_`
-                self.cursor.bump();
-            } else {
-                break;
-            }
+            rest = match rest {
+                [digit, tail @ ..] if radix.is_digit(*digit) => tail,
+                [b'_', digit, tail @ ..] if radix.is_digit(*digit) => tail,
+                _ => break,
+            };
         }
-        run
+        let len = bytes.len() - rest.len();
+        if len != 0 {
+            self.cursor.skip_bytes(len);
+        }
+        &bytes[..len]
     }
 
     /// Lex a single comment.
@@ -1133,6 +1122,12 @@ impl<'src> Lexer<'src> {
         }
     }
 
+    /// Returns whether any open delimiters contribute to the nesting level.
+    /// The implicit parentheses in [`Mode::ParenthesizedExpression`] don't need to be closed.
+    fn has_explicit_nesting(&self) -> bool {
+        self.nesting > u32::from(self.mode == Mode::ParenthesizedExpression)
+    }
+
     fn consume_end(&mut self) -> TokenKind {
         // We reached end of file.
 
@@ -1148,12 +1143,8 @@ impl<'src> Lexer<'src> {
             ));
         }
 
-        // Second, finish all nestings.
-        // For Mode::ParenthesizedExpression we start with nesting level 1.
-        // So we check if we end with that level.
-        let init_nesting = u32::from(self.mode == Mode::ParenthesizedExpression);
-
-        if self.nesting > init_nesting {
+        // Second, report any unclosed delimiters.
+        if self.has_explicit_nesting() {
             // Reset the nesting to avoid going into infinite loop.
             self.nesting = 0;
             return self.push_error(LexicalError::new(LexicalErrorType::Eof, self.token_range()));
@@ -1180,7 +1171,8 @@ impl<'src> Lexer<'src> {
     /// necessarily true. If the return value is `true` then the caller is responsible for updating
     /// it's state accordingly.
     ///
-    /// This method is a no-op if the lexer isn't in a parenthesized context.
+    /// This method is a no-op unless the lexer is inside an explicit pair of delimiters.
+    /// Recovery preserves the implicit parentheses of [`Mode::ParenthesizedExpression`].
     ///
     /// ## Explanation
     ///
@@ -1231,7 +1223,7 @@ impl<'src> Lexer<'src> {
         &mut self,
         non_logical_newline_start: Option<TextSize>,
     ) -> bool {
-        if self.nesting == 0 {
+        if !self.has_explicit_nesting() {
             return false;
         }
 
@@ -1267,6 +1259,16 @@ impl<'src> Lexer<'src> {
             TokenKind::Rpar | TokenKind::Rsqb | TokenKind::Rbrace
         ) {
             self.nesting += 1;
+        }
+
+        // Discard errors from tokens we're about to re-lex. An error at the newline
+        // itself can belong to the preceding token, e.g. an unterminated f-string.
+        while self
+            .errors
+            .last()
+            .is_some_and(|error| error.location().start() > new_position)
+        {
+            self.errors.pop();
         }
 
         self.cursor = Cursor::new(self.source);
@@ -1504,20 +1506,14 @@ impl Radix {
         }
     }
 
-    const fn is_digit(self, c: char) -> bool {
+    const fn is_digit(self, byte: u8) -> bool {
         match self {
-            Radix::Binary => matches!(c, '0'..='1'),
-            Radix::Octal => matches!(c, '0'..='7'),
-            Radix::Decimal => c.is_ascii_digit(),
-            Radix::Hex => c.is_ascii_hexdigit(),
+            Radix::Binary => matches!(byte, b'0'..=b'1'),
+            Radix::Octal => matches!(byte, b'0'..=b'7'),
+            Radix::Decimal => byte.is_ascii_digit(),
+            Radix::Hex => byte.is_ascii_hexdigit(),
         }
     }
-}
-
-#[derive(Default)]
-struct RadixRun {
-    has_digit: bool,
-    has_nonzero_digit: bool,
 }
 
 fn single_char_prefix(c: char) -> Option<TokenFlags> {

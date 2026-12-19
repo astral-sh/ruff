@@ -129,6 +129,28 @@ y = [
     )
 ]
 
+[
+    x
+    for x in
+    # outside
+    (
+        # inside
+        items
+    )
+    if
+    # outside
+    (condition)
+]
+
+[
+    x
+    for
+    # outside
+    (  # inside
+        x
+    ) in items
+]
+
 # Tuple target:
 y = [
     a

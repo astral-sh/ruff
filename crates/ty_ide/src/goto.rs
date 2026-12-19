@@ -18,7 +18,7 @@ use ty_python_core::ProgramFile;
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_semantic::types::Type;
 use ty_python_semantic::types::ide_support::{
-    call_signature_details, call_type_simplified_by_overloads, constructor_signature,
+    call_type_simplified_by_overloads, constructor_signature, definitions_for_callable,
     definitions_for_keyword_argument, function_definitions_rev, typed_dict_key_definition,
 };
 use ty_python_semantic::{Db as SemanticDb, ResolvedDefinition};
@@ -129,7 +129,7 @@ pub(crate) enum GotoTarget<'a> {
     ///     case {"a": a, "b": b, **rest}: ...
     ///                             ^^^^
     /// ```
-    PatternMatchRest(&'a ast::PatternMatchMapping),
+    PatternMatchRest(&'a ast::Identifier),
 
     /// Go to on a keyword argument of a class pattern
     ///
@@ -350,7 +350,7 @@ impl<'db> Definitions<'db> {
                 definitions = Self::new(
                     fixture_bindings
                         .iter()
-                        .map(|binding| ResolvedDefinition::Definition(binding.fixture()))
+                        .map(|binding| ResolvedDefinition::Definition(binding.fixture(model.db())))
                         .collect(),
                 );
             }
@@ -735,16 +735,12 @@ impl GotoTarget<'_> {
 
             // Patterns are glorified assignments but we have to look them up by ident
             // because they're not expressions
-            GotoTarget::PatternMatchRest(pattern_mapping) => {
-                pattern_mapping.rest.as_ref().map(|name| {
-                    definitions_for_name(
-                        model,
-                        name.as_str(),
-                        AnyNodeRef::Identifier(name),
-                        alias_resolution,
-                    )
-                })
-            }
+            GotoTarget::PatternMatchRest(name) => Some(definitions_for_name(
+                model,
+                name.as_str(),
+                AnyNodeRef::Identifier(name),
+                alias_resolution,
+            )),
 
             GotoTarget::PatternMatchAsName(pattern_as) => pattern_as.name.as_ref().map(|name| {
                 definitions_for_name(
@@ -945,7 +941,7 @@ impl GotoTarget<'_> {
             GotoTarget::KeywordArgument { keyword, .. } => {
                 Some(Cow::Borrowed(keyword.arg.as_ref()?.as_str()))
             }
-            GotoTarget::PatternMatchRest(rest) => Some(Cow::Borrowed(rest.rest.as_ref()?.as_str())),
+            GotoTarget::PatternMatchRest(rest) => Some(Cow::Borrowed(rest.as_str())),
             GotoTarget::PatternKeywordArgument(keyword) => {
                 Some(Cow::Borrowed(keyword.attr.as_str()))
             }
@@ -1180,7 +1176,12 @@ impl GotoTarget<'_> {
                     })
                 }
                 Some(AnyNodeRef::PatternMatchMapping(mapping)) => {
-                    Some(GotoTarget::PatternMatchRest(mapping))
+                    // Recovery keeps every capture, but only the last one has a binding.
+                    // FIXME: Use `identifier` directly once ty binds every `**rest` capture.
+                    mapping
+                        .find_rest()
+                        .filter(|&rest| rest == identifier)
+                        .map(GotoTarget::PatternMatchRest)
                 }
                 Some(AnyNodeRef::PatternKeyword(keyword)) => {
                     Some(GotoTarget::PatternKeywordArgument(keyword))
@@ -1389,7 +1390,7 @@ impl Ranged for GotoTarget<'_> {
                 .as_ref()
                 .map_or(except.range(), |name| name.range),
             GotoTarget::KeywordArgument { keyword, .. } => keyword.arg.as_ref().unwrap().range,
-            GotoTarget::PatternMatchRest(rest) => rest.rest.as_ref().unwrap().range,
+            GotoTarget::PatternMatchRest(rest) => rest.range,
             GotoTarget::PatternKeywordArgument(keyword) => keyword.attr.range,
             GotoTarget::PatternMatchStarName(star) => star.name.as_ref().unwrap().range,
             GotoTarget::PatternMatchAsName(as_name) => as_name.name.as_ref().unwrap().range,
@@ -1446,18 +1447,6 @@ fn definitions_for_expression<'db>(
         )),
         _ => None,
     }
-}
-
-fn definitions_for_callable<'db>(
-    model: &SemanticModel<'db>,
-    call: &ast::ExprCall,
-) -> Vec<ResolvedDefinition<'db>> {
-    // Attempt to refine to a specific call
-    let signature_info = call_signature_details(model, call);
-    signature_info
-        .into_iter()
-        .filter_map(|signature| signature.definition.map(ResolvedDefinition::Definition))
-        .collect()
 }
 
 /// A call or type hierarchy item usually points at a declaration name. Resolve it

@@ -6,9 +6,7 @@ input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/pre
 
 ```python
 x = {
-    "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": (
-        "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxx{xx}xxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx"
-    )
+    "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxx{xx}xxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx"
 }
 x = {
     "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": (
@@ -25,6 +23,18 @@ x = {
 x = {
     "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxx"
 }
+{
+    "url": f"{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
+    f"FILENAME/download",
+    "url": "{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
+    f"FILENAME/download",
+    "url": f"{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
+    "FILENAME/download",
+    "url": "{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
+    "FILENAME/download",
+}
+{"a":"""
+"""}
 
 my_dict = {
     "something_something":
@@ -52,9 +62,7 @@ tasks = {
 
 # Dictionary comprehensions
 tasks = {
-    key_name: (
-        xx_xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxxxxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx
-    )
+    key_name: xx_xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxxxxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx
     for src in sources
 }
 tasks = {key_name: foobar for src in sources}
@@ -101,6 +109,16 @@ def foo():
             "foobar": (123) + 456,
         }
 
+{
+    "content": (
+        base64.b64encode(
+            (Path(__file__).parent.parent / "patches" / "libavif.patch").read_bytes()
+        ).decode()
+    ),
+    "content": base64.b64encode(
+        (Path(__file__).parent.parent / "patches" / "libavif.patch").read_bytes()
+    ).decode(),
+}
 
 my_dict = {
     "a key in my dict": a_very_long_variable * and_a_very_long_function_call() / 100000.0
@@ -131,6 +149,27 @@ my_dict = {
 }
 
 
+class Foo:
+    def test_apply_nanoseconds(self):
+        tests = [
+            (
+                BusinessHour(),
+                {
+                    Timestamp("2014-07-04 15:00") + Nano(5): Timestamp(
+                        "2014-07-04 16:00"
+                    ) + Nano(5),
+                    Timestamp("2014-07-04 16:00") + Nano(5):Timestamp(
+                         "2014-07-07 09:00"
+                    )+Nano(5),
+                    Timestamp("2014-07-04 16:00") - Nano(5): Timestamp(
+                        "2014-07-04 17:00"
+                    )
+                    - Nano(5),
+                },
+            ),
+        ]
+
+
 class Random:
     def func():
         random_service.status.active_states.inactive = (
@@ -149,6 +188,30 @@ class Random:
                 }
             )
         )
+
+
+class C:
+    def __init__(self) -> None:
+        self.a_long_class_attribute_to_use = (
+            A_LONG_TEMPLATE_CONSTANT_NAME_HERE.safe_substitute(
+                {
+                    "n": (
+                        "long text that breaks the ternary"
+                        if A_LONG_CONSTANT_NAME
+                        else ""
+                    ),
+                },
+            )
+        )
+
+
+# Parentheses the value needs are kept when the key has delimiters
+ranges = {name + "_range": (lo, hi)}
+result = {key + suffix: (n := compute())}
+
+
+def gen():
+    sent = {a + b: (yield)}
 ```
 
 ## Black Differences
@@ -156,7 +219,38 @@ class Random:
 ```diff
 --- Black
 +++ Ruff
-@@ -20,11 +20,9 @@
+@@ -17,22 +17,14 @@
+     "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxx"
+ }
+ {
+-    "url": (
+-        f"{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
+-        f"FILENAME/download"
+-    ),
+-    "url": (
+-        "{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
+-        f"FILENAME/download"
+-    ),
+-    "url": (
+-        f"{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
+-        "FILENAME/download"
+-    ),
+-    "url": (
+-        "{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
+-        "FILENAME/download"
+-    ),
++    "url": f"{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
++    f"FILENAME/download",
++    "url": "{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
++    f"FILENAME/download",
++    "url": f"{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
++    "FILENAME/download",
++    "url": "{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
++    "FILENAME/download",
+ }
+ {
+     "a": """
+@@ -40,11 +32,9 @@
  }
  
  my_dict = {
@@ -171,7 +265,7 @@ class Random:
  }
  
  # Function calls as keys
-@@ -79,9 +77,8 @@
+@@ -97,9 +87,8 @@
  def foo():
      def bar():
          x = {
@@ -183,7 +277,7 @@ class Random:
          }
          x = {
              common.models.DateTimeField: (
-@@ -89,7 +86,7 @@
+@@ -107,7 +96,7 @@
              ),
          }
          x = {
@@ -192,8 +286,22 @@ class Random:
          }
          x = {
              "foobar": (123) + 456,
-@@ -97,24 +94,21 @@
+@@ -115,33 +104,32 @@
  
+ 
+ {
++    "content": (
++        base64.b64encode(
++            (Path(__file__).parent.parent / "patches" / "libavif.patch").read_bytes()
++        ).decode()
++    ),
+     "content": base64.b64encode(
+         (Path(__file__).parent.parent / "patches" / "libavif.patch").read_bytes()
+     ).decode(),
+-    "content": base64.b64encode(
+-        (Path(__file__).parent.parent / "patches" / "libavif.patch").read_bytes()
+-    ).decode(),
+ }
  
  my_dict = {
 -    "a key in my dict": (
@@ -228,16 +336,35 @@ class Random:
  }
  
  {
-@@ -139,17 +133,17 @@
- 
- class Random:
-     def func():
--        random_service.status.active_states.inactive = make_new_top_level_state_from_dict(
--            {
-+        random_service.status.active_states.inactive = (
-+            make_new_top_level_state_from_dict({
-                 "topLevelBase": {
-                     "secondaryBase": {
+@@ -170,15 +158,18 @@
+             (
+                 BusinessHour(),
+                 {
+-                    Timestamp("2014-07-04 15:00") + Nano(5): (
+-                        Timestamp("2014-07-04 16:00") + Nano(5)
+-                    ),
+-                    Timestamp("2014-07-04 16:00") + Nano(5): (
+-                        Timestamp("2014-07-07 09:00") + Nano(5)
+-                    ),
+-                    Timestamp("2014-07-04 16:00") - Nano(5): (
+-                        Timestamp("2014-07-04 17:00") - Nano(5)
+-                    ),
++                    Timestamp("2014-07-04 15:00") + Nano(5): Timestamp(
++                        "2014-07-04 16:00"
++                    )
++                    + Nano(5),
++                    Timestamp("2014-07-04 16:00") + Nano(5): Timestamp(
++                        "2014-07-07 09:00"
++                    )
++                    + Nano(5),
++                    Timestamp("2014-07-04 16:00") - Nano(5): Timestamp(
++                        "2014-07-04 17:00"
++                    )
++                    - Nano(5),
+                 },
+             ),
+         ]
+@@ -193,9 +184,9 @@
                          "timestamp": 1234,
                          "latitude": 1,
                          "longitude": 2,
@@ -249,18 +376,14 @@ class Random:
 +                        ).ToJsonString(),
                      }
                  },
--            }
-+            })
-         )
+             })
 ```
 
 ## Ruff Output
 
 ```python
 x = {
-    "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": (
-        "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxx{xx}xxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx"
-    )
+    "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxx{xx}xxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx"
 }
 x = {
     "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": (
@@ -276,6 +399,20 @@ x = {
 }
 x = {
     "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxx"
+}
+{
+    "url": f"{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
+    f"FILENAME/download",
+    "url": "{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
+    f"FILENAME/download",
+    "url": f"{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
+    "FILENAME/download",
+    "url": "{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
+    "FILENAME/download",
+}
+{
+    "a": """
+"""
 }
 
 my_dict = {
@@ -303,9 +440,7 @@ tasks = {
 
 # Dictionary comprehensions
 tasks = {
-    key_name: (
-        xx_xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxxxxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx
-    )
+    key_name: xx_xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxxxxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx
     for src in sources
 }
 tasks = {key_name: foobar for src in sources}
@@ -352,6 +487,17 @@ def foo():
         }
 
 
+{
+    "content": (
+        base64.b64encode(
+            (Path(__file__).parent.parent / "patches" / "libavif.patch").read_bytes()
+        ).decode()
+    ),
+    "content": base64.b64encode(
+        (Path(__file__).parent.parent / "patches" / "libavif.patch").read_bytes()
+    ).decode(),
+}
+
 my_dict = {
     "a key in my dict": a_very_long_variable
     * and_a_very_long_function_call()
@@ -390,6 +536,29 @@ my_dict = {
 }
 
 
+class Foo:
+    def test_apply_nanoseconds(self):
+        tests = [
+            (
+                BusinessHour(),
+                {
+                    Timestamp("2014-07-04 15:00") + Nano(5): Timestamp(
+                        "2014-07-04 16:00"
+                    )
+                    + Nano(5),
+                    Timestamp("2014-07-04 16:00") + Nano(5): Timestamp(
+                        "2014-07-07 09:00"
+                    )
+                    + Nano(5),
+                    Timestamp("2014-07-04 16:00") - Nano(5): Timestamp(
+                        "2014-07-04 17:00"
+                    )
+                    - Nano(5),
+                },
+            ),
+        ]
+
+
 class Random:
     def func():
         random_service.status.active_states.inactive = (
@@ -406,15 +575,37 @@ class Random:
                 },
             })
         )
+
+
+class C:
+    def __init__(self) -> None:
+        self.a_long_class_attribute_to_use = (
+            A_LONG_TEMPLATE_CONSTANT_NAME_HERE.safe_substitute(
+                {
+                    "n": (
+                        "long text that breaks the ternary"
+                        if A_LONG_CONSTANT_NAME
+                        else ""
+                    ),
+                },
+            )
+        )
+
+
+# Parentheses the value needs are kept when the key has delimiters
+ranges = {name + "_range": (lo, hi)}
+result = {key + suffix: (n := compute())}
+
+
+def gen():
+    sent = {a + b: (yield)}
 ```
 
 ## Black Output
 
 ```python
 x = {
-    "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": (
-        "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxx{xx}xxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx"
-    )
+    "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxx{xx}xxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx"
 }
 x = {
     "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": (
@@ -430,6 +621,28 @@ x = {
 }
 x = {
     "xx_xxxxx_xxxxxxxxxx_xxxxxxxxx_xx": "xx:xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxx"
+}
+{
+    "url": (
+        f"{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
+        f"FILENAME/download"
+    ),
+    "url": (
+        "{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
+        f"FILENAME/download"
+    ),
+    "url": (
+        f"{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
+        "FILENAME/download"
+    ),
+    "url": (
+        "{SF_PROJECTS}/libpng/files/libpng{V['libpng-xy']}/{V['libpng']}/"
+        "FILENAME/download"
+    ),
+}
+{
+    "a": """
+"""
 }
 
 my_dict = {
@@ -459,9 +672,7 @@ tasks = {
 
 # Dictionary comprehensions
 tasks = {
-    key_name: (
-        xx_xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxxxxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx
-    )
+    key_name: xx_xxxxxxxxxxxxxxxxx_xxxxx_xxxxxxx_xxxxxxxxxxxxxx_xxxxx_xxxxxxxxx_xxxxxxxxxxxx_xxxx
     for src in sources
 }
 tasks = {key_name: foobar for src in sources}
@@ -509,6 +720,15 @@ def foo():
         }
 
 
+{
+    "content": base64.b64encode(
+        (Path(__file__).parent.parent / "patches" / "libavif.patch").read_bytes()
+    ).decode(),
+    "content": base64.b64encode(
+        (Path(__file__).parent.parent / "patches" / "libavif.patch").read_bytes()
+    ).decode(),
+}
+
 my_dict = {
     "a key in my dict": (
         a_very_long_variable * and_a_very_long_function_call() / 100000.0
@@ -550,10 +770,30 @@ my_dict = {
 }
 
 
+class Foo:
+    def test_apply_nanoseconds(self):
+        tests = [
+            (
+                BusinessHour(),
+                {
+                    Timestamp("2014-07-04 15:00") + Nano(5): (
+                        Timestamp("2014-07-04 16:00") + Nano(5)
+                    ),
+                    Timestamp("2014-07-04 16:00") + Nano(5): (
+                        Timestamp("2014-07-07 09:00") + Nano(5)
+                    ),
+                    Timestamp("2014-07-04 16:00") - Nano(5): (
+                        Timestamp("2014-07-04 17:00") - Nano(5)
+                    ),
+                },
+            ),
+        ]
+
+
 class Random:
     def func():
-        random_service.status.active_states.inactive = make_new_top_level_state_from_dict(
-            {
+        random_service.status.active_states.inactive = (
+            make_new_top_level_state_from_dict({
                 "topLevelBase": {
                     "secondaryBase": {
                         "timestamp": 1234,
@@ -564,6 +804,30 @@ class Random:
                         ),
                     }
                 },
-            }
+            })
         )
+
+
+class C:
+    def __init__(self) -> None:
+        self.a_long_class_attribute_to_use = (
+            A_LONG_TEMPLATE_CONSTANT_NAME_HERE.safe_substitute(
+                {
+                    "n": (
+                        "long text that breaks the ternary"
+                        if A_LONG_CONSTANT_NAME
+                        else ""
+                    ),
+                },
+            )
+        )
+
+
+# Parentheses the value needs are kept when the key has delimiters
+ranges = {name + "_range": (lo, hi)}
+result = {key + suffix: (n := compute())}
+
+
+def gen():
+    sent = {a + b: (yield)}
 ```

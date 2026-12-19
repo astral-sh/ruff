@@ -478,22 +478,15 @@ fn any_over_pattern(pattern: &Pattern, func: &mut dyn FnMut(&Expr) -> bool) -> b
         }) => patterns
             .iter()
             .any(|pattern| any_over_pattern(pattern, &mut *func)),
-        Pattern::MatchMapping(ast::PatternMatchMapping { keys, patterns, .. }) => {
-            keys.iter().any(|key| any_over_expr(key, &mut *func))
-                || patterns
-                    .iter()
-                    .any(|pattern| any_over_pattern(pattern, &mut *func))
-        }
+        Pattern::MatchMapping(mapping) => mapping.key_pattern_pairs().any(|(key, pattern)| {
+            any_over_expr(key, &mut *func) || any_over_pattern(pattern, &mut *func)
+        }),
         Pattern::MatchClass(ast::PatternMatchClass { cls, arguments, .. }) => {
             any_over_expr(cls, &mut *func)
                 || arguments
-                    .patterns
+                    .items
                     .iter()
-                    .any(|pattern| any_over_pattern(pattern, &mut *func))
-                || arguments
-                    .keywords
-                    .iter()
-                    .any(|keyword| any_over_pattern(&keyword.pattern, &mut *func))
+                    .any(|item| any_over_pattern(item.pattern(), &mut *func))
         }
         Pattern::MatchStar(_) => false,
         Pattern::MatchAs(ast::PatternMatchAs { pattern, .. }) => pattern
@@ -1406,29 +1399,13 @@ impl Truthiness {
                     Self::Truthy
                 }
             }
-            Expr::NumberLiteral(ast::ExprNumberLiteral { value, .. }) => match value {
-                ast::Number::Int(int) => {
-                    if *int == 0 {
-                        Self::Falsey
-                    } else {
-                        Self::Truthy
-                    }
+            Expr::NumberLiteral(ast::ExprNumberLiteral { value, .. }) => {
+                if value.is_equal_to_zero() {
+                    Self::Falsey
+                } else {
+                    Self::Truthy
                 }
-                ast::Number::Float(float) => {
-                    if *float == 0.0 {
-                        Self::Falsey
-                    } else {
-                        Self::Truthy
-                    }
-                }
-                ast::Number::Complex { real, imag, .. } => {
-                    if *real == 0.0 && *imag == 0.0 {
-                        Self::Falsey
-                    } else {
-                        Self::Truthy
-                    }
-                }
-            },
+            }
             Expr::BooleanLiteral(ast::ExprBooleanLiteral { value, .. }) => {
                 if *value {
                     Self::True

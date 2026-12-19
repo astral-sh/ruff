@@ -7,7 +7,8 @@ This allows Python code to play nicely with non-filesystem based PEP 302
 importers when locating support scripts as well as when importing modules.
 """
 
-from _typeshed import Unused
+import sys
+from _typeshed import StrOrBytesPath, Unused
 from types import ModuleType
 from typing import Any
 from typing_extensions import Self
@@ -52,18 +53,38 @@ def run_module(
     Returns the resulting module globals dictionary.
     """
 
-def run_path(path_name: str, init_globals: dict[str, Any] | None = None, run_name: str | None = None) -> dict[str, Any]:
-    """Execute code located at the specified filesystem location.
+if sys.version_info >= (3, 12):
+    def run_path(
+        path_name: StrOrBytesPath, init_globals: dict[str, Any] | None = None, run_name: str | None = None
+    ) -> dict[str, Any]:
+        """Execute code located at the specified filesystem location.
 
-    path_name -- filesystem location of a Python script, zipfile,
-    or directory containing a top level __main__.py script.
+        path_name -- filesystem location of a Python script, zipfile,
+        or directory containing a top level __main__.py script.
 
-    Optional arguments:
-    init_globals -- dictionary used to pre-populate the module’s
-    globals dictionary before the code is executed.
+        Optional arguments:
+        init_globals -- dictionary used to pre-populate the module’s
+        globals dictionary before the code is executed.
 
-    run_name -- if not None, this will be used to set __name__;
-    otherwise, '<run_path>' will be used for __name__.
+        run_name -- if not None, this will be used to set __name__;
+        otherwise, '<run_path>' will be used for __name__.
 
-    Returns the resulting module globals dictionary.
-    """
+        Returns the resulting module globals dictionary.
+        """
+
+else:
+    def run_path(path_name: str, init_globals: dict[str, Any] | None = None, run_name: str | None = None) -> dict[str, Any]:
+        """Execute code located at the specified filesystem location.
+
+        path_name -- filesystem location of a Python script, zipfile,
+        or directory containing a top level __main__.py script.
+
+        Optional arguments:
+        init_globals -- dictionary used to pre-populate the module’s
+        globals dictionary before the code is executed.
+
+        run_name -- if not None, this will be used to set __name__;
+        otherwise, '<run_path>' will be used for __name__.
+
+        Returns the resulting module globals dictionary.
+        """

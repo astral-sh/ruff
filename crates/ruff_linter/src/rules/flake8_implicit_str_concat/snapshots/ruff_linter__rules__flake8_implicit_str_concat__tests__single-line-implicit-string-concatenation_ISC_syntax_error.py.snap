@@ -95,24 +95,13 @@ invalid-syntax: missing closing quote in string literal
 7 | # This is also true for
   |
 
-invalid-syntax: f-string: unterminated string
+invalid-syntax: f-string: missing closing quote
   --> ISC_syntax_error.py:9:8
    |
  7 | # This is also true for
  8 | # unterminated f-strings.
  9 | f"a" f"b
    |        ^
-10 | f"a" f"b" f"c
-11 | f"a" f"""b
-   |
-
-invalid-syntax: Expected FStringEnd, found newline
-  --> ISC_syntax_error.py:9:9
-   |
- 7 | # This is also true for
- 8 | # unterminated f-strings.
- 9 | f"a" f"b
-   |         ^
 10 | f"a" f"b" f"c
 11 | f"a" f"""b
    |
@@ -129,24 +118,13 @@ ISC001 Implicitly concatenated string literals on one line
    |
 help: Combine string literals
 
-invalid-syntax: f-string: unterminated string
+invalid-syntax: f-string: missing closing quote
   --> ISC_syntax_error.py:10:13
    |
  8 | # unterminated f-strings.
  9 | f"a" f"b
 10 | f"a" f"b" f"c
    |             ^
-11 | f"a" f"""b
-12 | c""" f"d {e
-   |
-
-invalid-syntax: Expected FStringEnd, found newline
-  --> ISC_syntax_error.py:10:14
-   |
- 8 | # unterminated f-strings.
- 9 | f"a" f"b
-10 | f"a" f"b" f"c
-   |              ^
 11 | f"a" f"""b
 12 | c""" f"d {e
    |
@@ -175,7 +153,7 @@ invalid-syntax: missing closing quote in string literal
 18 |     "d"
    |
 
-invalid-syntax: f-string: unterminated triple-quoted string
+invalid-syntax: f-string: missing closing triple quotes
   --> ISC_syntax_error.py:26:9
    |
 24 |   (
@@ -187,7 +165,7 @@ invalid-syntax: f-string: unterminated triple-quoted string
 29 | | )
    | |__^
 
-invalid-syntax: f-string: unterminated string
+invalid-syntax: f-string: missing closing quote
   --> ISC_syntax_error.py:29:3
    |
 28 |     "i" "j"

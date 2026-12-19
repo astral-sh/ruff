@@ -121,7 +121,7 @@ use crate::types::{
     BoundTypeVarInstance, IntersectionType, Type, TypeVarBoundOrConstraints, TypeVarVariance,
     UnionType,
 };
-use crate::{Db, FxIndexMap, FxIndexSet, FxOrderSet, ProgramEnvironment};
+use crate::{Db, FxIndexMap, FxIndexSet, FxOrderMap, FxOrderSet, ProgramEnvironment};
 
 mod owned;
 pub(crate) mod paths;
@@ -814,7 +814,7 @@ impl<'db, 'c> ConstraintSet<'db, 'c> {
             CandidateSearch::FirstValid(limit),
         )?;
         let build = diagram.builder.with_budget(construction);
-        let result = candidates.solve_with_budget(db, budget, |_variance, bounds| {
+        let result = candidates.solve_with_budget(db, env, budget, |_variance, bounds| {
             CandidateSolutions::try_solve_with_preference(db, env, build, bounds, true, &cache)
         });
         if let Err(error @ ProjectionError::ConstructionBudgetExceeded) = result {
@@ -3938,6 +3938,7 @@ struct CandidateTypeVarSolver<'db> {
     upper: UpperBound<'db>,
     has_declared_evidence: bool,
     has_declared_lower_evidence: bool,
+    has_original_evidence: bool,
 }
 
 impl<'db> CandidateTypeVarSolver<'db> {
@@ -4006,11 +4007,35 @@ impl<'db> CandidateTypeVarSolver<'db> {
         inferable: TypeVarSet<'db>,
         context: &SolutionContext<'_, 'db>,
     ) -> Result<Option<CandidateTypeVarSolution<'db>>, ProjectionError> {
+        let range = self.into_range(db, env, bound_typevar, inferable);
+        let lower = range.effective_lower(db, env, EvidenceSource::All);
+        // With no lower bound there is no lower endpoint to compare. In particular, the
+        // ordinary `Never` used to represent missing evidence is outside the ParamSpec domain.
+        Ok((lower.is_never()
+            || range.upper.permits_lower_bound(
+                db,
+                env,
+                inferable,
+                EvidenceSource::All,
+                lower,
+                context,
+            )?)
+        .then_some(range))
+    }
+
+    fn into_range(
+        self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        bound_typevar: BoundTypeVarInstance<'db>,
+        inferable: TypeVarSet<'db>,
+    ) -> CandidateTypeVarSolution<'db> {
         let Self {
             lower,
             mut upper,
             has_declared_evidence,
             has_declared_lower_evidence,
+            ..
         } = self;
 
         // Classify the original evidence bounds before aggregation, as gradual and static argument
@@ -4027,11 +4052,14 @@ impl<'db> CandidateTypeVarSolver<'db> {
 
                 evidence.peek().is_some()
                     && evidence.all(|ty| match ty {
+                        // Check each peer before combining lower bounds into a union or upper
+                        // bounds into an intersection. For X ≤ N and Y ≤ N, choosing X and Y
+                        // later could otherwise give N a type outside its declared choices.
+                        //
                         // A fixed `U: (bool, int)` must promote to `int` for `T: (int, object)`.
-                        // Check each variable before lower bounds combine into a union like `U | V`.
                         Type::TypeVar(peer) => {
-                            peer.is_inferable(db, inferable)
-                                || !peer.typevar(db).is_constrained(db)
+                            (!peer.is_inferable(db, inferable)
+                                && !peer.typevar(db).is_constrained(db))
                                 || peer.can_specialize_typevar(db, env, bound_typevar)
                         }
                         _ => ty.bottom_materialization(db, env) != ty.top_materialization(db, env),
@@ -4050,7 +4078,7 @@ impl<'db> CandidateTypeVarSolver<'db> {
         let validity_lower = lower.validity(db, env);
         upper.shrink_to_fit();
 
-        let range = CandidateTypeVarSolution {
+        CandidateTypeVarSolution {
             bound_typevar,
             // A projected candidate can be checked again after its path walk has ended.
             // Retain any binders introduced by captured generic callables for those checks.
@@ -4062,21 +4090,8 @@ impl<'db> CandidateTypeVarSolver<'db> {
             upper,
             has_declared_evidence,
             has_only_non_concrete_evidence,
-            selected_declared_constraint: None,
-        };
-        let lower = range.effective_lower(db, env, EvidenceSource::All);
-        // With no lower bound there is no lower endpoint to compare. In particular, the
-        // ordinary `Never` used to represent missing evidence is outside the ParamSpec domain.
-        Ok((lower.is_never()
-            || range.upper.permits_lower_bound(
-                db,
-                env,
-                inferable,
-                EvidenceSource::All,
-                lower,
-                context,
-            )?)
-        .then_some(range))
+            declared_constraint: DeclaredConstraintSolution::Unrestricted,
+        }
     }
 }
 
@@ -4142,6 +4157,25 @@ impl EvidenceSource {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+enum DeclaredConstraintSolution<'db> {
+    /// Choose a specialization from the evidence on this path.
+    Unrestricted,
+    /// Validation selected one of the declared choices.
+    Individual(Type<'db>),
+    /// A captured signature still binds this variable. Keep references to it symbolic.
+    Preserve,
+}
+
+impl<'db> DeclaredConstraintSolution<'db> {
+    fn individual(self) -> Option<Type<'db>> {
+        match self {
+            Self::Individual(ty) => Some(ty),
+            Self::Unrestricted | Self::Preserve => None,
+        }
+    }
+}
+
 /// The range of possible solutions for one of the typevars in a [`CandidateSolution`].
 #[derive(Clone, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) struct CandidateTypeVarSolution<'db> {
@@ -4156,8 +4190,8 @@ pub(crate) struct CandidateTypeVarSolution<'db> {
     has_declared_evidence: bool,
     /// Whether all evidence is gradual or from type variables eligible for a family solution.
     has_only_non_concrete_evidence: Option<bool>,
-    /// The declared constraint selected for this range, if the typevar is constrained.
-    selected_declared_constraint: Option<Type<'db>>,
+    /// How validation handled the declared choices for this typevar.
+    declared_constraint: DeclaredConstraintSolution<'db>,
 }
 
 impl<'db> CandidateTypeVarSolution<'db> {
@@ -4176,7 +4210,7 @@ impl<'db> CandidateTypeVarSolution<'db> {
             upper: UpperBound::from_clause(ty),
             has_declared_evidence: false,
             has_only_non_concrete_evidence: None,
-            selected_declared_constraint: None,
+            declared_constraint: DeclaredConstraintSolution::Unrestricted,
         }
     }
 
@@ -4190,7 +4224,7 @@ impl<'db> CandidateTypeVarSolution<'db> {
             && let Some(upper) = self.as_single_upper_bound(db, env)
             && lower.is_equivalent_to(db, env, upper)
         {
-            Some(self.selected_declared_constraint.unwrap_or(lower))
+            Some(self.declared_constraint.individual().unwrap_or(lower))
         } else {
             None
         }
@@ -4241,7 +4275,7 @@ impl<'db> CandidateTypeVarSolution<'db> {
         };
 
         // Static candidates are promoted to the selected type variable constraint.
-        if self.selected_declared_constraint.is_some() && candidate.is_fully_static(db, env) {
+        if self.declared_constraint.individual().is_some() && candidate.is_fully_static(db, env) {
             return PathBoundSolution::Unsolved;
         }
 
@@ -4360,7 +4394,7 @@ impl<'db> CandidateTypeVarSolution<'db> {
         source: EvidenceSource,
         solution: Type<'db>,
     ) -> Option<Type<'db>> {
-        if self.selected_declared_constraint.is_some()
+        if self.declared_constraint.individual().is_some()
             || self.lower_bound(source).is_none()
             || !self.upper.has_evidence_without_validity(source)
             || solution.bottom_materialization(db, env) == solution.top_materialization(db, env)
@@ -4516,10 +4550,144 @@ pub(crate) enum CandidateSolutions<'db> {
 #[derive(Clone, Debug, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
 pub(crate) struct CandidateSolution<'db> {
     typevars: Box<[CandidateTypeVarSolution<'db>]>,
+    /// Indexed like `typevars`, or empty when there are no relations between inferable
+    /// variables. Keep the full symbolic ranges for checking proposed specializations.
+    dependencies: Box<[SolutionDependencies<'db>]>,
     validity: SolutionValidity<'db>,
 }
 
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq, get_size2::GetSize, salsa::SalsaValue)]
+struct SolutionDependencies<'db> {
+    /// For each `T ≤ R` with T as the current variable, the index of R in this path.
+    successors: FxOrderMap<BoundTypeVarInstance<'db>, usize>,
+    predecessors: usize,
+    /// The path supplies evidence directly, apart from the relations represented by these edges.
+    has_original_evidence: bool,
+    /// Keep each lower clause's provenance and source order for substitution. Combining
+    /// the clauses into a union can absorb a reference to another variable.
+    lower: Box<[(ConstraintProvenance, Type<'db>)]>,
+}
+
 impl<'db> CandidateSolution<'db> {
+    /// Apply choices already made on this path. When choosing T before R, defer the
+    /// upper bound `T ≤ R`. We will use the same relation as a lower bound on R.
+    fn bounds_for_choice(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        index: usize,
+        selected: &FxHashMap<BoundTypeVarInstance<'db>, PathBoundSolution<'db>>,
+        defer_successors: bool,
+    ) -> Cow<'_, CandidateTypeVarSolution<'db>> {
+        let original = &self.typevars[index];
+        let Some(dependencies) = self.dependencies.get(index) else {
+            return Cow::Borrowed(original);
+        };
+        if !defer_successors && (dependencies.predecessors == 0 || selected.is_empty()) {
+            return Cow::Borrowed(original);
+        }
+
+        let mut solver = CandidateTypeVarSolver::default();
+        for &(provenance, ty) in &dependencies.lower {
+            let replacement = match ty.as_typevar().and_then(|v| selected.get(&v)) {
+                Some(PathBoundSolution::Solved(chosen)) => *chosen,
+                // An unsolved variable or a budget fallback cannot establish a new bound.
+                _ => ty,
+            };
+            solver.add_lower(provenance, replacement);
+        }
+        for &(provenance, ty) in &original.upper.clauses {
+            if defer_successors
+                && ty
+                    .as_typevar()
+                    .is_some_and(|v| dependencies.successors.contains_key(&v))
+            {
+                continue;
+            }
+            solver.add_upper(provenance, ty);
+        }
+        let mut bounds = solver.into_range(db, env, original.bound_typevar, original.inferable);
+        bounds.declared_constraint = original.declared_constraint;
+        Cow::Owned(bounds)
+    }
+
+    /// For `T ≤ int ∧ T ≤ R ∧ str ≤ R`, choosing T and R independently can give T = int
+    /// and R = str. Choose T first so that its value contributes to R's lower bound.
+    ///
+    /// The sequent map propagates upper bounds backwards along `T ≤ R`, subject to its
+    /// fuel limit and the implications it can represent. Work forwards from variables
+    /// with independent evidence. Cycles and nested dependencies can still describe a
+    /// generic callable, so leave those relationships symbolic.
+    fn choose_dependencies<E>(
+        &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
+        choose: &mut impl FnMut(
+            TypeVarVariance,
+            &CandidateTypeVarSolution<'db>,
+        ) -> Result<PathBoundSolution<'db>, E>,
+        selected: &mut FxHashMap<BoundTypeVarInstance<'db>, PathBoundSolution<'db>>,
+    ) -> Result<bool, E> {
+        let mut incoming: Vec<_> = self
+            .dependencies
+            .iter()
+            .map(|node| node.predecessors)
+            .collect();
+        let mut ready: Vec<_> = (0..incoming.len()).filter(|&i| incoming[i] == 0).collect();
+        while let Some(i) = ready.pop() {
+            let node = &self.dependencies[i];
+            if node.successors.is_empty() {
+                continue;
+            }
+            let bounds = self.bounds_for_choice(db, env, i, selected, true);
+            let independent = |ty: Type<'db>| {
+                let (free, skipped) = ty.free_typevars(db, env);
+                // The cached free typevars omit alias bodies. If we haven't already found a
+                // dependency, look through those aliases before deferring the choice.
+                !free.iter(db).any(|v| v.is_inferable(db, bounds.inferable))
+                    && (!skipped || ty.is_independent_of_typevars(db, env, bounds.inferable))
+            };
+            let has_lower = bounds.has_lower_inference();
+            if !(has_lower || bounds.has_upper_inference())
+                || !independent(bounds.effective_lower(db, env, EvidenceSource::All))
+                || !bounds
+                    .upper
+                    .iter_clauses(EvidenceSource::All)
+                    .all(independent)
+            {
+                continue;
+            }
+            // Given S ≤ T ≤ int, deferring S ≤ T still leaves the derived S ≤ int.
+            // Choosing S = int on that evidence alone would force T = int, even if an
+            // argument gives us bool ≤ T. Leave S ≤ T intact when only T has direct evidence.
+            // If neither does, we can still use their shared upper bound.
+            if !has_lower
+                && !node.has_original_evidence
+                && node
+                    .successors
+                    .values()
+                    .any(|&j| self.dependencies[j].has_original_evidence)
+            {
+                continue;
+            }
+            let outcome = choose(bounds.variance(), &bounds)?;
+            if matches!(outcome, PathBoundSolution::Unsatisfiable) {
+                return Ok(false);
+            }
+            selected.insert(bounds.bound_typevar, outcome);
+            if !matches!(outcome, PathBoundSolution::Solved(_)) {
+                continue;
+            }
+            for &j in node.successors.values() {
+                incoming[j] -= 1;
+                if incoming[j] == 0 {
+                    ready.push(j);
+                }
+            }
+        }
+        Ok(true)
+    }
+
     /// Variables whose bounds fail with all sibling arguments fixed to this specialization.
     fn incompatible_typevars(
         &self,
@@ -4753,8 +4921,10 @@ impl<'db> CandidateSolutions<'db> {
 
     /// Solves a constraint set when it represents a _simple conjunction_: it can be expressed as a
     /// single conjunction of constraints, and the lower/upper bounds of those constraints do not
-    /// mention any other typevars. That lets us use a fast path that doesn't require constructing
-    /// a [`PathAssignments`] or its sequent map.
+    /// mention any other typevars (with one exception: if we're inferring simple typevars from
+    /// lower bounds alone, those bounds can mention typevars that we aren't inferring). That
+    /// lets us use a fast path that doesn't require constructing a [`PathAssignments`] or its
+    /// sequent map.
     ///
     /// We do still have to consider the declared upper bound/constraints of the typevars in the
     /// constraint set. To be eligible for this fast path, the solution cannot mention any
@@ -4775,11 +4945,16 @@ impl<'db> CandidateSolutions<'db> {
     ) -> ControlFlow<ProjectionError, Option<Self>> {
         let mentions_typevar =
             |bound| any_over_type_expanding_aliases(db, env, bound, Type::is_type_var);
-        let bound_is_eligible = |constraint: AtomicConstraint<'db>, bound| {
-            constraint.provides_candidate_bound(db, env, Some(bound), unspecialized_type_var_policy)
-                && !mentions_typevar(bound)
-        };
-
+        // Simple typevars have no declared bounds or constraints. This also excludes
+        // ParamSpecs, which can bring a generic callable's own typevars into scope.
+        // Only check whether all inferable typevars are simple if we encounter a bound
+        // that mentions a typevar.
+        let all_simple = LazyCell::new(|| {
+            inferable != TypeVarSet::All
+                && inferable.iter(db).all(|var| var.typevar(db).is_simple(db))
+        });
+        let mut has_upper_bound = false;
+        let mut has_external_typevar = false;
         let mut constraints = SmallVec::<[_; 1]>::new();
         let mut current = node;
         loop {
@@ -4812,8 +4987,35 @@ impl<'db> CandidateSolutions<'db> {
                         return ControlFlow::Continue(None);
                     };
 
-                    if !typevar.is_inferable(db, inferable) || !bound_is_eligible(constraint, bound)
+                    if !typevar.is_inferable(db, inferable)
+                        || !constraint.provides_candidate_bound(
+                            db,
+                            env,
+                            Some(bound),
+                            unspecialized_type_var_policy,
+                        )
                     {
+                        return ControlFlow::Continue(None);
+                    }
+
+                    // When inferring the element type of a list of generic functions, for
+                    // example, we can just union their types. Their own typevars are fixed
+                    // for this solve, but a reference to the element type itself isn't.
+                    if mentions_typevar(bound) {
+                        if !*all_simple
+                            || any_over_type_expanding_aliases(
+                                db,
+                                env,
+                                bound,
+                                |ty| matches!(ty, Type::TypeVar(var) if var.is_inferable(db, inferable)),
+                            )
+                        {
+                            return ControlFlow::Continue(None);
+                        }
+                        has_external_typevar = true;
+                    }
+                    has_upper_bound |= constraint.provides_upper();
+                    if has_upper_bound && has_external_typevar {
                         return ControlFlow::Continue(None);
                     }
 
@@ -4865,9 +5067,7 @@ impl<'db> CandidateSolutions<'db> {
                 None => continue,
             };
 
-            if mentions_typevar(bound) {
-                // If this declared upper bound mentions other typevars, we don't have a simple
-                // conjunction that's eligible for this fast path.
+            if has_external_typevar || mentions_typevar(bound) {
                 return ControlFlow::Continue(None);
             }
 
@@ -4893,6 +5093,7 @@ impl<'db> CandidateSolutions<'db> {
         }
 
         let candidate = CandidateSolution {
+            dependencies: Box::new([]),
             typevars: typevars.into_boxed_slice(),
             validity: SolutionValidity::Valid,
         };
@@ -4906,7 +5107,7 @@ impl<'db> CandidateSolutions<'db> {
         builder: &ConstraintSetBuilder<'db>,
     ) -> Solutions<'db> {
         let cache = SolutionCache::default();
-        self.solve_with(|_variance, path_bound| {
+        self.solve_with(db, env, |_variance, path_bound| {
             Self::try_solve_with_preference(db, env, builder.unlimited(), path_bound, true, &cache)
                 .expect("unlimited construction")
         })
@@ -4918,14 +5119,14 @@ impl<'db> CandidateSolutions<'db> {
         env: &ProgramEnvironment<'db>,
     ) -> Solutions<'db> {
         let preliminary_solver = Self::preliminary_solver(db, env);
-        self.solve_with(
-            |_variance, path_bound| match preliminary_solver(path_bound) {
+        self.solve_with(db, env, |_variance, path_bound| {
+            match preliminary_solver(path_bound) {
                 PathBoundSolution::Solved(ty) if ty.is_provisional_marker() => {
                     PathBoundSolution::Unsolved
                 }
                 solution => solution,
-            },
-        )
+            }
+        })
     }
 
     /// Widen the inferred arguments for the next pass only when one viable path permits
@@ -5003,12 +5204,16 @@ impl<'db> CandidateSolutions<'db> {
     /// the path's available bindings, but marks the resulting path family as incomplete.
     pub(crate) fn solve_with(
         &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
         mut choose: impl FnMut(
             TypeVarVariance,
             &CandidateTypeVarSolution<'db>,
         ) -> PathBoundSolution<'db>,
     ) -> Solutions<'db> {
         let Ok(solutions) = self.try_solve_with(
+            db,
+            env,
             |variance, bounds| Ok(choose(variance, bounds)),
             |_| Ok::<(), Infallible>(()),
         );
@@ -5018,6 +5223,8 @@ impl<'db> CandidateSolutions<'db> {
     /// Checks each retained solution before collecting it or solving the next path.
     fn try_solve_with<E>(
         &self,
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
         mut choose: impl FnMut(
             TypeVarVariance,
             &CandidateTypeVarSolution<'db>,
@@ -5038,7 +5245,8 @@ impl<'db> CandidateSolutions<'db> {
         let mut valid_exceeded_budget = false;
         let mut invalid_exceeded_budget = false;
         for path in paths {
-            let Some((solution, path_exceeded_budget)) = Self::solve_path_with(path, &mut choose)?
+            let Some((solution, path_exceeded_budget)) =
+                Self::solve_path_with(db, env, path, &mut choose)?
             else {
                 continue;
             };
@@ -5067,6 +5275,8 @@ impl<'db> CandidateSolutions<'db> {
     /// Solves one complete path, retaining whether any of its bindings used a fallback.
     /// A later unsatisfiable bound rejects the path even if an earlier bound exhausted its budget.
     fn solve_path_with<E>(
+        db: &'db dyn Db,
+        env: &ProgramEnvironment<'db>,
         candidate: &CandidateSolution<'db>,
         choose: &mut impl FnMut(
             TypeVarVariance,
@@ -5075,8 +5285,24 @@ impl<'db> CandidateSolutions<'db> {
     ) -> Result<Option<(Solution<'db>, bool)>, E> {
         let mut solved_typevars = Vec::with_capacity(candidate.typevars.len());
         let mut exceeded_budget = false;
-        for path_bound in &candidate.typevars {
-            let ty = match choose(path_bound.variance(), path_bound)? {
+        let mut selected = FxHashMap::default();
+        if !candidate.dependencies.is_empty()
+            && !candidate.choose_dependencies(db, env, choose, &mut selected)?
+        {
+            return Ok(None);
+        }
+        // Return bindings in source order, even when we chose them in dependency order.
+        for (index, original) in candidate.typevars.iter().enumerate() {
+            if original.declared_constraint == DeclaredConstraintSolution::Preserve {
+                continue;
+            }
+            let choice = if let Some(&outcome) = selected.get(&original.bound_typevar) {
+                outcome
+            } else {
+                let bounds = candidate.bounds_for_choice(db, env, index, &selected, false);
+                choose(bounds.variance(), &bounds)?
+            };
+            let ty = match choice {
                 PathBoundSolution::Solved(ty) => Some(ty),
                 PathBoundSolution::Unsolved => None,
                 PathBoundSolution::Unsatisfiable => return Ok(None),
@@ -5087,7 +5313,7 @@ impl<'db> CandidateSolutions<'db> {
             };
             if let Some(ty) = ty {
                 solved_typevars.push(TypeVarSolution {
-                    bound_typevar: path_bound.bound_typevar,
+                    bound_typevar: original.bound_typevar,
                     solution: ty,
                 });
             }
@@ -5142,7 +5368,7 @@ impl<'db> CandidateSolutions<'db> {
         let context = SolutionContext::unbounded(builder.budget, cache);
         let default_solution =
             Self::solve_from_evidence(db, env, &context, path_bound, EvidenceSource::All)?;
-        let PathBoundSolution::Solved(restricted) = default_solution else {
+        let PathBoundSolution::Solved(default) = default_solution else {
             return Ok(default_solution);
         };
 
@@ -5150,7 +5376,7 @@ impl<'db> CandidateSolutions<'db> {
         // parameter lists represents neither that common signature nor alternative runtime calls.
         // TODO: Construct a common behavioral supertype where possible.
         if path_bound.bound_typevar.domain(db) == TypeVarDomain::ParameterSignature
-            && restricted.is_union()
+            && default.is_union()
         {
             return Ok(PathBoundSolution::Unsatisfiable);
         }
@@ -5183,13 +5409,26 @@ impl<'db> CandidateSolutions<'db> {
 
         // Prefer the declared candidate when it is mutually assignable with the inferred
         // candidate. Otherwise, prefer the inferred candidate.
+        //
+        // If the inferred candidate does not satisfy the bounds on this path, we apply the same
+        // heuristic between the declared candidate and the default solution, which combines both
+        // declared and inferred constraints.
         let candidates = match (inferred, declared) {
-            (Some(inferred), Some(declared))
-                if prefer_declared
-                    && inferred.is_assignable_to(db, env, declared)
-                    && declared.is_assignable_to(db, env, inferred) =>
-            {
-                [Some(declared), Some(inferred)]
+            (Some(inferred), Some(declared)) if prefer_declared => {
+                let mutually_assignable = |candidate: Type<'db>| {
+                    candidate.is_assignable_to(db, env, declared)
+                        && declared.is_assignable_to(db, env, candidate)
+                };
+
+                if mutually_assignable(inferred) {
+                    [Some(declared), Some(inferred)]
+                } else if path_bound.try_accepts_candidate(db, env, builder, inferred, cache)? {
+                    return Ok(PathBoundSolution::Solved(inferred));
+                } else if mutually_assignable(default) {
+                    [Some(declared), None]
+                } else {
+                    return Ok(default_solution);
+                }
             }
             (Some(inferred), _) => [Some(inferred), None],
             (None, declared) => [declared, None],
@@ -5230,7 +5469,7 @@ impl<'db> CandidateSolutions<'db> {
     ) -> Result<PathBoundSolution<'db>, ProjectionError> {
         // If this BDD path matches a single declared constraint, that declared constraint is our
         // solution.
-        if let Some(selected) = path_bound.selected_declared_constraint {
+        if let Some(selected) = path_bound.declared_constraint.individual() {
             return Ok(PathBoundSolution::Solved(selected));
         }
 
@@ -6953,7 +7192,7 @@ mod tests {
             upper: UpperBound::unconstrained(),
             has_declared_evidence: false,
             has_only_non_concrete_evidence: None,
-            selected_declared_constraint: None,
+            declared_constraint: DeclaredConstraintSolution::Unrestricted,
         };
 
         assert_eq!(
@@ -6963,6 +7202,7 @@ mod tests {
         assert_eq!(PathBoundSolution::Unsolved.as_type(), None);
         assert_eq!(
             CandidateSolutions::Constrained(Box::new([CandidateSolution {
+                dependencies: Box::new([]),
                 typevars: Box::new([path_bound]),
                 validity: SolutionValidity::Valid,
             }]))
@@ -7127,6 +7367,7 @@ class E: ...
             for reverse in [false, true] {
                 let mut paths = vec![
                     CandidateSolution {
+                        dependencies: Box::new([]),
                         typevars: vec![
                             exhausted.clone(),
                             CandidateTypeVarSolution::from_equivalence(u, str, inferable),
@@ -7135,6 +7376,7 @@ class E: ...
                         validity: SolutionValidity::Valid,
                     },
                     CandidateSolution {
+                        dependencies: Box::new([]),
                         typevars: vec![CandidateTypeVarSolution::from_equivalence(
                             t, int, inferable,
                         )]

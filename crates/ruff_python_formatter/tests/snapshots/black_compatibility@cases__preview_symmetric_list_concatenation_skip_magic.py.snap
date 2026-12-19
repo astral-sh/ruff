@@ -1,0 +1,50 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/preview_symmetric_list_concatenation_skip_magic.py
+---
+## Input
+
+```python
+# Ignored trailing commas do not prevent symmetric formatting.
+values = [
+    "first_long_value",
+    "second_long_value",
+] + ["third_long_value", "fourth_long_value"]
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -1,5 +1,5 @@
+ # Ignored trailing commas do not prevent symmetric formatting.
+-values = (
+-    ["first_long_value", "second_long_value"]
+-    + ["third_long_value", "fourth_long_value"]
+-)
++values = ["first_long_value", "second_long_value"] + [
++    "third_long_value",
++    "fourth_long_value",
++]
+```
+
+## Ruff Output
+
+```python
+# Ignored trailing commas do not prevent symmetric formatting.
+values = ["first_long_value", "second_long_value"] + [
+    "third_long_value",
+    "fourth_long_value",
+]
+```
+
+## Black Output
+
+```python
+# Ignored trailing commas do not prevent symmetric formatting.
+values = (
+    ["first_long_value", "second_long_value"]
+    + ["third_long_value", "fourth_long_value"]
+)
+```

@@ -108,24 +108,6 @@ impl<'a> CoveringNode<'a> {
         Ok(self)
     }
 
-    /// Finds the last node that fully covers the range and fulfills
-    /// the given predicate.
-    ///
-    /// The "last" here means that after finding the "first" such node,
-    /// the highest ancestor found satisfying the given predicate is
-    /// returned. Note that this is *not* the same as finding the node
-    /// closest to the root that satisfies the given predicate.
-    pub fn find_last(mut self, f: impl Fn(AnyNodeRef<'a>) -> bool) -> Result<Self, Self> {
-        let Some(mut index) = self.find_first_index(&f) else {
-            return Err(self);
-        };
-        while index > 0 && f(self.nodes[index - 1]) {
-            index -= 1;
-        }
-        self.nodes.truncate(index + 1);
-        Ok(self)
-    }
-
     /// Returns an iterator over the ancestor nodes, starting with the node itself
     /// and walking towards the root.
     pub fn ancestors(&self) -> impl DoubleEndedIterator<Item = AnyNodeRef<'a>> + '_ {

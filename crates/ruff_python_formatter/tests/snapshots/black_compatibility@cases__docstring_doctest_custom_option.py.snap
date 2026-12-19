@@ -1,0 +1,47 @@
+---
+source: crates/ruff_python_formatter/tests/fixtures.rs
+input_file: crates/ruff_python_formatter/resources/test/fixtures/black/cases/docstring_doctest_custom_option.py
+---
+## Input
+
+```python
+def f():
+    """
+    >>> print("value" + chr(32))  # doctest: +BLACK_TEST_OPTION
+    value 
+    """
+```
+
+## Black Differences
+
+```diff
+--- Black
++++ Ruff
+@@ -1,5 +1,5 @@
+ def f():
+     """
+     >>> print("value" + chr(32))  # doctest: +BLACK_TEST_OPTION
+-    value 
++    value
+     """
+```
+
+## Ruff Output
+
+```python
+def f():
+    """
+    >>> print("value" + chr(32))  # doctest: +BLACK_TEST_OPTION
+    value
+    """
+```
+
+## Black Output
+
+```python
+def f():
+    """
+    >>> print("value" + chr(32))  # doctest: +BLACK_TEST_OPTION
+    value 
+    """
+```

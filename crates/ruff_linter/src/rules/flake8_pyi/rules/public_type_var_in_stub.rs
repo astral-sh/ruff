@@ -47,7 +47,7 @@ impl fmt::Display for VarKind {
 /// _T = TypeVar("_T")
 /// ```
 #[derive(ViolationMetadata)]
-#[violation_metadata(stable_since = "v0.0.245", category = Category::Style)]
+#[violation_metadata(stable_since = "v0.0.245", category = Category::Suspicious)]
 pub(crate) struct PublicTypeVarInStub {
     kind: VarKind,
 }

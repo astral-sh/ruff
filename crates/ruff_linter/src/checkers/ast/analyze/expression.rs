@@ -220,15 +220,8 @@ pub(crate) fn expression(expr: &Expr, checker: &Checker) {
                     elts,
                 );
             }
-            if ctx.is_store() {
-                let check_too_many_expressions =
-                    checker.is_rule_enabled(Rule::ExpressionsInStarAssignment);
-                pyflakes::rules::starred_expressions(
-                    checker,
-                    elts,
-                    check_too_many_expressions,
-                    expr.range(),
-                );
+            if ctx.is_store() && checker.is_rule_enabled(Rule::ExpressionsInStarAssignment) {
+                pyflakes::rules::starred_expressions(checker, elts, expr.range());
             }
         }
         Expr::Name(
@@ -886,7 +879,10 @@ pub(crate) fn expression(expr: &Expr, checker: &Checker) {
             if checker.is_rule_enabled(Rule::UnnecessaryListCall) {
                 flake8_comprehensions::rules::unnecessary_list_call(checker, expr, call);
             }
-            if checker.is_rule_enabled(Rule::UnnecessaryCallAroundSorted) {
+            if checker.any_rule_enabled(&[
+                Rule::UnnecessaryListCallAroundSorted,
+                Rule::UnnecessaryReversedCallAroundSorted,
+            ]) {
                 flake8_comprehensions::rules::unnecessary_call_around_sorted(
                     checker, expr, func, args,
                 );
@@ -902,8 +898,13 @@ pub(crate) fn expression(expr: &Expr, checker: &Checker) {
             if checker.is_rule_enabled(Rule::UnnecessaryMap) {
                 flake8_comprehensions::rules::unnecessary_map(checker, call);
             }
-            if checker.is_rule_enabled(Rule::UnnecessaryComprehensionInCall) {
-                flake8_comprehensions::rules::unnecessary_comprehension_in_call(
+            if checker.is_rule_enabled(Rule::UnnecessaryComprehensionInAnyOrAll) {
+                flake8_comprehensions::rules::unnecessary_comprehension_in_any_or_all(
+                    checker, expr, func, args, keywords,
+                );
+            }
+            if checker.is_rule_enabled(Rule::UnnecessaryComprehensionInReduction) {
+                flake8_comprehensions::rules::unnecessary_comprehension_in_reduction(
                     checker, expr, func, args, keywords,
                 );
             }

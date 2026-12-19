@@ -21,7 +21,9 @@ use crate::place::implicit_globals::all_implicit_module_globals;
 use crate::place::{builtins_module_scope, implicit_builtins_symbol_scope};
 use crate::place_load::{PlaceLoadMode, PlaceLoadResolver};
 use crate::types::ide_support::{ImportAliasResolution, definition_for_name};
-use crate::types::list_members::{MemberNames, all_members, reachable_members};
+use crate::types::list_members::{
+    MemberNames, NameFilter, all_members, members_matching, reachable_members,
+};
 use crate::types::{
     CycleDetector, ProgramEnvironment, SpecialFormType, Type, TypeQualifiers, binding_type,
     infer_complete_scope_types, infer_definition_types, inferred_declaration,
@@ -276,14 +278,34 @@ impl<'db> SemanticModel<'db> {
         completions
     }
 
-    /// Returns completions for symbols available in a `object.<CURSOR>` context.
+    /// Returns all attribute completions for `object.<CURSOR>`.
     pub fn attribute_completions(&self, node: &ast::ExprAttribute) -> Vec<Completion<'db>> {
+        self.attribute_completions_with_filter(node, NameFilter::All)
+    }
+
+    /// Returns attribute completions whose names match `predicate`.
+    ///
+    /// Where possible, we check names before resolving members. The predicate
+    /// should give the same answer for every occurrence of a name.
+    pub fn attribute_completions_matching(
+        &self,
+        node: &ast::ExprAttribute,
+        predicate: impl Fn(&str) -> bool,
+    ) -> Vec<Completion<'db>> {
+        self.attribute_completions_with_filter(node, NameFilter::Matching(&predicate))
+    }
+
+    fn attribute_completions_with_filter(
+        &self,
+        node: &ast::ExprAttribute,
+        filter: NameFilter<'_>,
+    ) -> Vec<Completion<'db>> {
         let db = self.db;
         let Some(ty) = node.value.inferred_type(self) else {
             return Vec::new();
         };
 
-        all_members(db, &self.program_environment(), ty)
+        members_matching(db, &self.program_environment(), ty, filter)
             .into_iter()
             .map(|member| Completion {
                 name: CompactString::new(member.name),

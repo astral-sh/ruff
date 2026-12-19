@@ -144,7 +144,7 @@ def describe(
             pass
 
     match partly_keyword_only:
-        case PartlyKeywordOnly(_, _):  # error: [invalid-match-pattern] "expected 1, got 2"
+        case PartlyKeywordOnly(_, _, y=_):  # error: [invalid-match-pattern] "expected 1, got 2"
             pass
 
     match named_point:

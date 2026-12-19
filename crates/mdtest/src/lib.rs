@@ -4,7 +4,6 @@ use std::fmt::{Display, Write};
 
 use camino::Utf8Path;
 use colored::Colorize;
-use path_slash::PathExt;
 use similar::{ChangeTag, TextDiff};
 
 use ruff_db::Db;
@@ -13,7 +12,7 @@ use ruff_db::files::File;
 use ruff_db::panic::{PanicError, catch_unwind};
 use ruff_db::source::line_index;
 use ruff_diagnostics::Applicability;
-use ruff_source_file::{LineIndex, OneIndexed};
+use ruff_source_file::{LineIndex, OneIndexed, UniversalNewlines};
 use ruff_text_size::{Ranged, TextRange, TextSize};
 
 use crate::matcher::Failure;
@@ -48,9 +47,8 @@ pub struct RunOptions {
     pub qualifiers: Option<&'static [&'static str]>,
 }
 
-/// Run `path` as a markdown test suite with given `title`.
-///
-/// Panic on test failure, and print failure details.
+/// Runs the selected Markdown sections and reports assertion failures and
+/// snapshot write errors together.
 pub fn run<C>(
     absolute_fixture_path: &Utf8Path,
     relative_fixture_path: &Utf8Path,
@@ -62,14 +60,13 @@ pub fn run<C>(
         &parser::MarkdownTest<'_, '_, C>,
         &mut String,
         OutputFormat,
-    ) -> Result<(TestOutcome, MarkdownEdits), Failures>,
+    ) -> Result<(TestOutcome, MarkdownEdits), Vec<FileFailures>>,
 ) -> anyhow::Result<()> {
     let output_format = output_format();
 
     let mut markdown_edits = MarkdownEdits::default();
 
     let filter = std::env::var(MDTEST_TEST_FILTER).ok();
-    let mut any_failures = false;
     let mut assertion = String::new();
     for test in suite.tests() {
         if filter
@@ -84,24 +81,13 @@ pub fn run<C>(
         let result = run_test(&test, &mut test_assertion, output_format);
 
         let this_test_failed = result.is_err();
-        any_failures = any_failures || this_test_failed;
-
         if this_test_failed {
             let _ = writeln!(assertion, "\n\n{}\n", test.name().bold().underline());
         }
 
         match result {
             Ok((_, edits)) => markdown_edits.extend(edits),
-            Err(Failures::Markdown { offset, failure }) => {
-                output_format.write_error(
-                    &mut assertion,
-                    relative_fixture_path.as_str(),
-                    LineIndex::from_source_text(source).line_index(offset),
-                    None,
-                    &failure,
-                );
-            }
-            Err(Failures::Files(failures)) => {
+            Err(failures) => {
                 let md_index = LineIndex::from_source_text(source);
 
                 for test_failures in failures {
@@ -164,10 +150,15 @@ pub fn run<C>(
         }
     }
 
-    markdown_edits.apply(absolute_fixture_path, source);
+    if let Err(error) = markdown_edits.apply(absolute_fixture_path, source) {
+        output_format.write_failure(
+            &mut assertion,
+            relative_fixture_path,
+            format_args!("Failed to write updated inline snapshots: {error}"),
+        );
+    }
 
-    assert!(!any_failures, "{}", &assertion);
-
+    anyhow::ensure!(assertion.is_empty(), "{assertion}");
     Ok(())
 }
 
@@ -193,7 +184,7 @@ pub enum OutputFormat {
 impl OutputFormat {
     /// Write a test error in the appropriate format.
     ///
-    /// Errors are appended to `assertion_buf` so they appear in the panic message.
+    /// Errors are appended to `assertion_buf` so they appear in the failure report.
     /// GitHub annotations are also printed on separate lines so the runner can
     /// recognize them when the test runner displays captured output.
     #[expect(clippy::print_stdout)]
@@ -215,7 +206,7 @@ impl OutputFormat {
             message = Indented(failure.message()),
         );
         if let Some((expected, actual)) = failure.diff() {
-            let _ = render_diff(assertion_buf, actual, expected);
+            let _ = render_diff(assertion_buf, expected, actual);
         }
         if matches!(self, Self::GitHub) {
             println!(
@@ -225,21 +216,19 @@ impl OutputFormat {
         }
     }
 
-    /// Write a module-resolution inconsistency in the appropriate format.
-    ///
-    /// Include CLI details in the panic message and emit a GitHub annotation
-    /// when requested.
+    /// Adds a section or fixture failure to the report and emits a GitHub
+    /// annotation when requested.
     #[expect(clippy::print_stdout)]
-    pub fn write_inconsistency(
+    pub fn write_failure(
         self,
         assertion_buf: &mut String,
         fixture_path: &Utf8Path,
-        inconsistency: &impl Display,
+        message: impl Display,
     ) {
         let info = fixture_path.to_string().cyan();
-        let _ = writeln!(assertion_buf, "  {info} {inconsistency}");
+        let _ = writeln!(assertion_buf, "  {info} {message}");
         if matches!(self, Self::GitHub) {
-            println!("::error file={fixture_path}::{inconsistency}");
+            println!("::error file={fixture_path}::{message}");
         }
     }
 }
@@ -287,13 +276,6 @@ impl Write for IndentingWriter<'_, '_> {
 
         Ok(())
     }
-}
-
-pub enum Failures {
-    /// A failure at an offset in the Markdown fixture itself.
-    Markdown { offset: TextSize, failure: Failure },
-    /// Failures reported while checking the section's embedded files.
-    Files(Vec<FileFailures>),
 }
 
 /// The failures for a single file in a test by line number.
@@ -510,7 +492,7 @@ pub fn validate_inline_snapshot(
             if update_snapshots {
                 let edit = MarkdownEdit {
                     range: TextRange::empty(code_block.backtick_offsets().end()),
-                    replacement: format!("\n\n```snapshot\n{actual}\n```"),
+                    replacement: render_inline_snapshot("\n\n", &actual),
                     needs_update: true,
                 };
                 markdown_edits.propose(edit, &mut failures, failure_line);
@@ -533,7 +515,7 @@ pub fn validate_inline_snapshot(
             // snapshot differently and must not be allowed to overwrite it.
             let edit = MarkdownEdit {
                 range: snapshot_code_block.range(),
-                replacement: format!("```snapshot\n{actual}\n```"),
+                replacement: render_inline_snapshot("", &actual),
                 needs_update: snapshot_code_block.expected != actual,
             };
             markdown_edits.propose(edit, &mut failures, failure_line);
@@ -552,6 +534,17 @@ pub fn validate_inline_snapshot(
     }
 
     failures.is_empty().ok_or(failures)
+}
+
+fn render_inline_snapshot(prefix: &str, content: &str) -> String {
+    // A snapshot can itself contain Markdown, for example in a docstring.
+    let longest = content
+        .universal_newlines()
+        .map(|line| parser::closing_fence_len(&line))
+        .max()
+        .unwrap_or(0);
+    let fence = "`".repeat(3.max(longest + 1));
+    format!("{prefix}{fence}snapshot\n{content}\n{fence}")
 }
 
 fn render_diff(f: &mut dyn std::fmt::Write, expected: &str, actual: &str) -> std::fmt::Result {
@@ -620,11 +613,7 @@ impl MarkdownEdits {
         self.by_start.extend(section.by_start);
     }
 
-    fn apply(self, absolute_fixture_path: &Utf8Path, source: &str) {
-        if self.by_start.is_empty() {
-            return;
-        }
-
+    fn apply(self, absolute_fixture_path: &Utf8Path, source: &str) -> std::io::Result<()> {
         let mut updated = None;
         for edit in self.by_start.into_values().rev() {
             if !edit.needs_update {
@@ -638,11 +627,10 @@ impl MarkdownEdits {
                 );
         }
 
-        if let Some(updated) = updated
-            && let Err(err) = std::fs::write(absolute_fixture_path, updated)
-        {
-            tracing::error!("Failed to write updated inline snapshots in: {err}");
+        if let Some(updated) = updated {
+            std::fs::write(absolute_fixture_path, updated)?;
         }
+        Ok(())
     }
 }
 
@@ -652,68 +640,6 @@ struct MarkdownEdit {
     replacement: String,
     /// Whether the rendered snapshot differs from the existing snapshot content.
     needs_update: bool,
-}
-
-fn create_diagnostic_snapshot<'d, C>(
-    db: &dyn Db,
-    tool_name: &'static str,
-    relative_fixture_path: &Utf8Path,
-    test: &parser::MarkdownTest<'_, '_, C>,
-    diagnostics: impl IntoIterator<Item = &'d Diagnostic>,
-) -> String {
-    let mut snapshot = String::new();
-    writeln!(snapshot).unwrap();
-    writeln!(snapshot, "---").unwrap();
-    writeln!(snapshot, "mdtest name: {}", test.uncontracted_name()).unwrap();
-    writeln!(
-        snapshot,
-        "mdtest path: {}",
-        relative_fixture_path.as_std_path().to_slash_lossy()
-    )
-    .unwrap();
-    writeln!(snapshot, "---").unwrap();
-    writeln!(snapshot).unwrap();
-
-    let source_heading = if test
-        .files()
-        .all(|file| matches!(file.lang, "py" | "python" | "pyi" | "ipynb"))
-    {
-        "Python source files"
-    } else {
-        "Source files"
-    };
-    writeln!(snapshot, "# {source_heading}").unwrap();
-    writeln!(snapshot).unwrap();
-    for file in test.files() {
-        writeln!(snapshot, "## {}", file.relative_path().replace('\\', "/")).unwrap();
-        writeln!(snapshot).unwrap();
-        // Note that we don't use ```py here because the line numbering
-        // we add makes it invalid Python. This sacrifices syntax
-        // highlighting when you look at the snapshot on GitHub,
-        // but the line numbers are extremely useful for analyzing
-        // snapshots. So we keep them.
-        writeln!(snapshot, "```").unwrap();
-
-        let line_number_width = file.code.lines().count().to_string().len();
-        for (i, line) in file.code.lines().enumerate() {
-            let line_number = i + 1;
-            writeln!(snapshot, "{line_number:>line_number_width$} | {line}").unwrap();
-        }
-        writeln!(snapshot, "```").unwrap();
-        writeln!(snapshot).unwrap();
-    }
-
-    writeln!(snapshot, "# Diagnostics").unwrap();
-    writeln!(snapshot).unwrap();
-    for (index, diagnostic) in diagnostics.into_iter().enumerate() {
-        if index > 0 {
-            writeln!(snapshot).unwrap();
-        }
-        writeln!(snapshot, "```").unwrap();
-        write!(snapshot, "{}", render_diagnostic(db, tool_name, diagnostic)).unwrap();
-        writeln!(snapshot, "```").unwrap();
-    }
-    snapshot
 }
 
 /// Run a function over an embedded test file, catching any panics that occur in the process.
@@ -827,53 +753,43 @@ pub fn check_panic<C>(test: &MarkdownTest<'_, '_, C>, panic_info: Option<PanicEr
     }
 }
 
-pub fn snapshot_diagnostics<C>(
-    test: &MarkdownTest<'_, '_, C>,
-    db: &dyn Db,
-    tool_name: &'static str,
-    relative_fixture_path: &Utf8Path,
-    snapshot_path: &Utf8Path,
-    diagnostics: &[Diagnostic],
-    mut snapshot_filter: impl FnMut(&Diagnostic) -> bool,
-) {
-    if test.snapshot_diagnostics_offset().is_some() {
-        assert!(
-            !diagnostics.is_empty(),
-            "Test `{}` requested snapshotting diagnostics but it didn't produce any.",
-            test.name()
-        );
-
-        let snapshot = crate::create_diagnostic_snapshot(
-            db,
-            tool_name,
-            relative_fixture_path,
-            test,
-            diagnostics
-                .iter()
-                .filter(|diagnostic| snapshot_filter(diagnostic)),
-        );
-        let snapshot = apply_snapshot_filters(&snapshot);
-
-        let name = test.name().replace(' ', "_").replace(':', "__");
-        insta::with_settings!(
-            {
-                snapshot_path => snapshot_path,
-                input_file => name.clone(),
-                prepend_module_to_snapshot => false,
-            },
-            { insta::assert_snapshot!(name, snapshot) }
-        );
-    }
-}
-
 #[cfg(test)]
 pub(crate) mod tests {
+    use std::sync::Arc;
+
     use super::{apply_snapshot_filters, normalize_windows_snapshot_paths};
     use ruff_db::Db;
     use ruff_db::files::Files;
     use ruff_db::system::{DbWithTestSystem, System, TestSystem};
     use ruff_db::vendored::VendoredFileSystem;
     use ruff_python_trivia::textwrap::dedent;
+    use ruff_source_file::OneIndexed;
+
+    #[test]
+    fn snapshot_diff_removes_expected_and_adds_actual() {
+        let failure = super::Failure::new("snapshot mismatch")
+            .with_diff("saved output".to_owned(), "current output".to_owned());
+        let mut report = String::new();
+        super::OutputFormat::Cli.write_error(
+            &mut report,
+            "test.md",
+            OneIndexed::MIN,
+            None,
+            &failure,
+        );
+
+        let mut changes = report.lines().filter(|line| line.contains("output"));
+        assert!(
+            changes
+                .next()
+                .is_some_and(|line| line.contains('-') && line.contains("saved output"))
+        );
+        assert!(
+            changes
+                .next()
+                .is_some_and(|line| line.contains('+') && line.contains("current output"))
+        );
+    }
 
     /// Database that can be used for testing.
     ///
@@ -883,7 +799,7 @@ pub(crate) mod tests {
     #[derive(Default, Clone)]
     pub(crate) struct TestDb {
         storage: salsa::Storage<Self>,
-        files: Files,
+        files: Arc<Files>,
         system: TestSystem,
         vendored: VendoredFileSystem,
     }
