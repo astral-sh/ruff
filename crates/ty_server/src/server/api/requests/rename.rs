@@ -10,8 +10,9 @@ use crate::document::{PositionExt, extend_lsp_edits};
 use crate::server::api::traits::{
     BackgroundDocumentRequestHandler, RequestHandler, RetriableRequestHandler,
 };
-use crate::session::DocumentSnapshot;
 use crate::session::client::Client;
+use crate::session::index::DocumentError;
+use crate::session::{DocumentSnapshot, Session};
 
 pub(crate) struct RenameRequestHandler;
 
@@ -22,6 +23,10 @@ impl RequestHandler for RenameRequestHandler {
 impl BackgroundDocumentRequestHandler for RenameRequestHandler {
     fn document_uri(params: &RenameParams) -> Cow<'_, Uri> {
         Cow::Borrowed(&params.text_document_position_params.text_document.uri)
+    }
+
+    fn snapshot_document(session: &Session, uri: &Uri) -> Result<DocumentSnapshot, DocumentError> {
+        session.snapshot_document_with_open_files(uri, |document, _| document.is_open())
     }
 
     fn run_with_snapshot(
@@ -50,8 +55,13 @@ impl BackgroundDocumentRequestHandler for RenameRequestHandler {
             return Ok(None);
         };
 
-        let Some(rename_results) = rename(db, db.program_file(file), offset, &params.new_name)
-        else {
+        let Some(rename_results) = rename(
+            db,
+            db.program_file(file),
+            offset,
+            &params.new_name,
+            snapshot.open_files(),
+        ) else {
             return Ok(None);
         };
 
