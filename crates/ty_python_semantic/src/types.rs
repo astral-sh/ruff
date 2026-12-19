@@ -11359,9 +11359,7 @@ impl<'db> Type<'db> {
             Type::SpecialForm(special_form) => {
                 Type::string_literal(db, special_form.to_compact_string())
             }
-            Type::KnownInstance(known_instance) => {
-                Type::string_literal(db, known_instance.repr(db, env).to_compact_string())
-            }
+            Type::KnownInstance(KnownInstanceType::LiteralStringAlias(_)) => Type::literal_string(),
             ty if ty.is_subtype_of(db, env, Type::literal_string()) => Type::literal_string(),
             Type::Intersection(intersection) => {
                 if let Some(alternatives) = intersection.finite_alternative_union(db, env) {
@@ -11407,9 +11405,7 @@ impl<'db> Type<'db> {
                 _ => KnownClass::Str.to_instance(db, env),
             },
             Type::SpecialForm(special_form) => Type::string_literal(db, &*special_form.to_string()),
-            Type::KnownInstance(known_instance) => {
-                Type::string_literal(db, known_instance.repr(db, env).to_compact_string())
-            }
+            Type::KnownInstance(KnownInstanceType::LiteralStringAlias(_)) => Type::literal_string(),
             // TODO: handle more complex types
             _ => KnownClass::Str.to_instance(db, env),
         }

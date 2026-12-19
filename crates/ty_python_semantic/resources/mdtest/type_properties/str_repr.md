@@ -47,3 +47,14 @@ def _(
     # How `repr` escapes non-ASCII characters depends on the Python version's Unicode database.
     reveal_type(repr(l))  # revealed: LiteralString
 ```
+
+A quoted PEP 613 alias is a string literal at runtime. ty stores the type it denotes and discards
+the original spelling, so we can infer only `LiteralString` here.
+
+```py
+from typing_extensions import TypeAlias
+
+Alias: TypeAlias = "int"
+reveal_type(repr(Alias))  # revealed: LiteralString
+reveal_type(f"{Alias}")  # revealed: LiteralString
+```

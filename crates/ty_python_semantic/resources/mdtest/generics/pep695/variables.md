@@ -15,10 +15,17 @@ PEP 695 introduces a new syntax for defining type variables. The resulting type 
 instances of `typing.TypeVar`, just like legacy type variables.
 
 ```py
+from typing import Annotated
+
 def f[T]():
     reveal_type(type(T))  # revealed: <class 'TypeVar'>
     reveal_type(T)  # revealed: TypeVar
     reveal_type(T.__name__)  # revealed: Literal["T"]
+
+    # For types containing `T`, ty's display can differ from Python's `repr()`. The spelling of
+    # a union varies by Python version, and `repr(Annotated[T, "hi"])` includes the metadata.
+    reveal_type(repr(T | None))  # revealed: str
+    reveal_type(repr(Annotated[T, "hi"]))  # revealed: str
 ```
 
 ### Type variables with a default

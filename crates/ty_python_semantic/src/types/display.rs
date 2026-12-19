@@ -3887,21 +3887,14 @@ impl Display for DisplayTypeArray<'_, '_> {
     }
 }
 
-pub(crate) struct DisplayKnownInstanceRepr<'env, 'db> {
-    known_instance: KnownInstanceType<'db>,
-    db: &'db dyn Db,
-    env: &'env ProgramEnvironment<'db>,
-    settings: DisplaySettings<'db>,
-}
-
 impl<'db> KnownInstanceType<'db> {
-    pub(crate) fn display_with<'env>(
+    fn display_with<'env>(
         self,
         db: &'db dyn Db,
         env: &'env ProgramEnvironment<'db>,
         settings: DisplaySettings<'db>,
-    ) -> DisplayKnownInstanceRepr<'env, 'db> {
-        DisplayKnownInstanceRepr {
+    ) -> DisplayKnownInstance<'env, 'db> {
+        DisplayKnownInstance {
             known_instance: self,
             db,
             env,
@@ -3910,13 +3903,18 @@ impl<'db> KnownInstanceType<'db> {
     }
 }
 
-impl Display for DisplayKnownInstanceRepr<'_, '_> {
-    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
-        self.fmt_detailed(&mut TypeWriter::Formatter(f))
-    }
+/// The display of a known instance in diagnostics and editor features.
+///
+/// Don't use this display to infer the result of Python's `repr()`. For example, we display
+/// `Annotated` with a `<metadata>` placeholder because we store only the wrapped type.
+struct DisplayKnownInstance<'env, 'db> {
+    known_instance: KnownInstanceType<'db>,
+    db: &'db dyn Db,
+    env: &'env ProgramEnvironment<'db>,
+    settings: DisplaySettings<'db>,
 }
 
-impl<'db> FmtDetailed<'db> for DisplayKnownInstanceRepr<'_, 'db> {
+impl<'db> FmtDetailed<'db> for DisplayKnownInstance<'_, 'db> {
     fn fmt_detailed(&self, f: &mut TypeWriter<'_, '_, 'db>) -> fmt::Result {
         let db = self.db;
         let ty = Type::KnownInstance(self.known_instance);

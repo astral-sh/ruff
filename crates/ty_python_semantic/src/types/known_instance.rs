@@ -2,7 +2,7 @@ use crate::{Program, ProgramEnvironment};
 use ruff_python_ast::name::Name;
 
 use crate::{
-    Db, DisplaySettings,
+    Db,
     types::{
         ApplyTypeMappingVisitor, BoundTypeVarInstance, CallableType, ClassType, GenericContext,
         KnownClass, PromotionKind, PromotionMode, StringLiteralType, Type, TypeAliasType,
@@ -569,15 +569,6 @@ impl<'db> KnownInstanceType<'db> {
         class: ClassType,
     ) -> bool {
         self.class(db).is_subclass_of(db, env, class)
-    }
-
-    /// Return the repr of the symbol at runtime
-    pub(super) fn repr<'env>(
-        self,
-        db: &'db dyn Db,
-        env: &'env ProgramEnvironment<'db>,
-    ) -> impl std::fmt::Display + 'env {
-        self.display_with(db, env, DisplaySettings::default())
     }
 
     pub(super) fn apply_type_mapping_impl(
