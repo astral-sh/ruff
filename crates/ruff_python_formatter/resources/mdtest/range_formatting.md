@@ -27,6 +27,21 @@ def test ():
     print("nor this" )
 ```
 
+## Two selections in one statement
+
+Both selections expand to the same assignment. We apply the edit once and leave the
+next statement untouched.
+
+```py
+x = [<RANGE_START>1+2<RANGE_END>, <RANGE_START>3+4<RANGE_END>]
+y=5
+```
+
+```snapshot
+x = [1 + 2, 3 + 4]
+y=5
+```
+
 ## Selecting an ellipsis in a stub
 
 If we select only the ellipsis, it stays on its own line.

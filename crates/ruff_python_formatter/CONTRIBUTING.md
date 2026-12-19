@@ -79,7 +79,7 @@ cd playground && npm ci --ignore-scripts && npm run dev:wasm && npm run dev
 
 Run`npm run dev:wasm` and reload the page in the browser to refresh.
 
-**Markdown tests** For new examples, prefer a Markdown test in [resources/mdtest](resources/mdtest).
+**Markdown tests** Add new examples to [resources/mdtest](resources/mdtest).
 Give each scenario a heading and explain what determines the layout. If the current output is a
 known limitation, say what should change.
 Keep that explanation outside the Python block so it can't affect comment placement or line breaks.
@@ -110,6 +110,8 @@ of a heading to run a single scenario.
     Set `preview = "disabled"` for stable only or `preview = "enabled"` for preview only.
 - Use `<RANGE_START>` and `<RANGE_END>` to mark a [selection](resources/mdtest/range_formatting.md).
     The snapshot covers the entire example so changes outside the selection are visible.
+    You can mark several selections in one example. If two selections expand to the same edit,
+    the runner applies it once. Put selections with different, overlapping edits in separate blocks.
 - The newline before the closing fence is part of the input. To test a file
     [without a trailing newline](resources/mdtest/trailing_newline.md), add
     `{data-mdtest-trailing-newline="false"}` after the language on the opening fence and leave
@@ -143,11 +145,12 @@ cases that leave the input unchanged. For example, in [quote_style.md](resources
 Each case can override the section's `preview` setting. When stable and preview produce
 different outputs for a case, the labels include the mode, as in `--- narrow (preview)`.
 
-**Tests** Running the entire ruff test suite is slow, `cargo test -p ruff_python_formatter` is a
-lot faster. We use [insta](https://insta.rs/) to create snapshots of all tests in
-`crates/ruff_python_formatter/resources/test/fixtures/ruff`. We have copied the majority of tests
-over from Black to check the difference between Ruff and Black output. Whenever we have no more
-differences on a Black input file, the snapshot is deleted.
+**Black compatibility tests** We also run the [fixtures imported from Black](resources/test/fixtures/black).
+We use [Insta](https://insta.rs/) to snapshot differences between Ruff’s output and Black’s
+expected output. When the two agree, we delete the snapshot.
+
+Run `cargo test -p ruff_python_formatter` to run both the Markdown tests and the Black
+compatibility tests.
 
 **Ecosystem checks** `scripts/formatter_ecosystem_checks.sh` runs Black compatibility and stability
 checks on a number of selected projects. It will print the similarity index, the percentage of lines

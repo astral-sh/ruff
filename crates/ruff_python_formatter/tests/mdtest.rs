@@ -14,15 +14,16 @@ use ruff_formatter::{IndentStyle, IndentWidth, LineWidth};
 use ruff_python_ast::{PySourceType, PythonVersion};
 use ruff_python_formatter::{
     DocstringCode, DocstringCodeLineWidth, MagicTrailingComma, NestedStringQuoteStyle, PreviewMode,
-    PyFormatOptions, QuoteStyle,
+    PyFormatOptions, QuoteStyle, format_module_source, format_range,
 };
 use ruff_source_file::OneIndexed;
+use ruff_text_size::{TextLen, TextRange, TextSize};
 use rustc_hash::FxHashSet;
 use serde::de::Error as _;
 use serde::{Deserialize, Deserializer};
 use smallvec::{SmallVec, smallvec};
 
-use crate::shared::format_file;
+use crate::shared::{ensure_stability_when_formatting_twice, ensure_unchanged_ast};
 
 mod shared;
 
@@ -163,15 +164,91 @@ fn format_example(
     options: &PyFormatOptions,
     name: Option<&str>,
 ) -> Result<String, Failure> {
-    let (mut output, errors) =
-        catch_unwind(|| format_file(source, options, path)).map_err(|error| {
+    let (mut output, errors) = catch_unwind(|| format_file(source, options, path))
+        .map_err(|panic| anyhow::anyhow!("{panic}"))
+        .flatten()
+        .map_err(|error| {
             let label = mode_label(name, options.preview());
-            Failure::new(format_args!("Case `{label}` {error}"))
+            Failure::new(format_args!("Case `{label}`: {error}"))
         })?;
     if !errors.is_empty() {
         output.push_str("\nNew unsupported syntax errors\n");
         output.push_str(&render_errors(&errors));
     }
+    Ok(output)
+}
+
+fn format_file(
+    source: &str,
+    options: &PyFormatOptions,
+    input_path: &Utf8Path,
+) -> anyhow::Result<(String, Vec<Diagnostic>)> {
+    let (unformatted, formatted_code) = if source.contains("<RANGE_START>") {
+        let (input, ranges) = extract_ranges(source)?;
+        let output = format_ranges(&input, &ranges, options)?;
+        (Cow::Owned(input), output)
+    } else {
+        let formatted_code = format_module_source(source, options.clone())?.into_code();
+        ensure_stability_when_formatting_twice(&formatted_code, options, input_path);
+        (Cow::Borrowed(source), formatted_code)
+    };
+
+    let unsupported_syntax_errors =
+        ensure_unchanged_ast(&unformatted, &formatted_code, options, input_path);
+
+    Ok((formatted_code, unsupported_syntax_errors))
+}
+
+/// Removes the markers and records each selection's offsets in the resulting Python source.
+fn extract_ranges(mut source: &str) -> anyhow::Result<(String, Vec<TextRange>)> {
+    let mut input = String::with_capacity(source.len());
+    let mut ranges = Vec::new();
+    while let Some((before, rest)) = source.split_once("<RANGE_START>") {
+        let (selection, after) = rest
+            .split_once("<RANGE_END>")
+            .context("Missing <RANGE_END> after <RANGE_START>")?;
+        anyhow::ensure!(
+            !selection.contains("<RANGE_START>"),
+            "Selections cannot be nested"
+        );
+        input.push_str(before);
+        ranges.push(TextRange::at(input.text_len(), selection.text_len()));
+        input.push_str(selection);
+        source = after;
+    }
+    input.push_str(source);
+    Ok((input, ranges))
+}
+
+fn format_ranges(
+    source: &str,
+    ranges: &[TextRange],
+    options: &PyFormatOptions,
+) -> anyhow::Result<String> {
+    // All edits refer to the same marker-free source, even if an earlier edit changes its length.
+    let mut edits = Vec::new();
+    for &range in ranges {
+        let edit = format_range(source, range, options.clone())?;
+        if !edit.source_range().is_empty() || !edit.as_code().is_empty() {
+            edits.push(edit);
+        }
+    }
+
+    // Selections in the same statement can expand to exactly the same edit.
+    edits.dedup();
+    let mut output = String::with_capacity(source.len());
+    let mut offset = TextSize::ZERO;
+    for edit in edits {
+        let range = edit.source_range();
+        anyhow::ensure!(
+            range.start() >= offset,
+            "Selections expand to overlapping edits. Put them in separate code blocks."
+        );
+        output.push_str(&source[TextRange::new(offset, range.start())]);
+        output.push_str(edit.as_code());
+        offset = range.end();
+    }
+    output.push_str(&source[offset.to_usize()..]);
     Ok(output)
 }
 
