@@ -2706,6 +2706,8 @@ pub enum KnownFunction {
     IsAssignableTo,
     /// `ty_extensions._internal.is_constraint_set_assignable_to`
     IsConstraintSetAssignableTo,
+    /// `ty_extensions._internal.is_pure_redundant_with`
+    IsPureRedundantWith,
     /// `ty_extensions._internal.is_disjoint_from`
     IsDisjointFrom,
     /// `ty_extensions._internal.is_singleton`
@@ -2827,6 +2829,7 @@ impl KnownFunction {
             | Self::IsConstraintSetSubtypeOf
             | Self::IsDisjointFrom
             | Self::IsEquivalentTo
+            | Self::IsPureRedundantWith
             | Self::IsSingleton
             | Self::IsSubtypeOf
             | Self::GenericContext
@@ -2948,6 +2951,7 @@ pub(crate) mod tests {
                 | KnownFunction::IsAssignableTo
                 | KnownFunction::IsConstraintSetAssignableTo
                 | KnownFunction::IsEquivalentTo
+                | KnownFunction::IsPureRedundantWith
                 | KnownFunction::HasMember
                 | KnownFunction::RevealProtocolInterface
                 | KnownFunction::RevealMro
