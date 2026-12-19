@@ -516,6 +516,8 @@ mod indexed {
                 let word_start = u32::try_from(words.len())
                     .expect("indexed AST bitstream should fit in u32 words");
 
+                // Keep bit offsets local to each chunk. On 32-bit targets a word index
+                // can fit in usize even when its absolute bit offset would overflow.
                 if aligned && relative_bits <= 64 {
                     let entry_count = u8::try_from(node_chunk.len())
                         .expect("an index chunk contains at most 64 entries");
@@ -528,6 +530,7 @@ mod indexed {
                     });
                     let chunk_words = (node_chunk.len() * usize::from(relative_bits)).div_ceil(64);
                     words.resize(words.len() + chunk_words, 0);
+                    let entries = &mut words[word_start as usize..];
                     for (entry, node) in node_chunk.iter().enumerate() {
                         let (kind, pointer) = node.into_raw_parts();
                         let address = pointer.as_ptr().expose_provenance();
@@ -535,8 +538,8 @@ mod indexed {
                         let offset = u64::try_from(offset)
                             .expect("relative address offset was checked to fit in 64 bits");
                         Self::write_bits(
-                            words,
-                            word_start as usize * 64 + entry * usize::from(relative_bits),
+                            entries,
+                            entry * usize::from(relative_bits),
                             (offset << Self::KIND_BITS) | u64::from(kind as u8),
                             relative_bits,
                         );
@@ -557,14 +560,15 @@ mod indexed {
                         u64::try_from(pointer.as_ptr().expose_provenance())
                             .expect("AST node addresses should fit in a bitstream word")
                     }));
+                    let kind_start = words.len();
                     let kind_words = (node_chunk.len() * usize::from(Self::KIND_BITS)).div_ceil(64);
-                    words.resize(words.len() + kind_words, 0);
+                    words.resize(kind_start + kind_words, 0);
+                    let kinds = &mut words[kind_start..];
                     for (entry, node) in node_chunk.iter().enumerate() {
                         let (kind, _) = node.into_raw_parts();
                         Self::write_bits(
-                            words,
-                            (word_start as usize + node_chunk.len()) * 64
-                                + entry * usize::from(Self::KIND_BITS),
+                            kinds,
+                            entry * usize::from(Self::KIND_BITS),
                             u64::from(kind as u8),
                             Self::KIND_BITS,
                         );
@@ -577,9 +581,8 @@ mod indexed {
             debug_assert!((1..=64).contains(&bits));
             let word = bit / 64;
             let shift = bit % 64;
-            let end = bit + usize::from(bits);
             words[word] |= value << shift;
-            if end > (word + 1) * 64 {
+            if shift + usize::from(bits) > 64 {
                 words[word + 1] |= value >> (64 - shift);
             }
         }
