@@ -216,15 +216,13 @@ impl NameFilter<'_> {
     }
 }
 
-type MemberSet<'db> = FxHashSet<Member<'db>>;
-
 /// Collects the names and types of attributes that can be accessed on an object
 /// of type `receiver`.
 struct MemberCollector<'a, 'db> {
     db: &'db dyn Db,
     env: &'a ProgramEnvironment<'db>,
     receiver: Type<'db>,
-    members: &'a mut MemberSet<'db>,
+    members: &'a mut FxHashSet<Member<'db>>,
     filter: NameFilter<'a>,
 }
 
@@ -240,35 +238,6 @@ impl<'db> MemberCollector<'_, 'db> {
             filter: self.filter,
         }
         .collect();
-    }
-
-    fn extend_with_common_members(&mut self, types: impl Iterator<Item = Type<'db>>) {
-        self.extend_with_combined_members(types, |a, b| a.intersection(&b).cloned().collect());
-    }
-
-    fn extend_with_combined_members(
-        &mut self,
-        types: impl Iterator<Item = Type<'db>>,
-        combine: impl Fn(MemberSet<'db>, MemberSet<'db>) -> MemberSet<'db>,
-    ) {
-        // If only one type contributes members (e.g. `T & ~AlwaysFalsy` after a
-        // truthiness check), there's nothing to combine and we can filter early.
-        let types = match types.exactly_one() {
-            Ok(ty) => return self.extend_with_type(ty),
-            Err(types) => types,
-        };
-
-        // Members compare by name alone. When two types have the same member, the
-        // set operations can pick its type based on the sizes of the two sets. Filter
-        // the combined result so typing a prefix doesn't change which type we show.
-        let mut members = types
-            .map(|ty| all_members(self.db, self.env, ty))
-            .reduce(combine)
-            .unwrap_or_default();
-        if let NameFilter::Matching(predicate) = self.filter {
-            members.retain(|member| predicate(&member.name));
-        }
-        self.members.extend(members);
     }
 
     fn collect(&mut self) {
@@ -297,13 +266,29 @@ impl<'db> MemberCollector<'_, 'db> {
                     Type::Union(union) => union,
                     ty => return self.extend_with_type(ty),
                 };
-                self.extend_with_common_members(union.elements(db).iter().copied());
+                self.members.extend(
+                    union
+                        .elements(db)
+                        .iter()
+                        .map(|ty| all_members(db, env, *ty))
+                        .reduce(|acc, members| acc.intersection(&members).cloned().collect())
+                        .unwrap_or_default(),
+                );
             }
 
             Type::Intersection(intersection) => {
-                self.extend_with_combined_members(intersection.iter_positive(db), |a, b| {
-                    a.union(&b).cloned().collect()
-                });
+                // Narrowing can leave a single source of members, as in `T & ~AlwaysFalsy`.
+                let types = match intersection.iter_positive(db).exactly_one() {
+                    Ok(ty) => return self.extend_with_type(ty),
+                    Err(types) => types,
+                };
+
+                self.members.extend(
+                    types
+                        .map(|ty| all_members(db, env, ty))
+                        .reduce(|acc, members| acc.union(&members).cloned().collect())
+                        .unwrap_or_default(),
+                );
             }
 
             Type::EnumComplement(complement) => {
@@ -393,7 +378,20 @@ impl<'db> MemberCollector<'_, 'db> {
                         self.extend_with_type(bound);
                     }
                     TypeVarBoundOrConstraints::Constraints(constraints) => {
-                        self.extend_with_common_members(constraints.elements(db).iter().copied());
+                        let types: &[Type<'db>] = constraints.elements(db);
+                        if let [ty] = types {
+                            return self.extend_with_type(*ty);
+                        }
+
+                        self.members.extend(
+                            types
+                                .iter()
+                                .map(|ty| all_members(db, env, *ty))
+                                .reduce(|acc, members| {
+                                    acc.intersection(&members).cloned().collect()
+                                })
+                                .unwrap_or_default(),
+                        );
                     }
                 }
             }
@@ -938,5 +936,13 @@ pub(crate) fn members_matching<'db>(
         filter,
     }
     .collect();
+
+    // Some branches combine unfiltered member sets. Members compare by name alone,
+    // so the set sizes can determine which type we keep for a shared name. Filter
+    // the combined result so typing a prefix doesn't change which type we show.
+    if let NameFilter::Matching(predicate) = filter {
+        members.retain(|member| predicate(&member.name));
+    }
+
     members
 }
