@@ -29,15 +29,16 @@ use crate::types::signatures::{ConcatenateTail, Signature};
 use crate::types::special_form::{AliasSpec, LegacyStdlibAlias};
 use crate::types::string_annotation::parse_string_annotation;
 use crate::types::tuple::{TupleSpec, TupleSpecBuilder, TupleType};
+use crate::types::typevar::TypeVarDomain;
 use ty_python_core::definition::{Definition, DefinitionKind};
 use ty_python_core::scope::ScopeKind;
 
 use crate::types::{
-    BindingContext, CallableType, DynamicType, GenericContext, IntersectionBuilder,
-    IntersectionType, InvalidTypeExpression, KnownClass, KnownInstanceType, LintDiagnosticGuard,
-    Parameter, Parameters, SpecialFormType, SubclassOfType, Type, TypeCheckDiagnostics,
-    TypeContext, TypeFormType, TypeGuardType, TypeIsType, TypeMapping, TypeVarKind, UnionBuilder,
-    UnionType, any_over_type, binding_type, todo_type,
+    BindingContext, BoundTypeVarInstance, CallableType, DynamicType, GenericContext,
+    IntersectionBuilder, IntersectionType, InvalidTypeExpression, KnownClass, KnownInstanceType,
+    LintDiagnosticGuard, Parameter, Parameters, SpecialFormType, SubclassOfType, Type,
+    TypeCheckDiagnostics, TypeContext, TypeFormType, TypeGuardType, TypeIsType, TypeMapping,
+    TypeVarKind, UnionBuilder, UnionType, any_over_type, binding_type, todo_type,
 };
 use crate::{FxOrderSet, SemanticModel, add_inferred_python_version_hint_to_diagnostic};
 
@@ -3167,6 +3168,31 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         })
     }
 
+    /// Resolve a name or attribute to a whole, bound `ParamSpec` for `Callable` or `Concatenate`.
+    /// Otherwise return its inferred type in `Err` so the caller can diagnose it.
+    fn infer_paramspec_reference(
+        &mut self,
+        expr: &ast::Expr,
+    ) -> Result<BoundTypeVarInstance<'db>, Type<'db>> {
+        let previously_allowed_paramspec = self
+            .context
+            .inference_flags
+            .replace(InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR, true);
+        let ty = self.infer_type_expression_no_store(expr);
+        self.context.inference_flags.set(
+            InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR,
+            previously_allowed_paramspec,
+        );
+        match ty {
+            Type::TypeVar(typevar)
+                if typevar.domain(self.db()) == TypeVarDomain::ParameterSignature =>
+            {
+                Ok(typevar)
+            }
+            ty => Err(ty),
+        }
+    }
+
     /// Infer the first argument to a `typing.Callable` type expression and returns the
     /// corresponding [`Parameters`].
     ///
@@ -3253,26 +3279,16 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     // `Callable[]`.
                     return None;
                 }
-                let previously_allowed_paramspec = self
-                    .context
-                    .inference_flags
-                    .replace(InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR, true);
-                let parameters_type = self.infer_type_expression_no_store(parameters);
-                self.context.inference_flags.set(
-                    InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR,
-                    previously_allowed_paramspec,
-                );
-                if let Type::TypeVar(tvar) = parameters_type
-                    && tvar.is_paramspec(self.db())
-                {
-                    return Some(Parameters::paramspec(db, tvar));
-                }
-                if parameters_type == Type::Dynamic(DynamicType::InvalidConcatenateUnknown) {
-                    // Avoid emitting a confusing error here saying that the first argument to
-                    // `Callable` must be "Concatenate, `...`, a parameter list or a ParamSpec"
-                    // if the first argument *was* in fact `Concatenate` -- it was just used
-                    // incorrectly. We'll have emitted an error elsewhere about the invalid use.
-                    return Some(Parameters::unknown());
+                match self.infer_paramspec_reference(parameters) {
+                    Ok(typevar) => return Some(Parameters::paramspec(db, typevar)),
+                    Err(Type::Dynamic(DynamicType::InvalidConcatenateUnknown)) => {
+                        // Avoid emitting a confusing error here saying that the first argument to
+                        // `Callable` must be "Concatenate, `...`, a parameter list or a ParamSpec"
+                        // if the first argument *was* in fact `Concatenate` -- it was just used
+                        // incorrectly. We'll have emitted an error elsewhere about the invalid use.
+                        return Some(Parameters::unknown());
+                    }
+                    Err(_) => {}
                 }
             }
             ast::Expr::StringLiteral(string) => {
@@ -3395,30 +3411,17 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 if expr.as_name_expr().is_some_and(ast::ExprName::is_invalid) {
                     return None;
                 }
-                let previously_allowed_paramspec = self
-                    .context
-                    .inference_flags
-                    .replace(InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR, true);
-                let expr_type = self.infer_type_expression_no_store(expr);
-                self.context.inference_flags.set(
-                    InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR,
-                    previously_allowed_paramspec,
-                );
-                let Type::TypeVar(typevar) = expr_type else {
-                    // `Concatenate` *is* allowed inside `Concatenate`, so avoid emitting here a diagnostic
-                    // saying that the argument is invalid if the inner type is an invalid use of the
-                    // `Concatenate` special form (we'll already have complained about the invalid use
-                    // elsewhere)
-                    if expr_type != Type::Dynamic(DynamicType::InvalidConcatenateUnknown) {
-                        report_invalid_concatenate_last_arg(&self.context, expr, expr_type);
+                match self.infer_paramspec_reference(expr) {
+                    Ok(typevar) => Some(ConcatenateTail::ParamSpec(typevar)),
+                    // We've already reported that `Concatenate` isn't allowed as the last
+                    // argument to `Concatenate`. Avoid emitting a second diagnostic saying
+                    // that the last argument must be either `...` or a `ParamSpec`.
+                    Err(Type::Dynamic(DynamicType::InvalidConcatenateUnknown)) => None,
+                    Err(ty) => {
+                        report_invalid_concatenate_last_arg(&self.context, expr, ty);
+                        None
                     }
-                    return None;
-                };
-                if !typevar.is_paramspec(self.db()) {
-                    report_invalid_concatenate_last_arg(&self.context, expr, expr_type);
-                    return None;
                 }
-                Some(ConcatenateTail::ParamSpec(typevar))
             }
             ast::Expr::StringLiteral(string) => {
                 let Some(parsed) =

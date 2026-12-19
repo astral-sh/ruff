@@ -422,6 +422,25 @@ class Foo[**P]:
     kwargs: P.kwargs
 ```
 
+Neither `P.args` nor `P.kwargs` can replace `P` in `Callable[P, None]` or `Concatenate[int, P]`,
+even if we give the component another name.
+
+```py
+from typing import Concatenate
+
+def invalid[**P](
+    f: Callable[P.args, None],  # error: [invalid-type-form]
+    g: Callable[Concatenate[int, P.kwargs], None],  # error: [invalid-type-arguments]
+) -> None:
+    Args = P.args
+    Keywords = P.kwargs
+
+    def nested(
+        f: Callable[Args, None],  # error: [invalid-type-form]
+        g: Callable[Concatenate[int, Keywords], None],  # error: [invalid-type-arguments]
+    ) -> None: ...
+```
+
 The name of these parameters does not need to be `args` or `kwargs`, it's the annotated type to the
 respective variadic parameter that matters.
 
