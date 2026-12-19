@@ -847,8 +847,11 @@ impl<'db> SemanticIndex<'db> {
         self.match_patterns_by_subject.get(&subject.into()).copied()
     }
 
-    /// Returns the subject's place if the guard might narrow it and all its live bindings
-    /// still refer to the saved subject when the guard fails.
+    /// Returns the subject's place if the guard might narrow it and we haven't seen the place
+    /// or any of its parents rebound to a different value since the subject was evaluated.
+    ///
+    /// This check ignores side effects of calls. In `match xs[0]`, for example, `xs.pop(0)` can
+    /// change what the guard reads at `xs[0]` without rebinding `xs`.
     pub fn match_guard_subject(
         &self,
         guard: impl Into<ExpressionNodeKey>,

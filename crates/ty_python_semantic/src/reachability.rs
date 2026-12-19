@@ -521,10 +521,16 @@ fn analyze_enum_literal_union_pattern_predicate<'db>(
     heap_size = get_size2::GetSize::get_heap_size
 )]
 fn analyze_pattern_predicate<'db>(db: &'db dyn Db, predicate: PatternPredicate<'db>) -> Truthiness {
-    let env = ProgramEnvironment::from_scope(predicate.subject(db).scope(db));
     let narrowed_subject_ty =
         type_narrowed_by_previous_patterns(db, predicate, PatternSubjectExpansion::Expanded);
 
+    // No value reaches this case. Treating the pattern as always false would let control flow
+    // fall through to the next case or past the end of the match.
+    if narrowed_subject_ty.is_never() {
+        return Truthiness::Uninhabited;
+    }
+
+    let env = ProgramEnvironment::from_scope(predicate.subject(db).scope(db));
     if let Some(truthiness) = analyze_enum_literal_union_pattern_predicate(
         db,
         &env,
@@ -550,7 +556,7 @@ fn analyze_pattern_predicate<'db>(db: &'db dyn Db, predicate: PatternPredicate<'
     } else {
         type_narrowed_by_pattern(db, predicate, narrowed_subject_ty)
     };
-    if !narrowed_subject_ty.is_never() && next_narrowed_subject_ty.is_never() {
+    if next_narrowed_subject_ty.is_never() {
         return Truthiness::AlwaysTrue;
     }
 
