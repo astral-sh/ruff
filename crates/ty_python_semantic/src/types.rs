@@ -746,6 +746,13 @@ impl<'env, 'db> ApplyTypeMappingVisitor<'env, 'db> {
         left: Type<'db>,
         right: Type<'db>,
     ) -> bool {
+        // Equivalence is reflexive even for gradual types. An unchanged type
+        // needs neither a recursion guard nor a pair of redundancy checks.
+        if left == right {
+            left.assert_not_recursive_var();
+            return true;
+        }
+
         self.materialization_equivalence()
             .visit(db, (left, right), || {
                 // Equivalence is symmetric, but empirically it's faster to check the top
