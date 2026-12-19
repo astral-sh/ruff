@@ -1,5 +1,5 @@
 use std::fmt::Formatter;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, Weak};
 
 use arc_swap::ArcSwapOption;
 use get_size2::{GetSize, GetSizeTracker};
@@ -41,10 +41,32 @@ pub fn parsed_module(db: &dyn Db, file: PythonFile<'_>) -> ParsedModule {
 
     let retention = TokenRetention::for_file(db, source_file);
     let indexed = parse_and_index(db, source_file, python_version, retention);
+    let inner = Arc::new(AstSlot::new(Some(indexed)));
+    *last_ast_slot(db, file).lock().unwrap() = Arc::downgrade(&inner);
     ParsedModule {
         file: source_file,
         python_version,
-        inner: Arc::new(ArcSwapOption::new(Some(indexed))),
+        inner,
+    }
+}
+
+type AstSlot = ArcSwapOption<indexed::IndexedModule>;
+
+/// Stores a weak reference to the latest AST slot for this file and Python version.
+/// Salsa can evict `parsed_module` between revisions. When the query runs again, it
+/// registers its new slot here. Reloading a cleared AST reuses the existing slot.
+/// Only cleanup uses this reference. Readers always go through `parsed_module`.
+#[salsa::tracked(returns(ref), no_eq, heap_size=ruff_memory_usage::heap_size)]
+fn last_ast_slot(_db: &dyn Db, _file: PythonFile<'_>) -> Mutex<Weak<AstSlot>> {
+    Mutex::default()
+}
+
+/// Clears the cached AST without parsing the file or marking the module as recently used.
+pub fn clear_cached_ast(db: &dyn Db, file: PythonFile<'_>) {
+    // Release the lock before potentially dropping the AST.
+    let slot = last_ast_slot(db, file).lock().unwrap().upgrade();
+    if let Some(slot) = slot {
+        slot.store(None);
     }
 }
 
@@ -159,7 +181,7 @@ pub fn parsed_string_annotation(
 pub struct ParsedModule {
     file: File,
     python_version: PythonVersion,
-    inner: Arc<ArcSwapOption<indexed::IndexedModule>>,
+    inner: Arc<AstSlot>,
 }
 
 impl ParsedModule {
@@ -220,7 +242,7 @@ impl ParsedModule {
     }
 
     /// Clear the parsed module, dropping the AST once all references to it are dropped.
-    pub fn clear(&self) {
+    fn clear(&self) {
         self.inner.store(None);
     }
 }

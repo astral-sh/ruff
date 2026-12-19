@@ -19,7 +19,7 @@ use ruff_db::diagnostic::{
     Annotation, Diagnostic, DiagnosticId, Severity, Span, SubDiagnostic, SubDiagnosticSeverity,
 };
 use ruff_db::files::{File, FilePath, system_path_to_directory, system_path_to_file};
-use ruff_db::parsed::parsed_module;
+use ruff_db::parsed::clear_cached_ast;
 use ruff_db::system::{SystemPath, SystemPathBuf, deduplicate_nested_paths};
 use rustc_hash::FxHashSet;
 use salsa::{Database, Durability, Setter};
@@ -578,15 +578,11 @@ impl Project {
                             && Script::for_file(db, file)
                                 .is_none_or(|script| script.has_valid_settings(db))
                         {
-                            let python_file = program_file.python_file(db);
-                            // The module has already been parsed by `check_file_impl`.
-                            // We only retrieve it here so that we can call `clear` on it.
-                            let parsed = parsed_module(db, python_file);
-
-                            // Drop the AST now that we are done checking this file. It is not currently open,
-                            // so it is unlikely to be accessed again soon. If any queries need to access the AST
-                            // from across files, it will be re-parsed.
-                            parsed.clear();
+                            // A closed file is unlikely to need its AST again soon. On an
+                            // incremental check, Salsa may have kept the diagnostics but
+                            // evicted the parsed module. Asking for it here would parse
+                            // the file just to discard the AST.
+                            clear_cached_ast(db, program_file.python_file(db));
                         }
                     }
                     Err(diagnostic) => {
