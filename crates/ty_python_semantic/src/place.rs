@@ -28,6 +28,7 @@ use ty_python_core::reachability_constraints::{
     ReachabilityConstraints, ScopedReachabilityConstraintId,
 };
 use ty_python_core::scope::ScopeId;
+use ty_python_core::static_dunder_all::{ModuleGetAttr, static_dunder_all};
 use ty_python_core::{
     BindingKind, BindingWithConstraints, BindingWithConstraintsIterator, BoundnessAnalysis,
     DeclarationSources, DeclarationWithConstraint, DeclarationsIterator, FileScopeId,
@@ -547,6 +548,11 @@ pub(crate) fn module_may_define_getattr<'db>(
         return false;
     };
     let file = ProgramFile::new(db, file, env.program(db));
+    // We already looked for __all__ to expand the wildcard import. If that scan
+    // ruled out the hook, we can skip building the imported module's semantic index.
+    if static_dunder_all(db, file).is_some_and(|exports| exports.getattr == ModuleGetAttr::Absent) {
+        return false;
+    }
     place_table(db, global_scope(db, file))
         .symbol_id("__getattr__")
         .is_some()
