@@ -368,6 +368,17 @@ pub struct GenericParameter<'db> {
     explicit_variance: Option<TypeVarVariance>,
 }
 
+impl<'db> GenericParameter<'db> {
+    fn variance(self, db: &'db dyn Db) -> TypeVarVariance {
+        self.explicit_variance
+            .unwrap_or_else(|| self.variable.variance(db))
+    }
+
+    fn specialization_variance(self, db: &'db dyn Db) -> TypeVarVariance {
+        adjust_paramspec_variance(db, self.variable, self.variance(db))
+    }
+}
+
 pub(super) fn walk_generic_context<'db, V: TypeVisitor<'db> + ?Sized>(
     db: &'db dyn Db,
     context: GenericContext<'db>,
@@ -1681,9 +1692,7 @@ impl<'db> Specialization<'db> {
             if type_mapping.is_structural() {
                 return ty.apply_type_mapping_impl(db, type_mapping, tcx, visitor);
             }
-            let variance = parameter
-                .explicit_variance
-                .unwrap_or_else(|| parameter.variable.variance(db));
+            let variance = parameter.variance(db);
             match (variance, type_mapping) {
                 (
                     TypeVarVariance::Invariant,
@@ -1807,7 +1816,7 @@ impl<'db> Specialization<'db> {
         let mut has_unsimplified_dynamic_typevar = false;
         let types = self.map_types(db, |_, parameter, vartype| {
             let bound_typevar = parameter.variable;
-            let variance = specialization_variance(db, bound_typevar);
+            let variance = parameter.specialization_variance(db);
             // Recomputing the top materialization doubles the work at each covariant layer.
             let top_materialization =
                 LazyCell::new(|| vartype.materialize(db, MaterializationKind::Top, visitor));
@@ -1994,7 +2003,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         let target_materialization_kind = target.materialization_kind(db);
 
         let types = itertools::izip!(
-            generic_context.variables(db),
+            generic_context.variables_inner(db).values(),
             source.types(db),
             target.types(db)
         );
@@ -2002,8 +2011,9 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         types.when_all(
             db,
             self.constraints,
-            |(bound_typevar, source_type, target_type)| {
-                let variance = specialization_variance(db, bound_typevar);
+            |(parameter, source_type, target_type)| {
+                let bound_typevar = parameter.variable;
+                let variance = parameter.specialization_variance(db);
 
                 // Subtyping/assignability of each type in the specialization depends on the variance
                 // of the corresponding typevar:
@@ -2331,12 +2341,20 @@ pub(super) fn specialization_variance<'db>(
     db: &'db dyn Db,
     bound_typevar: BoundTypeVarInstance<'db>,
 ) -> TypeVarVariance {
-    let variance = bound_typevar.variance(db);
-    if bound_typevar.is_paramspec(db) {
+    adjust_paramspec_variance(db, bound_typevar, bound_typevar.variance(db))
+}
+
+fn adjust_paramspec_variance<'db>(
+    db: &'db dyn Db,
+    bound_typevar: BoundTypeVarInstance<'db>,
+    variance: TypeVarVariance,
+) -> TypeVarVariance {
+    let flipped = variance.flip();
+    if variance != flipped && bound_typevar.is_paramspec(db) {
         // `ParamSpec` specializations are represented as callable-shaped values. Their relation
         // and materialization already use callable parameter contravariance, so flip the generic
         // variance here to avoid applying that direction twice.
-        variance.flip()
+        flipped
     } else {
         variance
     }
