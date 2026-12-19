@@ -2111,29 +2111,31 @@ f("hello")  # error: [deprecated] "entire function"
 
 ### Equivalent return types
 
-An `Any` argument matches both overloads below. Their return types are equivalent, so overload
-resolution selects the first. The deprecated second overload does not produce a warning.
+An `Any` argument matches both overloads. Their return types are equivalent, so overload resolution
+selects the first. We don't warn because the argument could also match the non-deprecated overload.
+For a known `str`, the first overload always applies, so we do warn.
 
 ```py
 from typing import Any, overload
 from typing_extensions import deprecated
 
 @overload
-def convert(value: int) -> str: ...
-@overload
 @deprecated("strings are no longer supported")
 def convert(value: str) -> str: ...
-def convert(value: int | str) -> str:
+@overload
+def convert(value: object) -> str: ...
+def convert(value: object) -> str:
     return str(value)
 
 def check(value: Any):
-    convert(value)
+    convert(value)  # ok
+    convert("x")  # error: [deprecated] "strings are no longer supported"
 ```
 
 ### Ambiguous overloads
 
-All three overloads remain possible for an `Any` argument. Their return types differ, so no single
-overload wins. The call reports the deprecated overload that remains a possible target.
+When a gradual argument leaves several overloads possible, we warn only if all of them are
+deprecated. This also applies when the return types differ.
 
 ```py
 from typing import Any, overload
@@ -2148,21 +2150,46 @@ def convert(value: list[str]) -> str: ...
 def convert(value: bytes) -> bytes: ...
 def convert(value): ...
 def check(value: Any):
-    convert(value)  # error: [deprecated] "string lists are no longer supported"
+    convert(value)  # ok
 ```
 
-The same ambiguity can occur within one member of a union. The `list[Any]` member can select the
-deprecated overload, even though the `bytes` member selects a non-deprecated overload.
+The same ambiguity can occur within one member of a union. The `list[Any]` member can match the
+non-deprecated `list[int]` overload, and the `bytes` member matches a non-deprecated overload too.
 
 ```py
 def check_union(value: list[Any] | bytes):
-    convert(value)  # error: [deprecated] "string lists are no longer supported"
+    convert(value)  # ok
+```
+
+### Deprecated fallback overloads
+
+An `Any` argument can match either of the first two overloads as well as the deprecated fallback. In
+contrast, only the fallback accepts the entire `int | str` union, so overload resolution selects it
+without expanding the union.
+
+```py
+from typing import Any, overload
+from typing_extensions import deprecated
+
+@overload
+def choose(value: int) -> int: ...
+@overload
+def choose(value: str) -> str: ...
+@overload
+@deprecated("narrow the argument first")
+def choose(value: int | str) -> int | str: ...
+def choose(value: int | str) -> int | str:
+    return value
+
+def check(dynamic: Any, union: int | str):
+    reveal_type(choose(dynamic))  # revealed: Unknown
+    choose(union)  # error: [deprecated] "narrow the argument first"
 ```
 
 ### Union arguments
 
-A union argument can select different overloads for different members. The call reports a
-deprecation if any selected overload is deprecated.
+When overload resolution expands a union argument, we warn if any member requires a deprecated
+overload.
 
 ```py
 from typing import overload
@@ -2188,19 +2215,18 @@ convert(None)  # error: [no-matching-overload]
 
 ### Equivalent return types within a union
 
-Each member of a union resolves its overloads separately. The `list[Any]` member matches the first
-two overloads, whose equivalent return types select the first. The `bytes` member selects the third
-overload. Neither selected overload is deprecated.
+The `list[Any]` member can match a non-deprecated overload even though the equivalent return types
+make overload resolution select the deprecated one.
 
 ```py
 from typing import Any, overload
 from typing_extensions import deprecated
 
 @overload
-def convert(value: list[int]) -> str: ...
-@overload
 @deprecated("string lists are no longer supported")
 def convert(value: list[str]) -> str: ...
+@overload
+def convert(value: list[int]) -> str: ...
 @overload
 def convert(value: bytes) -> str: ...
 def convert(value) -> str:
@@ -2212,9 +2238,8 @@ def check(value: list[Any] | bytes):
 
 ### Ambiguity in one union member
 
-Ambiguity in one union member does not change how another member selects its overload. The
-`list[Any]` member can select the deprecated overload for lists of strings. The `set[Any]` member's
-two overloads have equivalent return types, so only its non-deprecated first overload is selected.
+The `list[Any]` member can match a non-deprecated overload, but the `bytes` member cannot. Only the
+deprecation for `bytes` appears in the warning.
 
 ```py
 from typing import Any, overload
@@ -2226,37 +2251,85 @@ def convert(value: list[int]) -> int: ...
 @deprecated("string lists are no longer supported")
 def convert(value: list[str]) -> str: ...
 @overload
-def convert(value: set[int]) -> int: ...
-@overload
-@deprecated("string sets are no longer supported")
-def convert(value: set[str]) -> int: ...
+@deprecated("bytes are no longer supported")
+def convert(value: bytes) -> bytes: ...
 def convert(value): ...
-def check(value: list[Any] | set[Any]):
-    # error: [deprecated] "The overload of `convert` is deprecated: string lists are no longer supported"
+def check(value: list[Any] | bytes):
+    # error: [deprecated] "The overload of `convert` is deprecated: bytes are no longer supported"
     convert(value)
+```
+
+### Unpacking a union of TypedDicts
+
+None of the overloads of `f` is deprecated. Unpacking `A` matches the first overload even though
+that overload doesn't accept the `y` key from `B`.
+
+```py
+from typing import TypedDict, overload
+
+class A(TypedDict):
+    x: int
+
+class B(TypedDict):
+    x: str
+    y: int
+
+@overload
+def f(*, x: int) -> None: ...
+@overload
+def f(*, x: str, y: int) -> None: ...
+@overload
+def f(*, x: bytes, y: int) -> None: ...
+def f(*, x: int | str | bytes, y: int = 0) -> None: ...
+def check(kwargs: A | B):
+    f(**kwargs)  # ok
+```
+
+When we unpack `A`, an `Any` argument matches both the `str` and `bytes` overloads of `g`, even
+though only the latter accepts `y`. We warn only when a `bytes` argument rules out the `str`
+overload.
+
+```py
+from typing import Any
+from typing_extensions import deprecated
+
+@overload
+def g(value: str, *, x: int) -> None: ...
+@overload
+@deprecated("use str")
+def g(value: bytes, *, x: int, y: int = 0) -> None: ...
+@overload
+def g(value: object, *, x: str, y: int) -> None: ...
+def g(value: object, *, x: int | str, y: int = 0) -> None: ...
+def check_dynamic(value: Any, kwargs: A | B):
+    g(value, **kwargs)  # ok
+    g(b"", **kwargs)  # error: [deprecated] "use str"
 ```
 
 ### Calls that select several deprecated overloads
 
-An `int | str` argument selects a different overload for each member of the union. When both
-overloads are deprecated, the warning names the function once.
+An `int | str` argument selects a different overload for each member of the union. An `Any` argument
+leaves both overloads possible. Since both are deprecated, we warn in either case and name the
+function once.
 
 ```py
-from typing import overload
+from typing import Any, overload
 from typing_extensions import deprecated
 
 @overload
 @deprecated("integer overload")
-def convert(value: int) -> str: ...
+def convert(value: int) -> int: ...
 @overload
 @deprecated("string overload")
 def convert(value: str) -> str: ...
-def convert(value: int | str) -> str:
-    return str(value)
+def convert(value: int | str) -> int | str:
+    return value
 
-def check(value: int | str):
+def check(value: int | str, dynamic: Any):
     # error: [deprecated] "Possible use of deprecated function: `convert`"
     convert(value)
+    # error: [deprecated] "Possible use of deprecated function: `convert`"
+    convert(dynamic)
 ```
 
 ### Shared deprecation messages across overloads
