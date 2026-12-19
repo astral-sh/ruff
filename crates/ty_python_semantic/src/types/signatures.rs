@@ -622,27 +622,6 @@ impl<'db> CallableSignature<'db> {
             .map(|bound_typevar| (bound_typevar, signature))
     }
 
-    /// A `false` result guarantees that an eager comparison of these callables would produce
-    /// an empty error context.
-    ///
-    /// The checker suppresses notes while trying individual source overloads. For a target such
-    /// as `Callable[[int | bytes], str]`, the aggregate check can still explain which member of
-    /// the overloads' combined return type is incompatible with `str`.
-    pub(super) fn may_explain_relation_to(&self, db: &'db dyn Db, target: &Self) -> bool {
-        if self.overloads.len() <= 1 {
-            return true;
-        }
-
-        target.iter().any(|signature| {
-            signature.supports_overload_aggregation(db, TypeVarSet::None)
-                && signature
-                    .single_required_positional_parameter_type()
-                    .is_some_and(Type::is_union)
-        }) && self
-            .iter()
-            .all(|signature| signature.supports_overload_aggregation(db, TypeVarSet::None))
-    }
-
     pub(super) fn when_constraint_set_assignable_from<'c>(
         &self,
         db: &'db dyn Db,
@@ -1409,6 +1388,97 @@ impl<'db> Signature<'db> {
     /// Return the parameters in this signature.
     pub(crate) fn parameters(&self) -> &Parameters<'db> {
         &self.parameters
+    }
+
+    /// Adjusts just the part of this overload identified by the first failed check.
+    /// Returns `None` if we can't isolate that change.
+    ///
+    /// Comparing the adjusted signature with the target tells us whether the rest of
+    /// the overload matches, even if the original comparison stopped at its return type.
+    fn with_mismatch_resolved(&self, target: &Self, reason: &ErrorContext<'db>) -> Option<Self> {
+        // Clear the definition so the recursion guard can distinguish the adjusted
+        // signature from the original declaration.
+        let source = self.clone().with_definition(None);
+        if matches!(reason, ErrorContext::IncompatibleReturnTypes { .. }) {
+            return Some(source.with_return_type(target.return_ty));
+        }
+        if !self.parameters.is_standard() || !target.parameters.is_standard() {
+            return None;
+        }
+
+        let mut parameters = self.parameters.as_slice().to_vec();
+        match reason {
+            ErrorContext::IncompatibleParameterTypes {
+                parameter,
+                target: ty,
+                ..
+            } => {
+                let index = target.parameters.index_of(parameter)?;
+                let expected = target.parameters.get(index)?;
+                let (position, _) = match expected.kind() {
+                    ParameterKind::PositionalOnly { .. }
+                    | ParameterKind::PositionalOrKeyword { .. } => self
+                        .parameters
+                        .variadic()
+                        .map(|(i, param)| (index.min(i), param))
+                        .unwrap_or((index, expected)),
+                    ParameterKind::KeywordOnly { name, .. } => self
+                        .parameters
+                        .keyword_by_name(name)
+                        .or_else(|| self.parameters.keyword_variadic())?,
+                    ParameterKind::Variadic { .. } => self.parameters.variadic()?,
+                    ParameterKind::KeywordVariadic { .. } => self.parameters.keyword_variadic()?,
+                };
+                parameters.get_mut(position)?.annotated_type = *ty;
+            }
+            ErrorContext::ParameterMustAcceptKeywordArguments { target_name, .. }
+            | ErrorContext::ParameterNameMismatch { target_name, .. } => {
+                let (index, expected) = target.parameters.keyword_by_name(target_name)?;
+                let (position, _) = if expected.is_keyword_only() {
+                    self.parameters.positional_only_by_name(target_name)?
+                } else {
+                    (index, expected)
+                };
+                let parameter = parameters.get_mut(position)?;
+                parameter.kind = ParameterKind::PositionalOrKeyword {
+                    name: target_name.clone(),
+                    default_type: parameter.default(),
+                };
+            }
+            ErrorContext::ParameterMustAcceptPositionalArguments { name } => {
+                let (index, _) = self.parameters.keyword_by_name(name)?;
+                let parameter = parameters.get_mut(index)?;
+                parameter.kind = ParameterKind::PositionalOrKeyword {
+                    name: name.clone(),
+                    default_type: parameter.default(),
+                };
+            }
+            ErrorContext::ExtraRequiredParameter { parameter }
+            | ErrorContext::RequiredParameterMustHaveDefault { parameter } => {
+                let index = self.parameters.index_of(parameter)?;
+                let parameter = parameters.get_mut(index)?;
+                if parameter.is_variadic() || parameter.is_keyword_variadic() {
+                    return None;
+                }
+                *parameter = parameter.clone().with_default_type(Type::unknown());
+            }
+            ErrorContext::MissingParameter { parameter } => {
+                let index = target.parameters.index_of(parameter)?;
+                parameters.insert(
+                    index.min(parameters.len()),
+                    target.parameters.get(index)?.clone(),
+                );
+            }
+            ErrorContext::MissingVariadicPositionalParameter => {
+                let (index, parameter) = target.parameters.variadic()?;
+                parameters.insert(index.min(parameters.len()), parameter.clone());
+            }
+            ErrorContext::MissingVariadicKeywordParameter => {
+                parameters.push(target.parameters.keyword_variadic()?.1.clone());
+            }
+            _ => return None,
+        }
+        Some(source.with_parameters(Parameters::standard(parameters)))
     }
 
     fn single_required_positional_parameter_type(&self) -> Option<Type<'db>> {
@@ -2462,7 +2532,7 @@ impl<'db> Signature<'db> {
         .with_error_context();
 
         let is_consistent = checker
-            .check_signature_pair(db, &implementation, &overload)
+            .check_signature_pair(db, &implementation, &overload, checker.report_context())
             .is_always_satisfied(db, env, TypeVarSet::None);
 
         if is_consistent {
@@ -2778,12 +2848,15 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         result
     }
 
+    /// Compares two sets of signatures. When checking one target overload at a time,
+    /// `target_overload` retains the full set for checking possible fixes and the
+    /// current signature's index for finding its counterpart in the source.
     pub(super) fn query_callable_signatures<G: ConstraintGoal<'db, 'c>>(
         &self,
         db: &'db dyn Db,
         source_overloads: &[Signature<'db>],
         target_overloads: &[Signature<'db>],
-        source_hint: Option<usize>,
+        target_overload: Option<(&[Signature<'db>], usize)>,
         goal: G,
     ) -> Result<ConstraintSet<'db, 'c>, G::Break> {
         let has_bare_paramspec = || {
@@ -2852,7 +2925,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             db,
             source_overloads,
             target_overloads,
-            source_hint,
+            target_overload,
             match_paramspecs,
             goal,
         )
@@ -2863,13 +2936,18 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         db: &'db dyn Db,
         source_overloads: &[Signature<'db>],
         target_overloads: &[Signature<'db>],
-        source_hint: Option<usize>,
+        target_overload: Option<(&[Signature<'db>], usize)>,
         match_paramspecs: bool,
         goal: G,
     ) -> Result<ConstraintSet<'db, 'c>, G::Break> {
         if match_paramspecs {
             if let ([source], [target]) = (source_overloads, target_overloads) {
-                return Ok(self.check_signature_pair_inner(db, source, target));
+                return Ok(self.check_signature_pair_inner(
+                    db,
+                    source,
+                    target,
+                    self.report_context(),
+                ));
             }
 
             // TODO: Oof, maybe ParamSpec needs to live at CallableSignature, not Signature?
@@ -2970,16 +3048,23 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         Ok(match (source_overloads, target_overloads) {
             ([source_signature], [target_signature]) => {
                 // Base case: both callable types contain a single signature.
-                self.check_signature_pair(db, source_signature, target_signature)
+                self.check_signature_pair(
+                    db,
+                    source_signature,
+                    target_signature,
+                    self.report_context(),
+                )
             }
 
-            (_, [target_signature]) => {
-                self.check_overloaded_source(db, source_overloads, target_signature, source_hint)
-            }
+            (_, [target_signature]) => self.check_overloaded_source(
+                db,
+                source_overloads,
+                target_signature,
+                target_overload,
+            ),
 
             // Each target overload must match at least one source signature.
             (_, _) => {
-                let same_length = source_overloads.len() == target_overloads.len();
                 return goal.when_all(
                     db,
                     self.constraints,
@@ -2989,7 +3074,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                             db,
                             source_overloads,
                             std::slice::from_ref(target_signature),
-                            same_length.then_some(index),
+                            Some((target_overloads, index)),
                             CollectConstraints,
                         );
                         when
@@ -2999,19 +3084,21 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         })
     }
 
+    /// Checks whether the source overloads cover one target signature.
     fn check_overloaded_source(
         &self,
         db: &'db dyn Db,
         source_overloads: &[Signature<'db>],
         target_signature: &Signature<'db>,
-        source_hint: Option<usize>,
+        target_overload: Option<(&[Signature<'db>], usize)>,
     ) -> ConstraintSet<'db, 'c> {
         let target = std::slice::from_ref(target_signature);
         // Substituting a type variable in a captured ParamSpec can change just one of its
         // overloads. For each unchanged signature, try its counterpart first. An unconditional
         // match satisfies the disjunction on its own.
         let mut checked = None;
-        if let Some(index) = source_hint
+        if let Some((targets, index)) = target_overload
+            && targets.len() == source_overloads.len()
             && target_signature.is_paramspec_value()
             && target_signature.parameters().as_paramspec().is_none()
             && source_overloads[index] == *target_signature
@@ -3032,9 +3119,15 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             return aggregate_relation;
         }
 
-        // TODO: Similar to how we do this for unions, we should collect error
-        // context for all elements and report it if *all* checks fail.
-        self.without_context_collection(|| {
+        // Preserve any explanation of an incompatible union element from the aggregate
+        // check. Lazy comparisons must go through `query_callable_signatures` to handle
+        // inferable ParamSpecs. Only eager comparisons can check the pair directly.
+        let context = self
+            .report_context()
+            .filter(|context| context.is_empty() && !self.typevar_evaluation.is_lazy());
+        let candidate = context.map(|_| ErrorContextTree::new(self.relation));
+        let mut failures = Vec::new();
+        let result = self.without_context_collection(|| {
             source_overloads.iter().enumerate().when_any(
                 db,
                 self.constraints,
@@ -3044,22 +3137,125 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     {
                         return when;
                     }
-                    self.check_callable_signature_pair_inner(
+                    let Some(candidate) = &candidate else {
+                        return self.check_callable_signature_pair_inner(
+                            db,
+                            std::slice::from_ref(source_signature),
+                            target,
+                        );
+                    };
+                    // Capture only the signature mismatch. Recursively explaining every
+                    // overload's parameter and return types can produce very large trees.
+                    let when = self.check_signature_pair(
                         db,
-                        std::slice::from_ref(source_signature),
-                        target,
-                    )
+                        source_signature,
+                        target_signature,
+                        Some(candidate),
+                    );
+                    let reason = candidate.take_root_context();
+                    if !matches!(reason, ErrorContext::Empty) {
+                        failures.push((index, reason));
+                    }
+                    when
                 },
             )
-        })
+        });
+        if let Some(context) = context
+            && !failures.is_empty()
+            && result.is_never_satisfied(db, self.env, self.inferable)
+        {
+            self.explain_overload_failure(
+                db,
+                source_overloads,
+                target_signature,
+                target_overload.map_or(target, |(targets, _)| targets),
+                context,
+                failures,
+            );
+        }
+        result
     }
 
-    /// Implementation of subtyping and assignability for signature.
+    /// Reports a mismatch once if every source overload fails for the same reason.
+    /// Otherwise, reports the overloads whose individual changes would satisfy the
+    /// full target, provided there are at most three such alternatives.
+    fn explain_overload_failure(
+        &self,
+        db: &'db dyn Db,
+        sources: &[Signature<'db>],
+        target: &Signature<'db>,
+        targets: &[Signature<'db>],
+        context: &ErrorContextTree<'db>,
+        failures: Vec<(usize, ErrorContext<'db>)>,
+    ) {
+        // A long list of alternatives would bury the primary error. If more than three
+        // overloads are equally close, don't single out an arbitrary subset.
+        const MAX_ALTERNATIVES: usize = 3;
+
+        if failures.len() == sources.len()
+            && let Ok(shared) = failures
+                .iter()
+                .map(|(_, failure)| failure)
+                .all_equal_value()
+        {
+            context.push(shared.clone());
+            return;
+        }
+
+        // A `SmallVec` would not give us any meaningful gains over a `Vec` here, because
+        // `collect` can reuse the buffer from `failures.into_iter()`. Each `(usize, ErrorContext)`
+        // yields at most one `ErrorContextTree`, which is smaller and has the same alignment.
+        let candidates: Vec<_> = failures
+            .into_iter()
+            .filter_map(|(index, reason)| {
+                let source = &sources[index];
+                let adjusted = source.with_mismatch_resolved(target, &reason)?;
+                let matches = self.without_context_collection(|| {
+                    let when = self.check_signature_pair(db, &adjusted, target, None);
+                    if targets.len() == 1 || when.is_trivially_never_satisfied() {
+                        return when;
+                    }
+                    // Replacing a parameter type can fix this comparison while breaking
+                    // the match for another target overload.
+                    let mut adjusted_sources = sources.to_vec();
+                    adjusted_sources[index] = adjusted;
+                    self.check_callable_signature_pair_inner(db, &adjusted_sources, targets)
+                });
+                if !matches.is_always_satisfied(db, self.env, self.inferable) {
+                    return None;
+                }
+                let mismatch = ErrorContext::OverloadMismatch {
+                    index: source.source_overload_index().unwrap_or(index),
+                    reason: Box::new(reason),
+                };
+                Some(ErrorContextTree::from_context(mismatch, self.relation))
+            })
+            .take(MAX_ALTERNATIVES + 1)
+            .collect();
+        match candidates.as_slice() {
+            [] => {}
+            [single] => context.replace(single),
+            alternatives if alternatives.len() <= MAX_ALTERNATIVES => {
+                context.set(
+                    ErrorContext::NoMatchingOverload {
+                        is_override_error: false,
+                    },
+                    candidates,
+                );
+            }
+            _ => {}
+        }
+    }
+
+    /// Compares two signatures and records any signature mismatch in `error_context`.
+    /// Overload checks use a separate tree here to record the failing parameter or
+    /// return type while `without_context_collection` suppresses nested explanations.
     fn check_signature_pair(
         &self,
         db: &'db dyn Db,
         source: &Signature<'db>,
         target: &Signature<'db>,
+        error_context: Option<&ErrorContextTree<'db>>,
     ) -> ConstraintSet<'db, 'c> {
         let may_contain_typevars = |signature: &Signature<'db>| {
             signature.generic_context.is_some()
@@ -3145,7 +3341,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             };
         }
         let check_parameters_and_return = || {
-            let result = checker.check_signature_pair_inner(db, source, target);
+            let result = checker.check_signature_pair_inner(db, source, target, error_context);
             if matches!(checker.relation, TypeRelation::Redundancy { .. })
                 && source.parameters.is_gradual()
                 && target.parameters.is_gradual()
@@ -3159,7 +3355,12 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                         .with_parameters(signature.parameters.without_variadics())
                 };
                 return result.and(db, checker.constraints, || {
-                    checker.check_signature_pair_inner(db, &fixed(source), &fixed(target))
+                    checker.check_signature_pair_inner(
+                        db,
+                        &fixed(source),
+                        &fixed(target),
+                        error_context,
+                    )
                 });
             }
             if matches!(
@@ -3349,6 +3550,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         db: &'db dyn Db,
         source: &Signature<'db>,
         target: &Signature<'db>,
+        error_context: Option<&ErrorContextTree<'db>>,
     ) -> ConstraintSet<'db, 'c> {
         /// A helper struct to zip two slices of parameters together that provides control over the
         /// two iterators individually. It also keeps track of the current parameter in each
@@ -3526,7 +3728,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                 target_positional > source_positional || target_variadic.is_some();
 
             if target_accepts_extra_positionals {
-                if let Some(context) = self.report_context()
+                if let Some(context) = error_context
                     && (target_positional > source_positional || target_has_open_ended_variadic())
                 {
                     let error_context = if target_positional > source_positional {
@@ -3588,7 +3790,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         };
         result.intersect(db, self.constraints, return_type_constraints);
         let return_type_checks = !try_constraint!(self.try_is_never_satisfied(db, result));
-        if let Some(context) = self.report_context()
+        if let Some(context) = error_context
             && !return_type_checks
         {
             context.push(ErrorContext::IncompatibleReturnTypes {
@@ -3717,7 +3919,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
             }
 
             let constraint_set = self.check_type_pair(db, target_ty, source_ty);
-            if let Some(context) = self.report_context()
+            if let Some(context) = error_context
                 && constraint_set.is_never_satisfied(db, env, self.inferable)
             {
                 let parameter = ParameterDescription::new(target_index, target_name);
@@ -3886,7 +4088,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                                 },
                             ) => {
                                 if self_name != other_name {
-                                    if let Some(context) = self.report_context() {
+                                    if let Some(context) = error_context {
                                         context.push(ErrorContext::ParameterNameMismatch {
                                             source_name: self_name.clone(),
                                             target_name: other_name.clone(),
@@ -4281,7 +4483,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     self.never()
                 };
             }
-            if let Some(context) = self.report_context() {
+            if let Some(context) = error_context {
                 context.push(ErrorContext::TopCallableAssignedToNonTop {
                     return_type: source.return_ty,
                 });
@@ -4425,7 +4627,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                             // in `target`, then the non-variadic parameters in `source` must have a
                             // default value.
                             if default_type.is_none() && !specialize_target_tail {
-                                if let Some(context) = self.report_context() {
+                                if let Some(context) = error_context {
                                     let parameter = ParameterDescription::new(
                                         target_index,
                                         source_parameter.name(),
@@ -4465,7 +4667,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
 
                     // If there are more parameters in `target` than in `source`, then `source` is
                     // not a subtype of `target`.
-                    if let Some(context) = self.report_context()
+                    if let Some(context) = error_context
                         && target_parameters.as_paramspec_with_prefix().is_none()
                     {
                         let error_context = match target_parameter.kind() {
@@ -4500,7 +4702,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                                 && source_param.keyword_name() != Some(target_name)
                             {
                                 if !source_param.has_default() || !match_variadic_prefix {
-                                    if let Some(context) = self.report_context() {
+                                    if let Some(context) = error_context {
                                         context.push(match source_param.keyword_name() {
                                             Some(name) => ErrorContext::ParameterNameMismatch {
                                                 source_name: name.clone(),
@@ -4521,7 +4723,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                                 target_keywords.push(target_param);
                             }
                             if !source_param.has_default() && target_param.has_default() {
-                                if let Some(context) = self.report_context() {
+                                if let Some(context) = error_context {
                                     context.push(parameter_must_have_default(
                                         source_param,
                                         target_index,
@@ -4711,7 +4913,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                                 source_param = next;
                             }
                             if !source_param.is_variadic() {
-                                if let Some(context) = self.report_context()
+                                if let Some(context) = error_context
                                     && target_parameters.as_paramspec_with_prefix().is_none()
                                 {
                                     let parameter = ParameterDescription::new(
@@ -4764,7 +4966,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                             ParameterKind::PositionalOnly { .. }
                             | ParameterKind::PositionalOrKeyword { .. },
                         ) => {
-                            if let Some(context) = self.report_context() {
+                            if let Some(context) = error_context {
                                 context.push(
                                     ErrorContext::ParameterMustAcceptPositionalArguments {
                                         name: name.clone(),
@@ -4820,7 +5022,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     // only contains keyword-only and keyword-variadic parameters. However, if the
                     // parameter has a default, it's valid because callers don't need to provide it.
                     if default_type.is_none() && !specialize_target_tail {
-                        if let Some(context) = self.report_context() {
+                        if let Some(context) = error_context {
                             if let Some(source_name) = source_param.name()
                                 && target_parameters
                                     .iter()
@@ -4867,7 +5069,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     if let Some(source_param) = source_param {
                         // The positional form of this call fills a different source slot.
                         if !source_param.has_default() && target_param.is_positional() {
-                            if let Some(context) = self.report_context() {
+                            if let Some(context) = error_context {
                                 context.push(ErrorContext::ExtraRequiredParameter {
                                     parameter: ParameterDescription::new(
                                         target_index,
@@ -4888,7 +5090,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                                 ..
                             } => {
                                 if source_default.is_none() && target_default.is_some() {
-                                    if let Some(context) = self.report_context() {
+                                    if let Some(context) = error_context {
                                         context.push(parameter_must_have_default(
                                             source_param,
                                             target_index,
@@ -4921,7 +5123,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                             return result;
                         }
                     } else {
-                        if let Some(context) = self.report_context() {
+                        if let Some(context) = error_context {
                             let parameter =
                                 ParameterDescription::new(target_index, target_param.name());
                             context.push(ErrorContext::MissingParameter { parameter });
@@ -4933,7 +5135,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
                     let Some(source_keyword_variadic) = source_keyword_variadic else {
                         // For a `source <: target` relationship, if `target` has a keyword variadic
                         // parameter, `source` must also have a keyword variadic parameter.
-                        if let Some(context) = self.report_context()
+                        if let Some(context) = error_context
                             && target_parameters.as_paramspec_with_prefix().is_none()
                         {
                             context.push(ErrorContext::MissingVariadicKeywordParameter);
@@ -4991,7 +5193,7 @@ impl<'c, 'db> TypeRelationChecker<'_, 'c, 'db> {
         )]
         for (_, source_param) in source_keywords {
             if !source_param.has_default() && !specialize_target_tail {
-                if let Some(context) = self.report_context() {
+                if let Some(context) = error_context {
                     let parameter = ParameterDescription::new(target_index, source_param.name());
                     context.push(ErrorContext::ExtraRequiredParameter { parameter });
                 }
@@ -5855,6 +6057,13 @@ impl<'db> Parameters<'db> {
     /// Return parameter at given index, or `None` if index is out-of-range.
     pub(crate) fn get(&self, index: usize) -> Option<&Parameter<'db>> {
         self.data.value.get(index)
+    }
+
+    fn index_of(&self, parameter: &ParameterDescription) -> Option<usize> {
+        match parameter {
+            ParameterDescription::Index(index) => Some(*index),
+            ParameterDescription::Named(name) => self.iter().position(|p| p.name() == Some(name)),
+        }
     }
 
     /// Return positional parameter at given index, or `None` if `index` is out of range.

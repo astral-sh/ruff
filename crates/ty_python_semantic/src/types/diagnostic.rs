@@ -5617,7 +5617,9 @@ pub(super) fn report_incompatible_method_override<'db>(
         ));
     }
 
-    error_context().attach_to(db, env, &mut diagnostic);
+    error_context()
+        .for_method_override()
+        .attach_to(db, env, &mut diagnostic);
 
     diagnostic.info("This violates the Liskov Substitution Principle");
 
@@ -5776,7 +5778,11 @@ pub(super) fn report_incompatible_base_method<'db>(
             contract_decorator.description(),
         ));
     }
-    error_context().attach_to(db, context.program_environment(), &mut diagnostic);
+    error_context().for_method_override().attach_to(
+        db,
+        context.program_environment(),
+        &mut diagnostic,
+    );
     diagnostic.info("This violates the Liskov Substitution Principle");
 
     for (definition, owner_name) in [
