@@ -9651,25 +9651,11 @@ impl<'db> Type<'db> {
     ) -> Result<Type<'db>, InvalidTypeExpressionError<'db>> {
         let env = &ProgramEnvironment::from_scope(scope_id);
         let bind_variable = |typevar, component: Option<ParamSpecAttrKind>| {
-            if let Some(component) = component {
-                // Keep the component's object type so the caller can explain why it cannot
-                // specialize the corresponding type parameter.
-                if position == TypeExpressionPosition::TypeArgument {
-                    return Ok(*self);
-                }
-                if !inference_flags.intersects(
-                    InferenceFlags::IN_VARARG_ANNOTATION | InferenceFlags::IN_KWARG_ANNOTATION,
-                ) {
-                    return Err(InvalidTypeExpressionError {
-                        invalid_expressions: smallvec_inline![
-                            InvalidTypeExpression::InvalidParamSpecComponent {
-                                paramspec: typevar,
-                                component,
-                            }
-                        ],
-                        fallback_type: Type::unknown(),
-                    });
-                }
+            position.check_type_variable(db, typevar, component, inference_flags)?;
+            // Keep the component's object type so the caller can explain why it cannot
+            // specialize the corresponding type parameter.
+            if position == TypeExpressionPosition::TypeArgument && component.is_some() {
+                return Ok(*self);
             }
 
             let index = semantic_index(db, scope_id.program_file(db));
@@ -9689,19 +9675,21 @@ impl<'db> Type<'db> {
                 (None, None) => *self,
             })
         };
-        match self {
-            Type::Recursive(recursive) => recursive
-                .unfold(db, env)
-                .map(|unfolded| {
-                    unfolded.in_type_expression(
-                        db,
-                        scope_id,
-                        typevar_binding_context,
-                        inference_flags,
-                        position,
-                    )
-                })
-                .unwrap_or(Ok(*self)),
+        let ty = match self {
+            Type::Recursive(recursive) => {
+                return recursive
+                    .unfold(db, env)
+                    .map(|unfolded| {
+                        unfolded.in_type_expression(
+                            db,
+                            scope_id,
+                            typevar_binding_context,
+                            inference_flags,
+                            position,
+                        )
+                    })
+                    .unwrap_or(Ok(*self));
+            }
             Type::RecursiveVar(_) => {
                 unreachable!("semantic operation on an unbound recursive variable")
             }
@@ -9754,32 +9742,9 @@ impl<'db> Type<'db> {
             Type::KnownInstance(known_instance) => match known_instance {
                 KnownInstanceType::TypeAliasType(alias) => Ok(Type::TypeAlias(*alias)),
                 KnownInstanceType::NewType(newtype) => Ok(Type::NewTypeInstance(*newtype)),
-                KnownInstanceType::TypeVar(typevar) => {
-                    if position != TypeExpressionPosition::TypeArgument
-                        && !inference_flags.contains(InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR)
-                        && typevar.is_paramspec(db)
-                    {
-                        return Err(InvalidTypeExpressionError {
-                            invalid_expressions: smallvec_inline![
-                                InvalidTypeExpression::InvalidBareParamSpec(*typevar)
-                            ],
-                            fallback_type: Type::unknown(),
-                        });
-                    }
-                    if !inference_flags.contains(InferenceFlags::IN_UNPACK_TYPE_ARGUMENT)
-                        && typevar.is_typevartuple(db)
-                    {
-                        return Err(InvalidTypeExpressionError {
-                            invalid_expressions: smallvec_inline![
-                                InvalidTypeExpression::InvalidBareTypeVarTuple(*typevar)
-                            ],
-                            fallback_type: Type::unknown(),
-                        });
-                    }
-                    bind_variable(*typevar, None)
-                }
+                KnownInstanceType::TypeVar(typevar) => return bind_variable(*typevar, None),
                 KnownInstanceType::ParamSpecComponent(paramspec, component) => {
-                    bind_variable(*paramspec, Some(*component))
+                    return bind_variable(*paramspec, Some(*component));
                 }
                 KnownInstanceType::Deprecated(_) => Err(InvalidTypeExpressionError {
                     invalid_expressions: smallvec_inline![InvalidTypeExpression::Deprecated],
@@ -9927,13 +9892,15 @@ impl<'db> Type<'db> {
 
             Type::Intersection(_) => Ok(todo_type!("Type::Intersection.in_type_expression")),
 
-            Type::TypeAlias(alias) => alias.value_type(db).in_type_expression(
-                db,
-                scope_id,
-                typevar_binding_context,
-                inference_flags,
-                position,
-            ),
+            Type::TypeAlias(alias) => {
+                return alias.value_type(db).in_type_expression(
+                    db,
+                    scope_id,
+                    typevar_binding_context,
+                    inference_flags,
+                    position,
+                );
+            }
 
             Type::NewTypeInstance(_) => Err(InvalidTypeExpressionError {
                 invalid_expressions: smallvec_inline![InvalidTypeExpression::InvalidType(
@@ -9941,7 +9908,26 @@ impl<'db> Type<'db> {
                 )],
                 fallback_type: Type::unknown(),
             }),
+        }?;
+        ty.check_bound_type_variable_position(db, position, inference_flags)
+    }
+
+    /// If substitution produced a bound type variable, check whether it is valid in this
+    /// position. Leave other types unchanged.
+    ///
+    /// For example, `Annotated[T, ...]` can denote the type of `args` in `*args: P.args`.
+    /// If `T` is the type of the object `P.args` itself, the annotation describes a
+    /// `ParamSpecArgs` object and there's no variable to bind.
+    fn check_bound_type_variable_position(
+        self,
+        db: &'db dyn Db,
+        position: TypeExpressionPosition,
+        flags: InferenceFlags,
+    ) -> Result<Self, InvalidTypeExpressionError<'db>> {
+        if let Type::TypeVar(bound) = self {
+            position.check_type_variable(db, bound.typevar(db), bound.paramspec_attr(db), flags)?;
         }
+        Ok(self)
     }
 
     /// The type `NoneType` / `None`
@@ -12814,14 +12800,64 @@ pub struct InvalidTypeExpressionError<'db> {
 
 /// The position of a type expression in the surrounding syntax.
 ///
-/// A type argument can be a bare `ParamSpec`, as in `Box[P]`. This does not apply to
-/// nested types such as the `P` in `Box[tuple[P, ...]]`. Quotes preserve the position.
+/// The position determines whether `P.args` or `P.kwargs` directly annotates a variadic
+/// parameter. A quoted annotation preserves its position. In `*args: Annotated[P.args, ...]`,
+/// the first argument of `Annotated` also directly annotates the parameter. Other nested
+/// expressions, such as `P.args` in `*args: tuple[P.args]`, have their own position.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TypeExpressionPosition {
     Ordinary,
+    VarargAnnotation,
+    KwargAnnotation,
     /// A type argument or default where the caller checks whether it expects a
     /// parameter list or a single type and diagnoses invalid arguments accordingly.
     TypeArgument,
+}
+
+impl TypeExpressionPosition {
+    /// Check whether a reference to a type variable or one of its components is valid in
+    /// this position. The caller checks individual type arguments against their type parameters.
+    fn check_type_variable<'db>(
+        self,
+        db: &'db dyn Db,
+        typevar: TypeVarInstance<'db>,
+        component: Option<ParamSpecAttrKind>,
+        flags: InferenceFlags,
+    ) -> Result<(), InvalidTypeExpressionError<'db>> {
+        let invalid = |reason| InvalidTypeExpressionError {
+            invalid_expressions: smallvec_inline![reason],
+            fallback_type: Type::unknown(),
+        };
+        if let Some(component) = component {
+            let expected = match self {
+                TypeExpressionPosition::Ordinary => None,
+                TypeExpressionPosition::VarargAnnotation => Some(ParamSpecAttrKind::Args),
+                TypeExpressionPosition::KwargAnnotation => Some(ParamSpecAttrKind::Kwargs),
+                TypeExpressionPosition::TypeArgument => return Ok(()),
+            };
+            if Some(component) != expected {
+                return Err(invalid(InvalidTypeExpression::InvalidParamSpecComponent {
+                    paramspec: typevar,
+                    component,
+                    expected,
+                }));
+            }
+        } else if typevar.is_paramspec(db)
+            && self != TypeExpressionPosition::TypeArgument
+            && !flags.contains(InferenceFlags::ALLOW_PARAMSPEC_TYPE_EXPR)
+        {
+            return Err(invalid(InvalidTypeExpression::InvalidBareParamSpec(
+                typevar,
+            )));
+        } else if typevar.is_typevartuple(db)
+            && !flags.contains(InferenceFlags::IN_UNPACK_TYPE_ARGUMENT)
+        {
+            return Err(invalid(InvalidTypeExpression::InvalidBareTypeVarTuple(
+                typevar,
+            )));
+        }
+        Ok(())
+    }
 }
 
 /// Enumeration of various types that are invalid in type-expression contexts
@@ -12875,6 +12911,7 @@ enum InvalidTypeExpression<'db> {
     InvalidParamSpecComponent {
         paramspec: TypeVarInstance<'db>,
         component: ParamSpecAttrKind,
+        expected: Option<ParamSpecAttrKind>,
     },
     InvalidBareTypeVarTuple(TypeVarInstance<'db>),
 }
@@ -13024,16 +13061,24 @@ impl<'db> InvalidTypeExpression<'db> {
                     InvalidTypeExpression::InvalidParamSpecComponent {
                         paramspec,
                         component,
+                        expected,
                     } => {
                         let name = paramspec.name(db);
                         let parameter = match component {
                             ParamSpecAttrKind::Args => "*args",
                             ParamSpecAttrKind::Kwargs => "**kwargs",
                         };
-                        write!(
-                            f,
-                            "`{name}.{component}` is only valid for annotating `{parameter}` function parameters"
-                        )
+                        if expected.is_some() {
+                            write!(
+                                f,
+                                "`{name}.{component}` is valid only in `{parameter}` annotation"
+                            )
+                        } else {
+                            write!(
+                                f,
+                                "`{name}.{component}` is only valid for annotating `{parameter}` function parameters"
+                            )
+                        }
                     }
                     InvalidTypeExpression::InvalidBareTypeVarTuple(typevartuple) => write!(
                         f,
@@ -13134,6 +13179,17 @@ impl<'db> InvalidTypeExpression<'db> {
                     Annotation::secondary(function.spans(db).name).message("Function defined here"),
                 );
             }
+        } else if let InvalidTypeExpression::InvalidParamSpecComponent {
+            paramspec,
+            expected: Some(expected),
+            ..
+        } = self
+        {
+            diagnostic::add_type_expression_reference_link(diagnostic)
+                .set_primary_annotation_message(format_args!(
+                    "Did you mean `{}.{expected}`?",
+                    paramspec.name(db)
+                ));
         } else if matches!(self, InvalidTypeExpression::InvalidBareParamSpec(_)) {
             diagnostic.info("A bare ParamSpec is only valid:");
             diagnostic.info(" - as the first argument to `Callable`");

@@ -217,6 +217,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     ) -> Type<'db> {
         let previous_deferred_state = self.replace_deferred_state(deferred_state);
         let ty = self.with_type_expression_context(|builder| {
+            builder.context.inference_flags |= match position {
+                TypeExpressionPosition::VarargAnnotation => InferenceFlags::IN_VARARG_ANNOTATION,
+                TypeExpressionPosition::KwargAnnotation => InferenceFlags::IN_KWARG_ANNOTATION,
+                TypeExpressionPosition::Ordinary | TypeExpressionPosition::TypeArgument => {
+                    InferenceFlags::empty()
+                }
+            };
             builder.infer_type_expression_no_store(expression, position)
         });
         self.store_expression_type(expression, ty);
@@ -291,31 +298,35 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let env = self.program_environment();
         let assignment =
             definition.and_then(|definition| type_expression_assignment(db, definition));
-        match self.legacy_type_alias_reference(ty, assignment, annotation) {
+        let flags = self.inference_flags();
+        let definition = assignment.map(|assignment| assignment.definition);
+        let result = match self.legacy_type_alias_reference(ty, assignment, annotation) {
             LegacyTypeAliasReference::Alias(alias, parameters) => {
                 let specialization =
                     parameters.map(|params| params.default_specialization(db, None));
-                let ty = alias.apply_optional_specialization(db, specialization);
-                return self.check_type_variable_scope(annotation, ty);
+                alias
+                    .apply_optional_specialization(db, specialization)
+                    .check_bound_type_variable_position(db, position, flags)
             }
             LegacyTypeAliasReference::Invalid => return Type::unknown(),
-            LegacyTypeAliasReference::ValueFallback => {}
-        }
-        let result = ty.default_specialize(db, env).in_type_expression(
-            db,
-            self.scope(),
-            self.typevar_binding_context,
-            self.inference_flags(),
-            position,
-        );
-        let definition = assignment.map(|assignment| assignment.definition);
-        // Do not add alias diagnostics when value-to-type conversion is still incomplete.
-        if result.as_ref().is_ok_and(|result| !result.is_todo())
-            && self.reject_non_alias_reference(ty, definition, annotation)
-        {
-            return Type::unknown();
-        }
-        report_missing_type_arguments(&self.context, ty, annotation);
+            LegacyTypeAliasReference::ValueFallback => {
+                let result = ty.default_specialize(db, env).in_type_expression(
+                    db,
+                    self.scope(),
+                    self.typevar_binding_context,
+                    flags,
+                    position,
+                );
+                // Do not add alias diagnostics when value-to-type conversion is still incomplete.
+                if result.as_ref().is_ok_and(|result| !result.is_todo())
+                    && self.reject_non_alias_reference(ty, definition, annotation)
+                {
+                    return Type::unknown();
+                }
+                report_missing_type_arguments(&self.context, ty, annotation);
+                result
+            }
+        };
         let result_ty = result.unwrap_or_else(|error| {
             let causes = self.find_non_alias_diagnostics(ty, definition);
             for invalid in error.invalid_expressions {
@@ -326,13 +337,14 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     );
                 }
                 let lint = match invalid {
-                    InvalidTypeExpression::InvalidParamSpecComponent { .. } => &INVALID_PARAMSPEC,
+                    InvalidTypeExpression::InvalidParamSpecComponent { expected: None, .. } => {
+                        &INVALID_PARAMSPEC
+                    }
                     _ => &INVALID_TYPE_FORM,
                 };
                 let Some(builder) = self.context.report_lint(lint, annotation) else {
                     continue;
                 };
-                let flags = self.inference_flags();
                 let reason = invalid.reason(db, env, flags);
                 let diagnostic = if let Some(causes) = causes {
                     let mut diagnostic = builder
@@ -539,8 +551,9 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                                     .replace(InferenceFlags::IN_UNPACK_TYPE_ARGUMENT, false),
                             )
                         };
-                    let ty = self
-                        .infer_subscript_type_expression_no_store(subscript, value_ty, definition);
+                    let ty = self.infer_subscript_type_expression_no_store(
+                        subscript, value_ty, definition, position,
+                    );
                     if let Some(previously_in_unpack_type_argument) =
                         previously_in_unpack_type_argument
                     {
@@ -1529,6 +1542,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         subscript: &ast::ExprSubscript,
         value_ty: Type<'db>,
         definition: Option<Definition<'db>>,
+        position: TypeExpressionPosition,
     ) -> Type<'db> {
         let db = self.db();
         let assignment =
@@ -1577,9 +1591,13 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     .copied()
                     .map(annotation_operand)
                     .unique();
-                self.infer_union_subscript_type_expression(subscript, union, operands)
+                self.infer_union_subscript_type_expression(subscript, union, operands, position)
             }
-            _ => self.infer_subscript_type_expression(subscript, annotation_operand(value_ty)),
+            _ => self.infer_subscript_type_expression(
+                subscript,
+                annotation_operand(value_ty),
+                position,
+            ),
         }
     }
 
@@ -1951,6 +1969,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         self.infer_parameterized_special_form_type_expression(
                             subscript,
                             special_form,
+                            TypeExpressionPosition::Ordinary,
                         );
                         invalid_type_argument(self, slice)
                     }
@@ -1963,7 +1982,11 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                     | Type::KnownInstance(_)
                     | Type::GenericAlias(_)
                     | Type::Callable(_)) => {
-                        let slice_ty = self.infer_subscript_type_expression(subscript, value_ty);
+                        let slice_ty = self.infer_subscript_type_expression(
+                            subscript,
+                            value_ty,
+                            TypeExpressionPosition::Ordinary,
+                        );
                         subclass_of_type_argument(self, slice, slice_ty)
                     }
                     _ => {
@@ -2043,6 +2066,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         &mut self,
         subscript: &ast::ExprSubscript,
         value_ty: Type<'db>,
+        position: TypeExpressionPosition,
     ) -> Type<'db> {
         let db = self.db();
         let env = self.program_environment();
@@ -2076,9 +2100,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 }
                 Type::unknown()
             }
-            Type::SpecialForm(special_form) => {
-                self.infer_parameterized_special_form_type_expression(subscript, special_form)
-            }
+            Type::SpecialForm(special_form) => self
+                .infer_parameterized_special_form_type_expression(
+                    subscript,
+                    special_form,
+                    position,
+                ),
             Type::KnownInstance(known_instance) => match known_instance {
                 KnownInstanceType::SubscriptedProtocol(_) => {
                     report_invalid_type_form(InvalidTypeExpression::Protocol)
@@ -2296,6 +2323,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                 subscript,
                 union,
                 union.elements(db).iter().copied(),
+                position,
             ),
             _ => {
                 if !self.in_string_annotation() {
@@ -2318,6 +2346,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         subscript: &ast::ExprSubscript,
         union: UnionType<'db>,
         operands: impl Iterator<Item = Type<'db>>,
+        position: TypeExpressionPosition,
     ) -> Type<'db> {
         let db = self.db();
         let mut union_builder = UnionBuilder::new(db, self.program_environment())
@@ -2326,7 +2355,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         for (index, operand) in operands.enumerate() {
             let mut speculative_builder = self.speculate();
             let subscript_ty =
-                speculative_builder.infer_subscript_type_expression(subscript, operand);
+                speculative_builder.infer_subscript_type_expression(subscript, operand, position);
             if index == 0 {
                 self.extend(speculative_builder);
             } else {
@@ -2536,16 +2565,24 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         &mut self,
         subscript: &ast::ExprSubscript,
         special_form: SpecialFormType,
+        position: TypeExpressionPosition,
     ) -> Type<'db> {
         let env = self.program_environment();
         let db = self.db();
         let arguments_slice = &*subscript.slice;
         match special_form {
             SpecialFormType::Annotated => self
-                .parse_subscription_of_annotated_special_form(
-                    subscript,
-                    Self::infer_type_expression,
-                )
+                .parse_subscription_of_annotated_special_form(subscript, |builder, first| {
+                    if position == TypeExpressionPosition::TypeArgument {
+                        builder.infer_type_expression(first)
+                    } else {
+                        builder.infer_type_expression_with_state(
+                            first,
+                            builder.deferred_state,
+                            position,
+                        )
+                    }
+                })
                 .unwrap_or_else(Type::unknown),
             SpecialFormType::Literal => match self.infer_literal_parameter_type(arguments_slice) {
                 Ok(ty) => ty,
@@ -3350,7 +3387,12 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         let (value_ty, definition) = self.infer_subscript_base(&subscript.value);
         if value_ty != Type::SpecialForm(SpecialFormType::Concatenate) {
             // Even when we can't model the parameter list, check its nested type expressions.
-            self.infer_subscript_type_expression_no_store(subscript, value_ty, definition);
+            self.infer_subscript_type_expression_no_store(
+                subscript,
+                value_ty,
+                definition,
+                TypeExpressionPosition::Ordinary,
+            );
             return Parameters::todo();
         }
 

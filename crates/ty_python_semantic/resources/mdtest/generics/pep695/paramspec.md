@@ -446,7 +446,7 @@ def invalid[**P](
 ```
 
 A component can annotate a variadic parameter through a string or `Annotated`. It cannot be the
-return type.
+return type or a tuple element type, even when the tuple annotates `*args`.
 
 ```py
 from typing import Annotated
@@ -463,6 +463,45 @@ def outer[**P](f: Callable[P, None]) -> None:
         return kwargs
 
     reveal_type(return_kwargs)  # revealed: def return_kwargs(**P@outer) -> Unknown
+
+    # error: [invalid-paramspec] "`P.args` is only valid for annotating `*args`"
+    def nested(*args: tuple[Annotated[P.args, "positional"]]) -> None: ...
+```
+
+A `cast` in `Annotated` metadata has its own target type. In `Callable[Annotated[P.args, 1], None]`,
+the `Annotated` expression appears where `Callable` expects its parameter list. Neither use of
+`P.args` directly annotates a variadic parameter.
+
+```py
+from typing import cast
+
+def metadata[**P](
+    *args: Annotated[int, cast(P.args, ())],  # error: [invalid-paramspec]
+    **kwargs: Annotated[int, cast(P.args, ())],  # error: [invalid-paramspec]
+) -> None: ...
+
+# error: [invalid-paramspec] "`P.args` is only valid for annotating `*args`"
+def nested_callable[**P](*args: Callable[Annotated[P.args, 1], None]) -> None: ...
+```
+
+`Wrapper` can be `Annotated` or a value of type `Any`. When it's `Annotated`, `P.args` and
+`P.kwargs` directly annotate the variadic parameters. In the signature of `forward`, ty displays
+`*args: P.args | Any` and `**kwargs: P.kwargs | Any`.
+
+```py
+from typing import Any
+
+def choose_wrapper(use_builtin: bool, custom: Any) -> None:
+    if use_builtin:
+        Wrapper = Annotated
+    else:
+        Wrapper = custom
+
+    def forward[**P](f: Callable[P, None], *args: Wrapper[P.args, 1], **kwargs: Wrapper[P.kwargs, 2]) -> None:
+        f(*args, **kwargs)
+
+    # revealed: def forward[**P](f: (**P) -> None, *args: P.args | Any, **kwargs: P.kwargs | Any) -> None
+    reveal_type(forward)
 ```
 
 The name of these parameters does not need to be `args` or `kwargs`, it's the annotated type to the
@@ -643,6 +682,65 @@ def outer[**P](f: Callable[P, None], *args: P.args, **kwargs: P.kwargs) -> None:
     # error: [invalid-type-form]
     # error: [invalid-paramspec] "`**kw: P.kwargs` must be accompanied by `*a: P.args`"
     def mixed(*a: saved.value, **kw: P.kwargs) -> None: ...
+```
+
+### Referring to `ParamSpec` components indirectly
+
+We can store an annotation for the captured arguments and use it on another variadic parameter.
+`Box(args).Form` denotes `P.args` because ty substitutes the type of `args` for `T` in
+`Form = Annotated[T, 0]`. Storing this annotation in a second `Box` preserves its binding to
+`outer`. It can still only annotate `*args`, just as `Box(kwargs).Form` can only annotate
+`**kwargs`.
+
+```py
+from typing import Annotated, Final
+from typing_extensions import TypeForm
+
+class Box[T]:
+    Form = Annotated[T, 0]
+
+    def __init__(self, value: T):
+        self.value: Final[T] = value
+
+def outer[**P](*args: P.args, **kwargs: P.kwargs) -> None:
+    positional = Box(Box(args).Form)
+    keywords = Box(Box(kwargs).Form)
+
+    def valid(*a: positional.value, **kw: keywords.value) -> None: ...
+    reveal_type(valid)  # revealed: def valid(**P@outer) -> None
+
+    # Passing `P.args` to `Box` instead of `args` makes `T` the type of the annotation object.
+    # We can use that type on an ordinary parameter.
+    objects = Box(Box(P.args).Form)
+
+    def accepts_objects(component: objects.value, components: list[objects.value]) -> None:
+        reveal_type(component)  # revealed: <ParamSpecArgs instance 'P.args'>
+        reveal_type(components)  # revealed: list[<ParamSpecArgs instance 'P.args'>]
+
+    saved: positional.value = args  # error: [invalid-paramspec] "`P.args` is only valid for annotating `*args`"
+
+    class Fields:
+        saved: keywords.value  # error: [invalid-paramspec] "`P.kwargs` is only valid for annotating `**kwargs`"
+
+    # The value of `Annotated[T, 0]` is already a type form. Calling `TypeForm` explicitly
+    # checks whether we can use `positional.value` itself as a standalone type expression.
+    form: TypeForm = positional.value  # ok
+    TypeForm(positional.value)  # error: [invalid-paramspec] "`P.args` is only valid for annotating `*args`"
+
+    def ordinary(
+        a: positional.value,  # error: [invalid-paramspec] "`P.args` is only valid for annotating `*args` function parameters"
+    ) -> keywords.value:  # error: [invalid-paramspec] "`P.kwargs` is only valid for annotating `**kwargs`"
+        return kwargs
+
+    # Even when the annotations are swapped, `a` receives a tuple and `kw` a dictionary.
+    def swapped(
+        *a: keywords.value,  # error: [invalid-type-form] "`P.kwargs` is valid only in `**kwargs` annotation"
+        **kw: positional.value,  # error: [invalid-type-form] "`P.args` is valid only in `*args` annotation"
+    ) -> None:
+        a.update({})  # error: [missing-attribute] "Object of type `tuple[Unknown, ...]` has no attribute `update`"
+        reveal_type(kw)  # revealed: dict[str, Unknown]
+
+    reveal_type(swapped)  # revealed: def swapped(...) -> None
 ```
 
 ### Operations on captured arguments

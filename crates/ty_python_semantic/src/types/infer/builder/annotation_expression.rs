@@ -342,15 +342,19 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
                         }
                         _ => {
                             DeclaredType::from_type(self.infer_subscript_type_expression_no_store(
-                                subscript, value_ty, definition,
+                                subscript,
+                                value_ty,
+                                definition,
+                                TypeExpressionPosition::Ordinary,
                             ))
                         }
                     },
-                    _ => {
-                        DeclaredType::from_type(self.infer_subscript_type_expression_no_store(
-                            subscript, value_ty, definition,
-                        ))
-                    }
+                    _ => DeclaredType::from_type(self.infer_subscript_type_expression_no_store(
+                        subscript,
+                        value_ty,
+                        definition,
+                        TypeExpressionPosition::Ordinary,
+                    )),
                 };
 
                 AnnotationExpressionInference::new(annotation_ty)
