@@ -14,24 +14,31 @@ use crate::checkers::ast::LintContext;
 use crate::codes::Category;
 
 /// ## What it does
-/// Check for `type: ignore` annotations that suppress all type warnings, as
+/// Check for type-checker ignore comments that suppress all type warnings, as
 /// opposed to targeting specific type warnings.
+///
+/// This rule checks `type: ignore`, `pyright: ignore`, and `mypy: ignore`
+/// comments.
 ///
 /// ## Why is this bad?
 /// Suppressing all warnings can hide issues in the code.
 ///
-/// Blanket `type: ignore` annotations are also more difficult to interpret and
-/// maintain, as the annotation does not clarify which warnings are intended
-/// to be suppressed.
+/// Blanket ignore comments are also more difficult to interpret and maintain,
+/// as the comment does not clarify which warnings are intended to be
+/// suppressed.
 ///
 /// ## Example
 /// ```python
 /// from foo import secrets  # type: ignore
+/// from bar import tokens  # pyright: ignore
+/// from baz import keys  # mypy: ignore
 /// ```
 ///
 /// Use instead:
 /// ```python
 /// from foo import secrets  # type: ignore[attr-defined]
+/// from bar import tokens  # pyright: ignore[reportAttributeAccessIssue]
+/// from baz import keys  # mypy: ignore[attr-defined]
 /// ```
 ///
 /// ## References
@@ -68,10 +75,11 @@ pub(crate) fn blanket_type_ignore(
             // Strip the `#` and any trailing whitespace.
             let comment = &line[start + 1..].trim_start();
 
-            // Match the `type` or `pyright` prefixes (in, e.g., `# type: ignore`).
+            // Match the `type`, `pyright`, or `mypy` prefixes (in, e.g., `# type: ignore`).
             let Some(comment) = comment
                 .strip_prefix("type")
                 .or_else(|| comment.strip_prefix("pyright"))
+                .or_else(|| comment.strip_prefix("mypy"))
             else {
                 continue;
             };
