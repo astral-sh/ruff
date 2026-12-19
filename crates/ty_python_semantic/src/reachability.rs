@@ -207,8 +207,9 @@ use crate::{
         class_pattern_coverage_target, definite_match_pattern_type,
         definite_match_pattern_type_for_subject, equality_truthiness, expand_type,
         infer_narrowing_constraints, infer_predicate_truthiness, infer_same_file_expression_type,
-        mapping_pattern_type, pattern_binding_fallthrough_type, same_enum_or_pattern_type,
-        sequence_pattern_type_builder, singleton_pattern_type,
+        mapping_pattern_type, narrow::failed_match_guard_constraint,
+        pattern_binding_fallthrough_type, same_enum_or_pattern_type, sequence_pattern_type_builder,
+        singleton_pattern_type,
     },
 };
 use ruff_index::{Idx, IndexSlice};
@@ -239,7 +240,7 @@ use ty_python_core::{
 };
 
 /// Controls whether the inferred match subject type is expanded before narrowing it by preceding
-/// patterns.
+/// patterns and guards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum PatternSubjectExpansion {
     /// Use the inferred subject type directly when inferring pattern bindings.
@@ -249,11 +250,10 @@ pub(crate) enum PatternSubjectExpansion {
     Expanded,
 }
 
-/// Narrow the subject by preceding match patterns with no guard or an always-true guard.
+/// Return the subject type reaching this case.
 ///
-/// Caching the subject type narrowed by the patterns before each case lets the next case reuse it
-/// instead of rebuilding it from the union of all preceding patterns, which can repeatedly
-/// distribute the same intersections.
+/// The preceding case's cached result already accounts for its pattern and guard. Reusing
+/// it avoids repeatedly distributing the same intersections.
 pub(crate) fn type_narrowed_by_previous_patterns<'db>(
     db: &'db dyn Db,
     predicate: PatternPredicate<'db>,
@@ -275,11 +275,13 @@ pub(crate) fn type_narrowed_by_previous_patterns<'db>(
     type_narrowed_after_pattern(db, previous, expansion)
 }
 
-/// Return the match subject's type after this case, excluding values matched by its pattern when
-/// its guard cannot reject them.
+/// Return the type of the match subject that can reach the next case.
+///
+/// This includes values that failed the pattern and values that matched it but failed the guard.
+/// After the last case, these are the values the `match` may leave unhandled.
 ///
 /// Reachability analysis can reuse this result for an unguarded case when checking whether the
-/// pattern covers every remaining value. Later cases use it to exclude values already matched.
+/// pattern covers every remaining value.
 ///
 /// The query key excludes the inferred subject type, which can change during a cycle through a
 /// pattern capture. Inferring it within the query lets Salsa recognize and normalize that cycle.
@@ -302,31 +304,37 @@ pub(crate) fn type_narrowed_after_pattern<'db>(
         PatternSubjectExpansion::Expanded => predicate.reachability_checkpoint(db),
     };
     if let Some(checkpoint) = checkpoint {
-        // Cache the result so the recursion below can stop at this checkpoint.
+        // Cache the result for this earlier case so the recursion below can stop at the
+        // checkpoint, limiting stack depth.
         type_narrowed_after_pattern(db, checkpoint, expansion);
     }
-    let narrowed_by_previous_patterns =
-        type_narrowed_by_previous_patterns(db, predicate, expansion);
+    let incoming = type_narrowed_by_previous_patterns(db, predicate, expansion);
+    let on_pattern_failure = type_narrowed_by_pattern(db, predicate, incoming);
 
-    let narrowed_by_pattern =
-        type_narrowed_by_pattern(db, predicate, narrowed_by_previous_patterns);
-    // If the pattern does not narrow the subject, the guard's truthiness cannot affect the result.
-    // Skipping its inference also avoids cycles through the subject or a pattern capture.
-    if narrowed_by_pattern == narrowed_by_previous_patterns
-        || !pattern_guard_allows_all_matches(db, predicate)
-    {
-        narrowed_by_previous_patterns
-    } else {
-        narrowed_by_pattern
+    // If pattern failure already leaves the entire incoming type, guard failure cannot add any
+    // more values. Skipping guard inference also avoids cycles through the subject or a capture.
+    if on_pattern_failure == incoming {
+        return incoming;
     }
-}
+    let Some(guard) = predicate.guard(db) else {
+        return on_pattern_failure;
+    };
 
-/// Whether the guard cannot reject a value matched by the pattern.
-fn pattern_guard_allows_all_matches(db: &dyn Db, predicate: PatternPredicate<'_>) -> bool {
-    // Condition analysis recovers cycles as ambiguous, so an unresolved guard cannot exclude values.
-    predicate
-        .guard(db)
-        .is_none_or(|guard| infer_predicate_truthiness(db, guard).is_always_true())
+    match infer_predicate_truthiness(db, guard) {
+        Truthiness::AlwaysTrue => on_pattern_failure,
+        Truthiness::Ambiguous
+            if let Some(constraint) = failed_match_guard_constraint(db, guard) =>
+        {
+            // The next case gets values that failed the pattern or its guard. We can narrow the
+            // whole incoming type by the failed guard because the union already includes every
+            // value that skipped the guard.
+            let env = ProgramEnvironment::from_scope(guard.scope(db));
+            let on_guard_failure =
+                apply_accumulated_narrowing(db, &env, incoming, Some(constraint));
+            UnionType::from_two_elements(db, &env, on_pattern_failure, on_guard_failure)
+        }
+        Truthiness::AlwaysFalse | Truthiness::Ambiguous | Truthiness::Uninhabited => incoming,
+    }
 }
 
 /// Narrow `subject_ty` by a match pattern.
@@ -349,8 +357,8 @@ fn type_narrowed_by_pattern<'db>(
 /// Return the enum class and canonical member names represented by an enum-literal subject type.
 ///
 /// This succeeds only when the subject is a single enum literal, a union of enum literals from the
-/// same enum class, or an alias to either form. Enum aliases are normalized to the canonical member
-/// name so previous `match` cases can be compared by member identity.
+/// same enum class, or a type alias to either form. Aliases for enum members are normalized to the
+/// canonical member name so patterns can be compared by member identity.
 fn enum_literal_subject_names<'db>(
     db: &'db dyn Db,
     subject_ty: Type<'db>,
@@ -468,54 +476,28 @@ fn enum_member_pattern_coverage<'db>(
     coverage
 }
 
-/// Determine the static truthiness of a `match` case over a union of enum literals.
+/// Determine whether a pattern matches all, some, or none of the remaining enum literals.
 ///
-/// The analysis removes enum members already matched by earlier cases whose guards cannot reject
-/// them, then decides whether the current case is impossible, exhaustive, or still ambiguous.
-/// If any members remain and the current case has a guard, a pattern covering all of them is
-/// conservatively treated as ambiguous.
+/// `subject_ty` already accounts for earlier patterns and guards. The current guard has its own
+/// predicate, so even when the pattern matches every remaining member, the guard can still fail.
+///
+/// Return `Some(Truthiness::Ambiguous)` if the pattern matches some but not all remaining members.
+/// Return `None` to use the general analysis when member names alone cannot establish coverage.
 fn analyze_enum_literal_union_pattern_predicate<'db>(
     db: &'db dyn Db,
     env: &ProgramEnvironment<'db>,
-    predicate: PatternPredicate<'db>,
+    kind: &PatternPredicateKind<'db>,
     subject_ty: Type<'db>,
 ) -> Option<Truthiness> {
-    let (enum_class, mut remaining_names) = enum_literal_subject_names(db, subject_ty)?;
-    let current_coverage = enum_member_pattern_coverage(db, env, enum_class, predicate.kind(db));
+    let (enum_class, remaining_names) = enum_literal_subject_names(db, subject_ty)?;
+    let current_coverage = enum_member_pattern_coverage(db, env, enum_class, kind);
     let current_names = &current_coverage.definitely_matched;
     if current_names.is_empty() {
         return None;
     }
 
-    let mut previous_predicate = predicate;
-    while let Some(previous) = previous_predicate.previous_predicate(db) {
-        previous_predicate = previous;
-
-        if !pattern_guard_allows_all_matches(db, previous_predicate) {
-            continue;
-        }
-
-        let previous_coverage =
-            enum_member_pattern_coverage(db, env, enum_class, previous_predicate.kind(db));
-        #[expect(
-            clippy::iter_over_hash_type,
-            reason = "set removal is independent of iteration order"
-        )]
-        for previous_name in previous_coverage.definitely_matched {
-            remaining_names.remove(&previous_name);
-        }
-    }
-
-    if remaining_names.is_empty() {
-        return Some(Truthiness::AlwaysFalse);
-    }
-
     if remaining_names.is_subset(current_names) {
-        if predicate.guard(db).is_some() {
-            Some(Truthiness::Ambiguous)
-        } else {
-            Some(Truthiness::AlwaysTrue)
-        }
+        Some(Truthiness::AlwaysTrue)
     } else if current_coverage.is_exact {
         if remaining_names.is_disjoint(current_names) {
             Some(Truthiness::AlwaysFalse)
@@ -539,18 +521,24 @@ fn analyze_enum_literal_union_pattern_predicate<'db>(
     heap_size = get_size2::GetSize::get_heap_size
 )]
 fn analyze_pattern_predicate<'db>(db: &'db dyn Db, predicate: PatternPredicate<'db>) -> Truthiness {
-    let env = ProgramEnvironment::from_scope(predicate.subject(db).scope(db));
-    let subject_ty =
-        infer_same_file_expression_type(db, predicate.subject(db), TypeContext::default());
-
-    if let Some(truthiness) =
-        analyze_enum_literal_union_pattern_predicate(db, &env, predicate, subject_ty)
-    {
-        return truthiness;
-    }
-
     let narrowed_subject_ty =
         type_narrowed_by_previous_patterns(db, predicate, PatternSubjectExpansion::Expanded);
+
+    // No value reaches this case. Treating the pattern as always false would let control flow
+    // fall through to the next case or past the end of the match.
+    if narrowed_subject_ty.is_never() {
+        return Truthiness::Uninhabited;
+    }
+
+    let env = ProgramEnvironment::from_scope(predicate.subject(db).scope(db));
+    if let Some(truthiness) = analyze_enum_literal_union_pattern_predicate(
+        db,
+        &env,
+        predicate.kind(db),
+        narrowed_subject_ty,
+    ) {
+        return truthiness;
+    }
 
     // Consider a case where we match on a subject type of `Self` with an upper bound of `Answer`,
     // where `Answer` is a {YES, NO} enum. After a previous pattern matching on `NO`, the narrowed
@@ -568,7 +556,7 @@ fn analyze_pattern_predicate<'db>(db: &'db dyn Db, predicate: PatternPredicate<'
     } else {
         type_narrowed_by_pattern(db, predicate, narrowed_subject_ty)
     };
-    if !narrowed_subject_ty.is_never() && next_narrowed_subject_ty.is_never() {
+    if next_narrowed_subject_ty.is_never() {
         return Truthiness::AlwaysTrue;
     }
 

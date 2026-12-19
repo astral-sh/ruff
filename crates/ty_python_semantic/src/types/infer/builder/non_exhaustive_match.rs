@@ -249,7 +249,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
 
     /// Add an `info` message to a `non-exhaustive-match` diagnostic if ignoring guards of unknown
     /// truthiness would make the `match` exhaustive. When possible, underline one of those guards
-    /// and explain why its `case` does not count toward exhaustiveness.
+    /// and explain why ty may not count its `case` toward exhaustiveness.
     ///
     /// For example, both guards below can fail, but only one can leave a value unhandled.
     ///
@@ -278,7 +278,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// 5 |         case True:
     /// 6 |             pass
     /// 7 |         case _ if retry:
-    ///   |                   ----- note: ty does not count a `case` toward exhaustiveness if its guard may be false
+    ///   |                   ----- note: ty may not count a `case` toward exhaustiveness if its guard may be false
     /// info: This `match` would be exhaustive without guards
     /// help: Add a `case` branch for the remaining value
     ///    |
@@ -289,8 +289,8 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
     /// note: This is an unsafe fix and may change runtime behavior
     /// ```
     ///
-    /// Only values in `remaining` matter when choosing a guard to underline. This type excludes
-    /// values handled by unguarded cases and by cases whose guards always succeed.
+    /// Only values in `remaining` matter when choosing a guard to underline. This type already
+    /// excludes values known to be handled, including those covered by a guarded case.
     ///
     /// Consider guards of unknown truthiness in source order. Prefer the first that could leave
     /// a value unhandled if all other guards were removed. If none could, underline the first
@@ -363,7 +363,7 @@ impl<'db> TypeInferenceBuilder<'db, '_> {
         if let Some(guard) = selected {
             let guard = guard.node_ref(db).node(self.module());
             diagnostic.annotate(self.context.secondary(guard).message(
-                "note: ty does not count a `case` toward exhaustiveness if its guard may be false",
+                "note: ty may not count a `case` toward exhaustiveness if its guard may be false",
             ));
         }
     }

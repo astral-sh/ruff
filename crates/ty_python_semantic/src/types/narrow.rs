@@ -173,6 +173,17 @@ fn all_narrowing_constraints_for_expression<'db>(
     }
 }
 
+/// Return the constraint a failed guard places on the saved match subject, if any.
+pub(crate) fn failed_match_guard_constraint<'db>(
+    db: &'db dyn Db,
+    guard: Expression<'db>,
+) -> Option<NarrowingConstraint<'db>> {
+    let index = semantic_index(db, guard.program_file(db));
+    let subject = index.match_guard_subject(guard.node_ref(db))?;
+    let is_positive = false;
+    all_narrowing_constraints_for_expression(db, guard).get(subject, is_positive)
+}
+
 #[salsa::tracked(
     returns(as_ref),
     cycle_initial=|_, _, _, _| None,
@@ -460,9 +471,8 @@ struct PatternSuccessAnalyzer<'db, 'pattern> {
 
 /// Infer the types of all names bound when `pattern` succeeds.
 ///
-/// The subject starts with its inferred type after removing values definitely matched by earlier
-/// cases with no guard or an always-true guard. The analysis then checks the complete pattern
-/// before recording any bindings:
+/// The subject starts with its inferred type after narrowing by earlier patterns and guards.
+/// Here, `case int()` handles all integers, so `item` can only be a string.
 ///
 /// ```python
 /// def f(value: int | str) -> None:
@@ -472,6 +482,8 @@ struct PatternSuccessAnalyzer<'db, 'pattern> {
 ///         case item:
 ///             reveal_type(item)  # str
 /// ```
+///
+/// Only values that match the entire pattern contribute to the inferred binding types.
 #[salsa::tracked(
     returns(ref),
     cycle_initial=|_, id, _, _| PatternSuccessTypes::cycle_initial(Type::divergent(id)),

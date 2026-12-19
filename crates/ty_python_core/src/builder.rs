@@ -297,6 +297,7 @@ pub(super) struct SemanticIndexBuilder<'db, 'ast> {
     scopes_by_node: FxHashMap<NodeWithScopeKey, FileScopeId>,
     expressions_by_node: FxHashMap<ExpressionNodeKey, Expression<'db>>,
     match_patterns_by_subject: FxHashMap<ExpressionNodeKey, PatternPredicate<'db>>,
+    match_guard_subjects: Vec<(ExpressionNodeKey, ScopedPlaceId)>,
     unpacks_by_target: FxHashMap<ExpressionNodeKey, Unpack<'db>>,
     condition_flow_snapshots_by_node: FxHashMap<ExpressionNodeKey, ConditionFlowSnapshots>,
     statements_by_node: FxHashMap<StatementNodeKey, Statement<'db>>,
@@ -364,6 +365,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             scopes_by_node: FxHashMap::default(),
             expressions_by_node: FxHashMap::default(),
             match_patterns_by_subject: FxHashMap::default(),
+            match_guard_subjects: Vec::new(),
             unpacks_by_target: FxHashMap::default(),
             condition_flow_snapshots_by_node: FxHashMap::default(),
             statements_by_node: FxHashMap::default(),
@@ -3048,6 +3050,66 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
         (predicate, predicate_id)
     }
 
+    /// Visit a match guard, continuing on the true branch and returning the state in which
+    /// the pattern matched but the guard failed.
+    ///
+    /// When present, `subject` pairs the subject's place with the bindings known to refer
+    /// to the value Python saved at the start of the match. We use
+    /// `first_definition_after_subject` to detect rebindings of its parents in any case
+    /// up to and including this guard.
+    fn visit_match_guard(
+        &mut self,
+        guard: &'ast ast::Expr,
+        pattern: PatternPredicate<'db>,
+        subject: Option<(ScopedPlaceId, &[ScopedDefinitionId])>,
+        first_definition_after_subject: ScopedDefinitionId,
+    ) -> FlowSnapshot {
+        self.visit_condition(guard);
+        let condition_flow_snapshot = self.flow_snapshot_for_condition(guard);
+        let falsy = if let Some(snapshots) = condition_flow_snapshot.into_branches() {
+            self.flow_restore(snapshots.truthy);
+            snapshots.falsy
+        } else {
+            self.flow_snapshot()
+        };
+
+        let predicate =
+            self.build_predicate(guard, ExpressionContext::Condition, pattern.guard(self.db));
+        let targets = self.compute_possibly_narrowed_places(&predicate);
+        let predicate_id = self.add_predicate(predicate);
+        self.record_narrowing_constraint_id_for_places(predicate_id, &targets);
+        let reachability = self.record_reachability_constraint_id(predicate_id);
+
+        let guard_success = self.flow_restore(falsy);
+        self.current_use_def_map_mut()
+            .record_negated_narrowing_constraint_for_places(predicate_id, &targets);
+        self.record_negated_reachability_constraint(reachability);
+
+        // Record the failed guard for later cases only if it can narrow the saved subject
+        // and no pattern or guard has rebound its place to a different value.
+        //
+        // Check the parents too. In a class body we retain member bindings for nested
+        // scopes, so rebinding `x` can change what `x.y.z` refers to without changing
+        // either member's binding ID.
+        let use_def = self.current_use_def_map();
+        if let Some((place, bindings)) = subject
+            && targets.contains(&place)
+            && use_def
+                .current_binding_ids(place)
+                .all(|binding| bindings.contains(&binding))
+            && self
+                .current_place_table()
+                .parents(place)
+                .flat_map(|parent| use_def.current_binding_ids(parent))
+                .all(|binding| binding < first_definition_after_subject)
+        {
+            self.match_guard_subjects
+                .push((ExpressionNodeKey::from(guard), place));
+        }
+
+        self.flow_restore(guard_success)
+    }
+
     /// Retain captures that bind the entire subject to its original name. These definitions
     /// still refer to the saved subject if a guard fails, so later cases can narrow them.
     fn extend_match_subject_bindings(
@@ -3634,6 +3696,7 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
             prefetching_completed: AtomicBool::new(false),
             expressions_by_node: self.expressions_by_node,
             match_patterns_by_subject: FrozenMap::from(self.match_patterns_by_subject),
+            match_guard_subjects: FrozenMap::from_entries(self.match_guard_subjects),
             unpacks_by_target: FrozenMap::from(self.unpacks_by_target),
             statements_by_node: self.statements_by_node,
             scope_ids_by_scope: self.scope_ids_by_scope.into(),
@@ -5130,6 +5193,8 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
 
                 // A match subject is evaluated once. Retain the bindings read by each place so
                 // that case predicates constrain those values rather than later rebindings.
+                let first_definition_after_subject =
+                    self.current_use_def_map().next_definition_id();
                 let subject_places = match_subject_place_expressions(subject)
                     .into_iter()
                     .filter_map(|expression| {
@@ -5232,32 +5297,17 @@ impl<'db, 'ast> SemanticIndexBuilder<'db, 'ast> {
                     // For a pattern `P` and guard `G`, the case body is reached through `P && G`,
                     // while the next case is reached through `!P || (P && !G)`. Save `P && !G`
                     // separately so it can be merged with the pattern-failure state after the body.
-                    let match_success_guard_failure = case.guard.as_ref().map(|guard| {
-                        self.visit_condition(guard);
-                        let condition_flow_snapshot = self.flow_snapshot_for_condition(guard);
-                        let falsy = if let Some(snapshots) = condition_flow_snapshot.into_branches()
-                        {
-                            self.flow_restore(snapshots.truthy);
-                            snapshots.falsy
-                        } else {
-                            self.flow_snapshot()
-                        };
-
-                        let guard_predicate = self.build_predicate(
+                    let match_success_guard_failure = case.guard.as_deref().map(|guard| {
+                        let subject = subject_targets
+                            .iter()
+                            .find(|(place, _)| Some(*place) == subject_place)
+                            .map(|(place, bindings)| (*place, bindings.as_slice()));
+                        self.visit_match_guard(
                             guard,
-                            ExpressionContext::Condition,
-                            match_pattern_predicate.guard(self.db),
-                        );
-                        let guard_predicate_id = self.record_narrowing_constraint(guard_predicate);
-                        let guard_reachability_constraint =
-                            self.record_reachability_constraint_id(guard_predicate_id);
-                        let guard_success = self.flow_restore(falsy);
-                        self.record_negated_narrowing_constraint(
-                            guard_predicate,
-                            guard_predicate_id,
-                        );
-                        self.record_negated_reachability_constraint(guard_reachability_constraint);
-                        self.flow_restore(guard_success)
+                            match_pattern_predicate,
+                            subject,
+                            first_definition_after_subject,
+                        )
                     });
 
                     self.visit_body(&case.body);
