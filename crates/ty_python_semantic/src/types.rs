@@ -4007,11 +4007,16 @@ impl<'db> Type<'db> {
     /// Note that this function tries to promote literals to a more user-friendly form than their
     /// fallback instance type. For example, `def _() -> int` is promoted to `Callable[[], int]`,
     /// as opposed to `FunctionType`.
-    pub(crate) fn promote(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
+    fn promote(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         self.apply_type_mapping(
             db,
             env,
-            &TypeMapping::Promote(PromotionMode::On, PromotionKind::Regular),
+            &TypeMapping::Promote(
+                PromotionMode::On,
+                PromotionKind::Regular {
+                    promote_typevars: true,
+                },
+            ),
             TypeContext::default(),
         )
     }
@@ -4046,13 +4051,25 @@ impl<'db> Type<'db> {
         }
     }
 
-    /// Promote a top-level singleton type (like `None`, `EllipsisType`) to `T | Unknown`.
-    pub(crate) fn promote_singletons(
+    /// Promote the inferred type of an attribute, preserving type variables so that
+    /// a qualified name like `Names.T` can be used in an annotation.
+    pub(crate) fn promote_for_attribute(
         self,
         db: &'db dyn Db,
         env: &ProgramEnvironment<'db>,
     ) -> Type<'db> {
-        self.promote_singletons_impl(db, env)
+        self.apply_type_mapping(
+            db,
+            env,
+            &TypeMapping::Promote(
+                PromotionMode::On,
+                PromotionKind::Regular {
+                    promote_typevars: false,
+                },
+            ),
+            TypeContext::default(),
+        )
+        .promote_singletons_impl(db, env)
     }
 
     /// Promote class literals to the class objects represented by `type[...]`.
@@ -10646,7 +10663,7 @@ impl<'db> Type<'db> {
                 // callable form.
                 if matches!(
                     type_mapping,
-                    TypeMapping::Promote(PromotionMode::On, PromotionKind::Regular)
+                    TypeMapping::Promote(PromotionMode::On, PromotionKind::Regular { .. })
                 ) {
                     function.promote_impl(db, visitor.env)
                 } else {
@@ -10661,7 +10678,7 @@ impl<'db> Type<'db> {
             Type::NominalInstance(instance)
                 if matches!(
                     type_mapping,
-                    TypeMapping::Promote(PromotionMode::On, PromotionKind::Regular)
+                    TypeMapping::Promote(PromotionMode::On, PromotionKind::Regular { .. })
                 ) =>
             {
                 match instance.known_class(db) {
@@ -10837,7 +10854,7 @@ impl<'db> Type<'db> {
                     PromotionMode::On,
                     PromotionKind::ClassLiteralsOnly | PromotionKind::SingletonsOnly,
                 ) => self,
-                TypeMapping::Promote(PromotionMode::On, PromotionKind::Regular) => {
+                TypeMapping::Promote(PromotionMode::On, PromotionKind::Regular { .. }) => {
                     self.promote_impl(db, visitor.env)
                 }
             },
@@ -12103,7 +12120,7 @@ impl PromotionMode {
 #[derive(Debug, Copy, Clone, PartialEq, Eq, get_size2::GetSize)]
 pub enum PromotionKind {
     /// Default promotion behaviour: recurse into nested types
-    Regular,
+    Regular { promote_typevars: bool },
     /// Promote class literals recursively without promoting other literal types.
     ClassLiteralsOnly,
     /// Singleton-only promotion recursively descends through nominal instances

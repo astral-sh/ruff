@@ -2947,7 +2947,7 @@ impl<'db, I: Iterator<Item = ClassBase<'db>>> MroLookup<'db, I> {
             }
         }
 
-        let inferred_ty = union.build().promote(db, env).promote_singletons(db, env);
+        let inferred_ty = union.build().promote_for_attribute(db, env);
         let inferred_ty = if let Some(elements) =
             inferred_ty.as_union().map(|union| union.elements(db))
             && elements.iter().any(Type::is_divergent)

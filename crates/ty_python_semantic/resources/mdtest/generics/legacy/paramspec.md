@@ -10,6 +10,7 @@ from typing import ParamSpec
 P = ParamSpec("P")
 reveal_type(type(P))  # revealed: <class 'ParamSpec'>
 reveal_type(P)  # revealed: <ParamSpec instance 'P'>
+reveal_type([P])  # revealed: list[ParamSpec]
 reveal_type(P.__name__)  # revealed: Literal["P"]
 ```
 

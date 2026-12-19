@@ -13,6 +13,7 @@ python-version = "3.13"
 ```py
 def foo1[**P]() -> None:
     reveal_type(P)  # revealed: <ParamSpec instance 'P'>
+    reveal_type([P])  # revealed: list[ParamSpec]
 ```
 
 ## Bounds and constraints

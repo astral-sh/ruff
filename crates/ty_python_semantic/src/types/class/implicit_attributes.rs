@@ -305,8 +305,7 @@ impl<'db> StaticClassLiteral<'db> {
                 inner: Place::bound(
                     union_of_inferred_types
                         .build()
-                        .promote(db, env)
-                        .promote_singletons(db, env)
+                        .promote_for_attribute(db, env)
                         .propagate_widened_inference(db, env),
                 )
                 .with_provenance(provenance)

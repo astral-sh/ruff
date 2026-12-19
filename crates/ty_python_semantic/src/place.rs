@@ -198,7 +198,7 @@ impl<'db> DefinedPlace<'db> {
     pub(crate) fn public_type(self, db: &'db dyn Db, env: &ProgramEnvironment<'db>) -> Type<'db> {
         match self.public_type_policy {
             PublicTypePolicy::Raw => self.ty,
-            PublicTypePolicy::Promote => self.ty.promote(db, env).promote_singletons(db, env),
+            PublicTypePolicy::Promote => self.ty.promote_for_attribute(db, env),
         }
     }
 }

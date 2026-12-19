@@ -1548,7 +1548,7 @@ impl<'db> IntersectionType<'db> {
             // so we don't preserve them here when regular promotion is enabled.
             if !matches!(
                 type_mapping,
-                TypeMapping::Promote(PromotionMode::On, PromotionKind::Regular)
+                TypeMapping::Promote(PromotionMode::On, PromotionKind::Regular { .. })
             ) {
                 for negative in self.negative(db) {
                     builder.add_negative_in_place(negative.apply_type_mapping_impl(
