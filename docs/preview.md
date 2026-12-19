@@ -57,6 +57,15 @@ To enable preview style formatting without enabling any preview lint rules:
     ruff format --preview
     ```
 
+!!! note
+
+    Enabling both [`lint.preview = true`](settings.md#lint_preview) and [`format.preview = true`](settings.md#format_preview)
+    is not equivalent to setting top-level [`preview = true`](settings.md#preview) (under `[tool.ruff]` in
+    `pyproject.toml` or at the top level of `ruff.toml`). Preview features outside linting and formatting—such as
+    [inline script metadata](configuration.md#inline-script-metadata) (PEP 723) support,
+    [default `*.pyw` file discovery](configuration.md#default-inclusions), and preview `ruff analyze` commands—are not
+    enabled by `lint.preview` or `format.preview` alone.
+
 ## Using rules that are in preview
 
 If a rule is marked as preview, it can only be selected if preview mode is enabled. For example, consider a
