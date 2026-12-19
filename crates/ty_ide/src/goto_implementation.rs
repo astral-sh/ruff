@@ -1023,6 +1023,44 @@ mod tests {
     }
 
     #[test]
+    fn implementation_super_union_receiver_deduplicates() {
+        let test = cursor_test(
+            r#"
+            class Root:
+                def run(self): ...
+
+            class Other(Root):
+                def run(self): ...
+
+            class Base(Root): ...
+            class A(Base): ...
+            class B(Base, Other): ...
+            class C(Base): ...
+
+            def f(x: A | B | C):
+                super(Base, x).ru<CURSOR>n()
+            "#,
+        );
+
+        assert_snapshot!(test.goto_implementation(), @"
+        info[goto-implementation]: Go to implementation
+          --> main.py:14:20
+           |
+        14 |     super(Base, x).run()
+           |                    ^^^ Clicking here
+        info: Found 2 implementations
+         --> main.py:3:9
+          |
+        3 |     def run(self): ...
+          |         ---
+        4 |
+        5 | class Other(Root):
+        6 |     def run(self): ...
+          |         ---
+        ");
+    }
+
+    #[test]
     fn implementation_super_dynamic_base_is_unsupported() {
         let test = cursor_test(
             r#"
