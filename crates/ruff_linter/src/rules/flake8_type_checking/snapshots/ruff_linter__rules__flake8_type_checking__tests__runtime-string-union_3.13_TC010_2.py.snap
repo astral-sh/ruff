@@ -6,8 +6,8 @@ source: crates/ruff_linter/src/rules/flake8_type_checking/mod.rs
 +linter.preview = enabled
 
 --- Summary ---
-Removed: 8
-Added: 8
+Removed: 10
+Added: 10
 
 --- Removed ---
 TC010 Invalid string member in `X | Y`-style union type
@@ -101,6 +101,30 @@ TC010 Invalid string member in `X | Y`-style union type
    |  ____^
 25 | | str""" | None  # TC010 (tricky multiline string case)
    | |______^
+26 |
+27 |   x: "int # comment" | None = 1  # TC010
+   |
+help: Remove quotes
+
+
+TC010 Invalid string member in `X | Y`-style union type
+  --> TC010_2.py:27:4
+   |
+25 | str""" | None  # TC010 (tricky multiline string case)
+26 |
+27 | x: "int # comment" | None = 1  # TC010
+   |    ^^^^^^^^^^^^^^^
+28 | x: """\nint # comment\n""" | None  # TC010
+   |
+help: Remove quotes
+
+
+TC010 Invalid string member in `X | Y`-style union type
+  --> TC010_2.py:28:4
+   |
+27 | x: "int # comment" | None = 1  # TC010
+28 | x: """\nint # comment\n""" | None  # TC010
+   |    ^^^^^^^^^^^^^^^^^^^^^^^
 help: Remove quotes
 
 
@@ -243,6 +267,9 @@ TC010 [*] Invalid string member in `X | Y`-style union type
    |  ____^
 25 | | str""" | None  # TC010 (tricky multiline string case)
    | |______^
+26 |
+27 |   x: "int # comment" | None = 1  # TC010
+   |
 help: Remove quotes
    |
 23 |
@@ -250,4 +277,40 @@ help: Remove quotes
    - str""" | None  # TC010 (tricky multiline string case)
 24 + x: (int |
 25 + str) | None  # TC010 (tricky multiline string case)
+26 |
+   |
+
+
+TC010 [*] Invalid string member in `X | Y`-style union type
+  --> TC010_2.py:27:4
+   |
+25 | str""" | None  # TC010 (tricky multiline string case)
+26 |
+27 | x: "int # comment" | None = 1  # TC010
+   |    ^^^^^^^^^^^^^^^
+28 | x: """\nint # comment\n""" | None  # TC010
+   |
+help: Remove quotes
+   |
+26 |
+   - x: "int # comment" | None = 1  # TC010
+27 + x: (int # comment
+28 + ) | None = 1  # TC010
+29 | x: """\nint # comment\n""" | None  # TC010
+   |
+
+
+TC010 [*] Invalid string member in `X | Y`-style union type
+  --> TC010_2.py:28:4
+   |
+27 | x: "int # comment" | None = 1  # TC010
+28 | x: """\nint # comment\n""" | None  # TC010
+   |    ^^^^^^^^^^^^^^^^^^^^^^^
+help: Remove quotes
+   |
+27 | x: "int # comment" | None = 1  # TC010
+   - x: """\nint # comment\n""" | None  # TC010
+28 + x: (
+29 + int # comment
+30 + ) | None  # TC010
    |

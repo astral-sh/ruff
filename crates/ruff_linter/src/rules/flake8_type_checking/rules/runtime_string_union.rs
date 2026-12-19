@@ -132,7 +132,7 @@ pub(crate) fn runtime_string_union(
             checker.locator(),
             checker.default_string_flags(),
         ),
-        Strategy::RemoveQuotes => unquote_annotation_string(expr, annotation_expr, checker),
+        Strategy::RemoveQuotes => unquote_annotation_string(annotation_expr, checker),
     };
 
     let applicability = if checker.comment_ranges().intersects(edit.range()) {
