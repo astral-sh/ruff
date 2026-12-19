@@ -128,7 +128,7 @@ pub(super) fn match_file(
             }
             (Some(assertions), None) => {
                 let line = assertions.line_number;
-                if line.get() > line_index.line_count() {
+                if line_index.line_start(line, &source).to_usize() == source.len() {
                     // Own-line assertions target the line after the last comment in the stack.
                     // At the end of the file, point to that comment instead.
                     let trailing = Failure::new(
@@ -965,7 +965,7 @@ mod tests {
             # error: [second]
             ",
         );
-        let failures = get_result(source.trim(), vec![])
+        let failures = get_result(source.trim_start(), vec![])
             .err()
             .context("expected a trailing assertion failure")?;
 
