@@ -402,6 +402,15 @@ class C:
         self.value += 1  # error: [invalid-assignment]
 
 reveal_type(C().value)  # revealed: Before | After
+
+class Parent:
+    value = Before()
+
+class Child(Parent):
+    def update(self) -> None:
+        self.value += 1  # error: [invalid-assignment]
+
+reveal_type(Child().value)  # revealed: Before | After
 ```
 
 #### Augmented assignments to conditionally defined class-level defaults
