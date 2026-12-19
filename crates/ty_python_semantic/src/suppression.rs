@@ -156,23 +156,7 @@ pub(crate) fn suppressions(db: &dyn Db, file: PythonFile<'_>) -> Suppressions {
     builder.finish()
 }
 
-pub(crate) fn check_suppressions(
-    db: &dyn Db,
-    file: PythonFile<'_>,
-    diagnostics: TypeCheckDiagnostics,
-) -> Vec<Diagnostic> {
-    let mut context = CheckSuppressionsContext::new(db, file, diagnostics);
-
-    check_unknown_rule(&mut context);
-    check_renamed_rules(&mut context);
-    check_invalid_suppression(&mut context);
-    check_blanket_suppressions(&mut context);
-    check_unused_suppressions(&mut context);
-
-    context.diagnostics.into_inner().into_diagnostics()
-}
-
-fn check_blanket_suppressions(context: &mut CheckSuppressionsContext) {
+fn check_blanket_suppressions(context: &mut FileLintDiagnostics) {
     if context.is_lint_disabled(&BLANKET_IGNORE_COMMENT) {
         return;
     }
@@ -202,7 +186,7 @@ fn check_blanket_suppressions(context: &mut CheckSuppressionsContext) {
 }
 
 /// Checks for `ty: ignore` and `type: ignore[ty:<code>]` comments that reference unknown rules.
-fn check_unknown_rule(context: &mut CheckSuppressionsContext) {
+fn check_unknown_rule(context: &mut FileLintDiagnostics) {
     if context.is_lint_disabled(&UNKNOWN_RULE_IN_IGNORE_COMMENT) {
         return;
     }
@@ -217,7 +201,7 @@ fn check_unknown_rule(context: &mut CheckSuppressionsContext) {
     }
 }
 
-fn check_renamed_rules(context: &mut CheckSuppressionsContext) {
+fn check_renamed_rules(context: &mut FileLintDiagnostics) {
     if context.is_lint_disabled(&RENAMED_RULE_IN_IGNORE_COMMENT) {
         return;
     }
@@ -251,7 +235,7 @@ fn check_renamed_rules(context: &mut CheckSuppressionsContext) {
     }
 }
 
-fn check_invalid_suppression(context: &mut CheckSuppressionsContext) {
+fn check_invalid_suppression(context: &mut FileLintDiagnostics) {
     if context.is_lint_disabled(&INVALID_IGNORE_COMMENT) {
         return;
     }
@@ -267,15 +251,41 @@ fn check_invalid_suppression(context: &mut CheckSuppressionsContext) {
     }
 }
 
-struct CheckSuppressionsContext<'a> {
+/// Collects diagnostics for one file and tracks which ignore comments they consume.
+pub struct FileLintDiagnostics<'a> {
     db: &'a dyn Db,
     python_file: PythonFile<'a>,
     suppressions: &'a Suppressions,
     diagnostics: std::cell::RefCell<TypeCheckDiagnostics>,
 }
 
-impl<'a> CheckSuppressionsContext<'a> {
-    fn new(db: &'a dyn Db, python_file: PythonFile<'a>, diagnostics: TypeCheckDiagnostics) -> Self {
+impl<'a> FileLintDiagnostics<'a> {
+    /// Reports a diagnostic for an enabled source lint, marking any matching suppression as used.
+    pub fn report(
+        &self,
+        lint: &'static LintMetadata,
+        range: TextRange,
+        message: impl IntoDiagnosticMessage,
+    ) -> Option<DiagnosticGuard<'_>> {
+        self.report_lint(lint, range)
+            .map(|builder| builder.into_diagnostic(message))
+    }
+
+    pub(crate) fn finish(mut self) -> Vec<Diagnostic> {
+        check_unknown_rule(&mut self);
+        check_renamed_rules(&mut self);
+        check_invalid_suppression(&mut self);
+        check_blanket_suppressions(&mut self);
+        check_unused_suppressions(&mut self);
+
+        self.diagnostics.into_inner().into_diagnostics()
+    }
+
+    pub(crate) fn new(
+        db: &'a dyn Db,
+        python_file: PythonFile<'a>,
+        diagnostics: TypeCheckDiagnostics,
+    ) -> Self {
         Self {
             db,
             python_file,
@@ -328,7 +338,7 @@ impl<'a> CheckSuppressionsContext<'a> {
 /// This type exists to separate the phases of "check if a diagnostic should
 /// be reported" and "build the actual diagnostic."
 struct SuppressionDiagnosticGuardBuilder<'ctx, 'db> {
-    ctx: &'ctx CheckSuppressionsContext<'db>,
+    ctx: &'ctx FileLintDiagnostics<'db>,
     id: DiagnosticId,
     range: TextRange,
     severity: Severity,
@@ -336,7 +346,7 @@ struct SuppressionDiagnosticGuardBuilder<'ctx, 'db> {
 
 impl<'ctx, 'db> SuppressionDiagnosticGuardBuilder<'ctx, 'db> {
     fn new(
-        ctx: &'ctx CheckSuppressionsContext<'db>,
+        ctx: &'ctx FileLintDiagnostics<'db>,
         lint: &'static LintMetadata,
         range: TextRange,
     ) -> Option<Self> {

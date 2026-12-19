@@ -175,7 +175,7 @@ impl Options {
     pub fn from_toml_str(content: &str, source: ValueSource) -> Result<Self, TyTomlError> {
         let _guard = ValueSourceGuard::new(source, true);
         let mut options: Self = toml::from_str(content)?;
-        options.order_rule_selectors(ty_python_semantic::default_lint_registry());
+        options.order_rule_selectors(ty_lint_rules::default_lint_registry());
         Ok(options)
     }
 
@@ -2569,7 +2569,7 @@ mod schema {
         fn json_schema(generator: &mut schemars::SchemaGenerator) -> schemars::Schema {
             use serde_json::{Map, Value};
 
-            let registry = ty_python_semantic::default_lint_registry();
+            let registry = ty_lint_rules::default_lint_registry();
             let level_schema = generator.subschema_for::<super::Level>();
 
             let mut properties: Map<String, Value> = registry

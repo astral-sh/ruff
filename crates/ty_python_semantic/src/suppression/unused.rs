@@ -9,15 +9,15 @@ use std::fmt::Write as _;
 
 use crate::lint::LintId;
 use crate::suppression::{
-    CheckSuppressionsContext, Suppression, SuppressionKind, SuppressionTarget,
-    UNUSED_IGNORE_COMMENT, UNUSED_TYPE_IGNORE_COMMENT, select_preferred_suppression,
+    FileLintDiagnostics, Suppression, SuppressionKind, SuppressionTarget, UNUSED_IGNORE_COMMENT,
+    UNUSED_TYPE_IGNORE_COMMENT, select_preferred_suppression,
 };
 
 /// Checks for unused suppression comments in `file` and
 /// adds diagnostic for each of them to `diagnostics`.
 ///
 /// Does nothing if the [`UNUSED_IGNORE_COMMENT`] rule is disabled.
-pub(super) fn check_unused_suppressions(context: &mut CheckSuppressionsContext) {
+pub(super) fn check_unused_suppressions(context: &mut FileLintDiagnostics) {
     if context.is_lint_disabled(&UNUSED_IGNORE_COMMENT)
         && context.is_lint_disabled(&UNUSED_TYPE_IGNORE_COMMENT)
     {

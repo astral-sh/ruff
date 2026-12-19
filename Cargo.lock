@@ -3141,6 +3141,7 @@ dependencies = [
  "tracing-indicatif",
  "tracing-subscriber",
  "ty",
+ "ty_lint_rules",
  "ty_project",
  "ty_python_semantic",
  "ty_static",
@@ -4575,6 +4576,7 @@ dependencies = [
  "tracing-flame",
  "tracing-subscriber",
  "ty_combine",
+ "ty_lint_rules",
  "ty_module_resolver",
  "ty_project",
  "ty_python_core",
@@ -4668,6 +4670,25 @@ dependencies = [
 ]
 
 [[package]]
+name = "ty_lint_rules"
+version = "0.0.0"
+dependencies = [
+ "ty_linter",
+ "ty_python_semantic",
+]
+
+[[package]]
+name = "ty_linter"
+version = "0.0.0"
+dependencies = [
+ "ruff_db",
+ "ruff_python_ast",
+ "ruff_text_size",
+ "ty_python_core",
+ "ty_python_semantic",
+]
+
+[[package]]
 name = "ty_module_resolver"
 version = "0.0.25"
 dependencies = [
@@ -4741,6 +4762,7 @@ dependencies = [
  "toml 1.2.1+spec-1.1.0",
  "tracing",
  "ty_combine",
+ "ty_lint_rules",
  "ty_module_resolver",
  "ty_python_core",
  "ty_python_semantic",
@@ -4833,6 +4855,7 @@ dependencies = [
  "thiserror 2.0.21",
  "tracing",
  "ty_combine",
+ "ty_lint_rules",
  "ty_module_resolver",
  "ty_python_core",
  "ty_site_packages",
@@ -4879,6 +4902,7 @@ dependencies = [
  "tracing-subscriber",
  "ty_combine",
  "ty_ide",
+ "ty_lint_rules",
  "ty_module_resolver",
  "ty_project",
  "ty_python_core",
@@ -4929,11 +4953,14 @@ dependencies = [
  "ruff_python_ast",
  "ruff_python_trivia",
  "ruff_source_file",
+ "ruff_text_size",
  "salsa",
  "serde",
  "tempfile",
  "toml 1.2.1+spec-1.1.0",
  "tracing",
+ "ty_lint_rules",
+ "ty_linter",
  "ty_module_resolver",
  "ty_python_core",
  "ty_python_semantic",
@@ -4970,6 +4997,7 @@ dependencies = [
  "serde-wasm-bindgen",
  "tracing",
  "ty_ide",
+ "ty_lint_rules",
  "ty_project",
  "ty_python_core",
  "ty_python_semantic",

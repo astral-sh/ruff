@@ -3,7 +3,7 @@ use std::io::{self, BufWriter, Write};
 use anyhow::Result;
 use serde::{Serialize, Serializer, ser::SerializeSeq};
 
-use ty_python_semantic::default_lint_registry;
+use ty_lint_rules::default_lint_registry;
 use ty_python_semantic::lint::{Level, LintId, LintStatus};
 
 use crate::args::HelpFormat;
