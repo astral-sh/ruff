@@ -64,6 +64,25 @@ impl<'db> StaticClassLiteral<'db> {
         &self.member_sources(db).implicit_names
     }
 
+    /// Does a method provide this protocol attribute? A protocol needs an actual assignment
+    /// to supply a default, while we trust declarations on non-protocol classes.
+    pub(in crate::types) fn provides_receiver_attribute(
+        self,
+        db: &'db dyn Db,
+        name: &str,
+        class_var: bool,
+    ) -> bool {
+        let sources = self.member_sources(db);
+        let provides = |decorator| {
+            sources
+                .implicit_attribute_name(db, name, decorator, false)
+                .is_some_and(|attribute| {
+                    Self::has_implicit_attribute_inner(db, attribute, self.is_protocol(db))
+                })
+        };
+        provides(MethodDecorator::ClassMethod) || (!class_var && provides(MethodDecorator::None))
+    }
+
     /// The class-body table and receiver assignments used by lookups on this class.
     #[salsa::tracked(returns(ref), heap_size=ruff_memory_usage::heap_size)]
     pub(super) fn member_sources(self, db: &'db dyn Db) -> ClassMemberSources<'db> {
@@ -92,18 +111,21 @@ impl<'db> StaticClassLiteral<'db> {
         attribute: ImplicitAttributeName<'db>,
     ) -> ImplicitAttribute<'db> {
         let ControlFlow::Continue(result) =
-            Self::implicit_attribute_impl(db, attribute, |binding| {
+            Self::implicit_attribute_impl(db, attribute, false, |binding| {
                 ControlFlow::<Infallible, _>::Continue(implicit_attribute_binding_type(db, binding))
             });
         result
     }
 
-    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _| true, heap_size=ruff_memory_usage::heap_size)]
+    #[salsa::tracked(returns(copy), cycle_initial=|_, _, _, _, _| true, heap_size=ruff_memory_usage::heap_size)]
     fn has_implicit_attribute_inner(
         db: &'db dyn Db,
         attribute: ImplicitAttributeName<'db>,
+        require_binding: bool,
     ) -> bool {
-        match Self::implicit_attribute_impl(db, attribute, |_| ControlFlow::Break(())) {
+        match Self::implicit_attribute_impl(db, attribute, require_binding, |_| {
+            ControlFlow::Break(())
+        }) {
             ControlFlow::Break(()) => true,
             ControlFlow::Continue(result) => !result.member.is_undefined(),
         }
@@ -114,6 +136,7 @@ impl<'db> StaticClassLiteral<'db> {
     fn implicit_attribute_impl<B>(
         db: &'db dyn Db,
         attribute: ImplicitAttributeName<'db>,
+        require_binding: bool,
         mut binding_type: impl FnMut(Definition<'db>) -> ControlFlow<B, Option<Type<'db>>>,
     ) -> ControlFlow<B, ImplicitAttribute<'db>> {
         let class_body_scope = attribute.class_body_scope(db);
@@ -196,11 +219,12 @@ impl<'db> StaticClassLiteral<'db> {
             }
         };
 
-        // First check declarations
+        // When looking for a protocol default, only assignments count. Annotated assignments
+        // with a value also appear in the bindings below.
         for (attribute_declarations, method_scope_id) in
             attribute_declarations(db, class_body_scope, name)
         {
-            if !is_valid_scope(method_scope_id) {
+            if require_binding || !is_valid_scope(method_scope_id) {
                 continue;
             }
 
@@ -500,7 +524,7 @@ impl<'db> ClassMemberSources<'db> {
     pub(super) fn has_implicit_instance_attribute(&self, db: &'db dyn Db, name: &str) -> bool {
         self.implicit_attribute_name(db, name, MethodDecorator::None, false)
             .is_some_and(|attribute| {
-                StaticClassLiteral::has_implicit_attribute_inner(db, attribute)
+                StaticClassLiteral::has_implicit_attribute_inner(db, attribute, false)
             })
     }
 

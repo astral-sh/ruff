@@ -1,17 +1,18 @@
 ## What it does
 
-Checks for `@final` classes that have unimplemented abstract methods.
+Checks for `@final` classes that leave abstract methods or required protocol attributes
+unimplemented.
 
 ## Why is this bad?
 
-A class decorated with `@final` cannot be subclassed. If such a class has abstract methods that are
-not implemented, the class can never be properly instantiated, as the abstract methods can never be
-implemented (since subclassing is prohibited).
+A class decorated with `@final` cannot rely on a subclass to implement its abstract members. For
+example, if a final class explicitly inherits from a protocol that declares `name: str` without a
+default, the class must provide `name`, such as by assigning `self.name` in `__init__`.
 
-At runtime, instantiation of classes with unimplemented abstract methods is only prevented for
-classes that have `ABCMeta` (or a subclass of it) as their metaclass. However, type checkers also
-enforce this for classes that do not use `ABCMeta`, since the intent for the class to be abstract is
-clear from the use of `@abstractmethod`.
+ty checks methods marked with `@abstractmethod` even on classes that lack the runtime enforcement
+provided by `ABCMeta`. It also checks implicitly abstract protocol members. Protocol classes
+themselves are exempt from this rule because other classes can implement a protocol without
+inheriting from it.
 
 ## Example
 

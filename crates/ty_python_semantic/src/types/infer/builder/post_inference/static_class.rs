@@ -15,7 +15,7 @@ use crate::{
         CallArguments, ClassBase, ClassLiteral, ClassType, DataclassFlags, DisplaySettings,
         KnownClass, KnownInstanceType, MemberLookupPolicy, MetaclassCandidate, SpecialFormType,
         StaticClassLiteral, Type, TypeVarVariance, TypingModule,
-        abstract_methods::AbstractMethods,
+        abstract_members::AbstractMembers,
         binding_type,
         call::Argument,
         class::{
@@ -199,9 +199,9 @@ pub(crate) fn check_static_class_definitions<'db>(
             for qualifier in invalid_qualifiers {
                 report_invalid_named_tuple_field_qualifier(
                     context,
-                    &field_name,
+                    field_name,
                     qualifier,
-                    declaration,
+                    *declaration,
                 );
             }
         }
@@ -1135,8 +1135,8 @@ pub(crate) fn check_static_class_definitions<'db>(
     // (14) Check compatibility between class namespace values and metaclass-populated attributes.
     check_class_namespace_against_metaclass_members(context, class, index);
 
-    // (15) Check for unimplemented abstract methods on final classes.
-    check_final_class_abstract_methods(context, class, class_node);
+    // (15) Check for unimplemented abstract members on final classes.
+    check_final_class_abstract_members(context, class, class_node);
 
     // (16) Check for Final-qualified declarations without a value.
     check_class_final_without_value(context, class, index);
@@ -1472,12 +1472,10 @@ fn ordered_dataclass_base_class<'db>(
     None
 }
 
-/// Check that a `@final` class does not have unimplemented abstract methods.
+/// Check that a `@final` class does not have unimplemented abstract members.
 ///
-/// A final class cannot be subclassed, so if it inherits abstract methods without
-/// implementing them, those methods can never be implemented, making the class
-/// effectively broken.
-fn check_final_class_abstract_methods<'db>(
+/// A final class cannot rely on a subclass to implement its abstract members.
+fn check_final_class_abstract_members<'db>(
     context: &InferContext<'db, '_>,
     class: StaticClassLiteral<'db>,
     class_node: &ast::StmtClassDef,
@@ -1489,9 +1487,7 @@ fn check_final_class_abstract_methods<'db>(
     }
 
     // Exclude `Protocol` classes. It is possible to subtype a `Protocol` class
-    // without subclassing it, so an `@final` `Protocol` class with unimplemented abstract
-    // methods is not inherently broken in the same way as a non-`Protocol` final class
-    // with unimplemented abstract methods.
+    // without subclassing it, so a structural subtype can still implement its members.
     if class.is_protocol(db) {
         return;
     }
@@ -1499,10 +1495,7 @@ fn check_final_class_abstract_methods<'db>(
     let env = context.program_environment();
 
     let class_type = class.identity_specialization(db);
-    let abstract_methods = AbstractMethods::of_class(db, class_type);
-
-    // If there are no abstract methods, we're done.
-    let Some(first_method_name) = abstract_methods.first_name() else {
+    let Some(abstract_members) = AbstractMembers::of_class(db, class_type) else {
         return;
     };
 
@@ -1514,7 +1507,8 @@ fn check_final_class_abstract_methods<'db>(
     let class_name = class.name(db);
 
     let mut diagnostic = builder.into_diagnostic(format_args!(
-        "Final class `{class_name}` has unimplemented abstract methods",
+        "Final class `{class_name}` has unimplemented abstract {}s",
+        abstract_members.noun,
     ));
 
     let definition_types = infer_definition_types(db, class.definition(db));
@@ -1534,25 +1528,12 @@ fn check_final_class_abstract_methods<'db>(
         diagnostic.annotate(context.secondary(decorator));
     }
 
-    abstract_methods.annotate_diagnostic(db, env, &mut diagnostic);
-    let num_abstract_methods = abstract_methods.len();
-    if num_abstract_methods == 1 {
-        diagnostic.set_concise_message(format_args!(
-            "Final class `{class_name}` has unimplemented abstract method `{first_method_name}`",
-        ));
-    } else {
-        let formatted_methods = abstract_methods.formatted_names(db);
-        if formatted_methods.truncation_occurred {
-            diagnostic.set_concise_message(format_args!(
-                "Final class `{class_name}` has {num_abstract_methods} unimplemented \
-                    abstract methods, including {formatted_methods}",
-            ));
-        } else {
-            diagnostic.set_concise_message(format_args!(
-                "Final class `{class_name}` has unimplemented abstract methods {formatted_methods}",
-            ));
-        }
-    }
+    abstract_members.annotate_diagnostic(
+        db,
+        env,
+        &mut diagnostic,
+        format_args!("Final class `{class_name}` has"),
+    );
 }
 
 /// Check for `Final`-qualified declarations in a class body scope that are never
