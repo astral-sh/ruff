@@ -33,9 +33,9 @@ use crate::{
             UNKNOWN_ARGUMENT, report_bad_frozen_dataclass_inheritance,
             report_conflicting_metaclass_from_bases, report_duplicate_bases,
             report_inconsistent_generic_bases, report_instance_layout_conflict,
-            report_invalid_attribute_assignment, report_invalid_named_tuple_field_qualifier,
-            report_invalid_or_unsupported_base, report_invalid_total_ordering,
-            report_invalid_type_param_order, report_invalid_typevar_default_reference,
+            report_invalid_attribute_assignment, report_invalid_class_type_param_order,
+            report_invalid_named_tuple_field_qualifier, report_invalid_or_unsupported_base,
+            report_invalid_total_ordering, report_invalid_typevar_default_reference,
             report_missing_type_arguments, report_named_tuple_field_with_leading_underscore,
             report_namedtuple_field_without_default_after_field_with_default,
             report_shadowed_type_variable,
@@ -925,7 +925,7 @@ pub(crate) fn check_static_class_definitions<'db>(
             if let Some(state) = state
                 && !state.invalid_later_tvars.is_empty()
             {
-                report_invalid_type_param_order(
+                report_invalid_class_type_param_order(
                     context,
                     &expanded_base_entries,
                     state.typevar_with_default,

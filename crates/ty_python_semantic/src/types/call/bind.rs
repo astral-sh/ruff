@@ -12509,10 +12509,7 @@ impl<'db> BindingError<'db> {
                             diag.set_primary_annotation_message(format_args!(
                                 "Expected `{expected}`, found `{provided}`"
                             ));
-                            let concise_message =
-                                format!("{}: {explanation}", diag.concise_message());
-                            diag.set_concise_message(concise_message);
-                            diag.info(explanation);
+                            diag.info_in_concise_message(explanation);
                         } else {
                             diag.set_primary_annotation_message(explanation);
                         }

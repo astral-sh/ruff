@@ -34,7 +34,7 @@ error[invalid-generic-class]: Type parameters without defaults cannot follow typ
    |                   ^^^^^^
    |                   |
    |                   Type variable `T2` does not have a default
-   |                   Earlier TypeVar `T1` does
+   |                   Earlier TypeVar `T1` has a default
    |
   ::: src/mdtest_snippet.py:3:1
    |
@@ -58,7 +58,7 @@ error[invalid-generic-class]: Type parameters without defaults cannot follow typ
    |                   ^^^^^^^^^^
    |                   |
    |                   Type variable `T3` does not have a default
-   |                   Earlier TypeVar `T1` does
+   |                   Earlier TypeVar `T1` has a default
    |
   ::: src/mdtest_snippet.py:3:1
    |
@@ -83,7 +83,7 @@ error[invalid-generic-class]: Type parameters without defaults cannot follow typ
    |                    ^^^^^^^^^^^^^^^^^^^^^^^
    |                    |
    |                    Type variables `T2` and `T3` do not have defaults
-   |                    Earlier TypeVar `T1` does
+   |                    Earlier TypeVar `T1` has a default
    |
   ::: src/mdtest_snippet.py:3:1
    |
@@ -107,7 +107,7 @@ error[invalid-generic-class]: Type parameters without defaults cannot follow typ
    |                    ^^^^^^^^^^^^^^^^^^^^^^^
    |                    |
    |                    Type variables `T2` and `T3` do not have defaults
-   |                    Earlier TypeVar `T1` does
+   |                    Earlier TypeVar `T1` has a default
    |
   ::: src/mdtest_snippet.py:3:1
    |
@@ -150,7 +150,7 @@ error[invalid-generic-class]: Type parameters without defaults cannot follow typ
    |              ^^^^^^^^^^^^^^^^^^^^^^^
    |              |
    |              Type variables `T2` and `T3` do not have defaults
-   |              Earlier TypeVar `T1` does
+   |              Earlier TypeVar `T1` has a default
    |
   ::: src/mdtest_snippet.py:3:1
    |
@@ -159,4 +159,14 @@ error[invalid-generic-class]: Type parameters without defaults cannot follow typ
  4 |
  5 | T2 = TypeVar("T2")
    | ------------------ `T2` defined here
+```
+
+The concise message names every type parameter missing a default in both classes and functions.
+
+```py
+# error: [invalid-generic-class] "`T2` and `T3` without defaults cannot follow earlier parameter `T1` with a default"
+class C(Generic[T1, T2, T3]): ...
+
+# error: [invalid-type-variable-default] "`T2` and `T3` without defaults cannot follow earlier parameter `T1` with a default"
+def f(x: T1, y: T2, z: T3) -> None: ...
 ```

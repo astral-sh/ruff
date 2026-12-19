@@ -411,6 +411,13 @@ info: `list[Any]` is assignable to `list[int]`, but not a subtype of `list[int]`
 help: Consider using an `assert` to narrow the type before assigning it
 ```
 
+The concise message identifies the element type rather than the type of the collected list.
+
+```py
+# error: [unsound-assignment] "Unsound assignment: Iterable element inferred as `Any` (expected a subtype of `int`)"
+first, *middle = (0, returns_any())
+```
+
 ## Multiple unsound values assigned to starred unpacking targets
 
 When a starred target collects multiple values, the unsound-assignment diagnostic covers the entire

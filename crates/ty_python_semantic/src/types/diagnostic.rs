@@ -36,8 +36,8 @@ use crate::types::typevar::TypeVarInstance;
 use crate::types::unpacker::{starred_assignment_values, unpacked_assignment_value};
 use crate::types::{
     BoundTypeVarInstance, ClassType, DynamicType, ErrorContextTree, LintDiagnosticGuard,
-    SpecialFormType, SubclassOfInner, Type, TypeContext, TypeVarVariance, binding_type,
-    protocol_class::ProtocolClass,
+    LintDiagnosticGuardBuilder, SpecialFormType, SubclassOfInner, Type, TypeContext,
+    TypeVarVariance, binding_type, protocol_class::ProtocolClass,
 };
 use crate::types::{KnownInstanceType, MemberLookupPolicy, TypeVarKind, TypedDictType, UnionType};
 use crate::{
@@ -2610,34 +2610,28 @@ pub(super) fn report_invalid_assignment<'db>(
         )));
     }
 
-    let has_primary_annotation = if let Some(element) = invalid_element {
+    if let Some(element) = invalid_element {
+        // The headline names the list types, so keep the element types in the concise message.
         diag.set_primary_annotation_message(format_args!(
             "Incompatible iterable element of type `{}` (expected `{}`)",
             element.actual_type.display_with(db, env, settings.clone()),
-            element
-                .expected_type
-                .display_with(db, env, settings.clone()),
+            element.expected_type.display_with(db, env, settings),
         ));
-        true
-    } else {
-        set_assignment_primary_annotation(
-            &mut diag,
-            definition_kind,
-            value_node,
-            value_ty.display_with(db, env, settings),
-            AssignmentDiagnosticKind::Invalid,
-        )
-    };
+    } else if set_assignment_primary_annotation(
+        &mut diag,
+        definition_kind,
+        value_node,
+        value_ty.display_with(db, env, settings),
+        AssignmentDiagnosticKind::Invalid,
+    ) {
+        // The primary label repeats the value type from the headline.
+        let message = diag.headline_message().to_string();
+        diag.set_concise_message(message);
+    }
 
     if value_node.is_some() {
         let error_context = value_ty.assignability_error_context(db, env, target_ty);
         error_context.attach_to(db, env, &mut diag);
-    }
-
-    if has_primary_annotation {
-        // Overwrite the concise message to avoid showing the value type twice
-        let message = diag.headline_message().to_string();
-        diag.set_concise_message(message);
     }
 
     // special case message
@@ -2691,9 +2685,6 @@ pub(super) fn report_unsound_assignment<'db>(
     let expected_display = target_ty.display_with(db, env, settings.clone());
 
     let mut diagnostic = builder.into_diagnostic("Unsound assignment");
-    diagnostic.set_concise_message(format_args!(
-        "Unsound assignment: `{actual_display}` is not a subtype of `{expected_display}`"
-    ));
     if let Some(element) = unsound_element {
         diagnostic.set_primary_annotation_message(format_args!(
             "Iterable element inferred as `{}` (expected a subtype of `{}`)",
@@ -2701,6 +2692,9 @@ pub(super) fn report_unsound_assignment<'db>(
             element.expected_type.display_with(db, env, settings),
         ));
     } else {
+        diagnostic.set_concise_message(format_args!(
+            "Unsound assignment: `{actual_display}` is not a subtype of `{expected_display}`"
+        ));
         set_assignment_primary_annotation(
             &mut diagnostic,
             definition_kind,
@@ -5199,7 +5193,7 @@ pub(crate) fn report_cannot_delete_typed_dict_key<'db>(
     }
 }
 
-pub(crate) fn report_invalid_type_param_order<'db>(
+pub(super) fn report_invalid_class_type_param_order<'db>(
     context: &InferContext<'db, '_>,
     bases: &[ExpandedClassBaseEntry<'_, 'db>],
     typevar_with_default: TypeVarInstance<'db>,
@@ -5236,36 +5230,52 @@ pub(crate) fn report_invalid_type_param_order<'db>(
         return;
     };
 
+    report_invalid_type_param_order(
+        db,
+        builder,
+        typevar_with_default,
+        Annotation::primary(context.span(primary_diagnostic_range)),
+        invalid_later_typevars,
+    );
+}
+
+/// Reports legacy type parameters without defaults that follow one with a default.
+pub(super) fn report_invalid_type_param_order<'db>(
+    db: &'db dyn Db,
+    builder: LintDiagnosticGuardBuilder,
+    typevar_with_default: TypeVarInstance<'db>,
+    default_annotation: Annotation,
+    invalid_later_typevars: &[TypeVarInstance<'db>],
+) {
     let mut diagnostic = builder.into_diagnostic(
         "Type parameters without defaults cannot follow type parameters with defaults",
     );
 
-    diagnostic.set_concise_message(format_args!(
-        "Type parameter `{}` without a default cannot follow earlier parameter `{}` with a default",
-        invalid_later_typevars[0].name(db),
-        typevar_with_default.name(db),
-    ));
-
+    let earlier_name = typevar_with_default.name(db);
     if let [single_typevar] = invalid_later_typevars {
+        let name = single_typevar.name(db);
+        diagnostic.set_concise_message(format_args!(
+            "Type parameter `{name}` without a default cannot follow \
+             earlier parameter `{earlier_name}` with a default"
+        ));
         diagnostic.set_primary_annotation_message(format_args!(
-            "Type variable `{}` does not have a default",
-            single_typevar.name(db),
+            "Type variable `{name}` does not have a default"
         ));
     } else {
         let later_typevars =
             format_enumeration(invalid_later_typevars.iter().map(|tv| tv.name(db)));
+        diagnostic.set_concise_message(format_args!(
+            "Type parameters {later_typevars} without defaults cannot follow \
+             earlier parameter `{earlier_name}` with a default"
+        ));
         diagnostic.set_primary_annotation_message(format_args!(
             "Type variables {later_typevars} do not have defaults",
         ));
     }
 
-    diagnostic.annotate(
-        Annotation::primary(Span::from(context.file()).with_range(primary_diagnostic_range))
-            .message(format_args!(
-                "Earlier TypeVar `{}` does",
-                typevar_with_default.name(db)
-            )),
-    );
+    diagnostic.annotate(default_annotation.message(format_args!(
+        "Earlier TypeVar `{earlier_name}` has a default"
+    )));
 
     for tvar in [typevar_with_default, invalid_later_typevars[0]] {
         let Some(definition) = tvar.definition(db) else {

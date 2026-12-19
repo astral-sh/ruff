@@ -208,6 +208,24 @@ mod tests {
     }
 
     #[test]
+    fn notes_in_concise_message() {
+        let mut env = TestEnvironment::new();
+        let mut diag = env.err().build();
+        diag.info_in_concise_message("explanation");
+        diag.sub(diag.sub_diagnostics()[0].clone());
+
+        // Only the original note was included, even though the copy has the same text.
+        let summary = diag.concise_message();
+        assert_eq!(summary.to_string(), "main diagnostic message: explanation");
+        assert!(summary.includes_sub_diagnostic(&diag.sub_diagnostics()[0]));
+        assert!(!summary.includes_sub_diagnostic(&diag.sub_diagnostics()[1]));
+
+        diag.set_concise_message("replacement: explanation");
+        let replacement = diag.concise_message();
+        assert!(!replacement.includes_sub_diagnostic(&diag.sub_diagnostics()[0]));
+    }
+
+    #[test]
     fn missing_file() {
         let mut env = TestEnvironment::new();
         env.format(DiagnosticFormat::Concise);
