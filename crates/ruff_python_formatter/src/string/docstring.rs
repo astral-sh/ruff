@@ -561,7 +561,7 @@ impl<'src> DocstringLinePrinter<'_, '_, '_, '_, 'src> {
         // writing invalid Python due to some oddity of the code snippet within
         // a docstring. As we fix corner cases over time, we can perhaps
         // remove this check. See the `doctest_invalid_skipped` tests in
-        // `docstring_code_examples.py` for when this check is relevant.
+        // `resources/mdtest/docstring/code_examples.md` for when this check is relevant.
         let wrapped = match self.quote_char {
             Quote::Single => std::format!("'''{}'''", printed.as_code()),
             Quote::Double => {

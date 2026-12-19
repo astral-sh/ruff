@@ -13,6 +13,7 @@ crates/ruff_python_formatter/tests/snapshots/format@docstring_code_examples_crlf
 
 # Context lines in preview diffs start with a space, even on empty or tab-indented lines.
 crates/ruff_python_formatter/resources/mdtest/blank_lines.md whitespace=-blank-at-eol
+crates/ruff_python_formatter/resources/mdtest/docstring/code_examples_dynamic_line_width.md whitespace=-blank-at-eol,-space-before-tab
 crates/ruff_python_formatter/resources/mdtest/parentheses/call_chains.md whitespace=-blank-at-eol
 crates/ruff_python_formatter/resources/mdtest/stub_files/blank_lines.md whitespace=-blank-at-eol
 
@@ -20,6 +21,8 @@ crates/ruff_python_formatter/resources/mdtest/stub_files/blank_lines.md whitespa
 crates/ruff_python_formatter/resources/mdtest/range_formatting/docstring_code_examples.md whitespace=-blank-at-eol
 
 # These inputs mix spaces and tabs in the indentation.
+crates/ruff_python_formatter/resources/mdtest/docstring/formatting.md whitespace=-space-before-tab
+crates/ruff_python_formatter/resources/mdtest/docstring/tab_indentation.md whitespace=-space-before-tab
 crates/ruff_python_formatter/resources/mdtest/fmt_on_off/mixed_space_and_tab.md whitespace=-space-before-tab
 
 crates/ruff_python_parser/resources/invalid/re_lexing/line_continuation_windows_eol.py text eol=crlf
