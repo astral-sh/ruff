@@ -778,6 +778,59 @@ class Unmatchable(Enum):
         reveal_type(self)  # revealed: Self@matches
 ```
 
+A value pattern matches when the subject compares equal to the value, so a case can match even if it
+names a different member. Every member of `AlwaysEqual` compares equal to every other, so
+`case AlwaysEqual.B` matches `AlwaysEqual.A`:
+
+```py
+class AlwaysEqual(Enum):
+    A = 1
+    B = 2
+
+    def __eq__(self, other: object) -> Literal[True]:
+        return True
+
+def always_equal(x: Literal[AlwaysEqual.A]) -> int:
+    match x:
+        case AlwaysEqual.B:
+            return "matched"  # error: [invalid-explicit-return]
+        case _:
+            return 0
+```
+
+Likewise, a case that names the subject's own member doesn't match when `__eq__` rejects it:
+
+```py
+def never_equal(x: Literal[Unmatchable.A]) -> int:
+    match x:
+        case Unmatchable.A:
+            return 0
+        case _:
+            return "unmatched"  # error: [invalid-explicit-return]
+```
+
+## Enum value patterns with members that may be aliases
+
+We can't always tell whether two members are aliases. Here both values come from `str.lower()`, so
+`Code.B` may be an alias of `Code.A`, and a case naming `Code.B` may match `Code.A`. (At runtime,
+both values are `"a"`, so it does.)
+
+```py
+from enum import StrEnum
+from typing import Literal
+
+class Code(StrEnum):
+    A = "A".lower()
+    B = "a".lower()
+
+def possible_alias(x: Literal[Code.A]) -> int:
+    match x:
+        case Code.B:
+            return "matched"  # error: [invalid-explicit-return]
+        case _:
+            return 0
+```
+
 ## Exhaustiveness checking for type variables with bounds or constraints
 
 ```toml
