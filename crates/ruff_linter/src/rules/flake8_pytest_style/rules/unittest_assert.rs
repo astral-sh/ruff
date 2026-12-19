@@ -277,7 +277,12 @@ impl UnittestAssert {
         Ok(args_map)
     }
 
-    pub(crate) fn generate_assert(self, args: &[Expr], keywords: &[Keyword]) -> Result<Stmt> {
+    pub(crate) fn generate_assert(
+        self,
+        args: &[Expr],
+        keywords: &[Keyword],
+        regex_binding: Option<&str>,
+    ) -> Result<Stmt> {
         let args = self.args_map(args, keywords)?;
         match self {
             UnittestAssert::True
@@ -424,21 +429,9 @@ impl UnittestAssert {
                     .get("regex")
                     .ok_or_else(|| anyhow!("Missing argument `regex`"))?;
                 let msg = args.get("msg").copied();
-                let node = ast::ExprName {
-                    id: Name::new_static("re"),
-                    ctx: ExprContext::Load,
-                    range: TextRange::default(),
-                    node_index: ruff_python_ast::AtomicNodeIndex::NONE,
-                };
-                let node1 = ast::ExprAttribute {
-                    value: Box::new(node.into()),
-                    attr: Identifier::new("search".to_string(), TextRange::default()),
-                    ctx: ExprContext::Load,
-                    range: TextRange::default(),
-                    node_index: ruff_python_ast::AtomicNodeIndex::NONE,
-                };
+                let search = qualified_name_expr(regex_binding.unwrap_or("re.search"));
                 let node2 = ast::ExprCall {
-                    func: Box::new(node1.into()),
+                    func: Box::new(search.into()),
                     arguments: Arguments {
                         args: [(**regex).clone(), (**text).clone()].into(),
                         keywords: std::iter::empty().collect(),
@@ -464,4 +457,38 @@ impl UnittestAssert {
             _ => bail!("Cannot fix `{self}`"),
         }
     }
+}
+
+fn qualified_name_expr(name: &str) -> Expr {
+    let mut segments = name.split('.');
+    let mut expr = segments.next().map_or_else(
+        || {
+            Expr::Name(ast::ExprName {
+                id: Name::new_static("re"),
+                ctx: ExprContext::Load,
+                range: TextRange::default(),
+                node_index: ruff_python_ast::AtomicNodeIndex::NONE,
+            })
+        },
+        |segment| {
+            Expr::Name(ast::ExprName {
+                id: Name::new(segment),
+                ctx: ExprContext::Load,
+                range: TextRange::default(),
+                node_index: ruff_python_ast::AtomicNodeIndex::NONE,
+            })
+        },
+    );
+
+    for segment in segments {
+        expr = Expr::Attribute(ast::ExprAttribute {
+            value: Box::new(expr),
+            attr: Identifier::new(segment.to_string(), TextRange::default()),
+            ctx: ExprContext::Load,
+            range: TextRange::default(),
+            node_index: ruff_python_ast::AtomicNodeIndex::NONE,
+        });
+    }
+
+    expr
 }
