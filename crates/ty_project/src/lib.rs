@@ -408,6 +408,36 @@ impl Project {
         Ok(self.apply_rediscovered_metadata(db, metadata))
     }
 
+    /// Replaces this project's metadata with `metadata` and applies its settings.
+    ///
+    /// This is for metadata resolved from scratch, for example after an editor changed the
+    /// configuration file or the options that it overrides. The database keeps any cached results
+    /// that the new metadata doesn't invalidate.
+    ///
+    /// This doesn't run uv. If `metadata` uses uv, the project keeps its current uv workspace
+    /// metadata until the caller requests a project sync with
+    /// [`UvEnvironments::request_project_sync`]. Otherwise, any pending project sync is cancelled.
+    pub fn reconfigure(
+        self,
+        db: &mut dyn Db,
+        mut metadata: ProjectMetadata,
+    ) -> ProjectReloadResult {
+        if metadata.project_uses_uv() {
+            let workspace = self.metadata(db).uv_workspace().clone();
+            if let Err(error) = metadata.apply_uv_workspace(db.system(), workspace) {
+                let error = anyhow::Error::new(error);
+                tracing::error!(
+                    "Failed to apply the previous uv workspace metadata, \
+                     continuing without it: {error:#}"
+                );
+            }
+        } else {
+            db.uv_environments().cancel_project_sync();
+        }
+
+        self.apply_rediscovered_metadata(db, metadata)
+    }
+
     fn apply_rediscovered_metadata(
         self,
         db: &mut dyn Db,
