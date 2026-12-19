@@ -396,6 +396,44 @@ def _(
     reveal_type(d)  # revealed: int
 ```
 
+### Type variables in runtime type expressions
+
+Libraries that resolve types lazily sometimes implement `|` by building a union at runtime. `Union`
+still expects both arguments to be type expressions. In `__or__`, replacing the implicit type of
+`self` (`Self`) and the declared type of `other` (`Other`) with `Unknown` would hide both errors. In
+`__ror__`, `other` is unannotated, so only `self` triggers an error. Replacing `Self` with `Unknown`
+would leave the `type: ignore` unused.
+
+```py
+from typing import TypeVar, Union
+
+Other = TypeVar("Other")
+
+class LazyType:
+    def __or__(self, other: Other):
+        # error: 22 [invalid-type-form] "Variable of type `Self@__or__` is not allowed in a type expression"
+        # error: 28 [invalid-type-form] "Variable of type `Other@__or__` is not allowed in a type expression"
+        return Union[self, other]
+
+    def __ror__(self, other):
+        return Union[other, self]  # type: ignore
+```
+
+A class can also bind a type variable that appears in a parameter's type. Replacing `T` in `type[T]`
+with `Unknown` would still produce an error for `list[item_type]`, but the diagnostic would give the
+type of `item_type` as `type[Unknown]`.
+
+```py
+from typing import Generic
+
+T = TypeVar("T")
+
+class ListFactory(Generic[T]):
+    def __init__(self, item_type: type[T]):
+        # error: [invalid-type-form] "Variable of type `type[T@ListFactory]` is not allowed in a type expression"
+        self.list_type = list[item_type]
+```
+
 ### Type variables with a default
 
 Note that the `__default__` property is only available in Python ≥3.13.
