@@ -4928,6 +4928,7 @@ dependencies = [
  "ruff_notebook",
  "ruff_python_ast",
  "ruff_python_trivia",
+ "ruff_ranged_value",
  "ruff_source_file",
  "salsa",
  "serde",

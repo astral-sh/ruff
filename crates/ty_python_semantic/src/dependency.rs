@@ -11,6 +11,12 @@ use ty_python_core::ProgramFile;
 
 use crate::Db;
 
+mod package_name;
+mod unused;
+
+pub use package_name::PackageName;
+pub use unused::DependencyDeclaration;
+
 /// Returns the missing dependency for this import, if one can be identified.
 ///
 /// Cache the diagnostic details so metadata changes do not invalidate import inference when

@@ -1233,6 +1233,18 @@ import indirect  # error: [missing-direct-dependency]
 import indirect  # ok
 ```
 
+If the script's inline metadata contains invalid TOML, ty still skips the check for that script.
+
+`invalid_toml.py`:
+
+```py
+# /// script
+# [tool.ty.rules
+# ///
+
+import indirect  # no diagnostic
+```
+
 ### Disabled rule
 
 Dependency metadata does not make the rule mandatory. It can be disabled through rule selection.
