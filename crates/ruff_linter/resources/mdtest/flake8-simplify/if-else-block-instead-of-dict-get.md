@@ -378,3 +378,38 @@ help: Replace with `var = a_dict.get(key, lambda x=0, /, y=1, *, z=2: (x, y, z))
     |
 note: This is an unsafe fix and may change runtime behavior
 ```
+
+## Unknown and subclassed dictionaries in conditional expressions
+
+Like `if` statements, conditional expressions are only flagged when the target is known to be a
+`dict`. In a `dict` subclass's own `get`, the rewrite would call itself.
+
+```py
+class Cache(dict):
+    def get(self, key, default=None):
+        return self[key] if key in self else default
+
+
+def lookup(d, key):
+    return d[key] if key in d else 0
+
+
+def lookup_dict(d: dict, key):
+    # snapshot: if-else-block-instead-of-dict-get
+    return d[key] if key in d else 0
+```
+
+```snapshot
+error[SIM401]: Use `d.get(key, 0)` instead of an `if` block
+  --> src/mdtest_snippet.py:12:12
+   |
+12 |     return d[key] if key in d else 0
+   |            ^^^^^^^^^^^^^^^^^^^^^^^^^
+help: Replace with `d.get(key, 0)`
+   |
+11 |     # snapshot: if-else-block-instead-of-dict-get
+   -     return d[key] if key in d else 0
+12 +     return d.get(key, 0)
+   |
+note: This is an unsafe fix and may change runtime behavior
+```
