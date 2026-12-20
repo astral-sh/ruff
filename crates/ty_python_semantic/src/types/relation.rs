@@ -1742,16 +1742,20 @@ impl<'a, 'c, 'db> TypeRelationChecker<'a, 'c, 'db> {
     ) -> ConstraintSet<'db, 'c> {
         let env = self.env;
         self.with_recursion_guard(db, source, Type::Callable(target_callable), || {
-            // For a class literal and a gradual target, only the receiver and return type
-            // matter. Keep the full signature for diagnostics and for `type[T]`, where the
-            // initializer's type parameters can affect the inferred return type.
+            // Even with gradual parameters, checking the return type can require type
+            // variables from `__init__`. For example, a protocol can inspect an attribute
+            // assigned from a generic parameter. Only skip annotations if the target
+            // accepts any return type or expects this same non-generic class.
             if let Type::ClassLiteral(class) = source
                 && self.relation.is_assignability()
                 && self.report_context().is_none()
-                && target_callable
-                    .signatures(db)
-                    .iter()
-                    .all(|signature| signature.parameters().is_fully_gradual())
+                && target_callable.signatures(db).iter().all(|signature| {
+                    let return_ty = signature.return_ty;
+                    signature.parameters().is_fully_gradual()
+                        && (return_ty.is_non_divergent_dynamic()
+                            || return_ty.is_object()
+                            || non_generic_nominal_class(db, env, return_ty) == Some(class))
+                })
             {
                 let constructors = class.into_callable_for_gradual_target(db);
                 return self.check_callables_vs_callable(db, &constructors, target_callable);
