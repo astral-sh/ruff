@@ -263,6 +263,9 @@ pub(crate) struct InlineSnapshotBlock<'s> {
     /// The expected snapshot content.
     pub(crate) expected: &'s str,
 
+    /// The language used for highlighting, or `None` for a plain `snapshot` fence.
+    pub(crate) language: Option<&'s str>,
+
     /// The range of the inline snapshot block, including both fences.
     range: BacktickOffsets,
 }
@@ -820,6 +823,7 @@ where
         let section = self.stack.top();
         let test_name = self.sections[section].title;
 
+        let mut snapshot_language = None;
         if !metadata.is_empty() {
             let attributes = metadata.strip_circumfix('{', '}').context(
                 "Trailing code-block metadata must use the `{...}` attribute-list syntax.",
@@ -832,6 +836,7 @@ where
                         self.snapshot_target = None;
                         return Ok(());
                     }
+                    ("data-mdtest", "\"snapshot\"") => snapshot_language = Some(lang),
                     (TRAILING_NEWLINE, "\"true\"") => trailing_newline = true,
                     (TRAILING_NEWLINE, "\"false\"") => trailing_newline = false,
                     (TRAILING_NEWLINE, _) => {
@@ -860,6 +865,10 @@ where
             }
         }
 
+        if lang == "snapshot" || snapshot_language.is_some() {
+            return self.process_inline_snapshot(code, backtick_offsets, snapshot_language);
+        }
+
         if lang == "toml" && self.explicit_path.is_none() {
             self.snapshot_target = None;
             return self.process_config_block(code);
@@ -868,10 +877,6 @@ where
         if matches!(lang, "ignore" | "pycon") {
             self.snapshot_target = None;
             return Ok(());
-        }
-
-        if lang == "snapshot" {
-            return self.process_inline_snapshot(code, backtick_offsets);
         }
 
         if let Some(explicit_path) = self.explicit_path {
@@ -996,6 +1001,7 @@ where
         &mut self,
         code: &'s str,
         offsets: BacktickOffsets,
+        language: Option<&'s str>,
     ) -> anyhow::Result<()> {
         let Some(index) = self.snapshot_target else {
             let backtick_start = line_number(offsets.start(), self.source);
@@ -1034,6 +1040,7 @@ where
 
         code_block.inline_snapshot_block = Some(InlineSnapshotBlock {
             expected: code,
+            language,
             range: offsets,
         });
 
