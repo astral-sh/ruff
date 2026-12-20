@@ -908,7 +908,7 @@ impl<'db> ClassLiteral<'db> {
     /// calls and for diagnostics that display the constructor.
     pub(super) fn into_callable_for_gradual_target(self, db: &'db dyn Db) -> CallableTypes<'db> {
         let class = self.identity_specialization(db);
-        class.constructor_callable(db, Type::from(class), true)
+        class.constructor_callable(db, Type::from(class), ConstructorMode::GradualTarget)
     }
 
     /// Returns the generic context if this is a generic class.
@@ -1260,6 +1260,13 @@ impl<'db> From<DynamicEnumLiteral<'db>> for ClassLiteral<'db> {
     fn from(literal: DynamicEnumLiteral<'db>) -> Self {
         ClassLiteral::DynamicEnum(literal)
     }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, salsa::SalsaValue)]
+enum ConstructorMode {
+    Full,
+    /// For assignment to `Callable[..., R]`, we can skip some initializer annotations.
+    GradualTarget,
 }
 
 /// Represents a class type, which might be a non-generic class, or a specialization of a generic
@@ -2332,7 +2339,7 @@ impl<'db> ClassType<'db> {
         db: &'db dyn Db,
         receiver: Type<'db>,
     ) -> CallableTypes<'db> {
-        self.constructor_callable(db, receiver, false)
+        self.constructor_callable(db, receiver, ConstructorMode::Full)
     }
 
     #[salsa::tracked(
@@ -2344,7 +2351,7 @@ impl<'db> ClassType<'db> {
         self,
         db: &'db dyn Db,
         receiver: Type<'db>,
-        gradual_parameters: bool,
+        mode: ConstructorMode,
     ) -> CallableTypes<'db> {
         let env = &ProgramEnvironment::from_file(self.class_literal(db).program_file(db));
         // TODO: This mimics a lot of the logic in Type::try_call_from_constructor. Can we
@@ -2439,9 +2446,12 @@ impl<'db> ClassType<'db> {
             dunder_init_function_symbol
         {
             let signature = match ty {
-                Type::FunctionLiteral(init) => {
-                    Some(init.initializer_signature(db, gradual_parameters))
-                }
+                Type::FunctionLiteral(init) => Some(match mode {
+                    ConstructorMode::Full => init.signature(db),
+                    ConstructorMode::GradualTarget => {
+                        init.initializer_signature_for_gradual_target(db)
+                    }
+                }),
                 Type::Callable(callable) => Some(callable.signatures(db)),
                 _ => None,
             };

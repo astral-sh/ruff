@@ -1991,15 +1991,13 @@ impl<'db> FunctionType<'db> {
         }
     }
 
-    /// Returns the initializer signature for a constructor. For `Callable[..., R]`,
-    /// we only need the annotations that can affect receiver binding or inference.
-    pub(super) fn initializer_signature(
+    /// For `Callable[..., R]`, we only need the initializer annotations that can
+    /// affect receiver binding or inference.
+    pub(super) fn initializer_signature_for_gradual_target(
         self,
         db: &'db dyn Db,
-        gradual_parameters: bool,
     ) -> &'db CallableSignature<'db> {
-        if gradual_parameters
-            && let Some(init) = self.unmodified_implementation(db)
+        if let Some(init) = self.unmodified_implementation(db)
             && let Some(signature) = init.initializer_shape(db)
         {
             return signature;
