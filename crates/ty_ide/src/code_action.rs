@@ -966,7 +966,7 @@ mod tests {
 
             let mut buf = String::new();
 
-            let config = DisplayDiagnosticConfig::new("ty").color(false).context(0);
+            let config = DisplayDiagnosticConfig::new("ty").color(false);
 
             for mut action in code_actions(
                 &self.db,

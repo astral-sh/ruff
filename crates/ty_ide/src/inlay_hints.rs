@@ -1748,7 +1748,7 @@ Source with applied edits:
 
             let mut buf = String::new();
 
-            let config = DisplayDiagnosticConfig::new("ty").color(false).context(0);
+            let config = DisplayDiagnosticConfig::new("ty").color(false);
 
             let diag = diagnostic.into_diagnostic();
             let config =

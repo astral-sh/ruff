@@ -122,12 +122,6 @@ fn diagnostic_display_config(tool_name: &'static str) -> DisplayDiagnosticConfig
     DisplayDiagnosticConfig::new(tool_name)
         .color(false)
         .with_fix_applicability(Applicability::DisplayOnly)
-        // Surrounding context in source annotations can be confusing in mdtests,
-        // since you may get to see context from the *subsequent* code block (all
-        // code blocks are merged into a single file). It also leads to a lot of
-        // duplication in general. So we just set it to zero here for concise
-        // and clear snapshots.
-        .context(0)
 }
 
 fn apply_snapshot_filters(rendered: &str) -> std::borrow::Cow<'_, str> {

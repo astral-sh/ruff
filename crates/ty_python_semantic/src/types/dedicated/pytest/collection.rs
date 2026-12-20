@@ -1324,7 +1324,7 @@ mark: MarkGenerator
             })
             .collect::<Vec<_>>();
 
-        FullRenderer::new(db, &DisplayDiagnosticConfig::new("ty").context(0))
+        FullRenderer::new(db, &DisplayDiagnosticConfig::new("ty"))
             .display(&diagnostics)
             .to_string()
             .replace('\\', "/")
