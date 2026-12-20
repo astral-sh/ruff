@@ -5,7 +5,7 @@ use anyhow::{Context, anyhow};
 use camino::Utf8Path;
 
 use mdtest::{
-    DiagnosticAssertions, Fixture, RunOptions, TestContext, TestFile, attempt_test, parser,
+    DiagnosticAssertions, Failure, Fixture, RunOptions, TestContext, TestFile, attempt_test, parser,
 };
 use ruff_db::diagnostic::{Annotation, Diagnostic, Span};
 use ruff_db::files::{File, system_path_to_file};
@@ -43,7 +43,30 @@ pub fn run(
         test_name,
         crate_name,
     };
-    suite.run(&fixture, |test, cx| run_test(&mut db, test, cx))
+    suite.run(&fixture, |test, cx| {
+        // An editor can convert both the input and the expected fix to LF without
+        // causing a snapshot mismatch. Check the input before running the linter.
+        if short_title.ends_with("-crlf.md") {
+            let blocks = test
+                .files()
+                .filter(|file| matches!(file.lang, "py" | "pyi" | "python"))
+                .flat_map(parser::EmbeddedFile::blocks);
+            for (block, code) in blocks {
+                if !code.contains("\r\n")
+                    || code.split("\r\n").any(|line| line.contains(['\r', '\n']))
+                {
+                    cx.fail_block(
+                        block,
+                        &Failure::new(
+                            "Use CRLF line endings in Python blocks in `*-crlf.md` files.",
+                        ),
+                    );
+                    return Ok(());
+                }
+            }
+        }
+        run_test(&mut db, test, cx)
+    })
 }
 
 fn run_test(

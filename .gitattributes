@@ -1,9 +1,9 @@
 * text=auto eol=lf
 
-crates/ruff_linter/resources/test/fixtures/isort/line_ending_crlf.py text eol=crlf
-crates/ruff_linter/resources/test/fixtures/pycodestyle/W605_1.py text eol=crlf
 crates/ruff_linter/resources/test/fixtures/pycodestyle/W391_2.py text eol=crlf
-crates/ruff_linter/resources/test/fixtures/pycodestyle/W391_3.py text eol=crlf
+
+# Preserve literal CRLF in Python inputs and fix previews within LF Markdown.
+crates/ruff_linter/resources/mdtest/*/*-crlf.md -text -eol whitespace=cr-at-eol
 
 # These Markdown files mix LF with literal CRLF inside fenced code blocks.
 crates/ruff_python_formatter/resources/mdtest/line_endings/strings.md -text -eol whitespace=cr-at-eol
@@ -37,6 +37,7 @@ crates/ruff_python_formatter/src/generated.rs -diff linguist-generated=true text
 *.md.snap linguist-language=Markdown
 
 # These tests assert trailing spaces in source or generated fixes.
+crates/ruff_linter/resources/mdtest/flake8-bugbear/mutable-parameter-default-whitespace.md whitespace=-blank-at-eol
 crates/ruff_python_formatter/resources/test/fixtures/black/cases/function.py whitespace=-blank-at-eol
 crates/ruff_linter/src/rules/flake8_pie/snapshots/ruff_linter__rules__flake8_pie__tests__unnecessary-spread_PIE800.py.snap whitespace=-blank-at-eol
 crates/ruff_linter/resources/mdtest/flake8-pie/unnecessary-spread-whitespace.md whitespace=-blank-at-eol
