@@ -14,7 +14,7 @@ ____aaa = (
 )  # c
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____aaa = (
     "aaaaaaaaaaaaaaaaaaaaa"
     "aaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvvvvvv"
@@ -31,7 +31,7 @@ ____aaa = "aaaaaaaaaaaaaaaaaaaaa" "aaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbb
 ____aaa = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvvvvvv"  # c
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____aaa = (
     "aaaaaaaaaaaaaaaaaaaaa"
     "aaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvvvvvv"
@@ -51,7 +51,7 @@ ____aaa = (
 ____aaa = "aaaaaaaaaaaaaaaaaaa" "aaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvv"  # c
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____aaa = (
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvv"  # c
 )
@@ -72,7 +72,7 @@ ____aaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ____aaa = (
     "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaabbbbbbbbbbbbbbbbbbbbbbbbbbbvvvvvvvvvvv"  # c
 )
@@ -92,7 +92,7 @@ a[
 ] = "ccccccccccccccccccccccccccccc" "cccccccccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[
     aaaaaaa,
     b,
@@ -119,7 +119,7 @@ a[
 ] = "ccccccccccccccccccccccccccccc" "ccccccccccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[
     aaaaaaa,
     b,
@@ -141,7 +141,7 @@ a[
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[aaaaaaa, b] = "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
@@ -155,7 +155,7 @@ a[
 ] = "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[aaaaaaa, b] = "ccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
@@ -169,7 +169,7 @@ a[
 ] = "ccccccccccccccccccccccccccccc" "ccccccccccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[aaaaaaa, b] = (
     "ccccccccccccccccccccccccccccc"
     "ccccccccccccccccccccccccccccccccccccccccccc"
@@ -188,7 +188,7 @@ a[
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[
     aaaaaaa, b
 ].bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb = (
@@ -208,7 +208,7 @@ a[
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[
     aaaaaaa, b
 ].bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb = (
@@ -232,7 +232,7 @@ a[
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[aaaaaaa, b] = (
     # test
     "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
@@ -252,7 +252,7 @@ a[
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[aaaaaaa, b] = (
     "cccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccccc"
     # test
@@ -272,7 +272,7 @@ a[
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[aaaaaaa, b] = (
     "ccccccccccccccccccccccccccccccccccccccccc"
     "ccccccccccccccccccccccccccccccccccccccccccc"
@@ -289,7 +289,7 @@ keep the comment beside the value.
 type A[str, int, number] = "Literal[string, int] | None | " "CustomType" "| OtherCustomTypeExcee"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 type A[str, int, number] = (
     "Literal[string, int] | None | CustomType| OtherCustomTypeExcee"  # comment
 )
@@ -305,7 +305,7 @@ type A[str, int, number] = "Literal[string, int] | None | " "CustomTypeeeeeeeeee
 type Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa[stringgggggggggg, inttttttttttttttttttttttt, number] = "Literal[string, int] | None | " "CustomType"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 type A[str, int, number] = (
     "Literal[string, int] | None | "
     "CustomTypeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"
@@ -325,7 +325,7 @@ Even after we put the type parameters on separate lines, the joined string would
 type Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa[stringgggggggggg, inttttttttttttttttttttttt, number] = "Literal[string, int] | None | " "CustomTypeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 type Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaa[
     stringgggggggggg,
     inttttttttttttttttttttttt,
@@ -346,7 +346,7 @@ aaaaaaaaaaa = f"test{
 expression}flat" f"cean beeeeeeee {joined} eeeeeeeeeeeeeeeee" # inline
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaa = f"test{expression}flatcean beeeeeeee {joined} eeeeeeeeeeeeeeeee"  # inline
 ```
 
@@ -365,7 +365,7 @@ joined
 } eeeeeeeeeeeeeeeeeeeeeeeeeeeee" # inline
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaa = (
     f"test{expression}flatcean beeeeeeee {joined} eeeeeeeeeeeeeeeeeeeeeeeeeee"  # inline
 )
@@ -387,7 +387,7 @@ a[
 expression}ccccccccccc" f"cccccccccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[
     aaaaaaa,
     b,
@@ -405,7 +405,7 @@ the newline inside the field makes the value and comment fit after `] =`.
 expression}ccccccccccccccccccccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 [
     aaaaaaa,
     b,
@@ -423,7 +423,7 @@ a[
 expression}cccccccccccccccccccc" f"cccccccccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[
     aaaaaaa,
     b,
@@ -446,7 +446,7 @@ a[
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[aaaaaaa, b] = f"ccccc{expression}ccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
@@ -461,7 +461,7 @@ a[
 expression}ccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[aaaaaaa, b] = f"ccccc{expression}ccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
@@ -476,7 +476,7 @@ a[
 expression}ccccccccccc" "ccccccccccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[aaaaaaa, b] = (
     f"ccccc{expression}ccccccccccc"
     "ccccccccccccccccccccccccccccccccccccccccccc"
@@ -496,7 +496,7 @@ a[
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[
     aaaaaaa, b
 ].bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb = (
@@ -517,7 +517,7 @@ a[
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[
     aaaaaaa, b
 ].bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb = (
@@ -542,7 +542,7 @@ aaaaaaaaaaaaaaaaaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = (
     f"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{
         [
@@ -578,7 +578,7 @@ aaaaa[aaaaaaaaaaa] = (f"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaa[aaaaaaaaaaa] = (
     f"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{
         [
@@ -611,7 +611,7 @@ aaaaaaaaaaaaaaaaaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = (
     f"testeeeeeeeeeeeeeeeeeeeeeeeee{
         [
@@ -633,7 +633,7 @@ aaaaa[aaaaaaaaaaa] = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaa[aaaaaaaaaaa] = (
     f"testeeeeeeeeeeeeeeeeeeeeeeeee{
         [
@@ -654,7 +654,7 @@ aaaaaaaaaaaaaaaaaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = (
     f"testeeeeeeeeeeeeeeeeeeeeeeeee{
     a=}"
@@ -677,7 +677,7 @@ aaaaaaaaaaaaaaaaaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = (
     f"testeeeeeeeeeeeeeeeeeeeeeeeee{a +
     b=}"
@@ -706,7 +706,7 @@ aaaaa[aaaaaaaaaaa] = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaa[aaaaaaaaaaa] = (
     f"testeeeeeeeeeeeeeeeeeeeeeeeee{
     a=}"
@@ -730,7 +730,7 @@ aaaaaaaaaaa = t"test{
 expression}flat" t"cean beeeeeeee {joined} eeeeeeeeeeeeeeeee" # inline
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaa = t"test{expression}flatcean beeeeeeee {joined} eeeeeeeeeeeeeeeee"  # inline
 ```
 
@@ -749,7 +749,7 @@ joined
 } eeeeeeeeeeeeeeeeeeeeeeeeeeeee" # inline
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaa = (
     t"test{expression}flatcean beeeeeeee {joined} eeeeeeeeeeeeeeeeeeeeeeeeeee"  # inline
 )
@@ -771,7 +771,7 @@ a[
 expression}ccccccccccc" t"cccccccccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[
     aaaaaaa,
     b,
@@ -789,7 +789,7 @@ inside the interpolation makes the template and comment fit after `] =`.
 expression}ccccccccccccccccccccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 [
     aaaaaaa,
     b,
@@ -807,7 +807,7 @@ a[
 expression}cccccccccccccccccccc" t"cccccccccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[
     aaaaaaa,
     b,
@@ -830,7 +830,7 @@ a[
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[aaaaaaa, b] = t"ccccc{expression}ccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
@@ -845,7 +845,7 @@ a[
 expression}ccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[aaaaaaa, b] = t"ccccc{expression}ccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
@@ -860,7 +860,7 @@ a[
 expression}ccccccccccc" t"ccccccccccccccccccccccccccccccccccccccccccc"  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[aaaaaaa, b] = (
     t"ccccc{expression}ccccccccccc"
     t"ccccccccccccccccccccccccccccccccccccccccccc"
@@ -880,7 +880,7 @@ a[
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[
     aaaaaaa, b
 ].bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb = (
@@ -901,7 +901,7 @@ a[
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a[
     aaaaaaa, b
 ].bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb = (
@@ -926,7 +926,7 @@ aaaaaaaaaaaaaaaaaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = (
     t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{
         [
@@ -962,7 +962,7 @@ aaaaa[aaaaaaaaaaa] = (t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaa[aaaaaaaaaaa] = (
     t"testeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee{
         [
@@ -995,7 +995,7 @@ aaaaaaaaaaaaaaaaaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = (
     t"testeeeeeeeeeeeeeeeeeeeeeeeee{
         [
@@ -1017,7 +1017,7 @@ aaaaa[aaaaaaaaaaa] = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaa[aaaaaaaaaaa] = (
     t"testeeeeeeeeeeeeeeeeeeeeeeeee{
         [
@@ -1038,7 +1038,7 @@ aaaaaaaaaaaaaaaaaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = (
     t"testeeeeeeeeeeeeeeeeeeeeeeeee{
     a=}"
@@ -1061,7 +1061,7 @@ aaaaaaaaaaaaaaaaaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaaaaaaaaaaaaaaa = (
     t"testeeeeeeeeeeeeeeeeeeeeeeeee{a +
     b=}"
@@ -1090,7 +1090,7 @@ aaaaa[aaaaaaaaaaa] = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaaaa[aaaaaaaaaaa] = (
     t"testeeeeeeeeeeeeeeeeeeeeeeeee{
     a=}"
@@ -1146,7 +1146,7 @@ a = (
 )  # belongs to the assignment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a = (
     r"a"
     r"b"  # belongs to `b`
@@ -1172,7 +1172,7 @@ a = (((
 ))
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a = (
     "a"
     "b"  # belongs to `b`
@@ -1195,7 +1195,7 @@ a = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a = "ab"  # belongs to the f-string expression
 
 a = (
@@ -1214,7 +1214,7 @@ a = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a = (
     "a"
     "b"
@@ -1238,7 +1238,7 @@ a = (10 +
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 logger.error(
     f"Failed to run task {task} for jobwith id {str(job.id)}"  # type: ignore[union-attr]
 )
@@ -1266,7 +1266,7 @@ self._attr_unique_id = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a = 10 + (
     f"Exception in {{call_back_name}} '{msg}'"  # belongs to f-string
 )

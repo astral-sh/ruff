@@ -13,7 +13,7 @@ list_with_parenthesized_elements1 = [
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 list_with_parenthesized_elements1 = [
     # comment leading outer
     (
@@ -45,7 +45,7 @@ list_with_parenthesized_elements5 = [
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 list_with_parenthesized_elements2 = [
     # leading outer
     (1 + 2)
@@ -77,7 +77,7 @@ nested_parentheses1 = (
 ) # k
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 nested_parentheses1 = 1  # i  # j  # k
 ```
 
@@ -99,7 +99,7 @@ nested_parentheses2 = [
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 nested_parentheses2 = [
     (
         1  # i
@@ -124,7 +124,7 @@ nested_parentheses3 = (
 ) # k
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 nested_parentheses3 = (  # a
     # b
     1  # i  # j
@@ -152,7 +152,7 @@ nested_parentheses4 = [
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 nested_parentheses4 = [
     # a
     (  # b
@@ -200,7 +200,7 @@ x = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = (
     # unary comment
     not
@@ -241,7 +241,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     # unary comment
     not
@@ -266,7 +266,7 @@ x = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = (
     # a
     # b

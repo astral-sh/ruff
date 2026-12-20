@@ -77,7 +77,7 @@ def doctest_simple():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_simple():
   """
@@ -144,7 +144,7 @@ def doctest_simple_continued():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_simple_continued():
   """
@@ -227,7 +227,7 @@ def doctest_adjacent():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_adjacent():
   """
@@ -298,7 +298,7 @@ def doctest_last_line():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_last_line():
   """
@@ -359,7 +359,7 @@ def doctest_last_line_continued():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_last_line_continued():
   """
@@ -433,7 +433,7 @@ def doctest_really_last_line():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_really_last_line():
   """
@@ -488,7 +488,7 @@ def doctest_really_last_line_continued():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_really_last_line_continued():
   """
@@ -552,7 +552,7 @@ def doctest_blank_continued():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_blank_continued():
   """
@@ -642,7 +642,7 @@ def doctest_blank_end():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_blank_end():
   """
@@ -730,7 +730,7 @@ def doctest_blank_end_then_some_text():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_blank_end_then_some_text():
   """
@@ -826,7 +826,7 @@ def doctest_with_triple_single():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_with_triple_single():
   """
@@ -886,7 +886,7 @@ def doctest_with_triple_single():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_with_triple_single():
   """
@@ -946,7 +946,7 @@ def doctest_with_triple_escaped_double():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_with_triple_escaped_double():
   """
@@ -1006,7 +1006,7 @@ def doctest_with_triple_inverted():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_with_triple_inverted():
   '''
@@ -1066,7 +1066,7 @@ def doctest_with_triple_inverted_fstring():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_with_triple_inverted_fstring():
   '''
@@ -1133,7 +1133,7 @@ def doctest_nested_doctest_not_formatted():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_nested_doctest_not_formatted():
   '''
@@ -1236,7 +1236,7 @@ def doctest_varying_start_column():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def doctest_varying_start_column():
     """
@@ -1332,7 +1332,7 @@ def doctest_long_lines():
     foo, bar, quux = this_is_a_long_line(lion, giraffe, hippo, zeba, lemur, penguin, monkey)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def doctest_long_lines():
     """
@@ -1547,7 +1547,7 @@ def doctest_skipped_simple():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def doctest_skipped_simple():
   """
@@ -1584,7 +1584,7 @@ def doctest_skipped_simple_continued():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def doctest_skipped_simple_continued():
   """
@@ -1625,7 +1625,7 @@ def doctest_skipped_inconsistent_indent():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def doctest_skipped_inconsistent_indent():
   """
@@ -1665,7 +1665,7 @@ def doctest_skipped_partial_inconsistent_indent():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_skipped_partial_inconsistent_indent():
   """
@@ -1755,7 +1755,7 @@ def doctest_skipped_triple_incorrect():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def doctest_skipped_triple_incorrect():
   """
@@ -1786,7 +1786,7 @@ def doctest_skipped_one_line():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def doctest_skipped_one_line():
   ">>> foo( x )"
@@ -1813,7 +1813,7 @@ def doctest_skipped_fstring():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def doctest_skipped_fstring():
   f"""
@@ -1848,7 +1848,7 @@ def doctest_invalid_skipped_with_triple_double_in_single_quote_string():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def doctest_invalid_skipped_with_triple_double_in_single_quote_string():
   """
@@ -1885,7 +1885,7 @@ def rst_literal_simple():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def rst_literal_simple():
   """
@@ -1958,7 +1958,7 @@ def rst_literal_simple_continued():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def rst_literal_simple_continued():
   """
@@ -2045,7 +2045,7 @@ def rst_literal_second_to_last():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def rst_literal_second_to_last():
   """
@@ -2104,7 +2104,7 @@ def rst_literal_actually_last():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def rst_literal_actually_last():
   """
@@ -2167,7 +2167,7 @@ def rst_literal_with_blank_lines():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def rst_literal_with_blank_lines():
   """
@@ -2282,7 +2282,7 @@ def rst_literal_extra_blanks():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def rst_literal_extra_blanks():
   """
@@ -2375,7 +2375,7 @@ def rst_literal_extra_blanks_at_end():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def rst_literal_extra_blanks_at_end():
   """
@@ -2460,7 +2460,7 @@ def rst_literal_extra_blanks_in_snippet():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def rst_literal_extra_blanks_in_snippet():
   """
@@ -2550,7 +2550,7 @@ def rst_literal_subsequent_line_not_indented():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def rst_literal_subsequent_line_not_indented():
   """
@@ -2647,7 +2647,7 @@ def rst_literal_first_line_indent_uses_tabs_4spaces():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def rst_literal_first_line_indent_uses_tabs_4spaces():
     """
@@ -2731,7 +2731,7 @@ def rst_literal_first_line_indent_uses_tabs_4spaces_multiple():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def rst_literal_first_line_indent_uses_tabs_4spaces_multiple():
     """
@@ -2820,7 +2820,7 @@ def rst_literal_first_line_indent_uses_tabs_8spaces():
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def rst_literal_first_line_indent_uses_tabs_8spaces():
     """
@@ -2904,7 +2904,7 @@ def rst_literal_first_line_indent_uses_tabs_8spaces_multiple():
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def rst_literal_first_line_indent_uses_tabs_8spaces_multiple():
     """
@@ -2993,7 +2993,7 @@ def rst_literal_first_line_tab_second_line_spaces():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def rst_literal_first_line_tab_second_line_spaces():
     """
@@ -3085,7 +3085,7 @@ def rst_literal_odd_indentation():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def rst_literal_odd_indentation():
     """
@@ -3177,7 +3177,7 @@ def rst_literal_lone_colon():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def rst_literal_lone_colon():
   """
@@ -3261,7 +3261,7 @@ def rst_directive_simple():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def rst_directive_simple():
   """
@@ -3332,7 +3332,7 @@ def rst_directive_case_insensitive():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def rst_directive_case_insensitive():
   """
@@ -3404,7 +3404,7 @@ def rst_directive_sourcecode():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def rst_directive_sourcecode():
   """
@@ -3482,7 +3482,7 @@ def rst_directive_options():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def rst_directive_options():
   """
@@ -3586,7 +3586,7 @@ def rst_directive_doctest():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def rst_directive_doctest():
   """
@@ -3660,7 +3660,7 @@ def rst_literal_skipped_first_line_not_indented():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def rst_literal_skipped_first_line_not_indented():
   """
@@ -3699,7 +3699,7 @@ def rst_literal_skipped_first_line_not_indented_then_indented():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def rst_literal_skipped_first_line_not_indented_then_indented():
   """
@@ -3740,7 +3740,7 @@ def rst_literal_skipped_first_line_not_indented_tab():
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces, format-four-spaces, width-60
 def rst_literal_skipped_first_line_not_indented_tab():
     """
@@ -3791,7 +3791,7 @@ def rst_literal_skipped_first_line_not_indented_tab_multiple():
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces, format-four-spaces, width-60
 def rst_literal_skipped_first_line_not_indented_tab_multiple():
     """
@@ -3847,7 +3847,7 @@ def rst_literal_skipped_subsequent_line_not_indented():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def rst_literal_skipped_subsequent_line_not_indented():
   """
@@ -3892,7 +3892,7 @@ def rst_literal_skipped_not_directive():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def rst_literal_skipped_not_directive():
   """
@@ -3933,7 +3933,7 @@ def rst_literal_skipped_possible_false_negative():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def rst_literal_skipped_possible_false_negative():
   """
@@ -3975,7 +3975,7 @@ def rst_literal_skipped_doctest():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def rst_literal_skipped_doctest():
   """
@@ -4016,7 +4016,7 @@ def rst_literal_skipped_markdown():
     pass
 ````
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def rst_literal_skipped_markdown():
   """
@@ -4061,7 +4061,7 @@ def rst_directive_skipped_not_indented():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def rst_directive_skipped_not_indented():
   """
@@ -4100,7 +4100,7 @@ def rst_directive_skipped_wrong_language():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def rst_directive_skipped_wrong_language():
   """
@@ -4139,7 +4139,7 @@ def rst_directive_skipped_doctest():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def rst_directive_skipped_doctest():
   """
@@ -4182,7 +4182,7 @@ def markdown_simple():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- two-spaces
 def markdown_simple():
   """
@@ -4267,7 +4267,7 @@ def markdown_simple_continued():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- two-spaces
 def markdown_simple_continued():
   """
@@ -4369,7 +4369,7 @@ def markdown_unlabeled():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- two-spaces
 def markdown_unlabeled():
   """
@@ -4452,7 +4452,7 @@ def markdown_tildes():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def markdown_tildes():
   """
@@ -4538,7 +4538,7 @@ def markdown_longer_closing_fence():
     pass
 ```````
 
-```````snapshot
+```````py {data-mdtest="snapshot"}
 # --- two-spaces
 def markdown_longer_closing_fence():
   """
@@ -4626,7 +4626,7 @@ def markdown_longer_closing_fence():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- two-spaces
 def markdown_longer_closing_fence():
   """
@@ -4734,7 +4734,7 @@ def markdown_nested_fences():
     pass
 ```````
 
-```````snapshot
+```````py {data-mdtest="snapshot"}
 # --- two-spaces
 def markdown_nested_fences():
   """
@@ -4841,7 +4841,7 @@ def markdown_unclosed_empty_lines():
     pass
 ````
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def markdown_unclosed_empty_lines():
   """
@@ -4911,7 +4911,7 @@ def markdown_second_to_last():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- two-spaces
 def markdown_second_to_last():
   """
@@ -4982,7 +4982,7 @@ def markdown_second_to_last():
     pass
 ````
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def markdown_second_to_last():
   """
@@ -5044,7 +5044,7 @@ def markdown_actually_last():
     pass
 ````
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def markdown_actually_last():
   """
@@ -5109,7 +5109,7 @@ def markdown_unclosed_actually_last():
     pass
 ````
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def markdown_unclosed_actually_last():
   """
@@ -5179,7 +5179,7 @@ def markdown_with_blank_lines():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- two-spaces
 def markdown_with_blank_lines():
   """
@@ -5306,7 +5306,7 @@ def markdown_first_line_indent_uses_tabs_4spaces():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- four-spaces
 def markdown_first_line_indent_uses_tabs_4spaces():
     """
@@ -5404,7 +5404,7 @@ def markdown_first_line_indent_uses_tabs_4spaces_multiple():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- four-spaces
 def markdown_first_line_indent_uses_tabs_4spaces_multiple():
     """
@@ -5507,7 +5507,7 @@ def markdown_first_line_indent_uses_tabs_8spaces():
         pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- four-spaces
 def markdown_first_line_indent_uses_tabs_8spaces():
     """
@@ -5605,7 +5605,7 @@ def markdown_first_line_indent_uses_tabs_8spaces_multiple():
         pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- four-spaces
 def markdown_first_line_indent_uses_tabs_8spaces_multiple():
     """
@@ -5709,7 +5709,7 @@ def markdown_first_line_tab_second_line_spaces():
     pass
 ````
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def markdown_first_line_tab_second_line_spaces():
     """
@@ -5819,7 +5819,7 @@ def markdown_extra_blanks():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- two-spaces
 def markdown_extra_blanks():
   """
@@ -5915,7 +5915,7 @@ def markdown_extra_blanks_in_snippet():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- two-spaces
 def markdown_extra_blanks_in_snippet():
   """
@@ -6024,7 +6024,7 @@ def markdown_weird_closing():
     pass
 ````
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def markdown_weird_closing():
     """
@@ -6158,7 +6158,7 @@ def markdown_over_indented():
     pass
 ````
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def markdown_over_indented():
   """
@@ -6233,7 +6233,7 @@ def markdown_additional_info_string():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- two-spaces
 def markdown_additional_info_string():
   """
@@ -6318,7 +6318,7 @@ def markdown_skipped_unclosed_non_python():
     pass
 ````
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def markdown_skipped_unclosed_non_python():
   """
@@ -6366,7 +6366,7 @@ def markdown_skipped_accidental_closure():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def markdown_skipped_accidental_closure():
   """
@@ -6424,7 +6424,7 @@ cool_stuff( 1 )
     pass
 ````
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces, format-four-spaces, width-60
 def markdown_skipped_unindented_completely():
     """
@@ -6482,7 +6482,7 @@ def markdown_skipped_unindented_somewhat():
     pass
 ````
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def markdown_skipped_unindented_somewhat():
   """
@@ -6529,7 +6529,7 @@ def markdown_skipped_unindented_with_inconsistent_indentation():
     pass
 ````
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def markdown_skipped_unindented_with_inconsistent_indentation():
   """
@@ -6577,7 +6577,7 @@ def markdown_skipped_doctest():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def markdown_skipped_doctest():
   """
@@ -6625,7 +6625,7 @@ def markdown_skipped_rst_literal():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def markdown_skipped_rst_literal():
   """
@@ -6679,7 +6679,7 @@ def markdown_skipped_rst_directive():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- two-spaces, format-two-spaces
 def markdown_skipped_rst_directive():
   """

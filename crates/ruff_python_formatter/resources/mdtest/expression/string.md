@@ -27,7 +27,7 @@ also serves as the module docstring, so we leave a blank line after it.
 '\' test'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 "' test"
 
 '" test'
@@ -46,7 +46,7 @@ escape four quotes either way, so the configured quote style breaks the tie.
 '\' " " \'\' " " \''
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- double
 ...
 "' \" \" '' \" \" '"
@@ -72,7 +72,7 @@ preserve the escaped backslash and use single quotes so that only the apostrophe
 '\\\' ""'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- double
 ...
 "\" ' \" \" ''"
@@ -102,7 +102,7 @@ r"Test"
 R"Test"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- double
 ...
 "Test"
@@ -143,7 +143,7 @@ if True:
         backslashes or newline characters.'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- double
 ...
 "This string will not include \
@@ -168,7 +168,7 @@ String \'
 '''
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ...
 """Multiline
 String \"
@@ -193,7 +193,7 @@ String """
 '''
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ...
 """Multiline
 String ""
@@ -230,7 +230,7 @@ String \"\"\"
 '''
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ...
 """Multiline
 String '"""
@@ -252,7 +252,7 @@ string is longer than the line limit.
 "Let's" "start" "with" "a" "simple" "example" "now repeat after me:" "I am confident" "I am confident" "I am confident" "I am confident" "I am confident"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ...
 "Let'sstartwithasimpleexample"
 
@@ -269,7 +269,7 @@ The apostrophe in `Let's` makes double quotes preferable even with the single qu
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- double
 ...
 (
@@ -326,7 +326,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- double
 if (
     a + "Let's"
@@ -370,7 +370,7 @@ if "Let's" "start" "with" "a" "simple" "example" "now repeat after me:" "I am co
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- double
 if (
     "Let's"
@@ -422,7 +422,7 @@ the intervening comment and keep each trailing comment with its literal.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- double
 ...
 (
@@ -458,7 +458,7 @@ test_particular = [
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- double
 test_particular = [
     # squares
@@ -496,7 +496,7 @@ them lets the dictionary fit on a single line in either quote style.
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- double
 {"key": ([], "abc")}
 
@@ -512,7 +512,7 @@ x = (f"""aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa""" f"""bbbbbbbbbbbbbbbbbbbbbbbbbbb
 x = (b"""aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa""" b"""bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb""")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = (
     """aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"""
     """bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"""
@@ -538,7 +538,7 @@ a = """\\x1F"""
 a = """\\\x1F"""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 trailing_preferred_quote_texts = [''' "''', ''' ""''', ''' """''', ''' """"''']
 
 a = f"""\x1f"""
@@ -560,7 +560,7 @@ prefix when we change the quotes.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- single
 ...
 (
@@ -585,7 +585,7 @@ put every part on its own line, including the two raw strings that started on th
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- double
 ...
 (
@@ -624,7 +624,7 @@ triple-quoted strings remains. We also normalize `fr` to `rf`.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     f"""aaaa{10}aaaaa"""
     rf"""bbbbbbbbbbbbbbbbbbbb"""
@@ -641,7 +641,7 @@ if (
    ) + ["aaaaaaaaaa", "bbbbbbbbbbbbbbbb"]: ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- double
 if (
     r"aaaaaaaaa"
@@ -668,7 +668,7 @@ If the literals already share a line, we keep them together as long as they fit.
 r"aaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbb"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- double
 ...
 (r"aaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbb")
@@ -696,7 +696,7 @@ between the braces, both parts fit on one line.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- double
 (f"aaaa{10}aaaaa" rf"bbbbbbbbbbbbbbbbbbbb")
 
@@ -718,7 +718,7 @@ preferred style is single.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (f"""aaaa{10}aaaaa""" rf"""bbbbbbbbbbbbbbbbbbbb""")
 ```
 
@@ -735,7 +735,7 @@ def docstring():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- single
 def docstring():
     (
@@ -759,7 +759,7 @@ def docstring_flat_overlong():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- double
 def docstring_flat():
     r"aaaaaaaaa" r"bbbbbbbbbbbbbbbbbbbb"

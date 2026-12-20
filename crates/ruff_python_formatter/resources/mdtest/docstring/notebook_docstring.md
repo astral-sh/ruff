@@ -22,7 +22,7 @@ it as an ordinary string.
 "another normal string"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- notebook
 """
     This looks like a docstring but is not in a notebook because notebooks can't be imported as a module.

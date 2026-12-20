@@ -10,7 +10,7 @@ func(  # comment
 [1, 2, 3,])
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 func(
     [
@@ -56,7 +56,7 @@ func([1, 2, 3,]  # comment
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 func(
     # comment
     [
@@ -88,7 +88,7 @@ func([  # comment
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 func(
     [
@@ -140,7 +140,7 @@ func(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 func(
     (
@@ -185,7 +185,7 @@ func([(x, y,) for (x, y) in z])
 func({1: 2, 3: 4, 5: 6,})
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 func(
     [
@@ -231,7 +231,7 @@ forces the list onto the next line.
     [1, 2, 3,])
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 (
     [
@@ -281,7 +281,7 @@ foo(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 (
     [  # comment
@@ -324,7 +324,7 @@ foo(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 foo(
     # comment
     *[
@@ -345,7 +345,7 @@ foo(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- preview
 foo(**[
     a_long_function_name(a_long_variable_name)
@@ -366,7 +366,7 @@ foo(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 foo(
     # comment
     **[
@@ -385,7 +385,7 @@ func([1, 2, 3,], bar)
 func([(x, y,) for (x, y) in z], bar)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 func(
     [
         1,
@@ -420,7 +420,7 @@ func([
 ])
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 func(
     [
@@ -447,7 +447,7 @@ func([
 ])
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 func(
     [
@@ -475,7 +475,7 @@ func([
 ])
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 func(
     [
@@ -502,7 +502,7 @@ func([
 ])
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 func(
     [
@@ -527,7 +527,7 @@ func([  # comment
 ])
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 func(
     [  # comment

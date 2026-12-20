@@ -15,7 +15,7 @@ The input contains four spaces. Removing them leaves an empty file.
     
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ```
 
 ## An empty selection in an empty file
@@ -26,7 +26,7 @@ Removing the selection markers leaves a zero-length file.
 <RANGE_START><RANGE_END>
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ```
 
 ## An empty selection at the end of a line
@@ -38,6 +38,6 @@ unterminated.
 a + b<RANGE_START><RANGE_END>
 ```
 
-```snapshot {data-mdtest-trailing-newline="false"}
+```py {data-mdtest="snapshot" data-mdtest-trailing-newline="false"}
 a + b
 ```

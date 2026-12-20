@@ -15,7 +15,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 y = 1
 
 if (
@@ -49,7 +49,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     # 1
     x  # 2
@@ -83,7 +83,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     # 1
     x  # 2
@@ -112,7 +112,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     # 1
     x  # 2
@@ -138,7 +138,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     x  # 2
     :=  # 3
@@ -158,7 +158,7 @@ f(x:=y, z=True)
 assert (x := 1)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 y0 = (y1 := f(x))
 
 f(x := y, z=True)

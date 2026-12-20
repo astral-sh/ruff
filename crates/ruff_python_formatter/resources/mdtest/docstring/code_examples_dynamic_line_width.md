@@ -56,7 +56,7 @@ def simple():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- four-spaces
 def simple():
     """
@@ -296,7 +296,7 @@ def repeated():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- four-spaces
 def repeated():
     """
@@ -1063,7 +1063,7 @@ def barely_exceeds_limit():
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- four-spaces
 def barely_exceeds_limit():
     """
@@ -1246,7 +1246,7 @@ class Abcdefghijklmopqrstuvwxyz(Abc, Def, Ghi, Jkl, Mno, Pqr, Stu, Vwx, Yz, A1, 
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- four-spaces
 def unindented():
     """
@@ -1425,7 +1425,7 @@ class Abcdefghijklmopqrstuvwxyz(Abc, Def, Ghi, Jkl, Mno, Pqr, Stu, Vwx, Yz, A1, 
     pass
 ````
 
-````snapshot
+````py {data-mdtest="snapshot"}
 # --- four-spaces
 def unindented_barely_exceeds_limit():
     """
@@ -1610,7 +1610,7 @@ def doctest_extra_indent1():
     """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_extra_indent1():
   """
@@ -1697,7 +1697,7 @@ class DoctestExtraIndent2:
         """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces (preview)
 class DoctestExtraIndent2:
     def example2():
@@ -1798,7 +1798,7 @@ def doctest_extra_indent3():
     """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def doctest_extra_indent3():
   """
@@ -1856,7 +1856,7 @@ def length_doctest():
     """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces (stable)
 def length_doctest():
     """Get the length of the given list of numbers.
@@ -2110,7 +2110,7 @@ def length_doctest_underindent():
     """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces (stable)
 def length_doctest_underindent():
     """Get the length of the given list of numbers.
@@ -2366,7 +2366,7 @@ def length_markdown():
     """
 ````
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces (stable)
 def length_markdown():
     """Get the length of the given list of numbers.
@@ -2635,7 +2635,7 @@ def length_rst():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces (stable)
 def length_rst():
     """
@@ -2842,7 +2842,7 @@ def length_rst_in_section():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces (stable)
 def length_rst_in_section():
     """

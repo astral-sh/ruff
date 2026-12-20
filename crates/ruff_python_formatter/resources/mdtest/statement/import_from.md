@@ -35,7 +35,7 @@ from a import (  # comment
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 from a import aksjdhflsakhdflkjsadlfajkslhf
 from a import (
     aksjdhflsakhdflkjsadlfajkslhf,
@@ -99,7 +99,7 @@ from a import \
 from tqdm .  auto import tqdm
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 from a import (
     bar,
     bar,

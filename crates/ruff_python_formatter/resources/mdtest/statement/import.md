@@ -20,7 +20,7 @@ from foo\
 import tqdm  . tqdm
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 from a import (
     aksjdhflsakhdflkjsadlfajkslhfdkjsaldajlahflashdfljahlfksajlhfajfjfsaahflakjslhdfkjalhdskjfa,
 )
@@ -70,7 +70,7 @@ import sys
 x = 1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 import os
 import sys
 
@@ -112,7 +112,7 @@ def func():
     x = 1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def func():
     import os
     import sys
@@ -147,7 +147,7 @@ def func():
     x = 1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def func():
     import os
     import sys

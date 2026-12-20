@@ -77,7 +77,7 @@ def test_return_multiline_string_type_annotation(a) -> """str
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test_return_multiline_string_type_annotation(
     a,
 ) -> """str
@@ -96,7 +96,7 @@ def test_return_multiline_string_binary_expression_return_type_annotation(a) -> 
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test_return_multiline_string_binary_expression_return_type_annotation(
     a,
 ) -> (
@@ -118,7 +118,7 @@ def test_implicit_concatenated_string_return_type(a) -> "str" "bbbbbbbbbbbbbbbb"
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test_implicit_concatenated_string_return_type(a) -> "strbbbbbbbbbbbbbbbb":
     pass
 ```
@@ -133,7 +133,7 @@ def test_overlong_implicit_concatenated_string_return_type(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test_overlong_implicit_concatenated_string_return_type(
     a,
 ) -> "liiiiiiiiiiiisssssst[str]bbbbbbbbbbbbbbbb":
@@ -171,7 +171,7 @@ def parameters_overlong_subscript_return_type_with_single_element(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def parameters_overlong_subscript_return_type_with_single_element(
     a,
 ) -> list[xxxxxxxxxxxxxxxxxxxxx]:
@@ -189,7 +189,7 @@ def parameters_subscript_return_type_multiple_elements(a) -> list[
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def parameters_subscript_return_type_multiple_elements(
     a,
 ) -> list[
@@ -209,7 +209,7 @@ def parameters_subscript_return_type_multiple_overlong_elements(a) -> list[
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def parameters_subscript_return_type_multiple_overlong_elements(
     a,
 ) -> list[
@@ -232,7 +232,7 @@ def parameters_subscriptreturn_type_with_overlong_value_(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def parameters_subscriptreturn_type_with_overlong_value_(
     a,
 ) -> liiiiiiiiiiiiiiiiiiiiist[
@@ -253,7 +253,7 @@ def parameters_overlong_subscript_return_type_with_overlong_single_element(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def parameters_overlong_subscript_return_type_with_overlong_single_element(
     a,
 ) -> list[
@@ -295,7 +295,7 @@ def a():
                                                                                     ]: ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def a():
     def b():
         def c():
@@ -338,7 +338,7 @@ def parameters_subscriptreturn_type_with_overlong_value_(a) -> liiiiiiiiiiiiiiii
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def parameters_subscriptreturn_type_with_overlong_value_(
     a,
 ) -> liiiiiiiiiiiiiiiiiiiiist[

@@ -11,7 +11,7 @@ class Top2:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Top1:
     pass
 
@@ -36,7 +36,7 @@ class Top:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Top:
     class Ellipsis: ...
 
@@ -66,7 +66,7 @@ class Top:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Top:
     class TrailingComment:
         pass
@@ -98,7 +98,7 @@ class Top:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Top:
     class TrailingCommentWithMultipleBlankLines:
         pass
@@ -132,7 +132,7 @@ class Top:
     class Ellipsis: ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Top:
     @decorator
     class Ellipsis: ...
@@ -150,7 +150,7 @@ class Top:
     class Ellipsis: ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Top:
     @decorator
     class Ellipsis: ...
@@ -171,7 +171,7 @@ class Top:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Top:
     @decorator
     class Ellipsis: ...
@@ -197,7 +197,7 @@ class Top:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Top:
     class Foo:
         pass
@@ -220,7 +220,7 @@ class Top:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Top:
     class Nested11:
         class Nested12:
@@ -243,7 +243,7 @@ class Top:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Top:
     class Nested11:
         class Nested12:
@@ -269,7 +269,7 @@ class Top:
     # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Top:
     class Nested11:
         class Nested12:
@@ -294,7 +294,7 @@ class Top2:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Top1:
     class Nested:
         pass
@@ -314,7 +314,7 @@ class Top2:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Top1:
     class Nested:
         pass
@@ -336,7 +336,7 @@ class Top2:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Top1:
     class Nested:
         pass
@@ -360,7 +360,7 @@ else:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if foo:
     class Nested1:
         pass
@@ -390,7 +390,7 @@ else:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if foo:
     class Nested1:
         pass
@@ -420,7 +420,7 @@ if top2:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if top1:
     class Nested:
         pass
@@ -441,7 +441,7 @@ if top2:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if top1:
     class Nested:
         pass
@@ -462,7 +462,7 @@ if top2:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if top1:
     class Nested:
         pass
@@ -487,7 +487,7 @@ except:
 foo = 1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 try:
     class Try:
         pass
@@ -517,7 +517,7 @@ match foo:
 foo = 1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match foo:
     case 1:
         class Nested:
@@ -564,7 +564,7 @@ class Top:
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Top:
     class Nested1:
         class Nested12:

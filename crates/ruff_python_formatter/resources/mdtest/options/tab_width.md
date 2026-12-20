@@ -29,7 +29,7 @@ the first two break at width eight.
 (1 + "	012345678901234567890123456789012345678901234567890123456789012345678901")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four
 # Fits with tab width 2
 (

@@ -15,7 +15,7 @@ result = await (self.request(
 ))
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 result = await self.request(
     f"/applications/{int(application_id)}/guilds/{int(scope)}/commands/{int(command_id)}/permissions"
 )
@@ -34,7 +34,7 @@ result = await (1 + f(1, 2, 3,))
 result = (await (1 + f(1, 2, 3,)))
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 result = await (
     1
     + f(
@@ -72,7 +72,7 @@ await (foo.bar)
 await foo['bar']
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 await foo
 await foo
 await foo()
@@ -108,7 +108,7 @@ await (yield foo)
 await (not foo)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 await foo["bar"]
 await 1
 await 1
@@ -142,7 +142,7 @@ await (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 await 1, 2, 3
 await (1, 2, 3)
 await (  # comment
@@ -166,7 +166,7 @@ test_data = await (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- preview
 test_data = await (
     Stream

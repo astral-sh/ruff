@@ -32,7 +32,7 @@ assert (  # b 3
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 raise (  # b 1a
 )
 raise b1b from (  # b 1b
@@ -62,7 +62,7 @@ async def h():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def g():
     """Statements that are only allowed in function bodies"""
     return (  # c 1
@@ -96,7 +96,7 @@ while (  # d 4
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 with (  # d 1
 ):
     pass
@@ -146,7 +146,7 @@ def e2() -> (  # e 2
 ): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def e1(  # e 1
 ):
     pass
@@ -176,7 +176,7 @@ f3 = {  # f3
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class E3:  # e 3
     pass
 

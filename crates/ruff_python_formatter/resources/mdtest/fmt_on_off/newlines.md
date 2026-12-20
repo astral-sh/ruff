@@ -11,7 +11,7 @@ x = 1
 # fmt: on
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def func():
     pass
 
@@ -62,7 +62,7 @@ def func():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # fmt: off
 def func():
     pass

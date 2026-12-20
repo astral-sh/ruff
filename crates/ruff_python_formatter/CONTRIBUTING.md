@@ -84,8 +84,13 @@ Give each scenario a heading and explain what determines the layout. If the curr
 known limitation, say what should change.
 Keep that explanation outside the Python block so it can't affect comment placement or line breaks.
 
-Ruff formats each `py` or `pyi` block independently, even under the same heading.
-In [comments.md](resources/mdtest/comments.md), the first block has a `snapshot` showing the
+Ruff formats each `py` or `pyi` input block independently, even under the same heading.
+The generated output uses a `py {data-mdtest="snapshot"}` fence so Markdown can highlight it
+as Python. The attribute marks it as the expected output of the preceding example. A plain
+`snapshot` fence works too. If any case reports new unsupported syntax errors, the runner uses
+the plain fence for the whole snapshot so the diagnostic stays readable.
+
+In [comments.md](resources/mdtest/comments.md), the first block has a snapshot showing the
 space Ruff inserts after `#`. The second block has no snapshot because Ruff preserves prefixes
 like `#!`. **Only include a snapshot when the output differs from the input.** Updating
 snapshots removes any that repeat the input.

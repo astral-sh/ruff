@@ -22,7 +22,7 @@ def doctest_line_ending():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def doctest_line_ending():
     """
     Do cool stuff.

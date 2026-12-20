@@ -42,7 +42,7 @@ def foo():
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 l = [1, 2, 3, 4]
 
 

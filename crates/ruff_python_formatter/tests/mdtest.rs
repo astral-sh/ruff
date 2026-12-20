@@ -76,10 +76,12 @@ fn check_example(
     snapshot: SnapshotEntry<'_>,
 ) -> Result<(), Failure> {
     let output = format_cases(path, input, cases)?;
-    let result = if output == input {
+    let result = if output.text == input {
         snapshot.assert_absent()
+    } else if output.has_diagnostics {
+        snapshot.assert_matches(&output.text)
     } else {
-        snapshot.assert_matches(&output)
+        snapshot.with_language("py").assert_matches(&output.text)
     };
     result.map_err(|error| match error {
         SnapshotError::Missing(missing) => missing.diff_from(input),
@@ -88,12 +90,19 @@ fn check_example(
     })
 }
 
+/// The formatted text for one or more cases, including any diagnostics shown below the code.
+#[derive(PartialEq, Eq, Hash)]
+struct FormattedOutput {
+    text: String,
+    has_diagnostics: bool,
+}
+
 fn format_cases(
     path: &Utf8Path,
     input: &str,
     cases: &[ResolvedCase<'_>],
-) -> Result<String, Failure> {
-    let mut outputs = IndexMap::<String, Vec<Cow<'_, str>>>::new();
+) -> Result<FormattedOutput, Failure> {
+    let mut outputs = IndexMap::<FormattedOutput, Vec<Cow<'_, str>>>::new();
     for case in cases {
         let output = format_example(path, input, &case.options, case.name)?;
         if case.compare_preview {
@@ -126,11 +135,17 @@ fn format_cases(
         return Ok(output);
     }
 
-    outputs.shift_remove(input);
-    Ok(outputs
+    // All cases share a single fence, even if only one includes diagnostics.
+    let has_diagnostics = outputs.keys().any(|output| output.has_diagnostics);
+    let text = outputs
         .into_iter()
-        .map(|(output, names)| format!("# --- {}\n{output}", names.join(", ")))
-        .join("\n"))
+        .filter(|(output, _)| output.text != input)
+        .map(|(output, names)| format!("# --- {}\n{}", names.join(", "), output.text))
+        .join("\n");
+    Ok(FormattedOutput {
+        text,
+        has_diagnostics,
+    })
 }
 
 fn mode_label(name: Option<&str>, mode: PreviewMode) -> Cow<'static, str> {
@@ -163,7 +178,7 @@ fn format_example(
     source: &str,
     options: &PyFormatOptions,
     name: Option<&str>,
-) -> Result<String, Failure> {
+) -> Result<FormattedOutput, Failure> {
     let (mut output, errors) = catch_unwind(|| format_file(source, options, path))
         .map_err(|panic| anyhow::anyhow!("{panic}"))
         .flatten()
@@ -171,11 +186,15 @@ fn format_example(
             let label = mode_label(name, options.preview());
             Failure::new(format_args!("Case `{label}`: {error}"))
         })?;
-    if !errors.is_empty() {
+    let has_diagnostics = !errors.is_empty();
+    if has_diagnostics {
         output.push_str("\nNew unsupported syntax errors\n");
         output.push_str(&render_errors(&errors));
     }
-    Ok(output)
+    Ok(FormattedOutput {
+        text: output,
+        has_diagnostics,
+    })
 }
 
 fn format_file(

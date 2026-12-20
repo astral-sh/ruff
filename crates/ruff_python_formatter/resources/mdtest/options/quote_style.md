@@ -32,7 +32,7 @@ rf'rf single'
 rf"rf double"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- single
 "single"  # this string is treated as a docstring
 
@@ -92,7 +92,7 @@ r'''r single triple'''
 r"""r double triple"""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- single
 b'b single'
 b'b double'
@@ -145,7 +145,7 @@ rf'''rf single triple'''
 rf"""rf double triple"""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- single, double
 f"""f single triple"""
 f"""f double triple"""
@@ -182,7 +182,7 @@ br"""br double triple"""
 "double1" "double2"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- single
 b"""b single triple"""
 b"""b double triple"""
@@ -242,7 +242,7 @@ def docstring_single():
     'single'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- single, double
 def docstring_single_triple():
     """single triple"""

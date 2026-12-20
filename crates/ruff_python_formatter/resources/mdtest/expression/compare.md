@@ -32,7 +32,7 @@ beside `a`, leaving `== b` together.
  )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     a
     ==
@@ -92,7 +92,7 @@ tuples have to meet on the same line.
 ((name, description, self_default, self_selected, self_auto_generated, self_parameters, self_meta_data, self_schedule) == (name, description, other_default, othr_selected, othr_auto_generated, othr_parameters, othr_meta_data, othr_schedule))
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     name,
     description,
@@ -186,7 +186,7 @@ ct_match = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ct_match = {aaaaaaaaaaaaaaaa} == self.get_content_type(
     obj=rel_obj, using=instance._state.db
 ).id
@@ -228,7 +228,7 @@ ct_match = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ct_match = {aaaaaaaaaaaaaaaa} == self.get_content_type(
     obj=rel_obj, using=instance._state.db
 )[id]
@@ -249,7 +249,7 @@ ct_match = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ct_match = (
     aaaaaaaaaaact_id
     == self.get_content_type[obj, rel_obj, using, instance._state.db].id
@@ -269,7 +269,7 @@ ct_match = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ct_match = {aaaaaaaaaaaaaaaa} == self.get_content_type[
     obj, rel_obj, using, instance._state.db
 ].id
@@ -295,7 +295,7 @@ c = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 c = (
     1  # 1
     >
@@ -318,7 +318,7 @@ assert (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 assert (
     "One or more packages has an associated PGP signature; these will "
     "be silently ignored by the index" in caplog.messages
@@ -339,7 +339,7 @@ between the strings and keep the comparisons on the first and last lines.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     b < c > d < f"aaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
     "bbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
@@ -362,7 +362,7 @@ c = (a *
      )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 c = (
     a >
     # test leading binary comment
@@ -394,7 +394,7 @@ c = (a
      )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 c = (
     a  # test trailing comment
     > "a"
@@ -419,7 +419,7 @@ c = (a
      )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 c = (
     a > "a"
     "b"  # test trailing binary comment
@@ -443,7 +443,7 @@ c = (a *
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 c = (
     a >
     # test leading binary comment

@@ -22,7 +22,7 @@ x = a.b.c.d().e()
 x = a.b.c().d.e().f.g()
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 x = a.b()
 
@@ -74,7 +74,7 @@ x = a()[0]().b().c()
 x = a.b()[0].c.d()[1]().e
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 x = (
     a()[
@@ -130,7 +130,7 @@ x = (a.b()).d.e()
 x = (a.b().d).e()
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = (
     a
 ).b()

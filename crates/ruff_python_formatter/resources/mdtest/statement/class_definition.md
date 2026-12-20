@@ -20,7 +20,7 @@ class Test(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # comment
 
 
@@ -61,7 +61,7 @@ class Test( # trailing class comment
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Test(  # trailing class comment
     Aaaaaaaaaaaaaaaaa,  # trailing comment
     # in between comment
@@ -87,7 +87,7 @@ class Test(aaaaaaaaaaaaaaa + bbbbbbbbbbbbbbbbbbbbbb + cccccccccccccccccccccccc +
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Test((Aaaa)): ...
 
 
@@ -113,7 +113,7 @@ class TestTrailingComment1(Aaaa): # trailing comment
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Test(
     aaaaaaaaaaaaaaa
     + bbbbbbbbbbbbbbbbbbbbbb * cccccccccccccccccccccccc
@@ -145,7 +145,7 @@ class TestTrailingComment4[T](A): # trailing comment
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class TestTrailingComment2:  # trailing comment
     pass
 
@@ -188,7 +188,7 @@ class Test:
     x = 1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Test:
     """Docstring"""
 
@@ -224,7 +224,7 @@ class Test:
     """Docstring"""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Test:
     """Docstring"""
 
@@ -258,7 +258,7 @@ class Test:
     x = 1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Test:
     """Docstring"""
 
@@ -287,7 +287,7 @@ class C(  # comment
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class C:  # comment
     pass
 
@@ -320,7 +320,7 @@ class C(  # comment
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class C:  # comment
     pass
 
@@ -353,7 +353,7 @@ class AltCLIPOutput(ModelOutput):
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 @dataclass
 # Copied from transformers.models.clip.modeling_clip.CLIPOutput with CLIP->AltCLIP
 class AltCLIPOutput(ModelOutput): ...
@@ -377,7 +377,7 @@ class AltCLIPOutput(
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 @dataclass
 class AltCLIPOutput: ...  # Copied from transformers.models.clip.modeling_clip.CLIPOutput with CLIP->AltCLIP
 
@@ -402,7 +402,7 @@ class TestTypeParams[Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, *Bbbbbbbbbbbbbbbbbbbbbbbb
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class TestTypeParams[
     Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
     Bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb,
@@ -431,7 +431,7 @@ class TestTypeParams[*Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class TestTypeParams[
     Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 ]:
@@ -456,7 +456,7 @@ class TestTypeParams[**P, *Ts, T]:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class TestTypeParams[
     **Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 ]:
@@ -486,7 +486,7 @@ class TestTypeParams[ # trailing bracket comment
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class TestTypeParams[  # trailing bracket comment
     # leading comment
     A,
@@ -513,7 +513,7 @@ class TestTypeParams[Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class TestTypeParams[
     Aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 ](B, C, D):
@@ -572,7 +572,7 @@ class Foo1: ...
 class Foo2(Foo1): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 @decorator
 # comment
 class Foo1: ...
@@ -595,7 +595,7 @@ class Foo3[T]: ...
 class Foo4: ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 @decorator
 # comment
 class Foo3[T]: ...

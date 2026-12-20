@@ -27,7 +27,7 @@ raise OsError(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 raise OsError(
     "sökdjffffsldkfjlhsakfjhalsökafhsöfdahsödfjösaaksjdllllllllllllll"
 ) from a.aaaaa(
@@ -67,7 +67,7 @@ raise OsError("") from (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- preview
 raise OsError("") from (
     Blog.objects
@@ -100,7 +100,7 @@ raise OsError("sökdjffffsldkfjlhsakfjhalsökafhsöfdahsödfjösaaksjdllllllllll
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- preview
 raise OsError("sökdjffffsldkfjlhsakfjhalsökafhsöfdahsödfjösaaksjdllllllllllllll") from (
     Blog.objects
@@ -131,7 +131,7 @@ b1 = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- preview
 b1 = (
     session
@@ -158,7 +158,7 @@ b2 = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- preview
 b2 = (
     Blog.objects
@@ -194,7 +194,7 @@ c1 = (
 ).all()
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- preview
 c1 = (
     Blog.objects.filter(
@@ -228,7 +228,7 @@ d13 = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 d11 = x.e().e().e()  #
 d12 = x.e().e().e()  #
@@ -265,7 +265,7 @@ d3 = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- preview
 d2 = (
     x.e().esadjkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkkfsdddd()  #
@@ -296,7 +296,7 @@ f4 = (a)(b).c(1,)
 f5 = (a.b()).c(1,)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 e1 = (1 + 2).w().t()
 e2 = (1 + 2)().w().t()
 e3 = (1 + 2)[1].w().t()
@@ -411,7 +411,7 @@ keeping `.sum()` on the next line.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     (df1_aaaaaaaaaaaa.merge())
     .groupby(
@@ -434,7 +434,7 @@ expands `groupby` outside those parentheses.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     (  # foo
         df1_aaaaaaaaaaaa.merge()
@@ -459,7 +459,7 @@ after the closing parenthesis.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     (
         df1_aaaaaaaaaaaa.merge().groupby(
@@ -483,7 +483,7 @@ and `.bar()` start on their own lines.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     (
         df1_aaaaaaaaaaaa.merge().groupby(
@@ -509,7 +509,7 @@ break before `.merge()`. The lone `.sum()` stays beside the closing parenthesis.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 (
     (
@@ -549,7 +549,7 @@ than `.sum()` and `.baz()`.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 (
     (
@@ -618,7 +618,7 @@ expr = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- preview
 expr = (
     pl
@@ -666,7 +666,7 @@ def indentation_matching_for_loop_in_preview():
            )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 def indentation_matching_for_loop_in_preview():
     if make_this:
@@ -708,7 +708,7 @@ def indentation_matching_walrus_in_preview():
                     return
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 def indentation_matching_walrus_in_preview():
     if make_this:
@@ -754,7 +754,7 @@ chain so we can split it before the dots.
 x = (aaaaaaaaaaaaaaaaaaaaaa).bbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccc().dddddddddddddddddddddddd().eeeeeeeeeeee
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = (
     (aaaaaaaaaaaaaaaaaaaaaa)
     .bbbbbbbbbbbbbbbbbbb.cccccccccccccccccccccccc()

@@ -103,7 +103,7 @@ if not (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if not (
     isinstance(aaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbb)
     or numpy
@@ -132,7 +132,7 @@ if not (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if not (
     isinstance(aaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbb)
     and numpy
@@ -172,7 +172,7 @@ if not (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if not (
     isinstance(aaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbb)
     or (
@@ -206,7 +206,7 @@ def test():
     )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test():
     return isinstance(other, Mapping) and {k.lower(): v for k, v in self.items()} == {
         k.lower(): v for k, v in other.items()
@@ -264,7 +264,7 @@ if True:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True:
     if (
         reference_field_name is None
@@ -327,7 +327,7 @@ if (self._proc is not None
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     self._proc is not None
     # has the child process finished?
@@ -352,7 +352,7 @@ if (self._proc
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     self._proc
     # has the child process finished?

@@ -24,7 +24,7 @@ class Store(expr_context): ...
 class Foo(Bar): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class A:
     def __init__(self):
         pass
@@ -82,7 +82,7 @@ def quuz():
     """Some docstring."""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Baz(Qux):
     def __init__(self):
         pass

@@ -18,7 +18,7 @@ last comprehension we can put `for c in e` back on one line. All four trailing c
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 [i for i in []]
 
 [
@@ -60,7 +60,7 @@ preserve the comments on both filters in source order.
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 [
     # above a
     a  # a
@@ -101,7 +101,7 @@ We break the element before `+`, the target inside its nested list and the first
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 [
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -130,7 +130,7 @@ selected_choices = [
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 selected_choices = [
     str(v) for v in value if str(v) not in self.choices.field.empty_values
 ]
@@ -156,7 +156,7 @@ a = [
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 [
     i
     for i in (
@@ -190,7 +190,7 @@ a = [
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a = [
     [
         1,
@@ -233,7 +233,7 @@ both cases we also give the `if` clause its own line.
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 [
     f(
         x,
@@ -270,7 +270,7 @@ comprehension, joining `in` and `b` brings both trailing comments onto the same 
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 [
     x
     for (
@@ -367,7 +367,7 @@ y = [
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 y = [
     a
     for
@@ -392,7 +392,7 @@ y = [
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 y = [
     a
     for (
@@ -427,7 +427,7 @@ y = [
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 y = [
     a
     for

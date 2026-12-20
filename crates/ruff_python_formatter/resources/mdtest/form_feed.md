@@ -12,7 +12,7 @@ else:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if symbol is not None:
     request["market"] = market["id"]
     #             "remaining_volume": "0.0",

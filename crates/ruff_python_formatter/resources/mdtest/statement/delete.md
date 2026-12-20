@@ -25,7 +25,7 @@ del (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 del (
     a,
     a,
@@ -164,7 +164,7 @@ del x, aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, b, c, d  # De
 # Ready to delete
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # NOTE: This shouldn't format. See https://github.com/astral-sh/ruff/issues/5630.
 # Delete something
 del (

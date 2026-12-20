@@ -84,7 +84,7 @@ def test_return_multiline_string_binary_expression_return_type_annotation() -> "
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test_return_multiline_string_binary_expression_return_type_annotation() -> (
     """str
     | list[str]
@@ -104,7 +104,7 @@ def test_implicit_concatenated_string_return_type() -> "str" "bbbbbbbbbbbbbbbb":
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test_implicit_concatenated_string_return_type() -> "strbbbbbbbbbbbbbbbb":
     pass
 ```
@@ -119,7 +119,7 @@ def test_overlong_implicit_concatenated_string_return_type() -> (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test_overlong_implicit_concatenated_string_return_type() -> (
     "liiiiiiiiiiiisssssst[str]bbbbbbbbbbbbbbbb"
 ):
@@ -158,7 +158,7 @@ def no_parameters_overlong_subscript_return_type_with_single_element() -> (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def no_parameters_overlong_subscript_return_type_with_single_element() -> list[
     xxxxxxxxxxxxxxxxxxxxx
 ]:
@@ -176,7 +176,7 @@ def no_parameters_subscript_return_type_multiple_elements() -> list[
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def no_parameters_subscript_return_type_multiple_elements() -> list[
     xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx, xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ]:
@@ -194,7 +194,7 @@ def no_parameters_subscript_return_type_multiple_overlong_elements() -> list[
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def no_parameters_subscript_return_type_multiple_overlong_elements() -> list[
     xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx,
     xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx,
@@ -215,7 +215,7 @@ def no_parameters_subscriptreturn_type_with_overlong_value_() -> (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def no_parameters_subscriptreturn_type_with_overlong_value_() -> (
     liiiiiiiiiiiiiiiiiiiiist[
         xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx,
@@ -237,7 +237,7 @@ def no_parameters_overlong_subscript_return_type_with_overlong_single_element() 
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def no_parameters_overlong_subscript_return_type_with_overlong_single_element() -> list[
     xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ]:
@@ -269,7 +269,7 @@ def f() -> [
 ]: pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f() -> [
     a,
     b,

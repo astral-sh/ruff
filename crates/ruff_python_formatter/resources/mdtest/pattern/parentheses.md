@@ -131,7 +131,7 @@ match x:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match x:
     case (
         averyLongIdentifierThatGetsParenthesizedOnceItExceedsTheConfiguredLineWidthFitsParenthesized
@@ -158,7 +158,7 @@ match x:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match x:
     case (
         "an implicit concatenated"
@@ -245,7 +245,7 @@ match x:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match x:
     case [
         aaaaaa,
@@ -270,7 +270,7 @@ match x:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match x:
     case (
         aaaaaa,
@@ -295,7 +295,7 @@ match x:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match x:
     case {
         "a": aaaaaa,
@@ -350,7 +350,7 @@ match x:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match x:
     case (
         A(
@@ -377,7 +377,7 @@ match x:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match x:
     case "implicitconcatenatedstring" | [
         aaaaaa,
@@ -401,7 +401,7 @@ match x:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match x:
     case b"implicitconcatenatedstring" | [
         aaaaaa,
@@ -425,7 +425,7 @@ match x:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match x:
     case f"implicitconcatenatedstring" | [
         aaaaaa,
@@ -498,7 +498,7 @@ match x:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 match x:
     case (  # comment
         1

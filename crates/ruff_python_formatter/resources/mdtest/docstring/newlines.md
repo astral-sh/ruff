@@ -15,7 +15,7 @@ def test2():
 """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test():
     """a, b
     c"""
@@ -45,7 +45,7 @@ def test4():
 """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test3():
     """a, b"""
 
@@ -67,7 +67,7 @@ def test5():
 a"""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test5():
     """
         a, b
@@ -97,7 +97,7 @@ def test7():
 """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test6():
     """
     a, b

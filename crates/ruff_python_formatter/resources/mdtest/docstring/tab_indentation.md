@@ -52,7 +52,7 @@ arg2: Not properly indented
 	"""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def under_indented(arg1: str) -> None:
 	"""
 		Arguments:
@@ -73,7 +73,7 @@ arg2: Not properly indented
 	"""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def under_indented_tabs(arg1: str) -> None:
 	"""
 		Arguments:
@@ -95,7 +95,7 @@ def spaces_tabs_over_indent(arg1: str) -> None:
     """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def spaces_tabs_over_indent(arg1: str) -> None:
 	"""
 	Arguments:
@@ -114,7 +114,7 @@ def space_indented_docstring_containing_tabs(arg1: str) -> None:
     """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def space_indented_docstring_containing_tabs(arg1: str) -> None:
 	"""
 	Arguments:
@@ -133,7 +133,7 @@ def mixed_indentation(arg1: str) -> None:
 	"""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def mixed_indentation(arg1: str) -> None:
 	"""
 	Arguments:

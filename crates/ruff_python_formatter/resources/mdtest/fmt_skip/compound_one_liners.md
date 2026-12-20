@@ -12,7 +12,7 @@ for i in range(5): print(i)  # fmt: skip
 while x < 10: x += 1  # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def simple_func(): return "hello"  # fmt: skip
 
 
@@ -29,7 +29,7 @@ def long_params(a, b, c, d, e, f, g): return a + b + c + d + e + f + g  # fmt: s
 if some_very_long_condition_that_might_wrap: do_something_else_that_is_long()  # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def long_params(a, b, c, d, e, f, g): return a + b + c + d + e + f + g  # fmt: skip
 
 
@@ -63,7 +63,7 @@ def decorated_func(x: int) -> str: return str(x)  # fmt: skip
 def prop_method(self): return self._value  # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 @overload
 def decorated_func(x: int) -> str: return str(x)  # fmt: skip
 
@@ -80,7 +80,7 @@ class SimpleClass: pass  # fmt: skip
 class GenericClass(Generic[T]): pass  # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class SimpleClass: pass  # fmt: skip
 
 
@@ -123,7 +123,7 @@ async for item in async_iterator(): await process(item)  # fmt: skip
 async with async_context() as ctx: await ctx.work()  # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 async def async_func(): return await some_call()  # fmt: skip
 
 
@@ -141,7 +141,7 @@ def complex_expr(): return [x for x in range(100) if x % 2 == 0 and x > 50]  # f
 if condition_a and condition_b or (condition_c and not condition_d): execute_complex_logic()  # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def complex_expr(): return [x for x in range(100) if x % 2 == 0 and x > 50]  # fmt: skip
 
 
@@ -160,7 +160,7 @@ def func_with_comment():  # some comment
 def multiple_skip(): return "test"  # fmt: skip  # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def func_with_comment():  # some comment
     return "value"  # fmt: skip
 
@@ -182,7 +182,7 @@ if long_condition_that_spans \
     print("multiline condition")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def multiline_func():
     return "this should format normally"
 
@@ -201,7 +201,7 @@ for i in range(10): print(f"item {i}")  # fmt: skip
 for j in range(5): print(f"formatted item {j}")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 for i in range(10): print(f"item {i}")  # fmt: skip
 for j in range(5):
     print(f"formatted item {j}")
@@ -227,7 +227,7 @@ def with_lambda(): return lambda x, y, z: x + y + z if all([x, y, z]) else None 
 def format_string(): return f"Hello {name}, you have {count} items in your cart totaling ${total:.2f}"  # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def dict_comp(): return {k: v for k, v in items.items() if v is not None}  # fmt: skip
 
 
@@ -254,7 +254,7 @@ while foo(): print(i) # fmt: skip
 else: print("this") # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 for i in range(2): print(i)  # fmt: skip
 else: print("this")  # fmt: skip
 
@@ -274,7 +274,7 @@ while foo(): print(i) # fmt: skip
 else: print("this")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 for i in range(2): print(i)  # fmt: skip
 else:
     print("this")
@@ -297,7 +297,7 @@ while foo(): print(i)
 else: print("this") # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 for i in range(2):
     print(i)
 else: print("this")  # fmt: skip
@@ -317,7 +317,7 @@ changes.
 if True: print("this"); print("that") # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True: print("this"); print("that")  # fmt: skip
 ```
 
@@ -347,7 +347,7 @@ if (
 ):  a     +     b # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
 	long_condition
 ):  a     +     b  # fmt: skip
@@ -374,7 +374,7 @@ if this(
 ): with_a_skip # fmt: skip
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 for x in it:
     foo()
 # comment

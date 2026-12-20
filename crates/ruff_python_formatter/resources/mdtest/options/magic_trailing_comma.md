@@ -28,7 +28,7 @@ When we ignore the trailing comma, the surrounding expression can stay on one li
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- respect
 (
     "First entry",
@@ -75,7 +75,7 @@ x1 = lambda y: 1
 x2 = lambda y,: 1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- respect
 def f(a):
     pass
@@ -113,7 +113,7 @@ with (a,):  # magic trailing comma
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- respect
 with (
     a,

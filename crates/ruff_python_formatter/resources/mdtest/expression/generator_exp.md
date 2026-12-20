@@ -32,7 +32,7 @@ bases = tuple(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f(((1) for _ in (a)))
 
 bases = tuple(
@@ -53,7 +53,7 @@ len(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 len(
     (  # leading
         a
@@ -74,7 +74,7 @@ len(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 len(
     # leading
     a
@@ -105,7 +105,7 @@ a = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a = (
     [
         1,
@@ -151,7 +151,7 @@ tuple(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 tuple(
     (
         0  # comment

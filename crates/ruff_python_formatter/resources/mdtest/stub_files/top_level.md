@@ -20,7 +20,7 @@ def foo():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class A:
     def __init__(self):
         pass
@@ -60,7 +60,7 @@ class Store(expr_context):
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def foo():
     pass
 
@@ -93,7 +93,7 @@ class Quux(Qux):
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Store(expr_context): ...
 class Foo(Bar): ...
 
@@ -124,7 +124,7 @@ def bar():
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Quux(Qux):
     def __init__(self):
         pass
@@ -160,7 +160,7 @@ def quuz():
     """Some docstring."""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def bar(): ...
 def baz(): ...
 def quux():
@@ -193,7 +193,7 @@ def b(): ...
 def c(): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def quuz():
     """Some docstring."""
 
@@ -222,7 +222,7 @@ def function_with_comment():
     ...  # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def c(): ...
 
 class EllipsisWithComment: ...  # comment
@@ -242,7 +242,7 @@ class EllipsisWithLeadingComment:
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class EllipsisWithMultipleTrailing:  # trailing class comment
     ...  # trailing ellipsis comment
 
@@ -270,7 +270,7 @@ class LockType1: ...
 def count4(): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 from typing import final
 
 def count1(): ...
@@ -310,7 +310,7 @@ def world(): ...
 class B: ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def hello(): ...
 
 @lambda _, /: _

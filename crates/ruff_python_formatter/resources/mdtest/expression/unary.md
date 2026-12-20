@@ -15,7 +15,7 @@ a = True
 not a
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     not aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -47,7 +47,7 @@ if not (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if not (
     # comment
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -71,7 +71,7 @@ if -(
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if ~(
     # comment
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -104,7 +104,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if +(
     # comment
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -145,7 +145,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     ~
     # comment
@@ -203,7 +203,7 @@ if (not (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if not (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -224,7 +224,7 @@ if aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa & (n
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa & (
     not (
         aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -248,7 +248,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     not (
         aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -273,7 +273,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     not aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # comment
     + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -308,7 +308,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     ~aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  # comment
     + bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
@@ -339,7 +339,7 @@ if not \
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if not a:
     pass
 ```
@@ -357,7 +357,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     a
     and not aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
@@ -383,7 +383,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if not a:  # comment
     pass
 ```
@@ -415,7 +415,7 @@ x = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = (
     # a
     not  # b
@@ -472,7 +472,7 @@ if '' and (not #
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if "" and (
     not 0  #
 ):
@@ -495,7 +495,7 @@ if '' and (not
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if "" and (
     not (  #
         0
@@ -515,7 +515,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     not
     # comment
@@ -546,7 +546,7 @@ not (# comment
   (a))
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if not (  # comment
     a
 ):
@@ -577,7 +577,7 @@ together on one line.
  (a))
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     -(a)  # comment
 )
@@ -601,7 +601,7 @@ if ( # a
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (  # a
     # b
     not  # c

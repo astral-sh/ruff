@@ -24,7 +24,7 @@ Only `double` changes the quotes.
 print('hello',)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- single, preserve
 print('hello')
 
@@ -38,7 +38,7 @@ With double quotes in the input, only `single` changes the call.
 print("hello")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- single
 print('hello')
 ```
@@ -49,7 +49,7 @@ Ruff avoids introducing an escape for the apostrophe, even when single quotes ar
 print("it's me",)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 print("it's me")
 ```
 

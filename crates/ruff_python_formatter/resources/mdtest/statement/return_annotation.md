@@ -14,7 +14,7 @@ def zrevrangebylex(self, name: _Key, max: _Value, min: _Value, start: int | None
 ): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def zrevrangebylex(
     self,
     name: _Key,
@@ -51,7 +51,7 @@ def zrevrangebylex(self, name: _Key, max: _Value, min: _Value, start: int | None
 ): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def zrevrangebylex(
     self,
     name: _Key,
@@ -91,7 +91,7 @@ def handleMatch(  # type: ignore[override] # https://github.com/python/mypy/issu
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def zrevrangebylex(
     self,
     name: _Key,
@@ -123,7 +123,7 @@ def double(a: int) -> ( # Hello
     return 2*a
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def double(
     a: int,  # Hello
 ) -> int:
@@ -147,7 +147,7 @@ def double(a: int) -> ( # Hello
     return 2*a
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def double(
     a: int,
 ) -> (  # Hello
@@ -168,7 +168,7 @@ def f(aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, a) -> aaaaaaaaaaaaaaaaaaaaaaaaaa
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f(
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
 ) -> aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: ...
@@ -190,7 +190,7 @@ def f(a) -> aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f(
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
 ) -> a: ...
@@ -214,7 +214,7 @@ def f[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa]() -> (
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
 ): ...
@@ -236,7 +236,7 @@ def f[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa](aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f[aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa](
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
 ) -> aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa: ...
@@ -260,7 +260,7 @@ def xxxxxxxxxxxxxxxxxxxxxxxxxxxx() -> (
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def xxxxxxxxxxxxxxxxxxxxxxxxxxxx() -> Set[
     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 ]: ...
@@ -282,7 +282,7 @@ def xxxxxxxxxxxxxxxxxxxxxxxxxxxx(
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def xxxxxxxxxxxxxxxxxxxxxxxxxxxx() -> Set[
     "xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx"
 ]: ...
@@ -309,7 +309,7 @@ def xxxxxxxxxxxxxxxxxxxxxxxxxxxx(x) -> (
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def xxxxxxxxxxxxxxxxxxxxxxxxxxxx(
     x,
 ) -> Set[
@@ -339,7 +339,7 @@ def xxxxxxxxxxxxxxxxxxxxxxxxxxxx(  # foo
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def xxxxxxxxxxxxxxxxxxxxxxxxxxxx(
     *args,
 ) -> Set[
@@ -364,7 +364,7 @@ def xxxxxxxxxxxxxxxxxxxxxxxxxxxx(
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def xxxxxxxxxxxxxxxxxxxxxxxxxxxx(
     # bar
 ) -> Set[
@@ -383,7 +383,7 @@ def xxxxxxxxxxxxxxxxxxxxxxxxxxxx() -> xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx.xxx
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def xxxxxxxxxxxxxxxxxxxxxxxxxxxx() -> (
     xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 ): ...
@@ -407,7 +407,7 @@ def xxxxxxxxxxxxxxxxxxxxxxxxxxxx(
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def xxxxxxxxxxxxxxxxxxxxxxxxxxxx(
     x,
 ) -> xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx: ...
@@ -431,7 +431,7 @@ def xxxxxxxxxxxxxxxxxxxxxxxxxxxx(x) -> (X + Y + fooooooooooooooooooooooooooooooo
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def xxxxxxxxxxxxxxxxxxxxxxxxxxxx() -> (
     X + Y + foooooooooooooooooooooooooooooooooooo()
 ): ...
@@ -453,7 +453,7 @@ def xxxxxxxxxxxxxxxxxxxxxxxxxxxx(x) -> (X and Y and fooooooooooooooooooooooooooo
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def xxxxxxxxxxxxxxxxxxxxxxxxxxxx() -> (
     X and Y and foooooooooooooooooooooooooooooooooooo()
 ): ...
@@ -474,7 +474,7 @@ def xxxxxxxxxxxxxxxxxxxxxxxxxxxx(x) -> (X | Y | fooooooooooooooooooooooooooooooo
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def xxxxxxxxxxxxxxxxxxxxxxxxxxxx() -> (
     X | Y | foooooooooooooooooooooooooooooooooooo()
 ): ...
@@ -500,7 +500,7 @@ def xxxxxxxxxxxxxxxxxxxxxxxxxxxx(x) -> (
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def xxxxxxxxxxxxxxxxxxxxxxxxxxxx() -> (
     X | Y | foooooooooooooooooooooooooooooooooooo()  # comment
 ): ...
@@ -521,7 +521,7 @@ def double() -> first_item and foo.bar.baz().bop(1,):
     return 2 * a
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def double() -> first_item and foo.bar.baz().bop(
     1,
 ):
@@ -540,7 +540,7 @@ def double(a: int) -> (
     return 2*a
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def double(
     a: int,
 ) -> (
@@ -564,7 +564,7 @@ def double(a: int) -> (
     return 2*a
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def double(
     a: int,
 ) -> (
@@ -596,7 +596,7 @@ def double(a: int) -> (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def double(
     a: int,
 ) -> (

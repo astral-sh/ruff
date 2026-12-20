@@ -16,7 +16,7 @@ def test ():
     print("nor this" )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test ():
     if True:
         print("format")
@@ -37,7 +37,7 @@ x = [<RANGE_START>1+2<RANGE_END>, <RANGE_START>3+4<RANGE_END>]
 y=5
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = [1 + 2, 3 + 4]
 y=5
 ```
@@ -51,7 +51,7 @@ class Test:
     <RANGE_START>...<RANGE_END>
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Test:
     ...
 ```
@@ -71,7 +71,7 @@ class Test4:
 <RANGE_START>    ...<RANGE_END>
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Test4:
     # leading comment
     ...
@@ -92,7 +92,7 @@ class Test2: <RANGE_START>pass<RANGE_END>
 class Test3:    <RANGE_START>...<RANGE_END>
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Test2:
     pass
 

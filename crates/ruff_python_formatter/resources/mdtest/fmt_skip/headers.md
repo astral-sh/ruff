@@ -15,7 +15,7 @@ class Test:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 @FormattedDecorator(a=b)
 # leading comment
 @MyDecorator( # dangling comment
@@ -38,7 +38,7 @@ def test():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 @FormattedDecorator(a=b)
 # leading comment
 @MyDecorator( # dangling comment
@@ -83,7 +83,7 @@ def http_error(status):
             return "Something's wrong with the internet"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def http_error(status):
     match status   :  # fmt: skip
         case 400   :  # fmt: skip
@@ -113,7 +113,7 @@ match point:
         raise ValueError("Not a point")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # point is an (x, y) tuple
 match point:
     case (0,   0):  # fmt: skip
@@ -183,7 +183,7 @@ match point:
         print(f"Point is not on the diagonal.")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class Point:
     x: int
     y: int
@@ -253,7 +253,7 @@ else   : #fmt: skip
     not_found_in_container()
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 for item in container:
     if search_something(item):
         # Found it!
@@ -278,7 +278,7 @@ else   : #fmt: skip
     print("I was already larger than 9")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 while i < 10:
     print(i)
 
@@ -305,7 +305,7 @@ finally  :  # fmt: skip
     finally_call()
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 try  :  # fmt: skip
     some_call()
 except Exception :  # fmt: skip
@@ -333,7 +333,7 @@ if (
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     # a leading condition comment
     len([1,   23, 3, 4, 5]) > 2 # trailing condition comment
@@ -353,7 +353,7 @@ if ( # trailing open parentheses comment
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if ( # trailing open parentheses comment
     # a leading condition comment
     len([1, 23, 3, 4, 5]) > 2
@@ -371,7 +371,7 @@ if ( # trailing open parentheses comment
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if ( # trailing open parentheses comment
     # a leading condition comment
     len([1, 23, 3, 4, 5]) > 2
@@ -396,7 +396,7 @@ class TestTypeParam [ # trailing open paren comment
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class TestTypeParam[ T ]:  # fmt: skip
     pass
 
@@ -423,7 +423,7 @@ class TestTrailingComment4[
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 class TestTrailingComment4[
     T
 ]  ( # trailing arguments open parenthesis comment
@@ -449,7 +449,7 @@ def test  [
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test  [
     # comment
     A,
@@ -476,7 +476,7 @@ def test  [
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test  [
     # comment
     A,

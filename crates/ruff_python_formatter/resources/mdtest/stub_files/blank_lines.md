@@ -29,7 +29,7 @@ def f():
 x = 1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if True:
     x = 1
 
@@ -54,7 +54,7 @@ def f():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = 1
 
 # comment
@@ -75,7 +75,7 @@ def f():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = 1
 
 # comment
@@ -131,7 +131,7 @@ def f():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x = 1
 
 # comment
@@ -165,7 +165,7 @@ def f():
 # comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f():
     pass
 
@@ -194,7 +194,7 @@ def f():
     import y
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f():
     import x
 
@@ -242,7 +242,7 @@ def f():
     import y
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f():
     import x
     # comment
@@ -294,7 +294,7 @@ def f():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f():
     pass  # comment
 
@@ -329,7 +329,7 @@ x = 1
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 def f():
     pass

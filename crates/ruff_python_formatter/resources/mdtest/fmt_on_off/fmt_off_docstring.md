@@ -37,7 +37,7 @@ def test():
     and_this +  gets + formatted + too
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def test():
     # fmt: off

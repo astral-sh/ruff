@@ -20,7 +20,7 @@ a2 = "a"[
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a1 = "a"[
     # a
     1  # b
@@ -54,7 +54,7 @@ b1 = "b"[ # a
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 b1 = "b"[  # a
     # b
     1  # c
@@ -89,7 +89,7 @@ c2 = "c"[
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 c1 = "c"[
     1:  # e
     # f
@@ -118,7 +118,7 @@ c4 = "c"[
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 c3 = "c"[
     1:
     # f
@@ -148,7 +148,7 @@ d3 = "d"[
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 d1 = "d"[  # comment
     :
 ]
@@ -184,7 +184,7 @@ e22 = "e"[a() : a()]
 e23 = "e"[a() : -1]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def a():
     pass
 
@@ -213,7 +213,7 @@ e202 = "e"[a() :: a()]
 e210 = "e"[a() : 1 :]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 e200 = "e"[a() : :]
 e201 = "e"[a() :: 1]
 e202 = "e"[a() :: a()]
@@ -283,7 +283,7 @@ data[  # comment 1
 ]  # comment 3
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 data[*x]
 data[*x,]
 data[*x,]

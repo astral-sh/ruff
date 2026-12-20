@@ -16,7 +16,7 @@ Python 3.15 allows unpacking before the first `for` clause of a comprehension.
 ]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 [*x for x in y]
 
 [
@@ -38,7 +38,7 @@ same syntax works inside a set comprehension.
 {*x for x in y}
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 [*values for values in some_really_long_collection_name_that_should_force_wrapping]
 
 {*x for x in y}
@@ -55,7 +55,7 @@ together.
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 {
     # comment between * and x
     *x
@@ -75,7 +75,7 @@ single line.
 }
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 {**d for d in dicts}
 
 {**d for d in dicts}

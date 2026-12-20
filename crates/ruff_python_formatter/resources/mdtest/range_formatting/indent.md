@@ -36,7 +36,7 @@ def test  ():
 print("not formatted" )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def test  ():
     print("before")
@@ -91,7 +91,7 @@ def test2  ():
 print("not formatted" )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def test2  ():
     print("before")
@@ -143,7 +143,7 @@ that starts at the beginning of the line and we need to preserve the leading spa
   print("Done" )<RANGE_END>
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def test3  ():
     print("before")
@@ -194,7 +194,7 @@ def test4  ():
   print("Done" )<RANGE_END>
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def test4  ():
     print("before")
@@ -242,7 +242,7 @@ def test5 ():
   pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def test5 ():
     print("before")
@@ -302,7 +302,7 @@ def test7 ():
     print("Format to fix indentation" )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def test6 ():
 

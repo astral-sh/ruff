@@ -25,7 +25,7 @@ f(x=2)
 f(1, x=2)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 from unittest.mock import MagicMock
 
 
@@ -75,7 +75,7 @@ f(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f(
     1,
     mixed_very_long_arguments=1,
@@ -106,7 +106,7 @@ f(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f(
     # dangling comment
 )
@@ -128,7 +128,7 @@ f(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f(hey_this_is_a_long_call, it_has_funny_attributes_that_breaks_into_three_lines=1)
 
 f(
@@ -155,7 +155,7 @@ result = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- preview
 result = (
     session
@@ -178,7 +178,7 @@ f(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f("aaaaaaaa", "aaaaaaaa", "aaaaaaaa", "aaaaaaaa", "aaaaaaaa", "aaaaaaaa", "aaaaaaaa")
 ```
 
@@ -201,7 +201,7 @@ f(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f(
     session,
     b=1,
@@ -237,7 +237,7 @@ f(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f(
     session,
     b=1,
@@ -277,7 +277,7 @@ f( # abc
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f(  # abc
 )
 
@@ -299,7 +299,7 @@ f ( # abc
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f(
     # abc
 )
@@ -324,7 +324,7 @@ f (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f(
     # abc
     1
@@ -349,7 +349,7 @@ func(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 threshold_date = datetime.datetime.now() - datetime.timedelta(  # comment
     days=threshold_days_threshold_days
 )
@@ -372,7 +372,7 @@ func(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 func(  # outer comment
     (x for x in y)
 )
@@ -396,7 +396,7 @@ func(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 func(
     (
         # inner comment
@@ -429,7 +429,7 @@ func(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 func(
     # outer comment
     (  # inner comment
@@ -449,7 +449,7 @@ func(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 func(
     (  # inner comment
         []
@@ -469,7 +469,7 @@ func(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 func(
     (
         # outer comment
@@ -508,7 +508,7 @@ aaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaa = (
     bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
     # awkward comment
@@ -553,7 +553,7 @@ aaa = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 aaa = (
     foo  # awkward comment
 )().bbbbbbbbbbbbbbbb
@@ -576,7 +576,7 @@ f(x # comment
   1)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f(
     # comment
     x=1
@@ -601,7 +601,7 @@ f(x=(# comment
 ))
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f(
     # comment
     x=1
@@ -627,7 +627,7 @@ args2 = [3]
 kwargs = {"4": 5}
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f(
     x=(
         # comment
@@ -667,7 +667,7 @@ f(  # a
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f(  # a
     # b
     *args,  # d

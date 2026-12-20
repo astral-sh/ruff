@@ -22,7 +22,7 @@ a = "different '" 'quote "are fine"'  # join
 'one double"' 'two "double"' " two 'single'"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a = "different 'quote \"are fine\""  # join
 
 "one single'two 'single' two \"double\""
@@ -43,7 +43,7 @@ require Python 3.12 even before we join them.
 f"{'Hy "User"'}" f'{"Hy 'User'"}'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ...
 'two "double" two \'single\''
 
@@ -63,7 +63,7 @@ string = f"{10 + len('bar')=}" f"{10 + len('bar')=}"
 string = f"{10 + len('bar')=}" f'{10 + len("bar")=}'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- py311
 params = {}
 string = f"this is my string with \"{params.get('mine')}\""

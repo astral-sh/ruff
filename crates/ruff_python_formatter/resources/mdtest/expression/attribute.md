@@ -76,7 +76,7 @@ x10 = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x10 = (
     a.b
     # comment 1
@@ -100,7 +100,7 @@ x11 = (
     ).d
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x11 = (
     a.b
     # comment 1
@@ -127,7 +127,7 @@ x12 = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x12 = (
     a.b
     # comment 1
@@ -157,7 +157,7 @@ x22 = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x20 = a.b
 x21 = (
     # leading name own line
@@ -192,7 +192,7 @@ x322 = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x31 = (
     a
     # own line between nodes 1
@@ -242,7 +242,7 @@ x53 = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 x8 = (a + a).b
 
 x51 = a.b.c
@@ -276,7 +276,7 @@ Regression test for [#6181](https://github.com/astral-sh/ruff/issues/6181).
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (  #
     ()
 ).a
@@ -303,7 +303,7 @@ outside that pair.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     (a)
     # dangling before dot own-line
@@ -330,7 +330,7 @@ result = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 result = (
     (await query_the_thing(mypy_doesnt_understand))  # type: ignore[x]
     .foo()
@@ -352,7 +352,7 @@ dot need to stay outside the parentheses around `a`.
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 (
     (
         a  # trailing end-of-line
@@ -389,7 +389,7 @@ if (
 ): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 variable = something.first_method(  # a commentdddddddddddddddddddddddddddddd
     "some string"
 )
@@ -416,7 +416,7 @@ if (
 ): pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 variable = (
     something  # a comment
 ).first_method("some string")
@@ -442,7 +442,7 @@ variable = ( # 1
 ) # 7
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 variable = (  # 1
     # 2
     (something)  # 3
@@ -464,7 +464,7 @@ if (
 ): ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 if (
     something
     # trailing own line on value
@@ -485,7 +485,7 @@ variable = (
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 variable = (
     (
         something

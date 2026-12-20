@@ -29,7 +29,7 @@ def test():
 a +   b
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 pass
 
 # fmt: off
@@ -65,7 +65,7 @@ def test():
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def test():
     pass
     # fmt: off
@@ -91,7 +91,7 @@ def test(): ...
 b =   20
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a = 10
 # fmt: off
 
@@ -124,7 +124,7 @@ def test2  ():
     ...
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 b = 20
 #   formatted 1
 # fmt: off
@@ -159,7 +159,7 @@ def test3  ():
 # fmt: on
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a = 10
 
 # formatted 1

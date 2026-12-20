@@ -52,7 +52,7 @@ expressions
   # fmt: on
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def test():
     # fmt: off
@@ -156,7 +156,7 @@ disabled +  formatting;
 formatted;
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # fmt: off
 def test():
   pass
@@ -193,7 +193,7 @@ def test():
 formatted;
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def test():
     pass

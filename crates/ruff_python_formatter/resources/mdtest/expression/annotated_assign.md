@@ -14,7 +14,7 @@ b: list[
 ] = [1, 2]
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 a: string
 
 b: string = "test"

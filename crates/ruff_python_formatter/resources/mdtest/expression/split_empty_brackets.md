@@ -30,7 +30,7 @@ ct_match = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ct_match = (
     unicodedata.normalize("NFKC", s1).casefold(1)
     == unicodedata.normalize("NFKCNFKCNFKCNFKCNFKC", s2).casefold()
@@ -89,7 +89,7 @@ ct_match = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ct_match = [1].unicodedata.normalize("NFKC", s1).casefold() == [].unicodedata.normalize(
     "NFKCNFKCNFKCNFKCNFKC", s2
 ).casefold()
@@ -129,7 +129,7 @@ ct_match = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 ct_match = {1}.unicodedata.normalize("NFKC", s1).casefold() == {}.unicodedata.normalize(
     "NFKCNFKCNFKCNFKCNFKC", s2
 ).casefold()
@@ -153,7 +153,7 @@ return await self.http_client.fetch(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- stable
 ct_match = ([]).unicodedata.normalize("NFKC", s1).casefold() == (
     []
@@ -190,7 +190,7 @@ return await self().http_client().fetch(
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 return await self.http_client().fetch(
     f"http://127.0.0.1:{self.port}{path}",
     method=method,

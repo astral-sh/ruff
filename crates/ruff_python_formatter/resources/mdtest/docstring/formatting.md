@@ -45,7 +45,7 @@ def single_line_backslashes2():
   return
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces, single-quotes
 def single_line_backslashes1():
     """content\ """
@@ -92,7 +92,7 @@ def multiline_backslashes1():
   return
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces, single-quotes
 def single_line_backslashes3():
     """content\\\ """
@@ -137,7 +137,7 @@ def multiline_backslashes2():
   return
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces, single-quotes
 def multiline_backslashes2():
     """This is a docstring with
@@ -166,7 +166,7 @@ def multiline_backslashes3():
   return
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces, single-quotes
 def multiline_backslashes3():
     """This is a docstring with
@@ -201,7 +201,7 @@ def multiple_negatively_indented_docstring_lines():
     """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces, single-quotes
 def multiple_negatively_indented_docstring_lines():
     """a
@@ -239,7 +239,7 @@ def overindented_docstring():
     """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces, single-quotes
 def overindented_docstring():
     """a
@@ -273,7 +273,7 @@ def comment_before_docstring():
     """  # ... neither lose this function comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def comment_before_docstring():
   # don't lose this function comment ...
@@ -303,7 +303,7 @@ class CommentBeforeDocstring():
     """  # ... neither lose this class comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces, single-quotes
 class CommentBeforeDocstring:
     # don't lose this class comment ...
@@ -345,7 +345,7 @@ class IndentMeSome:
          """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces, single-quotes
 class IndentMeSome:
     def doc_string_without_linebreak_after_colon(self):
@@ -390,7 +390,7 @@ class IgnoreImplicitlyConcatenatedStrings:
     """""" ""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 class IgnoreImplicitlyConcatenatedStrings:
   """""" ""
@@ -416,7 +416,7 @@ def docstring_that_ends_with_quote_and_a_line_break1():
     """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 def docstring_that_ends_with_quote_and_a_line_break1():
   """
@@ -445,7 +445,7 @@ def docstring_that_ends_with_quote_and_a_line_break3():
     """
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces, single-quotes
 def docstring_that_ends_with_quote_and_a_line_break2():
     """he said "the news of my death have been greatly exaggerated" """
@@ -481,7 +481,7 @@ class ByteDocstring:
     first_statement = 1
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 class ByteDocstring:
   b"""   has leading whitespace"""
@@ -507,7 +507,7 @@ class CommentAfterDocstring1:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces, single-quotes
 class CommentAfterDocstring1:
     """Browse module classes and functions in IDLE."""
@@ -548,7 +548,7 @@ class CommentAfterDocstring2:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 class CommentAfterDocstring2:
   """Browse module classes and functions in IDLE."""
@@ -579,7 +579,7 @@ class CommentAfterDocstring3:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- two-spaces
 class CommentAfterDocstring3:
   """Browse module classes and functions in IDLE."""
@@ -609,7 +609,7 @@ class CommentAfterDocstring4:
         pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces, single-quotes
 class CommentAfterDocstring4:
     """Browse module classes and functions in IDLE."""
@@ -651,7 +651,7 @@ def f():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces, single-quotes
 class CommentAfterDocstring5:
     """Browse module classes and functions in IDLE."""
@@ -707,7 +707,7 @@ class TabbedIndent:
 		"""
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces, single-quotes
 class TabbedIndent:
     def tabbed_indent(self):
@@ -746,7 +746,7 @@ def single_quoted():
     return
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces, single-quotes
 def single_quoted():
     "content\ "

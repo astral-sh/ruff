@@ -24,7 +24,7 @@ else:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 while 34:  # trailing test comment
     pass  # trailing last statement comment
 
@@ -63,7 +63,7 @@ while (
     print("Do something")
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 while (
     some_condition(unformatted, args) and anotherCondition or aThirdCondition
 ):  # comment
@@ -118,7 +118,7 @@ else:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 while True:
     pass
 # 1

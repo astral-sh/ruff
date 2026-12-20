@@ -38,7 +38,7 @@ not_fixed
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- four-spaces
 def test():
     # fmt: off

@@ -35,7 +35,7 @@ f'{ "nested" }'
 t'{ "nested" }'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- alternating-py314, alternating-py311, preferred-py311
 f"{'nested'}"
 t"{'nested'}"
@@ -59,7 +59,7 @@ f'level 1 {f"level 2 {f'level 3'}"}'  # syntax error pre-3.12
 f'level 1 {f"level 2 {f'level 3 {f"level 4"}'}"}'  # syntax error pre-3.12
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- alternating-py314
 f"level 1 {f'level 2'}"
 t"level 1 {f'level 2'}"
@@ -98,7 +98,7 @@ f"{10 + len('bar')=}"
 t"{10 + len('bar')=}"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- alternating-py314, preferred-py314
 f"{ "nested" = }"
 t"{ "nested" = }"
@@ -215,7 +215,7 @@ f'{ {"key": [{"inner": "value"}]} }'
 t'{ {"key": [{"inner": "value"}]} }'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- alternating-py314, alternating-py311, preferred-py311
 f"{['1', '2']}"
 t"{['1', '2']}"
@@ -249,7 +249,7 @@ f'''"double" { "'single'" }'''
 t'''"double" { "'single'" }'''
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 f"""{"'single'"}"""
 t"""{"'single'"}"""
 f"""{'"double"'}"""
@@ -274,7 +274,7 @@ f"{f'''{'nested'} inner'''} outer"
 t"{t'''{'nested'} inner'''} outer"
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- alternating-py314
 f"{f'''{"nested"} inner'''} outer"
 t"{t'''{"nested"} inner'''} outer"
@@ -303,7 +303,7 @@ f'\'single\' quotes and { "implicit " }' f'{ "concatenation" } with \'single\' q
 t'\'single\' quotes and { "implicit " }' t'{ "concatenation" } with \'single\' quotes'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- alternating-py314, alternating-py311, preferred-py311
 f"{'implicit '}{'concatenation'}"
 t"{'implicit '}{'concatenation'}"
@@ -345,7 +345,7 @@ f'{ ("implicit " "concatenation", ["'single'", "\"double\""]) }'
 t'{ ("implicit " "concatenation", ["'single'", "\"double\""]) }'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- alternating-py314, alternating-py311, preferred-py311
 f"{('implicit concatenation', ['more', 'strings'])}"
 t"{('implicit concatenation', ['more', 'strings'])}"
@@ -372,7 +372,7 @@ f'{v:{d["n"]}}'
 t'{v:{d["n"]}}'
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- alternating-py314, alternating-py311, preferred-py311
 f"{v:{d['n']}}"
 t"{v:{d['n']}}"
@@ -390,7 +390,7 @@ double quotes.
 f'''{v:{f"{d['n']}"}}'''
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- alternating-py314, alternating-py311, preferred-py311
 f"""{v:{f"{d['n']}"}}"""
 

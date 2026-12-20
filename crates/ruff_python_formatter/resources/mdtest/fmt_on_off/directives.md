@@ -12,7 +12,7 @@ There’s no statement for the directives to attach to.
 # fmt: on
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # fmt: off
 
 # this does not work because there are no statements
@@ -34,7 +34,7 @@ def test():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # fmt: off
 # DB layer  (form feed at the start of the next line)
 
@@ -61,7 +61,7 @@ a   + b
     # formatted
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # Formatted
 a + b
 
@@ -96,7 +96,7 @@ a   + b
 b   + c
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # fmt: off
     # not formatted 1
 # fmt: on
@@ -131,7 +131,7 @@ a   + b
 a   + b
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # fmt: off
 a   + b
 
@@ -175,7 +175,7 @@ def test  ():
 a   + b
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # fmt: off
 a   + b
 
@@ -223,7 +223,7 @@ a + [1, 2, 3, 4, 5  ]
 a +  b
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # Gets formatted
 a + b
 
@@ -259,7 +259,7 @@ a + [1, 2, 3, 4, 5   ]
 a +  b
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # Gets formatted
 a + b
 

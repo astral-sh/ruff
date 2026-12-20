@@ -22,7 +22,7 @@ def f():
     lazy from another.really.long.module.path import first_name, second_name as alias
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 lazy import foo
 lazy import foo, bar as baz
 

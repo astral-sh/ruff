@@ -32,7 +32,7 @@ def doctest_simple ():
     pass<RANGE_END>
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def doctest_simple ():
     """
     Do cool stuff.
@@ -58,7 +58,7 @@ def doctest_only ():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def doctest_only ():
     """
     Do cool stuff.
@@ -87,7 +87,7 @@ def in_doctest ():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def in_doctest ():
     """
     Do cool stuff.
@@ -115,7 +115,7 @@ def suppressed_doctest ():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def suppressed_doctest ():
     """
     Do cool stuff.
@@ -143,7 +143,7 @@ def fmt_off_doctest ():
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def fmt_off_doctest ():
     # fmt: off
     """
@@ -189,7 +189,7 @@ if True:
         <RANGE_END>
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- dynamic
 if True:
     def doctest_long_lines():
@@ -286,7 +286,7 @@ if True:
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # --- dynamic
 if True:
     def doctest_long_lines():

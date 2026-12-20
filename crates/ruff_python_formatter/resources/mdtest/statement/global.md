@@ -22,7 +22,7 @@ def f():
     global analyze_featuremap_layer, analyze_featuremapcompression_layer, analyze_latencies_post, analyze_motions_layer, analyze_size_model  # end-of-line comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 def f():
     global x, y, z
 

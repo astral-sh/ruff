@@ -20,7 +20,7 @@ type X[T: int, *Ts, **P] = (T, Ts, P)
 type X[T: (int, str), *Ts, **P] = (T, Ts, P)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # basic usage
 type X = int
 type X = int | str
@@ -52,7 +52,7 @@ type Xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx
 type Xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx = Tttttttttttttttttttttttttttttttttttttttttttttttttttttttt # with comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # long name
 type Xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx = int
 type Xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx[
@@ -86,7 +86,7 @@ type match = int
 type case = int
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # long value
 type X = Ttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttttt
 type X = (
@@ -125,7 +125,7 @@ type X = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # soft keyword as value
 type foo = type
 type foo = match
@@ -152,7 +152,7 @@ type X[T
     ] = T
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 type X[T] = T
 type X[T] = T
 type X[T] = T
@@ -174,7 +174,7 @@ type X[T=
     int] = int
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # bounds and defaults with multiline definitions
 type X[T: int] = int
 type X[T: int] = int
@@ -194,7 +194,7 @@ type X = ( # trailing open paren comment
 ) # type trailing comment
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # type leading comment
 type X = (  # trailing open paren comment
     # value leading comment
@@ -216,7 +216,7 @@ type X = (
 )
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # type leading comment
 type X = (
     # value leading comment
@@ -236,7 +236,7 @@ type type_params_argument_per_line[aaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbb
 type type_params_trailing_comma[a, b,] = int
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # type parameters
 type type_params_single_line[
     aaaaaaaaaaaaaaaaaaaaaaaaaaaaa,
@@ -286,7 +286,7 @@ type type_params_single_comment[ # trailing open bracket comment
 ] = int
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 type type_params_comments[  # trailing open bracket comment
     # leading comment
     A,
@@ -316,7 +316,7 @@ type bounds_argument_per_line[T: (aaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbb
 type bounds_trailing_comma[T: (a, b,)] = T
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 type type_params_all_kinds[type_var, *type_var_tuple, **param_spec] = int
 
 # type variable bounds
@@ -368,7 +368,7 @@ type comment_on_its_own_line[T
     ] = T
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # bounds plus comments
 type comment_before_colon[
     T: # comment
@@ -397,7 +397,7 @@ type defaults_one_per_line[T= (aaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbb, c
 type defaults_trailing_comma[T= (a, b,)] = T
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # type variable defaults
 type defaults_single_line[
     T = (aaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbbbb, ccccccccccccccccc)
@@ -450,7 +450,7 @@ type after_star[*Ts = *
     int] = int
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # defaults plus comments
 type comment_before_colon[
     T = # comment
@@ -485,7 +485,7 @@ type short_bound_long_default[T:a= (aaaaaaaaaaaaaaaaaaaaaaaaaaaaa, bbbbbbbbbbbbb
 type NamedExprValue = (value := int)
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # both bounds and defaults
 type bound_and_default[T: int = int] = int
 type long_bound_short_default[

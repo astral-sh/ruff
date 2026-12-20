@@ -26,7 +26,7 @@ else:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 for x in y:  # trailing test comment
     pass  # trailing last statement comment
 
@@ -64,7 +64,7 @@ for (x, y) in (z, w):
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 for (
     x,
     y,
@@ -96,7 +96,7 @@ for x in 1, 2, 3,:
     pass
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 # type comment
 for x in ():  # type: int
     pass
@@ -149,7 +149,7 @@ for (
 
 ```
 
-```snapshot
+```py {data-mdtest="snapshot"}
 for column_name, (
     referenced_column_name,
     referenced_table_name,
