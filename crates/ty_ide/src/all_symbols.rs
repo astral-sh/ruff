@@ -82,7 +82,8 @@ pub fn all_symbols<'db>(
         .flat_map_iter(|symbols| symbols)
         .collect();
 
-    merge::merge(db, results)
+    let importer = ty_module_resolver::file_to_module(db, importing_from.resolver_file(db));
+    merge::merge(db, results, importer.map(|module| module.name(db)))
 }
 
 /// Information about a module member. We store its name as part of the qualified name
@@ -225,6 +226,7 @@ impl<'db> AllSymbolInfo<'db> {
 
 mod merge {
     use rustc_hash::FxHashSet;
+    use ty_module_resolver::ModuleName;
     use ty_project::Db;
 
     use super::AllSymbolInfo;
@@ -267,6 +269,7 @@ mod merge {
     pub(super) fn merge<'db>(
         db: &'db dyn Db,
         mut symbols: Vec<AllSymbolInfo<'db>>,
+        importer: Option<&ModuleName>,
     ) -> Vec<AllSymbolInfo<'db>> {
         symbols.sort_unstable_by(|s1, s2| cmp(db, s1, s2));
 
@@ -281,7 +284,7 @@ mod merge {
         }) {
             let (flags, rest) = remaining.split_at_mut(members.len());
             if members.len() > 1 {
-                group.merge(db, members, flags);
+                group.merge(db, members, flags, importer);
             }
             remaining = rest;
         }
@@ -312,7 +315,13 @@ mod merge {
     impl Group {
         /// Merge information into re-exports and mark redundant members for removal.
         /// Even a redundant member can be part of another chain of re-exports.
-        fn merge(&mut self, db: &dyn Db, members: &mut [AllSymbolInfo<'_>], remove: &mut [bool]) {
+        fn merge(
+            &mut self,
+            db: &dyn Db,
+            members: &mut [AllSymbolInfo<'_>],
+            remove: &mut [bool],
+            importer: Option<&ModuleName>,
+        ) {
             self.reexports.clear();
             for (i, member) in members.iter().enumerate() {
                 if member.imported_from().is_some() {
@@ -321,6 +330,28 @@ mod merge {
             }
             if self.reexports.is_empty() {
                 return;
+            }
+
+            // A package can import this module before initializing its re-exports.
+            // If another source is known, drop the parent and any aliases that
+            // depend on it before choosing the shortest remaining public path.
+            if let Some(importer) = importer {
+                for (i, member) in members.iter().enumerate() {
+                    let Some(source) = member.imported_from() else {
+                        continue;
+                    };
+                    // A relative import such as `from . import _impl as Pretty`
+                    // refers to this module itself, not another candidate.
+                    if source != member.module_name()
+                        && importer.starts_with(member.module().name(db))
+                        && members.iter().any(|other| other.module_name() == source)
+                    {
+                        remove[i] = true;
+                        self.find_reexports(members, i);
+                        self.reachable.iter().for_each(|&j| remove[j] = true);
+                    }
+                }
+                self.reexports.retain(|&i| !remove[i]);
             }
 
             for origin_index in 0..members.len() {
@@ -432,6 +463,92 @@ mod tests {
         Annotation, Diagnostic, DiagnosticId, LintName, Severity, Span, SubDiagnostic,
         SubDiagnosticSeverity,
     };
+
+    #[test]
+    fn internal_import_avoids_parent_reexport() {
+        let test = CursorTest::builder()
+            .source("pkg/mod.py", "<CURSOR>")
+            .source(
+                "pkg/__init__.py",
+                "from .mod import use\nfrom .impl import zqzqzq as zqzqzq\n",
+            )
+            .source("pkg/impl.py", "def zqzqzq(): pass\n")
+            .build();
+
+        assert_snapshot!(test.all_symbols("zqzqzq"), @"
+        info[all-symbols]: AllSymbolInfo
+         --> pkg/impl.py:1:5
+          |
+        1 | def zqzqzq(): pass
+          |     ^^^^^^
+        info: Function zqzqzq
+        ");
+    }
+
+    #[test]
+    fn internal_import_avoids_transitive_parent_reexport() {
+        let test = CursorTest::builder()
+            .source("pkg/sub/mod.py", "<CURSOR>")
+            .source("pkg/__init__.py", "")
+            .source(
+                "pkg/sub/__init__.py",
+                "from .mod import use\nfrom ..lib.impl import zqzqzq as zqzqzq\n",
+            )
+            .source("pkg/api.py", "from pkg.sub import zqzqzq as zqzqzq\n")
+            .source("pkg/lib/__init__.py", "")
+            .source("pkg/lib/impl.py", "def zqzqzq(): pass\n")
+            .build();
+
+        assert_snapshot!(test.all_symbols("zqzqzq"), @"
+        info[all-symbols]: AllSymbolInfo
+         --> pkg/lib/impl.py:1:5
+          |
+        1 | def zqzqzq(): pass
+          |     ^^^^^^
+        info: Function zqzqzq
+        ");
+    }
+
+    #[test]
+    fn internal_import_avoids_parent_reexport_from_another_package() {
+        let test = CursorTest::builder()
+            .source("pkg/mod.py", "<CURSOR>")
+            .source(
+                "pkg/__init__.py",
+                "from .mod import use\nfrom shared.impl import zqzqzq as zqzqzq\n",
+            )
+            .source("shared/__init__.py", "")
+            .source("shared/impl.py", "def zqzqzq(): pass\n")
+            .build();
+
+        assert_snapshot!(test.all_symbols("zqzqzq"), @"
+        info[all-symbols]: AllSymbolInfo
+         --> shared/impl.py:1:5
+          |
+        1 | def zqzqzq(): pass
+          |     ^^^^^^
+        info: Function zqzqzq
+        ");
+    }
+
+    #[test]
+    fn relative_module_alias_keeps_its_only_source() {
+        let test = CursorTest::builder()
+            .source("pkg/mod.py", "<CURSOR>")
+            .source(
+                "pkg/__init__.py",
+                "from . import _impl as Pretty\n__all__ = ['Pretty']\n",
+            )
+            .source("pkg/_impl.py", "")
+            .source("pkg/api.py", "from pkg import Pretty as Pretty\n")
+            .build();
+
+        let symbols = test.all_symbols("Pretty");
+        assert!(
+            symbols.contains("from . import _impl as Pretty"),
+            "{symbols}"
+        );
+    }
 
     /// Tests that we merge redundant re-exports in a real world use case.
     ///
