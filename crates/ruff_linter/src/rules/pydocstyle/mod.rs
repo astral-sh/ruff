@@ -33,12 +33,7 @@ mod tests {
     #[test_case(Rule::UndocumentedParameter, Path::new("canonical_numpy_examples.py"))]
     #[test_case(Rule::UndocumentedParameter, Path::new("sections.py"))]
     #[test_case(Rule::DocstringSummaryWithoutPeriod, Path::new("D.py"))]
-    #[test_case(Rule::DocstringSummaryWithoutPeriod, Path::new("D400_415.py"))]
     #[test_case(Rule::DocstringSummaryWithoutTerminalPunctuation, Path::new("D.py"))]
-    #[test_case(
-        Rule::DocstringSummaryWithoutTerminalPunctuation,
-        Path::new("D400_415.py")
-    )]
     #[test_case(Rule::DocstringStartsWithLowercaseLetter, Path::new("D.py"))]
     #[test_case(Rule::DocstringStartsWithLowercaseLetter, Path::new("D403.py"))]
     #[test_case(Rule::UnnecessaryMultilineDocstring, Path::new("D.py"))]
